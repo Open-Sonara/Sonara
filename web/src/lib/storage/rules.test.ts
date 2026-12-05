@@ -100,6 +100,15 @@ describe("destinations", () => {
     expect(choices.find((c) => c.location.id === "cold")?.reason).toBe("Not on this server");
     expect(choices.find((c) => c.location.id === "local")?.reason).toBeNull();
   });
+
+  it("puts backups of replaced audio anywhere but a library (Phase 36), and only by placing them", () => {
+    const withLibrary = [...LOCATIONS, location({ id: "lib", name: "Library bucket", purpose: "library" })];
+    const choices = locationChoices(withLibrary, "audio_backups");
+    expect(choices.find((c) => c.location.id === "lib")?.reason).toBe("Holds a library");
+    expect(choices.find((c) => c.location.id === "cold")?.reason).toBeNull();
+    expect(contentTypesFor("place").map((c) => c.value)).toContain("audio_backups");
+    expect(contentTypesFor("replicate").map((c) => c.value)).not.toContain("audio_backups");
+  });
 });
 
 describe("the rule draft", () => {

@@ -504,6 +504,37 @@ function StreamingTab({ location }: { location: StorageLocation }) {
       {kind === "s3" && location.capabilities.presigned_urls !== false && <DirectCheck location={location} />}
       {kind === "s3" && <GatewaySettings key={location.gateway?.secret?.id ?? "none"} location={location} onSaved={(l) => update(l)} />}
       {kind !== "local" && <PaidFallback location={location} />}
+      {location.playback_allowed !== undefined && <PlaybackAllowed location={location} />}
+    </div>
+  );
+}
+
+/**
+ * Phase 36: a backup-only location. Playback never reads from it on its own (only someone who manages Quality, playing
+ * a backup on purpose); a library location always plays, so the switch is off there.
+ */
+function PlaybackAllowed({ location }: { location: StorageLocation }) {
+  const update = useLocationCache(location.id);
+  const library = location.purpose === "library";
+  const save = useMutation({
+    mutationFn: (on: boolean) => storageApi.updateLocation(location.id, { playback_allowed: on }),
+    onSuccess: (l) => {
+      update(l);
+      toast.success(l.playback_allowed === false ? "This location is now backup-only: playback won’t read from it." : "Playback may read from this location again.");
+    },
+    onError: (e) => toast.error(errorMessage(e, "Couldn’t save the setting.")),
+  });
+  return (
+    <div className="rounded-xl border px-4" data-testid="playback-allowed">
+      <SwitchRow
+        title="Playback may read from here"
+        description={
+          library
+            ? "This location holds a library, and a library always plays. Use a general-purpose location for backups that should stay out of playback."
+            : "Turn this off for a backup-only location (the backups Sonara Quality keeps of replaced audio, say): streams, playback fallbacks and stored streaming variants never read from it, so a cloud bucket used for backups isn’t charged for listening. Copies stay where they are; nothing is moved or deleted."
+        }
+        control={(p) => <Switch {...p} checked={location.playback_allowed !== false} onCheckedChange={(on) => save.mutate(on)} disabled={library || save.isPending} />}
+      />
     </div>
   );
 }
@@ -731,6 +762,7 @@ export function LocationDetailPage({ id }: { id: string }) {
               <ToneBadge tone="neutral">{PURPOSE_LABELS[l.purpose]}</ToneBadge>
               <ToneBadge tone="neutral">{TIER_LABELS[l.tier]}</ToneBadge>
               {l.mode === "read_only" && <ToneBadge tone="neutral">Read-only</ToneBadge>}
+              {l.playback_allowed === false && <ToneBadge tone="neutral">Backup-only</ToneBadge>}
             </div>
             <p className="text-sm text-muted-foreground break-words">
               <Link href={`/settings/storage/providers/${encodeURIComponent(l.provider.id)}`} className="underline-offset-4 hover:underline">

@@ -126,6 +126,7 @@ export const CONTENT_TYPE_LABELS: Record<StorageContentType, string> = {
   acquisition_temp: "Temporary acquisitions",
   transcode_cache: "Transcoding cache",
   module_assets: "Module assets",
+  audio_backups: "Backups of replaced audio",
 };
 
 const CAPABILITY_LABELS: Record<StorageCapability, string> = {

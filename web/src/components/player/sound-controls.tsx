@@ -14,26 +14,31 @@ import { tracksApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import type { TrackEq } from "@/lib/api/types";
 import { queryKeys } from "@/lib/api/query-keys";
-import { EQ_PRESETS, SAVED_PRESET, SLEEP_OPTIONS, SPEEDS, matchEqPreset, qualityBadge, sleepRemaining, type NormalizationMode } from "@/lib/player/sound";
+import { EQ_PRESETS, SAVED_PRESET, SLEEP_OPTIONS, SPEEDS, connectionMetered, currentConnection, matchEqPreset, qualityBadge, qualityNotes, sleepRemaining, withDeliveredDepth, type NormalizationMode } from "@/lib/player/sound";
 import { requestTrackEqs, useTrackEqStore } from "@/lib/player/track-eq";
 import { useEqDialogStore } from "@/stores/eq-dialog-store";
 import { cn } from "@/lib/utils";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { selectRemoteDevice, useConnectStore } from "@/stores/connect-store";
-import { isHiRes, qualityShort } from "@/lib/player/bar-layout";
+import { qualityShort } from "@/lib/player/bar-layout";
 import { noteStreamInfoError, rememberStreamLimits } from "@/lib/player/stream-recovery";
 import { usePlaybackPrefs } from "./use-playback-prefs";
 
-/** What is actually streamed for the current track ("FLAC 24/96", "Opus 160 kbps · transcoded"). */
+/**
+ * What is actually streamed for the current track ("FLAC 24/96", "Opus 160 kbps · transcoded"). Phase 36: from the
+ * asset really sent (another version on a fallback), never "lossless" for a lossy delivery, Hi-Res only for lossless.
+ */
 export function StreamQualityBadge({ className }: { className?: string }) {
   const entry = usePlayerStore(selectCurrentEntry);
   const formats = usePlaybackSettings((s) => s.formats).join(",");
   const deviceId = useConnectStore((s) => s.deviceId);
   const remote = useConnectStore(selectRemoteDevice);
+  // The same `metered=` the player's stream URLs carry, so the badge describes what they get.
+  const metered = connectionMetered(currentConnection());
   const info = useQuery({
-    queryKey: queryKeys.streamInfo(entry?.track.id ?? "", formats, deviceId),
-    queryFn: ({ signal }) => tracksApi.streamInfo(entry!.track.id, { formats: formats || undefined, device_id: deviceId ?? undefined }, signal),
+    queryKey: [...queryKeys.streamInfo(entry?.track.id ?? "", formats, deviceId), metered],
+    queryFn: ({ signal }) => tracksApi.streamInfo(entry!.track.id, { formats: formats || undefined, device_id: deviceId ?? undefined, metered: metered || undefined }, signal),
     enabled: Boolean(entry) && formats.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
@@ -42,11 +47,11 @@ export function StreamQualityBadge({ className }: { className?: string }) {
   useEffect(() => rememberStreamLimits(info.data), [info.data]);
   useEffect(() => noteStreamInfoError(isApiError(info.error) ? info.error : null), [info.error]);
   if (!entry || !info.data || remote) return null;
-  const quality = { ...info.data, bit_depth: info.data.transcoded ? null : entry.track.bit_depth };
+  const quality = withDeliveredDepth(info.data, entry.track.bit_depth);
   // A quiet chip with the short form; never truncated (the player bar hides it when there's no room). The full
   // description ("FLAC 24/96 · Hi-Res lossless · the original file") is in the tooltip and the accessible name.
   const short = qualityShort(quality);
-  const details = [qualityBadge(quality), isHiRes(quality) ? "Hi-Res lossless" : null, info.data.reason].filter(Boolean).join(" · ");
+  const details = [qualityBadge(quality), ...qualityNotes(quality), info.data.reason].filter(Boolean).join(" · ");
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -55,9 +60,12 @@ export function StreamQualityBadge({ className }: { className?: string }) {
           aria-label={`Stream quality: ${details}`}
           className={cn(
             "inline-flex h-[1.125rem] shrink-0 items-center whitespace-nowrap rounded-[0.3rem] bg-muted px-1.5 text-[0.66rem] font-medium leading-none tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            // Phase 36: another version than the preferred one is playing (the tooltip says why).
+            info.data.fallback && "bg-warning/15 text-foreground",
             className,
           )}
           data-testid="stream-quality"
+          data-fallback={info.data.fallback ? "true" : undefined}
         >
           {short}
         </span>

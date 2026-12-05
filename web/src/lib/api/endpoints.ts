@@ -506,7 +506,8 @@ export const tracksApi = {
   analysis: (id: string) => api.get<TrackAnalysis>(`/tracks/${enc(id)}/analysis`),
   /** Phase 25: loudness bars for the waveform seek bar (404 until analyzed). */
   waveform: (id: string, signal?: AbortSignal) => api.get<Waveform>(`/tracks/${enc(id)}/waveform`, { signal }),
-  streamInfo: (id: string, q: { formats?: string; quality?: string; bitrate?: number; device_id?: string }, signal?: AbortSignal) =>
+  /** `metered` (Phase 36): the connection is metered or saves data ("automatic" playback mode then uses data saver). */
+  streamInfo: (id: string, q: { formats?: string; quality?: string; bitrate?: number; device_id?: string; metered?: boolean }, signal?: AbortSignal) =>
     api.get<StreamInfo>(`/tracks/${enc(id)}/stream-info`, { query: { ...q }, signal }),
   lyrics: (id: string) => api.get<Lyrics>(`/tracks/${enc(id)}/lyrics`),
   fetchLyrics: (id: string, force = false) => api.post<Lyrics>(`/tracks/${enc(id)}/lyrics/fetch`, undefined, { query: { force: force || undefined } }),

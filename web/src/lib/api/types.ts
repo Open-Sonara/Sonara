@@ -2203,7 +2203,26 @@ export interface StreamInfo {
   variant?: string | null;
   /** Phase 34: where the server thinks the client is (only on servers with remote storage). */
   network?: "local" | "remote";
+  /** Phase 36: the asset whose bytes are sent (another asset of the recording on a fallback). Absent on older servers. */
+  audio_file_id?: UUID;
+  /** Phase 36: the bit depth of a lossless delivery; null for a lossy one (absent on older servers). */
+  bit_depth?: number | null;
+  /** Phase 36: the lossless source is verified lossless (decoded, intact, no lossy-origin indicators). */
+  verified_lossless?: boolean;
+  /** Phase 36: the analysed authenticity of a lossless delivery's source (absent when not analysed). */
+  authenticity?: StreamAuthenticity;
+  /** Phase 36: another asset (or the previous asset's stored variant) is sent instead of the preferred one. */
+  fallback?: boolean;
+  /** Why: every copy of the preferred asset is unreachable, or a promoted asset's variants are still being made. */
+  fallback_reason?: "preferred_unreachable" | "previous_variant";
+  /** Phase 36: the listener's playback mode (Settings → Playback). */
+  mode?: PlaybackQualityMode;
 }
+
+export type StreamAuthenticity = "no_indicators" | "possible_lossy_origin" | "likely_lossy_origin" | "confirmed_by_source" | "not_assessable";
+
+/** Phase 36: how the server picks a stream's quality (`preferences.playback.quality_mode`); "custom" uses the listener's own qualities. */
+export type PlaybackQualityMode = "original" | "highest_compatible" | "balanced" | "data_saver" | "automatic" | "custom";
 
 export type StreamDelivery = "local" | "cached" | "proxied" | "direct" | "gateway";
 

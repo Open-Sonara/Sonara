@@ -115,9 +115,12 @@ describe("quality navigation", () => {
     for (const s of QUALITY_SECTIONS) expect(s.href === "/quality" || s.href.startsWith("/quality/")).toBe(true);
   });
 
-  it("lists nothing until a section is built, and nothing at all is built in the foundation", () => {
-    expect(BUILT_PAGES.size).toBe(0);
-    expect(visibleSections(user("quality.use", "system.manage"))).toEqual([]);
+  it("lists nothing until a section is built, and only sections it knows", () => {
+    expect(visibleSections(user("quality.use", "system.manage"), new Set())).toEqual([]);
+    // QS: Storage optimization works on this build.
+    expect(BUILT_PAGES.has("storage")).toBe(true);
+    for (const key of BUILT_PAGES) expect(all.has(key)).toBe(true);
+    expect(visibleSections(user("quality.use")).map((s) => s.key)).toContain("storage");
   });
 
   it("lists built sections in order, hiding administrator ones without system.manage", () => {
@@ -179,9 +182,10 @@ describe("quality live updates", () => {
 });
 
 describe("the track page's Quality section", () => {
-  it("has no available part in the foundation, so it renders nothing", () => {
+  it("shows only the parts that work (QS's storage and playback among them)", () => {
     expect(QUALITY_PARTS.map((p) => p.heading)).toHaveLength(5);
-    expect(availableParts()).toEqual([]);
+    expect(availableParts().map((p) => p.heading)).toContain("Storage and playback");
+    expect(availableParts().every((p) => p.available)).toBe(true);
   });
 
   it("keeps only available parts, in order", () => {

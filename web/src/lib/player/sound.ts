@@ -204,7 +204,15 @@ export function currentConnection(): ConnectionHints | null {
 export function preloadAllowed(pref: PreloadNext, connection: ConnectionHints | null | undefined): boolean {
   if (pref === "off") return false;
   if (pref === "always" || !connection) return true;
-  return connection.saveData !== true && connection.type !== "cellular";
+  return !connectionMetered(connection);
+}
+
+/**
+ * Phase 36: whether the browser reports the connection as metered (cellular, or Data Saver on). Sent as `metered=`
+ * with streams, so the "automatic" playback mode streams at data saver there. Without a report it isn't metered.
+ */
+export function connectionMetered(connection: ConnectionHints | null | undefined): boolean {
+  return Boolean(connection) && (connection!.saveData === true || connection!.type === "cellular");
 }
 
 // ---------------------------------------------------------------------------
@@ -279,10 +287,13 @@ export function playableFormats(canPlayType: (mime: string) => string): string[]
 /** Phase 34: why a stream is requested (`purpose=`): playing it, buffering it ahead, an offline download, a sync. */
 export type StreamPurpose = "stream" | "prefetch" | "offline" | "sync";
 
-/** Adds `formats=` (and `device_id=`, `purpose=`) to a stream URL, keeping any other parameters. */
-export function streamUrlWith(url: string, params: { formats?: string[]; deviceId?: string | null; purpose?: StreamPurpose }): string {
+/**
+ * Adds `formats=` (and `device_id=`, `purpose=`, Phase 36's `metered=`) to a stream URL, keeping any other
+ * parameters.
+ */
+export function streamUrlWith(url: string, params: { formats?: string[]; deviceId?: string | null; purpose?: StreamPurpose; metered?: boolean }): string {
   const purpose = params.purpose && params.purpose !== "stream" ? params.purpose : null;
-  if (!params.formats?.length && !params.deviceId && !purpose) return url;
+  if (!params.formats?.length && !params.deviceId && !purpose && !params.metered) return url;
   const [path, query = ""] = url.split("?");
   const search = new URLSearchParams(query);
   if (params.formats?.length) search.set("formats", params.formats.join(","));
@@ -290,6 +301,8 @@ export function streamUrlWith(url: string, params: { formats?: string[]; deviceI
   if (params.deviceId) search.set("device_id", params.deviceId);
   // `stream` is the default and isn't sent.
   if (purpose) search.set("purpose", purpose);
+  // Only sent when metered: the "automatic" playback mode then streams at data saver (other modes ignore it).
+  if (params.metered) search.set("metered", "true");
   return `${path}?${search.toString()}`;
 }
 
@@ -298,16 +311,70 @@ const khz = (hz: number) => {
   return Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, "");
 };
 
-/** "FLAC 24/96", "MP3 320 kbps", "Opus 160 kbps · transcoded". */
-export function qualityBadge(info: Pick<StreamInfo, "codec" | "bitrate_kbps" | "lossless" | "sample_rate_hz" | "transcoded"> & { bit_depth?: number | null }): string {
+/** What the quality labels read from stream info (`bit_depth` and the Phase 36 facts are absent on older servers). */
+export type DeliveredQuality = Pick<StreamInfo, "codec" | "bitrate_kbps" | "lossless" | "sample_rate_hz" | "transcoded"> &
+  Partial<Pick<StreamInfo, "bit_depth" | "authenticity" | "verified_lossless" | "fallback" | "fallback_reason">>;
+
+/** The only codec the server transcodes to losslessly ("lossless only" sends FLAC to a player that can't play ALAC). */
+const LOSSLESS_TRANSCODE = "flac";
+
+/**
+ * Phase 36: whether what's delivered is lossless. Never a lossy transcode: a transcode counts only when it's to FLAC,
+ * whatever else a server says.
+ */
+export function deliveredLossless(info: Pick<DeliveredQuality, "codec" | "lossless" | "transcoded">): boolean {
+  return info.lossless && (!info.transcoded || info.codec.toLowerCase() === LOSSLESS_TRANSCODE);
+}
+
+/** Analysis verdicts that a lossless file may come from lossy audio (an upsampled MP3 in a FLAC, say). */
+export function suspectAuthenticity(verdict: StreamInfo["authenticity"] | null | undefined): boolean {
+  return verdict === "possible_lossy_origin" || verdict === "likely_lossy_origin";
+}
+
+/**
+ * Hi-Res: a lossless delivery above 16 bits or 48 kHz. Never a lossy one (whatever its source), and never one whose
+ * source analysis found signs of a lossy origin.
+ */
+export function hiResDelivery(info: DeliveredQuality): boolean {
+  return deliveredLossless(info) && !suspectAuthenticity(info.authenticity) && ((info.bit_depth ?? 0) > 16 || (info.sample_rate_hz ?? 0) > 48_000);
+}
+
+/**
+ * Stream info with the bit depth of what's delivered: a Phase 36 server says it (null for a lossy delivery, and the
+ * fallback asset's own on a fallback); for an older server, the track's, only while the original file is sent.
+ */
+export function withDeliveredDepth(info: StreamInfo, trackBitDepth: number | null | undefined): DeliveredQuality {
+  if (info.audio_file_id !== undefined) return info;
+  return { ...info, bit_depth: info.transcoded ? null : (trackBitDepth ?? null) };
+}
+
+/** "FLAC 24/96", "MP3 320 kbps", "Opus 160 kbps · transcoded", "FLAC 24/96 · transcoded" (ALAC sent as FLAC). */
+export function qualityBadge(info: DeliveredQuality): string {
   const name = codecName(info.codec);
   let label: string;
-  if (info.lossless && !info.transcoded) {
+  if (deliveredLossless(info)) {
     label = info.bit_depth && info.sample_rate_hz ? `${name} ${info.bit_depth}/${khz(info.sample_rate_hz)}` : info.sample_rate_hz ? `${name} ${khz(info.sample_rate_hz)} kHz` : name;
   } else {
     label = info.bitrate_kbps ? `${name} ${Math.round(info.bitrate_kbps)} kbps` : name;
   }
   return info.transcoded ? `${label} · transcoded` : label;
+}
+
+/**
+ * Phase 36: what the player says about a stream beyond the badge, in order: lossless or lossy (a lossy delivery is
+ * never called lossless, even from a lossless original), Hi-Res, the source analysis's caution, and a fallback.
+ */
+export function qualityNotes(info: DeliveredQuality): string[] {
+  const notes: string[] = [];
+  const lossless = deliveredLossless(info);
+  if (lossless) notes.push(hiResDelivery(info) ? "Hi-Res lossless" : "lossless");
+  else notes.push(info.transcoded ? "lossy (transcoded for streaming)" : "lossy");
+  if (lossless && info.verified_lossless) notes.push("source verified lossless");
+  if (lossless && suspectAuthenticity(info.authenticity)) notes.push("the source may come from lossy audio");
+  if (info.fallback_reason === "preferred_unreachable") notes.push("another version: the preferred one can’t be reached right now");
+  else if (info.fallback_reason === "previous_variant") notes.push("the previous version’s stream while the new one’s is prepared");
+  else if (info.fallback) notes.push("another version of this recording");
+  return notes;
 }
 
 // ---------------------------------------------------------------------------
