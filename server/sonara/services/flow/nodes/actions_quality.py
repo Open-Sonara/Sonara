@@ -24,7 +24,7 @@ Parts of Quality that aren't on the server yet make the step fail with ``not_sup
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +69,14 @@ BACKUP = Field("backup_id", "Backup", "text", required=True, default="{{trigger.
                help="The trigger's backup (quality.backup_created, quality.backup_expiring …).")  # fmt: skip
 JOB_PRODUCES = (Produced("quality_job_id", "text", "Quality job id"), Produced("state", "text", "Job state"),
                 Produced("kind", "text", "Job kind"), Produced("result", "object", "Result (when waited for)"))  # fmt: skip
+# What an action can cause, for ``emits`` (Flow's loop warnings): a re-assessment of the recording (its files,
+# analysis, integrity or profile changed), what a search finds, and what an upgrade Quality starts causes (a search, a
+# watchlist entry or monitoring can start one where automatic upgrades are allowed)
+ASSESSED = ("quality.profile_violation", "quality.target_achieved")
+FOUND = ("quality.upgrade_available", "quality.fallback_available", "quality.approval_required")
+UPGRADED = ("quality.upgrade_started", "quality.upgrade_completed", "quality.upgrade_failed",
+            "quality.preferred_changed", "quality.backup_created", "quality.backup_failed",
+            "quality.backup_quota_reached", *ASSESSED)  # fmt: skip
 
 
 # --- helpers ------------------------------------------------------------------------------------------------------
@@ -147,6 +155,23 @@ def _backup(ctx: RunContext, user: User | None, value: Any) -> Any:
     return found
 
 
+def _downloads(ctx: RunContext, candidate: Any) -> bool:
+    """Whether approving ``candidate`` starts a download (a source's file, no upgrade of it on its way yet). Such an
+    approval counts toward the workflow's downloads per day (``daily_acquisitions``, as ``quota = "acquisition"``
+    does for the acquisition actions; rejections and files already here don't count): refused with
+    ``limit_reached:daily_acquisitions`` when none are left today."""
+    from sonara.services.flow import engine
+    from sonara.services.quality import jobs
+    from sonara.services.quality.base import track_key
+
+    if candidate.source not in ("provider", "module") or jobs.active(ctx.db, track_key(candidate.track_id)):
+        return False
+    if not ctx.test and engine.quota_reached(ctx.db, ctx.workflow, ctx.settings, "acquisition", ctx.now):
+        raise StepError("limit_reached:daily_acquisitions",
+                        "The workflow reached its daily limit of acquisition actions.", retry=False)  # fmt: skip
+    return True
+
+
 class _Action(NodeType):
     category = "action"
     group = GROUP
@@ -222,7 +247,7 @@ class AnalyzeQuality(_JobAction):
                            help="Off: only the file that plays (the preferred present one)."), WAIT, WAIT_FOR,
               AS_USER)  # fmt: skip
     produces = JOB_PRODUCES
-    emits = ("quality.analysis_completed", "quality.analysis_failed", "quality.suspected_transcode")
+    emits = ("quality.analysis_completed", "quality.analysis_failed", "quality.suspected_transcode", *ASSESSED)  # fmt: skip
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Analyze the audio quality of {quote(title(ctx, config.get('track_id')))}"
@@ -258,7 +283,7 @@ class VerifyQuality(_JobAction):
                            options=tuple(Option(level, LEVEL_LABELS[level]) for level in LEVELS)),
               WAIT, WAIT_FOR, AS_USER)  # fmt: skip
     produces = JOB_PRODUCES
-    emits = ("quality.integrity_failed",)
+    emits = ("quality.integrity_failed", *ASSESSED)
     lease_s = 1800
 
     def check(self, config: dict[str, Any], scope: str) -> list[tuple[str | None, str]]:
@@ -297,7 +322,7 @@ class SearchUpgrade(_JobAction):
     icon = "search"
     fields = (TRACK, WAIT, WAIT_FOR, AS_USER)
     produces = (*JOB_PRODUCES, Produced("searches_left", "number", "Searches left today"))
-    emits = ("quality.upgrade_available", "quality.fallback_available", "quality.approval_required")
+    emits = (*FOUND, *UPGRADED)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Search for a better asset of {quote(title(ctx, config.get('track_id')))}"
@@ -332,6 +357,7 @@ class RequestUpgrade(_Action):
               AS_USER)  # fmt: skip
     produces = (Produced("watch_id", "text", "Watchlist entry"), Produced("status", "text", "Entry status"),
                 Produced("request_only", "boolean", "Only a request (no downloads)"))  # fmt: skip
+    emits = (*FOUND, *UPGRADED)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Request a better asset of {quote(title(ctx, config.get('track_id')))}"
@@ -360,7 +386,7 @@ class SetQualityMonitoring(_Action):
     person_required = True
     fields = (TRACK, Field("enabled", "Monitoring", "boolean", default=True, expressions=False), AS_USER)
     produces = (Produced("track_id", "text", "Track"), Produced("monitoring", "text", "Monitoring"))
-    emits = ()
+    emits = (*FOUND, *UPGRADED)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         verb = "Monitor" if config.get("enabled", True) else "Stop monitoring"
@@ -373,7 +399,7 @@ class SetQualityMonitoring(_Action):
         found = track_of(ctx, config.get("track_id"))
         with errors():
             if config.get("enabled", True):
-                watch.enable_monitoring(ctx.db, user, found.id, mode="manual")
+                watch.enable_monitoring(ctx.db, user, found.id, mode="manual", origin=origin())
                 state = "manual"
             else:
                 watch.disable_monitoring(ctx.db, user, found.id)
@@ -400,14 +426,18 @@ class QualityReport(_Action):
         return f"Summarize quality over the last {config.get('period') or 'week'}"
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
+        from sonara.services import restrictions
         from sonara.services.quality import digest
 
         user = acting(ctx, config, "quality.use")
         period = str(config.get("period") or "week")
         if period not in digest.PERIODS:
             raise StepError("config_invalid", "Choose a period.", retry=False)
+        # counted as the person it acts for sees the library (a system workflow acting as Sonara: the whole library)
+        scope = restrictions.scoped(ctx.db, user) if user is not None else nullcontext()
         with errors():
-            report = digest.report(ctx.db, period=period, now=ctx.now)
+            with scope:
+                report = digest.report(ctx.db, period=period, now=ctx.now)
             sent = digest.send_report(ctx.db, report, user=user) if config.get("send") else 0
         return NodeResult(output={"report": report, "sent": sent})
 
@@ -437,6 +467,7 @@ class AssignQualityProfile(_Shared):
         AS_USER,
     )  # fmt: skip
     produces = (Produced("assignment_id", "text", "Assignment"), Produced("target", "text", "Target"))
+    emits = ASSESSED
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Set the quality profile of the {str(config.get('target') or 'track').replace('_', ' ')}"
@@ -500,7 +531,9 @@ class DecideCandidate(_Shared):
     label = "Approve or reject an upgrade candidate"
     description = "Approves a candidate (Sonara verifies the file, checks it is the same recording and mastering, " \
                   "backs up the current asset and only then replaces it) or rejects it (permanently: never offered " \
-                  "again). Cross-mastering replacements are never automatic: they wait for a person."  # fmt: skip
+                  "again). Cross-mastering replacements are never automatic: they wait for a person. Approving a " \
+                  "candidate that downloads counts toward the workflow's downloads per day, and the download is " \
+                  "automatic: only from authorized sources, within the shared automatic acquisition limits."  # fmt: skip
     icon = "git-pull-request"
     person_required = True
     fields = (
@@ -514,8 +547,7 @@ class DecideCandidate(_Shared):
     )  # fmt: skip
     produces = (Produced("candidate_id", "text", "Candidate"), Produced("decision", "text", "Decision"),
                 Produced("quality_job_id", "text", "Upgrade job (approved)"))  # fmt: skip
-    emits = ("quality.upgrade_started", "quality.upgrade_completed", "quality.upgrade_failed",
-             "quality.approval_required", "quality.preferred_changed", "quality.backup_created")  # fmt: skip
+    emits = (*UPGRADED, "quality.approval_required")
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"{'Approve' if config.get('decision', 'approve') == 'approve' else 'Reject'} the upgrade candidate"
@@ -530,8 +562,12 @@ class DecideCandidate(_Shared):
         job_id = None
         with errors():
             if decision == "approve":
+                downloads = _downloads(ctx, candidate)
                 job = candidates.approve(ctx.db, user, candidate)
                 job_id = str(job.id)
+                if downloads:  # counted once the step completes, like the acquisition actions
+                    ctx.step.quota = "acquisition"
+                    ctx.db.flush()
             elif decision == "reject":
                 candidates.reject(ctx.db, user, candidate, permanently=bool(config.get("permanently")),
                                   reason=expr.to_text(config.get("reason")).strip()[:500] or None)  # fmt: skip
@@ -553,7 +589,7 @@ class SetPreferredAsset(_Shared):
     fields = (TRACK, Field("audio_file_id", "Audio file", "text",
                            help="One of the track's present files; empty: let Sonara choose again."), AS_USER)  # fmt: skip
     produces = (Produced("track_id", "text", "Track"), Produced("audio_file_id", "text", "Preferred file"))
-    emits = ("quality.preferred_changed",)
+    emits = ("quality.preferred_changed", *ASSESSED)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Change the preferred file of {quote(title(ctx, config.get('track_id')))}"
@@ -575,16 +611,17 @@ class SetPreferredAsset(_Shared):
 
 
 @node
-class BackupAsset(_Shared):
+class BackupAsset(_JobAction, _Shared):
     type = "action.quality.backup"
     label = "Back up audio file"
-    description = "Makes a protected, checksum-verified copy of a track's preferred file where Sonara Storage " \
-                  "routes audio backups (fails when no backup location is set up or the quota is full)."  # fmt: skip
+    description = "Queues a protected, checksum-verified copy of a track's preferred file where Sonara Storage " \
+                  "routes audio backups; a worker copies and verifies it. Fails at once when no backup location " \
+                  "is set up; while the location is full, can't be reached or the transfer budget is reached, the " \
+                  "backup waits."  # fmt: skip
     icon = "archive"
-    fields = (TRACK, AS_USER)
-    produces = (Produced("backup_id", "text", "Backup"), Produced("state", "text", "Backup state"))
+    fields = (TRACK, WAIT, WAIT_FOR, AS_USER)
+    produces = (*JOB_PRODUCES, Produced("backup_id", "text", "Backup (when waited for)"))
     emits = ("quality.backup_created", "quality.backup_failed", "quality.backup_quota_reached")
-    lease_s = 1800
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Back up the file of {quote(title(ctx, config.get('track_id')))}"
@@ -599,10 +636,14 @@ class BackupAsset(_Shared):
         if audio is None or audio.status != "present":
             raise StepError("not_found", "The track has no present audio file to back up.", retry=False)
         with errors():
-            backup = backups.create(ctx.db, audio, reason="manual", user=user)
-        return NodeResult(
-            output={"backup_id": str(backup.id), "state": backup.state, "track_id": str(found.id)}
-        )
+            job = backups.request_backup(ctx.db, user, audio, origin=origin())
+        return self.finish(ctx, config, job, track_id=str(found.id), backup_id=None)
+
+    def _check(self, ctx: RunContext, data: dict[str, Any]) -> NodeResult:
+        result = super()._check(ctx, data)
+        if result.wait is None and isinstance(result.output, dict):
+            result.output["backup_id"] = (result.output.get("result") or {}).get("backup_id")
+        return result
 
 
 @node
@@ -632,19 +673,21 @@ class VerifyBackup(_Shared):
 
 
 @node
-class RestoreAsset(_Shared):
+class RestoreAsset(_JobAction, _Shared):
     type = "action.quality.restore"
     label = "Restore previous audio file"
     description = "Brings a track's previous asset back from its verified backup and makes it preferred again " \
                   "(after verifying the copy). The current file stays, unless you choose to retire it (retired " \
-                  "files are kept, never deleted)."  # fmt: skip
+                  "files are kept, never deleted). With “Wait until it finishes”, a restore that fails fails the " \
+                  "step."  # fmt: skip
     icon = "history"
     fields = (TRACK, Field("backup_id", "Backup", "text", default="{{trigger.backup_id}}",
                            help="Empty: the track's most recent verified backup."),
               Field("retire_current", "Retire the current file", "boolean", default=False, expressions=False),
-              AS_USER)  # fmt: skip
-    produces = (Produced("quality_job_id", "text", "Quality job id"), Produced("state", "text", "Job state"))
-    emits = ("quality.rollback_completed", "quality.preferred_changed")
+              WAIT, WAIT_FOR, AS_USER)  # fmt: skip
+    produces = JOB_PRODUCES
+    emits = ("quality.rollback_completed", "quality.preferred_changed", "quality.backup_created",
+             "quality.backup_failed", "quality.backup_quota_reached", *ASSESSED)  # fmt: skip
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         return f"Restore the previous file of {quote(title(ctx, config.get('track_id')))}"
@@ -658,7 +701,7 @@ class RestoreAsset(_Shared):
         with errors():
             job = rollback.start(ctx.db, user, track_id=found.id, backup_id=backup_id,
                                  retire_current=bool(config.get("retire_current")), origin=origin())  # fmt: skip
-        return NodeResult(output={**_job_out(job), "track_id": str(found.id)})
+        return self.finish(ctx, config, job, track_id=str(found.id))
 
 
 __all__ = ["GROUP", "LEVELS"]

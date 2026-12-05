@@ -19,7 +19,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
-    from sonara.models import AudioBackup, QualityJob, QualityUpgradeCandidate, User
+    from sonara.models import AudioBackup, QualityJob, QualityUpgradeCandidate, RecordingQualityStatus, User
 
 KEYS = ("tier_key", "tier_kind", "compliance", "temporary", "accepted_permanently", "integrity_status",
         "authenticity", "lossless", "verified_lossless", "codec", "bitrate_kbps", "sample_rate_hz", "bit_depth",
@@ -40,7 +40,7 @@ def entity(db: Session, track_id: uuid.UUID) -> dict[str, Any]:
     track = db.get(Track, track_id)
     if track is None:
         return out
-    status = db.get(RecordingQualityStatus, track_id)
+    status = _current_status(db, track_id, db.get(RecordingQualityStatus, track_id))
     if status is not None:
         out.update({"tier_key": status.tier_key, "tier_kind": status.tier_kind, "compliance": status.compliance,
                     "temporary": status.temporary, "accepted_permanently": status.accepted_permanently,
@@ -66,6 +66,29 @@ def entity(db: Session, track_id: uuid.UUID) -> dict[str, Any]:
     out["verified_backup"] = bool(db.scalar(select(exists().where(AudioBackup.track_id == track_id,
                                                                   AudioBackup.state == "verified"))))  # fmt: skip
     return out
+
+
+def _current_status(db: Session, track_id: uuid.UUID, row: RecordingQualityStatus | None,
+                    ) -> RecordingQualityStatus | None:  # fmt: skip
+    """The recording's status row, assessed again first when it's out of date the way ``GET /tracks/{id}/quality``
+    does it (QP's ``status.refresh``): a dirty row (its files, analysis or profile changed), or no row yet while a
+    shared profile applies (a track imported since the last housekeeping pass). In a savepoint, so a workflow's
+    condition never leaves a half-written assessment behind."""
+    from sonara.models import RecordingQualityStatus
+    from sonara.services.quality import profiles
+    from sonara.services.quality import status as quality_status
+    from sonara.services.quality.base import NotSupported
+
+    try:
+        if row is None and profiles.effective(db, [track_id])[track_id].profile_id is None:
+            return None
+        if row is not None and not row.dirty:
+            return row
+        with db.begin_nested():
+            quality_status.refresh(db, [track_id])
+    except NotSupported:
+        return row
+    return db.get(RecordingQualityStatus, track_id)
 
 
 def visible_to(db: Session, viewer: User | None, track_id: uuid.UUID | None) -> bool:
@@ -95,11 +118,12 @@ def candidate_values(candidate: QualityUpgradeCandidate) -> dict[str, Any]:
             "created_at": candidate.created_at.isoformat() if candidate.created_at else None}  # fmt: skip
 
 
-def backup_values(backup: AudioBackup) -> dict[str, Any]:
-    """The ``quality_backup`` entity (``backup_id``): a protected copy of a replaced asset (no paths or keys)."""
+def backup_values(backup: AudioBackup, *, locations: bool = True) -> dict[str, Any]:
+    """The ``quality_backup`` entity (``backup_id``): a protected copy of a replaced asset (no paths or keys).
+    ``locations``: the location's name, only for viewers who see storage locations (``backups.sees_locations``)."""
     return {"id": str(backup.id), "track_id": str(backup.track_id) if backup.track_id else None,
             "audio_file_id": str(backup.audio_file_id) if backup.audio_file_id else None, "state": backup.state,
-            "protection": backup.protection, "reason": backup.reason, "location_name": backup.location_name,
+            "protection": backup.protection, "reason": backup.reason, "location_name": backup.location_name if locations else None,
             "size_bytes": backup.size_bytes, "original_tier": backup.original_tier, "verify_ok": backup.verify_ok,
             "verified_at": backup.verified_at.isoformat() if backup.verified_at else None,
             "retain_until": backup.retain_until.isoformat() if backup.retain_until else None,

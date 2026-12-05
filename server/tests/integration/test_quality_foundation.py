@@ -611,10 +611,11 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     db.commit()
     result = tasks.reconcile.run()
     assert result == {
+        "upgrades_swept": 0,
         "assignments_pruned": 0,
         "history_removed": 0,
         "status_refreshed": 0,
-    }  # nothing assigned
+    }  # nothing assigned, no upgrade left anything behind
     # something is watched, but monitoring is off on the server: no search
     assert tasks.monitor.run() == {"skipped": "nothing_to_do"}
     db.execute(text("INSERT INTO system_settings (key, value) VALUES ('quality', CAST(:v AS jsonb)) "

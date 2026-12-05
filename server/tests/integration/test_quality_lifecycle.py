@@ -43,6 +43,7 @@ from sonara.models import (
     TrackLyrics,
     User,
 )
+from sonara.services.acquisition import admin_any_source as real_admin_any_source
 from sonara.services.library import catalog, scanner
 from sonara.services.quality import assets, backups, jobs, upgrade
 from sonara.services.quality.base import QualityConflict
@@ -679,6 +680,13 @@ def test_choosing_the_preferred_file(lab: Lab, db: Session) -> None:
     assert "preference_changed" in _history(db, lab.track_id)
     cleared = lab.admin.put(f"{API}/tracks/{lab.track_id}/preferred-audio-file", json={"audio_file_id": None})
     assert cleared.status_code == 200 and cleared.json()["preferred_audio_file_id"] is None
+    playing, changes = cleared.json()["primary_audio_file_id"], len(_events(lab, "quality.preferred_changed"))
+    pinned = lab.admin.put(
+        f"{API}/tracks/{lab.track_id}/preferred-audio-file", json={"audio_file_id": playing}
+    )
+    assert pinned.status_code == 200 and pinned.json()["preferred_audio_file_id"] == playing
+    # pinning the file that already plays changes nothing that plays: no quality.preferred_changed
+    assert len(_events(lab, "quality.preferred_changed")) == changes
     other = lab.admin.put(
         f"{API}/tracks/{lab.track_id}/preferred-audio-file", json={"audio_file_id": str(uuid.uuid4())}
     )
@@ -710,6 +718,52 @@ def test_one_upgrade_per_recording(lab: Lab, db: Session, seams: Seams) -> None:
     assert "upgrade_cancelled" in _history(db, lab.track_id)
     seams.mastering = "same"
     assert _drive(db, _start(db, second).id).state == "completed"
+
+
+def test_an_upgrade_a_workflow_approved_downloads_as_automatic(lab: Lab, db: Session,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """Flow's rule: every download a workflow asks for is automatic. An upgrade a workflow's step approved (its job
+    carries the step's origin) never skips the authorized sources, even for an administrator who may, and waits for
+    room in the shared automatic acquisition limits; approval still follows the person it acts for."""
+    from sonara.models import AcquisitionSource
+    from sonara.services import acquisition
+    from sonara.services.settings import CollectionSettings
+
+    # administrators may skip the list (the real check, not the suite's stand-in)
+    monkeypatch.setattr(acquisition, "admin_any_source", real_admin_any_source)
+    flow = {"execution_id": str(uuid.uuid4()), "workflow_id": str(uuid.uuid4()),
+            "correlation_id": str(uuid.uuid4()), "depth": 0, "ancestry": [], "test": False}  # fmt: skip
+    admin = _admin(db)
+    # no authorized source: the administrator may skip the list (admins_any_source), a workflow never does
+    db.execute(text("UPDATE acquisition_sources SET revoked_at = now()"))
+    db.commit()
+    first = _candidate(db, lab.track_id)
+    job = upgrade.start(db, first, user=admin, origin=flow)
+    db.commit()
+    job = _drive(db, job.id)
+    assert job.state == "failed" and "not authorized" in (job.error or ""), job.error
+    assert db.scalar(select(func.count()).select_from(DownloadJob)) == 0
+    db.execute(text("UPDATE acquisition_sources SET revoked_at = NULL"))
+    # the shared automatic limits are used up: it waits, it doesn't go past them
+    put_group(db, "collections", CollectionSettings(max_auto_acquisitions_per_day=0,
+                                                   max_auto_acquisitions_per_user_day=0))  # fmt: skip
+    db.commit()
+    second = _candidate(db, lab.track_id, V2)
+    job = upgrade.start(db, second, user=admin, origin=flow)
+    db.commit()
+    job = _drive(db, job.id)
+    assert (job.state, job.waiting_for) == ("waiting", "budget")
+    assert db.scalar(select(func.count()).select_from(DownloadJob)) == 0
+    # room again: it downloads as an automatic acquisition, requested for the person
+    put_group(db, "collections", CollectionSettings())
+    jobs.wake(db, job)
+    db.commit()
+    assert _drive(db, job.id).state == "completed"
+    download = db.scalar(select(DownloadJob))
+    assert download is not None and download.automatic is True and download.requested_by_id == admin.id
+    assert download.origin["kind"] == "quality_upgrade" and download.origin["automatic"] is True
+    assert db.scalar(select(func.count()).select_from(AcquisitionSource).where(
+        AcquisitionSource.revoked_at.is_(None))) == 1  # fmt: skip
 
 
 class Crash(BaseException):
@@ -826,6 +880,41 @@ def test_a_job_reconcile_gave_up_on_is_undone_by_the_sweep(lab: Lab, db: Session
     assert not [p for p in lab.managed.rglob("*") if p.is_file() and p.name != "Song.mp3"]
 
 
+def test_the_housekeeping_pass_sweeps_an_abandoned_upgrade(lab: Lab, db: Session,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """What an upgrade a dead worker abandoned left behind is undone by ``quality.reconcile`` (every 10 minutes),
+    without waiting for another upgrade or the backup pass (off by default)."""
+    from sonara.services.quality import assets as asset_service
+    from sonara.worker import tasks_quality as tasks
+
+    def crash(*args: Any, **kwargs: Any) -> Any:
+        raise Crash("promote")
+
+    real_promote = asset_service.promote
+    monkeypatch.setattr(asset_service, "promote", crash)
+    job = _start(db, _candidate(db, lab.track_id))
+    with pytest.raises(Crash):
+        _drive(db, job.id)
+    db.execute(text("UPDATE quality_jobs SET heartbeat_at = now() - interval '1 hour', attempts = 3 WHERE id = :id"),
+               {"id": job.id})  # fmt: skip
+    db.commit()
+    db.expire_all()
+    jobs.reconcile(db)
+    db.commit()
+    monkeypatch.setattr(asset_service, "promote", real_promote)
+    assert quality_settings(db).backup_maintenance_enabled is False
+    assert upgrade.leftovers(db) is True
+    assert tasks.reconcile.run()["upgrades_swept"] == 1
+    db.expire_all()
+    assert upgrade.leftovers(db) is False
+    assert tasks.reconcile.run()["upgrades_swept"] == 0
+    files = _files(db, lab.track_id)
+    assert [f.id for f in files] == [lab.audio_id] and files[0].status == "present"
+    assert db.scalar(select(AudioBackup.state)) == "deleted"  # the redundant backup it made went
+    assert not assets.staging_dir(job.id).exists()
+    assert not [p for p in lab.managed.rglob("*") if p.is_file() and p.name != "Song.mp3"]
+
+
 def test_storage_outages_pause_instead_of_failing(lab: Lab, db: Session, seams: Seams) -> None:
     """QM6: a file that can't be read now, or a backup location that can't be reached, waits ("storage"); never
     "corrupt", never a change."""
@@ -847,6 +936,26 @@ def test_storage_outages_pause_instead_of_failing(lab: Lab, db: Session, seams: 
     jobs.wake(db, db.get(QualityJob, job.id))  # type: ignore[arg-type]
     db.commit()
     assert _drive(db, job.id).state == "completed"
+
+
+def test_backups_wait_while_background_backups_are_paused(lab: Lab, db: Session) -> None:
+    """Phase 34: a backup copy is background work. While background backups are paused (by a person or a workflow,
+    such as Quality Budget Protection), the upgrade waits ("storage"), copies nothing and changes nothing; it goes on
+    once they may run again."""
+    from sonara.services.storage import background
+
+    background.pause(db, ["backups"], until=None, reason="quality budget protection")
+    db.commit()
+    job = _drive(db, _start(db, _candidate(db, lab.track_id)).id)
+    assert job.state == "waiting" and job.waiting_for == "storage", (job.state, job.waiting_for, job.error)
+    assert db.scalar(select(func.count()).select_from(AudioBackup)) == 0
+    assert [f.status for f in _files(db, lab.track_id)] == ["present"]
+    background.resume(db, ["backups"])
+    db.commit()
+    jobs.wake(db, db.get(QualityJob, job.id))  # type: ignore[arg-type]
+    db.commit()
+    assert _drive(db, job.id).state == "completed"
+    assert db.scalar(select(AudioBackup.state)) == "verified"
 
 
 # --- retention and cleanup ----------------------------------------------------------------------------------------

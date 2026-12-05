@@ -25,7 +25,7 @@ export type ReviewReason = (typeof REVIEW_REASONS)[number];
 export const WATCH_STATUSES = ["active", "paused", "satisfied", "stopped", "exhausted"] as const;
 export type WatchStatus = (typeof WATCH_STATUSES)[number];
 
-export const WATCH_REASONS = ["requested", "collection", "flow", "integrity", "suspected_transcode", "mastering", "temporary_fallback", "below_target"] as const;
+export const WATCH_REASONS = ["requested", "collection", "flow", "mastering", "temporary_fallback", "below_target"] as const;
 export type WatchReason = (typeof WATCH_REASONS)[number];
 
 export type Monitoring = "off" | "manual" | "auto";
@@ -342,8 +342,6 @@ export const WATCH_REASON_LABELS: Record<WatchReason, string> = {
   requested: "Requested",
   collection: "For a collection",
   flow: "By a workflow",
-  integrity: "Integrity problem",
-  suspected_transcode: "Suspected transcode",
   mastering: "Mastering",
   temporary_fallback: "Temporary fallback",
   below_target: "Below its target",

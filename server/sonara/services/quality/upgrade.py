@@ -562,7 +562,9 @@ def _acquiring(db: Session, job: QualityJob, candidate: QualityUpgradeCandidate,
             raise _Fail("staging_lost", "The downloaded file is gone from staging.")
         raise _Wait("acquisition", POLL_DOWNLOAD, "Downloading the better file.")
     creator = _creator(db, job)
-    automatic = creator is None
+    # Sonara's own upgrade, or a workflow's (Flow's rule: every download a workflow asks for is automatic, so the
+    # authorized sources always apply and it counts against the shared automatic limiter); approval follows the person
+    automatic = creator is None or bool((job.origin or {}).get("execution_id"))
     if creator is not None and not creator.has_permission("acquisition.request"):
         raise _Fail("forbidden", "Upgrades that download a file need permission to request downloads.")
     artist = ", ".join(a.name for a in track.primary_artists) or None
@@ -1040,23 +1042,40 @@ def _ended_long_ago(state: str, finished_at: Any, updated_at: Any, before: Any) 
     return state == "failed" or (finished_at or updated_at) < before
 
 
+def _abandoned(before: Any) -> tuple[Any, ...]:
+    """Upgrade jobs that ended without undoing what they started (failed, or cancelled before ``before``)."""
+    from sqlalchemy import func
+
+    return (QualityJob.kind == "upgrade", QualityJob.state.in_(("failed", "cancelled")),
+            QualityJob.intent["undone"].is_(None), QualityJob.intent["promoted"].is_(None),
+            QualityJob.intent["done"].is_(None),
+            (QualityJob.state == "failed") | (func.coalesce(QualityJob.finished_at, QualityJob.updated_at) < before))  # fmt: skip
+
+
+def leftovers(db: Session) -> bool:
+    """Whether :func:`sweep` has anything to do: an abandoned upgrade job, a backup a rollback left ``restoring`` or
+    a staging folder. The cheap guard the ``quality.reconcile`` pass checks (indexed lookups and one folder listing)."""
+    from sqlalchemy import exists
+
+    if db.scalar(select(exists().where(*_abandoned(utcnow() - jobs.STALE_AFTER)))):
+        return True
+    if db.scalar(select(exists().where(AudioBackup.state == "restoring"))):
+        return True
+    with contextlib.suppress(OSError):
+        root = assets.staging_root()
+        return root.is_dir() and any(root.iterdir())
+    return False
+
+
 def sweep(db: Session, *, limit: int = 50) -> int:
     """Undo what failed or cancelled upgrades left behind (a job cancelled while it waited never runs its handler
     again; a job reconcile gave up on never undid itself), reset backups a dead rollback left ``restoring``, and remove
-    staging folders of jobs that ended. Returns how many jobs were cleaned up. Commits (called by the upgrade handler
-    and the ``quality.backups`` pass, never inside someone else's transaction)."""
-    from sqlalchemy import func
-
+    staging folders of jobs that ended. Returns how many jobs were cleaned up. Commits (called by the upgrade handler,
+    the ``quality.reconcile`` pass when :func:`leftovers` says so, and the ``quality.backups`` pass, never inside
+    someone else's transaction)."""
     cleaned = 0
     before = utcnow() - jobs.STALE_AFTER
-    for job in db.scalars(select(QualityJob).where(QualityJob.kind == "upgrade",
-                                                   QualityJob.state.in_(("failed", "cancelled")),
-                                                   QualityJob.intent["undone"].is_(None),
-                                                   QualityJob.intent["promoted"].is_(None),
-                                                   QualityJob.intent["done"].is_(None),
-                                                   (QualityJob.state == "failed")
-                                                   | (func.coalesce(QualityJob.finished_at, QualityJob.updated_at)
-                                                      < before))
+    for job in db.scalars(select(QualityJob).where(*_abandoned(before))
                           .order_by(QualityJob.finished_at.desc().nulls_last()).limit(limit)):  # fmt: skip
         try:
             _undo(db, job)
@@ -1085,4 +1104,4 @@ def sweep(db: Session, *, limit: int = 50) -> int:
     return cleaned
 
 
-__all__ = ["ORIGIN_KIND", "STRATEGIES", "cancel", "on_download_finished", "start"]
+__all__ = ["ORIGIN_KIND", "STRATEGIES", "cancel", "leftovers", "on_download_finished", "start", "sweep"]

@@ -1035,12 +1035,13 @@ def _quality_candidate(db: Session, candidate_id: uuid.UUID, viewer: User | None
 @entity("quality_backup", keys=("backup_id",), label="Audio backup")
 def _quality_backup(db: Session, backup_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
     from sonara.models import AudioBackup
+    from sonara.services.quality import backups
     from sonara.services.quality import flow as quality_flow
 
     found = db.get(AudioBackup, backup_id)
     if found is None or not quality_flow.visible_to(db, viewer, found.track_id):
         return None
-    return quality_flow.backup_values(found)
+    return quality_flow.backup_values(found, locations=viewer is None or backups.sees_locations(viewer))
 
 
 @entity("quality_job", keys=("quality_job_id",), label="Quality job")

@@ -202,6 +202,121 @@ def test_quality_fields_and_entities_are_registered() -> None:
         assert kind in entities.ENTITIES and key in entities.ENTITIES[kind].keys
 
 
+def test_quality_actions_list_what_they_can_cause() -> None:
+    """``emits`` (Flow's loop warnings) lists what each action can cause: what its job emits, a re-assessment of the
+    recording, and everything an upgrade Quality starts emits where a search, a request or monitoring can start one."""
+    from sonara.services.flow.nodes import get
+    from sonara.services.quality import events
+
+    assessed = {"quality.profile_violation", "quality.target_achieved"}
+    upgraded = {"quality.upgrade_started", "quality.upgrade_completed", "quality.upgrade_failed",
+                "quality.preferred_changed", "quality.backup_created", "quality.backup_failed",
+                "quality.backup_quota_reached"} | assessed  # fmt: skip
+    found = {"quality.upgrade_available", "quality.fallback_available", "quality.approval_required"}
+    emits = {}
+    for type_name in (*ASKING, *SHARED):
+        spec = get(type_name)
+        assert spec is not None, type_name
+        assert set(spec.emits) <= set(events.HOOK), type_name
+        emits[type_name] = set(spec.emits)
+    for asking in (
+        "action.quality.search_upgrade",
+        "action.quality.request_upgrade",
+        "action.quality.monitor",
+    ):
+        assert emits[asking] == found | upgraded, asking
+    assert emits["action.quality.decide_candidate"] == upgraded | {"quality.approval_required"}
+    for reassessing in ("action.quality.analyze", "action.quality.verify", "action.quality.assign_profile",
+                        "action.quality.set_preferred", "action.quality.restore"):  # fmt: skip
+        assert assessed <= emits[reassessing], reassessing
+    assert {"quality.rollback_completed", "quality.backup_created"} <= emits["action.quality.restore"]
+    assert emits["action.quality.report"] == set()
+
+
+def test_quality_entities_offer_their_fields_for_autocomplete() -> None:
+    """Trigger payloads with a candidate, a backup or a job offer the entity's fields (``ENTITY_PRODUCES``), exactly
+    the ones the entity has; a track offers its quality fields too."""
+    from sonara.models import AudioBackup, QualityJob, QualityUpgradeCandidate
+    from sonara.services.flow.nodes.triggers import ENTITY_PRODUCES
+    from sonara.services.quality import flow as quality_flow
+
+    values = {
+        "quality_candidate": quality_flow.candidate_values(QualityUpgradeCandidate(id=uuid.uuid4(), track_id=uuid.uuid4())),
+        "quality_backup": quality_flow.backup_values(AudioBackup(id=uuid.uuid4())),
+        "quality_job": quality_flow.job_values(QualityJob(id=uuid.uuid4())),
+    }  # fmt: skip
+    for kind, row in values.items():
+        assert {path for path, _, _ in ENTITY_PRODUCES[kind]} == set(row), kind
+    track = {path for path, _, _ in ENTITY_PRODUCES["track"]}
+    for key in ("quality_tier", "quality_compliance", "integrity_status", "authenticity", "has_verified_backup",
+                "quality_profile_id", "effective_bit_depth"):  # fmt: skip
+        assert key in track, key
+
+
+def test_quality_system_values_need_quality_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``system.quality_searches_left`` and ``system.backup_room_bytes`` are Quality information: empty for an owner
+    without ``quality.use``, as the track's quality fields are."""
+    from sonara.core.timeutil import utcnow
+    from sonara.services.flow import context, fields  # noqa: F401  (registers the system values)
+    from sonara.services.quality import flow as quality_flow
+
+    monkeypatch.setattr(quality_flow, "searches_left", lambda db: 7)
+    monkeypatch.setattr(quality_flow, "backup_room_bytes", lambda db: 1024)
+
+    def values(owner: Any) -> tuple[Any, Any]:
+        ctx = context.EvalContext(object(), owner, utcnow(), context.RootScope({}), None)  # type: ignore[arg-type]
+        return (context.SYSTEM_VALUES["quality_searches_left"](ctx),
+                context.SYSTEM_VALUES["backup_room_bytes"](ctx))  # fmt: skip
+
+    assert values(None) == (7, 1024)  # system workflows
+    assert values(SimpleNamespace(has_permission=lambda code: code == "quality.use")) == (7, 1024)
+    assert values(SimpleNamespace(has_permission=lambda code: False)) == (None, None)
+
+
+def test_quality_backups_wait_for_background_transfers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Phase 34: a backup copy waits while background backups are paused, and, on a location that isn't on this
+    server, while its cost restriction, a budget flag or a transfer allowance pauses background work."""
+    from sonara.services.quality import backups
+    from sonara.services.storage import background, costs
+
+    paused: list[str | None] = [None]
+    monkeypatch.setattr(
+        background, "blocked_reason", lambda db, kind: paused[0] if kind == "backups" else None
+    )
+    monkeypatch.setattr(
+        costs, "background_block_reason", lambda db, location: "a cost or traffic limit was reached"
+    )
+    local = SimpleNamespace(provider=SimpleNamespace(kind="local"))
+    cloud = SimpleNamespace(provider=SimpleNamespace(kind="s3"))
+    assert backups.transfer_paused(None, local) is None  # type: ignore[arg-type]
+    assert backups.transfer_paused(None, cloud) == "a cost or traffic limit was reached"  # type: ignore[arg-type]
+    paused[0] = f"{background.WAIT_PREFIX}background transfers are paused (budget)."
+    assert backups.transfer_paused(None, local) == "background transfers are paused (budget)"  # type: ignore[arg-type]
+
+
+def test_backup_and_restore_actions_can_wait_for_their_jobs() -> None:
+    from sonara.services.flow.nodes import get
+
+    for type_name in ("action.quality.backup", "action.quality.restore"):
+        spec = get(type_name)
+        assert spec is not None, type_name
+        assert {"wait", "wait_timeout"} <= {f.key for f in spec.fields}, type_name
+        assert {"quality_job_id", "state", "kind", "result"} <= {p.path for p in spec.produces}, type_name
+
+
+def test_variant_profile_placeholders_name_a_default_profile() -> None:
+    """The variant actions suggest a profile key that exists on a new server (templates copy it)."""
+    from sonara.services.flow.nodes import get
+    from sonara.services.settings import StreamingSettings
+
+    keys = {p.key for p in StreamingSettings().variant_profiles}
+    for type_name in ("action.storage.generate_variant", "action.collection.generate_variants"):
+        spec = get(type_name)
+        assert spec is not None, type_name
+        profile = next(f for f in spec.fields if f.key == "profile")
+        assert profile.placeholder in keys, type_name
+
+
 def test_audio_quality_trusts_measured_bit_depth_over_the_header() -> None:
     from sonara.services.flow.entities import audio_quality
 

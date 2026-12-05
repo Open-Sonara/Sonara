@@ -58,9 +58,9 @@ def _scans_on(db: Session) -> bool:
 
 
 def _watched(db: Session) -> bool:
-    from sonara.services.quality.base import anything_watched, settings
+    from sonara.services.quality.base import anything_to_monitor, settings
 
-    return settings(db).monitoring_enabled and anything_watched(db)
+    return settings(db).monitoring_enabled and anything_to_monitor(db)
 
 
 def _backups(db: Session) -> bool:
@@ -113,16 +113,34 @@ def digest(entity_id: str | None = None) -> dict[str, Any]:
     return _scheduled("quality.digest", entity_id, _digests_on, digest_service.run)
 
 
+def _sweep_upgrades(db: Session) -> int:
+    """Undo what failed or cancelled upgrades left behind (``upgrade.sweep``), so it doesn't wait for the next upgrade
+    or the backup pass (off by default). The sweep commits, so it works in a session of its own, never inside the
+    pass's savepoint; a sweep that fails is logged and doesn't hold up the rest of the housekeeping."""
+    from sonara.services.quality import upgrade
+
+    if not upgrade.leftovers(db):
+        return 0
+    try:
+        with session_scope() as own:
+            return upgrade.sweep(own)
+    except Exception:
+        logger.exception("quality housekeeping: upgrade leftovers not swept")
+        return 0
+
+
 @celery_app.task(name="quality.reconcile", queue="default")
 def reconcile(entity_id: str | None = None) -> dict[str, Any]:
-    """Housekeeping (always on, cheap): assignments whose target was deleted, dirty status rows (QP's refresher, once
-    built) and history retention (``quality.history_days``). Durable jobs are reconciled by the scheduler itself."""
+    """Housekeeping (always on, cheap): what abandoned upgrades left behind (``upgrade.sweep``, only when
+    ``upgrade.leftovers`` finds something), assignments whose target was deleted, dirty status rows (QP's refresher)
+    and history retention (``quality.history_days``). Durable jobs are reconciled by the scheduler itself."""
     from sonara.services.quality import assign, status
     from sonara.services.quality import history as quality_history
     from sonara.services.quality.base import NotSupported, settings
 
     def work(db: Session) -> dict[str, Any]:
-        result: dict[str, Any] = {"assignments_pruned": assign.prune_dangling(db),
+        result: dict[str, Any] = {"upgrades_swept": _sweep_upgrades(db),  # first: this session has written nothing
+                                  "assignments_pruned": assign.prune_dangling(db),
                                   "history_removed": quality_history.cleanup(db, keep_days=settings(db).history_days)}  # fmt: skip
         try:
             with db.begin_nested():

@@ -360,6 +360,21 @@ def _not_made(db: Session, audio: AudioFile, reason: str, message: str) -> None:
     db.commit()
 
 
+def transfer_paused(db: Session, location: StorageLocation) -> str | None:
+    """Why a backup copy to ``location`` waits now (Phase 34: Quality's traffic is background work): a pause of
+    background backups (Storage's background transfer manager, by a person or a workflow), or, for a location that
+    isn't on this server, its cost restriction, a budget flag or a transfer allowance that pauses background work.
+    None: copy now."""
+    from sonara.services.storage import background, costs
+
+    waiting = background.blocked_reason(db, "backups")
+    if waiting is not None:
+        return waiting.removeprefix(background.WAIT_PREFIX).rstrip(".")
+    if location.provider.kind != "local":
+        return costs.background_block_reason(db, location)
+    return None
+
+
 # --- creating and verifying ---------------------------------------------------------------------------------------
 
 
@@ -368,12 +383,13 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
            strategy: str = "replace_with_backup") -> AudioBackup:  # fmt: skip
     """Copy and verify a backup (``creating`` → ``verified`` or ``failed``); ``quality.backup_created`` /
     ``quality.backup_failed``; history ``backup_created``/``backup_failed``. Raises ``QualityConflict`` with reason
-    ``no_backup_location`` or ``no_capacity`` (callers wait or offer keep both), ``location_unavailable`` (an outage:
-    wait) or ``backup_failed`` (the copy didn't verify). Commits: the row exists (``creating``) before any byte is
+    ``no_backup_location`` or ``no_capacity`` (callers wait or offer keep both), ``location_unavailable`` (an outage,
+    or background transfers to the location may not run now, :func:`transfer_paused`: wait) or ``backup_failed`` (the
+    copy didn't verify). The copy is a ``backups`` background transfer (its bandwidth limit applies). Commits: the row exists (``creating``) before any byte is
     written, so an interrupted backup is found and finished or failed. An asset's verified backup is returned as is
     (one live backup per asset)."""
     from sonara.services.quality import assets
-    from sonara.services.storage import media, objects, registry
+    from sonara.services.storage import background, media, objects, registry
     from sonara.services.storage.base import (
         ChecksumMismatch,
         ProviderUnavailable,
@@ -420,6 +436,10 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
             "There isn't enough room for the backup.",
             details={"reason": "no_capacity", "location_id": str(location.id)},
         )
+    paused = transfer_paused(db, location)
+    if paused is not None:  # deferred, never failed: nothing is copied or replaced until transfers may run
+        raise QualityConflict(f"The backup waits: {paused[:1].lower()}{paused[1:]}.",
+                              details={"reason": "location_unavailable", "paused": paused})  # fmt: skip
     root = db.get(LibraryRoot, audio.library_root_id)
     assert root is not None
     try:
@@ -453,22 +473,24 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
     publish_updated(db, backup)
     source = media.root_location(db, root)
     try:
-        if reused:
-            assert existing is not None
-            digest, written = objects.readback_sha256(registry.adapter_for(db, location), existing.object_key)
-            if digest != source_sha:
-                raise ChecksumMismatch(
-                    "The copy already on the backup location is different.", location_id=location.id
-                )
-            method, info_etag, info_version = "sha256", existing.etag, existing.object_version
-            row = existing
-            backup.policy = {**(backup.policy or {}), "reused_copy": True, "previous_role": existing.role}
-        else:
-            result = objects.copy(db, source, audio.relative_path, location, str(backup.object_key),
-                                  sha256=source_sha, if_none_match=True)  # fmt: skip
-            digest, written = (result.sha256 or source_sha), int(result.info.size)
-            method, info_etag, info_version = result.method, result.info.etag, result.info.version
-            row = None
+        with background.transfer("backups"):  # the background transfer manager's bandwidth limit for backups
+            if reused:
+                assert existing is not None
+                adapter = registry.adapter_for(db, location)
+                digest, written = objects.readback_sha256(adapter, existing.object_key)
+                if digest != source_sha:
+                    raise ChecksumMismatch(
+                        "The copy already on the backup location is different.", location_id=location.id
+                    )
+                method, info_etag, info_version = "sha256", existing.etag, existing.object_version
+                row = existing
+                backup.policy = {**(backup.policy or {}), "reused_copy": True, "previous_role": existing.role}
+            else:
+                result = objects.copy(db, source, audio.relative_path, location, str(backup.object_key),
+                                      sha256=source_sha, if_none_match=True)  # fmt: skip
+                digest, written = (result.sha256 or source_sha), int(result.info.size)
+                method, info_etag, info_version = result.method, result.info.etag, result.info.version
+                row = None
     except ChecksumMismatch as exc:
         db.rollback()
         backup = db.get(AudioBackup, backup.id)  # type: ignore[assignment]
@@ -705,6 +727,28 @@ def request_verify(db: Session, user: User, backup: AudioBackup) -> QualityJob:
         raise Conflict("This backup can't be checked.", details={"state": backup.state})
     job, _ = jobs.create(db, "backup_verify", user=user, track_id=backup.track_id, audio_file_id=backup.audio_file_id,
                          params={"backup_id": str(backup.id)}, job_key=f"quality:backup_verify:{backup.id}")  # fmt: skip
+    return job
+
+
+def request_backup(db: Session, user: User | None, audio: AudioFile, *,
+                   origin: dict[str, Any] | None = None) -> QualityJob:  # fmt: skip
+    """Queue a ``backup`` job for an asset (Sonara Flow's "Back up audio file"): a worker copies and verifies it,
+    never the caller's transaction. Refused at once when the asset isn't in the library or no backup location is set
+    up (``not_present``, ``no_backup_location``); a full, unreachable or budget-limited location makes the job wait.
+    Deduplicated by ``quality:backup:<audio file id>``; the backup keeps the recording's retention, as an upgrade's
+    would."""
+    if audio.status != "present":
+        raise QualityConflict(
+            "Only a file that's in the library can be backed up.", details={"reason": "not_present"}
+        )
+    location, problem = _route(db, audio)
+    if location is None and problem == "no_backup_location":
+        raise QualityConflict("No backup location is configured: choose one for backups of replaced audio under "
+                              "Storage → Routing (content type “audio backups”).",
+                              details={"reason": "no_backup_location"})  # fmt: skip
+    job, _ = jobs.create(db, "backup", user=user, track_id=audio.track_id, audio_file_id=audio.id,
+                         params={"reason": "manual", "strategy": "replace_with_backup"},
+                         job_key=f"quality:backup:{audio.id}", origin=origin)  # fmt: skip
     return job
 
 
@@ -1095,8 +1139,9 @@ def _run_backup(db: Session, job: QualityJob) -> dict[str, Any]:
     if audio is None:
         raise NotFound("The file was removed.")
     params = job.params or {}
+    user = db.get(User, job.created_by_id) if job.created_by_id else None
     try:
-        backup = create(db, audio, reason=str(params.get("reason") or "manual"), job=job,
+        backup = create(db, audio, reason=str(params.get("reason") or "manual"), job=job, user=user,
                         strategy=str(params.get("strategy") or "manual_cleanup"))  # fmt: skip
     except QualityConflict as exc:
         reason = (exc.details or {}).get("reason")

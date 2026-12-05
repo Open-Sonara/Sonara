@@ -112,9 +112,11 @@ def install_upgrade(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
             raise base.QualityConflict("Another upgrade of this recording is active.",
                                        details={"reason": "track_busy"})  # fmt: skip
         job, _ = jobs.create(db, "upgrade", user=user, track_id=candidate.track_id, candidate_id=candidate.id,
-                             job_key=base.track_key(candidate.track_id), params={"strategy": strategy})  # fmt: skip
+                             job_key=base.track_key(candidate.track_id), params={"strategy": strategy},
+                             origin=origin)  # fmt: skip
         candidate.state = "approved"
-        calls.append({"candidate_id": candidate.id, "user": user, "strategy": strategy, "job_id": job.id})
+        calls.append({"candidate_id": candidate.id, "user": user, "strategy": strategy, "job_id": job.id,
+                      "origin": origin})  # fmt: skip
         return job
 
     monkeypatch.setattr(upgrade, "start", start)

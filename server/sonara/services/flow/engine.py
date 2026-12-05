@@ -929,6 +929,14 @@ def _quota_limit(lim: Limits, quota: str) -> int:
     return lim.daily_acquisitions if quota == "acquisition" else 10**9
 
 
+def quota_reached(
+    db: Session, workflow: FlowWorkflow, settings: FlowSettings, quota: str, now: datetime
+) -> bool:
+    """Whether the workflow used up its daily ``quota`` today. For a node that counts only some of its runs (it
+    declares no ``quota`` and sets ``step.quota`` on the runs that count)."""
+    return _quota_used(db, workflow, quota, now) >= _quota_limit(limits(workflow, settings), quota)
+
+
 def _quota_used(db: Session, workflow: FlowWorkflow, quota: str, now: datetime) -> int:
     return db.scalar(select(func.count()).select_from(FlowStep).join(FlowExecution, FlowExecution.id == FlowStep.execution_id)
                      .where(FlowStep.quota == quota, FlowStep.state == "completed", FlowStep.simulated.is_(False),

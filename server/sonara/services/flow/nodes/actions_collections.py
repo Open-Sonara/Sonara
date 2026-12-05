@@ -1167,7 +1167,7 @@ class CollectionVariants(_SystemStorage):
     description = "Queues streaming-optimized copies (for example Opus for remote playback) of a collection's " \
                   "recordings in a variant profile. The originals are never changed; both stay one recording."  # fmt: skip
     icon = "audio-lines"
-    fields = (COLLECTION, Field("profile", "Profile", "text", required=True, expressions=False, placeholder="opus-128",
+    fields = (COLLECTION, Field("profile", "Profile", "text", required=True, expressions=False, placeholder="remote_opus_128",
                                 help="The key of a streaming variant profile (Settings → Storage)."))  # fmt: skip
     produces = (
         Produced("queued", "number", "Variants queued"),

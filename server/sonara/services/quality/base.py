@@ -43,6 +43,30 @@ def anything_watched(db: Session) -> bool:
     return bool(db.scalar(select(exists().where(QualityWatch.status == "active"))))
 
 
+def anything_to_monitor(db: Session) -> bool:
+    """The guard of ``quality.monitor``: something is on the watchlist (:func:`anything_watched`), or the pass would
+    put something on it: a recording governed by a shared profile that looks for upgrades (monitoring on, not
+    ``never``, not waiting for review), or a temporary fallback nobody accepted permanently. Indexed lookups on the
+    status rows (and the small profiles table), so a server that never uses Quality pays nothing more."""
+    from sqlalchemy import func, or_
+
+    from sonara.models import QualityProfile, RecordingQualityStatus
+
+    if anything_watched(db):
+        return True
+    status = RecordingQualityStatus
+    monitoring = QualityProfile.settings["monitoring"]
+    watching = select(QualityProfile.id).where(
+        QualityProfile.scope == "system", QualityProfile.needs_review.is_(False),
+        monitoring["enabled"].astext == "true", func.coalesce(monitoring["policy"].astext, "") != "never",
+    )  # fmt: skip
+    governed = exists().where(status.profile_id.in_(watching), status.accepted_permanently.is_(False))
+    if db.scalar(select(governed)):
+        return True
+    fallback = or_(status.tier_kind.in_(("temporary", "emergency")), status.compliance == "temporary")
+    return bool(db.scalar(select(exists().where(fallback, status.accepted_permanently.is_(False)))))
+
+
 def any_quality_data(db: Session) -> bool:
     """Whether Quality has been used at all (a profile, an assignment, a status row, a watch entry, a backup, a job or
     a history entry), the guard of ``quality.reconcile`` and the digest."""

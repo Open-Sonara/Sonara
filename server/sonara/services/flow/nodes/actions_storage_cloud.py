@@ -94,7 +94,7 @@ class GenerateVariant(_StorageAction):
                   "for remote playback). Copies are reused instead of transcoding every play; the original is never " \
                   "changed, and a lossy original never becomes a lossless copy."  # fmt: skip
     icon = "audio-lines"
-    fields = (TRACKS, Field("profile", "Profile", "text", required=True, expressions=False, placeholder="opus-128",
+    fields = (TRACKS, Field("profile", "Profile", "text", required=True, expressions=False, placeholder="remote_opus_128",
                             help="The key of a streaming variant profile (Settings → Storage)."))  # fmt: skip
     produces = (Produced("queued", "number", "Variants queued"), Produced("profile", "text", "Profile"))
     emits = ("storage.variant_generated",)
