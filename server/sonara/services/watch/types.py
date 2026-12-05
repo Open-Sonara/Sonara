@@ -121,6 +121,9 @@ class ReleaseSummary:
     followed: bool | None = None
     monitored: bool | None = None
     owned: bool | None = None
+    acquisition_mode: str | None = (
+        None  # WN: the person's acquisition mode for it (release collection, else follow)
+    )
 
     @classmethod
     def from_group(cls, group: ReleaseGroup, **extra: Any) -> ReleaseSummary:

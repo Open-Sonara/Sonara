@@ -1,7 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { UpcomingReleases } from "@/components/collections/monitored-releases";
-
+/** Upcoming releases moved to Sonara Watch (Phase 37): `/watch/upcoming`. */
 export default function Page() {
-  return <UpcomingReleases />;
+  redirect("/watch/upcoming");
 }

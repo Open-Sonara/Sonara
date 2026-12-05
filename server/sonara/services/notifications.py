@@ -5,24 +5,29 @@ their transaction. Unread notifications that share a ``group_key`` are merged, s
 shows up as one entry with a count. After the transaction commits, the user's connected devices get a
 ``notification`` event over Sonara Connect.
 
-Categories marked ``digest`` (Collections, Quality) can come instantly or as one daily or weekly digest (:func:`frequency`:
-the person's choice, else the server's default; a server that turned digests off sends everything instantly). While
-a person gets a category as a digest, :func:`notify` holds its notifications (returns None) and the category's
-digest pass sends one summary per period (``notify(..., digest=True)``). A category is marked ``digest`` only once
-its digest pass exists, so nothing is ever held without a summary (QD14); each digest category's server default is
-its settings group's ``digest_frequency`` (:data:`DIGEST_DEFAULTS`). Quality also has severities: its notifications
-below the person's threshold aren't sent, and only those its digest counts are held for it
-(``services/quality/digest.py``: :func:`~sonara.services.quality.digest.wanted`,
-:func:`~sonara.services.quality.digest.summarizes`).
+Categories marked ``digest`` (Collections, Quality, Watch) can come instantly or as one daily or weekly digest
+(:func:`frequency`: the person's choice, else the server's default; a server that turned digests off sends everything
+instantly). While a person gets a category as a digest, :func:`notify` holds its notifications (returns None) and the
+category's digest pass sends one summary per period (``notify(..., digest=True)``). A category is marked ``digest``
+only once its digest pass exists, so nothing is ever held without a summary (QD14); each digest category's server
+default is its settings group's ``digest_frequency`` (:data:`DIGEST_DEFAULTS`).
+
+Categories with rules of their own register a module in :data:`CATEGORY_HOOKS` (WX3), one registry instead of a branch
+per category: ``wanted`` (Quality: severities below the person's threshold aren't sent), ``summarizes`` (only what the
+category's digest counts is held for it; anything else is sent at once) and ``defer_outbound`` (Watch: during the
+person's quiet hours the in-app notification is written as usual, but webhooks and modules wait until
+:func:`deliver_deferred` finds the quiet hours over).
 """
 
 from __future__ import annotations
 
+import importlib
 import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from types import ModuleType
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -101,7 +106,7 @@ CATEGORIES: dict[str, Category] = {
         ),
         # Phase 37: Sonara Watch (release announcements, date changes, cancellations, release day, reminders,
         # discoveries and monitoring problems); one Watch digest (services/watch/notify.py; server default
-        # watch.digest_frequency). Until that digest is built nothing is sent in this category.
+        # watch.digest_frequency), quiet hours deferring webhooks and modules (CATEGORY_HOOKS)
         Category(
             "watch",
             "Watch",
@@ -206,6 +211,36 @@ def set_frequency(db: Session, user: User, category: str, value: str | None) -> 
     db.flush()
 
 
+# --- per-category rules (Phase 37, WX3) -----------------------------------------------------------------------------
+
+# Category → the module with its rules. A module may define any of (one it leaves out changes nothing):
+#   wanted(db, user_id, data) -> bool          False: the person doesn't get it at all (Quality: below their threshold)
+#   summarizes(data) -> bool                   True: the category's digest counts it, so it may be held for the digest;
+#                                              False: it's sent at once (nothing is held that no digest mentions, QD14)
+#   defer_outbound(db, user_id, data) -> bool  True: write the in-app notification now, but webhooks and modules wait
+#                                              (Watch's quiet hours) until deliver_deferred() finds the reason gone
+# Modules are imported when first needed, so a category's module may import this one.
+CATEGORY_HOOKS: dict[str, str] = {
+    "collections": "sonara.services.collections.digest",
+    "quality": "sonara.services.quality.digest",
+    "watch": "sonara.services.watch.notify",
+}
+# ``data[OUTBOUND]`` is "deferred" while a notification's webhooks and module delivery wait
+OUTBOUND = "outbound"
+DEFERRED_PER_RUN = 500
+
+
+def hooks_for(category: str) -> ModuleType | None:
+    """The module with a category's rules (None: the category has none)."""
+    name = CATEGORY_HOOKS.get(category)
+    return importlib.import_module(name) if name else None
+
+
+def _deferred(hooks: ModuleType | None, db: Session, user_id: uuid.UUID, data: dict[str, Any] | None) -> bool:
+    defer = getattr(hooks, "defer_outbound", None) if hooks is not None else None
+    return bool(defer is not None and defer(db, user_id, data))
+
+
 def notify(
     db: Session,
     user_id: uuid.UUID,
@@ -220,21 +255,22 @@ def notify(
 ) -> Notification | None:
     """Add a notification (or merge it into an unread one with the same ``group_key``). In a category the person
     gets as a digest, it's held for the digest (None) unless it *is* the digest (``digest``) or the digest doesn't
-    summarize it (``instant``: a share, a milestone, a limit reached, a workflow's report), which is sent now."""
+    summarize it (``instant``: a share, a milestone, a limit reached, a workflow's report; or the category's
+    ``summarizes`` says so), which is sent now. The category's rules (:data:`CATEGORY_HOOKS`) apply."""
     spec = CATEGORIES[category]
     user = db.get(User, user_id)
     if user is None or not user.is_active or not available(user, spec):
         return None
     if spec.mutable and category in muted(db, user_id):
         return None
-    if category == "quality" and not digest:
-        from sonara.services.quality import digest as quality_digest
-
-        if not quality_digest.wanted(db, user_id, data):
+    hooks = hooks_for(category)
+    if hooks is not None and not digest:
+        wanted = getattr(hooks, "wanted", None)
+        if wanted is not None and not wanted(db, user_id, data):
             return None
-        instant = instant or not quality_digest.summarizes(
-            data
-        )  # never held unless the digest counts it (QD14)
+        summarizes = getattr(hooks, "summarizes", None)
+        if summarizes is not None:
+            instant = instant or not summarizes(data)  # never held unless the digest counts it (QD14)
     if spec.digest and not digest and not instant and frequency(db, user_id, category) != "instant":
         return None
     now = utcnow()
@@ -248,7 +284,13 @@ def notify(
             .with_for_update()
         )  # fmt: skip
     if row is not None:
-        row.title, row.body, row.data = title, body, data or {}
+        # a merge isn't sent outward again; a delivery still waiting (quiet hours) keeps waiting
+        waiting = (row.data or {}).get(OUTBOUND) == "deferred"
+        row.title, row.body, row.data = (
+            title,
+            body,
+            {**(data or {}), **({OUTBOUND: "deferred"} if waiting else {})},
+        )
         row.count += 1
         row.updated_at = now
         db.flush()
@@ -258,13 +300,42 @@ def notify(
         db.add(row)
         db.flush()
         # Webhooks hear about new notifications only, not every merge into an unread one.
-        from sonara.services import webhooks
-
-        webhooks.queue(db, user_id, row)
-        _to_modules(db, user_id, row)
+        if _deferred(hooks, db, user_id, row.data):
+            row.data = {**(row.data or {}), OUTBOUND: "deferred"}
+            db.flush()
+        else:
+            _outward(db, user_id, row)
     payload = out(row)
     after_commit(db, lambda: _push(user_id, payload))
     return row
+
+
+def _outward(db: Session, user_id: uuid.UUID, row: Notification) -> None:
+    from sonara.services import webhooks
+
+    webhooks.queue(db, user_id, row)
+    _to_modules(db, user_id, row)
+
+
+def deliver_deferred(db: Session, *, limit: int = DEFERRED_PER_RUN) -> int:
+    """Send notifications whose webhooks and module delivery waited (quiet hours) once their category's
+    ``defer_outbound`` no longer holds them, oldest first. Returns how many went out. A notification the person
+    deleted meanwhile isn't sent."""
+    rows = list(db.scalars(select(Notification).where(Notification.data[OUTBOUND].astext == "deferred")
+                           .order_by(Notification.created_at, Notification.id).limit(limit)))  # fmt: skip
+    sent = 0
+    for row in rows:
+        if _deferred(hooks_for(row.category), db, row.user_id, row.data):
+            continue
+        row.data = {k: v for k, v in (row.data or {}).items() if k != OUTBOUND}
+        db.flush()
+        user = db.get(User, row.user_id)
+        spec = CATEGORIES.get(row.category)
+        if user is None or not user.is_active or spec is None or not available(user, spec):
+            continue
+        _outward(db, row.user_id, row)
+        sent += 1
+    return sent
 
 
 # Notifications modules never receive (notification.created), even for people who share their activity.
@@ -416,7 +487,9 @@ def clear(db: Session, user: User, *, read_only: bool = False) -> int:
 
 
 def purge(db: Session) -> int:
-    """Drop read notifications after 30 days, unread ones after 180, and keep at most 500 per user."""
+    """Drop read notifications after 30 days, unread ones after 180, and keep at most 500 per user. Deliveries that
+    waited for quiet hours go out first (the hourly digest and reminder passes usually sent them already)."""
+    deliver_deferred(db)
     now = utcnow()
     first = db.execute(
         delete(Notification).where(

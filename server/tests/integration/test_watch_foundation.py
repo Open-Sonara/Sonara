@@ -124,8 +124,7 @@ def test_preferences_round_trip_and_stay_server_managed(app: Any, client: TestCl
         raw.__exit__(None, None, None)
 
 
-def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: Any, client: TestClient,
-                                                                          db: Session) -> None:  # fmt: skip
+def test_routes_enforce_permissions(app: Any, client: TestClient, db: Session) -> None:
     admin = complete_setup(client)
     _person(admin, "sam", "user")
     _person(admin, "kid", "restricted")
@@ -145,22 +144,12 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     raw, sam = _as(app, "sam")
     try:
         assert sam.get(f"{API}/watch/provider-usage").status_code == 403
-        # Routes over stubs, by owner. Each builder deletes its own line once its routes work (one line per area, so
-        # the parallel branches don't conflict); the integrator removes this check when the list is empty.
-        not_built: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {
-            "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
-        }  # fmt: skip
-        for method, path, body in [route for routes in not_built.values() for route in routes]:
-            r = sam.get(f"{API}{path}") if method == "GET" else sam.post(f"{API}{path}", json=body)
-            assert r.status_code == 501 and r.json()["error"]["code"] == "not_supported", (path, r.text)
         # validation happens before the service: a calendar of more than about a year, a target without module type
         assert sam.get(f"{API}/watch/calendar?start=2026-01-01&end=2028-01-01").status_code == 422
         assert sam.post(f"{API}/watch/targets", json={"kind": "module"}).status_code == 422
         assert sam.post(f"{API}/watch/artists", json={"name": "No identity"}).status_code == 422
     finally:
         raw.__exit__(None, None, None)
-    # the public calendar feed answers too (nothing about whether a token exists); WN deletes this line
-    assert client.get(f"{API}/public/calendar/{'x' * 40}.ics").status_code == 501
 
 
 # --- shared writers -----------------------------------------------------------------------------------------------
@@ -317,7 +306,7 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     # something is watched, but monitoring is off on the server: no provider request
     assert tasks.detect.run() == {"skipped": "nothing_to_do"}
     assert tasks.targets.run() == {"skipped": "nothing_to_do"}
-    assert tasks.digest.run() == {"skipped": "not_built"}  # WN changes this line once its digest is built
+    assert tasks.digest.run() == {"people": 0, "sent": 0, "empty": 0, "outbound": 0}  # nothing told yet
     db.execute(text("INSERT INTO system_settings (key, value) VALUES ('collections', CAST(:v AS jsonb)) "
                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
                {"v": '{"monitoring_enabled": true}'})  # fmt: skip

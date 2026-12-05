@@ -1325,45 +1325,31 @@ def monitored_identity(db: Session, user_id: uuid.UUID) -> tuple[set[uuid.UUID],
 
 def upcoming(db: Session, user: User, *, limit: int = 50,
              cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:  # fmt: skip
-    """``GET /releases/upcoming``: announced releases of the user's monitored artists (placeholders, never
-    available recordings), soonest first. A date known only to the year or month counts when that whole period is
-    after today."""
-    artist_ids, mbids = monitored_identity(db, user.id)
-    if not artist_ids and not mbids:
-        return [], None
-    today = date.today().isoformat()
-    who = []
-    if artist_ids:
-        who.append(ReleaseGroup.artist_id.in_(artist_ids))
-    if mbids:
-        who.append(ReleaseGroup.musicbrainz_artist_id.in_(mbids))
-    stmt = select(ReleaseGroup).where(or_(*who), ReleaseGroup.first_release_date > today)
-    if cursor:
-        when, ident = decode_cursor(cursor, 2)
-        try:
-            stmt = stmt.where(tuple_(ReleaseGroup.first_release_date, ReleaseGroup.id)
-                              > tuple_(literal(str(when)), literal(uuid.UUID(str(ident)))))  # fmt: skip
-        except ValueError as exc:
-            raise BadRequest("Invalid cursor.") from exc
-    rows = list(db.scalars(stmt.order_by(ReleaseGroup.first_release_date, ReleaseGroup.id).limit(limit + 1)))
-    nxt = (encode_cursor([rows[limit - 1].first_release_date, str(rows[limit - 1].id)])
-           if len(rows) > limit else None)  # fmt: skip
+    """``GET /releases/upcoming``: announced releases of the user's monitored artists and releases (placeholders,
+    never available recordings), soonest first. Since Phase 37 this is Sonara Watch's upcoming query
+    (``watch.calendar.upcoming_page`` with ``monitored``; WX33) in this route's item shape: a date known only to a
+    month or year counts while that period isn't over and the release isn't out, after the dated releases of its
+    period; cancelled and withdrawn releases and those the person's content restrictions hide are left out."""
+    from sonara.services.watch import calendar
+
+    try:
+        rows, nxt = calendar.upcoming_page(db, user, filters=calendar.CalendarFilters(monitored=True), limit=limit,
+                                           cursor=cursor)  # fmt: skip
+    except (ValueError, TypeError) as exc:
+        raise BadRequest("Invalid cursor.") from exc
+    names = {a.id: a.name for a in db.scalars(select(Artist).where(
+        Artist.id.in_({r.group.artist_id for r in rows if r.group.artist_id})))} if rows else {}  # fmt: skip
     items = []
-    for group in rows[:limit]:
-        editions = list(
-            db.execute(select(ReleaseEdition.artwork_url).where(ReleaseEdition.release_group_id == group.id))
-        )
-        provider = db.scalar(select(ExternalCatalogReference.provider).where(
-            ExternalCatalogReference.release_group_id == group.id).order_by(ExternalCatalogReference.provider).limit(1))  # fmt: skip
-        artist = db.get(Artist, group.artist_id) if group.artist_id else None
+    for row in rows:
+        group = row.group
         items.append({
             "release_group_id": str(group.id), "title": group.title,
             "artist_id": str(group.artist_id) if group.artist_id else None,
-            "artist_name": artist.name if artist else group.artist_name,
+            "artist_name": names.get(group.artist_id) or group.artist_name,  # type: ignore[arg-type]
             "release_type": group.primary_type, "secondary_types": list(group.secondary_types or []),
             "release_date": group.first_release_date, "date_precision": _precision(group.first_release_date),
-            "artwork_url": next((a for (a,) in editions if a), None), "editions": len(editions),
-            "provider": provider, "announced": True,
+            "artwork_url": row.summary.artwork_url, "editions": row.editions, "provider": row.provider,
+            "announced": True,
         })  # fmt: skip
     return items, nxt
 

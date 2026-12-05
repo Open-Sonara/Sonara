@@ -2,15 +2,18 @@
 ``collections``); people choose a frequency (``instant``, ``daily``, ``weekly``; server default
 ``collections.digest_frequency``, ``off`` meaning instant for everyone) and which events notify them (``EVENTS``).
 While someone gets Collections as a digest, :func:`sonara.services.notifications.notify` holds the category's
-instant notifications; the hourly ``collections.digest`` pass sends one notification per person and period
-(``group_key`` ``collections-digest:<date>``) counting what happened in their collections since the last one, from
-the durable collection history (so nothing is lost when a worker restarts). Nothing is sent for an empty period.
-Bulk discovery never notifies per requirement.
+notifications that this digest counts (:func:`summarizes`; anything else is sent at once, QD14); the hourly
+``collections.digest`` pass sends one notification per person and period (``group_key`` ``collections-digest:<date>``)
+counting what happened in their collections since the last one, from the durable collection history (so nothing is
+lost when a worker restarts). Nothing is sent for an empty period. Bulk discovery never notifies per requirement.
 
 Builders notify through :func:`notify` (it honours the person's event choices); the digest reads these history
-actions: ``release_discovered`` (new or upcoming release), ``requirement_discovered`` (missing recordings found),
-``recording_acquired``, ``acquisition_failed``, ``completed`` (an album or a collection), ``replication_completed``,
-``artist_monitored`` with origin ``enrollment``, ``monitoring_paused`` and ``provider_unavailable``.
+actions: ``requirement_discovered`` (missing recordings found), ``recording_acquired``, ``acquisition_failed``,
+``completed`` (an album or a collection) and ``replication_completed``.
+
+Phase 37: releases and monitoring belong to Sonara Watch's one digest (``services/watch/notify.py``, WX29). This
+digest no longer counts new and upcoming releases, artists monitored automatically, paused monitoring or catalog
+services being unavailable (:data:`WATCH_EVENTS`); Collections notifications about them are sent at once.
 """
 
 from __future__ import annotations
@@ -48,17 +51,18 @@ SLACK = timedelta(minutes=10)  # the pass runs hourly: don't skip a period for a
 MAX_PEOPLE = 500  # per run
 # (event, one, many): the digest's lines, in this order
 LINES: tuple[tuple[str, str, str], ...] = (
-    ("new_release", "1 new release from an artist you monitor", "{n} new releases from artists you monitor"),
-    ("upcoming_release", "1 upcoming release announced", "{n} upcoming releases announced"),
     ("missing_found", "1 missing recording found", "{n} missing recordings found"),
     ("acquisition_completed", "1 recording acquired", "{n} recordings acquired"),
     ("acquisition_failed", "1 acquisition failed", "{n} acquisitions failed"),
     ("album_completed", "1 album completed", "{n} albums completed"),
     ("collection_completed", "1 collection completed", "{n} collections completed"),
     ("replication_completed", "1 cloud replication completed", "{n} cloud replications completed"),
-    ("monitoring_started", "1 artist monitored automatically", "{n} artists monitored automatically"),
-    ("monitoring_paused", "Monitoring paused for 1 artist", "Monitoring paused for {n} artists"),
-    ("provider_unavailable", "1 catalog service unavailable", "{n} catalog service problems"),
+)
+# events this digest counts: only notifications about these are held for it (QD14)
+SUMMARIZED = frozenset(event for event, _, _ in LINES)
+# release and monitoring events: Sonara Watch's digest summarizes those (Phase 37, WX29); sent at once here
+WATCH_EVENTS = frozenset(
+    {"new_release", "upcoming_release", "monitoring_started", "monitoring_paused", "provider_unavailable"}
 )
 
 
@@ -83,6 +87,12 @@ def notify(db: Session, user_id: uuid.UUID, event: str, title: str, body: str = 
     return row is not None
 
 
+def summarizes(data: dict[str, Any] | None) -> bool:
+    """Whether this digest counts what a Collections notification says (only then may it be held for the digest;
+    ``notifications.CATEGORY_HOOKS``)."""
+    return bool(data) and str((data or {}).get("event") or "") in SUMMARIZED
+
+
 def _event_of(row: CollectionHistory, kinds: dict[uuid.UUID, str]) -> str | None:
     details = row.details or {}
     if row.action == "release_discovered":
@@ -98,7 +108,8 @@ def _event_of(row: CollectionHistory, kinds: dict[uuid.UUID, str]) -> str | None
 
 
 def summary(db: Session, user_id: uuid.UUID, since: datetime) -> dict[str, int]:
-    """What happened in the person's collections since ``since``, counted per event (their muted events left out)."""
+    """What happened in the person's collections since ``since``, counted per event this digest summarizes (their
+    muted events left out)."""
     rows = list(db.scalars(select(CollectionHistory).where(CollectionHistory.user_id == user_id,
                                                            CollectionHistory.created_at > since)))  # fmt: skip
     ids = {r.collection_id for r in rows if r.collection_id}
@@ -109,7 +120,7 @@ def summary(db: Session, user_id: uuid.UUID, since: datetime) -> dict[str, int]:
     counts: dict[str, int] = {}
     for row in rows:
         event = _event_of(row, kinds)
-        if event is None or event in off:
+        if event is None or event in off or event not in SUMMARIZED:
             continue
         raw = (row.details or {}).get("count")
         n = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else row.count

@@ -306,9 +306,8 @@ def test_change_dedupe_keys_fit_the_column() -> None:
 # --- the stubs ----------------------------------------------------------------------------------------------------
 
 
-def test_unbuilt_parts_answer_not_supported() -> None:
+def test_not_built_answers_not_supported() -> None:
     from sonara.services.collections.base import NotSupported as CollectionsNotSupported
-    from sonara.services.watch import calendar
 
     with pytest.raises(NotSupported) as exc:
         not_built("Something")
@@ -316,13 +315,6 @@ def test_unbuilt_parts_answer_not_supported() -> None:
     assert isinstance(
         exc.value, CollectionsNotSupported
     )  # passes that tolerate Collections' tolerate Watch's
-    # one stub per line, by owner: each builder deletes its own line once that function works
-    stubs = [
-        lambda: calendar.metrics(None, None),  # type: ignore[arg-type]  # WN
-    ]
-    for call in stubs:
-        with pytest.raises(NotSupported):
-            call()
 
 
 # --- module manifests ---------------------------------------------------------------------------------------------
