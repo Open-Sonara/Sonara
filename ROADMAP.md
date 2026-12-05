@@ -247,6 +247,14 @@ Music and other media can live on more than the server's own disks, while a reco
 - The Collections center (overview, matrix, listening modes, sharing, history and milestones, import and export, previewed cleanup, missing videos, Rewind insights), Flow actions and templates, replication with Sonara Storage.
 - Downloads that go into a playlist and are split into tracks when they're a whole album or mix.
 
+## Phase 36 — Sonara Quality (§52)
+- Technical analysis (loudness, peaks, clipping, effective bit depth, diagnostics), integrity verification at six depths, suspected transcodes from weighted signals and spectrograms; a storage outage is never counted as damage, and nothing in Quality changes audio.
+- Quality profiles with ordered tiers, fallback modes, monitoring policies and mastering preferences, eight official profiles, assignments from the server down to a recording, compliance per recording, smart playlist rules.
+- Upgrades from authorized sources, other files, duplicates and the Inbox, with identity and mastering checks, a review queue, one quality watchlist with its own search budget, and optional automatic upgrades within the acquisition limiter shared with Collections, Flow and Discover.
+- Safe replacement through private staging, verification and a checked backup, replacement strategies, protected backups with retention and previewed cleanup, rollback and the Backup manager.
+- Honest stream quality, another version during storage outages, playback quality modes, variants after upgrades, backup-only locations and storage optimization; the overview, upgrade history and exports, and comparing versions with matched loudness and a blind test.
+- Collections judge quality apart from ownership; Sonara Flow triggers, actions and ten templates, notifications, reports and Rewind's sound quality.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
