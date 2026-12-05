@@ -255,6 +255,15 @@ Music and other media can live on more than the server's own disks, while a reco
 - Honest stream quality, another version during storage outages, playback quality modes, variants after upgrades, backup-only locations and storage optimization; the overview, upgrade history and exports, and comparing versions with matched loudness and a blind test.
 - Collections judge quality apart from ownership; Sonara Flow triggers, actions and ten templates, notifications, reports and Rewind's sound quality.
 
+## Phase 37 — Sonara Watch (§53)
+Following and monitoring music in one center, built on the catalog, Collections, Quality, subscriptions and smart playlists Sonara already has. Delivered in the next release, 1.9.0.
+- Following and monitoring apart, by catalog identity (artists outside the library too), monitored releases, a monitoring pass with adaptive intervals and per-provider budgets, batched detection through ListenBrainz, Provider status, and automatic monitoring rules with previews.
+- Release intelligence: a lifecycle with date precision and confidence, date history and conflicts across catalogs, catalog change events, progressive album completion, release-week retries and regional availability from MusicBrainz release events.
+- Monitoring targets with one shared check for everyone: labels, compositions (covers, nightcore, remixes and other versions), credits and collaborations, discovery searches, announcement feeds and module target types; music videos from YouTube channels; external playlists with change history, the wishlist and limited automatic downloads, and public Deezer and TIDAL playlists.
+- Upcoming releases, the release calendar, reminders, Watch notifications once per person with a durable summary and quiet hours, and private calendar feeds.
+- Release Radar, thirteen generated playlists, the Discovery Inbox with relevance and reasons, and new smart playlist rules.
+- The Watch center (overview, monitored artists and releases moved from Collections, activity, release pages, settings), monitoring profiles with precedence and four new official profiles, Sonara Flow actions and templates, Rewind's Watch insights, and Watch data in the export and deletion.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
