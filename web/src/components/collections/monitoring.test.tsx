@@ -3,11 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ArtistMonitoring, CollectionPreferences, MonitoredArtist, Profile, ProfileOptions, UpcomingRelease } from "@/lib/collections/monitoring";
+import type { ArtistMonitoring, CollectionPreferences, Profile, ProfileOptions } from "@/lib/collections/monitoring";
 import { PreferencesForm } from "./collection-settings";
 import { MONITORING_OFF, MonitorArtistButton } from "./monitor-artist";
-import { MonitoredArtists } from "./monitored-artists";
-import { UpcomingReleases } from "./monitored-releases";
 import { CollectionProfiles } from "./profiles";
 
 let permissions = ["collections.use", "library.view", "library.stream"];
@@ -19,8 +17,6 @@ const options = vi.fn();
 const createProfile = vi.fn();
 const preferences = vi.fn();
 const savePreferences = vi.fn();
-const monitoredArtists = vi.fn();
-const upcoming = vi.fn();
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/collections/artists" }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -40,8 +36,6 @@ vi.mock("@/lib/collections/monitoring", async (original) => {
       updateArtist: (id: string, body: unknown) => updateArtist(id, body),
       preferences: () => preferences(),
       savePreferences: (body: unknown) => savePreferences(body),
-      monitoredArtists: (params: unknown) => monitoredArtists(params),
-      upcoming: (params: unknown) => upcoming(params),
     },
     profilesApi: { ...actual.profilesApi, list: () => listProfiles(), options: () => options(), create: (body: unknown) => createProfile(body) },
   };
@@ -207,43 +201,6 @@ describe("Monitor button on an artist page", () => {
     const dialog = await screen.findByTestId("monitor-artist-dialog");
     await user.click(within(dialog).getByTestId("monitor-save"));
     await waitFor(() => expect(monitorArtist).toHaveBeenCalledWith(ARTIST, { mode: "full" }));
-  });
-});
-
-describe("Collections pages", () => {
-  it("lists monitored artists with their state", async () => {
-    const row: MonitoredArtist = {
-      followed_artist_id: "f1", artist_id: ARTIST, name: "Nova Lines", artwork_url: null, mode: "studio", acquisition_mode: "suggest", release_types: ["album"], existing: true, future: true, alternatives: false, videos: false, notify: true,
-      profile: { id: "p1", name: "Album Collector" }, collection_id: "c1", completion: 75, eligible: 20, satisfied: 15, monitoring_started_at: null, paused: true, refreshed_at: null, next_refresh_at: null, catalog_state: "error",
-    }; // prettier-ignore
-    monitoredArtists.mockResolvedValue({ items: [row], next_cursor: null });
-    wrap(<MonitoredArtists />);
-    const item = await screen.findByTestId("monitored-artist");
-    expect(within(item).getByRole("link", { name: "Nova Lines" })).toHaveAttribute("href", `/artists/${ARTIST}`);
-    expect(within(item).getByText(/Studio albums · Profile Album Collector · Acquisition: Suggest only/)).toBeInTheDocument();
-    expect(within(item).getByText("Paused")).toBeInTheDocument();
-    expect(within(item).getByText("The last catalog check failed")).toBeInTheDocument();
-    expect(within(item).getByTestId("monitored-artist-completion")).toHaveTextContent("75 %");
-    expect(within(item).getByRole("button", { name: "Stop monitoring Nova Lines" })).toBeInTheDocument();
-    expect(await screen.findByText("3 of 50 monitored artists")).toBeInTheDocument();
-  });
-
-  it("says when monitoring is off and how to start", async () => {
-    monitoredArtists.mockResolvedValue({ items: [], next_cursor: null });
-    preferences.mockResolvedValue(prefs({ server: { ...prefs().server, monitoring_enabled: false } }));
-    wrap(<MonitoredArtists />);
-    expect(await screen.findByText("No monitored artists yet")).toBeInTheDocument();
-    expect(await screen.findByText(/Monitoring is turned off on this server/)).toBeInTheDocument();
-  });
-
-  it("labels upcoming releases as announcements, never available", async () => {
-    const release: UpcomingRelease = { release_group_id: "g1", title: "Night Drive", artist_id: ARTIST, artist_name: "Nova Lines", release_type: "album", secondary_types: [], release_date: "2027-03", date_precision: "month", artwork_url: null, editions: 1, provider: "musicbrainz", announced: true };
-    upcoming.mockResolvedValue({ items: [release], next_cursor: null });
-    wrap(<UpcomingReleases />);
-    const item = await screen.findByTestId("upcoming-release");
-    expect(within(item).getByText("Announced")).toBeInTheDocument();
-    expect(within(item).getByText("Not available yet")).toBeInTheDocument();
-    expect(within(item).getByTestId("upcoming-date")).toHaveTextContent("Expected in March 2027");
   });
 });
 

@@ -11,7 +11,7 @@ import { KeyRound, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ProfileForm } from "@/components/collections/profiles";
-import { SectionIntro } from "@/components/collections/monitored-artists";
+import { SectionIntro } from "@/components/collections/section-intro";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent } from "@/components/ui/dialog";

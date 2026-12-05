@@ -36,7 +36,7 @@ import {
   serverSettingsProblems,
 } from "@/lib/collections/monitoring";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, ProfileSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
-import { SectionIntro } from "./monitored-artists";
+import { SectionIntro } from "./section-intro";
 
 const SERVER_DEFAULT = "server";
 

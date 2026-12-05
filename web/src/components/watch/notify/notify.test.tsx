@@ -12,18 +12,18 @@ import type { CalendarFeedView, CalendarView, ReminderView } from "@/lib/watch/n
 import type { ReleaseSummary, WatchPreferences } from "@/lib/watch/types";
 import { ReleaseCalendarPage } from "./calendar";
 import { CalendarFeeds } from "./calendar-feeds";
+import { ReleaseBadges } from "./common";
 import { NotificationSettings } from "./notification-settings";
 import { YourReminders } from "./reminders-list";
 import { UpcomingReleasesPage } from "./upcoming";
 
-const { api, prefsGet, prefsUpdate, pickerRelease } = vi.hoisted(() => ({
+const { api, prefsGet, prefsUpdate, pickerRelease, forAlbum } = vi.hoisted(() => ({
   api: {
     upcoming: vi.fn(),
     calendar: vi.fn(),
     reminders: vi.fn(),
     remind: vi.fn(),
     cancelReminder: vi.fn(),
-    releaseForAlbum: vi.fn(),
     feeds: vi.fn(),
     createFeed: vi.fn(),
     revokeFeed: vi.fn(),
@@ -35,6 +35,7 @@ const { api, prefsGet, prefsUpdate, pickerRelease } = vi.hoisted(() => ({
   prefsGet: vi.fn(),
   prefsUpdate: vi.fn(),
   pickerRelease: vi.fn(),
+  forAlbum: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/watch/calendar" }));
@@ -43,6 +44,10 @@ vi.mock("@/lib/watch/notify", async (original) => {
   const actual = await original<typeof import("@/lib/watch/notify")>();
   const wrapped = Object.fromEntries(Object.keys(api).map((k) => [k, (...args: unknown[]) => (api as Record<string, (...a: unknown[]) => unknown>)[k](...args)]));
   return { ...actual, notifyApi: { ...actual.notifyApi, ...wrapped } };
+});
+vi.mock("@/lib/watch/release", async (original) => {
+  const actual = await original<typeof import("@/lib/watch/release")>();
+  return { ...actual, watchReleaseApi: { ...actual.watchReleaseApi, forAlbum: (id: string) => forAlbum(id) } };
 });
 vi.mock("@/lib/watch/api", async (original) => {
   const actual = await original<typeof import("@/lib/watch/api")>();
@@ -148,6 +153,16 @@ describe("Upcoming releases", () => {
     expect(api.upcoming).toHaveBeenCalledWith({ days: 90, limit: 500, followed: undefined, monitored: undefined, confirmed: undefined });
     await userEvent.click(within(rows[0]).getByRole("button", { name: "Remind me of Night Drive" }));
     await waitFor(() => expect(api.remind).toHaveBeenCalledWith(RG, null));
+  });
+
+  it("calls a release acquired automatically only when it is, and suggestions not acquisition at all", () => {
+    const badges = (mode: string | null) => render(<ReleaseBadges release={release({ acquisition_mode: mode })} />).container.textContent;
+    expect(badges("auto")).toBe("Acquired automatically");
+    expect(badges("ask")).toBe("Acquisition on");
+    expect(badges("wishlist")).toBe("Acquisition on");
+    expect(badges("suggest")).toBe("");
+    expect(badges("disabled")).toBe("");
+    expect(badges(null)).toBe("");
   });
 
   it("says plainly when nothing is on the way", async () => {
@@ -363,17 +378,17 @@ describe("Watch panel parts", () => {
 
   it("is honest about releases it can't remind of", async () => {
     const { Component } = Reminder;
-    api.releaseForAlbum.mockResolvedValue({ items: [release({ date: "2030-01-01", lifecycle: "released" })], next_cursor: null });
+    forAlbum.mockResolvedValue({ items: [release({ date: "2030-01-01", lifecycle: "released" })], next_cursor: null });
     const first = wrap(<Component albumId={ALBUM} title="Night Drive" surface="album" />);
     expect(await screen.findByTestId("release-reminder-past")).toHaveTextContent("already out");
     first.unmount();
 
-    api.releaseForAlbum.mockResolvedValue({ items: [], next_cursor: null });
+    forAlbum.mockResolvedValue({ items: [], next_cursor: null });
     const second = wrap(<Component albumId={ALBUM} title="Night Drive" surface="album" />);
     expect(await screen.findByTestId("release-reminder-unmatched")).toBeInTheDocument();
     second.unmount();
 
-    api.releaseForAlbum.mockRejectedValue(new ApiError({ status: 501, code: "not_supported", message: "Release lists isn't built yet." }));
+    forAlbum.mockRejectedValue(new ApiError({ status: 501, code: "not_supported", message: "Release lists isn't built yet." }));
     wrap(<Component albumId={ALBUM} title="Night Drive" surface="album" />);
     expect(await screen.findByTestId("release-reminder-unavailable")).toHaveTextContent("Release details aren’t available on this server yet");
   });

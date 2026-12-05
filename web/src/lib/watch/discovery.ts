@@ -129,6 +129,8 @@ export interface InboxParams {
   sort?: InboxSort;
   since?: string;
   artist_id?: UUID;
+  /** Items about one release (Collections' review items name their release through the missing recording's edition). */
+  release_group_id?: UUID;
   q?: string;
   limit?: number;
   cursor?: string | null;
@@ -402,20 +404,30 @@ export function localDay(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** Actions every selected item offers (bulk actions apply one action to all of them). */
+/**
+ * Actions every selected item offers (bulk actions apply one action to all of them). "Add to playlist" is left out:
+ * it needs a playlist, chosen on each item's card.
+ */
 export function commonActions(items: readonly Pick<InboxItem, "actions">[]): InboxAction[] {
   if (items.length === 0) return [];
   const [first, ...rest] = items;
-  return first.actions.filter((a) => !IN_APP_ACTIONS.includes(a) && rest.every((i) => i.actions.includes(a)));
+  return first.actions.filter((a) => !IN_APP_ACTIONS.includes(a) && a !== "add_to_playlist" && rest.every((i) => i.actions.includes(a)));
 }
 
-/** Where an item leads in the app (its release, artist, video or playlist), or null. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Where an item leads in the app, or null: the page its source names (Collections' review), its release, its
+ * collection, the music videos, the watched playlist it's new in, or its artist.
+ */
 export function itemHref(item: Pick<InboxItem, "release_group_id" | "artist_id" | "music_video_id" | "collection_id" | "details" | "track_id">): string | null {
-  if (item.release_group_id) return `/watch/releases/${item.release_group_id}`;
   const link = typeof item.details.link === "string" && item.details.link.startsWith("/") && !item.details.link.startsWith("//") ? item.details.link : null;
   if (link) return link;
+  if (item.release_group_id) return `/watch/releases/${item.release_group_id}`;
   if (item.collection_id) return `/collections/${item.collection_id}`;
   if (item.music_video_id) return "/watch/videos";
+  const subscription = item.details.subscription_id;
+  if (typeof subscription === "string" && UUID.test(subscription)) return `/subscriptions/${subscription}`;
   if (item.artist_id) return `/artists/${item.artist_id}`;
   return null;
 }

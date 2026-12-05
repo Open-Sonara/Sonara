@@ -46,7 +46,7 @@ import {
 import { QualityProfileSelect } from "@/components/quality/automation/quality-profile-select";
 import { WatchProfileFields } from "@/components/watch/automation/watch-profile-fields";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
-import { SectionIntro } from "./monitored-artists";
+import { SectionIntro } from "./section-intro";
 
 export const DELETE_PROFILE_PROMISE = "Artists and collections that use it keep monitoring with inherited settings. No music is touched.";
 /** Phase 36 (QD6): verified lossless is Sonara Quality's analysis; different masterings are never merged. */

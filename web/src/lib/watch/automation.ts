@@ -298,7 +298,7 @@ export const WATCH_DATA_TEXT: Record<WatchDataScope, { title: string; descriptio
   history: {
     title: "Delete your monitoring history?",
     description:
-      "Your monitoring history, reminders already sent, which notifications you got, your Discovery Inbox decisions and Release Radar snapshots are deleted. What you follow and monitor stays; dismissed discoveries may show up again.",
+      "Your monitoring history, reminders already sent, which notifications you got, your Discovery Inbox decisions, the music videos Watch found for you and Release Radar snapshots are deleted. What you follow and monitor stays; dismissed discoveries may show up again.",
     confirm: "Delete history",
   },
   all: {
@@ -309,13 +309,17 @@ export const WATCH_DATA_TEXT: Record<WatchDataScope, { title: string; descriptio
   },
 };
 
-/** "3 history entries, 2 reminders deleted." from the delete answer. */
+/**
+ * "Deleted 3 history entries, 2 reminders, your Watch preferences. 1 generated playlist is now an ordinary smart
+ * playlist." from the delete answer: every count it returns.
+ */
 export function deletedText(deleted: Record<string, number>): string {
   const words: Record<string, [string, string]> = {
     history: ["history entry", "history entries"],
     reminders: ["reminder", "reminders"],
     notifications_sent: ["notification record", "notification records"],
     discovery_inbox: ["inbox decision", "inbox decisions"],
+    video_discoveries: ["music video found for you", "music videos found for you"],
     radar_snapshots: ["Radar snapshot", "Radar snapshots"],
     follows: ["followed artist", "followed artists"],
     targets: ["monitoring target", "monitoring targets"],
@@ -324,7 +328,12 @@ export function deletedText(deleted: Record<string, number>): string {
   const parts = Object.entries(deleted)
     .filter(([key, count]) => count > 0 && key in words)
     .map(([key, count]) => `${count.toLocaleString("en-US")} ${count === 1 ? words[key][0] : words[key][1]}`);
-  return parts.length ? `Deleted ${parts.join(", ")}.` : "There was nothing to delete.";
+  if ((deleted.preferences ?? 0) > 0) parts.push("your Watch preferences");
+  const kept = deleted.generated_playlists ?? 0;
+  // generated playlists aren't deleted: they stay as ordinary smart playlists
+  const keptText = kept > 0 ? (kept === 1 ? "1 generated playlist is now an ordinary smart playlist." : `${kept.toLocaleString("en-US")} generated playlists are now ordinary smart playlists.`) : null;
+  if (parts.length === 0) return keptText ?? "There was nothing to delete.";
+  return [`Deleted ${parts.join(", ")}.`, keptText].filter(Boolean).join(" ");
 }
 
 // --- Rewind ----------------------------------------------------------------------------------------------------------

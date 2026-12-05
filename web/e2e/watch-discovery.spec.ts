@@ -108,6 +108,8 @@ test.describe("Sonara Watch: Release Radar and the Discovery Inbox", () => {
     const inbox = page.getByTestId("discovery-inbox");
     await expect(inbox.getByRole("heading", { name: "Discovery Inbox", level: 2 })).toBeVisible();
     await expect(inbox.getByRole("tablist", { name: "Which items" })).toBeVisible();
+    // the selected tab controls the list below it (its panel exists, so aria-controls points somewhere)
+    await expect(inbox.getByRole("tabpanel", { name: /^Open/ })).toBeVisible();
     await noSeriousViolations(page, '[data-testid="discovery-inbox"]');
     const open = (await (await page.request.get("/api/v1/watch/discoveries?limit=50")).json()) as { items: InboxItem[] };
     const item = open.items.find((i) => i.actions.includes("dismiss"));
@@ -138,6 +140,34 @@ test.describe("Sonara Watch: Release Radar and the Discovery Inbox", () => {
     } finally {
       await page.request.post(`/api/v1/watch/discoveries/${encodeURIComponent(item.item_key)}/restore`, { headers: h });
     }
+  });
+
+  test("each Inbox card offers its own actions; bulk actions are only what every selected item can do", async ({ page }) => {
+    // the stack has no catalog activity: two items as the server sends them (a recording that can go on a playlist,
+    // and a song new in a watched playlist, which leads to that playlist)
+    const base = { subtitle: "Nova Lines", observed_at: "2026-12-01T10:00:00Z", reasons: [], playable: false, release_group_id: null, artist_id: null, musicbrainz_artist_id: null, external_recording_id: null, music_video_id: null, target_id: null, collection_id: null, missing_recording_id: null, change_event_id: null, score: null, state: null, snooze_until: null };
+    const subscription = "0193a2b4-0000-7000-8000-00000000d001";
+    const items = [
+      { ...base, item_key: "ext:0193a2b4-0000-7000-8000-00000000d002", kind: "alternative_version", title: "E2E Live Version", source: "targets", track_id: null, external_recording_id: "0193a2b4-0000-7000-8000-00000000d002", actions: ["wishlist", "add_to_playlist", "dismiss", "snooze", "ignore", "done"], details: {} },
+      { ...base, item_key: "entry:0193a2b4-0000-7000-8000-00000000d003", kind: "playlist_change", title: "E2E New In Mix", source: "playlists", track_id: null, actions: ["view_source", "dismiss", "snooze", "ignore", "done"], details: { subscription_id: subscription, subscription_name: "Daily mix" } },
+    ];
+    await page.route(/\/api\/v1\/watch\/discoveries(\?.*)?$/, (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: { items, next_cursor: null, counts: { alternative_version: 1, playlist_change: 1, total: 2 }, unavailable: [] } }) : route.continue(),
+    );
+    await page.goto("/watch/inbox");
+    const inbox = page.getByTestId("discovery-inbox");
+    const version = inbox.locator('[data-testid="inbox-item"][data-kind="alternative_version"]');
+    const entry = inbox.locator('[data-testid="inbox-item"][data-kind="playlist_change"]');
+    await expect(version.getByRole("button", { name: "Add to playlist" })).toBeVisible();
+    await expect(entry.getByRole("link", { name: "E2E New In Mix" })).toHaveAttribute("href", `/subscriptions/${subscription}`);
+    await expect(entry.getByRole("button", { name: "Add to playlist" })).toHaveCount(0);
+    await inbox.getByLabel("Select all shown").check();
+    const bar = inbox.getByTestId("inbox-bulk");
+    await expect(bar).toContainText("2 selected");
+    await expect(bar.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
+    await expect(bar.getByRole("button", { name: /Add to playlist/ })).toHaveCount(0);
+    await expect(bar.getByRole("button", { name: /wishlist/i })).toHaveCount(0);
+    await noSeriousViolations(page, '[data-testid="discovery-inbox"]');
   });
 
   test("Radar and the inbox need a session", async ({ page, playwright }) => {

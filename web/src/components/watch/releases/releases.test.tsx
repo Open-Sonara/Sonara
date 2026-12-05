@@ -7,7 +7,7 @@ import { Releases } from "@/components/watch/artist/releases";
 import { Lifecycle } from "@/components/watch/release/lifecycle";
 import type { ReleaseDetail } from "@/lib/watch/release";
 import type { ReleaseSummary } from "@/lib/watch/types";
-import { MonitoredReleaseList } from "./release-list";
+import { ReleaseList } from "./release-list";
 
 const list = vi.fn();
 const forAlbum = vi.fn();
@@ -150,10 +150,10 @@ describe("release status on the album page", () => {
 });
 
 describe("release lists", () => {
-  it("list monitored releases and filter them", async () => {
+  it("list the releases a page fixes (monitored ones here) and filter them", async () => {
     list.mockResolvedValue({ items: [summary(), summary({ release_group_id: "g2", title: "Older", date: "2019", date_precision: "year", date_confidence: "catalog", lifecycle: "available" })], next_cursor: null });
     const user = userEvent.setup();
-    wrap(<MonitoredReleaseList />);
+    wrap(<ReleaseList fixed={{ monitored: true }} label="Monitored releases" empty={{ title: "No monitored releases yet", description: "Monitor an artist or a release." }} />);
     const rows = await screen.findAllByTestId("watch-release-row");
     expect(rows).toHaveLength(2);
     expect(list.mock.calls[0][0]).toMatchObject({ monitored: true, sort: "-date", limit: 50 });

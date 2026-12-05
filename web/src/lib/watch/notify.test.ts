@@ -81,7 +81,6 @@ describe("notify client", () => {
     await notifyApi.remind(ID, [7, 0]);
     await notifyApi.remind(ID);
     await notifyApi.cancelReminder(ID);
-    await notifyApi.releaseForAlbum(ID);
     await notifyApi.feeds();
     await notifyApi.createFeed("Mine", { followed_only: true });
     await notifyApi.revokeFeed(ID);
@@ -95,7 +94,6 @@ describe("notify client", () => {
       { method: "post", path: "/watch/reminders", body: { release_group_id: ID, offsets: [7, 0] } },
       { method: "post", path: "/watch/reminders", body: { release_group_id: ID, offsets: null } },
       { method: "delete", path: `/watch/reminders/${ID}`, body: undefined },
-      { method: "get", path: `/watch/releases?album_id=${ID}&limit=1`, body: undefined },
       { method: "get", path: "/watch/calendar-feeds", body: undefined },
       { method: "post", path: "/watch/calendar-feeds", body: { name: "Mine", filters: { followed_only: true } } },
       { method: "delete", path: `/watch/calendar-feeds/${ID}`, body: undefined },
@@ -111,7 +109,6 @@ describe("notify client", () => {
     expect(notifyKeys.calendar("a", "b", {})).toEqual(["watch", "calendar", "a", "b", {}]);
     expect(notifyKeys.reminders()).toEqual(["watch", "reminders", {}]);
     expect(notifyKeys.feeds).toEqual(["watch", "calendar", "feeds"]);
-    expect(notifyKeys.releaseForAlbum(ID)).toEqual(["watch", "releases", "album", ID]);
     for (const key of [notifyKeys.digest, notifyKeys.server]) expect(key[0]).toBe("watch");
   });
 });

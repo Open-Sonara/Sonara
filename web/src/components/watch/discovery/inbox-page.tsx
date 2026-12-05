@@ -18,7 +18,7 @@ import { SelectField } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { commonActions, discoveryKeys, INBOX_ACTION_LABELS, INBOX_KIND_LABELS, INBOX_STATE_LABELS, inboxApi, isDecision, joinLabels, sourceLabel, type InboxParams, type InboxSort, type InboxStateFilter } from "@/lib/watch/discovery";
 import { INBOX_KINDS, type InboxKind } from "@/lib/watch/types";
 import { InboxItemCard } from "./inbox-item";
@@ -100,128 +100,130 @@ export function DiscoveryInboxPage() {
             ))}
           </TabsList>
         </div>
-      </Tabs>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
-        <div className="grid gap-1.5">
-          <Label htmlFor="inbox-search">Search</Label>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-            <Input
-              id="inbox-search"
-              type="search"
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                resetSelection();
-              }}
-              placeholder="Title or artist"
-              className="pl-8"
-              maxLength={200}
-            />
-          </div>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="inbox-kind">Kind</Label>
-          <SelectField
-            id="inbox-kind"
-            value={kind}
-            onValueChange={(v) => {
-              setKind(v);
-              resetSelection();
-            }}
-            options={kindOptions}
-          />
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="inbox-sort">Order</Label>
-          <SelectField
-            id="inbox-sort"
-            value={sort}
-            onValueChange={setSort}
-            options={[
-              { value: "default", label: "Your default" },
-              { value: "chronological", label: "Newest first" },
-              { value: "relevance", label: "Most relevant first" },
-            ]}
-          />
-        </div>
-      </div>
-      {list.isPending ? (
-        <LoadingRegion label="Loading the Discovery Inbox">
-          <ListSkeleton rows={4} />
-        </LoadingRegion>
-      ) : list.isError ? (
-        <ErrorState error={list.error} title="Couldn’t load the Discovery Inbox" onRetry={() => void list.refetch()} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={Inbox}
-          title={state === "open" ? "Nothing new" : `Nothing ${INBOX_STATE_LABELS[state].toLowerCase()}`}
-          description={
-            state === "open" ? (
-              <>
-                New releases and other finds about the artists you follow and the things you monitor arrive here. Follow artists from their pages, or see{" "}
-                <Link href="/watch/settings" className="underline underline-offset-4">
-                  Watch settings
-                </Link>
-                .
-              </>
-            ) : (
-              "Items you set aside show here."
-            )
-          }
-        />
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-2" data-testid="inbox-bulk">
-            <div className="flex items-center gap-2 pr-2">
-              <Checkbox
-                id="inbox-select-all"
-                checked={allChosen ? true : chosen.length > 0 ? "indeterminate" : false}
-                onCheckedChange={(v) => setSelected(v === true ? new Set(items.map((i) => i.item_key)) : new Set())}
-              />
-              <Label htmlFor="inbox-select-all" className="font-normal">
-                {chosen.length ? `${chosen.length} selected` : "Select all shown"}
-              </Label>
+        <TabsContent value={state} className="grid min-w-0 gap-4">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
+            <div className="grid gap-1.5">
+              <Label htmlFor="inbox-search">Search</Label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input
+                  id="inbox-search"
+                  type="search"
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    resetSelection();
+                  }}
+                  placeholder="Title or artist"
+                  className="pl-8"
+                  maxLength={200}
+                />
+              </div>
             </div>
-            {chosen.length > 0 &&
-              (bulkActions.length ? (
-                bulkActions.map((action) => (
-                  <Button key={action} size="sm" variant={isDecision(action) ? "ghost" : "outline"} disabled={busy} onClick={() => bulk(chosen.map((c) => c.item_key), action)}>
-                    {INBOX_ACTION_LABELS[action]}
-                    {action === "snooze" ? "…" : ""}
-                  </Button>
-                ))
-              ) : (
-                <span className="text-sm text-muted-foreground">The selected items have no action in common.</span>
-              ))}
-          </div>
-          <ul className="grid gap-3" aria-label="Discoveries">
-            {items.map((item) => (
-              <InboxItemCard
-                key={item.item_key}
-                item={item}
-                selected={selected.has(item.item_key)}
-                onSelect={(on) =>
-                  setSelected((prev) => {
-                    const next = new Set(prev);
-                    if (on) next.add(item.item_key);
-                    else next.delete(item.item_key);
-                    return next;
-                  })
-                }
-                busy={busy}
-                playlists={playlists}
-                handlers={handlers}
+            <div className="grid gap-1.5">
+              <Label htmlFor="inbox-kind">Kind</Label>
+              <SelectField
+                id="inbox-kind"
+                value={kind}
+                onValueChange={(v) => {
+                  setKind(v);
+                  resetSelection();
+                }}
+                options={kindOptions}
               />
-            ))}
-          </ul>
-          {list.hasNextPage && (
-            <Button variant="outline" className="justify-self-center" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
-              {list.isFetchingNextPage ? "Loading…" : "Show more"}
-            </Button>
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="inbox-sort">Order</Label>
+              <SelectField
+                id="inbox-sort"
+                value={sort}
+                onValueChange={setSort}
+                options={[
+                  { value: "default", label: "Your default" },
+                  { value: "chronological", label: "Newest first" },
+                  { value: "relevance", label: "Most relevant first" },
+                ]}
+              />
+            </div>
+          </div>
+          {list.isPending ? (
+            <LoadingRegion label="Loading the Discovery Inbox">
+              <ListSkeleton rows={4} />
+            </LoadingRegion>
+          ) : list.isError ? (
+            <ErrorState error={list.error} title="Couldn’t load the Discovery Inbox" onRetry={() => void list.refetch()} />
+          ) : items.length === 0 ? (
+            <EmptyState
+              icon={Inbox}
+              title={state === "open" ? "Nothing new" : `Nothing ${INBOX_STATE_LABELS[state].toLowerCase()}`}
+              description={
+                state === "open" ? (
+                  <>
+                    New releases and other finds about the artists you follow and the things you monitor arrive here. Follow artists from their pages, or see{" "}
+                    <Link href="/watch/settings" className="underline underline-offset-4">
+                      Watch settings
+                    </Link>
+                    .
+                  </>
+                ) : (
+                  "Items you set aside show here."
+                )
+              }
+            />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-2" data-testid="inbox-bulk">
+                <div className="flex items-center gap-2 pr-2">
+                  <Checkbox
+                    id="inbox-select-all"
+                    checked={allChosen ? true : chosen.length > 0 ? "indeterminate" : false}
+                    onCheckedChange={(v) => setSelected(v === true ? new Set(items.map((i) => i.item_key)) : new Set())}
+                  />
+                  <Label htmlFor="inbox-select-all" className="font-normal">
+                    {chosen.length ? `${chosen.length} selected` : "Select all shown"}
+                  </Label>
+                </div>
+                {chosen.length > 0 &&
+                  (bulkActions.length ? (
+                    bulkActions.map((action) => (
+                      <Button key={action} size="sm" variant={isDecision(action) ? "ghost" : "outline"} disabled={busy} onClick={() => bulk(chosen.map((c) => c.item_key), action)}>
+                        {INBOX_ACTION_LABELS[action]}
+                        {action === "snooze" ? "…" : ""}
+                      </Button>
+                    ))
+                  ) : (
+                    <span className="text-sm text-muted-foreground">The selected items have no action in common.</span>
+                  ))}
+              </div>
+              <ul className="grid gap-3" aria-label="Discoveries">
+                {items.map((item) => (
+                  <InboxItemCard
+                    key={item.item_key}
+                    item={item}
+                    selected={selected.has(item.item_key)}
+                    onSelect={(on) =>
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (on) next.add(item.item_key);
+                        else next.delete(item.item_key);
+                        return next;
+                      })
+                    }
+                    busy={busy}
+                    playlists={playlists}
+                    handlers={handlers}
+                  />
+                ))}
+              </ul>
+              {list.hasNextPage && (
+                <Button variant="outline" className="justify-self-center" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+                  {list.isFetchingNextPage ? "Loading…" : "Show more"}
+                </Button>
+              )}
+            </>
           )}
-        </>
-      )}
+        </TabsContent>
+      </Tabs>
       {snoozeDialog}
     </section>
   );
