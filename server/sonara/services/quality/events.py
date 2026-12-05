@@ -1,11 +1,12 @@
 """Sonara Quality's events: hook events (modules, event webhooks and Sonara Flow; ``HOOK_EVENTS``) and real-time
 events for the web app (channel ``quality``).
 
-Every hook event is a ``system`` event about shared assets (Flow workflows of people with ``library.view`` receive
-them; actions that change shared assets declare ``quality.manage``, QD18). Payloads carry stable ids (track, audio
-file, job, backup, candidate, profile) and plain quality values, never file paths, credentials or signed URLs
-(:func:`emit` refuses keys that look like either). Bulk work emits one event per run with ``count`` plus at most
-:data:`MAX_IDS` ids. Byte checksums of storage copies stay ``storage.integrity_failed``; regenerated variants stay
+Every hook event is a ``system`` event about shared assets (event webhooks and the personal and shared workflows of
+people with ``library.view`` and ``quality.use`` receive them, ``hooks.EVENT_PERMISSIONS``; modules need
+``library:read``; actions that change shared assets declare ``quality.manage``, QD18). Payloads carry stable ids
+(track, audio file, job, backup, candidate, profile) and plain quality values, never file paths, credentials or
+signed URLs (:func:`emit` refuses keys that look like either). Bulk work (scans, cleanups) emits one event per run
+with ``count`` plus at most :data:`MAX_IDS` ids. Byte checksums of storage copies stay ``storage.integrity_failed``; regenerated variants stay
 ``storage.variant_generated``; database backups stay ``backup.completed``.
 
 Real-time events go to the people holding ``quality.use`` (channel permission; API keys also need the channel's

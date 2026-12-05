@@ -174,33 +174,42 @@ def summarizes(data: dict[str, Any] | None) -> bool:
     return bool(data) and str((data or {}).get("event") or "") in SUMMARIZED
 
 
-def notify(db: Session, user_id: uuid.UUID, event: str, title: str, body: str = "", *,
+def _payload(event: str | None, data: dict[str, Any] | None, track_id: uuid.UUID | None,
+             severity: str | None) -> dict[str, Any]:  # fmt: skip
+    """A quality notification's ``data``: ``kind`` "quality", ``event`` (left out for a notification no hook event
+    names: never held for a digest), ``severity`` (given, else the event's, else info) and ``track_id``."""
+    payload: dict[str, Any] = {**(data or {}), "kind": "quality",
+                               "severity": severity if severity in SEVERITIES
+                               else SEVERITY.get(event or "", "info")}  # fmt: skip
+    if event:
+        payload["event"] = event
+    if track_id is not None:
+        payload["track_id"] = str(track_id)
+    return payload
+
+
+def notify(db: Session, user_id: uuid.UUID, event: str | None, title: str, body: str = "", *,
            track_id: uuid.UUID | None = None, data: dict[str, Any] | None = None, group_key: str | None = None,
            severity: str | None = None) -> bool:  # fmt: skip
     """A quality notification for one person (``data.kind`` "quality", ``data.event``, ``data.severity``,
-    ``data.track_id``); held for their digest only when the digest counts the event. True when it was sent now."""
+    ``data.track_id``): not sent below the person's threshold, held for their digest only when the digest counts
+    the event (``event`` None: a notification no hook event names, sent at once). True when it was sent now."""
     from sonara.services import notifications
 
-    payload = {**(data or {}), "kind": "quality", "event": event,
-               "severity": severity if severity in SEVERITIES else SEVERITY.get(event, "info")}  # fmt: skip
-    if track_id is not None:
-        payload["track_id"] = str(track_id)
+    payload = _payload(event, data, track_id, severity)
     return (
         notifications.notify(db, user_id, "quality", title, body, data=payload, group_key=group_key)
         is not None
     )
 
 
-def notify_managers(db: Session, event: str, title: str, body: str = "", *, track_id: uuid.UUID | None = None,
-                    data: dict[str, Any] | None = None, group_key: str | None = None,
-                    severity: str | None = None) -> int:  # fmt: skip
+def notify_managers(db: Session, event: str | None, title: str, body: str = "", *,
+                    track_id: uuid.UUID | None = None, data: dict[str, Any] | None = None,
+                    group_key: str | None = None, severity: str | None = None) -> int:  # fmt: skip
     """:func:`notify` for everyone with ``quality.manage``; returns how many got it now."""
     from sonara.services import notifications
 
-    payload = {**(data or {}), "kind": "quality", "event": event,
-               "severity": severity if severity in SEVERITIES else SEVERITY.get(event, "info")}  # fmt: skip
-    if track_id is not None:
-        payload["track_id"] = str(track_id)
+    payload = _payload(event, data, track_id, severity)
     return notifications.notify_permission(db, "quality.manage", "quality", title, body, data=payload,
                                            group_key=group_key)  # fmt: skip
 

@@ -92,8 +92,10 @@ CATEGORIES: dict[str, Category] = {
         Category(
             "quality",
             "Quality",
-            "Damaged or suspected transcoded audio, recordings below their quality profile, upgrades found, waiting "
-            "for approval, completed or failed, and backups of replaced audio that fail or expire.",
+            "Upgrades and restores you started (waiting for approval or a backup location, finished or failed), "
+            "quality digests and reports, and for people who manage Quality: damaged or suspected transcoded audio, "
+            "and backups of replaced audio that fail their check, expire soon, run out of room or wait for a "
+            "cleanup to be approved.",
             "quality.use",
             digest=True,
         ),

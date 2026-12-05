@@ -19,11 +19,12 @@ so (``ffmpeg_missing``).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -58,6 +59,39 @@ MAX_DEFERRED_ATTEMPTS = 5  # a requested analysis waits for storage at most this
 FILE_TIMEOUT_S = 1800
 SCAN_KEY = "quality:analyze_scan"
 ANALYSIS_JOB_KINDS = ("analyze", "analyze_scan", "verify", "verify_scan", "spectrogram")
+_SCAN_BATCH = "quality_scan_batch"  # Session.info key of the scan whose files are being recorded
+
+
+@dataclass(slots=True)
+class ScanBatch:
+    """What a scan's run found, file by file: inside :func:`scan_batch`, :func:`record` and ``integrity.record``
+    write no per-file history, hook events or notifications and collect here instead; :func:`finish_scan` then says
+    it once (bulk work sends one event per kind with ``count`` and at most 100 ids)."""
+
+    analysed: list[tuple[uuid.UUID | None, str]] = field(default_factory=list)  # (track, "ok" | "failed")
+    # (track, file): new likely_lossy_origin verdicts
+    suspected: list[tuple[uuid.UUID | None, uuid.UUID]] = field(default_factory=list)
+    # tracks whose file passed verification (ok or warnings)
+    verified: list[uuid.UUID | None] = field(default_factory=list)
+    # (track, file, failure): files verification found damaged
+    damaged: list[tuple[uuid.UUID | None, uuid.UUID, str | None]] = field(default_factory=list)
+
+
+@contextlib.contextmanager
+def scan_batch(db: Session) -> Iterator[ScanBatch]:
+    """Record a scan's files as a batch (see :class:`ScanBatch`); the scan calls :func:`finish_scan` afterwards."""
+    batch = ScanBatch()
+    db.info[_SCAN_BATCH] = batch
+    try:
+        yield batch
+    finally:
+        db.info.pop(_SCAN_BATCH, None)
+
+
+def current_batch(db: Session) -> ScanBatch | None:
+    """The scan batch files are being recorded into (None outside a scan)."""
+    value = db.info.get(_SCAN_BATCH)
+    return value if isinstance(value, ScanBatch) else None
 
 
 # --- one pass ---------------------------------------------------------------------------------------------------
@@ -200,12 +234,15 @@ def record(db: Session, audio: AudioFile, outcome: AnalysisOutcome, *, location_
     ``quality.analysis_completed``/``quality.analysis_failed`` (and ``quality.suspected_transcode`` when the verdict
     is likely lossy origin).
 
-    A deferred outcome (an outage) never replaces a current result and never counts as a failure. ``bulk`` (a scan)
-    leaves the per-file history and events to one summary written by the scan; a new "likely lossy origin" verdict
-    is announced either way."""
+    A deferred outcome (an outage) never replaces a current result and never counts as a failure. ``bulk`` (a scan;
+    implied inside :func:`scan_batch`) leaves the per-file history and events to one summary written by the scan;
+    inside a batch a new "likely lossy origin" verdict is collected for the scan's one announcement too, otherwise it
+    is announced per file."""
     from sonara.models import AudioAnalysisResult
     from sonara.services.quality import authenticity, events, probe, status
 
+    batch = current_batch(db)
+    bulk = bulk or batch is not None
     row = db.get(AudioAnalysisResult, audio.id)
     previous = authenticity.effective(row)
     now = utcnow()
@@ -257,12 +294,17 @@ def record(db: Session, audio: AudioFile, outcome: AnalysisOutcome, *, location_
                                                            "lossless": bool(audio.lossless)})  # fmt: skip
         else:
             events.emit(db, "quality.analysis_failed", {**payload, "reason": _reason(row.error)})
+    elif batch is not None and row.status in ("ok", "failed"):
+        batch.analysed.append((audio.track_id, row.status))
     if (
         verdict == "likely_lossy_origin"
         and previous != "likely_lossy_origin"
         and row.authenticity_override is None
     ):
-        _announce_suspected(db, audio, row)
+        if batch is not None:
+            batch.suspected.append((audio.track_id, audio.id))
+        else:
+            _announce_suspected(db, audio, row)
     return row
 
 
@@ -293,25 +335,53 @@ def _record_history(
 
 
 def _announce_suspected(db: Session, audio: AudioFile, row: AudioAnalysisResult) -> None:
-    """``quality.suspected_transcode`` and a notification for the people who manage Quality (once per change)."""
-    from sonara.services import notifications
-    from sonara.services.quality import base, events
+    """``quality.suspected_transcode`` and a notification for the people who manage Quality (once per change; each
+    person's severity threshold and digest apply)."""
+    from sonara.services.quality import events
 
     confidence = row.authenticity_confidence
     events.emit(db, "quality.suspected_transcode", {
         "track_id": audio.track_id, "audio_file_id": audio.id, "verdict": "likely_lossy_origin",
         "confidence": round(confidence * 100) if confidence is not None else None, "codec": audio.codec,
     })  # fmt: skip
-    if base.settings(db).notification_min_severity == "error":
+    _notify_suspected(db, [(audio.track_id, audio.id)])
+
+
+def _notify_suspected(db: Session, found: list[tuple[uuid.UUID | None, uuid.UUID]]) -> None:
+    from sonara.models import AudioFile
+    from sonara.services.quality import digest
+
+    audio = db.get(AudioFile, found[0][1]) if len(found) == 1 else None
+    if audio is not None:
+        digest.notify_managers(
+            db, "quality.suspected_transcode", "Suspected transcode found",
+            f"“{_track_title(db, audio.track_id)}” is a {audio.codec.upper()} file that was probably converted from "
+            "a lossy one (a heuristic, with its confidence on the track page). Nothing was changed.",
+            track_id=audio.track_id, data={"audio_file_id": str(audio.id)}, group_key="quality:suspected_transcode",
+        )  # fmt: skip
         return
-    title = _track_title(db, audio.track_id)
-    notifications.notify_permission(
-        db, "quality.manage", "quality", "Suspected transcode found",
-        f"“{title}” is a {audio.codec.upper()} file that was probably converted from a lossy one (a heuristic, "
-        "with its confidence on the track page). Nothing was changed.",
-        data={"kind": "quality", "track_id": str(audio.track_id) if audio.track_id else None,
-              "audio_file_id": str(audio.id)}, group_key="quality:suspected_transcode",
+    digest.notify_managers(
+        db, "quality.suspected_transcode", f"{len(found)} suspected transcodes found",
+        f"A scan found {len(found)} lossless files that were probably converted from lossy ones (a heuristic, with "
+        "its confidence on each track page). Nothing was changed.",
+        data={"count": len(found)}, group_key="quality:suspected_transcode",
     )  # fmt: skip
+
+
+def finish_scan(db: Session, job: QualityJob, batch: ScanBatch, *, level: str | None = None,
+                trigger: str = "scan") -> None:  # fmt: skip
+    """What a scan's run found, said once: one history entry per outcome, one hook event per kind (``count`` and at
+    most 100 ``track_ids``, no single ``track_id``) and one notification per kind for the people who manage
+    Quality (``level``/``trigger``: the verification's, when the scan verified files)."""
+    from sonara.services.quality import events, integrity
+
+    _scan_summary(db, job, batch.analysed)
+    integrity.scan_summary(db, job, batch, level=level, trigger=trigger)
+    if batch.suspected:
+        events.emit(db, "quality.suspected_transcode", {"verdict": "likely_lossy_origin",
+                                                        "count": len(batch.suspected),
+                                                        "track_ids": [t for t, _ in batch.suspected if t]})  # fmt: skip
+        _notify_suspected(db, batch.suspected)
 
 
 def _track_title(db: Session, track_id: uuid.UUID | None) -> str:
@@ -618,7 +688,6 @@ def _analyze_scan_job(db: Session, job: QualityJob) -> dict[str, Any]:
     if level not in ("metadata", "container", "partial_decode", "full_decode"):
         level = None
     verify_due = set(integrity.due(db, level=str(level), limit=100_000)) if level else set()
-    done: list[tuple[uuid.UUID | None, str]] = []
 
     def compute(path: Path, ctx: dict[str, Any]) -> PassResult:
         from sonara.services.quality import probe
@@ -632,7 +701,6 @@ def _analyze_scan_job(db: Session, job: QualityJob) -> dict[str, Any]:
             outcome = AnalysisOutcome(status="failed", algorithm_version=ALGORITHM_VERSION,
                                       error=f"undecodable: {type(value).__name__}")  # fmt: skip
             record(db, audio, outcome, job=job, bulk=True)
-            done.append((audio.track_id, "failed"))
             return "failed"
         assert isinstance(value, PassResult)
         assert value.outcome is not None
@@ -640,18 +708,18 @@ def _analyze_scan_job(db: Session, job: QualityJob) -> dict[str, Any]:
         if level and audio.id in verify_due and value.outcome.status != "deferred":
             integrity.record(db, audio, integrity.from_pass(value, level=str(level)), trigger="scan", job=job,
                              bulk=True)  # fmt: skip
-        done.append((audio.track_id, value.outcome.status))
         return value.outcome.status
 
     def unavailable(audio: AudioFile, exc: BaseException) -> str:
         record(db, audio, _deferred(unavailable_message(exc)), job=job, bulk=True)
         return "deferred"
 
-    summary = run_batch(db, job, _ids(params), compute=compute, finish=finish, unavailable=unavailable,
-                        purposes=PASS_PURPOSES, deadline=_deadline(params),
-                        concurrency=int(params.get("concurrency") or settings.max_concurrency),
-                        temp_bytes=int(params.get("max_temp_gb") or settings.max_temp_gb) * 1024**3)  # fmt: skip
-    _scan_summary(db, job, done)
+    with scan_batch(db) as batch:
+        summary = run_batch(db, job, _ids(params), compute=compute, finish=finish, unavailable=unavailable,
+                            purposes=PASS_PURPOSES, deadline=_deadline(params),
+                            concurrency=int(params.get("concurrency") or settings.max_concurrency),
+                            temp_bytes=int(params.get("max_temp_gb") or settings.max_temp_gb) * 1024**3)  # fmt: skip
+    finish_scan(db, job, batch, level=level, trigger="scan")
     return summary
 
 

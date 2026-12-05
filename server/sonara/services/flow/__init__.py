@@ -37,7 +37,7 @@ Event triggers are generated, one ``trigger.<event>`` per entry of ``HOOK_EVENTS
 
    ``"user"`` events are about one person (pass ``user_id=`` to ``emit``); personal workflows only receive
    ``user`` events about their owner, and ``system`` events their owner's permissions allow (the mapping is
-   ``hooks.USER_PERMISSIONS``). Changing ``HOOK_EVENTS`` changes the module protocol: regenerate
+   ``hooks.person_permissions``: ``hooks.USER_PERMISSIONS`` plus ``hooks.EVENT_PERMISSIONS``). Changing ``HOOK_EVENTS`` changes the module protocol: regenerate
    ``docs/module-protocol-v1.json`` (see ``AGENTS.md``).
 2. Emit it where it happens, inside the transaction that does it::
 

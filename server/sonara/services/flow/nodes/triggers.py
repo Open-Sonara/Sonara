@@ -449,14 +449,16 @@ for _event, _label, _group, _payload, _description in (
      "An audio file couldn't be analysed (reason such as undecodable or unsupported). A storage outage never "
      "counts: the analysis waits and tries again."),
     ("quality.integrity_failed", "Audio integrity check failed", QUALITY,
-     {"track_id": T, "audio_file_id": T, "level": T, "failure": T, "trigger": T, "quality_job_id": T},
+     {"track_id": T, "audio_file_id": T, "level": T, "failure": T, "trigger": T, "quality_job_id": T, "count": N,
+      "track_ids": L},
      "Verification found a damaged audio file (failure such as decode_errors, truncated, audio_md5_mismatch; level "
-     "container, partial_decode, full_decode or comprehensive). A file that couldn't be read because storage was "
+     "container, partial_decode, full_decode or comprehensive). A scan sends one event with count and track_ids "
+     "(failure only when every file failed the same way). A file that couldn't be read because storage was "
      "unavailable never counts. Byte checksums of storage copies are Storage's own event."),
     ("quality.suspected_transcode", "Suspected transcode found", QUALITY,
-     {"track_id": T, "audio_file_id": T, "verdict": T, "confidence": N, "codec": T},
+     {"track_id": T, "audio_file_id": T, "verdict": T, "confidence": N, "codec": T, "count": N, "track_ids": L},
      "Analysis suggests a lossless file came from a lossy source (verdict likely_lossy_origin; confidence in %). A "
-     "heuristic: nothing is changed or deleted because of it."),
+     "scan sends one event with count and track_ids. A heuristic: nothing is changed or deleted because of it."),
     ("quality.profile_violation", "Recording below its quality profile", QUALITY,
      {"track_id": T, "profile_id": T, "compliance": T, "previous_compliance": T, "tier_key": T, "count": N,
       "track_ids": L},
@@ -472,12 +474,14 @@ for _event, _label, _group, _payload, _description in (
     ("quality.fallback_available", "Quality fallback available", QUALITY,
      {"track_id": T, "candidate_id": T, "tier_key": T, "tier_kind": T},
      "Nothing at the preferred quality was found, but an acceptable or temporary alternative was (tier_kind "
-     "acceptable or temporary)."),
+     "acceptable or temporary; from any source). Sent instead of Quality upgrade available, at most once per search "
+     "for a recording (for its best alternative)."),
     ("quality.upgrade_available", "Quality upgrade available", QUALITY,
      {"track_id": T, "candidate_id": T, "source": T, "provider": T, "tier_key": T, "current_tier_key": T,
       "requires_approval": B},
-     "A better asset of a recording was found (source provider, inbox, library, duplicate or module). Qualities from "
-     "providers are what they claim until the file is downloaded and measured."),
+     "A better asset of a recording was found (source provider, inbox, library, duplicate or module). One that's only "
+     "acceptable or temporary sends Quality fallback available instead, unless a preferred one is open for the "
+     "recording. Qualities from providers are what they claim until the file is downloaded and measured."),
     ("quality.approval_required", "Quality upgrade needs approval", QUALITY,
      {"track_id": T, "candidate_id": T, "quality_job_id": T, "reason": T},
      "An upgrade waits for a person (reason such as mastering_unknown, low_confidence, profile or "
@@ -487,9 +491,10 @@ for _event, _label, _group, _payload, _description in (
      "Sonara started replacing or adding an asset (strategy keep_both, replace_with_backup …)."),
     ("quality.upgrade_completed", "Quality upgrade completed", QUALITY,
      {"track_id": T, "candidate_id": T, "quality_job_id": T, "audio_file_id": T, "previous_audio_file_id": T,
-      "strategy": T, "tier_key": T, "previous_tier_key": T, "verified": B},
-     "A verified better asset is now the recording's preferred one (the track, its likes, playlists and history "
-     "stay). Upgrades never fire track.imported."),
+      "strategy": T, "tier_key": T, "previous_tier_key": T, "verified": B, "promoted": B},
+     "A verified better asset was added to a recording (the track, its likes, playlists and history stay). promoted "
+     "is true when it's now the preferred one, false when it was kept beside the current one (keep both, never "
+     "replace, another mastering). Upgrades never fire track.imported."),
     ("quality.upgrade_failed", "Quality upgrade failed", QUALITY,
      {"track_id": T, "candidate_id": T, "quality_job_id": T, "step": T, "reason": T},
      "An upgrade stopped (step where it stopped; reason). The current asset and everything linked to it stay "
@@ -501,18 +506,23 @@ for _event, _label, _group, _payload, _description in (
      {"backup_id": T, "track_id": T, "audio_file_id": T, "location_id": T, "size_bytes": BY},
      "A replaced asset was copied to backup storage and its checksum verified."),
     ("quality.backup_failed", "Audio backup failed", QUALITY,
-     {"backup_id": T, "track_id": T, "audio_file_id": T, "reason": T},
-     "A backup couldn't be made or verified (reason such as no_backup_location, no_capacity, checksum_mismatch). "
-     "Nothing that needed it was replaced."),
+     {"backup_id": T, "track_id": T, "audio_file_id": T, "reason": T, "message": T},
+     "A backup couldn't be made or verified; nothing that needed it was replaced. reason is checksum_mismatch, "
+     "size_mismatch, missing, interrupted or location_unavailable for a copy that was made (backup_id), or "
+     "no_backup_location or no_capacity when none could be made (no backup_id; what needs it waits; at most once a "
+     "day per file). message says it in words."),
     ("quality.backup_expiring", "Audio backups expiring", QUALITY,
      {"count": N, "backup_ids": L, "expires_before": D},
      "Backups of replaced assets reach the end of their retention soon."),
-    ("quality.backup_expired", "Audio backups expired", QUALITY,
-     {"count": N, "backup_ids": L, "deleted": B},
-     "Backups reached the end of their retention (deleted true when automatic cleanup removed them)."),
+    ("quality.backup_expired", "Audio backups expired or deleted", QUALITY,
+     {"count": N, "backup_ids": L, "deleted": B, "reason": T},
+     "Backups reached the end of their retention or were deleted. reason is expired (still kept: deleted false), "
+     "automatic_cleanup (expired backups the automatic cleanup removed), cleanup (a cleanup someone confirmed, which "
+     "may include backups that hadn't expired) or deleted (someone deleted a backup)."),
     ("quality.backup_quota_reached", "Audio backup quota reached", QUALITY,
      {"location_id": T, "used_bytes": BY, "quota_bytes": BY},
-     "Backup storage is full: replacements that need a backup wait until there is room."),
+     "Backup storage is full: replacements that need a backup wait until there is room. At most once a day per "
+     "backup location."),
     ("quality.rollback_completed", "Previous asset restored", QUALITY,
      {"track_id": T, "quality_job_id": T, "audio_file_id": T, "previous_audio_file_id": T, "backup_id": T},
      "A recording's previous asset was brought back from its backup and is preferred again."),
@@ -554,12 +564,12 @@ class EventTrigger(NodeType):
     def availability(self, db: Session, user: User | None) -> tuple[bool, str | None]:
         if user is None or user.has_permission("flow.manage"):
             return True, None
-        from sonara.services.hooks import USER_PERMISSIONS
+        from sonara.services.hooks import person_permissions
 
-        scope, permission = HOOK_EVENTS.get(self.event_type, ("system", "library:read"))
-        needed = USER_PERMISSIONS.get(permission, "library.view")
-        if scope == "system" and not user.has_permission(needed):
-            return False, f"Needs the permission {needed} (or a system workflow)."
+        scope, _ = HOOK_EVENTS.get(self.event_type, ("system", "library:read"))
+        missing = [p for p in person_permissions(self.event_type) if not user.has_permission(p)]
+        if scope == "system" and missing:
+            return False, f"Needs the permission {missing[0]} (or a system workflow)."
         return True, None
 
     def summarize(self, config: dict[str, Any]) -> str:

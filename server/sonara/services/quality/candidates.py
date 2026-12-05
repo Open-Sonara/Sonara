@@ -33,10 +33,11 @@ stays rejected until what it claims changes; rejected for good, it is never offe
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -71,6 +72,9 @@ REVIEW_REASONS = {
     "inbox": "A file the Inbox held for Quality review.",
 }
 _LINK = re.compile(r"https?://\S+")
+FALLBACK_KINDS = ("acceptable", "temporary")  # tier kinds of a fallback (quality.fallback_available)
+# Session.info key: a run collecting its possible fallbacks (:func:`announcing`)
+_ANNOUNCE = "quality_candidates_announce"
 
 
 def search_key(track_id: uuid.UUID) -> str:
@@ -278,8 +282,9 @@ def record(db: Session, track_id: uuid.UUID, *, source: str, source_key: str, pr
            publish: bool = True) -> tuple[QualityUpgradeCandidate | None, bool]:  # fmt: skip
     """Add or refresh a candidate; (None, False) when it was rejected permanently. Returns (row, created). Emits
     ``quality.candidates_changed`` (batched by the caller's run) and, for an eligible new one,
-    ``quality.upgrade_available`` (``quality.fallback_available`` when the best new one is only acceptable or
-    temporary and none is preferred); history ``upgrade_discovered``.
+    ``quality.upgrade_available`` (``quality.fallback_available`` instead when the best new one is only acceptable
+    or temporary and none is preferred: per call, or once per recording for a run inside :func:`announcing`; a
+    fallback in review gets it too, besides ``quality.approval_required``); history ``upgrade_discovered``.
 
     Keyword-only extras: ``evidence`` (what identity verification reads besides the title and claims: the
     provider's artist or channel, its length, the finder's score, a duplicate group's confidence, the Inbox's
@@ -348,18 +353,69 @@ def record(db: Session, track_id: uuid.UUID, *, source: str, source_key: str, pr
                        details={"candidate_id": row.id, "source": source, "provider": provider, "state": state,
                                 "tier_key": tier.get("key"), "eligible": bool(assessment.get("eligible")),
                                 "assessed": bool(assessment.get("assessed"))})  # fmt: skip
-    if state == "found" and previous != "found" and assessment.get("assessed") and assessment.get("eligible"):
-        events.emit(db, "quality.upgrade_available", {
-            "track_id": track_id, "candidate_id": row.id, "source": source, "provider": provider,
-            "tier_key": tier.get("key"), "current_tier_key": (assessment.get("current_tier") or {}).get("key"),
-            "requires_approval": bool(assessment.get("requires_approval"))})  # fmt: skip
-    if state == "review" and previous != "review":
+    eligible = bool(assessment.get("assessed") and assessment.get("eligible"))
+    offered = state == "found" and previous != "found" and eligible
+    in_review = state == "review" and previous != "review"
+    if (offered or in_review) and tier.get("kind") in FALLBACK_KINDS:
+        # possibly a fallback: announced as one (the run's best) or, with something preferred open, as an upgrade
+        pending = db.info.get(_ANNOUNCE)
+        if isinstance(pending, list):
+            pending.append(row)
+        else:
+            announce(db, [row])
+    elif offered:
+        _upgrade_available(db, row)
+    if in_review:
         events.emit(db, "quality.approval_required", {"track_id": track_id, "candidate_id": row.id,
                                                       "quality_job_id": None, "reason": review_reason})  # fmt: skip
         review_changed(db)
     if publish:
         candidates_changed(db, [track_id])
     return row, created
+
+
+def _upgrade_available(db: Session, row: QualityUpgradeCandidate) -> None:
+    from sonara.services.quality import events
+
+    improvement = row.improvement or {}
+    events.emit(db, "quality.upgrade_available", {
+        "track_id": row.track_id, "candidate_id": row.id, "source": row.source, "provider": row.provider,
+        "tier_key": (improvement.get("tier") or {}).get("key"),
+        "current_tier_key": (improvement.get("current_tier") or {}).get("key"),
+        "requires_approval": bool(improvement.get("requires_approval"))})  # fmt: skip
+
+
+@contextlib.contextmanager
+def announcing(db: Session) -> Iterator[None]:
+    """Collect the possible fallbacks :func:`record` finds inside (a search run: its provider results and local
+    candidates) and :func:`announce` them once at the end, so a run sends one ``quality.fallback_available`` per
+    recording, for its best candidate."""
+    if isinstance(db.info.get(_ANNOUNCE), list):  # an outer run announces
+        yield
+        return
+    db.info[_ANNOUNCE] = []
+    try:
+        yield
+        rows: list[QualityUpgradeCandidate] = list(db.info.get(_ANNOUNCE) or [])
+    finally:
+        db.info.pop(_ANNOUNCE, None)
+    announce(db, rows)
+
+
+def announce(db: Session, rows: Sequence[QualityUpgradeCandidate]) -> None:
+    """Announce new candidates that are only acceptable or temporary, per recording: ``quality.fallback_available``
+    for the best when none of the recording's open candidates is preferred (:func:`fallback_event`), otherwise
+    ``quality.upgrade_available`` for each one offered (an upgrade beside a better one). A candidate never sends
+    both."""
+    by_track: dict[uuid.UUID, list[QualityUpgradeCandidate]] = {}
+    for row in rows:
+        by_track.setdefault(row.track_id, []).append(row)
+    for track_rows in by_track.values():
+        if fallback_event(db, track_rows):
+            continue
+        for row in track_rows:
+            if row.state == "found" and (row.improvement or {}).get("eligible"):
+                _upgrade_available(db, row)
 
 
 def _jsonable(value: Any) -> Any:
@@ -719,20 +775,20 @@ def _search(db: Session, track: Track, entry: QualityWatch | None, job: QualityJ
     ordered = ranked + [e for e in authorized if all(e is not r for r in ranked)]
     persisted = entry is not None and entry.id is not None
     recorded: list[tuple[QualityUpgradeCandidate, bool]] = []
-    for item in ordered:
-        row, created = record(
-            db, track.id, source="provider", source_key=_source_key(item), provider=str(item.get("provider")),
-            url=str(item.get("url") or "") or None, title=item.get("title"), claimed=item.get("claims"),
-            watch_id=entry.id if persisted and entry is not None else None, expires_at=now + PROVIDER_TTL,
-            evidence={"artist": item.get("artist"), "channel": item.get("channel"),
-                      "duration_s": item.get("duration_s"), "score": item.get("score")},
-            publish=False,
-        )  # fmt: skip
-        if row is not None:
-            recorded.append((row, created))
-    local_rows = local(db, track.id)
+    with announcing(db):  # one fallback_available per run, over the provider results and the local candidates
+        for item in ordered:
+            row, created = record(
+                db, track.id, source="provider", source_key=_source_key(item), provider=str(item.get("provider")),
+                url=str(item.get("url") or "") or None, title=item.get("title"), claimed=item.get("claims"),
+                watch_id=entry.id if persisted and entry is not None else None, expires_at=now + PROVIDER_TTL,
+                evidence={"artist": item.get("artist"), "channel": item.get("channel"),
+                          "duration_s": item.get("duration_s"), "score": item.get("score")},
+                publish=False,
+            )  # fmt: skip
+            if row is not None:
+                recorded.append((row, created))
+        local_rows = local(db, track.id)
     new_open = [r for r, created in recorded if created and r.state in ("found", "review")]
-    fallback_event(db, [r for r, created in recorded if created])
     any_ok = any(outcome == "ok" for outcome in report.values())
     outcome: str | None = None
     if entry is not None and persisted:

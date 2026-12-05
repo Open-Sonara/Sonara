@@ -10,7 +10,8 @@ Who receives what:
 * **Modules** subscribed to an event, enabled, granted ``events:subscribe`` and the event's permission. Events
   about one person's activity (playback, playlists, Rewind, discovery) only reach modules for people who chose
   to share their activity with modules (off by default).
-* **Event webhooks** of a person: their own activity, and library/system events their permissions allow.
+* **Event webhooks** of a person: their own activity, and library/system events their permissions allow
+  (:func:`person_may_receive`: the module permission's Sonara permission, and ``quality.use`` for Quality's events).
 """
 
 from __future__ import annotations
@@ -60,6 +61,22 @@ USER_PERMISSIONS = {"library:read": "library.view", "downloads:read": "acquisiti
                     "users:read": "users.manage", "events:subscribe": "system.manage",
                     "playlists:read": "library.view", "playback:read": "library.stream",
                     "statistics:read": "library.stream", "notifications:read": "library.view"}  # fmt: skip
+# What a person needs for some system events besides the module permission's (event webhooks, personal and shared
+# workflows): Sonara Quality's events describe what only quality.use may see. Modules keep their own grants.
+EVENT_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    event: ("quality.use",) for event in HOOK_EVENTS if event.startswith("quality.")
+}
+
+
+def person_permissions(event_type: str) -> tuple[str, ...]:
+    """The Sonara permissions a person needs to receive a ``system`` event."""
+    _, permission = HOOK_EVENTS.get(event_type, ("system", "library:read"))
+    return (USER_PERMISSIONS.get(permission, "library.view"), *EVENT_PERMISSIONS.get(event_type, ()))
+
+
+def person_may_receive(user: User, event_type: str) -> bool:
+    """Whether a person's permissions allow a ``system`` event (their webhooks, personal and shared workflows)."""
+    return all(user.has_permission(p) for p in person_permissions(event_type))
 
 
 def forget_targets() -> None:
@@ -130,7 +147,7 @@ def _module_targets(db: Session, event_type: str, user_id: uuid.UUID | None) -> 
 
 
 def _webhook_targets(db: Session, event_type: str, user_id: uuid.UUID | None) -> list[uuid.UUID]:
-    scope, permission = HOOK_EVENTS[event_type]
+    scope, _ = HOOK_EVENTS[event_type]
     query = select(WebhookSubscription).where(WebhookSubscription.enabled.is_(True),
                                               WebhookSubscription.event_types.contains([event_type]))  # fmt: skip
     if scope == "user":
@@ -140,11 +157,7 @@ def _webhook_targets(db: Session, event_type: str, user_id: uuid.UUID | None) ->
     out = []
     for sub in db.scalars(query):
         owner = db.get(User, sub.user_id)
-        if (
-            owner is not None
-            and owner.is_active
-            and owner.has_permission(USER_PERMISSIONS.get(permission, "library.view"))
-        ):
+        if owner is not None and owner.is_active and person_may_receive(owner, event_type):
             out.append(sub.id)
     return out
 
@@ -353,8 +366,8 @@ def retry_due(*, limit: int = 200) -> int:
 
 def allowed_events(user: User) -> list[str]:
     out = []
-    for event_type, (scope, permission) in HOOK_EVENTS.items():
-        if scope == "user" or user.has_permission(USER_PERMISSIONS.get(permission, "library.view")):
+    for event_type, (scope, _) in HOOK_EVENTS.items():
+        if scope == "user" or person_may_receive(user, event_type):
             out.append(event_type)
     return out
 
