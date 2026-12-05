@@ -32,7 +32,7 @@ test.describe("Sonara Quality", () => {
     // Only built sections are listed (each appears once its builder marks it built).
     const nav = page.getByRole("navigation", { name: "Quality" });
     await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
-    for (const name of ["Upgrade history", "Quality profiles", "Settings", "Audio health", "Available upgrades", "Quality watchlist", "Storage optimization"]) {
+    for (const name of ["Upgrade history", "Quality profiles", "Settings", "Audio health", "Available upgrades", "Quality watchlist", "Storage optimization", "Backup manager"]) {
       await expect(nav.getByRole("link", { name })).toBeVisible();
     }
     await expect(page.getByText("No Quality pages are available yet")).toHaveCount(0);
@@ -59,10 +59,11 @@ test.describe("Sonara Quality", () => {
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const section = page.getByTestId("track-quality");
     await expect(section).toBeVisible();
-    for (const heading of ["Quality profile", "Technical quality", "Upgrades", "Storage and playback", "History"]) {
+    for (const heading of ["Quality profile", "Technical quality", "Upgrades", "Assets and backups", "Storage and playback", "History"]) {
       await expect(section.getByRole("heading", { level: 3, name: heading })).toBeVisible();
     }
     await expect(section.getByTestId("track-quality-profile")).toBeVisible();
+    await expect(section.getByTestId("quality-asset").first()).toBeVisible();
     await expect(section.getByRole("link", { name: /^Compare the assets of / })).toHaveAttribute("href", `/quality/compare?track=${tracks.items[0].id}`);
   });
 });

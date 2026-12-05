@@ -519,6 +519,9 @@ def process_item(db: Session, job: StorageMigrationJob, item: StorageJobItem) ->
     info: ObjectInfo
     digest: bytes | None
     replica = common.copy_row(db, "audio", audio.id, destination.id)
+    if common.is_backup_copy(replica) or common.protection_holds(replica):
+        # Phase 36: a backup (or another protected copy) there is never promoted, replaced or deleted by a move
+        raise ItemSkipped(f"It has a protected backup copy on “{destination.name}”.")
     if replica is not None and replica.state == "present" and replica.verify_ok is not False:
         try:
             found = dest_adapter.head(replica.object_key)

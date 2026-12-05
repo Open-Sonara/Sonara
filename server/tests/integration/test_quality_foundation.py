@@ -162,14 +162,10 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     try:
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
         assert sam.get(f"{API}/quality/upgrades").json() == {"items": [], "next_cursor": None}  # QU built it
-        # built by QP, QA, QU and QX
+        # every area is built: QP, QA, QU, QX and QL
         for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
-                     "/quality/health", "/quality/upgrades", "/quality/overview"):  # fmt: skip
+                     "/quality/health", "/quality/upgrades", "/quality/overview", "/quality/backups"):  # fmt: skip
             assert sam.get(f"{API}{path}").status_code == 200, path
-        for path in ("/quality/backups",):  # fmt: skip
-            r = sam.get(f"{API}{path}")
-            assert r.status_code == 501, (path, r.status_code, r.text)
-            assert r.json()["error"]["code"] == "not_supported", path
         # changes to shared assets need quality.manage, checked before anything runs
         assert (
             sam.put(
@@ -179,6 +175,8 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         )
         assert sam.put(f"{API}/tracks/{track.id}/preferred-audio-file",
                        json={"audio_file_id": str(audio.id)}).status_code == 403  # fmt: skip
+        # QL is built: the Backup Manager answers (quality.use)
+        assert sam.get(f"{API}/quality/backups").json() == {"items": [], "next_cursor": None}
     finally:
         raw.__exit__(None, None, None)
 
