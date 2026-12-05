@@ -150,6 +150,18 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
                     ("step", "text", "step"), ("waiting_for", "text", "waiting for"), ("track_id", "text", "track id"),
                     ("candidate_id", "text", "candidate id"), ("error", "text", "error"),
                     ("created_at", "date", "started"), ("finished_at", "date", "finished")),
+    # Phase 37 (Sonara Watch): ``flow/entities.py`` release and monitoring_target
+    "release": (("id", "text", "id"), ("title", "text", "title"), ("artist", "text", "artist"),
+                ("artist_id", "text", "artist id"), ("type", "text", "type"), ("types", "list", "types"),
+                ("release_date", "text", "date (as precise as known)"), ("date_precision", "text", "date precision"),
+                ("date_confidence", "text", "date confidence"), ("lifecycle", "text", "lifecycle"),
+                ("upcoming", "boolean", "upcoming"), ("available", "boolean", "out"),
+                ("confirmed", "boolean", "confirmed"), ("days_until", "number", "days until release"),
+                ("followed", "boolean", "artist followed"), ("monitored", "boolean", "monitored"),
+                ("in_library", "boolean", "in the library"), ("genres", "list", "genres")),
+    "monitoring_target": (("id", "text", "id"), ("kind", "text", "kind"), ("name", "text", "name"),
+                          ("state", "text", "state"), ("paused", "boolean", "paused"),
+                          ("acquisition_mode", "text", "acquisition mode"), ("priority", "number", "priority")),
 }  # fmt: skip
 
 

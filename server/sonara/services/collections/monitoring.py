@@ -161,6 +161,18 @@ def _usable_profile(db: Session, user_id: uuid.UUID | None, raw: Any) -> Collect
     return profile
 
 
+def default_profile_level(db: Session, user_id: uuid.UUID | None) -> dict[str, Any]:
+    """Sonara Watch (Phase 37): the person's default monitoring profile (``preferences.watch.default_profile_id``),
+    between a follow's or collection's own profile and the library defaults (decisions, 53.28)."""
+    if user_id is None:
+        return {}
+    row = _prefs_row(db, user_id)
+    watch = (row.preferences or {}).get("watch") if row is not None else None
+    return profile_level(
+        _usable_profile(db, user_id, watch.get("default_profile_id") if isinstance(watch, dict) else None)
+    )
+
+
 def library_level(db: Session, user_id: uuid.UUID | None) -> dict[str, Any]:
     """The person's library defaults: their default profile, then the values they set (which win)."""
     if user_id is None:
@@ -231,7 +243,8 @@ def effective_for_follow(db: Session, user: User, follow: FollowedArtist | None,
     pid = (follow.profile_id if follow is not None else None) if profile_id is False else profile_id
     profile = _usable_profile(db, user.id, pid) if pid else None
     levels = [("artist", {k: v for k, v in own.items() if k in KEYS}), ("profile", profile_level(profile)),
-              ("library", library_level(db, user.id)), ("server", server_level(cfg))]  # fmt: skip
+              ("default_profile", default_profile_level(db, user.id)), ("library", library_level(db, user.id)),
+              ("server", server_level(cfg))]  # fmt: skip
     eff = resolve(levels, cfg)
     limit_acquisition(user, cfg, eff)
     return eff
@@ -252,8 +265,10 @@ def effective_for_collection(db: Session, collection: Collection, *,
     if collection.monitoring != "disabled":
         own["mode"] = collection.monitoring
     profile = db.get(CollectionProfile, collection.profile_id) if collection.profile_id else None
+    owner_id = owner.id if owner else None
     levels = [("release", own), ("profile", profile_level(profile)),
-              ("library", library_level(db, owner.id if owner else None)), ("server", server_level(cfg))]  # fmt: skip
+              ("default_profile", default_profile_level(db, owner_id)), ("library", library_level(db, owner_id)),
+              ("server", server_level(cfg))]  # fmt: skip
     eff = resolve(levels, cfg)
     limit_acquisition(owner, cfg, eff)
     return eff

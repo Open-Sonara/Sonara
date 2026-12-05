@@ -20,6 +20,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
 import { QUALITY_INSIGHTS } from "@/lib/quality/automation";
+import { WATCH_INSIGHTS } from "@/lib/watch/automation";
 import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, rewindPreferences, toggleHiddenCard, VERSION_INSIGHTS, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
@@ -468,6 +469,29 @@ function RewindSettings() {
           {canUseQuality ? "The library’s quality changes and the quality of what you played." : "The quality of what you played."} Turn off the ones you don’t want; share cards leave them out unless you add them.
         </p>
         {QUALITY_INSIGHTS.filter((insight) => canUseQuality || !insight.library).map((insight) => (
+          <SwitchRow
+            key={insight.type}
+            className="py-1"
+            title={insight.label}
+            description={insight.description}
+            control={(p) => (
+              <Switch
+                {...p}
+                checked={!hidden.includes(insight.type)}
+                disabled={!preferences || mutation.isPending}
+                onCheckedChange={(v) => void toggleInsight(insight.type, insight.label, v)}
+                data-testid={`rewind-insight-${insight.type}`}
+              />
+            )}
+          />
+        ))}
+      </fieldset>
+      <fieldset className="grid min-w-0 gap-1 border-t pt-3" data-testid="rewind-watch-insights-settings">
+        <legend className="pt-3 text-sm font-medium">Sonara Watch insights</legend>
+        <p className="text-sm text-muted-foreground">
+          What Sonara Watch discovered for you, what was acquired and what you then listened to, kept apart. Turn off the ones you don’t want; share cards leave them out.
+        </p>
+        {WATCH_INSIGHTS.map((insight) => (
           <SwitchRow
             key={insight.type}
             className="py-1"

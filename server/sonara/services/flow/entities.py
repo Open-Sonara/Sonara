@@ -49,7 +49,8 @@ kinds and their keys:
   counted it against the edition's tracklist; ``tags``: track numbers against the tagged track count), has_artwork;
   lazily: genres, favorite, monitored (a monitored release collection of the owner's covers it).
 * ``artist`` (``artist_id``): id, name, sort_name, musicbrainz_id, has_artwork; lazily: track_count, album_count,
-  followed, monitored (the owner monitors it; Phase 35), favorite, play_count.
+  followed (the owner follows it; Phase 37: apart from monitoring), monitored (the owner monitors it; Phase 35),
+  favorite, play_count.
 * ``playlist`` (``playlist_id``): id, name, description, owner {id, name}, kind, smart, track_count, duration
   (s), visibility, collaborative, folder_id, created_at, updated_at.
 * ``download`` (``job_id``, ``download_id``): id, state, provider, media, title, artist, uploader, source_url,
@@ -77,6 +78,16 @@ kinds and their keys:
 * ``missing_recording`` (``missing_recording_id``): title, artist, release, status, priority, required_version,
   isrc, musicbrainz_recording_id, duration, candidate_confidence, candidates, track_id, download_job_id,
   deferred_reason, failure_kind, discovered_at, last_searched_at.
+* ``release`` (``release_group_id``; Sonara Watch, Phase 37): a release group of the shared catalog, for people with
+  ``collections.use`` — id, title, artist, artist_id, musicbrainz_artist_id, musicbrainz_release_group_id, type (one
+  release type word: a secondary type such as live or compilation first, else the primary type), types,
+  release_date (YYYY, YYYY-MM or YYYY-MM-DD as known), date_precision, date_confidence, lifecycle, upcoming,
+  available (released or available per the catalog), confirmed (not unconfirmed, and dated officially or by a
+  catalog), genres, announced_at, released_at; lazily: days_until (only for day dates, where the owner is),
+  followed (the owner follows its artist), monitored (the owner monitors its artist or the release), in_library.
+* ``monitoring_target`` (``target_id``): one person's monitoring target, seen only by its owner (and system
+  workflows) — id, kind, name, state, paused, monitoring, acquisition_mode, priority, profile_id, artist_id,
+  composition_id, last_matched_at.
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -90,7 +101,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -114,6 +125,7 @@ from sonara.models import (
     Playlist,
     PlaylistEntry,
     RecordingVersionAssignment,
+    ReleaseEdition,
     SourceSubscription,
     SubscriptionEntry,
     Tag,
@@ -843,8 +855,8 @@ def _artist(db: Session, artist_id: uuid.UUID, viewer: User | None) -> dict[str,
             query = query.where(UserTrackStatistics.user_id == viewer.id)
         return int(db.scalar(query) or 0)
 
-    def followed() -> bool:
-        query = select(exists().where(FollowedArtist.artist_id == artist.id,
+    def followed() -> bool:  # Phase 37: following (``followed``) is apart from monitoring
+        query = select(exists().where(FollowedArtist.artist_id == artist.id, FollowedArtist.followed.is_(True),
                                       *((FollowedArtist.user_id == viewer.id,) if viewer is not None else ())))  # fmt: skip
         return bool(db.scalar(query))
 
@@ -1061,3 +1073,107 @@ def _missing_recording(db: Session, missing_id: uuid.UUID, viewer: User | None) 
 
     found = collections_flow.visible_missing(db, viewer, missing_id)
     return None if found is None else collections_flow.missing_values(db, found)
+
+
+# --- Sonara Watch (Phase 37) -----------------------------------------------------------------------------------
+
+
+@entity("release", keys=("release_group_id",), label="Release")
+def _release(db: Session, release_group_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """A release group of the shared catalog (Watch's releases), for people with ``collections.use``: dates keep
+    their precision and confidence (a month or a year is never shown as a day)."""
+    from sonara.models import ReleaseGroup
+    from sonara.models.watch import LIFECYCLES_UPCOMING
+    from sonara.services.watch import profiles as watch_profiles
+
+    group = db.get(ReleaseGroup, release_group_id)
+    if group is None or (viewer is not None and not viewer.has_permission("collections.use")):
+        return None
+    base = {
+        "id": str(group.id), "title": group.title, "artist": group.artist_name,
+        "artist_id": str(group.artist_id) if group.artist_id else None,
+        "musicbrainz_artist_id": _ref(group.musicbrainz_artist_id),
+        "musicbrainz_release_group_id": _ref(group.musicbrainz_release_group_id),
+        "type": watch_profiles.release_word(group.primary_type, group.secondary_types),
+        "types": [group.primary_type or "other", *(group.secondary_types or [])],
+        "release_date": group.first_release_date, "date_precision": group.date_precision,
+        "date_confidence": group.date_confidence, "lifecycle": group.lifecycle,
+        "upcoming": group.lifecycle in LIFECYCLES_UPCOMING, "available": group.lifecycle in ("released", "available"),
+        "confirmed": group.lifecycle != "unconfirmed" and group.date_confidence in ("official", "catalog"),
+        "genres": list(group.genres or []), "announced_at": _iso(group.announced_at),
+        "released_at": _iso(group.released_at),
+    }  # fmt: skip
+    return LazyDict(base, {
+        "days_until": lambda: _days_until(db, group, viewer),
+        "followed": lambda: _release_followed(db, group, viewer),
+        "monitored": lambda: _release_monitored(db, group, viewer),
+        "in_library": lambda: bool(db.scalar(select(exists().where(
+            ReleaseEdition.release_group_id == group.id, ReleaseEdition.album_id.isnot(None))))),
+    })  # fmt: skip
+
+
+def _days_until(db: Session, group: Any, viewer: User | None) -> int | None:
+    """Days from today (where the owner is; UTC for system workflows) to a release's day; None unless the date is a
+    day (a month or year precision has no day to count to)."""
+    from datetime import date
+
+    from sonara.services.watch import clock
+
+    if group.date_precision != "day" or not group.first_release_date or len(group.first_release_date) != 10:
+        return None
+    try:
+        day = date.fromisoformat(group.first_release_date)
+    except ValueError:
+        return None
+    return (day - clock.today_for(db, viewer)).days
+
+
+def _followers(group: Any) -> Any:
+    clauses = []
+    if group.artist_id is not None:
+        clauses.append(FollowedArtist.artist_id == group.artist_id)
+    if group.musicbrainz_artist_id is not None:
+        clauses.append(FollowedArtist.musicbrainz_artist_id == group.musicbrainz_artist_id)
+    return or_(*clauses) if clauses else None
+
+
+def _release_followed(db: Session, group: Any, viewer: User | None) -> bool:
+    """Whether the owner follows the release's artist (system workflows: anyone does)."""
+    who = _followers(group)
+    if who is None:
+        return False
+    return bool(db.scalar(select(exists().where(who, FollowedArtist.followed.is_(True),
+                                                *((FollowedArtist.user_id == viewer.id,) if viewer is not None else ())))))  # fmt: skip
+
+
+def _release_monitored(db: Session, group: Any, viewer: User | None) -> bool:
+    """Whether the owner monitors the release: its artist, or a monitored release collection of theirs covers it."""
+    from sonara.models import Collection
+    from sonara.services.collections import access
+
+    who = _followers(group)
+    if who is not None and db.scalar(select(exists().where(who, FollowedArtist.monitoring != "disabled",
+                                                           *((FollowedArtist.user_id == viewer.id,) if viewer is not None else ())))):  # fmt: skip
+        return True
+    return bool(db.scalar(select(exists().where(
+        Collection.release_group_id == group.id, Collection.kind.in_(("release", "release_group")),
+        Collection.monitoring != "disabled", Collection.state == "active",
+        *((access.visible(viewer),) if viewer is not None else ())))))  # fmt: skip
+
+
+@entity("monitoring_target", keys=("target_id",), label="Monitoring target")
+def _monitoring_target(db: Session, target_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """One person's monitoring target (a label, composition, credit, channel, feed, search or module target): only
+    its owner (and system workflows) see it."""
+    from sonara.models import MonitoringTarget
+
+    target = db.get(MonitoringTarget, target_id)
+    if target is None or (viewer is not None and target.user_id != viewer.id):
+        return None
+    return {"id": str(target.id), "kind": target.kind, "name": target.name, "state": target.state,
+            "paused": target.state == "paused", "monitoring": target.monitoring,
+            "acquisition_mode": target.acquisition_mode, "priority": target.priority,
+            "profile_id": str(target.profile_id) if target.profile_id else None,
+            "artist_id": str(target.artist_id) if target.artist_id else None,
+            "composition_id": str(target.composition_id) if target.composition_id else None,
+            "last_matched_at": _iso(target.last_matched_at)}  # fmt: skip

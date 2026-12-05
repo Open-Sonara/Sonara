@@ -155,7 +155,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
             "WM": [("GET", "/watch/videos", None), ("GET", "/watch/playlists/external", None)],
             "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
             "WD": [("GET", "/watch/radar", None), ("GET", "/watch/playlists/generated", None), ("GET", "/watch/discoveries", None), ("POST", "/watch/discoveries/rg:x/dismiss", None)],
-            "WP": [("GET", "/collection-profiles/effective", None)],
         }  # fmt: skip
         for method, path, body in [route for routes in not_built.values() for route in routes]:
             r = sam.get(f"{API}{path}") if method == "GET" else sam.post(f"{API}{path}", json=body)

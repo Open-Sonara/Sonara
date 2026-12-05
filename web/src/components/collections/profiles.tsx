@@ -44,6 +44,7 @@ import {
   usedByText,
 } from "@/lib/collections/monitoring";
 import { QualityProfileSelect } from "@/components/quality/automation/quality-profile-select";
+import { WatchProfileFields } from "@/components/watch/automation/watch-profile-fields";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
 import { SectionIntro } from "./monitored-artists";
 
@@ -231,6 +232,8 @@ export function ProfileForm({ initial, mode, options, onDone, profileId }: { ini
           />
         )}
       </Group>
+
+      <WatchProfileFields settings={s} set={set} options={options?.watch} errors={errors} />
 
       <Group title="Exclusions" description="What never counts as missing. Excluded recordings leave the completion percentage instead of lowering it.">
         {options && options.presets.length > 0 && <CheckboxGroup legend="Leave out" options={options.presets.map((p) => ({ value: p.key, label: p.label }))} value={ex.presets ?? []} onChange={(v) => setIn("exclusions", { presets: v })} testId="profile-presets" />}
