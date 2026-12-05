@@ -27,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.core.errors import Forbidden
+from sonara.core.errors import Conflict, Forbidden
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Artist,
@@ -612,6 +612,13 @@ def test_automatic_upgrades_are_off_by_default_and_share_the_limiter(world: dict
     db.commit()
     assert limits.automatic_problem(db, None) is None  # other automations keep their earlier limits
     assert "limit for today" in (limits.automatic_problem(db, None, kind=limits.QUALITY_KIND) or "")
+    # the download itself is refused as well: acquisition counts an automatic upgrade whatever Collections says
+    from sonara.services import acquisition
+
+    with pytest.raises(Conflict) as refused:
+        acquisition.request(db, None, "https://www.youtube.com/watch?v=aaaaaaaaaaa", automatic=True,
+                            origin={"kind": limits.QUALITY_KIND, "automatic": True})  # fmt: skip
+    assert (refused.value.details or {}).get("reason") == "limit"
     entry = db.get(QualityWatch, entry_id)
     assert entry is not None and candidates.auto_upgrade(db, entry) == "deferred"
     assert entry.deferred_reason == "budget" and calls == []

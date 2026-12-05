@@ -272,7 +272,9 @@ def request(
     if automatic:
         from sonara.services.collections import limits as collection_limits
 
-        problem = collection_limits.automatic_problem(db, user.id if user is not None else None)
+        # an automatic quality upgrade is always counted against the shared limiter (Phase 36, QD12)
+        problem = collection_limits.automatic_problem(db, user.id if user is not None else None,
+                                                      kind=str((origin or {}).get("kind") or "") or None)  # fmt: skip
         if problem:
             raise Conflict(problem, details={"reason": "limit"})
     try:
