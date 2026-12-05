@@ -956,6 +956,7 @@ def test_module_service_accounts_receive_events(lib: dict[str, Any], net: FakeNe
             "library",
             "playback",
             "playlist",
+            "watch",  # Sonara Watch's hints go to the people concerned only: a module's account gets none
             "workspace",
         }
         ws.receive_json()  # snapshot
@@ -978,8 +979,9 @@ def test_module_service_accounts_receive_events(lib: dict[str, Any], net: FakeNe
             "collection",
             "library",
             "quality",
+            "watch",
             "workspace",
-        ]  # the admin may use Collections and Quality
+        ]  # the admin may use Collections, Quality and Watch
     library_only = db.scalar(select(ApiKeyModel).where(ApiKeyModel.name == "r"))
     assert library_only is not None
     api_keys.check(library_only, "GET", "/api/v1/events")  # no longer needs playback:read
