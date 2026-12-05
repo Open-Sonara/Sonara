@@ -304,6 +304,19 @@ def test_backup_and_restore_actions_can_wait_for_their_jobs() -> None:
         assert {"quality_job_id", "state", "kind", "result"} <= {p.path for p in spec.produces}, type_name
 
 
+def test_variant_profile_placeholders_name_a_default_profile() -> None:
+    """The variant actions suggest a profile key that exists on a new server (templates copy it)."""
+    from sonara.services.flow.nodes import get
+    from sonara.services.settings import StreamingSettings
+
+    keys = {p.key for p in StreamingSettings().variant_profiles}
+    for type_name in ("action.storage.generate_variant", "action.collection.generate_variants"):
+        spec = get(type_name)
+        assert spec is not None, type_name
+        profile = next(f for f in spec.fields if f.key == "profile")
+        assert profile.placeholder in keys, type_name
+
+
 def test_audio_quality_trusts_measured_bit_depth_over_the_header() -> None:
     from sonara.services.flow.entities import audio_quality
 
