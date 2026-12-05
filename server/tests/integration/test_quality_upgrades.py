@@ -842,9 +842,8 @@ def test_the_inbox_setting_sends_better_copies_to_quality_review(inbox_env: dict
 # --- routes ----------------------------------------------------------------------------------------------------------
 
 
-def test_routes_permissions_shapes_and_not_supported_without_the_pipeline(app: Any, world: dict[str, Any],
-                                                                          db: Session,
-                                                                          monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+def test_routes_permissions_shapes_and_the_pipeline(app: Any, world: dict[str, Any], db: Session,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     stubs.install(monkeypatch)
     api, track, root, current = world["api"], world["track"], world["root"], world["current"]
     _person(api, "sam", "user")
@@ -901,10 +900,14 @@ def test_routes_permissions_shapes_and_not_supported_without_the_pipeline(app: A
         False,
         False,
     )
-    # QL's pipeline isn't on this branch yet: approving answers not_supported, and nothing changed
+    # approving starts QL's upgrade pipeline: 202 with the upgrade job, one per recording
     r = api.post(f"{API}/quality/upgrades/{item['id']}/approve")
-    assert r.status_code == 501 and r.json()["error"]["code"] == "not_supported"
-    assert api.get(f"{API}/quality/upgrades/{item['id']}").json()["state"] == "found"
+    assert r.status_code == 202, r.text
+    started = r.json()["job"]
+    assert started["kind"] == "upgrade" and started["state"] == "queued"
+    assert api.get(f"{API}/quality/upgrades/{item['id']}").json()["state"] == "approved"
+    again = api.post(f"{API}/quality/upgrades/{item['id']}/approve")
+    assert again.status_code == 202 and again.json()["job"]["id"] == started["id"]  # the same job
     # pinning a mastering
     pinned = api.put(f"{API}/tracks/{track.id}/quality/pinned-mastering", json={"mastering": "current"})
     assert pinned.status_code == 200 and pinned.json()["pinned_mastering"] == f"file:{current.id}"
