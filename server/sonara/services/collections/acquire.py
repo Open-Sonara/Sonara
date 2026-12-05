@@ -66,6 +66,9 @@ SEARCHES_PER_RUN = 10  # the scheduled pass's searches (each one is a provider s
 CANDIDATES_PER_RUN = 200
 FAIRNESS_RESERVE = 3  # of each run's picks, the longest-waiting recordings regardless of their score
 UNAVAILABLE_AFTER = 3  # searches that worked and found no authorized source before "unavailable"
+RELEASE_WEEK = timedelta(
+    days=7
+)  # Phase 37: freshly released recordings are searched on the release-week curve
 AFTER_REJECTION = timedelta(days=7)
 AUTOMATABLE = ("missing", "candidate_found", "wishlisted", "temporarily_unavailable", "failed")
 FROM_SEARCH = (
@@ -274,6 +277,64 @@ def _search_title(m: MissingRecording) -> str:
     return f"{m.title} ({name})"
 
 
+# --- the release-week retry curve (Phase 37, decisions 8) -------------------------------------------------------------
+
+
+def release_start(db: Session, m: MissingRecording, now: datetime) -> datetime | None:
+    """The start (00:00 UTC) of the day the recording came out, when that day is in the last :data:`RELEASE_WEEK`:
+    the earliest day date of its position (``available_since``, a pre-released single), its edition or its release
+    group. Month and year dates have no release day, so no curve. None outside the release week."""
+    from datetime import UTC, date, time
+
+    from sonara.models import ReleaseEdition, ReleaseEditionTrack, ReleaseGroup
+
+    slot = db.get(ReleaseEditionTrack, m.edition_track_id) if m.edition_track_id else None
+    edition_id = m.edition_id or (slot.edition_id if slot is not None else None)
+    edition = db.get(ReleaseEdition, edition_id) if edition_id else None
+    group = (
+        db.get(ReleaseGroup, edition.release_group_id)
+        if edition is not None and edition.release_group_id
+        else None
+    )
+    values = [slot.available_since if slot else None, edition.available_since if edition else None,
+              edition.release_date if edition else None, group.first_release_date if group else None]  # fmt: skip
+    days = []
+    for value in values:
+        if value and len(value) == 10:
+            try:
+                days.append(date.fromisoformat(value))
+            except ValueError:
+                continue
+    if not days:
+        return None
+    start = datetime.combine(min(days), time.min, tzinfo=UTC)
+    return start if start <= now < start + RELEASE_WEEK else None
+
+
+def _curve_step(db: Session, m: MissingRecording, now: datetime,
+                previous: tuple[datetime | None, datetime | None]) -> timedelta | None:  # fmt: skip
+    """The wait before the next search on the release-week curve (``watch.release_retry_hours``: 1 h, 6 h, 24 h,
+    72 h by default), each one longer than the last; None outside the release week or past the curve's end (the
+    normal cadence applies)."""
+    from sonara.services.watch import base as watch_base
+
+    start = release_start(db, m, now)
+    if start is None:
+        return None
+    searched, retry = previous
+    gap = (retry - searched) if searched is not None and retry is not None and searched >= start else None
+    for hours in sorted(set(watch_base.settings(db).release_retry_hours)):
+        step = timedelta(hours=hours)
+        if gap is None or step > gap:
+            return step
+    return None
+
+
+def _curve_due(db: Session, m: MissingRecording, now: datetime) -> bool:
+    """A freshly released recording whose curve retry is due (searched again although it was searched this week)."""
+    return (m.next_retry_at is None or m.next_retry_at <= now) and release_start(db, m, now) is not None
+
+
 def search(db: Session, m: MissingRecording, *, any_source: bool = False) -> str:
     """Search the authorized acquisition providers for the recording and record what was found; returns a sentence.
     A provider that fails means ``temporarily_unavailable`` (never ``unavailable``); ``unavailable`` needs
@@ -289,6 +350,7 @@ def search(db: Session, m: MissingRecording, *, any_source: bool = False) -> str
         logger.warning("collection source search failed", extra={"missing_id": str(m.id)}, exc_info=True)
         found, problems = [], [f"Searching failed: {type(exc).__name__}"]
     now = utcnow()
+    previous = (m.last_searched_at, m.next_retry_at)
     m.last_searched_at, m.search_count = now, min(32000, m.search_count + 1)
     rejected = {c.get("url") for c in m.source_candidates or [] if isinstance(c, dict) and c.get("rejected")}
     urls = {c.get("url") for c in found}
@@ -325,17 +387,24 @@ def search(db: Session, m: MissingRecording, *, any_source: bool = False) -> str
             m.status = "temporarily_unavailable"
         db.flush()
         return "Some services couldn't be searched; Sonara will try again later."
-    m.empty_searches = min(32000, m.empty_searches + 1)
     m.failure = keep
-    if m.empty_searches >= UNAVAILABLE_AFTER:
-        m.next_retry_at = now + timedelta(days=30)
-        if m.status in FROM_SEARCH and m.status != "unavailable":
-            m.status = "unavailable"
-            _unavailable(db, m)
-    else:
-        m.next_retry_at = now + [timedelta(days=1), timedelta(days=3)][min(m.empty_searches, 2) - 1]
+    step = _curve_step(db, m, now, previous)
+    if step is not None:
+        # release week: sources often appear within hours, so an empty search isn't "nothing found" yet
+        m.next_retry_at = now + step
         if m.status in FROM_SEARCH:
             m.status = "missing"
+    else:
+        m.empty_searches = min(32000, m.empty_searches + 1)
+        if m.empty_searches >= UNAVAILABLE_AFTER:
+            m.next_retry_at = now + timedelta(days=30)
+            if m.status in FROM_SEARCH and m.status != "unavailable":
+                m.status = "unavailable"
+                _unavailable(db, m)
+        else:
+            m.next_retry_at = now + [timedelta(days=1), timedelta(days=3)][min(m.empty_searches, 2) - 1]
+            if m.status in FROM_SEARCH:
+                m.status = "missing"
     db.flush()
     if found and not any(c.get("authorized") for c in found):
         names = ", ".join(dict.fromkeys(str(c.get("provider_name") or c.get("provider")) for c in found))
@@ -541,7 +610,8 @@ def request(db: Session, user: User | None, missing: MissingRecording, *, automa
             return _answer(m, room.message, outcome="deferred", deferred=room.reason)
     profile = _quality_profile(db, collection)
     chosen = select_source(m, profile, confirmed=confirmed)
-    stale = m.last_searched_at is None or m.last_searched_at < utcnow() - SEARCH_AGAIN
+    stale = (m.last_searched_at is None or m.last_searched_at < utcnow() - SEARCH_AGAIN
+             or (automatic and _curve_due(db, m, utcnow())))  # fmt: skip
     searched = False
     if chosen.decision == "none" and not _usable(m) and allow_search and (stale or not automatic):
         search(db, m, any_source=False if automatic else acquisition.admin_any_source(db, requester))

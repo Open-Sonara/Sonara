@@ -12,15 +12,26 @@ providers (a MusicBrainz release and a Deezer album with the same barcode) is on
 An owned album *is* at most one edition (``release_editions.album_id``). :func:`link_album` finds it (by MusicBrainz
 release id) or creates a ``provisional`` edition from the album's own tags (``total_tracks``): an honest expectation
 until a provider's tracklist replaces it, never presented as a verified tracklist.
+
+Phase 37 (Sonara Watch, release intelligence): every store keeps each provider's own date in the group's provenance
+(``provenance[provider].date``) and shows the preferred one at its own precision (a person's override, then
+MusicBrainz, then Deezer, then the others; never a day nobody gave); writes ``release_date_history`` before any date is overwritten (both sides of a conflict stay
+visible) and ``catalog_change_events`` for what changed (new editions and tracks, dates, statuses, artwork, labels,
+credits, removed positions, listings that went away; owned music is never touched); stores labels, catalog numbers,
+release events (``release_availability``) and ``available_since`` (the earliest release of the same recording, so a
+pre-released single counts before album day); and hands each group to ``watch/lifecycle.after_store`` for its
+precision, confidence and lifecycle. A provider album whose title matched nothing joins the group of an edition with
+nearly the same recordings (ISRCs) and the same type; different selections and mixes stay apart.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
@@ -75,6 +86,9 @@ _ALBUM_TYPES = {"album": ("album", ()), "single": ("single", ()), "ep": ("ep", (
                 "other": ("other", ())}  # fmt: skip
 PREFERRED_PROVIDERS = ("musicbrainz", "deezer")
 _SPLIT_COST = {"musicbrainz": 1, "deezer": 2}  # requests per tracklist
+# Phase 37: a service without release groups lists a group's editions one album at a time; albums it lists within
+# this long of its first listing of the group are that first listing (the baseline), never "new editions"
+FIRST_LISTING = timedelta(hours=1)
 
 
 # --- helpers -----------------------------------------------------------------------------------------------------
@@ -208,11 +222,72 @@ def _heuristic_group(
                                                          ReleaseEdition.release_group_id.isnot(None)).limit(1))  # fmt: skip
         if edition is not None:
             return db.get(ReleaseGroup, edition.release_group_id)
+    return _isrc_group(db, found, artist_id)
+
+
+ISRC_OVERLAP = 0.8  # share of both tracklists' recordings two editions must have in common to be one release
+
+
+def _isrc_group(db: Session, found: ExternalCollection, artist_id: uuid.UUID | None) -> ReleaseGroup | None:
+    """The group of an edition with nearly the same recordings (ISRCs on both sides, :data:`ISRC_OVERLAP` of each
+    tracklist), the same artist and the same types: a provider album whose title matched nothing. A different
+    selection (a compilation, a live album, other mixes with their own ISRCs) stays apart. Needs a tracklist, so
+    it only runs when a release is stored with its tracks."""
+    codes = {c for t in found.tracks for c in (keys.norm_isrc(i) for i in [*(t.isrcs or []), t.isrc]) if c}
+    if len(codes) < 3:
+        return None
+    shared = func.count(func.distinct(ReleaseEditionTrack.isrc))
+    rows = db.execute(select(ReleaseEditionTrack.edition_id, shared)
+                      .where(ReleaseEditionTrack.isrc.in_(sorted(codes)[:500]))
+                      .group_by(ReleaseEditionTrack.edition_id).order_by(shared.desc()).limit(5)).all()  # fmt: skip
+    size = len(found.tracks)
+    for edition_id, count in rows:
+        edition = db.get(ReleaseEdition, edition_id)
+        if edition is None or edition.release_group_id is None or not edition.track_count:
+            continue
+        if count < ISRC_OVERLAP * size or count < ISRC_OVERLAP * edition.track_count:
+            continue
+        group = db.get(ReleaseGroup, edition.release_group_id)
+        if group is None or (artist_id is not None and group.artist_id not in (None, artist_id)):
+            continue
+        rtype = _primary(found.release_type)
+        if rtype is not None and group.primary_type not in (None, rtype):
+            continue
+        if set(_secondary(found.secondary_types)) != set(group.secondary_types or []):
+            continue
+        return group
     return None
 
 
+def _period_start(value: str | None) -> str:
+    """The first day a catalog date covers, for ordering (undated last)."""
+    if not value:
+        return "9999"
+    return {4: f"{value}-01-01", 7: f"{value}-01"}.get(len(value), value)
+
+
+def _compatible(a: str, b: str) -> bool:
+    """Whether two catalog dates can both be true (one refines the other: 2026, 2026-05, 2026-05-22)."""
+    return a.startswith(b) or b.startswith(a)
+
+
+def chosen_date(values: dict[str, str]) -> str | None:
+    """The date a release shows from its providers' dates: the preferred provider's (MusicBrainz, then Deezer, then
+    the others by name; decisions 6), at the precision that provider gives (never a made-up day)."""
+    order = {p: i for i, p in enumerate(PREFERRED_PROVIDERS)}
+    ranked = sorted(values.items(), key=lambda item: (order.get(item[0], len(order)), item[0]))
+    return ranked[0][1] if ranked else None
+
+
+def _provider_dates(provenance: dict[str, Any]) -> dict[str, str]:
+    return {p: str(e["date"]) for p, e in provenance.items()
+            if p != "library" and isinstance(e, dict) and isinstance(e.get("date"), str) and e["date"]}  # fmt: skip
+
+
 def _apply_group(group: ReleaseGroup, provider: str, found: ExternalCollection, artist_id: uuid.UUID | None,
-                 db: Session) -> None:  # fmt: skip
+                 db: Session, *, new: bool = False) -> None:  # fmt: skip
+    from sonara.services.watch import changes, clock
+
     overrides = group.user_overrides or {}
     title = found.name.strip()[:500] or group.title
     if "title" not in overrides:
@@ -231,18 +306,50 @@ def _apply_group(group: ReleaseGroup, provider: str, found: ExternalCollection, 
         group.primary_type = _primary(found.release_type) or group.primary_type
     if "secondary_types" not in overrides and (found.kind == "release_group" or not group.secondary_types):
         group.secondary_types = _secondary(found.secondary_types) or group.secondary_types or []
-    when = found.release_date
-    if when and (
-        found.kind == "release_group" or not group.first_release_date or when < group.first_release_date
-    ):
-        group.first_release_date, group.first_release_year = when, _year(when)
+    if found.genres and (found.kind == "release_group" or not group.genres):
+        genres = [g.strip().lower()[:64] for g in found.genres if g and g.strip()]
+        group.genres = list(dict.fromkeys([*genres, *(group.genres or [])]))[:10]
     if provider == "musicbrainz" and found.kind == "release_group" and (mbid := mb_uuid(found.id)):
         group.musicbrainz_release_group_id = group.musicbrainz_release_group_id or mbid
-    provenance = dict(group.provenance or {})
-    entry = {"id": found.id, "url": found.url, "fetched_at": utcnow().isoformat()}
+    # each provider's own date; entries stored before Phase 37 gave the date the group shows
+    provenance = {p: (dict(e) if isinstance(e, dict) else e) for p, e in (group.provenance or {}).items()}
+    for name, item in provenance.items():
+        if name != "library" and isinstance(item, dict) and "date" not in item:
+            item["date"] = group.first_release_date
+    previous = dict(provenance.get(provider) or {})
+    before = previous.get("date") if isinstance(previous.get("date"), str) else None
+    when = found.release_date or None
     if found.kind == "album":
-        entry = {"grouped": "title", "fetched_at": entry["fetched_at"]}
+        # services without groups: the group's date is the earliest of its editions there (as listed now: an edition
+        # whose date moved counts with its new date)
+        listed = [e.release_date for e in (db.scalars(select(ReleaseEdition).where(
+            ReleaseEdition.release_group_id == group.id)) if group.id is not None else [])
+            if e.release_date and e.status not in ("cancelled", "withdrawn")
+            and isinstance((e.provenance or {}).get(provider), dict)
+            and str((e.provenance or {})[provider].get("id")) != str(found.id)]  # fmt: skip
+        dated = [v for v in [when, *listed] if v]
+        mine = min(dated, key=_period_start) if dated else None
+        entry: dict[str, Any] = {"grouped": "title", "fetched_at": utcnow().isoformat(), "date": mine,
+                                 "since": previous.get("since") or clock.now().isoformat()}  # fmt: skip
+    else:
+        entry = {**{k: v for k, v in previous.items() if k == "editions_listed"}, "id": found.id, "url": found.url,
+                 "fetched_at": utcnow().isoformat(), "date": when}  # fmt: skip
     provenance[provider] = entry
+    values = _provider_dates(provenance)
+    conflict = any(not _compatible(a, b) for a in values.values() for b in values.values())
+    shown = group.first_release_date
+    if "first_release_date" not in overrides:
+        chosen = chosen_date(values) or shown  # no provider gives a date: what was known stays
+        if chosen != shown:
+            if not new:
+                changes.record_date(db, group.id, old=shown, new=chosen, provider=provider,
+                                    confidence="conflicting" if conflict else "catalog")  # fmt: skip
+            group.first_release_date, group.first_release_year = chosen, _year(chosen)
+    if not new and entry.get("date") and entry["date"] != before and group.first_release_date and not (
+            _compatible(str(entry["date"]), group.first_release_date)):  # fmt: skip
+        # this provider gives (or moved to) a date the shown one contradicts: keep its side of the conflict visible
+        changes.record_date(db, group.id, old=before, new=str(entry["date"]), provider=provider,
+                            confidence="conflicting")  # fmt: skip
     group.provenance = provenance
     group.refreshed_at = utcnow()
     if provider == "musicbrainz":
@@ -254,8 +361,16 @@ def store_release_group(db: Session, provider: str, found: ExternalCollection, *
     """Upsert a release group (and its listed editions, without tracklists) from a provider answer; records the
     provider reference. Used by catalog refreshes (B2). A provider album (services without groups) joins the
     artist's group of the same base title, or starts one; it is stored as that group's edition."""
+    from sonara.services.watch import lifecycle
+
     artist_id = _artist_for(db, found.owner, artist_id)
     group = _find_group(db, provider, found, artist_id)
+    new = group is None
+    before = None if group is None else lifecycle.GroupState.of(group)
+    entry = ((group.provenance or {}).get(provider) or {}) if group is not None else {}
+    # new editions are news only once a provider's list of them is known (the first listing is the baseline)
+    listed = isinstance(entry, dict) and bool(entry.get("editions_listed"))
+    known = group is not None and listed_before(group, provider)
     if group is None:
         title = found.name.strip()[:500] or "Untitled"
         if found.kind == "album":
@@ -265,17 +380,44 @@ def store_release_group(db: Session, provider: str, found: ExternalCollection, *
         group = ReleaseGroup(title=title, title_key=group_key(title) or search_key(title)[:500] or "untitled",
                              artist_id=artist_id)  # fmt: skip
         db.add(group)
-    _apply_group(group, provider, found, artist_id, db)
+    _apply_group(group, provider, found, artist_id, db, new=new)
     db.flush()
     if found.kind == "release_group":
         _record_reference(db, provider, "release_group", found.id, name=found.name, url=found.url,
                           release_group_id=group.id)  # fmt: skip
         for edition in found.editions:
-            _upsert_edition(db, provider, edition, group)
+            _upsert_edition(db, provider, edition, group, announce=listed)
+        if found.editions:
+            provenance = {
+                p: (dict(e) if isinstance(e, dict) else e) for p, e in (group.provenance or {}).items()
+            }
+            provenance.setdefault(provider, {})["editions_listed"] = True
+            group.provenance = provenance
     else:
-        _upsert_edition(db, provider, found, group)
+        _upsert_edition(db, provider, found, group, announce=known)
     db.flush()
+    lifecycle.after_store(db, group, provider=provider, before=before)
     return group
+
+
+def listed_before(group: ReleaseGroup, provider: str) -> bool:
+    """Whether ``provider`` listed ``group`` before its current listing: an edition it shows now that wasn't known is
+    then a new edition. A service without release groups (``grouped`` by title) lists the albums of its first listing
+    one by one: those within :data:`FIRST_LISTING` of the first are that listing. Entries stored before Phase 37
+    count as listed."""
+    from sonara.services.watch import clock
+
+    entry = (group.provenance or {}).get(provider)
+    if not isinstance(entry, dict):
+        return False
+    since = entry.get("since")
+    if not isinstance(since, str):
+        return True
+    try:
+        first = datetime.fromisoformat(since)
+    except ValueError:
+        return True
+    return clock.now() - first >= FIRST_LISTING
 
 
 def _find_edition(
@@ -297,13 +439,52 @@ def _find_edition(
     return None
 
 
-def _upsert_edition(
-    db: Session, provider: str, found: ExternalCollection, group: ReleaseGroup | None
-) -> ReleaseEdition:
+def _changed(db: Session, change_type: str, subject_kind: str, key: tuple[Any, ...], *, group: ReleaseGroup | None,
+             edition: ReleaseEdition | None = None, field: str | None = None, old: Any = None, new: Any = None,
+             provider: str | None = None, source: tuple[str, str] | None = None, title: str | None = None,
+             details: dict[str, Any] | None = None) -> uuid.UUID | None:  # fmt: skip
+    """One catalog change event (deduplicated by ``key``) and, when it's new, ``watch.catalog_changed``."""
+    from sonara.services.watch import changes, events
+
+    group_id = group.id if group is not None else (edition.release_group_id if edition is not None else None)
+    event_id = changes.record(
+        db, change_type=change_type, subject_kind=subject_kind, key=changes.dedupe_key(*key),
+        title=title or (edition.title if edition is not None else group.title if group is not None else None),
+        field=field, old_value=old, new_value=new, provider=provider, source_kind=source[0] if source else None,
+        source_id=source[1] if source else None, confidence=group.date_confidence if group is not None else None,
+        artist_id=group.artist_id if group is not None else None,
+        musicbrainz_artist_id=group.musicbrainz_artist_id if group is not None else None,
+        release_group_id=group_id, edition_id=edition.id if edition is not None else None, details=details,
+    )  # fmt: skip
+    if event_id is not None:
+        events.emit_system(db, "watch.catalog_changed", {
+            "change_event_id": event_id, "change_type": change_type, "subject_kind": subject_kind, "field": field,
+            "release_group_id": group_id, "edition_id": edition.id if edition is not None else None,
+            "artist_id": group.artist_id if group is not None else None,
+            "musicbrainz_artist_id": group.musicbrainz_artist_id if group is not None else None,
+            "provider": provider, "confidence": group.date_confidence if group is not None else None,
+            "is_new_release": False})  # fmt: skip
+    return event_id
+
+
+def _fingerprint(value: str) -> str:
+    """A short hash standing for a value change events must not carry (an artwork URL)."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+
+
+def _upsert_edition(db: Session, provider: str, found: ExternalCollection, group: ReleaseGroup | None, *,
+                    announce: bool = False) -> ReleaseEdition:  # fmt: skip
+    """Upsert one edition from a provider answer. ``announce``: the provider listed this group's editions before,
+    so an edition it didn't know is a catalog addition (a change event)."""
+    from sonara.services.watch import availability, changes
+
     edition = _find_edition(db, provider, found, group)
+    created = edition is None
     if edition is None:
         edition = ReleaseEdition(title=found.name.strip()[:500] or "Untitled", catalog_state="provisional")
         db.add(edition)
+    old_date, old_status = edition.release_date, edition.status
+    old_artwork, old_label = edition.artwork_url, edition.label
     overrides = edition.user_overrides or {}
     if group is not None and edition.release_group_id is None:
         edition.release_group_id = group.id
@@ -321,8 +502,15 @@ def _upsert_edition(
     edition.country = (found.country or edition.country or None) and (found.country or edition.country or "")[
         :8
     ]
-    if found.release_date:
+    if found.release_date and "release_date" not in overrides and found.release_date != edition.release_date:
+        if not created and edition.release_group_id is not None:
+            changes.record_date(db, edition.release_group_id, old=edition.release_date, new=found.release_date,
+                                provider=provider, edition_id=edition.id)  # fmt: skip
         edition.release_date, edition.release_year = found.release_date, _year(found.release_date)
+    if found.label and "label" not in overrides:
+        edition.label = found.label.strip()[:300] or edition.label
+    if found.catalog_number and "catalog_number" not in overrides:
+        edition.catalog_number = found.catalog_number.strip()[:100] or edition.catalog_number
     edition.barcode = (found.barcode or edition.barcode or None) and (found.barcode or edition.barcode or "")[
         :32
     ]
@@ -342,8 +530,61 @@ def _upsert_edition(
     db.flush()
     _record_reference(db, provider, "release", found.id, name=found.name, url=found.url, edition_id=edition.id,
                       release_group_id=edition.release_group_id)  # fmt: skip
+    # where and since when it's out: its release events (MusicBrainz lists them on every release)
+    if provider == "musicbrainz" or found.release_events:
+        availability.store_release_events(db, edition, [availability.ReleaseEvent(r, d) for r, d in found.release_events],
+                                          provider=provider)  # fmt: skip
+    since = _earliest([edition.release_date, *(d for _, d in found.release_events)])
+    moved = since != edition.available_since or old_status != edition.status
+    edition.available_since = since
     _link_owned(db, edition)
+    _edition_changes(db, provider, found, edition, group, created=created, announce=announce, old_date=old_date,
+                     old_status=old_status, old_artwork=old_artwork, old_label=old_label)  # fmt: skip
+    if moved and not created:
+        _refresh_available_since(db, edition)
     return edition
+
+
+def _earliest(values: list[str | None]) -> str | None:
+    """The catalog date that passes first (a day on its day, a month or a year once it ended)."""
+    from sonara.services.watch import lifecycle
+
+    dated = [(lifecycle.passes_on(v), v) for v in values if v and lifecycle.period(v) is not None]
+    return min(dated, key=lambda item: (item[0], -len(item[1])))[1] if dated else None
+
+
+def _edition_changes(db: Session, provider: str, found: ExternalCollection, edition: ReleaseEdition,
+                     group: ReleaseGroup | None, *, created: bool, announce: bool, old_date: str | None,
+                     old_status: str | None, old_artwork: str | None, old_label: str | None) -> None:  # fmt: skip
+    """The change events of one stored edition (shared facts; no URLs)."""
+    from sonara.services.watch import clock, lifecycle
+
+    source = ("release", str(found.id))
+    if created:
+        if announce and group is not None:
+            _changed(db, "addition", "edition", ("addition", "edition", edition.id), group=group, edition=edition,
+                     provider=provider, source=source,
+                     details={"date": edition.release_date, "country": edition.country,
+                              "edition_label": edition.edition_label, "label": edition.label})  # fmt: skip
+        return
+    if old_date and edition.release_date != old_date:
+        upcoming = not lifecycle.date_out(old_date, clock.today_utc())
+        kind = "update" if upcoming else "correction"
+        _changed(db, kind, "edition", (kind, "edition", edition.id, "date", old_date, edition.release_date),
+                 group=group, edition=edition, field="date", old=old_date, new=edition.release_date,
+                 provider=provider, source=source)  # fmt: skip
+    if old_status and edition.status != old_status:
+        _changed(db, "update", "edition", ("update", "edition", edition.id, "status", edition.status), group=group,
+                 edition=edition, field="status", old=old_status, new=edition.status, provider=provider,
+                 source=source)  # fmt: skip
+    if old_artwork and edition.artwork_url and edition.artwork_url != old_artwork:
+        _changed(db, "update", "edition", ("update", "edition", edition.id, "artwork",
+                                            _fingerprint(edition.artwork_url)),
+                 group=group, edition=edition, field="artwork", provider=provider, source=source)  # fmt: skip
+    if old_label and edition.label and edition.label != old_label:
+        _changed(db, "correction", "edition", ("correction", "edition", edition.id, "label", edition.label),
+                 group=group, edition=edition, field="label", old=old_label, new=edition.label, provider=provider,
+                 source=source)  # fmt: skip
 
 
 def _link_owned(db: Session, edition: ReleaseEdition) -> None:
@@ -381,23 +622,29 @@ def store_release(db: Session, provider: str, found: ExternalCollection, *,
                   release_group: ReleaseGroup | None = None) -> ReleaseEdition:  # fmt: skip
     """Upsert an edition and its tracklist from a provider answer (positions keyed by disc and position; each
     position gets its ``identity_key``). A partial answer never removes verified positions."""
+    from sonara.services.collections import completeness
+    from sonara.services.watch import lifecycle
+
     group = release_group or _find_group(db, provider, found, _artist_for(db, found.owner, None))
     if group is None:
         group = store_release_group(db, provider, found)
-    edition = _upsert_edition(db, provider, found, group)
+    before = lifecycle.GroupState.of(group)
+    edition = _upsert_edition(db, provider, found, group, announce=listed_before(group, provider))
     if found.tracks:
         _store_tracklist(db, provider, edition, found)
     edition.refreshed_at = utcnow()
     db.flush()
-    from sonara.services.collections import completeness
-
     completeness.mark_editions_dirty(db, [edition.id])
+    if edition.release_group_id == group.id:
+        lifecycle.after_store(db, group, provider=provider, before=before)
     return edition
 
 
 def _store_tracklist(db: Session, provider: str, edition: ReleaseEdition, found: ExternalCollection) -> None:
     existing = {(r.disc_number, r.position): r for r in db.scalars(
         select(ReleaseEditionTrack).where(ReleaseEditionTrack.edition_id == edition.id))}  # fmt: skip
+    had = edition.catalog_state in ("complete", "partial") and bool(existing)
+    before = {slot: (r.identity_key, r.title, r.artist_name) for slot, r in existing.items()}
     seen: set[tuple[int, int]] = set()
     positioned = all(t.position for t in found.tracks)
     next_free: dict[int, int] = defaultdict(int)
@@ -436,10 +683,12 @@ def _store_tracklist(db: Session, provider: str, edition: ReleaseEdition, found:
         if provider != "musicbrainz" and item.id:
             provider_ids[f"{disc}:{pos}"] = str(item.id)[:200]
     complete = positioned and (not found.total or len(seen) >= int(found.total))
+    removed: list[dict[str, Any]] = []
     if complete:
         # the whole tracklist: positions the provider no longer lists were wrong (a corrected tracklist)
         for slot, row in existing.items():
             if slot not in seen:
+                removed.append({"disc": slot[0], "position": slot[1], "title": before[slot][1]})
                 db.delete(row)
         edition.catalog_state = "complete"
     elif edition.catalog_state != "complete":
@@ -458,6 +707,122 @@ def _store_tracklist(db: Session, provider: str, edition: ReleaseEdition, found:
         edition.provenance = provenance
     db.flush()
     _mark_bonus(db, edition)
+    _tracklist_changes(db, provider, edition, found, had=had, before=before, seen=seen, removed=removed)
+    _refresh_available_since(db, edition)
+
+
+def _tracklist_changes(db: Session, provider: str, edition: ReleaseEdition, found: ExternalCollection, *, had: bool,
+                       before: dict[tuple[int, int], tuple[str, str, str | None]], seen: set[tuple[int, int]],
+                       removed: list[dict[str, Any]]) -> None:  # fmt: skip
+    """Change events of a stored tracklist: positions added to a known tracklist (an ``addition``), positions a
+    complete tracklist no longer has (recorded with their titles: an ``update`` before release, a ``correction``
+    after), changed credits (a ``correction``); a release's first tracklist is news only while it's upcoming or
+    recent."""
+    from sonara.services.watch import clock, lifecycle
+
+    group = db.get(ReleaseGroup, edition.release_group_id) if edition.release_group_id else None
+    source = ("release", str(found.id))
+    rows = {(r.disc_number, r.position): r for r in db.scalars(
+        select(ReleaseEditionTrack).where(ReleaseEditionTrack.edition_id == edition.id))}  # fmt: skip
+    today = clock.today_utc()
+    out = group is not None and lifecycle.date_out(group.first_release_date, today)
+    if not had:
+        if seen and group is not None and (not out or lifecycle.recent(group.first_release_date, today)):
+            _changed(db, "addition", "edition", ("addition", "edition", edition.id, "tracklist"), group=group,
+                     edition=edition, field="tracklist", new=len(seen), provider=provider, source=source)  # fmt: skip
+        return
+    added = sorted(slot for slot in seen if slot not in before)
+    if added:
+        fingerprint = _fingerprint("|".join(rows[s].identity_key for s in added if s in rows))
+        _changed(db, "addition", "track", ("addition", "edition", edition.id, "tracks", fingerprint), group=group,
+                 edition=edition, field="tracks", new=len(added), provider=provider, source=source,
+                 details={"positions": [{"disc": d, "position": p, "title": rows[(d, p)].title}
+                                        for d, p in added[:50] if (d, p) in rows]})  # fmt: skip
+    if removed:
+        kind = "correction" if out else "update"
+        fingerprint = _fingerprint("|".join(f"{r['disc']}:{r['position']}:{r['title']}" for r in removed))
+        _changed(db, kind, "track", (kind, "edition", edition.id, "removed", fingerprint), group=group,
+                 edition=edition, field="tracks", old=len(removed), provider=provider, source=source,
+                 details={"removed": removed[:50]})  # fmt: skip
+    credits = [slot for slot in seen if slot in before and slot in rows and before[slot][2]
+               and rows[slot].artist_name and rows[slot].artist_name != before[slot][2]]  # fmt: skip
+    if credits:
+        fingerprint = _fingerprint(
+            "|".join(f"{d}:{p}:{rows[(d, p)].artist_name}" for d, p in sorted(credits))
+        )
+        _changed(db, "correction", "track", ("correction", "edition", edition.id, "credits", fingerprint),
+                 group=group, edition=edition, field="credits", provider=provider, source=source,
+                 details={"positions": [{"disc": d, "position": p, "old": before[(d, p)][2],
+                                         "new": rows[(d, p)].artist_name} for d, p in sorted(credits)[:50]]})  # fmt: skip
+
+
+def _refresh_available_since(db: Session, edition: ReleaseEdition) -> int:
+    """``available_since`` of this edition's tracks and of every other position of the same recording (the same
+    MusicBrainz recording or ISRC, never the same title): the earliest date an edition carrying it came out (or
+    comes out), cancelled and withdrawn editions left out. A pre-released single's recording is out before its
+    album (WC22); an album mix or another version has its own identifiers and stays apart. Returns rows changed."""
+    own = list(db.scalars(select(ReleaseEditionTrack).where(ReleaseEditionTrack.edition_id == edition.id)))
+    if not own:
+        return 0
+    ids = {r.identity_key for r in own if keys.kind_of(r.identity_key) != "pos"}
+    codes = {c for r in own for c in [*(r.isrcs or []), r.isrc] if c}
+    clauses = [ReleaseEditionTrack.edition_id == edition.id]
+    if ids:
+        clauses.append(ReleaseEditionTrack.identity_key.in_(sorted(ids)))
+    if codes:
+        clauses.append(ReleaseEditionTrack.isrc.in_(sorted(codes)))
+    rows = db.execute(select(ReleaseEditionTrack, ReleaseEdition.available_since, ReleaseEdition.release_date,
+                             ReleaseEdition.status)
+                      .join(ReleaseEdition, ReleaseEdition.id == ReleaseEditionTrack.edition_id)
+                      .where(or_(*clauses)).limit(5000)).all()  # fmt: skip
+    # recordings: positions joined by a shared identifier
+    parent: dict[uuid.UUID, uuid.UUID] = {}
+
+    def find(x: uuid.UUID) -> uuid.UUID:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    by_key: dict[str, uuid.UUID] = {}
+    for row, _, _, _ in rows:
+        names = [*(c for c in [*(row.isrcs or []), row.isrc] if c)]
+        if keys.kind_of(row.identity_key) != "pos":
+            names.append(row.identity_key)
+        for name in names:
+            if name in by_key:
+                parent[find(row.id)] = find(by_key[name])
+            else:
+                by_key[name] = row.id
+    earliest: dict[uuid.UUID, str | None] = {}
+    for row, since, released, status in rows:
+        if status in ("cancelled", "withdrawn"):
+            continue
+        root = find(row.id)
+        earliest[root] = _earliest([earliest.get(root), since or released])
+    changed = 0
+    moved: set[uuid.UUID] = set()
+    for row, _, _, _ in rows:
+        value = earliest.get(find(row.id))
+        if row.available_since != value:
+            row.available_since = value
+            changed += 1
+            moved.add(row.edition_id)
+    if changed:
+        db.flush()
+        from sonara.services.collections import completeness
+        from sonara.services.watch import lifecycle
+
+        completeness.mark_editions_dirty(db, list({row.edition_id for row, _, _, _ in rows}))
+        # other releases of these recordings (an album whose single just came out): their lifecycle moves now
+        others = set(db.scalars(select(ReleaseEdition.release_group_id).where(
+            ReleaseEdition.id.in_(list(moved)), ReleaseEdition.release_group_id.isnot(None),
+            ReleaseEdition.release_group_id != edition.release_group_id)))  # fmt: skip
+        for group in db.scalars(select(ReleaseGroup).where(ReleaseGroup.id.in_(list(others)),
+                                                           ReleaseGroup.lifecycle.in_(lifecycle.UPCOMING))):  # fmt: skip
+            after, reason = lifecycle.derive(db, group)
+            lifecycle.transition(db, group, after, reason=reason)
+    return changed
 
 
 def _mark_bonus(db: Session, edition: ReleaseEdition) -> None:
@@ -558,7 +923,10 @@ def fetch_release(db: Session, edition: ReleaseEdition, *, budget: Any) -> bool:
         except Unsupported:
             continue
         except NotFoundError:
+            listed = ref.state == "ok"
             ref.state, ref.last_error = "not_found", "The service doesn't know this release."
+            if listed:
+                _listing_removed(db, ref)
             db.flush()
             continue
         except ProviderError as exc:
@@ -590,7 +958,10 @@ def _attempt(fn: Any, ref: ExternalCatalogReference) -> Any:
     except Unsupported:
         return None
     except NotFoundError:
+        listed = ref.state == "ok"
         ref.state, ref.last_error = "not_found", "The service doesn't know it."
+        if listed:
+            _listing_removed(db_of(ref), ref)
         return None
     except ProviderError as exc:
         ref.failures = min((ref.failures or 0) + 1, 32000)
@@ -598,6 +969,29 @@ def _attempt(fn: Any, ref: ExternalCatalogReference) -> Any:
         ref.state = "error" if ref.fetched_at is None else ref.state
         ref.next_refresh_at = utcnow() + timedelta(hours=min(2 ** min(ref.failures, 8), 168))
         return None
+
+
+def db_of(row: Any) -> Session:
+    from sqlalchemy.orm import object_session
+
+    session = object_session(row)
+    assert session is not None
+    return session
+
+
+def _listing_removed(db: Session, ref: ExternalCatalogReference) -> None:
+    """A provider no longer knows a release or a release group it listed: a ``removal`` change event (what was
+    stored, the editions and owned music, stays)."""
+    if ref.kind not in ("release", "release_group"):
+        return
+    edition = db.get(ReleaseEdition, ref.edition_id) if ref.kind == "release" and ref.edition_id else None
+    group_id = ref.release_group_id or (edition.release_group_id if edition is not None else None)
+    group = db.get(ReleaseGroup, group_id) if group_id else None
+    if group is None and edition is None:
+        return
+    _changed(db, "removal", "edition" if ref.kind == "release" else "release_group",
+             ("removal", ref.provider, ref.kind, ref.external_id), group=group, edition=edition, field="listing",
+             old=ref.provider, provider=ref.provider, source=(ref.kind, ref.external_id), title=ref.name)  # fmt: skip
 
 
 def artist_references(db: Session, artist: Artist | None, musicbrainz_artist_id: uuid.UUID | None = None) -> list[
@@ -744,6 +1138,9 @@ def _album_group(db: Session, album: Album) -> ReleaseGroup | None:
                              provenance={"library": {"album_id": str(album.id)}})  # fmt: skip
         db.add(group)
         db.flush()
+        from sonara.services.watch import lifecycle
+
+        lifecycle.after_store(db, group, provider=None, before=None)
     return group
 
 
@@ -1069,9 +1466,11 @@ def _album_quality(db: Session, album_ids: list[uuid.UUID]) -> dict[uuid.UUID, s
 
 
 def _upcoming(when: str | None) -> bool:
+    from sonara.services.watch import clock
+
     if not when:
         return False
-    today = date.today().isoformat()
+    today = clock.today_utc().isoformat()
     return when[: len(when)] > today[: len(when)]
 
 

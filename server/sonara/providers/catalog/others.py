@@ -138,7 +138,7 @@ class MusicBrainz(Provider):
             release_date=_date(obj.get("first-release-date")),
             release_type=primary if primary in _PRIMARY else ("other" if primary else None),
             secondary_types=[w for w in (mb.type_word(t) for t in obj.get("secondary-types") or []) if w][:10],
-            edition_label=(str(obj.get("disambiguation") or "").strip() or None),
+            edition_label=(str(obj.get("disambiguation") or "").strip() or None), genres=mb.genre_names(obj),
         )  # fmt: skip
 
     @staticmethod
@@ -149,6 +149,7 @@ class MusicBrainz(Provider):
         primary = mb.type_word(group.get("primary-type")) or None
         cover = obj.get("cover-art-archive") or {}
         release_id = str(obj.get("id"))
+        label, catalog_number = mb.label_info(obj)
         found = ExternalCollection(
             "musicbrainz", "album", release_id, str(obj.get("title") or ""),
             owner=mb.credit_text(obj.get("artist-credit")) or None, url=f"https://musicbrainz.org/release/{release_id}",
@@ -159,6 +160,8 @@ class MusicBrainz(Provider):
             status=_status(obj.get("status")), country=_country(obj.get("country")),
             barcode=(str(obj.get("barcode") or "").strip()[:32] or None), release_group_id=group.get("id"),
             disc_count=len(media) or None, edition_label=(str(obj.get("disambiguation") or "").strip()[:200] or None),
+            label=label, catalog_number=catalog_number, release_events=mb.release_events(obj),
+            genres=mb.genre_names(obj) or mb.genre_names(group),
         )  # fmt: skip
         if not tracks:
             return found
@@ -247,9 +250,9 @@ class MusicBrainz(Provider):
     def get_upcoming_releases(self, artist_id: str, *, limit: int = 50) -> list[ExternalCollection]:
         """Release groups dated after today (editors enter announced releases; they're placeholders, never
         recordings). Browses the artist's release groups: one request per hundred groups (at most five)."""
-        from datetime import date
+        from sonara.services.watch import clock
 
-        today = date.today().isoformat()
+        today = clock.today_utc().isoformat()
         found: list[ExternalCollection] = []
         offset = 0
         for _ in range(5):

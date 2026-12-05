@@ -201,6 +201,11 @@ class Deezer(Provider):
             items += [i for i in more.get("data") or [] if isinstance(i, dict)]
             url = more.get("next")
         found = self._release_summary({**data, "id": data.get("id") or release_id})
+        # the full album names its label and genres (Phase 37); Deezer gives no catalog number or release events
+        found.label = str(data.get("label") or "").strip()[:300] or None
+        genres = (data.get("genres") or {}).get("data") if isinstance(data.get("genres"), dict) else None
+        found.genres = [str(g["name"]).strip().lower()[:64] for g in genres or []
+                        if isinstance(g, dict) and str(g.get("name") or "").strip()][:10]  # fmt: skip
         year = _year(data.get("release_date"))
         for order, item in enumerate(items[:MAX_TRACKS], start=1):
             track = _track(item, album)
