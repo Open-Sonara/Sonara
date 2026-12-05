@@ -115,9 +115,11 @@ describe("quality navigation", () => {
     for (const s of QUALITY_SECTIONS) expect(s.href === "/quality" || s.href.startsWith("/quality/")).toBe(true);
   });
 
-  it("lists nothing until a section is built, and nothing at all is built in the foundation", () => {
-    expect(BUILT_PAGES.size).toBe(0);
-    expect(visibleSections(user("quality.use", "system.manage"))).toEqual([]);
+  it("lists nothing until a section is built", () => {
+    expect(visibleSections(user("quality.use", "system.manage"), new Set())).toEqual([]);
+    // QL built the Backup Manager: it's listed for people with quality.use.
+    expect(BUILT_PAGES.has("backups")).toBe(true);
+    expect(visibleSections(user("quality.use")).map((s) => s.key)).toContain("backups");
   });
 
   it("lists built sections in order, hiding administrator ones without system.manage", () => {
@@ -179,9 +181,10 @@ describe("quality live updates", () => {
 });
 
 describe("the track page's Quality section", () => {
-  it("has no available part in the foundation, so it renders nothing", () => {
+  it("leaves out parts that aren't available (QL's assets part is)", () => {
     expect(QUALITY_PARTS.map((p) => p.heading)).toHaveLength(5);
-    expect(availableParts()).toEqual([]);
+    expect(availableParts().map((p) => p.heading)).toContain("Assets and backups");
+    expect(availableParts().every((p) => p.available)).toBe(true);
   });
 
   it("keeps only available parts, in order", () => {
