@@ -44,10 +44,11 @@ def anything_watched(db: Session) -> bool:
 
 
 def any_quality_data(db: Session) -> bool:
-    """Whether Quality has been used at all (a profile, an assignment, a status row, a watch entry, a backup or a
-    job), the guard of ``quality.reconcile``."""
+    """Whether Quality has been used at all (a profile, an assignment, a status row, a watch entry, a backup, a job or
+    a history entry), the guard of ``quality.reconcile`` and the digest."""
     from sonara.models import (
         AudioBackup,
+        QualityHistory,
         QualityJob,
         QualityProfile,
         QualityProfileAssignment,
@@ -56,7 +57,7 @@ def any_quality_data(db: Session) -> bool:
     )
 
     for model in (QualityProfileAssignment, RecordingQualityStatus, QualityWatch, AudioBackup, QualityJob,
-                  QualityProfile):  # fmt: skip
+                  QualityProfile, QualityHistory):  # fmt: skip
         if db.scalar(select(exists().where(model.created_at.isnot(None)))):
             return True
     return False
