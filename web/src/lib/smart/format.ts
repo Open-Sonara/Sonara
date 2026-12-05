@@ -1,6 +1,8 @@
 import type { RuleCondition, RuleGroup, SmartField } from "@/lib/api/types";
 import { codecName } from "@/lib/library/track-mapping";
 import { languageLabel } from "@/lib/metadata/languages";
+import { COMPLIANCE_LABELS, TIER_KIND_LABELS } from "@/lib/quality/profiles";
+import type { Compliance, TierKind } from "@/lib/quality/types";
 import { formatDate } from "@/lib/utils/format";
 import { isGroup, opNeedsValue } from "./rules";
 
@@ -29,6 +31,7 @@ export function opLabel(op: string, field?: Pick<SmartField, "name" | "kind">): 
   if (field?.kind === "bool" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is unknown" : "is known";
   if (field?.kind === "version" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is none (originals)" : "is any type";
   if (field?.kind === "collection" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is none of yours" : "is any of yours";
+  if (field?.kind === "quality_tier" && (op === "empty" || op === "not_empty")) return op === "empty" ? "has no tier" : "has a tier";
   if (field && ["genre", "mood", "language", "tag", "key"].includes(String(field.kind)) && (op === "empty" || op === "not_empty")) {
     return op === "empty" ? "has none" : "has any";
   }
@@ -151,6 +154,10 @@ export function formatValue(field: SmartField | undefined, condition: Pick<RuleC
       return typeof value === "string" ? codecName(value) : "?";
     case "language":
       return typeof value === "string" ? languageLabel(value) : "?";
+    case "quality_tier":
+      return typeof value === "string" ? (TIER_KIND_LABELS[value as TierKind] ?? value).toLowerCase() : "?";
+    case "quality_compliance":
+      return typeof value === "string" ? (COMPLIANCE_LABELS[value as Compliance] ?? value).toLowerCase() : "?";
     case "genre":
     case "mood":
     case "tag":

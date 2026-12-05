@@ -12,6 +12,8 @@ import { searchApi } from "@/lib/api/endpoints";
 import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import type { SmartField, SmartFieldCatalog } from "@/lib/api/types";
 import { codecName } from "@/lib/library/track-mapping";
+import { COMPLIANCE_LABELS, TIER_KIND_LABELS } from "@/lib/quality/profiles";
+import { COMPLIANCE, TIER_KINDS } from "@/lib/quality/types";
 import { buildGenreTree, flattenTree } from "@/lib/metadata/genre-tree";
 import { languageLabel, normalizeLanguageCode } from "@/lib/metadata/languages";
 import { fromDisplay, keyLabel, toDisplay, unitSuffix } from "@/lib/smart/format";
@@ -303,6 +305,30 @@ export function ValueEditor({
           options={catalog.keys.map((k) => ({ value: k, label: keyLabel(k) }))}
           placeholder="Choose a key"
           label="Musical key"
+          invalid={invalid}
+          className="flex-1"
+        />
+      );
+    case "quality_tier":
+      return (
+        <SingleSelect
+          value={typeof value === "string" ? value : null}
+          onChange={set}
+          options={TIER_KINDS.map((k) => ({ value: k, label: TIER_KIND_LABELS[k] }))}
+          placeholder="Choose a tier kind"
+          label="Quality tier"
+          invalid={invalid}
+          className="flex-1"
+        />
+      );
+    case "quality_compliance":
+      return (
+        <SingleSelect
+          value={typeof value === "string" ? value : null}
+          onChange={set}
+          options={COMPLIANCE.map((c) => ({ value: c, label: COMPLIANCE_LABELS[c] }))}
+          placeholder="Choose a compliance"
+          label="Quality profile compliance"
           invalid={invalid}
           className="flex-1"
         />

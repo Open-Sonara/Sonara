@@ -161,8 +161,10 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     raw, sam = _as(app, "sam")
     try:
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
-        for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
-                     "/quality/overview", "/quality/upgrades", "/quality/backups", "/quality/health"):  # fmt: skip
+        for path in ("/quality/profiles", f"/tracks/{track.id}/quality"):  # QP built them
+            assert sam.get(f"{API}{path}").status_code == 200, path
+        for path in (f"/audio-files/{audio.id}/analysis", "/quality/overview", "/quality/upgrades", "/quality/backups",
+                     "/quality/health"):  # fmt: skip
             r = sam.get(f"{API}{path}")
             assert r.status_code == 501, (path, r.status_code, r.text)
             assert r.json()["error"]["code"] == "not_supported", path
@@ -603,7 +605,11 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     db.add(QualityWatch(track_id=track.id))
     db.commit()
     result = tasks.reconcile.run()
-    assert result == {"assignments_pruned": 0, "history_removed": 0, "status_refreshed": "not_built"}
+    assert result == {
+        "assignments_pruned": 0,
+        "history_removed": 0,
+        "status_refreshed": 0,
+    }  # nothing assigned
     # something is watched, but monitoring is off on the server: no search
     assert tasks.monitor.run() == {"skipped": "nothing_to_do"}
     db.execute(text("INSERT INTO system_settings (key, value) VALUES ('quality', CAST(:v AS jsonb)) "

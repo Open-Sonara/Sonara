@@ -503,9 +503,13 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
     """Re-point tracks at a present audio file, or mark them unavailable if none remains.
 
     The track's preferred file (``tracks.preferred_audio_file_id``, Phase 36: chosen by someone or promoted by Sonara
-    Quality) stays primary while it is present (QM1); otherwise the best present file by the ranking below. Retired,
-    missing and unreadable files are never primary. Pending changes are flushed first (a pin or a status set on the
-    ORM objects just before counts)."""
+    Quality) stays primary while it is present (QM1); otherwise the best present file: by the track's effective
+    quality profile when one applies (Sonara Quality's evaluator, the one ranking; QM30), else lossless first, then
+    the highest bitrate. Retired, missing and unreadable files are never primary. Pending changes are flushed first (a
+    pin or a status set on the ORM objects just before counts). The tracks' quality status is marked for
+    re-assessment."""
+    from sonara.services.quality import status as quality_status
+
     db.flush()
     for chunk_start in range(0, len(track_ids), 500):
         chunk = track_ids[chunk_start : chunk_start + 500]
@@ -529,6 +533,10 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
             )
             .execution_options(synchronize_session=False)
         )
+        for track_id, audio_file_id in quality_status.primaries(db, list(chunk)).items():
+            db.execute(update(Track).where(Track.id == track_id, Track.primary_audio_file_id != audio_file_id)
+                       .values(primary_audio_file_id=audio_file_id).execution_options(synchronize_session=False))  # fmt: skip
+        quality_status.mark_dirty(db, chunk)
         # Parts of a compilation (virtual tracks) are available exactly when their recording is.
         db.execute(
             text("UPDATE tracks t SET available = src.available FROM virtual_tracks v JOIN tracks src "

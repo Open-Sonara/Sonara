@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from sqlalchemy import and_, delete, null, select, text, update
+from sqlalchemy import and_, case, delete, func, null, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -56,6 +56,7 @@ from sonara.core.paths import paths_overlap, resolve_within_bases, safe_join, sa
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Artist,
+    AudioAnalysisResult,
     AudioFeatures,
     AudioFile,
     AudioFingerprint,
@@ -117,6 +118,12 @@ class _Info:
     loudness: float | None = None  # integrated loudness (LUFS), from the local analysis
     loudness_range: float | None = None
     peak: float | None = None
+    audio_file_id: uuid.UUID | None = None  # the primary file
+    # Phase 36: signs of a lossy source in a lossless file (Sonara Quality's analysis, or a manager's verdict):
+    # 2 likely, 1 possible (a heuristic, never proof), 0 none known
+    suspect: int = 0
+    profile_id: uuid.UUID | None = None  # the recording's effective quality profile, when ranked under one
+    profile_key: tuple[object, ...] | None = None
 
 
 @dataclass(slots=True)
@@ -127,8 +134,41 @@ class _Pair:
     exact: bool = False
 
 
-def _quality(info: _Info) -> tuple[int, int, int, int, int]:
-    return (int(info.lossless), info.bit_depth, info.sample_rate, info.bitrate, info.size or 0)
+def _quality(info: _Info) -> tuple[int, int, int, int, int, int]:
+    """Higher is better. A lossless file likely made from a lossy source doesn't count as lossless, and a copy with
+    signs of a lossy source comes after one without (QD24); a "possible" verdict is only a tie-break."""
+    return (int(info.lossless and info.suspect < 2), -info.suspect, info.bit_depth, info.sample_rate, info.bitrate,
+            info.size or 0)  # fmt: skip
+
+
+def _annotate(db: Session, infos: list[_Info]) -> None:
+    """Rank each copy under its recording's effective quality profile when one applies (Sonara Quality's evaluator,
+    the one ranking; QM30). Without quality profiles this costs one indexed lookup and changes nothing."""
+    from sonara.services.quality import facts as quality_facts
+    from sonara.services.quality import profiles, tiers
+
+    if not infos:
+        return
+    effective = profiles.effective(db, [i.id for i in infos])
+    governed = [i for i in infos if effective[i.id].profile_id is not None and i.audio_file_id is not None]
+    if not governed:
+        return
+    known = quality_facts.for_files(db, [i.audio_file_id for i in governed if i.audio_file_id is not None])
+    for info in governed:
+        facts = known.get(info.audio_file_id) if info.audio_file_id is not None else None
+        if facts is None:
+            continue
+        profile = effective[info.id]
+        info.profile_id = profile.profile_id
+        info.profile_key = tiers.sort_key(tiers.evaluate(facts, profile), facts)
+
+
+def _pick(infos: list[_Info]) -> _Info:
+    """The best copy: by the shared quality profile when every copy has the same one, else by :func:`_quality`."""
+    profile_ids = {i.profile_id for i in infos}
+    if len(profile_ids) == 1 and None not in profile_ids and all(i.profile_key is not None for i in infos):
+        return min(infos, key=lambda i: i.profile_key or ())
+    return max(infos, key=_quality)
 
 
 def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints: bool = True) -> list[_Info]:
@@ -143,13 +183,18 @@ def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints
         .scalar_subquery()
     )
     fp_columns = (AudioFingerprint.fingerprint, AudioFingerprint.status) if fingerprints else (null(), null())
+    # the effective authenticity verdict: a manager's override, else a successful analysis's
+    verdict = func.coalesce(AudioAnalysisResult.authenticity_override,
+                            case((AudioAnalysisResult.status == "ok", AudioAnalysisResult.authenticity)))  # fmt: skip
     query = (
         select(Track.id, Track.isrc, Track.musicbrainz_recording_id, Track.title, primary_artist, Track.version_tags,
                Track.duration_ms, AudioFile.size_bytes, AudioFile.lossless, AudioFile.bitrate_kbps,
                AudioFile.sample_rate_hz, AudioFile.bit_depth, *fp_columns, AudioFile.content_hash, Track.added_at,
-               AudioFile.codec, AudioFeatures.loudness_lufs, AudioFeatures.loudness_range_lu, AudioFeatures.peak_dbfs)
+               AudioFile.codec, AudioFeatures.loudness_lufs, AudioFeatures.loudness_range_lu, AudioFeatures.peak_dbfs,
+               AudioFile.id, verdict)
         .join(AudioFile, AudioFile.id == Track.primary_audio_file_id)
         .outerjoin(AudioFeatures, and_(AudioFeatures.audio_file_id == AudioFile.id, AudioFeatures.status == "ok"))
+        .outerjoin(AudioAnalysisResult, AudioAnalysisResult.audio_file_id == AudioFile.id)
         .where(Track.available.is_(True))
     )  # fmt: skip
     if fingerprints:
@@ -164,7 +209,7 @@ def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints
     assigned = active_types(db, [r[0] for r in rows])
     out = []
     for (track_id, isrc, mbid, title, artist, versions, duration_ms, size, lossless, bitrate, rate, depth,
-         raw, fp_status, content_hash, added_at, codec, loudness, loudness_range, peak) in rows:  # fmt: skip
+         raw, fp_status, content_hash, added_at, codec, loudness, loudness_range, peak, file_id, authenticity) in rows:  # fmt: skip
         versions = canonical_versions(versions or [], assigned.get(track_id, []))
         out.append(
             _Info(
@@ -174,12 +219,14 @@ def _load(db: Session, track_ids: list[uuid.UUID] | None = None, *, fingerprints
                 bitrate=bitrate or 0, sample_rate=rate or 0, bit_depth=depth or 0,
                 fingerprint=fp.unpack(raw) if raw and fp_status == "ok" else None,
                 content_hash=content_hash, added=added_at.timestamp() if added_at else 0.0, codec=codec or "",
-                loudness=loudness, loudness_range=loudness_range, peak=peak,
+                loudness=loudness, loudness_range=loudness_range, peak=peak, audio_file_id=file_id,
+                suspect=_SUSPECT.get(authenticity or "", 0) if lossless else 0,
             )
         )  # fmt: skip
     return out
 
 
+_SUSPECT = {"likely_lossy_origin": 2, "possible_lossy_origin": 1}
 _TAG_TO_TYPE = {"remaster": "remastered", "extended": "extended_mix"}
 
 
@@ -488,9 +535,10 @@ def choose(db: Session, track_ids: list[uuid.UUID], rule: str) -> uuid.UUID:
         return min(infos, key=lambda i: (i.added, str(i.id))).id
     if rule == "keep_smallest":
         return min(infos, key=lambda i: (i.size or 0, str(i.id))).id
-    if rule == "prefer_lossless":
-        return min(infos, key=lambda i: (not i.lossless, i.added, str(i.id))).id
-    return max(infos, key=_quality).id
+    if rule == "prefer_lossless":  # a lossless file likely made from a lossy source isn't preferred (QD24)
+        return min(infos, key=lambda i: (not (i.lossless and i.suspect < 2), i.added, str(i.id))).id
+    _annotate(db, infos)
+    return _pick(infos).id
 
 
 def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
@@ -577,11 +625,14 @@ def members_of(
 def best_of(infos: dict[uuid.UUID, _Info], track_ids: list[uuid.UUID]) -> uuid.UUID:
     """The best-quality track among ``track_ids`` (from infos already loaded)."""
     known = [infos[i] for i in track_ids if i in infos]
-    return max(known, key=_quality).id if known else track_ids[0]
+    return _pick(known).id if known else track_ids[0]
 
 
 def qualities(db: Session, track_ids: list[uuid.UUID]) -> dict[uuid.UUID, _Info]:
-    return {i.id: i for i in _load(db, track_ids, fingerprints=False)}
+    """The quality facts of these tracks' primary files, ranked under their quality profiles (for :func:`best_of`)."""
+    infos = _load(db, track_ids, fingerprints=False)
+    _annotate(db, infos)
+    return {i.id: i for i in infos}
 
 
 def resolve_many(db: Session, user: User, group_ids: list[uuid.UUID], *, action: str,
@@ -626,7 +677,8 @@ def best_track(db: Session, track_ids: list[uuid.UUID]) -> uuid.UUID:
     infos = _load(db, track_ids, fingerprints=False)
     if not infos:
         return track_ids[0]
-    return max(infos, key=_quality).id
+    _annotate(db, infos)
+    return _pick(infos).id
 
 
 def list_groups(db: Session, *, status: str, limit: int, offset: int,

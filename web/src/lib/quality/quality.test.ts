@@ -115,9 +115,15 @@ describe("quality navigation", () => {
     for (const s of QUALITY_SECTIONS) expect(s.href === "/quality" || s.href.startsWith("/quality/")).toBe(true);
   });
 
-  it("lists nothing until a section is built, and nothing at all is built in the foundation", () => {
-    expect(BUILT_PAGES.size).toBe(0);
-    expect(visibleSections(user("quality.use", "system.manage"))).toEqual([]);
+  it("lists only built sections: QP's profiles for everyone with quality.use, its settings for administrators", () => {
+    expect(BUILT_PAGES.has("profiles")).toBe(true);
+    expect(BUILT_PAGES.has("settings")).toBe(true);
+    const admin = visibleSections(user("quality.use", "system.manage")).map((s) => s.key);
+    expect(admin).toContain("profiles");
+    expect(admin).toContain("settings");
+    expect(visibleSections(user("quality.use")).map((s) => s.key)).not.toContain("settings");
+    expect(visibleSections(user("library.view"))).toEqual([]);
+    for (const key of admin) expect(BUILT_PAGES.has(key)).toBe(true);
   });
 
   it("lists built sections in order, hiding administrator ones without system.manage", () => {
@@ -179,9 +185,10 @@ describe("quality live updates", () => {
 });
 
 describe("the track page's Quality section", () => {
-  it("has no available part in the foundation, so it renders nothing", () => {
+  it("shows only available parts: QP's profile part is one", () => {
     expect(QUALITY_PARTS.map((p) => p.heading)).toHaveLength(5);
-    expect(availableParts()).toEqual([]);
+    expect(availableParts().map((p) => p.heading)).toContain("Quality profile");
+    for (const p of availableParts()) expect(p.available).toBe(true);
   });
 
   it("keeps only available parts, in order", () => {
