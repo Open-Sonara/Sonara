@@ -235,8 +235,10 @@ def test_portable_profiles_carry_no_server_ids() -> None:
 
 
 def test_official_profiles_are_valid_and_honest() -> None:
-    assert list(profiles.OFFICIAL) == ["casual_listener", "album_collector", "audiophile", "nightcore_enthusiast",
-                                       "completionist", "cloud_streaming", "minimal_storage"]  # fmt: skip
+    assert list(profiles.OFFICIAL) == ["casual_listener", "release_day_collector", "audiophile",
+                                       "discography_collector", "nightcore_enthusiast", "music_video_collector",
+                                       "independent_explorer", "minimal_storage", "cloud_streaming",
+                                       "album_collector", "completionist"]  # fmt: skip
     for _, _description, data in profiles.OFFICIAL.values():
         assert profiles.validate_settings(data)
         assert "password" not in str(data) and "location_id" not in str(data)

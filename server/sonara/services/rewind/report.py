@@ -370,12 +370,14 @@ def show_personality(user: User) -> bool:
 
 def hidden_cards(user: User) -> set[str]:
     """Insights the user turned off (``preferences.rewind.hidden_cards``): version cards, Phase 35 collection cards
-    (``collection_insights``) and Phase 36 quality cards (``quality_insights.cards``)."""
+    (``collection_insights``), Phase 36 quality cards (``quality_insights.cards``) and Phase 37 Watch cards
+    (``watch_insights``)."""
     from sonara.services.collections.insights import CARDS as COLLECTION_CARDS
     from sonara.services.quality.insights import QUALITY_CARDS
+    from sonara.services.watch.insights import CARDS as WATCH_CARDS
 
     raw = _rewind_prefs(user).get("hidden_cards")
-    allowed = {*VERSION_CARDS, *COLLECTION_CARDS, *QUALITY_CARDS}
+    allowed = {*VERSION_CARDS, *COLLECTION_CARDS, *QUALITY_CARDS, *WATCH_CARDS}
     return {c for c in raw if isinstance(c, str) and c in allowed} if isinstance(raw, list) else set()
 
 
@@ -402,6 +404,10 @@ def _present(user: User, data: dict[str, Any]) -> dict[str, Any]:
             library = quality.get("library") if user.has_permission("quality.use") else {
                 "available": False, "reason": NO_PERMISSION}  # fmt: skip
             data = {**data, "quality_insights": {**quality, "cards": cards, "library": library}}
+    if hidden and isinstance(data.get("watch_insights"), dict):
+        from sonara.services.watch.insights import without
+
+        data = {**data, "watch_insights": without(data["watch_insights"], hidden)}
     data = {**data, "hidden_cards": sorted(hidden)}
     if show_personality(user):
         return {**data, "personality_hidden": False}
@@ -503,6 +509,10 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
     from sonara.services.quality.insights import for_period as quality_insights
 
     base["quality_insights"] = quality_insights(db, user, p.start, p.end)
+    # Phase 37: Sonara Watch (discovery, acquisition and playback kept apart; None without Watch activity)
+    from sonara.services.watch.insights import rewind_cards as watch_cards
+
+    base["watch_insights"] = watch_cards(db, user.id, p.first_day, p.last_day, zone=p.tz)
     metrics = _metrics(db, user, p, t, top, genre_stats, decades, repeat)
     base["metrics"] = metrics
     base["personality"] = personality(metrics)

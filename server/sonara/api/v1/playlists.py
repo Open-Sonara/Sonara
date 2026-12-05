@@ -531,6 +531,18 @@ def clear_history(db: DB, user: CurrentUser, since: UTCDateTime | None = None) -
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.delete("/me/watch-data")
+def clear_watch_data(
+    db: DB, user: CurrentUser, scope: Annotated[Literal["history", "all"], Query()] = "history"
+) -> dict[str, dict[str, int]]:
+    """Sonara Watch (Phase 37, §53.46): delete your monitoring history (``history``), or all your Watch data
+    (``all``: also what you follow and monitor, targets, reminders, calendar feeds and Watch preferences). Music,
+    your own playlists, likes and listening history stay."""
+    from sonara.services import privacy
+
+    return {"deleted": privacy.delete_watch_data(db, user, scope=scope)}
+
+
 @router.get("/me/export")
 def export_my_data(user: CurrentUser) -> StreamingResponse:
     """Download everything Sonara keeps about you as one JSON file."""

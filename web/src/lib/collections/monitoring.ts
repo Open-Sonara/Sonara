@@ -7,13 +7,28 @@ import { api } from "@/lib/api/client";
 import type { UUID } from "@/lib/api/types";
 import { collectionQuery } from "./api";
 import type { AcquisitionMode, Collection, CollectionJob, MonitoringMode } from "./types";
+import type { WatchProfileOptions } from "@/lib/watch/automation";
 
 const enc = encodeURIComponent;
 
 // --- shapes ------------------------------------------------------------------------------------------------------
 
-/** Where an effective setting comes from (the first level that sets it). */
-export type SettingSource = "artist" | "release" | "profile" | "library" | "server" | "mode";
+/** Where an effective setting comes from (the first level that sets it). Phase 37 (Sonara Watch) adds your default
+ * monitoring profile, and its own levels for follows, targets and collections. */
+export type SettingSource =
+  | "artist"
+  | "release"
+  | "profile"
+  | "default_profile"
+  | "follow"
+  | "target"
+  | "follow_profile"
+  | "target_profile"
+  | "collection"
+  | "collection_profile"
+  | "library"
+  | "server"
+  | "mode";
 /** A rule that lowered a setting below what was asked. */
 export type LimitedReason = "acquisition_permission" | "auto_acquire_disabled" | "manual_mode" | (string & {});
 
@@ -358,6 +373,16 @@ export interface ProfileSettings {
   notify?: Tri;
   events?: Record<string, boolean>;
   exclusions?: ExclusionRules | null;
+  /** Phase 37 (Sonara Watch): what happens per discovery type (`default`, release and version types). */
+  actions?: Record<string, "auto" | "ask" | "wishlist" | "notify" | "ignore">;
+  reminders?: Tri;
+  reminder_offsets?: number[] | null;
+  video_policy?: "notify" | "external" | "wishlist" | "acquire" | "replicate" | null;
+  video_kinds?: string[];
+  collaboration_roles?: string[];
+  regions?: string[];
+  refresh_priority?: number | null;
+  playlist_behaviour?: string[];
   [key: string]: unknown;
 }
 
@@ -410,6 +435,8 @@ export interface ProfileOptions {
   preferred_editions: string[];
   versions: { slug: string; name: string }[];
   limits: ProfileLimits;
+  /** Phase 37: what the editor offers for Sonara Watch's keys (absent on older servers). */
+  watch?: WatchProfileOptions;
 }
 
 export interface PortableProfile {
@@ -621,6 +648,18 @@ export function sourceText(source: SettingSource, profileName?: string | null): 
       return "Set for this release";
     case "profile":
       return profileName ? `From profile ${profileName}` : "From its profile";
+    case "default_profile":
+      return "Your default monitoring profile";
+    case "follow":
+      return "Set for this artist";
+    case "target":
+      return "Set on this target";
+    case "collection":
+      return "Set on this collection";
+    case "follow_profile":
+    case "target_profile":
+    case "collection_profile":
+      return profileName ? `From profile ${profileName}` : "From its profile";
     case "library":
       return "Your library default";
     case "server":
@@ -642,6 +681,8 @@ export function limitedText(reason: LimitedReason | null | undefined): string | 
       return "Lowered to Ask for approval: automatic acquisition is off on this server.";
     case "manual_mode":
       return "Lowered to Suggest only: manual monitoring never requests recordings.";
+    case "acquisition_mode":
+      return "Lowered to what the acquisition mode allows.";
     default:
       return "Lowered by a server limit.";
   }
@@ -714,6 +755,13 @@ export function profileProblems(name: string, settings: ProfileSettings, limits:
   if (bad(bitrate) || (typeof bitrate === "number" && (bitrate < 32 || bitrate > 9999))) problems.min_bitrate_kbps = "Enter 32 to 9999 kbps.";
   const language = settings.preferred_language;
   if (language && !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,4})?$/.test(language)) problems.preferred_language = "Use a language code such as en or pt-BR.";
+  // Phase 37 (Sonara Watch)
+  const offsets = settings.reminder_offsets;
+  if (Array.isArray(offsets) && (offsets.length === 0 || offsets.length > 5 || offsets.some((d) => !Number.isInteger(d) || d < 0 || d > 365))) problems.reminder_offsets = "Up to five whole numbers of days from 0 to 365.";
+  const regions = settings.regions;
+  if (Array.isArray(regions) && regions.some((r) => !/^[A-Z]{2}$/.test(r))) problems.regions = "Use two-letter country codes such as GB or US.";
+  const priority = settings.refresh_priority;
+  if (bad(priority) || (typeof priority === "number" && (!Number.isInteger(priority) || priority < -100 || priority > 100))) problems.refresh_priority = "Enter a whole number from −100 to 100.";
   return problems;
 }
 

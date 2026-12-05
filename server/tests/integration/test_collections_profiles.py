@@ -42,9 +42,12 @@ def test_official_profiles_are_listed_first_and_read_only(
     sam_c, sam = _as(app, "sam")
     try:
         items = sam.get(BASE).json()["items"]
-        assert [p["official_key"] for p in items] == ["casual_listener", "album_collector", "audiophile",
-                                                     "nightcore_enthusiast", "completionist", "cloud_streaming",
-                                                     "minimal_storage"]  # fmt: skip
+        # Phase 37: the spec's nine monitoring profiles first (§53.29), then the two Collections examples
+        assert [p["official_key"] for p in items] == ["casual_listener", "release_day_collector", "audiophile",
+                                                     "discography_collector", "nightcore_enthusiast",
+                                                     "music_video_collector", "independent_explorer",
+                                                     "minimal_storage", "cloud_streaming", "album_collector",
+                                                     "completionist"]  # fmt: skip
         assert all(p["official"] and p["scope"] == "system" and not p["editable"] for p in items)
         audiophile = next(p for p in items if p["official_key"] == "audiophile")
         assert (
@@ -54,8 +57,8 @@ def test_official_profiles_are_listed_first_and_read_only(
         assert sam.patch(f"{BASE}/{audiophile['id']}", json={"name": "Mine"}).status_code == 403
         assert sam.delete(f"{BASE}/{audiophile['id']}").status_code == 403
         # listing again doesn't make copies
-        assert len(sam.get(BASE).json()["items"]) == 7
-        assert len(list(db.scalars(select(CollectionProfile)))) == 7
+        assert len(sam.get(BASE).json()["items"]) == 11
+        assert len(list(db.scalars(select(CollectionProfile)))) == 11
         options = sam.get(f"{BASE}/options").json()
         assert {m["mode"] for m in options["modes"]} == {"manual", "selected", "studio", "existing", "future", "full",
                                                          "completionist", "custom"}  # fmt: skip

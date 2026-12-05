@@ -1,9 +1,13 @@
 """B2 (monitoring): reusable collection profiles (§51.22). ``collection_profiles.settings`` is validated here and
 never holds credentials, storage secrets or server-specific ids (storage location ids and the ids in exclusion lists
 are stripped on export). Personal profiles belong to their owner; system profiles (``owner_id`` null,
-``collections.manage``) are shared server-wide; the official examples (Casual Listener, Album Collector, Audiophile,
-Nightcore Enthusiast, Completionist, Cloud Streaming Collection, Minimal Storage) have an ``official_key`` and are
-read-only. Imported and template profiles arrive with automatic acquisition off and ``needs_review`` (portable like
+``collections.manage``) are shared server-wide; the official examples (§53.29's nine — Casual Listener, Release Day
+Collector, Flexible Audiophile, Discography Collector, Nightcore Enthusiast, Music Video Collector, Independent Music
+Explorer, Minimal Storage Listener, Hybrid Cloud Listener — then Album Collector and Completionist) have an
+``official_key`` and are read-only (copy one to edit it: ``services/watch/profiles.copy``). Since Sonara Watch
+(Phase 37) a profile is also a monitoring profile: ``actions``, ``reminders``, ``video_policy`` … are resolved with
+the rest by ``services/watch/profiles.py``. Imported and template profiles arrive with automatic acquisition off and
+``needs_review`` (portable like
 Flow's workflows) and can't exceed the server's limits; a profile that needs review can't be applied.
 :func:`get_visible` is shared (the core uses it).
 
@@ -13,7 +17,10 @@ Who reads which setting: monitoring (``mode``, ``release_types``, the toggles, `
 ``max_acquisitions_per_week``, ``max_storage_gb``, ``min_confidence``, ``versions``,
 ``max_versions_per_composition`` and ``include_missing_originals`` are for the acquisition and identity parts;
 ``quality`` for Sonara Quality (``services/quality/collections.py``: compliance and profile-aware acquisition);
-``storage`` for Sonara Storage's replication of collections.
+``storage`` for Sonara Storage's replication of collections. The Watch keys (``actions``, ``reminders``,
+``reminder_offsets``, ``video_policy``, ``video_kinds``, ``collaboration_roles``, ``regions``, ``refresh_priority``,
+``playlist_behaviour``, and Watch's notification kinds in ``events``) are read through ``watch.profiles.resolve`` by
+Watch's refresh, sources, media and notifications.
 """
 
 from __future__ import annotations
@@ -22,7 +29,7 @@ import json
 import uuid
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -108,6 +115,65 @@ class ProfileSettings(_Strict):
     notify: bool | None = None
     events: dict[str, bool] = Field(default_factory=dict)
     exclusions: dict[str, Any] | None = None
+    # Sonara Watch (Phase 37, §53.28): resolved with the rest by ``services/watch/profiles.py``
+    actions: dict[str, Literal["auto", "ask", "wishlist", "notify", "ignore"]] = Field(default_factory=dict)
+    reminders: bool | None = None
+    reminder_offsets: list[int] | None = Field(default=None, min_length=1, max_length=5)
+    video_policy: str | None = None
+    video_kinds: list[str] = Field(default_factory=list, max_length=12)
+    collaboration_roles: list[str] = Field(default_factory=list, max_length=20)
+    regions: list[str] = Field(default_factory=list, max_length=30)
+    refresh_priority: int | None = Field(default=None, ge=-100, le=100)
+    playlist_behaviour: list[str] = Field(default_factory=list, max_length=6)
+
+    @field_validator("actions")
+    @classmethod
+    def _actions(cls, value: dict[str, str]) -> dict[str, str]:
+        from sonara.services.watch.profiles import ACTION_TYPES
+
+        unknown = sorted(set(value) - set(ACTION_TYPES))
+        if unknown:
+            raise ValueError(f"unknown discovery types: {', '.join(unknown[:5])}")
+        return dict(sorted(value.items()))
+
+    @field_validator("reminder_offsets")
+    @classmethod
+    def _offsets(cls, value: list[int] | None) -> list[int] | None:
+        if value is not None and any(not 0 <= d <= 365 for d in value):
+            raise ValueError("each reminder between 0 and 365 days before")
+        return sorted(set(value), reverse=True) if value is not None else None
+
+    @field_validator("video_policy")
+    @classmethod
+    def _video_policy(cls, value: str | None) -> str | None:
+        from sonara.services.watch.videos import POLICIES
+
+        if value is not None and value not in POLICIES:
+            raise ValueError(f"one of {', '.join(POLICIES)}")
+        return value
+
+    @field_validator("video_kinds", "collaboration_roles", "playlist_behaviour")
+    @classmethod
+    def _vocabulary(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        from sonara.services.watch import collaborations, playlists, videos
+
+        allowed = {"video_kinds": videos.KINDS, "collaboration_roles": collaborations.ROLES,
+                   "playlist_behaviour": playlists.BEHAVIOURS}[info.field_name or ""]  # fmt: skip
+        unknown = [v for v in value if v not in allowed]
+        if unknown:
+            raise ValueError(f"choose from {', '.join(allowed)}")
+        return [v for v in allowed if v in value]
+
+    @field_validator("regions")
+    @classmethod
+    def _regions(cls, value: list[str]) -> list[str]:
+        from sonara.services.watch.preferences import REGION
+
+        out = [str(v).strip().upper() for v in value]
+        bad = [v for v in out if not REGION.fullmatch(v)]
+        if bad:
+            raise ValueError(f"two-letter country codes (ISO 3166-1), not {', '.join(bad[:3])}")
+        return list(dict.fromkeys(out))
 
     @field_validator("release_types", "excluded_release_types")
     @classmethod
@@ -125,8 +191,9 @@ class ProfileSettings(_Strict):
     @classmethod
     def _events(cls, value: dict[str, bool]) -> dict[str, bool]:
         from sonara.services.collections.digest import EVENTS
+        from sonara.services.watch.preferences import NOTIFY_EVENTS
 
-        unknown = sorted(set(value) - {k for k, _ in EVENTS})
+        unknown = sorted(set(value) - {k for k, _ in EVENTS} - set(NOTIFY_EVENTS))
         if unknown:
             raise ValueError(f"unknown events: {', '.join(unknown)}")
         return value
@@ -154,14 +221,34 @@ def _fields_error(exc: ValidationError, prefix: str) -> ValidationFailed:
     return ValidationFailed(fields)
 
 
+# Other names Sonara Watch uses for existing settings (``services/watch/profiles.py`` WATCH_PROFILE_KEYS and the
+# decisions' names): accepted on input and stored under the existing key, so a profile never holds both.
+ALIASES = {"version_types": "versions", "version_confidence": "min_confidence",
+           "max_versions": "max_versions_per_composition", "priority": "refresh_priority",
+           "collaborations": "collaboration_roles"}  # fmt: skip
+
+
+def _canonical(raw: dict[str, Any], prefix: str) -> dict[str, Any]:
+    out = {k: v for k, v in raw.items() if k not in ALIASES}
+    for alias, key in ALIASES.items():
+        if alias not in raw:
+            continue
+        if key in raw and raw[key] != raw[alias]:
+            raise ValidationFailed({f"{prefix}.{alias}": [f"the same setting as {key}; give one of them"]})
+        out[key] = raw[alias]
+    return out
+
+
 def validate_settings(raw: Any, *, prefix: str = "settings") -> dict[str, Any]:
-    """Checked profile settings (422 with ``settings.<key>`` errors)."""
+    """Checked profile settings (422 with ``settings.<key>`` errors). Watch's names for existing settings
+    (:data:`ALIASES`) are stored under the existing key."""
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
         raise ValidationFailed({prefix: ["an object"]})
     if len(json.dumps(raw, default=str).encode("utf-8")) > MAX_BYTES:
         raise ValidationFailed({prefix: [f"at most {MAX_BYTES // 1024} KB"]})
+    raw = _canonical(raw, prefix)
     try:
         return _dump(ProfileSettings.model_validate(raw))
     except ValidationError as exc:
@@ -285,10 +372,12 @@ def options(db: Session, user: User) -> dict[str, Any]:
     from sonara.services.collections import exclusions, monitoring
     from sonara.services.collections.definitions import RELEASE_WORDS
     from sonara.services.collections.digest import EVENTS
+    from sonara.services.watch import profiles as watch_profiles
 
     versions = db.execute(select(RecordingVersionType.slug, RecordingVersionType.name)
                           .order_by(RecordingVersionType.position, RecordingVersionType.name))  # fmt: skip
     return {
+        "watch": watch_profiles.options(db),
         "modes": [{"mode": m, "label": monitoring.MODE_LABELS[m], "description": monitoring.MODE_DESCRIPTIONS[m]}
                   for m in monitoring.MODES],
         "release_types": list(RELEASE_WORDS), "presets": exclusions.presets_out(),
@@ -576,7 +665,7 @@ def parse_portable(content: Any) -> dict[str, Any]:
     raw = content.get("settings") or {}
     if not isinstance(raw, dict):
         raise ValidationFailed({"content.settings": ["an object"]})
-    known = set(ProfileSettings.model_fields)
+    known = set(ProfileSettings.model_fields) | set(ALIASES)
     ignored = sorted(k for k in raw if k not in known)
     data = validate_settings({k: v for k, v in raw.items() if k in known}, prefix="content.settings")
     return {"name": name.strip()[:100], "description": (description or "").strip()[:2000] or None, "settings": data,
@@ -595,6 +684,10 @@ def import_portable(db: Session, user: User, content: Any, *, origin: str = "imp
         turned_off.append({"field": "acquisition_mode", "message": f"Acquisition was “{data['acquisition_mode']}”; "
                            "it's “suggest” until you review the profile."})  # fmt: skip
         data["acquisition_mode"] = "suggest"
+    if data.get("video_policy") in ("acquire", "replicate"):
+        turned_off.append({"field": "video_policy", "message": f"Music videos were set to “{data['video_policy']}”; "
+                           "they're “notify” until you review the profile."})  # fmt: skip
+        data["video_policy"] = "notify"
     storage = data.get("storage")
     if isinstance(storage, dict) and storage.get("replicate"):
         storage["replicate"] = False
@@ -619,44 +712,73 @@ def import_portable(db: Session, user: User, content: Any, *, origin: str = "imp
 
 # --- official examples -------------------------------------------------------------------------------------------
 
+# The spec's nine (§53.29) first, then the two Collections examples that have no Watch counterpart. Changing an
+# official's settings changes them for everyone using it (ensure_official overwrites): note it in the CHANGELOG.
 OFFICIAL: dict[str, tuple[str, str, dict[str, Any]]] = {
-    "casual_listener": ("Casual Listener", "Monitor only the releases you pick and suggest what's missing. Nothing "
-                        "is acquired automatically.",
-                        {"mode": "selected", "acquisition_mode": "suggest", "notify": True}),
+    "casual_listener": ("Casual Listener", "Get told about new releases from the artists you follow. Missing music is "
+                        "only suggested; nothing is acquired automatically.",
+                        {"mode": "future", "acquisition_mode": "suggest", "notify": True, "reminders": True}),
+    "release_day_collector": ("Release Day Collector", "Monitor new albums, EPs and singles and request them on "
+                              "release day from authorized sources: automatically where the server allows it and you "
+                              "may request downloads, otherwise for approval or through your wishlist. Older releases "
+                              "found later are only shown to you.",
+                              {"mode": "future", "release_types": ["album", "ep", "single"], "acquisition_mode": "auto",
+                               "actions": {"album": "auto", "ep": "auto", "single": "auto",
+                                           "older_release": "notify"},
+                               "notify": True, "reminders": True, "reminder_offsets": [1, 0]}),
+    "audiophile": ("Flexible Audiophile", "Prefer verified lossless recordings and high-confidence matches. Quality "
+                   "follows Sonara Quality's Flexible Audiophile profile: a lossy copy is accepted as a temporary "
+                   "fallback and Sonara Quality looks for the upgrade (verified lossless counts as such only after "
+                   "analysis); different masterings are always kept apart.",
+                   {"mode": "full", "acquisition_mode": "suggest", "min_confidence": 0.95,
+                    "quality": {"profile_key": "flexible_audiophile", "lossless": True, "prefer_verified": True}}),
+    "discography_collector": ("Discography Collector", "Monitor new releases and newly discovered older albums, EPs "
+                              "and singles, and keep your collections' requirements up to date. Acquisitions wait for "
+                              "your approval.",
+                              {"mode": "full", "release_types": ["album", "ep", "single"], "acquisition_mode": "ask",
+                               "actions": {"older_release": "ask"}, "notify": True}),
+    "nightcore_enthusiast": ("Nightcore Enthusiast", "Monitor nightcore versions and covers of the songs you choose, "
+                             "and their missing originals, with strict limits on how many versions of a song are "
+                             "collected.",
+                             {"mode": "custom", "existing": True, "future": True, "alternatives": True,
+                              "versions": ["cover", "nightcore"], "include_missing_originals": True,
+                              "max_versions_per_composition": 2, "acquisition_mode": "suggest"}),
+    "music_video_collector": ("Music Video Collector", "Monitor official music videos of the artists you follow and "
+                              "acquire them from authorized sources under their own video policy, apart from the "
+                              "audio (which is only suggested).",
+                              {"mode": "custom", "existing": False, "future": True, "alternatives": False,
+                               "videos": True, "acquisition_mode": "suggest", "video_policy": "acquire",
+                               "video_kinds": ["official"], "notify": True}),
+    "independent_explorer": ("Independent Music Explorer", "Monitor the independent artists, labels and authorized "
+                             "feeds you choose, including the records they're featured on or remix. Discoveries are "
+                             "shown to you; nothing is acquired automatically.",
+                             {"mode": "future", "acquisition_mode": "suggest", "notify": True,
+                              "collaboration_roles": ["featured", "remixer"]}),
+    "minimal_storage": ("Minimal Storage Listener", "Get told about discoveries without automatic acquisition, keep "
+                        "within 5 GB, prefer efficient audio formats, leave out extra editions, remasters and "
+                        "regional duplicates, and never keep two copies of a recording. Quality follows Sonara "
+                        "Quality's Storage Efficient profile.",
+                        {"mode": "studio", "release_types": ["album"], "preferred_edition": "standard",
+                         "include_deluxe_editions": False, "include_bonus_tracks": False, "acquisition_mode": "suggest",
+                         "notify": True, "max_storage_gb": 5, "quality": {"profile_key": "storage_efficient"},
+                         "storage": {"prefer_efficient_formats": True, "avoid_duplicates": True},
+                         "exclusions": {"presets": ["live_albums", "regional_duplicates", "remasters"]}}),
+    "cloud_streaming": ("Hybrid Cloud Listener", "Add eligible releases to your wishlist for acquisition, keep the "
+                        "originals on local storage and let Sonara Storage's replication policies make cloud copies "
+                        "and streaming variants. Quality follows Sonara Quality's Hybrid Cloud profile.",
+                        {"mode": "full", "acquisition_mode": "wishlist", "quality": {"profile_key": "hybrid_cloud"},
+                         "storage": {"keep_local_original": True, "replicate": True, "cloud_variants": True}}),
     "album_collector": ("Album Collector", "Monitor studio albums and complete them from authorized sources: "
                         "automatically where the server allows it and you may request downloads, otherwise through "
                         "your wishlist. Prefers standard editions and avoids duplicate copies.",
                         {"mode": "studio", "release_types": ["album"], "acquisition_mode": "auto",
                          "preferred_edition": "standard", "include_deluxe_editions": False,
                          "storage": {"avoid_duplicates": True}}),
-    "audiophile": ("Audiophile", "Prefer verified lossless recordings and high-confidence matches. Quality follows "
-                   "Sonara Quality's Flexible Audiophile profile (lossless preferred, verified lossless counted as "
-                   "such only after analysis); different masterings are always kept apart.",
-                   {"mode": "full", "acquisition_mode": "suggest", "min_confidence": 0.95,
-                    "quality": {"profile_key": "flexible_audiophile", "lossless": True, "prefer_verified": True}}),
-    "nightcore_enthusiast": ("Nightcore Enthusiast", "Monitor nightcore versions and their missing originals, with "
-                             "strict limits on how many versions of a song are collected.",
-                             {"mode": "custom", "existing": True, "future": True, "alternatives": True,
-                              "versions": ["nightcore"], "include_missing_originals": True,
-                              "max_versions_per_composition": 2, "acquisition_mode": "suggest"}),
     "completionist": ("Completionist", "Monitor full discographies with singles, EPs, deluxe editions and bonus "
                       "tracks, within strict acquisition and storage budgets. Acquisitions wait for approval.",
                       {"mode": "completionist", "release_types": ["album", "ep", "single"],
                        "include_bonus_tracks": True, "include_deluxe_editions": True, "acquisition_mode": "ask",
                        "max_acquisitions_per_week": 20, "max_storage_gb": 10}),
-    "cloud_streaming": ("Cloud Streaming Collection", "Collect eligible recordings, keep the originals on local "
-                        "storage and let Sonara Storage's replication policies make cloud copies and streaming "
-                        "variants. Quality follows Sonara Quality's Hybrid Cloud profile.",
-                        {"mode": "full", "acquisition_mode": "wishlist", "quality": {"profile_key": "hybrid_cloud"},
-                         "storage": {"keep_local_original": True, "replicate": True, "cloud_variants": True}}),
-    "minimal_storage": ("Minimal Storage", "Prefer efficient audio formats, leave out extra editions, remasters and "
-                        "regional duplicates, and never keep two copies of a recording. Quality follows Sonara "
-                        "Quality's Storage Efficient profile.",
-                        {"mode": "studio", "release_types": ["album"], "preferred_edition": "standard",
-                         "include_deluxe_editions": False, "include_bonus_tracks": False, "acquisition_mode": "suggest",
-                         "quality": {"profile_key": "storage_efficient"},
-                         "storage": {"prefer_efficient_formats": True, "avoid_duplicates": True},
-                         "exclusions": {"presets": ["live_albums", "regional_duplicates", "remasters"]}}),
 }  # fmt: skip
 
 

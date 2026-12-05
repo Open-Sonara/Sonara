@@ -12,6 +12,7 @@ from sqlalchemy import and_, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
+from sonara.core.errors import ValidationFailed
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
@@ -188,6 +189,13 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     )  # fmt: skip
     db.expunge_all()
 
+    # Sonara Watch (Phase 37, §53.46): follows, targets, reminders, notifications sent, Discovery Inbox decisions,
+    # calendar feeds (never their tokens), generated playlists, Radar snapshots and the monitoring history
+    from sonara.services.watch import privacy as watch_privacy
+
+    yield ', "watch": ' + json.dumps(watch_privacy.export(db, user_id), ensure_ascii=False, default=str)
+    db.expunge_all()
+
     yield ', "track_statistics": ['
     first = True
     last_track: uuid.UUID | None = None
@@ -267,6 +275,16 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
         rebuild_track_statistics(db, user.id, [t for t in affected if t is not None])
     mark_dirty(db, owner_id=user.id)
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dict[str, int]:
+    """Sonara Watch (Phase 37, §53.46): delete the person's monitoring history (``history``) or all their Watch data
+    (``all``); counts per kind (``services/watch/privacy.py``)."""
+    from sonara.services.watch import privacy as watch_privacy
+
+    if scope not in watch_privacy.SCOPES:
+        raise ValidationFailed({"scope": ["history or all"]})
+    return watch_privacy.delete(db, user.id, scope="all" if scope == "all" else "history")
 
 
 def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: list[uuid.UUID]) -> None:

@@ -1,0 +1,154 @@
+"use client";
+
+/**
+ * Sonara Watch (Phase 37), WP: a profile's Watch keys in the profile editor — what happens per discovery type,
+ * reminders, music videos, collaborations, regions and refresh priority. Every key is optional ("not set" lets the
+ * next level decide); the server's limits and the person's permissions still apply (an action never does more than
+ * the acquisition mode allows).
+ */
+import { useState, type ReactNode } from "react";
+import { CheckboxGroup, LabelledSelect, TriSelect } from "@/components/collections/monitoring-fields";
+import { NumberInput } from "@/components/ui/fields";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { ProfileSettings } from "@/lib/collections/monitoring";
+import { ACTION_LABELS, actionTypeLabel, type DiscoveryAction, MAIN_ACTION_TYPES, parseOffsets, VIDEO_POLICY_LABELS, type VideoPolicy, type WatchProfileOptions } from "@/lib/watch/automation";
+
+const INHERIT = "inherit";
+const ACTIONS = Object.keys(ACTION_LABELS) as DiscoveryAction[];
+const ROLE_LABELS: Record<string, string> = { featured: "Featured", remixer: "Remixer", producer: "Producer", composer: "Composer", lyricist: "Lyricist", writer: "Writer", performer: "Performer", vocalist: "Vocalist" };
+const KIND_LABELS: Record<string, string> = { official: "Official videos", lyric: "Lyric videos", acoustic: "Acoustic", live: "Live", visualizer: "Visualizers", alternate: "Alternate versions" };
+
+function ActionSelect({ type, value, onChange }: { type: string; value: DiscoveryAction | undefined; onChange: (v: DiscoveryAction | undefined) => void }) {
+  return (
+    <LabelledSelect label={actionTypeLabel(type)}>
+      {({ id }) => (
+        <Select value={value ?? INHERIT} onValueChange={(v) => onChange(v === INHERIT ? undefined : (v as DiscoveryAction))}>
+          <SelectTrigger id={id} className="w-full min-w-0" data-testid={`profile-action-${type}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={INHERIT}>Not set (inherited)</SelectItem>
+            {ACTIONS.map((a) => (
+              <SelectItem key={a} value={a}>
+                {ACTION_LABELS[a]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </LabelledSelect>
+  );
+}
+
+function Group({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return (
+    <fieldset className="grid min-w-0 gap-4 rounded-xl border p-4" data-testid="profile-watch">
+      <legend className="px-1 text-sm font-semibold">{title}</legend>
+      <p className="-mt-2 text-[0.8rem] text-muted-foreground text-pretty">{description}</p>
+      {children}
+    </fieldset>
+  );
+}
+
+export function WatchProfileFields({ settings, set, options, errors }: { settings: ProfileSettings; set: (patch: Partial<ProfileSettings>) => void; options: WatchProfileOptions | null | undefined; errors: Record<string, string> }) {
+  const [offsetsText, setOffsetsText] = useState(Array.isArray(settings.reminder_offsets) ? settings.reminder_offsets.join(", ") : "");
+  const [offsetsError, setOffsetsError] = useState<string | null>(null);
+  const [regionsText, setRegionsText] = useState((settings.regions ?? []).join(", "));
+  const [more, setMore] = useState(false);
+  const actions = settings.actions ?? {};
+  const known = options?.action_types ?? [...MAIN_ACTION_TYPES];
+  const main = MAIN_ACTION_TYPES.filter((t) => known.includes(t));
+  const shown = more ? known : [...main, ...known.filter((t) => !main.includes(t as (typeof MAIN_ACTION_TYPES)[number]) && actions[t])];
+  const setAction = (type: string, action: DiscoveryAction | undefined) => {
+    const next = { ...actions };
+    if (action) next[type] = action;
+    else delete next[type];
+    set({ actions: Object.keys(next).length ? next : undefined });
+  };
+  const policies = (options?.video_policies ?? Object.keys(VIDEO_POLICY_LABELS)) as VideoPolicy[];
+  return (
+    <Group title="Sonara Watch" description="What happens to what Sonara Watch finds. Your permissions and the server’s limits always apply: an action never does more than the acquisition mode allows, and automatic acquisition needs the server to allow it.">
+      <div className="grid gap-4 sm:grid-cols-2" data-testid="profile-watch-actions">
+        {shown.map((type) => (
+          <ActionSelect key={type} type={type} value={actions[type]} onChange={(v) => setAction(type, v)} />
+        ))}
+      </div>
+      {known.length > main.length && (
+        <button type="button" className="justify-self-start text-sm underline underline-offset-2" onClick={() => setMore((m) => !m)} aria-expanded={more}>
+          {more ? "Fewer types" : "More types"}
+        </button>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TriSelect label="Release reminders" value={settings.reminders} onChange={(v) => set({ reminders: v ?? undefined })} hint="Only releases with a known day get reminders." />
+        <FormField label="Remind me (days before)" optional error={offsetsError ?? errors.reminder_offsets} hint="Up to five, such as 7, 1, 0 (0: on the day). Empty: inherited.">
+          {(control) => (
+            <Input
+              {...control}
+              value={offsetsText}
+              inputMode="numeric"
+              autoComplete="off"
+              data-testid="profile-reminder-offsets"
+              onChange={(e) => {
+                setOffsetsText(e.target.value);
+                const parsed = parseOffsets(e.target.value);
+                setOffsetsError(parsed.error);
+                set({ reminder_offsets: parsed.error ? [Number.NaN] : parsed.values });
+              }}
+            />
+          )}
+        </FormField>
+        <LabelledSelect label="Music videos" hint="Music videos follow their own policy, apart from the audio.">
+          {({ id, hintId }) => (
+            <Select value={settings.video_policy ?? INHERIT} onValueChange={(v) => set({ video_policy: v === INHERIT ? undefined : (v as VideoPolicy) })}>
+              <SelectTrigger id={id} aria-describedby={hintId} className="w-full min-w-0" data-testid="profile-video-policy">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={INHERIT}>Not set (inherited)</SelectItem>
+                {policies.map((p) => (
+                  <SelectItem key={p} value={p}>
+                    {VIDEO_POLICY_LABELS[p] ?? p}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </LabelledSelect>
+        <FormField label="Refresh priority" optional error={errors.refresh_priority} hint="From −100 to 100: higher is checked first when the request budget is tight.">
+          {(control) => <NumberInput {...control} value={settings.refresh_priority ?? null} onValueChange={(v) => set({ refresh_priority: Number.isNaN(v) ? undefined : v })} />}
+        </FormField>
+        <FormField label="Regions" optional error={errors.regions} hint="Country codes such as GB, US (for availability and release dates).">
+          {(control) => (
+            <Input
+              {...control}
+              value={regionsText}
+              autoComplete="off"
+              onChange={(e) => {
+                setRegionsText(e.target.value);
+                const list = e.target.value
+                  .split(/[\s,;]+/)
+                  .map((r) => r.trim().toUpperCase())
+                  .filter(Boolean);
+                set({ regions: list.length ? [...new Set(list)] : undefined });
+              }}
+            />
+          )}
+        </FormField>
+      </div>
+      {(options?.video_kinds?.length ?? 0) > 0 && (
+        <CheckboxGroup legend="Kinds of music video" options={(options?.video_kinds ?? []).map((k) => ({ value: k, label: KIND_LABELS[k] ?? actionTypeLabel(k) }))} value={settings.video_kinds ?? []} onChange={(v) => set({ video_kinds: v.length ? v : undefined })} />
+      )}
+      {(options?.collaboration_roles?.length ?? 0) > 0 && (
+        <CheckboxGroup
+          legend="Collaborations to watch"
+          hint="Releases where an artist you monitor appears in one of these roles."
+          options={(options?.collaboration_roles ?? []).map((r) => ({ value: r, label: ROLE_LABELS[r] ?? actionTypeLabel(r) }))}
+          value={settings.collaboration_roles ?? []}
+          onChange={(v) => set({ collaboration_roles: v.length ? v : undefined })}
+        />
+      )}
+    </Group>
+  );
+}

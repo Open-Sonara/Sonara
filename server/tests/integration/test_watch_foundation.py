@@ -150,7 +150,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         not_built: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {
             "WX": [("GET", "/watch/overview", None), ("GET", "/watch/activity", None)],
             "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
-            "WP": [("GET", "/collection-profiles/effective", None)],
         }  # fmt: skip
         for method, path, body in [route for routes in not_built.values() for route in routes]:
             r = sam.get(f"{API}{path}") if method == "GET" else sam.post(f"{API}{path}", json=body)

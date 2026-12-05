@@ -716,3 +716,72 @@ for _id, _label, _type, _key in (
     field(_id, _label, group=QUALITY, type=_type, subject="quality_candidate")(  # type: ignore[arg-type]
         _entity_value("quality_candidate", _key)
     )
+
+
+# --- Sonara Watch (Phase 37) ----------------------------------------------------------------------------------------
+# Fields over the ``release`` (a release group of the shared catalog) and ``monitoring_target`` entities, following
+# and the trigger's discovery confidence. Dates keep their precision: ``release.days_until`` exists only for a day.
+
+WATCH = "Watch"
+
+
+def _watch_options() -> dict[str, tuple[tuple[str, str], ...]]:
+    from sonara.models.watch import DATE_CONFIDENCES, DATE_PRECISIONS, LIFECYCLES, TARGET_KINDS
+    from sonara.services.collections.definitions import RELEASE_WORDS
+
+    return {
+        "type": _labelled(RELEASE_WORDS, {"ep": "EP", "dj_mix": "DJ mix", "spokenword": "Spoken word"}),
+        "lifecycle": _labelled(LIFECYCLES, {"pre_release": "Pre-release (some tracks out)",
+                                            "partially_released": "Partly released",
+                                            "available": "Available (tracklist listed)"}),
+        "precision": _labelled(DATE_PRECISIONS, {"day": "Day", "month": "Month only", "year": "Year only",
+                                                 "window": "A window", "unknown": "Unknown"}),
+        "confidence": _labelled(DATE_CONFIDENCES, {"official": "Official", "catalog": "A catalog",
+                                                   "unconfirmed": "Unconfirmed", "conflicting": "Sources disagree"}),
+        "target_kind": _labelled(TARGET_KINDS, {"credit_role": "Credit", "search": "Discovery search"}),
+    }  # fmt: skip
+
+
+_WATCH_OPTIONS = _watch_options()
+
+field("artist.followed", "Artist is followed", group=WATCH, type="boolean", subject="artist")(
+    _entity_value("artist", "followed")
+)
+for _id, _label, _type, _key, _opts, _entity in (
+    ("release.type", "Release type", "enum", "type", _WATCH_OPTIONS["type"], None),
+    ("release.types", "Release types (primary and secondary)", "list", "types", _WATCH_OPTIONS["type"], None),
+    ("release.lifecycle", "Release lifecycle", "enum", "lifecycle", _WATCH_OPTIONS["lifecycle"], None),
+    ("release.release_date", "Release date (YYYY, YYYY-MM or YYYY-MM-DD as known)", "text", "release_date", None,
+     None),
+    ("release.date_precision", "Release date precision", "enum", "date_precision", _WATCH_OPTIONS["precision"], None),
+    ("release.date_confidence", "Release date confidence", "enum", "date_confidence", _WATCH_OPTIONS["confidence"],
+     None),
+    ("release.days_until", "Days until the release (day dates only)", "number", "days_until", None, None),
+    ("release.confirmed", "Release is confirmed", "boolean", "confirmed", None, None),
+    ("release.upcoming", "Release is upcoming", "boolean", "upcoming", None, None),
+    ("release.available", "Release is out", "boolean", "available", None, None),
+    ("release.in_library", "Release is in the library", "boolean", "in_library", None, None),
+    ("release.followed", "Release's artist is followed", "boolean", "followed", None, None),
+    ("release.monitored", "Release is monitored", "boolean", "monitored", None, None),
+    ("release.genres", "Release genres", "list", "genres", None, None),
+    ("release.artist_id", "Release's artist", "text", "artist_id", None, "artist"),
+):  # fmt: skip
+    field(_id, _label, group=WATCH, type=_type, options=_opts, entity=_entity, subject="release")(  # type: ignore[arg-type]
+        _entity_value("release", _key)
+    )
+for _id, _label, _type, _key, _opts in (
+    ("monitoring_target.kind", "Monitoring target kind", "enum", "kind", _WATCH_OPTIONS["target_kind"]),
+    ("monitoring_target.paused", "Monitoring target is paused", "boolean", "paused", None),
+    ("monitoring_target.priority", "Monitoring target priority", "number", "priority", None),
+):  # fmt: skip
+    field(_id, _label, group=WATCH, type=_type, options=_opts, subject="monitoring_target")(  # type: ignore[arg-type]
+        _entity_value("monitoring_target", _key)
+    )
+
+
+@field("discovery.confidence", "Discovery confidence (0 to 1)", group=WATCH, type="number")
+def _discovery_confidence(ctx: EvalContext) -> Any:
+    """How sure a discovery search, label or composition target is of what it found (runs started by
+    ``watch.discovery_matched``)."""
+    value = _trigger_value(ctx, "confidence")
+    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
