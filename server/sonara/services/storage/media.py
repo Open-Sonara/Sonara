@@ -122,6 +122,9 @@ class Copy:
     healthy: bool = True  # local copies are always "healthy" here: readers check the file itself
     state: str = "present"
     copy_id: uuid.UUID | None = None  # the media_asset_locations row (None for the primary and the cache)
+    # Phase 36: False for a copy playback never picks by itself: on a backup-only location (``playback_allowed``
+    # false) or a protected Sonara Quality backup. ``copies(purpose="stream")`` leaves such copies out.
+    playback: bool = True
 
     @property
     def remote(self) -> bool:
@@ -254,7 +257,8 @@ def _secondary(db: Session, audio: AudioFile) -> list[Copy]:
                         local_path=path, size=row.size_bytes, etag=row.etag, version=row.object_version,
                         archived=archived, preferred=row.preferred_for_streaming,
                         healthy=location.enabled and (local or _healthy(db, location)) and row.verify_ok is not False,
-                        state="present", copy_id=row.id))  # fmt: skip
+                        state="present", copy_id=row.id,
+                        playback=bool(location.playback_allowed) and not row.protected))  # fmt: skip
     return out
 
 
@@ -264,6 +268,7 @@ def copies(
     *,
     purpose: Literal["stream", "read", "verify"] = "read",
     network: Network | None = None,
+    authorized: bool = False,
 ) -> list[Copy]:
     """Every copy of an audio file, best first.
 
@@ -274,11 +279,17 @@ def copies(
 
     Phase 34: ``network`` (where the client is, ``core.network.client_network``) reorders a ``stream`` list by each
     location's routing preference for such clients (:func:`route_by_network`); without it, or with every location at
-    "allow" (the default), the order is exactly as above."""
+    "allow" (the default), the order is exactly as above.
+
+    Phase 36: a ``stream`` list leaves out copies playback never picks by itself (:attr:`Copy.playback`: copies on a
+    backup-only location and protected Sonara Quality backups) unless ``authorized`` (a Quality manager streaming one
+    asset on purpose). Reads for other purposes (analysis, verification, restores) still see them."""
     primary = _primary(db, audio)
     others = _secondary(db, audio)
     if purpose == "verify":
         return [primary, *sorted(others, key=lambda c: (c.location.priority, c.location.name))]
+    if purpose == "stream" and not authorized:
+        others = [c for c in others if c.playback]
     cached: list[Copy] = []
     if primary.remote:
         path = cache.lookup(db, "audio", audio.id, source_etag=audio.object_etag)
@@ -360,7 +371,9 @@ def availability_map(db: Session, audio_file_ids: Collection[uuid.UUID]) -> dict
         .join(copy_loc, copy_loc.c.id == MediaAssetLocation.location_id)
         .where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.asset_id == AudioFile.id,
                MediaAssetLocation.state == "present", MediaAssetLocation.verify_ok.is_not(False),
-               copy_loc.c.enabled.is_(True), copy_loc.c.health_status != "unavailable")
+               copy_loc.c.enabled.is_(True), copy_loc.c.health_status != "unavailable",
+               # Phase 36: copies playback never picks by itself don't make a track playable
+               copy_loc.c.playback_allowed.is_(True), MediaAssetLocation.protected.is_(False))
         .correlate(AudioFile).scalar_subquery()
     )  # fmt: skip
     archived_copy = (

@@ -23,7 +23,8 @@ StreamingMode = Literal["proxied", "direct", "auto", "gateway"]
 CachePreference = Literal["default", "always", "never"]
 RoutePreference = Literal["prefer", "allow", "avoid"]
 ContentType = Literal["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups", "lyrics",
-                      "analysis", "waveform", "acquisition_temp", "transcode_cache", "module_assets"]  # fmt: skip
+                      "analysis", "waveform", "acquisition_temp", "transcode_cache", "module_assets",
+                      "audio_backups"]  # fmt: skip
 
 
 class _In(BaseModel):
@@ -279,7 +280,7 @@ class _LocationFields(_In):
     quota_bytes: int | None = Field(default=None, ge=1)
     priority: int | None = Field(default=None, ge=0, le=10000)
     tier: Tier | None = None
-    media_types: list[ContentType] | None = Field(default=None, max_length=13)
+    media_types: list[ContentType] | None = Field(default=None, max_length=14)
     storage_class: str | None = Field(default=None, max_length=64)
     streaming_mode: StreamingMode | None = None
     url_expiry_s: int | None = Field(default=None, ge=30, le=604800)
@@ -294,6 +295,9 @@ class _LocationFields(_In):
     thresholds: ThresholdsIn | None = None
     # Phase 34: an exhausted allowance may switch playback to this location (outage failover never needs it)
     paid_fallback: bool | None = None
+    # Phase 36: false makes it a backup-only location: playback never reads from it on its own (a library location
+    # always allows playback)
+    playback_allowed: bool | None = None
 
     def changes(self) -> dict[str, Any]:
         """The fields the request set (pricing and thresholds as plain dicts)."""
@@ -413,6 +417,7 @@ class LocationOut(BaseModel):
     restricted_reason: str | None
     enforcement: dict[str, Any]
     paid_fallback: bool = False
+    playback_allowed: bool = True
     health: HealthOut
     capabilities: dict[str, bool]
     used_bytes: int | None
@@ -449,7 +454,7 @@ class LocationOut(BaseModel):
             thresholds=dict(location.thresholds or {}),
             background_restricted=location.background_restricted, restricted_reason=location.restricted_reason,
             enforcement=metering.capabilities(db, location),
-            paid_fallback=location.paid_fallback,
+            paid_fallback=location.paid_fallback, playback_allowed=location.playback_allowed,
             health=HealthOut.model_validate(health.status(location)),
             capabilities=registry.capability_map(db, location, provider),
             used_bytes=location.used_bytes, object_count=location.object_count,

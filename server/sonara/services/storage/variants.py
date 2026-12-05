@@ -433,6 +433,9 @@ def generate(variant_id: uuid.UUID) -> str:
             p = profile(db, variant.profile_key) if variant is not None else None
             if variant is None or audio is None:
                 return "skipped"
+            if audio.status == "retired":  # Phase 36: never a variant of a file Sonara Quality replaced
+                variant.state, variant.error = "failed", "The file was replaced by a better one."
+                return "skipped"
             if p is None or not worth_making(audio, p):
                 variant.state = "failed"
                 variant.error = (
@@ -558,9 +561,9 @@ def delete_variant(db: Session, variant: AudioVariant) -> None:
 
 def sweep(db: Session, *, limit: int = 2000) -> dict[str, int]:
     """Outdated detection and cleanup: present variants that no longer match their file or profile become outdated
-    and are queued again (while their profile is enabled and variants are on); variants of profiles that were removed
-    from the settings are deleted; copies whose variant is gone, and files in the variant folder no row uses, are
-    deleted. Only variant objects are ever deleted."""
+    and are queued again (while their profile is enabled, variants are on and the file wasn't retired, Phase 36);
+    variants of profiles that were removed from the settings are deleted; copies whose variant is gone, and files in
+    the variant folder no row uses, are deleted. Only variant objects are ever deleted."""
     out = {"outdated": 0, "requeued": 0, "deleted": 0, "orphans": 0}
     current = settings(db)
     configured = {p.key: p for p in current.variant_profiles}
@@ -588,6 +591,7 @@ def sweep(db: Session, *, limit: int = 2000) -> dict[str, int]:
             variant.state == "outdated"
             and p is not None
             and current.variants_enabled
+            and audio.status != "retired"  # Phase 36: a replaced file's variants are never made again
             and worth_making(audio, p)
         ):
             variant.state, variant.origin, variant.requested_at, variant.attempts = (

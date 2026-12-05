@@ -76,7 +76,7 @@ PROVIDER_FIELDS = ("name", "endpoint_url", "region", "addressing_style", "allow_
 LOCATION_FIELDS = ("name", "purpose", "bucket", "prefix", "base_path", "mode", "quota_bytes", "priority", "tier",
                    "media_types", "storage_class", "streaming_mode", "url_expiry_s", "max_concurrency",
                    "requests_per_second", "cache_policy", "fetch_for_analysis", "pricing", "thresholds",
-                   "paid_fallback", "route_local", "route_remote")  # fmt: skip
+                   "paid_fallback", "route_local", "route_remote", "playback_allowed")  # fmt: skip
 WHERE_FIELDS = ("bucket", "prefix", "base_path")
 
 
@@ -350,6 +350,9 @@ def _validate_location(db: Session, location: StorageLocation, provider: Storage
         location.storage_class = location.storage_class.upper()
     if location.quota_bytes is not None and location.quota_bytes <= 0:
         location.quota_bytes = None
+    if location.purpose == "library" and location.playback_allowed is False:
+        # Phase 36: a library is what plays; only general-purpose locations can be backup-only
+        raise ValidationFailed({"playback_allowed": ["a library location always allows playback"]})
     if location.streaming_mode == "gateway":
         from sonara.services.storage import gateway
 
@@ -526,7 +529,7 @@ def _apply_location_fields(location: StorageLocation, data: dict[str, Any]) -> l
             value = sorted(set(value or []))
         elif key in ("purpose", "mode", "tier", "streaming_mode", "cache_policy", "priority", "url_expiry_s",
                      "max_concurrency", "fetch_for_analysis", "paid_fallback", "route_local",
-                     "route_remote") and value is None:  # fmt: skip
+                     "route_remote", "playback_allowed") and value is None:  # fmt: skip
             continue
         elif key == "prefix" and value is None:
             value = ""

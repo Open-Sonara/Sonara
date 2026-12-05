@@ -129,6 +129,23 @@ class PreferencesIn(Schema):
                 raise ValueError(f"{where}: {first['msg']}") from exc
         return value
 
+    @field_validator("preferences")
+    @classmethod
+    def _quality_mode(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Phase 36: the playback mode (``playback.quality_mode``, one of ``quality.playback.ADAPTIVE_MODES``) and
+        whether another asset of a recording may play when the preferred one can't be reached
+        (``playback.alternate_assets``)."""
+        from sonara.services.quality.playback import ADAPTIVE_MODES
+
+        playback = value.get("playback")
+        if not isinstance(playback, dict):
+            return value
+        if "quality_mode" in playback and playback["quality_mode"] not in ADAPTIVE_MODES:
+            raise ValueError(f"playback.quality_mode: must be one of {', '.join(ADAPTIVE_MODES)}")
+        if "alternate_assets" in playback and not isinstance(playback["alternate_assets"], bool):
+            raise ValueError("playback.alternate_assets: must be true or false")
+        return value
+
     @model_validator(mode="after")
     def _custom(self) -> PreferencesIn:
         if self.streaming_quality == "custom" and self.custom_bitrate_kbps is None:

@@ -382,6 +382,12 @@ def record_event(
         raise Conflict("client_event_id was already used for a different track.")
     if event.ended_at is not None:
         return EventOutcome(True, event.counted, event.completed, event.skipped)
+    if event.delivered is None:
+        # Phase 36: what the stream request of this track actually sent this listener (asset, codec, transcoded
+        # quality, local or remote), for Rewind's listening quality; stays empty when nothing is known
+        from sonara.services.quality import playback as quality_playback
+
+        event.delivered = quality_playback.delivered_for(user.id, track_id)
     from sonara.services import hooks
 
     extra: dict[str, Any] = {}

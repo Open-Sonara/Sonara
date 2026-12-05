@@ -112,19 +112,27 @@ def _settings(db: Session):  # type: ignore[no-untyped-def]
 
 
 def preferred_quality(
-    db: Session, user: User, device_id: uuid.UUID | None, network: str | None = None
+    db: Session, user: User, device_id: uuid.UUID | None, network: str | None = None, *, metered: bool = False
 ) -> tuple[str, int | None, str | None]:
     """``(quality, custom bitrate, custom codec)`` when the request doesn't name a quality: the device's, else the
     user's, else the server default. On a remote connection (Phase 34) the remote preferences come first: the device's
-    remote quality, the user's remote quality, the device's quality, the server's remote default, then as above."""
+    remote quality, the user's remote quality, the device's quality, the server's remote default, then as above.
+
+    Phase 36: a playback mode other than "custom" (``preferences.playback.quality_mode``) stands in for the user's
+    own qualities (local and remote) in that order; ``metered`` (the client's hint) matters in "automatic" only."""
+    from sonara.services.quality import playback
+
     device = db.get(Device, device_id) if device_id is not None else None
     if device is not None and device.user_id != user.id:
         device = None
     prefs = db.get(UserPreferences, user.id)
     audio = _settings(db)
+    mapped = playback.mode_quality(playback.mode_of(prefs), network, metered=metered)
     if network == "remote":
         if device is not None and device.remote_quality_override:
             return device.remote_quality_override, None, None
+        if mapped is not None:
+            return mapped, None, None
         if prefs is not None and prefs.remote_streaming_quality:
             return prefs.remote_streaming_quality, prefs.remote_custom_bitrate_kbps, prefs.remote_custom_codec
         if device is not None and device.quality_override:
@@ -133,6 +141,8 @@ def preferred_quality(
             return str(audio.default_remote_streaming_quality), None, None
     if device is not None and device.quality_override:
         return device.quality_override, None, None
+    if mapped is not None:
+        return mapped, None, None
     if prefs is not None and prefs.streaming_quality:
         return prefs.streaming_quality, prefs.custom_bitrate_kbps, prefs.custom_codec
     return str(audio.default_streaming_quality), None, None
@@ -153,15 +163,16 @@ def _transcode(quality: str, codec: str, kbps: int | None, reason: str, *, sampl
 
 def plan(db: Session, user: User, audio: AudioFile, *, quality: str | None = None, bitrate: int | None = None,
          accept: set[str] | None = None, device_id: uuid.UUID | None = None, network: str | None = None,
-         codec: str | None = None) -> Plan:  # fmt: skip
+         codec: str | None = None, metered: bool = False) -> Plan:  # fmt: skip
     """What a stream request sends: the original, or a transcode (see the module docstring). ``network`` (``local`` /
-    ``remote``) picks the matching preferences when the request names no quality; ``codec`` is custom quality's."""
+    ``remote``) picks the matching preferences when the request names no quality; ``codec`` is custom quality's;
+    ``metered`` is the client's hint for the "automatic" playback mode (Phase 36)."""
     settings = _settings(db)
     tx = settings.transcoding
     custom: int | None = bitrate
     custom_codec = codec
     if quality is None:
-        quality, custom, preferred_codec = preferred_quality(db, user, device_id, network)
+        quality, custom, preferred_codec = preferred_quality(db, user, device_id, network, metered=metered)
         custom = bitrate or custom
         custom_codec = codec or preferred_codec
     if quality not in QUALITIES:

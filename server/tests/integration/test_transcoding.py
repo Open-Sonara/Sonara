@@ -125,7 +125,10 @@ def test_stream_transcodes_once_and_supports_ranges(
     assert info == {"url": f"/api/v1/tracks/{track_id}/stream?quality=standard", "transcoded": True,
                     "quality": "standard", "codec": "opus", "bitrate_kbps": 160, "lossless": False,
                     "sample_rate_hz": 48000, "reason": "standard quality",
-                    "media_key": r.headers["x-sonara-media-key"]}  # fmt: skip
+                    "media_key": r.headers["x-sonara-media-key"],
+                    # Phase 36: the asset sent, no bit depth for a lossy delivery, not a fallback, the default mode
+                    "audio_file_id": str(tracks(db)["Lossless"].primary_audio_file_id), "bit_depth": None,
+                    "verified_lossless": False, "fallback": False, "mode": "custom"}  # fmt: skip
     assert r.headers["etag"] == f'"{info["media_key"]}"' and info["media_key"].split(".")[2].startswith(
         "opus-160-"
     )

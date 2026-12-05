@@ -209,21 +209,28 @@ def video_ids(db: Session, selection: dict[str, Any], *, matched_audio: list[uui
 
 def variant_ids(db: Session, selection: dict[str, Any], audio_ids: list[uuid.UUID]) -> list[uuid.UUID]:
     """Ids of the stored streaming variants of ``audio_ids`` (``selection.variants``), those with a present copy to
-    copy from. Empty when this server has no streaming variants (``sonara.models.AudioVariant``)."""
+    copy from. Only current variants of files that weren't retired (Phase 36: replication never copies an outdated
+    variant). Empty when this server has no streaming variants."""
     if not selection.get("variants") or not audio_ids:
         return []
-    from sonara import models
+    from sonara.models import AudioFile, AudioVariant
+    from sonara.services.storage import variants as stored
 
-    model = getattr(models, "AudioVariant", None)
-    column = getattr(model, "audio_file_id", None) if model is not None else None
-    if model is None or column is None:
-        return []
     out: list[uuid.UUID] = []
+    profiles: dict[str, Any] = {}
     for start in range(0, len(audio_ids), BATCH):
-        variants = select(model.id).where(column.in_(audio_ids[start : start + BATCH]))
-        out.extend(db.scalars(select(MediaAssetLocation.asset_id).where(
-            MediaAssetLocation.asset_type == "variant", MediaAssetLocation.state == "present",
-            MediaAssetLocation.asset_id.in_(variants)).distinct()))  # fmt: skip
+        with_copy = select(MediaAssetLocation.asset_id).where(
+            MediaAssetLocation.asset_type == "variant", MediaAssetLocation.state == "present"
+        )
+        rows = db.execute(select(AudioVariant, AudioFile).join(AudioFile, AudioFile.id == AudioVariant.audio_file_id)
+                          .where(AudioVariant.audio_file_id.in_(audio_ids[start : start + BATCH]),
+                                 AudioVariant.state == "present", AudioFile.status != "retired",
+                                 AudioVariant.id.in_(with_copy))).all()  # fmt: skip
+        for variant, audio in rows:
+            if variant.profile_key not in profiles:
+                profiles[variant.profile_key] = stored.profile(db, variant.profile_key)
+            if stored.is_current(variant, audio, profiles[variant.profile_key]):
+                out.append(variant.id)
     return list(dict.fromkeys(out))
 
 

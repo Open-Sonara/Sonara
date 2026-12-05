@@ -652,6 +652,7 @@ def ensure_root(db: Session, location: StorageLocation, *, actor: User | None = 
                        excluded_patterns=[], storage_location_id=location.id)  # fmt: skip
     db.add(root)
     location.purpose = "library"
+    location.playback_allowed = True  # Phase 36: a library always plays
     db.flush()
     audit.record(db, "library_root.create", actor=actor, target_type="library_root", target_id=root.id,
                  details={"path": root.path, "managed": True, "storage_location_id": str(location.id),

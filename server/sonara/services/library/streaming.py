@@ -13,6 +13,14 @@ Phase 34: copies are ordered for where the client is (``core.network.client_netw
 preference; unchanged while every location is at "allow"), a stored streaming variant is sent instead of an
 on-demand transcode when one is current, and every response carries the stable media key as its strong ``ETag``
 (``If-None-Match`` with it answers ``304`` before any bytes are sent).
+
+Phase 36 (Sonara Quality): the asset to play comes from one selection function, ``quality.playback.pick``, used by
+:func:`respond` and :func:`delivery` alike: the preferred asset's copies (never a backup-only or protected backup
+copy), then another present asset of the recording when every copy of the preferred one is unreachable and the
+listener's mode allows it. The playback mode maps onto the transcode qualities (``transcode.preferred_quality``).
+While a promoted asset's streaming variants are being made, the previous asset's current variant may still be sent
+(``quality.variants.previous_source``). What a stream request actually sent is remembered for the listening report
+(``listening_events.delivered``).
 """
 
 from __future__ import annotations
@@ -86,8 +94,13 @@ def primary_file(db: Session, track: Track) -> AudioFile:
 def resolve(db: Session, track: Track) -> StreamTarget:
     """The track's file in a local library. A file on a remote location has no path: it raises
     :class:`~sonara.services.storage.media.MediaUnavailable` (use :func:`local_target` to read it)."""
-    audio = primary_file(db, track)
-    if audio.status != "present":
+    return resolve_file(db, primary_file(db, track))
+
+
+def resolve_file(db: Session, audio: AudioFile, *, retired: bool = False) -> StreamTarget:
+    """One audio file in a local library (:func:`resolve` for any asset of a track, Phase 36). ``retired``: a retired
+    asset may be read too (a Quality manager streaming it on purpose)."""
+    if audio.status != "present" and not (retired and audio.status == "retired"):
         raise NotFound("The audio file for this track is not available.")
     if media.is_remote_root(audio.library_root):
         raise media.MediaUnavailable("unavailable", "This file is stored remotely and has no local path.")
@@ -121,14 +134,18 @@ def source_file(db: Session, track: Track) -> AudioFile:
 
 
 @contextmanager
-def local_target(db: Session, track: Track, *, purpose: str = "stream") -> Iterator[StreamTarget]:
+def local_target(
+    db: Session, track: Track, *, purpose: str = "stream", audio: AudioFile | None = None
+) -> Iterator[StreamTarget]:
     """A local file of the track for the ``with`` block (FFmpeg cuts, clips and transcodes): the local file itself,
-    or a cached or staged copy of a remote one (``media.local_file``), removed afterwards."""
-    audio = primary_file(db, track)
+    or a cached or staged copy of a remote one (``media.local_file``), removed afterwards. ``audio``: another asset of
+    the track than its primary file (Phase 36: the asset the selection chose, a retired one only for a manager)."""
+    chosen = audio is not None
+    audio = audio if audio is not None else primary_file(db, track)
     target: StreamTarget | None = None
     if not media.is_remote_root(audio.library_root):
         try:
-            target = resolve(db, track)
+            target = resolve_file(db, audio, retired=chosen)
         except NotFound:
             if not _has_copies(db, audio):
                 raise
@@ -180,11 +197,14 @@ def variant_targets(
 ) -> list[media.Copy | Path]:
     """Where a stored variant can be read, best first for ``network``: its file in this server's variant folder (a
     ``Path``, ranked like a cached copy: "allow") and its copies on storage locations (healthy ones), ordered by
-    location priority and then by routing preference like the original's copies."""
+    location priority and then by routing preference like the original's copies. Never a copy on a backup-only
+    location (Phase 36, ``playback_allowed`` false)."""
     from sonara.services.storage import variants
 
     found: list[media.Copy] = []
     for row, location in variants.remote_copies(db, variant):
+        if location.playback_allowed is False:
+            continue
         local = media._is_local(db, location)
         local_path = None
         if local:
@@ -261,18 +281,25 @@ def respond(
     purpose: str = "stream",
     network: media.Network | None = None,
     codec: str | None = None,
+    audio_file_id: uuid.UUID | None = None,
+    metered: bool = False,
 ) -> Any:
     """Answer ``GET``/``HEAD /tracks/{id}/stream``: the original (local file, cached copy, direct link, gateway or
     proxied stream), a stored variant, or a cached transcode. ``proxy`` (``?proxy=1``) never redirects. ``purpose``
     (``stream``, ``prefetch``, ``offline``, ``sync``) is recorded as the traffic class when the server meters
-    transfers; ``network`` defaults to where the request comes from."""
+    transfers; ``network`` defaults to where the request comes from.
+
+    Phase 36: the asset comes from ``quality.playback.pick`` (the preferred one, or another present asset of the
+    recording when it can't be reached); ``audio_file_id`` streams one asset on purpose (``GET
+    /audio-files/{id}/stream``); ``metered`` is the client's hint for the "automatic" playback mode."""
     from sonara.services.library import transcode
+    from sonara.services.quality import playback
     from sonara.services.storage import enforce, metering, variants
 
-    audio = primary_file(db, track)
     net = network if network is not None else request_network(request)
     accept = _accept(formats)
-    found = media.copies(db, audio, purpose="stream", network=net)
+    chosen = playback.pick(db, user, track, network=net, audio_file_id=audio_file_id, metered=metered)
+    audio, found = chosen.audio, chosen.found
     meter = (
         metering.meter_for(request, user=user, purpose=purpose, device_id=device_id, media_type="audio",
                            duration_s=(audio.duration_ms or 0) / 1000 or None, bitrate_kbps=audio.bitrate_kbps)
@@ -286,19 +313,44 @@ def respond(
         found = guard.plan(found, lambda c: _delivery_of(db, c, audio, accept, proxy=proxy, request=request))
         quality = lower_quality(quality, guard.quality)
     choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id,
-                            network=net, codec=codec)  # fmt: skip
+                            network=net, codec=codec, metered=metered)  # fmt: skip
     key = keys.media_key(audio, choice.encoding)
     headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
     if request is not None and keys.not_modified(request.headers.get("if-none-match"), key):
         return _not_modified(key, headers)
+    # Phase 36: what was sent, for the listening report (a listener's own plays; not an asset streamed on purpose)
+    capture = audio_file_id is None and purpose != "sync" and getattr(request, "method", "GET") == "GET"
+
+    def sent(response: Any, response_key: str, *, transcoded: bool, source: AudioFile = audio,
+             reason: str | None = None) -> Any:  # fmt: skip
+        if capture:
+            pick_choice = chosen.choice
+            if source.id != audio.id:
+                pick_choice = playback.PlaybackChoice(source.id, None, fallback=True, fallback_reason=reason,
+                                                      quality=pick_choice.quality)  # fmt: skip
+            lossless = choice.lossless if transcoded else bool(source.lossless)
+            playback.remember(user.id, track.id, playback.delivered(
+                pick_choice, codec=choice.codec if transcoded else source.codec,
+                transcoded_quality=choice.quality if transcoded else None, network=net,
+                bit_depth=source.bit_depth, lossless=lossless,
+                sample_rate_hz=_sent_rate(choice, source) if transcoded else source.sample_rate_hz))  # fmt: skip
+        return _keyed(response, response_key)
+
     if choice.transcode:
         served = _serve_variant(db, audio, choice, request, user=user, key=key, network=net,
                                 allow_direct=not proxy, headers=headers, meter=meter, guard=guard)  # fmt: skip
         if served is not None:
-            return _keyed(served, key)
+            return sent(served, key, transcoded=True)
+        previous = _previous_source(db, audio, choice)
+        if previous is not None:
+            previous_key = keys.media_key(previous, choice.encoding)
+            served = _serve_variant(db, previous, choice, request, user=user, key=previous_key, network=net,
+                                    allow_direct=not proxy, headers=headers, meter=meter, guard=guard)  # fmt: skip
+            if served is not None:
+                return sent(served, previous_key, transcoded=True, source=previous, reason="previous_variant")
     if _local_only(audio, found):
         location_id = found[0].location.id
-        target = resolve(db, track)
+        target = resolve_file(db, audio, retired=chosen.authorized)
         if choice.transcode:
             try:
                 path = transcode.ensure(target.path, target.audio_file, choice)
@@ -311,19 +363,20 @@ def respond(
                 if choice.profile_key:
                     variants.after_transcode(db, audio, choice.profile_key)
                 headers["X-Sonara-Transcoded"] = choice.label
-                return _keyed(_guarded(guard, metering.file_response(
+                return sent(_guarded(guard, metering.file_response(
                     path, meter=meter, location_id=location_id, delivery="transcoded", media_type=choice.media_type,
-                    headers=headers, content_disposition_type="inline"), found[0], "transcoded"), key)  # fmt: skip
+                    headers=headers, content_disposition_type="inline"), found[0], "transcoded"), key,
+                    transcoded=True)  # fmt: skip
         # FileResponse implements single and multi-range requests (206) and If-Range/ETag handling.
-        return _keyed(_guarded(guard, metering.file_response(
+        return sent(_guarded(guard, metering.file_response(
             target.path, meter=meter, location_id=location_id, delivery="local", media_type=target.media_type,
-            headers=headers, content_disposition_type="inline"), found[0], "local"), key)  # fmt: skip
+            headers=headers, content_disposition_type="inline"), found[0], "local"), key, transcoded=False)  # fmt: skip
 
     if choice.transcode:
         transcoded = transcode.cached(audio, choice)
         try:
             if transcoded is None:
-                with local_target(db, track, purpose="transcode") as target:
+                with local_target(db, track, purpose="transcode", audio=audio) as target:
                     transcoded = transcode.ensure(target.path, audio, choice)
         except ServiceUnavailable:
             if audio.codec not in (accept or BROWSER_PLAYABLE):
@@ -335,13 +388,31 @@ def respond(
                 variants.after_transcode(db, audio, choice.profile_key)
             headers["X-Sonara-Transcoded"] = choice.label
             source = next((c for c in found if c.readable), None)
-            return _keyed(_guarded(guard, metering.file_response(
+            return sent(_guarded(guard, metering.file_response(
                 transcoded, meter=meter, location_id=audio.library_root.storage_location_id, delivery="transcoded",
                 media_type=choice.media_type, headers=headers, content_disposition_type="inline"), source,
-                "transcoded"), key)  # fmt: skip
-    return _keyed(media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
-                                        headers=headers, found=found, meter=meter, guard=guard, entity_tag=key),
-                  key)  # fmt: skip
+                "transcoded"), key, transcoded=True)  # fmt: skip
+    return sent(media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
+                                      headers=headers, found=found, meter=meter, guard=guard, entity_tag=key),
+                key, transcoded=False)  # fmt: skip
+
+
+def _sent_rate(plan: Any, audio: AudioFile) -> int | None:
+    """The sample rate of a transcode: Opus is always 48 kHz; otherwise the plan's, else the source's."""
+    if plan.codec == "opus":
+        return 48000
+    return plan.sample_rate_hz or audio.sample_rate_hz
+
+
+def _previous_source(db: Session, audio: AudioFile, plan: Any) -> AudioFile | None:
+    """Phase 36: the asset whose current variant of the plan's profile is still sent while ``audio`` (just promoted)
+    has none yet (``quality.variants.previous_source``); None otherwise. One indexed lookup, only when the plan has a
+    variant profile and the asset has no current variant of it."""
+    if not plan.transcode or not plan.profile_key:
+        return None
+    from sonara.services.quality import variants as quality_variants
+
+    return quality_variants.previous_source(db, audio.id, plan.profile_key)
 
 
 # --- Phase 34: stream authorization helpers -----------------------------------------------------------------------
@@ -386,6 +457,9 @@ class DeliveryInfo:
     availability: media.Availability
     location: StorageLocation | None
     variant: str | None = None
+    # Phase 36: the asset whose bytes are sent when it isn't the selected one (the previous asset's variant while a
+    # promoted asset's variants are being made); None: the selected asset.
+    source: AudioFile | None = None
 
 
 def _variant_delivery(db: Session, audio: AudioFile, profile_key: str | None,
@@ -418,19 +492,30 @@ def delivery(
     formats: Collection[str] | None,
     network: media.Network | None = None,
     profile_key: str | None = None,
+    pick: Any = None,
 ) -> DeliveryInfo:
     """How a stream request would deliver the track, without contacting any provider (the database, the circuit
     state and the cache index only). Raises like a stream request would when nothing can be read: ``404`` for a
     local file that's gone, :class:`MediaUnavailable` (503, or 409 when archived) otherwise. ``profile_key``: the
-    plan's variant profile (a current stored variant is what would be sent)."""
-    audio = primary_file(db, track)
+    plan's variant profile (a current stored variant is what would be sent). ``pick`` (Phase 36,
+    ``quality.playback.Pick``): the selected asset and its copies (without it, the track's primary file)."""
+    audio = pick.audio if pick is not None else primary_file(db, track)
     if transcoding:
         sent = _variant_delivery(db, audio, profile_key, network)
         if sent is not None:
             return sent
-    found = media.copies(db, audio, purpose="stream", network=network)
+        if profile_key:
+            from sonara.services.quality import variants as quality_variants
+
+            previous = quality_variants.previous_source(db, audio.id, profile_key)
+            sent = _variant_delivery(db, previous, profile_key, network) if previous is not None else None
+            if sent is not None:
+                return DeliveryInfo(
+                    sent.delivery, sent.availability, sent.location, sent.variant, source=previous
+                )
+    found = pick.found if pick is not None else media.copies(db, audio, purpose="stream", network=network)
     if _local_only(audio, found):
-        resolve(db, track)
+        resolve_file(db, audio)
         return DeliveryInfo("local", "available", found[0].location)
     readable = [c for c in found if c.readable]
     state: media.Availability = (
@@ -461,6 +546,7 @@ __all__ = [
     "primary_file",
     "request_network",
     "resolve",
+    "resolve_file",
     "respond",
     "source_file",
     "variant_targets",

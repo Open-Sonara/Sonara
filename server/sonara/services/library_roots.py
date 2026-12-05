@@ -220,6 +220,9 @@ def create_remote_root(
         raise ValidationFailed({"managed": ["a read-only library cannot be managed"]})
     path = media.remote_root_path(location.id)
     location.purpose = "library"
+    location.playback_allowed = (
+        True  # Phase 36: a library always plays (only general locations are backup-only)
+    )
     root = LibraryRoot(name=name, path=path, read_only=read_only, managed=managed, enabled=enabled,
                        excluded_patterns=patterns, storage_location_id=location.id)  # fmt: skip
     db.add(root)
