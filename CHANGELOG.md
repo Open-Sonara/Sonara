@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+- **Add from link on a playlist:** your own playlists have an Add from link button (also on an empty playlist) that downloads a video link straight into that playlist, without a subscription, with the option to split a whole album or mix into tracks that take its place. It's the Downloads page's Add download dialog with the playlist already chosen.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added
