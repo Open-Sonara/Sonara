@@ -1234,6 +1234,117 @@ class CollectionSettings(_Group):
         return self
 
 
+QualityIntegrityLevel = Literal[
+    "metadata", "container", "partial_decode", "full_decode", "checksum", "comprehensive"
+]
+QualityReplacement = Literal["keep_both", "replace_with_backup", "replace_after_retention", "manual_cleanup",
+                             "never_replace", "replace_without_backup"]  # fmt: skip
+QualityRetention = Literal["7d", "30d", "90d", "1y", "indefinite", "keep_latest", "keep_versions",
+                           "preserve_originals", "custom"]  # fmt: skip
+
+
+class QualityVerificationDepth(BaseModel):
+    """How deep Sonara Quality verifies audio integrity for each trigger (decisions 18): ``container`` for every
+    acquisition (keeps imports fast), ``full_decode`` for an upgrade candidate before it may replace anything,
+    ``partial_decode`` for scheduled library scans (which are opt-in), ``full_decode`` before a restored asset is used
+    again. ``full_decode`` and ``comprehensive`` decode whole files: scheduled scans run them only inside the window."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    acquisition: QualityIntegrityLevel = "container"
+    upgrade_candidate: QualityIntegrityLevel = "full_decode"
+    library_scan: QualityIntegrityLevel = "partial_decode"
+    restore: QualityIntegrityLevel = "full_decode"
+
+
+class QualitySettings(_Group):
+    """Sonara Quality (Phase 36). Everything that acts on its own is off by default: analysis and verification scans
+    of the library (``analysis_scan_enabled``, ``verification_scan_enabled``), upgrade monitoring
+    (``monitoring_enabled``), automatic upgrades (``auto_upgrade_enabled``), backup verification and retention
+    (``backup_maintenance_enabled``) and automatic cleanup of expired backups (``automatic_cleanup``). A server that
+    never opens Quality does no extra work beyond a header probe of newly imported files (``probe_on_import``).
+
+    The runner (schedule ``quality.run``) works inside ``window_start``-``window_end`` (HH:MM in ``timezone``; both or
+    neither; the end may be after midnight; none: any time) with ``max_concurrency`` files at once, at most
+    ``max_minutes_per_run`` minutes and ``max_files_per_run`` files per run and ``max_temp_gb`` of temporary space,
+    below playback (``low_priority`` runs decoders at a low CPU priority). ``analyze_non_primary``: other present files
+    of a track are analysed after the primaries.
+
+    Upgrades: ``replacement_default`` is the strategy when a profile doesn't choose one; ``replace_without_backup`` is
+    refused unless ``replace_without_backup_allowed``. Monitoring searches are capped per run and per day and back off
+    from ``search_backoff_hours`` up to ``max_backoff_days`` after empty searches; a recording is searched at most
+    ``max_search_attempts`` times. ``inbox_candidates_to_review``: a file the Inbox would quarantine as a quality
+    variant of an owned recording goes to Quality review instead (off: quarantined as before, and still offered as an
+    upgrade candidate).
+
+    Backups of replaced assets go where Sonara Storage routes the ``audio_backups`` content type; without such a
+    location "replace with backup" waits. ``backup_retention`` (``custom``: ``backup_retention_days``;
+    ``keep_versions``: ``backup_keep_versions``), ``backup_protection`` and ``backup_quota_gb`` (0: no separate quota)
+    are the defaults a profile may override. Expiring backups are announced ``backup_expiring_notice_days`` ahead;
+    cleanup previews of more than ``cleanup_confirm_over`` backups need an administrator's explicit confirmation.
+
+    ``alternate_asset_fallback``: when every copy of a track's preferred asset is unreachable, another present asset
+    may play (never in the "original only" mode). ``digest_frequency`` is the default of the ``quality`` notification
+    category for people who didn't choose; ``notification_min_severity`` the default threshold. History is kept
+    ``history_days`` (0: forever)."""
+
+    probe_on_import: bool = True
+    analysis_scan_enabled: bool = False
+    verification_scan_enabled: bool = False
+    analyze_non_primary: bool = True
+    window_start: str | None = "01:00"
+    window_end: str | None = "06:00"
+    timezone: str = Field(default="UTC", max_length=64)
+    max_concurrency: int = Field(default=1, ge=1, le=8)
+    max_minutes_per_run: int = Field(default=60, ge=5, le=1440)
+    max_files_per_run: int = Field(default=500, ge=1, le=100_000)
+    max_temp_gb: int = Field(default=5, ge=1, le=1000)
+    low_priority: bool = True
+    verification: QualityVerificationDepth = Field(default_factory=QualityVerificationDepth)
+    spectrogram_cache_mb: int = Field(default=512, ge=16, le=100_000)
+    monitoring_enabled: bool = False
+    searches_per_run: int = Field(default=20, ge=1, le=1000)
+    searches_per_day: int = Field(default=200, ge=0, le=100_000)
+    search_backoff_hours: int = Field(default=24, ge=1, le=24 * 30)
+    max_backoff_days: int = Field(default=30, ge=1, le=365)
+    max_search_attempts: int = Field(default=10, ge=1, le=1000)
+    auto_upgrade_enabled: bool = False
+    inbox_candidates_to_review: bool = False
+    replacement_default: QualityReplacement = "replace_with_backup"
+    replace_without_backup_allowed: bool = False
+    backup_maintenance_enabled: bool = False
+    backup_retention: QualityRetention = "90d"
+    backup_retention_days: int = Field(default=90, ge=1, le=36_500)
+    backup_keep_versions: int = Field(default=1, ge=1, le=100)
+    backup_protection: Literal["protected", "standard"] = "protected"
+    backup_quota_gb: int = Field(default=0, ge=0, le=1_000_000)
+    backup_verify_interval_days: int = Field(default=30, ge=1, le=3650)
+    backup_expiring_notice_days: int = Field(default=7, ge=0, le=365)
+    automatic_cleanup: bool = False
+    cleanup_confirm_over: int = Field(default=20, ge=1, le=100_000)
+    alternate_asset_fallback: bool = True
+    digest_frequency: Literal["off", "daily", "weekly"] = "off"
+    notification_min_severity: Literal["info", "warning", "error"] = "info"
+    history_days: int = Field(default=0, ge=0, le=36_500)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> QualitySettings:
+        for name in ("window_start", "window_end"):
+            value = getattr(self, name)
+            if value is not None and not _CLOCK.fullmatch(value):
+                raise ValueError(f"{name} must be a time like 22:00")
+        if (self.window_start is None) != (self.window_end is None):
+            raise ValueError("set both window_start and window_end, or neither")
+        if self.window_start is not None and self.window_start == self.window_end:
+            raise ValueError("the window must not start and end at the same time")
+        if self.replacement_default == "replace_without_backup" and not self.replace_without_backup_allowed:
+            raise ValueError("replacing without a backup must be allowed (replace_without_backup_allowed) before it "
+                             "can be the default")  # fmt: skip
+        if self.history_days and self.history_days < 30:
+            raise ValueError("history_days must be 0 (forever) or at least 30")
+        return self
+
+
 class ServiceKeyStore(_Group):
     """API keys for other services saved in Settings → Integrations (internal; see ``services.service_keys``).
     ``values`` holds ids and other non-secret values, ``secrets`` Fernet tokens of the secret ones."""
@@ -1293,6 +1404,7 @@ GROUPS: dict[str, type[_Group]] = {
     "discovery": DiscoverySettings,
     "flow": FlowSettings,
     "collections": CollectionSettings,
+    "quality": QualitySettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sonara.db.base import Base, UUIDPrimaryKey
@@ -63,6 +65,9 @@ class ListeningEvent(UUIDPrimaryKey, Base):
     skipped: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     context_type: Mapped[str | None] = mapped_column(String(16))
     context_id: Mapped[uuid.UUID | None]
+    # Phase 36 (from 1.8.0 on): what was actually delivered, {"audio_file_id", "codec", "lossless", "bit_depth",
+    # "sample_rate_hz", "transcoded", "quality", "network": "local"|"remote"}; null for earlier plays.
+    delivered: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
     __table_args__ = (

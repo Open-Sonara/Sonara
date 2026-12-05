@@ -572,7 +572,11 @@ class ScanRunner:
             seen.add(found.relative)
             self.counters.seen += 1
             prior: Any = existing.get(found.relative)
-            if (
+            if prior is not None and prior.status == "retired":
+                # Phase 36: an asset Sonara Quality replaced is never catalogued again (neither as present nor as
+                # a new file) while its row holds the path
+                self.counters.unchanged += 1
+            elif (
                 prior is not None
                 and not full
                 and prior.status == "present"
@@ -597,7 +601,12 @@ class ScanRunner:
                 sub_path: str | None, *, empty: str) -> None:  # fmt: skip
         """Mark what a complete walk or listing didn't find as missing (never when it found nothing at all while
         the catalog has files there: an unmounted drive or an empty listing), then record the scan's end."""
-        gone = [row for rel, row in existing.items() if rel not in seen and row.status != "missing"]
+        # retired assets (Phase 36) aren't at their path any more by design: never "gone"
+        gone = [
+            row
+            for rel, row in existing.items()
+            if rel not in seen and row.status not in ("missing", "retired")
+        ]
         if not seen and gone:
             # An empty root that used to hold files is almost always an unmounted drive.
             self._record_error(root.path if not root.path.startswith("storage://") else root.name, empty)
@@ -634,7 +643,9 @@ class ScanRunner:
                 seen.add(obj.relative)
                 self.counters.seen += 1
                 prior: Any = existing.get(obj.relative)
-                if (
+                if prior is not None and prior.status == "retired":
+                    self.counters.unchanged += 1  # Phase 36: a replaced asset is never catalogued again
+                elif (
                     prior is not None
                     and not full
                     and prior.status == "present"
@@ -819,7 +830,8 @@ class ScanRunner:
                 if audio is None:
                     audio = AudioFile(library_root_id=root_id, relative_path=found.relative)
                     db.add(audio)
-                elif audio.size_bytes != found.size or audio.mtime != found.mtime:
+                changed = created or _content_changed(audio, found)
+                if not created and (audio.size_bytes != found.size or audio.mtime != found.mtime):
                     audio.content_hash = None  # recomputed with the next fingerprint
                 audio.size_bytes = found.size
                 audio.mtime = found.mtime
@@ -827,6 +839,8 @@ class ScanRunner:
                     if not created:
                         _forget_cached_if_changed(db, audio, found)
                     audio.object_etag, audio.object_version = found.etag, found.version
+                if changed:
+                    _new_content(audio)
                 audio.codec = meta.codec[:24]
                 audio.container = meta.container[:24]
                 audio.bitrate_kbps = meta.bitrate_kbps
@@ -834,7 +848,7 @@ class ScanRunner:
                 audio.bit_depth = meta.bit_depth
                 audio.channels = meta.channels
                 audio.duration_ms = meta.duration_ms
-                audio.lossless = meta.lossless
+                _technical_extras(audio, meta, changed=changed)
                 audio.replaygain_track_db = meta.replaygain_track_db
                 audio.replaygain_album_db = meta.replaygain_album_db
                 audio.replaygain_track_peak = meta.replaygain_track_peak
@@ -875,12 +889,15 @@ class ScanRunner:
                 library_root_id=root_id, relative_path=found.relative, codec="unknown", container="unknown"
             )
             db.add(audio)
+        changed = audio_file_id is None or _content_changed(audio, found)
         audio.size_bytes = found.size
         audio.mtime = found.mtime
         if isinstance(found, RemoteObject):
             if audio_file_id is not None:
                 _forget_cached_if_changed(db, audio, found)
             audio.object_etag, audio.object_version = found.etag, found.version
+        if changed:
+            _new_content(audio)
         audio.status = "unreadable"
         audio.status_detail = error[:500]
         audio.scanned_at = utcnow()
@@ -1140,6 +1157,8 @@ def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = Fals
     audio = db.scalar(
         select(AudioFile).where(AudioFile.library_root_id == root.id, AudioFile.relative_path == key)
     )
+    if audio is not None and audio.status == "retired":
+        return "ignored"  # Phase 36: an asset Sonara Quality replaced is never catalogued again
     try:
         info = adapter.head(key)
     except ObjectNotFound:
@@ -1191,6 +1210,41 @@ def queue_scan_object(db: Session, root_id: uuid.UUID, key: str) -> None:
     dispatch.enqueue_after_commit(db, "library.scan_object", queue="default", root_id=str(root_id), key=key)
 
 
+def _content_changed(audio: AudioFile, found: FoundFile | RemoteObject) -> bool:
+    """Whether the file's bytes changed since it was catalogued: another size or modification time, or (remote)
+    another ETag."""
+    if audio.size_bytes != found.size or audio.mtime != found.mtime:
+        return True
+    return bool(
+        isinstance(found, RemoteObject)
+        and audio.object_etag
+        and found.etag
+        and audio.object_etag != found.etag
+    )
+
+
+def _new_content(audio: AudioFile) -> None:
+    """A new or changed file (Phase 36): a new media key content version, and what was known about the old bytes'
+    integrity and encoding goes (the probe and the analysis learn them again)."""
+    from sonara.services.library.media_key import computed_version
+
+    audio.media_version = computed_version(audio)
+    audio.integrity_status, audio.integrity_level, audio.integrity_checked_at = "unknown", None, None
+    audio.codec_profile = audio.bitrate_mode = audio.encoder = audio.channel_layout = None
+
+
+def _technical_extras(audio: AudioFile, meta: AudioMetadata, *, changed: bool) -> None:
+    """The ``lossless`` flag and the Phase 36 extras from the tags. An unchanged file keeps a lossless decision that
+    rests on more than the codec name (Sonara Quality's header probe or decode), and extras the tags don't report."""
+    if changed or audio.lossless_basis not in ("header", "decoded"):
+        audio.lossless = meta.lossless
+        audio.lossless_basis = meta.lossless_basis
+    for name in ("codec_profile", "bitrate_mode", "encoder", "channel_layout"):
+        value = getattr(meta, name)
+        if value is not None:
+            setattr(audio, name, value)
+
+
 def _forget_cached_if_changed(db: Session, audio: AudioFile, found: RemoteObject) -> None:
     """A remote object changed at the provider (another ETag or version): its cached copy is stale, so it goes now
     rather than at the cache's next reconcile (``lookup`` already refuses it)."""
@@ -1216,7 +1270,7 @@ def _mark_missing(db: Session, root_id: uuid.UUID, ids: list[uuid.UUID]) -> int:
     for start in range(0, len(ids), 500):
         db.execute(
             update(AudioFile)
-            .where(AudioFile.id.in_(ids[start : start + 500]))
+            .where(AudioFile.id.in_(ids[start : start + 500]), AudioFile.status != "retired")
             .values(status="missing", missing_since=now)
             .execution_options(synchronize_session=False)
         )

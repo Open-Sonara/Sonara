@@ -36,6 +36,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         LibrarySettings,
         LyricsSettings,
         MaintenanceSettings,
+        QualitySettings,
         RecognitionSettings,
         StorageCacheSettings,
         VersionSettings,
@@ -55,6 +56,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     versions = get_group(db, "versions", VersionSettings)
     storage_cache = get_group(db, "storage_cache", StorageCacheSettings)
     collections = get_group(db, "collections", CollectionSettings)
+    quality = get_group(db, "quality", QualitySettings)
     # the cache's prefetch runs every prefetch_interval_minutes; without prefetch, cleanup and reconcile run hourly
     cache_interval = storage_cache.prefetch_interval_minutes * 60 if storage_cache.prefetch else 3600
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
@@ -123,6 +125,15 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
             "collections.digest", 3600, enabled=collections.enabled and collections.digest_frequency != "off"
         ),
         SystemSchedule("collections.cleanup", 86400),
+        # Sonara Quality (Phase 36): off with the settings that turn its work on; quality.reconcile (dangling
+        # assignments, dirty statuses, history retention) is one indexed lookup per run while Quality is unused
+        SystemSchedule(
+            "quality.run", 900, enabled=quality.analysis_scan_enabled or quality.verification_scan_enabled
+        ),
+        SystemSchedule("quality.monitor", 3600, enabled=quality.monitoring_enabled),
+        SystemSchedule("quality.backups", 86400, enabled=quality.backup_maintenance_enabled),
+        SystemSchedule("quality.digest", 3600, enabled=quality.digest_frequency != "off"),
+        SystemSchedule("quality.reconcile", 600),
     ]
 
 

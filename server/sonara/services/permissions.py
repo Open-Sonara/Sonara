@@ -32,6 +32,10 @@ PERMISSIONS: Final[dict[str, str]] = {
     "(Sonara Collections).",
     "collections.manage": "Manage shared and system collections, everyone's collection profiles and recording match "
     "reviews of shared collections.",
+    "quality.use": "See audio quality, analysis and upgrade information, keep personal quality profiles and request "
+    "upgrades (Sonara Quality).",
+    "quality.manage": "Manage shared quality profiles and assignments, approve upgrades and changes to shared audio "
+    "assets, review suspected quality problems and manage backups of replaced assets.",
 }
 
 _ALL = tuple(PERMISSIONS)
@@ -51,6 +55,8 @@ _LIBRARY_MANAGER = (
     "flow.use",
     "collections.use",
     "collections.manage",
+    "quality.use",
+    "quality.manage",
 )
 _USER = (
     "library.view",
@@ -59,6 +65,7 @@ _USER = (
     "imports.create",
     "flow.use",
     "collections.use",
+    "quality.use",
 )
 _RESTRICTED = ("library.view", "library.stream")
 

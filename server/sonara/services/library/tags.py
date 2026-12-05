@@ -30,7 +30,9 @@ SUPPORTED_EXTENSIONS = frozenset(
     {".mp3", ".flac", ".m4a", ".m4b", ".mp4", ".aac", ".alac", ".opus", ".ogg", ".oga",
      ".wav", ".aif", ".aiff", ".wma", ".ape", ".wv", ".mpc", ".dsf"}
 )  # fmt: skip
-LOSSLESS_CODECS = frozenset({"flac", "alac", "pcm", "ape", "wavpack", "dsd", "wma_lossless"})
+LOSSLESS_CODECS = frozenset(
+    {"flac", "alac", "pcm", "ape", "wavpack", "dsd", "wma_lossless", "tta", "tak", "truehd", "mlp"}
+)
 _MAX_RAW_KEYS = 200
 _MAX_RAW_VALUE = 1000
 _MAX_PICTURE_BYTES = 20 * 1024 * 1024
@@ -95,10 +97,21 @@ class AudioMetadata:
     # Phase 31: the text of the ``.lrc`` sidecar when the caller already read it (remote scans read it from the
     # bucket listing); None means "look next to the file" as before.
     sidecar_lrc: str | None = None
+    # Phase 36 technical extras (None: not known; the FFprobe fallback fills what it reports, Sonara Quality's probe
+    # the rest): codec profile ("lc", "he_aac" …), bitrate mode (cbr/vbr/abr/unknown), encoder, channel layout
+    codec_profile: str | None = None
+    bitrate_mode: str | None = None
+    encoder: str | None = None
+    channel_layout: str | None = None
 
     @property
     def lossless(self) -> bool:
         return self.codec in LOSSLESS_CODECS
+
+    @property
+    def lossless_basis(self) -> str | None:
+        """What :attr:`lossless` rests on: the codec name ("codec"), or None when the codec isn't known."""
+        return None if self.codec == "unknown" else "codec"
 
 
 # --- small parsers ---------------------------------------------------------------------------------
@@ -432,6 +445,58 @@ def _codec(audio: Any) -> tuple[str, str]:
     return kind.lower(), "unknown"
 
 
+# FFprobe's codec names (``codec_name``) that differ from the names the Mutagen path uses (QM14). PCM variants are
+# "pcm" (lossless) except the companded G.711 ones, which stay lossy under their own names.
+_FFPROBE_CODECS = {
+    "mp3float": "mp3", "mp3adu": "mp3", "mp3adufloat": "mp3", "aac_latm": "aac", "aac_fixed": "aac",
+    "libfdk_aac": "aac", "libopus": "opus", "libvorbis": "vorbis", "wmalossless": "wma_lossless", "wmav1": "wma",
+    "wmav2": "wma", "wmapro": "wma", "wmavoice": "wma", "musepack7": "mpc", "musepack8": "mpc",
+}  # fmt: skip
+_COMPANDED_PCM = frozenset({"pcm_alaw", "pcm_mulaw", "pcm_vidc"})
+# FFprobe's container names (the first of ``format_name``) that differ from Mutagen's
+_FFPROBE_CONTAINERS = {
+    "mov": "mp4",
+    "m4a": "mp4",
+    "wv": "wavpack",
+    "mpc8": "mpc",
+    "aac": "adts",
+    "webm": "matroska",
+}
+_PROFILE_JUNK = re.compile(r"[^a-z0-9]+")
+
+
+def normalize_codec(name: str | None) -> str:
+    """A codec name as Sonara stores it (``audio_files.codec``), whichever reader produced it: ``pcm_s24le`` ->
+    ``pcm``, ``dsd_lsbf_planar`` -> ``dsd``, ``wmalossless`` -> ``wma_lossless``, ``mp3float`` -> ``mp3`` …; empty
+    -> ``unknown``. Names Sonara already uses pass through unchanged."""
+    value = (name or "").strip().lower()
+    if not value:
+        return "unknown"
+    if value.startswith("pcm_"):
+        return value if value in _COMPANDED_PCM else "pcm"
+    if value.startswith("dsd_"):
+        return "dsd"
+    return _FFPROBE_CODECS.get(value, value)[:24]
+
+
+def normalize_container(name: str | None) -> str:
+    """A container name as Sonara stores it: FFprobe's ``mov`` -> ``mp4``, ``wv`` -> ``wavpack``, ``aac`` ->
+    ``adts`` …; empty -> ``unknown``."""
+    value = (name or "").strip().lower().split(",")[0]
+    if not value:
+        return "unknown"
+    return _FFPROBE_CONTAINERS.get(value, value)[:24]
+
+
+def normalize_profile(name: str | None) -> str | None:
+    """A codec profile as Sonara stores it: lower case with underscores (FFprobe's ``HE-AACv2`` -> ``he_aacv2`` is
+    spelled ``he_aac_v2``; ``LC`` -> ``lc``); None for nothing or FFprobe's "unknown"."""
+    value = _PROFILE_JUNK.sub("_", (name or "").strip().lower()).strip("_")
+    if not value or value == "unknown":
+        return None
+    return {"he_aacv2": "he_aac_v2"}.get(value, value)[:32]
+
+
 def _ffprobe(path: Path | str, meta: AudioMetadata) -> bool:
     """Fill technical properties via FFprobe. Returns False if unavailable or failed.
 
@@ -452,8 +517,11 @@ def _ffprobe(path: Path | str, meta: AudioMetadata) -> bool:
     if not streams:
         return False
     stream, fmt = streams[0], data.get("format") or {}
-    meta.codec = str(stream.get("codec_name") or meta.codec)
-    meta.container = str(fmt.get("format_name") or meta.container).split(",")[0]
+    meta.codec = normalize_codec(str(stream.get("codec_name") or meta.codec))
+    meta.container = normalize_container(str(fmt.get("format_name") or meta.container))
+    meta.codec_profile = normalize_profile(stream.get("profile")) or meta.codec_profile
+    layout = str(stream.get("channel_layout") or "").strip()
+    meta.channel_layout = layout[:32] or meta.channel_layout
     duration = stream.get("duration") or fmt.get("duration")
     if duration:
         meta.duration_ms = int(float(duration) * 1000)

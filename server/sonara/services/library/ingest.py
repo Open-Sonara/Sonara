@@ -73,6 +73,11 @@ def ingest_file(
         channels=meta.channels,
         duration_ms=meta.duration_ms,
         lossless=meta.lossless,
+        lossless_basis=meta.lossless_basis,
+        codec_profile=meta.codec_profile,
+        bitrate_mode=meta.bitrate_mode,
+        encoder=meta.encoder,
+        channel_layout=meta.channel_layout,
         artwork_id=art_id,
         tags_raw=meta.raw,
     )

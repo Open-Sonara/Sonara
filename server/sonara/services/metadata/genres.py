@@ -528,6 +528,9 @@ def merge_genres(db: Session, target: Genre, source_ids: Sequence[uuid.UUID]) ->
                 )
                 .on_conflict_do_nothing()
             )
+        from sonara.services.quality import merges as quality_merges
+
+        quality_merges.on_genre_merge(db, source.id, target.id)  # Phase 36: profile assignments
         db.delete(source)
     db.flush()
     target.needs_review = False

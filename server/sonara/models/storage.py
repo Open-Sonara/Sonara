@@ -67,6 +67,7 @@ ROUTABLE_CONTENT_TYPES = (
     "backups",
     "acquisition_temp",
     "transcode_cache",
+    "audio_backups",  # Phase 36: protected backups of replaced audio assets (Sonara Quality)
 )
 CONTENT_TYPES = (*ROUTABLE_CONTENT_TYPES, "lyrics", "analysis", "waveform", "module_assets")
 RULE_ACTIONS = ("place", "replicate", "migrate")
@@ -257,6 +258,8 @@ class StorageLocation(UUIDPrimaryKey, Timestamps, Base):
     # Phase 34: an exhausted allowance may switch playback to this location ("may serve as a paid fallback").
     # Outage failover never needs it.
     paid_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # Phase 36: false for backup-only locations; their copies are never streamed unless explicitly authorized.
+    playback_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     event_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     events_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     health_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="unknown")
@@ -323,6 +326,10 @@ class MediaAssetLocation(UUIDPrimaryKey, Timestamps, Base):
     job_item_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("storage_job_items.id", ondelete="SET NULL")
     )
+    # Phase 36: a protected copy (a Sonara Quality backup) is never removed by cleanup, migration or replication
+    # pruning until ``retain_until`` passes (null: indefinitely). Enforced by Sonara, not by a provider lock.
+    protected: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    retain_until: Mapped[datetime | None]
 
     __table_args__ = (
         CheckConstraint(_in("asset_type", COPY_ASSET_TYPES), name="asset_type"),
@@ -740,7 +747,8 @@ class StorageGatewayCallback(Base):
 
 
 VARIANT_STATES = ("pending", "generating", "present", "failed", "outdated")
-VARIANT_ORIGINS = ("import", "request", "bulk", "flow", "playback")
+# "upgrade" (Phase 36): generated for an asset Sonara Quality promoted.
+VARIANT_ORIGINS = ("import", "request", "bulk", "flow", "playback", "upgrade")
 VARIANT_CODECS = ("opus", "aac", "mp3")
 
 

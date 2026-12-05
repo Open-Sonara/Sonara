@@ -18,6 +18,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    event,
     func,
     text,
 )
@@ -28,6 +29,19 @@ from sonara.db.base import Base, CreatedAt, Timestamps, UUIDPrimaryKey
 
 if TYPE_CHECKING:
     from sonara.models.storage import StorageLocation
+
+# audio_files.status. "retired" (Phase 36): an asset Sonara Quality replaced. Never primary, never scanned as
+# present, never streamed; its bytes live in a backup copy (audio_backups).
+AUDIO_FILE_STATUSES = ("present", "missing", "unreadable", "retired")
+# Phase 36 vocabularies of audio_files (frozen copies in migration 0067; sonara.models.quality re-exports them)
+LOSSLESS_BASES = ("codec", "header", "decoded")
+INTEGRITY_STATUSES = ("unknown", "ok", "warnings", "failed", "unavailable")
+INTEGRITY_LEVELS = ("metadata", "container", "partial_decode", "full_decode", "checksum", "comprehensive")
+BITRATE_MODES = ("cbr", "vbr", "abr", "unknown")
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in values)})"
 
 
 class LibraryRoot(UUIDPrimaryKey, Timestamps, Base):
@@ -199,6 +213,11 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
     primary_audio_file_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("audio_files.id", ondelete="SET NULL", use_alter=True)
     )
+    # Phase 36: the asset someone chose (or Sonara Quality promoted). refresh_availability keeps it primary while it
+    # is present, before any automatic ranking.
+    preferred_audio_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="SET NULL", use_alter=True)
+    )
     available: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     lyrics_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="unknown")
     search_text: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
@@ -237,6 +256,11 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
         Index("ix_tracks_mb_recording", "musicbrainz_recording_id"),
         Index("ix_tracks_title_key", "title_key"),
         Index("ix_tracks_versions_unchecked", "id", postgresql_where=text("versions_checked_at IS NULL")),
+        Index(
+            "ix_tracks_preferred_audio_file",
+            "preferred_audio_file_id",
+            postgresql_where=text("preferred_audio_file_id IS NOT NULL"),
+        ),
         Index(
             "ix_tracks_collections_unchecked", "id", postgresql_where=text("collections_checked_at IS NULL")
         ),
@@ -344,6 +368,28 @@ class AudioFile(UUIDPrimaryKey, Base):
     source_key: Mapped[str | None] = mapped_column(String(200))
     scanned_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # --- Phase 36, Sonara Quality -------------------------------------------------------------------------------
+    # A retired asset (status "retired") was replaced by this one; its bytes live in a backup copy.
+    superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audio_files.id", ondelete="SET NULL")
+    )
+    # technical extras from the probe (null: not known yet): "lc", "he_aac", "he_aac_v2" …; cbr/vbr/abr/unknown;
+    # the encoder string; the channel layout ("stereo", "5.1" …)
+    codec_profile: Mapped[str | None] = mapped_column(String(32))
+    bitrate_mode: Mapped[str | None] = mapped_column(String(8))
+    encoder: Mapped[str | None] = mapped_column(String(100))
+    channel_layout: Mapped[str | None] = mapped_column(String(32))
+    # what ``lossless`` rests on: the codec name (scanner), the file's header (probe) or a decode (analysis)
+    lossless_basis: Mapped[str | None] = mapped_column(String(16))
+    # the latest content integrity verification (audio_integrity_checks holds every one)
+    integrity_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="unknown")
+    integrity_level: Mapped[str | None] = mapped_column(String(16))
+    integrity_checked_at: Mapped[datetime | None]
+    # false for files Sonara Quality promoted: their tags never re-identify the track (apply_metadata)
+    metadata_authority: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # the content version in media keys, frozen: set on insert and when the file's bytes change (size, mtime, ETag),
+    # never by a later checksum (services/library/media_key.py)
+    media_version: Mapped[str | None] = mapped_column(String(16))
 
     library_root: Mapped[LibraryRoot] = relationship(lazy="joined")
 
@@ -352,8 +398,25 @@ class AudioFile(UUIDPrimaryKey, Base):
         Index("ix_audio_files_track", "track_id"),
         Index("ix_audio_files_content_hash", "content_hash"),
         Index("ix_audio_files_source_key", "source_key", postgresql_where=text("source_key IS NOT NULL")),
-        CheckConstraint("status IN ('present', 'missing', 'unreadable')", name="status"),
-    )
+        Index("ix_audio_files_superseded_by", "superseded_by_id", postgresql_where=text("superseded_by_id IS NOT NULL")),
+        Index("ix_audio_files_integrity", "integrity_status", postgresql_where=text("integrity_status <> 'unknown'")),
+        CheckConstraint(_in("status", AUDIO_FILE_STATUSES), name="status"),
+        CheckConstraint(f"lossless_basis IS NULL OR {_in('lossless_basis', LOSSLESS_BASES)}", name="lossless_basis"),
+        CheckConstraint(_in("integrity_status", INTEGRITY_STATUSES), name="integrity_status"),
+        CheckConstraint(f"integrity_level IS NULL OR {_in('integrity_level', INTEGRITY_LEVELS)}",
+                        name="integrity_level"),
+        CheckConstraint(f"bitrate_mode IS NULL OR {_in('bitrate_mode', BITRATE_MODES)}", name="bitrate_mode"),
+    )  # fmt: skip
+
+
+@event.listens_for(AudioFile, "before_insert")
+def _freeze_media_version(mapper: Any, connection: Any, target: AudioFile) -> None:
+    """Every new audio file gets its frozen media key content version (Phase 36, QM13)."""
+    del mapper, connection
+    if target.media_version is None and target.size_bytes is not None and target.mtime is not None:
+        from sonara.services.library.media_key import computed_version
+
+        target.media_version = computed_version(target)
 
 
 class LibraryScan(UUIDPrimaryKey, Base):

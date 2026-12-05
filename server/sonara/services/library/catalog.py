@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from sqlalchemy import exists, select, text, update
+from sqlalchemy import exists, false, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -238,12 +238,23 @@ def apply_metadata(
     precedence, skipping locked fields (see :mod:`sonara.services.metadata.sources`).
     """
     track = db.get(Track, audio_file.track_id) if audio_file.track_id else None
-    if track is not None and track.primary_audio_file_id not in (None, audio_file.id):
-        primary = db.get(AudioFile, track.primary_audio_file_id)
-        if primary is not None and primary.status == "present":
-            # An additional file of a merged track: the primary file's tags describe the track.
-            track.available = True
-            return track
+    if track is not None and not audio_file.metadata_authority:
+        # Phase 36: a file Sonara Quality promoted (an upgrade) never re-identifies its track from its own tags;
+        # the track keeps its title, artists, album, duration and lyrics (QM2). Technical fields were updated.
+        track.available = True
+        return track
+    if track is not None:
+        lead_id = track.primary_audio_file_id
+        if track.preferred_audio_file_id not in (None, lead_id):
+            pinned = db.get(AudioFile, track.preferred_audio_file_id)
+            if pinned is not None and pinned.status == "present":
+                lead_id = pinned.id  # the chosen asset describes the track (Phase 36)
+        if lead_id not in (None, audio_file.id):
+            lead = db.get(AudioFile, lead_id)
+            if lead is not None and lead.status == "present":
+                # An additional file of a merged track: the primary file's tags describe the track.
+                track.available = True
+                return track
     if track is None:
         fallback = title_from_filename(filename)[:500]
         track = Track(title=fallback, title_normalized=fold(fallback)[:500])
@@ -477,14 +488,33 @@ def refresh_search_text(db: Session, track: Track) -> None:
     )
 
 
+# Phase 36: a retired asset's row (status "retired") no longer holds its library path once its bytes left it (they
+# live in a backup copy): the path becomes this placeholder, so the replacement or a new file can take the place.
+# Scans never find it and never mark it missing; the original path is kept in audio_backups.original_relative_path.
+RETIRED_PATH_PREFIX = ".sonara-retired/"
+
+
+def retired_relative_path(audio_file_id: uuid.UUID) -> str:
+    """The placeholder ``relative_path`` of a retired asset whose bytes left the library (see above)."""
+    return f"{RETIRED_PATH_PREFIX}{audio_file_id.hex}"
+
+
 def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
-    """Re-point tracks at a present audio file, or mark them unavailable if none remains."""
+    """Re-point tracks at a present audio file, or mark them unavailable if none remains.
+
+    The track's preferred file (``tracks.preferred_audio_file_id``, Phase 36: chosen by someone or promoted by Sonara
+    Quality) stays primary while it is present (QM1); otherwise the best present file by the ranking below. Retired,
+    missing and unreadable files are never primary."""
     for chunk_start in range(0, len(track_ids), 500):
         chunk = track_ids[chunk_start : chunk_start + 500]
         present = (
             select(AudioFile.id)
             .where(AudioFile.track_id == Track.id, AudioFile.status == "present")
-            .order_by(AudioFile.lossless.desc(), AudioFile.bitrate_kbps.desc().nulls_last())
+            .order_by(
+                func.coalesce(AudioFile.id == Track.preferred_audio_file_id, false()).desc(),
+                AudioFile.lossless.desc(),
+                AudioFile.bitrate_kbps.desc().nulls_last(),
+            )
             .limit(1)
             .scalar_subquery()
         )

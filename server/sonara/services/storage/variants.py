@@ -45,6 +45,7 @@ from sonara.core.config import get_settings
 from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ValidationFailed
 from sonara.core.paths import safe_join
 from sonara.models import AudioFile, AudioVariant, MediaAssetLocation, StorageLocation, Track
+from sonara.models.storage import VARIANT_ORIGINS
 from sonara.services.settings import StreamingSettings, VariantProfile, get_group
 
 logger = logging.getLogger("sonara.storage.variants")
@@ -198,7 +199,7 @@ def request(db: Session, audio_file_ids: list[uuid.UUID], profile_key: str, *, o
     p = profile(db, profile_key)
     if p is None:
         raise NotFound(f"There's no enabled variant profile “{profile_key}”.")
-    origin = origin if origin in ("import", "request", "bulk", "flow", "playback") else "request"
+    origin = origin if origin in VARIANT_ORIGINS else "request"
     now = datetime.now(UTC)
     queued = 0
     ids = list(dict.fromkeys(audio_file_ids))

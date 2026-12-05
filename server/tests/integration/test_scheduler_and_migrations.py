@@ -67,6 +67,11 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "metadata.enrich",
         "modules.health",
         "modules.registry",
+        "quality.backups",
+        "quality.digest",
+        "quality.monitor",
+        "quality.reconcile",
+        "quality.run",
         "recognition.run",
         "rewind.finalize",
         "smart_playlists.refresh",
@@ -94,6 +99,11 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert collections_on == {"collections.acquire": False, "collections.catalog_refresh": False,
                               "collections.cleanup": True, "collections.digest": True, "collections.enroll": False,
                               "collections.reconcile": True}  # fmt: skip
+    # Phase 36: Quality's passes are off until their settings turn them on; quality.reconcile is a cheap guard
+    quality_on = {n: (r.interval_seconds, r.enabled) for n, r in by_name.items() if n.startswith("quality.")}
+    assert quality_on == {"quality.backups": (86400, False), "quality.digest": (3600, False),
+                          "quality.monitor": (3600, False), "quality.reconcile": (600, True),
+                          "quality.run": (900, False)}  # fmt: skip
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

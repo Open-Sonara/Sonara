@@ -871,6 +871,9 @@ def _merge_album_into(db: Session, source: Album, target: Album) -> list[uuid.UU
     from sonara.services.collections import merges as collection_merges
 
     collection_merges.on_album_merge(db, source.id, target.id)  # Phase 35: editions, statistics, collections
+    from sonara.services.quality import merges as quality_merges
+
+    quality_merges.on_album_merge(db, source.id, target.id)  # Phase 36: profile assignments
     history.drop_locks(db, "album", source.id)
     db.delete(source)
     db.flush()
@@ -966,6 +969,9 @@ def merge_artists(
         from sonara.services.collections import merges as collection_merges
 
         collection_merges.on_artist_merge(db, source.id, target.id)  # Phase 35: collections, catalog, follows
+        from sonara.services.quality import merges as quality_merges
+
+        quality_merges.on_artist_merge(db, source.id, target.id)  # Phase 36: profile assignments
         history.drop_locks(db, "artist", source.id)
         db.flush()
         db.delete(source)

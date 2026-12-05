@@ -520,11 +520,19 @@ class CollectionRequirement(UUIDPrimaryKey, Timestamps, Base):
     priority_override: Mapped[int | None] = mapped_column(SmallInteger)
     source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="catalog")
     checked_at: Mapped[datetime | None]
+    # Phase 36: the quality compliance of the owned recording (sonara.models.quality.REQUIREMENT_QUALITY_STATES);
+    # null until Sonara Quality computes it. Quality never changes ``satisfaction``.
+    quality_state: Mapped[str | None] = mapped_column(String(16))
 
     __table_args__ = (
         CheckConstraint(_in("kind", REQUIREMENT_KINDS), name="kind"),
         CheckConstraint(_in("state", REQUIREMENT_STATES), name="state"),
         CheckConstraint(_in("satisfaction", SATISFACTIONS), name="satisfaction"),
+        CheckConstraint(
+            "quality_state IS NULL OR quality_state IN ('preferred', 'acceptable', 'temporary', "
+            "'below_quality', 'not_assessable', 'not_applicable')",
+            name="quality_state",
+        ),
         CheckConstraint(_in("source", REQUIREMENT_SOURCES), name="source"),
         Index("uq_collection_requirements_key", "collection_id", "requirement_key", unique=True),
         Index("ix_collection_requirements_state", "collection_id", "state", "satisfaction"),

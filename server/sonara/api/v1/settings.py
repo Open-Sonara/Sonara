@@ -38,6 +38,9 @@ _GROUP_PERMISSIONS = {
     "storage_protection": "storage.manage",
     "storage_background": "storage.manage",
     "storage_streaming": "storage.manage",
+    # Phase 36: automatic replacement, analysis scans, backup retention and destructive cleanup are system-wide
+    # administrator decisions (§52.42); backup destinations are Sonara Storage routing (storage.manage)
+    "quality": "system.manage",
 }
 
 
@@ -138,6 +141,7 @@ def put_one(
         "storage_cache",
         "storage_streaming",
         "collections",
+        "quality",
     ):
         scheduling.ensure_system_schedules(db)
     if group == "maintenance":

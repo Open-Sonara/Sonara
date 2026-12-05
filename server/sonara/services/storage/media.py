@@ -24,7 +24,7 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -45,6 +45,7 @@ from sonara.models import (
     StorageProvider,
     User,
 )
+from sonara.services.library import media_key
 from sonara.services.storage import (
     background,
     cache,
@@ -76,8 +77,12 @@ CopyRole = Literal["primary", "secondary", "backup", "replica", "archive", "cach
 Network = Literal["local", "remote"]  # where a client is (core.network.client_network), Phase 34
 Availability = Literal["available", "cached", "unavailable", "archived", "missing"]
 # Purposes whose downloads count against storage.background_fetch_daily_gb and honour fetch_for_analysis.
-BACKGROUND_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "prefetch", "waveform", "variant"})
-ANALYSIS_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "waveform"})
+# Phase 36: "quality", "integrity" and "spectrogram" (Sonara Quality's passes) are background analysis too, so they
+# honour fetch_for_analysis, the daily fetch budget, windows and cost restrictions (QM7).
+BACKGROUND_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "prefetch", "waveform", "variant",
+                                 "quality", "integrity", "spectrogram"})  # fmt: skip
+ANALYSIS_PURPOSES = frozenset({"analysis", "fingerprint", "recognition", "waveform", "quality", "integrity",
+                               "spectrogram"})  # fmt: skip
 
 
 class MediaUnavailable(SonaraError):
@@ -523,6 +528,40 @@ def local_file(
     raise MediaUnavailable(reason, message)
 
 
+def lead_purpose(purposes: Sequence[str]) -> str:
+    """The purpose whose rules a combined pass follows: the first analysis purpose (the strictest: the location's
+    ``fetch_for_analysis`` applies), else the first background one, else the first."""
+    if not purposes:
+        raise ValueError("a pass needs at least one purpose")
+    for group in (ANALYSIS_PURPOSES, BACKGROUND_PURPOSES):
+        for purpose in purposes:
+            if purpose in group:
+                return purpose
+    return purposes[0]
+
+
+@contextmanager
+def pass_for(
+    db: Session,
+    audio: AudioFile,
+    purposes: Sequence[str],
+    *,
+    allow_fetch: bool = True,
+    max_bytes: int | None = None,
+) -> Iterator[Path]:
+    """One local copy of the audio's bytes for a pass that serves several purposes (Phase 36, QM8): Sonara Quality's
+    analysis, integrity verification and spectrogram, fingerprinting… read the same staged file instead of
+    downloading a remote file once per analyzer. The rules of :func:`lead_purpose` apply (``fetch_for_analysis``, the
+    daily fetch budget, cost restrictions and the background transfer manager's windows for an analysis pass), and
+    the copy is removed (or adopted by the cache) when the block ends, exactly as with :func:`local_file`. A local
+    file is used in place. Raises :class:`MediaUnavailable` (``budget`` when a limit says wait; never a sign of
+    corruption)."""
+    with local_file(
+        db, audio, purpose=lead_purpose(purposes), allow_fetch=allow_fetch, max_bytes=max_bytes
+    ) as path:
+        yield path
+
+
 def open_reader(db: Session, audio: AudioFile) -> BinaryIO:
     """A seekable binary file object over the first readable copy: an open file for local copies, a
     :class:`RangeReader` (ranged reads, a few blocks at a time) for remote ones. The caller closes it."""
@@ -881,9 +920,12 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
         path = safe_join(Path(root.path), audio.relative_path)
         out = edit(path)
         st = path.stat()
-        if st.st_size != audio.size_bytes or _utc(st.st_mtime) != audio.mtime:
+        changed = st.st_size != audio.size_bytes or _utc(st.st_mtime) != audio.mtime
+        if changed:
             audio.content_hash = None
         audio.size_bytes, audio.mtime = st.st_size, _utc(st.st_mtime)
+        if changed:
+            audio.media_version = media_key.computed_version(audio)  # new bytes: a new media key (Phase 36)
         return out
     if root.read_only or not root.managed:
         raise ReadOnlyLocation(f"The library “{root.name}” isn't a managed, writable library: Sonara doesn't change "
@@ -920,6 +962,7 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
         audio.size_bytes, audio.mtime = final.size, final.last_modified.replace(microsecond=0)
         audio.object_etag, audio.object_version = final.etag, final.version
         audio.content_hash = digest
+        audio.media_version = media_key.computed_version(audio)  # new bytes: a new media key (Phase 36)
         db.flush()
         cache.invalidate(db, "audio", audio.id)
         return out
@@ -1311,6 +1354,7 @@ def storage_detail(db: Session, audio: AudioFile, *, actor: Any) -> dict[str, An
 
 
 __all__ = [
+    "ANALYSIS_PURPOSES",
     "BACKGROUND_PURPOSES",
     "REMOTE_ROOT_PREFIX",
     "Copy",
@@ -1330,12 +1374,14 @@ __all__ = [
     "gateway_allowed",
     "invalidate_remote_flag",
     "is_remote_root",
+    "lead_purpose",
     "local_file",
     "local_root_path",
     "move_within",
     "nothing_readable",
     "object_info",
     "open_reader",
+    "pass_for",
     "presigned_url",
     "remote_enabled",
     "remote_location_of",

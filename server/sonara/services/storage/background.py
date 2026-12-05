@@ -96,8 +96,11 @@ KIND_OPTIONS: dict[str, frozenset[str]] = {
     "cache_warming": frozenset({"mbps", "window", "pause_streams"}),
 }
 # ``media.local_file`` purposes and the kind of background transfer they are.
+# Phase 36 (Sonara Quality): "quality" (the native-rate analysis pass), "integrity" (decode verification) and
+# "spectrogram" are analysis work.
 PURPOSE_KINDS = {"analysis": "analysis", "waveform": "analysis", "fingerprint": "fingerprinting",
-                 "recognition": "fingerprinting", "prefetch": "cache_warming"}  # fmt: skip
+                 "recognition": "fingerprinting", "prefetch": "cache_warming", "quality": "analysis",
+                 "integrity": "analysis", "spectrogram": "analysis"}  # fmt: skip
 WAIT_PREFIX = "Waiting: "
 HARD_WAIT_S = 900.0  # the longest a background call waits for a rate or concurrency slot with the manager on
 BURST_S = 1.0  # how far ahead of the limit a transfer may run (one second of bytes)
