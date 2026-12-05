@@ -515,38 +515,68 @@ def refresh_stale(db: Session, *, limit: int = STALE_BATCH) -> int:
     return done
 
 
-def after_acquired(db: Session, collection: Collection, track_ids: list[uuid.UUID]) -> int:
-    """A collection's acquisitions arrived: when its profile settles for a temporary fallback (fallback mode
-    ``temporary``), the recordings that arrived as one go on the upgrade watchlist (``reason="collection"``) so
-    Sonara keeps looking for the preferred quality (§52.10). Returns how many were put on it. Nothing happens while
-    QU's watchlist isn't built."""
+def upgrades_seam(module: str, name: str) -> Any:
+    """A function QU added after the foundation (``watch.fallback_acquired``, ``candidates.select_for_acquisition``,
+    p36/upgrades), or NotSupported until that's merged (the integrator can call them directly then)."""
+    import importlib
+
+    found = getattr(importlib.import_module(f"sonara.services.quality.{module}"), name, None)
+    if found is None:
+        raise NotSupported(f"Sonara Quality's {module}.{name} isn't available on this server yet.")
+    return found
+
+
+def after_acquired(db: Session, collection: Collection, track_ids: list[uuid.UUID], *,
+                   fallbacks: Mapping[uuid.UUID, dict[str, Any] | None] | None = None) -> int:  # fmt: skip
+    """A collection's acquisitions arrived. Those taken as a temporary fallback go on Sonara Quality's upgrade
+    watchlist through ``watch.fallback_acquired`` (§52.10, §52.12): the ones the acquisition chose as one
+    (``fallbacks``: track id → the download's origin, from ``candidates.select_for_acquisition`` saying
+    ``temporary``), and, under a profile that settles for temporary fallbacks or the best available, the ones whose
+    measured quality turned out to be a temporary fallback. A fallback accepted permanently stays off it. Returns how
+    many went on it; nothing happens while QU's watchlist isn't built."""
     profile, legacy = _resolve(db, collection)
-    if profile.profile_id is None or not track_ids:
+    chosen = dict(fallbacks or {})
+    if profile.profile_id is None or not (track_ids or chosen):
         return 0
     mode = (
         (profile.settings.get("fallback") or {}).get("mode") if isinstance(profile.settings, dict) else None
     )
-    if mode != "temporary":
-        return 0
-    states = _states(db, profile, legacy, list(dict.fromkeys(track_ids)))
-    from sonara.services.quality import watch
-
+    measured = [t for t in dict.fromkeys(track_ids) if t not in chosen]
+    if mode in ("temporary", "best_available") and measured:
+        states = _states(db, profile, legacy, measured)
+        chosen.update({t: None for t, state in states.items() if state == "temporary"})
     count = 0
-    for track_id, state in states.items():
-        if state != "temporary":
-            continue
+    for track_id, origin in chosen.items():
         try:
+            fallback_acquired = upgrades_seam("watch", "fallback_acquired")
             with db.begin_nested():
-                watch.request(db, None, track_id, reason="collection", collection_id=collection.id,
-                              profile_id=profile.profile_id)  # fmt: skip
-            count += 1
+                entry = fallback_acquired(db, track_id, collection_id=collection.id, origin=origin)
         except NotSupported:
             return count
         except QualityConflict:
             continue
+        count += entry is not None
     return count
 
 
-__all__ = ["FILTERS", "LEGACY_KEYS", "STATE_LABELS", "after_acquired", "applicable", "describe", "effective",
-           "evaluate", "filter_clause", "legacy_evaluate", "legacy_rules", "quality_state", "recompute_silently",
-           "refresh_stale", "repoint", "request_upgrade", "requirement_states", "upgrade_flags"]  # fmt: skip
+__all__ = [
+    "FILTERS",
+    "LEGACY_KEYS",
+    "STATE_LABELS",
+    "after_acquired",
+    "applicable",
+    "describe",
+    "effective",
+    "evaluate",
+    "filter_clause",
+    "legacy_evaluate",
+    "legacy_rules",
+    "quality_state",
+    "recompute_silently",
+    "refresh_stale",
+    "repoint",
+    "request_upgrade",
+    "requirement_states",
+    "upgrade_flags",
+    "upgrades_seam",
+]  # fmt: skip

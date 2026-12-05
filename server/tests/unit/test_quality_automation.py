@@ -243,3 +243,37 @@ def test_request_bodies() -> None:
         QualityNotificationsIn(min_severity="loud")  # type: ignore[arg-type]
     assert QualityNotificationsIn(frequency=None).model_dump(exclude_unset=True) == {"frequency": None}
     assert QualityReportIn().period == "week"
+
+
+def test_collection_acquisitions_select_through_quality(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sonara.models import MissingRecording
+    from sonara.services.collections import acquire
+    from sonara.services.quality import candidates
+
+    good = {"url": "a", "authorized": True, "score": 95, "fits": True}
+    other = {"url": "b", "authorized": True, "score": 90, "fits": True}
+    m = MissingRecording(identity_key="ext:x", title="Mirage", source_candidates=[good, other])
+    profile = EffectiveProfile(profile_id=uuid.uuid4(), name="P", version=1, settings={}, source="collection")
+    legacy = EffectiveProfile(profile_id=None, name=None, version=0, settings={}, source="collection")
+    # without a quality profile (or with legacy keys only): the best match, as before
+    assert acquire.select_source(m, None) == acquire.Selection("acquire", good)
+    assert acquire.select_source(m, legacy).entry == good
+    # Quality's selection isn't on this branch: the best match too (never a guess about quality)
+    assert acquire.select_source(m, profile) == acquire.Selection("acquire", good)
+    answers: dict[str, Any] = {}
+    monkeypatch.setattr(candidates, "select_for_acquisition", lambda found, p: answers, raising=False)
+    answers.update(decision="temporary", entry=other, alternatives=[], reason=None)
+    assert acquire.select_source(m, profile) == acquire.Selection("temporary", other)
+    answers.update(
+        decision="ask", entry=None, alternatives=[{"entry": other, "tier": None}], reason="Ask first."
+    )
+    assert acquire.select_source(m, profile) == acquire.Selection("ask", None, "Ask first.", other)
+    assert acquire.select_source(m, profile, confirmed=True) == acquire.Selection(
+        "temporary", other, "Ask first."
+    )
+    answers.update(
+        decision="none", entry=None, alternatives=[], reason="Nothing at a quality the profile accepts."
+    )
+    assert acquire.select_source(m, profile).decision == "none"
+    assert acquire.select_source(MissingRecording(identity_key="ext:y", title="T", source_candidates=[]),
+                                 profile).decision == "none"  # fmt: skip

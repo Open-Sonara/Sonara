@@ -31,6 +31,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -194,22 +195,53 @@ def _usable(m: MissingRecording) -> list[dict[str, Any]]:
             and not c.get("rejected") and c.get("fits", True) and int(c.get("score") or 0) >= finding.AVAILABLE_SCORE]  # fmt: skip
 
 
-def best_candidate(m: MissingRecording, profile: EffectiveProfile | None = None) -> dict[str, Any] | None:
-    """The best authorized source that fits and nobody rejected. With a collection's quality profile (Phase 36),
-    Sonara Quality's profile-aware selection orders them (``candidates.rank_found``: claimed quality under the
-    profile; a strict profile drops sources below its minimum); while it isn't built, the best match wins as before."""
-    usable = _usable(m)
-    if profile is not None and profile.profile_id is not None and usable:
-        from sonara.services.quality import candidates
-        from sonara.services.quality.base import NotSupported as QualityNotSupported
+def best_candidate(m: MissingRecording) -> dict[str, Any] | None:
+    """The best authorized source that fits and nobody rejected (by match score)."""
+    return max(_usable(m), key=lambda c: int(c.get("score") or 0), default=None)
 
-        try:
-            ranked = candidates.rank_found(usable, profile)
-        except QualityNotSupported:
-            ranked = None
-        if ranked is not None:
-            return ranked[0][0] if ranked else None
-    return max(usable, key=lambda c: int(c.get("score") or 0), default=None)
+
+@dataclass(frozen=True)
+class Selection:
+    """What an acquisition takes from the sources found (Phase 36, §52.12): ``decision`` ``acquire``, ``temporary``
+    (a temporary fallback the profile allows: acquired, then kept on the upgrade watchlist), ``ask`` (a person
+    chooses) or ``none``; ``entry`` the source to request for ``acquire`` and ``temporary``."""
+
+    decision: str
+    entry: dict[str, Any] | None
+    reason: str | None = None
+    suggested: dict[str, Any] | None = (
+        None  # for ``ask``: the best alternative, shown to the person who decides
+    )
+
+
+def select_source(
+    m: MissingRecording, profile: EffectiveProfile | None, *, confirmed: bool = False
+) -> Selection:
+    """The source to request. Without a quality profile the best match, as before; with one, Sonara Quality's
+    ``candidates.select_for_acquisition`` decides from the sources' claimed quality (strict and acceptable-only
+    profiles take nothing less and keep the requirement unresolved). A person confirming an "ask" takes the best
+    alternative as a temporary fallback (Quality's next assessment confirms or clears it). While Quality's selection
+    isn't built, the best match wins."""
+    best = best_candidate(m)
+    if profile is None or profile.profile_id is None or best is None:
+        return Selection("acquire" if best else "none", best)
+    from sonara.services.quality.base import NotSupported as QualityNotSupported
+    from sonara.services.quality.collections import upgrades_seam
+
+    try:
+        chosen = upgrades_seam("candidates", "select_for_acquisition")(_usable(m), profile)
+    except QualityNotSupported:
+        return Selection("acquire", best)
+    decision, entry, reason = chosen.get("decision"), chosen.get("entry"), chosen.get("reason")
+    alternatives = [a.get("entry") for a in chosen.get("alternatives") or [] if isinstance(a, dict)]
+    suggested = next((a for a in alternatives if isinstance(a, dict)), None)
+    if decision == "ask" and confirmed:
+        entry, decision = suggested, "temporary" if suggested is not None else "none"
+    if decision in ("acquire", "temporary") and isinstance(entry, dict):
+        return Selection(str(decision), entry, reason)
+    if decision == "ask":
+        return Selection("ask", None, reason or "The quality profile asks a person to choose.", suggested)
+    return Selection("none", None, reason or "No source meets the collection's quality profile.")
 
 
 def _quality_profile(db: Session, collection: Collection | None) -> EffectiveProfile | None:
@@ -508,14 +540,23 @@ def request(db: Session, user: User | None, missing: MissingRecording, *, automa
             defer(db, m, room, collection)
             return _answer(m, room.message, outcome="deferred", deferred=room.reason)
     profile = _quality_profile(db, collection)
-    best = best_candidate(m, profile)
+    chosen = select_source(m, profile, confirmed=confirmed)
     stale = m.last_searched_at is None or m.last_searched_at < utcnow() - SEARCH_AGAIN
     searched = False
-    if best is None and allow_search and (stale or not automatic):
+    if chosen.decision == "none" and not _usable(m) and allow_search and (stale or not automatic):
         search(db, m, any_source=False if automatic else acquisition.admin_any_source(db, requester))
-        searched, best = True, best_candidate(m, profile)
+        searched, chosen = True, select_source(m, profile, confirmed=confirmed)
+    best = chosen.entry
+    if chosen.decision == "ask":
+        m.status = "review"
+        m.failure = {**{k: v for k, v in (m.failure or {}).items() if k == "rejected_track_ids"}, "kind": "candidate",
+                     "message": chosen.reason, "quality": True, "url": (chosen.suggested or {}).get("url"),
+                     "score": (chosen.suggested or {}).get("score"), "at": utcnow().isoformat()}  # fmt: skip
+        db.flush()
+        missing_service.review_changed(db, m, kind="candidate")
+        return _answer(m, chosen.reason, outcome="review", searched=searched)
     if best is None and _usable(m):
-        return _answer(m, "No source meets the collection's quality profile.", outcome="no_source",
+        return _answer(m, chosen.reason or "No source meets the collection's quality profile.", outcome="no_source",
                        searched=searched)  # fmt: skip
     if best is None:
         return _answer(m, _no_source(m), outcome="no_source" if searched or not allow_search else "not_searched",
@@ -541,9 +582,13 @@ def request(db: Session, user: User | None, missing: MissingRecording, *, automa
         item.status = "interested"
     eff = priority.effective(m, priority.requirement_overrides(db, [m.id]).get(m.id))
     try:
+        origin = _origin(collection, m, automatic)
+        if chosen.decision == "temporary":
+            origin["quality_fallback"] = (
+                True  # on arrival: Sonara Quality's watchlist (watch.fallback_acquired)
+            )
         wishlist.acquire(db, requester, item, str(best["url"]), automatic=automatic, strict_sources=automatic,
-                         origin=_origin(collection, m, automatic), priority=priority.job_priority(eff),
-                         force_approval=mode == "ask")  # fmt: skip
+                         origin=origin, priority=priority.job_priority(eff), force_approval=mode == "ask")  # fmt: skip
     except (Forbidden, Conflict) as exc:
         if not automatic:
             raise

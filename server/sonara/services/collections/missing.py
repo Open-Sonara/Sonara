@@ -930,7 +930,8 @@ def announce(db: Session, satisfied: dict[uuid.UUID, list[_Satisfied]], *, acqui
 def _quality_of(db: Session, collection: Collection, items: list[_Satisfied]) -> None:
     """Phase 36: what arrived is judged against this collection's own quality profile (QD7: one missing recording
     serves every collection, each with its own profile); below the quality wanted it stays owned. Recordings that
-    arrived as a temporary fallback go on Sonara Quality's watchlist when the profile asks for that."""
+    arrived as a temporary fallback (chosen as one, or measured as one under a profile that settles for it) go on
+    Sonara Quality's watchlist."""
     from sonara.services.quality import collections as quality_collections
 
     reqs = [r for r in (db.get(CollectionRequirement, i.requirement_id) for i in items)
@@ -941,9 +942,14 @@ def _quality_of(db: Session, collection: Collection, items: list[_Satisfied]) ->
         r.quality_state = states.get(r.id)
         r.satisfaction = "owned_quality_fail" if r.quality_state == "below_quality" else "owned"
     db.flush()
-    acquired = [i.track_id for i in items if i.job_id is not None]
-    if acquired:
-        quality_collections.after_acquired(db, collection, acquired)
+    arrived = [i for i in items if i.job_id is not None]
+    if arrived:
+        fallbacks: dict[uuid.UUID, dict[str, Any] | None] = {}
+        for i in arrived:  # the acquisition took it as a temporary fallback (acquire.select_source)
+            job = db.get(DownloadJob, i.job_id)
+            if job is not None and (job.origin or {}).get("quality_fallback"):
+                fallbacks[i.track_id] = dict(job.origin or {})
+        quality_collections.after_acquired(db, collection, [i.track_id for i in arrived], fallbacks=fallbacks)
 
 
 _REVIEW_BATCH = "collections_review_batch"

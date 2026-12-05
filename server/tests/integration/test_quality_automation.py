@@ -415,6 +415,89 @@ def test_use_this_one_for_my_collection_repoints_without_merging(admin: ApiClien
         qc.request_upgrade(db, me, collection, alpha)  # no longer one the collection owns
 
 
+def test_acquisitions_follow_the_collections_quality_profile(admin: ApiClient, db: Session, lib: dict[str, Any],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.models import MissingRecording
+    from sonara.services.collections import acquire
+    from sonara.services.external_discovery import wishlist
+    from sonara.services.quality import candidates
+
+    profile = _qprofile(db, "Lossless wanted")
+    cid = _collection(admin, "Wanted lossless")
+    _use_profile(admin, cid, _cprofile(admin, {"profile_id": str(profile.id)}))
+    collection = db.get(Collection, cid)
+    assert collection is not None
+    source = {"url": "https://www.youtube.com/watch?v=qcfallback1", "authorized": True, "score": 95, "fits": True,
+              "title": "Mirage"}  # fmt: skip
+    m = MissingRecording(identity_key="ext:qc-acquire", title="Mirage", artist_name="Desert Lights",
+                         source_candidates=[source], last_searched_at=utcnow())  # fmt: skip
+    db.add(m)
+    db.commit()
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        wishlist, "acquire", lambda db, user, item, url, **kw: asked.append({"url": url, **kw})
+    )
+    answer: dict[str, Any] = {"decision": "ask", "entry": None, "alternatives": [{"entry": source, "tier": None}],
+                              "reason": "The profile asks before accepting less than its preferred quality."}  # fmt: skip
+    monkeypatch.setattr(candidates, "select_for_acquisition", lambda found, p: answer, raising=False)
+    me = _user(db)
+    # "ask before a fallback": a person chooses; nothing is requested
+    result = acquire.request(db, me, m, collection=collection)
+    assert result["outcome"] == "review" and m.status == "review" and m.failure["quality"] is True
+    assert m.failure["url"] == source["url"]  # the person sees the source it would take
+    assert asked == []
+    # the person confirms: the best alternative is taken as a temporary fallback, and the download says so
+    acquire.request(db, me, m, collection=collection, confirmed=True)
+    assert asked[0]["url"] == source["url"] and asked[0]["origin"]["quality_fallback"] is True
+    assert asked[0]["origin"]["collection_id"] == str(cid)
+    # nothing the profile accepts: the requirement stays unresolved, with Quality's reason
+    answer.update(decision="none", alternatives=[], reason="No authorized source meets the quality profile.")
+    m.status = "missing"
+    result = acquire.request(db, me, m, collection=collection)
+    assert (
+        result["outcome"] == "no_source"
+        and result["message"] == "No authorized source meets the quality profile."
+    )
+    assert len(asked) == 1
+
+
+def test_temporary_fallbacks_that_arrive_go_on_the_watchlist(admin: ApiClient, db: Session, lib: dict[str, Any],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.quality import tiers, watch
+
+    alpha, bravo = _tid(lib, "Alpha"), _tid(lib, "Bravo")
+    profile = _qprofile(db, "Temporary fallbacks")
+    profile.settings = {"fallback": {"mode": "temporary"}}
+    db.commit()
+    cid = _collection(admin, "Arrivals")
+    _use_profile(admin, cid, _cprofile(admin, {"profile_id": str(profile.id)}))
+    collection = db.get(Collection, cid)
+    assert collection is not None
+    origin = {"kind": "collection", "collection_id": str(cid), "quality_fallback": True}
+    # QU's watch.fallback_acquired isn't on this branch: nothing happens, nothing fails
+    assert qc.after_acquired(db, collection, [alpha], fallbacks={alpha: origin}) == 0
+    calls: list[tuple[uuid.UUID, Any, Any]] = []
+
+    def fallback_acquired(
+        db: Session, track_id: uuid.UUID, *, collection_id: Any = None, origin: Any = None
+    ) -> Any:
+        calls.append((track_id, collection_id, origin))
+        return SimpleNamespace(id=uuid.uuid4())
+
+    monkeypatch.setattr(watch, "fallback_acquired", fallback_acquired, raising=False)
+    # chosen as a temporary fallback, and measured as one under a profile that settles for temporary fallbacks
+    monkeypatch.setattr(
+        tiers, "evaluate", lambda facts, p: qc._ev("temporary" if facts.track_id == bravo else "preferred")
+    )
+    assert qc.after_acquired(db, collection, [alpha, bravo], fallbacks={alpha: origin}) == 2
+    assert calls == [(alpha, cid, origin), (bravo, cid, None)]
+    # a strict profile takes no fallback by itself: only what the acquisition chose
+    profile.settings = {"fallback": {"mode": "strict"}}
+    db.commit()
+    calls.clear()
+    assert qc.after_acquired(db, collection, [bravo]) == 0 and calls == []
+
+
 # --- notifications and reports ---------------------------------------------------------------------------------------
 
 

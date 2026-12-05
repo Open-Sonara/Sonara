@@ -367,7 +367,7 @@ Unique `(task_name, entity_id)` (nulls not distinct).
 | message | text null | the last progress or (redacted) error message |
 | result_track_id | uuid FK tracks null (set null) | the track the download became; the file is found through the track (there is no `result_audio_file_id`) |
 | result_path / media / result_video_id | | where the result landed, `audio` or `video`, the music video it became |
-| origin | jsonb null | who asked beyond the person (Collections, Sonara Flow, Sonara Quality's upgrades: `{"kind": "quality_upgrade", ...}`) |
+| origin | jsonb null | who asked beyond the person (Collections, Sonara Flow, Sonara Quality's upgrades: `{"kind": "quality_upgrade", ...}`); a Collections acquisition Sonara Quality took as a temporary fallback adds `quality_fallback: true` (on arrival the recording goes on the upgrade watchlist) |
 | split | jsonb null | splitting a long download into tracks |
 | created_at / started_at / finished_at / updated_at | | |
 
