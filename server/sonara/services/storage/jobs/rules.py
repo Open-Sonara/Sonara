@@ -60,6 +60,10 @@ def validate(db: Session, rule: StorageRoutingRule) -> None:
     if location.mode != "read_write":
         raise ValidationFailed({"location_id": [f"“{location.name}” is read-only: nothing can be put there"]})
     provider = db.get(StorageProvider, location.provider_id)
+    if rule.content_type == "audio_backups" and location.purpose == "library":
+        # Phase 36: backups of replaced audio assets (Sonara Quality) never go into a library
+        raise ValidationFailed({"location_id": [f"“{location.name}” holds a library: backups of replaced audio need a "
+                                                "general-purpose location"]})  # fmt: skip
     if rule.action == "place":
         if rule.schedule is not None:
             raise ValidationFailed(

@@ -126,8 +126,9 @@ describe("quality navigation", () => {
     expect(visibleSections(user("library.view"))).toEqual([]);
     for (const key of BUILT_PAGES) expect(all.has(key)).toBe(true);
     expect(visibleSections(user("quality.use", "system.manage"), new Set())).toEqual([]);
-    // QU's pages
-    for (const key of ["upgrades", "fallbacks", "watchlist", "mastering"] as const) expect(BUILT_PAGES.has(key)).toBe(true);
+    // QU's pages and QS's Storage optimization
+    for (const key of ["upgrades", "fallbacks", "watchlist", "mastering", "storage"] as const) expect(BUILT_PAGES.has(key)).toBe(true);
+    expect(visibleSections(user("quality.use")).map((s) => s.key)).toContain("storage");
   });
 
   it("lists built sections in order, hiding administrator ones without system.manage", () => {
@@ -189,10 +190,9 @@ describe("quality live updates", () => {
 });
 
 describe("the track page's Quality section", () => {
-  it("shows only available parts: QP's profile part and QU's upgrades are among them", () => {
+  it("shows only available parts: QP's profile, QU's upgrades and QS's storage and playback among them", () => {
     expect(QUALITY_PARTS.map((p) => p.heading)).toHaveLength(5);
-    expect(availableParts().map((p) => p.heading)).toContain("Quality profile");
-    expect(availableParts().map((p) => p.heading)).toContain("Upgrades");
+    for (const heading of ["Quality profile", "Upgrades", "Storage and playback"]) expect(availableParts().map((p) => p.heading)).toContain(heading);
     expect(availableParts()).toEqual(QUALITY_PARTS.filter((p) => p.available));
   });
 

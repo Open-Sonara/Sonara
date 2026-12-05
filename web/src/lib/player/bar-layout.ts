@@ -1,4 +1,5 @@
 import { codecName } from "@/lib/library/track-mapping";
+import { deliveredLossless, hiResDelivery, type DeliveredQuality } from "@/lib/player/sound";
 
 /**
  * The player bar's right-hand controls, grouped [video?, Now playing, Lyrics, Queue] · [Devices] · [Volume] ·
@@ -46,18 +47,25 @@ export function collapsedControls(width: number, options: { video: boolean; devi
   return collapsed;
 }
 
-/** A short, never-truncated quality label: "FLAC 16/44.1", "FLAC 44.1", "MP3 320", "Opus 160". */
-export function qualityShort(info: { codec: string; bitrate_kbps: number | null; lossless: boolean; sample_rate_hz: number | null; transcoded: boolean; bit_depth?: number | null }): string {
+/**
+ * A short, never-truncated quality label: "FLAC 16/44.1", "FLAC 44.1", "MP3 320", "Opus 160". Depth and rate only for
+ * a lossless delivery (the original, or ALAC sent as FLAC); a lossy one shows its bitrate (Phase 36: never the
+ * original's depth and rate).
+ */
+export function qualityShort(info: DeliveredQuality): string {
   const name = codecName(info.codec);
   const khz = info.sample_rate_hz ? String(Math.round(info.sample_rate_hz / 100) / 10) : null;
-  if (info.lossless && !info.transcoded) {
+  if (deliveredLossless(info)) {
     if (info.bit_depth && khz) return `${name} ${info.bit_depth}/${khz}`;
     return khz ? `${name} ${khz}` : name;
   }
   return info.bitrate_kbps ? `${name} ${Math.round(info.bitrate_kbps)}` : name;
 }
 
-/** Whether a lossless stream counts as hi-res (more than 16 bits or more than 48 kHz). */
-export function isHiRes(info: { lossless: boolean; transcoded: boolean; sample_rate_hz: number | null; bit_depth?: number | null }): boolean {
-  return info.lossless && !info.transcoded && ((info.bit_depth ?? 0) > 16 || (info.sample_rate_hz ?? 0) > 48_000);
+/**
+ * Whether a stream counts as Hi-Res: a lossless delivery above 16 bits or 48 kHz, never a lossy one and never one
+ * whose source analysis found signs of a lossy origin (`hiResDelivery` in `sound.ts`, which Sonara Desktop shares).
+ */
+export function isHiRes(info: Pick<DeliveredQuality, "lossless" | "transcoded" | "sample_rate_hz" | "bit_depth" | "authenticity"> & { codec?: string }): boolean {
+  return hiResDelivery({ codec: info.codec ?? "", bitrate_kbps: null, ...info });
 }

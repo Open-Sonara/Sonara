@@ -27,6 +27,7 @@ import {
   setMediaPositionState,
 } from "@/lib/player/media-session";
 import {
+  connectionMetered,
   crossfadeStartAt,
   currentConnection,
   normalizationGain,
@@ -351,7 +352,13 @@ export function AudioEngine() {
 
     // ----- loading -----
     const urlFor = (entry: QueueEntry, proxy = false, purpose?: StreamPurpose) => {
-      const url = streamUrlWith(entry.track.segment?.source_stream_url ?? entry.track.stream_url, { formats: settings().formats, deviceId: useConnectStore.getState().deviceId, purpose });
+      // Phase 36: `metered=` lets the "automatic" playback mode stream at data saver on a metered connection.
+      const url = streamUrlWith(entry.track.segment?.source_stream_url ?? entry.track.stream_url, {
+        formats: settings().formats,
+        deviceId: useConnectStore.getState().deviceId,
+        purpose,
+        metered: connectionMetered(currentConnection()),
+      });
       return proxy ? withProxy(url) : url;
     };
     /**
@@ -797,23 +804,25 @@ export function AudioEngine() {
       store().setStatus("buffering");
       const formats = settings().formats.join(",");
       const deviceId = useConnectStore.getState().deviceId;
+      const metered = connectionMetered(currentConnection());
       void tracksApi
-        .streamInfo(streamTrackId(src) ?? entry.track.id, { formats: formats || undefined, device_id: deviceId ?? undefined })
+        .streamInfo(streamTrackId(src) ?? entry.track.id, { formats: formats || undefined, device_id: deviceId ?? undefined, metered: metered || undefined })
         .then(
           (info) => {
             rememberStreamLimits(info);
-            return { delivery: info.delivery ?? null, availability: info.availability ?? null, denial: null };
+            // Phase 36: the preferred file can't be reached and the server now streams another version.
+            return { delivery: info.delivery ?? null, availability: info.availability ?? null, denial: null, fallback: info.fallback_reason === "preferred_unreachable" };
           },
           (error: unknown) => {
             const apiError = isApiError(error) ? error : null;
-            return { delivery: null, availability: availabilityFromError(apiError), denial: denialFromError(apiError) };
+            return { delivery: null, availability: availabilityFromError(apiError), denial: denialFromError(apiError), fallback: false };
           },
         )
-        .then(({ delivery, availability, denial }) => {
+        .then(({ delivery, availability, denial, fallback }) => {
           // The listener moved on meanwhile: nothing to do for this deck.
           if (d !== deck() || d.uid !== uid) return;
           d.recovering = false;
-          const action = decideRecovery({ proxied: isProxied(src), started, attempts: d.recoveries, delivery, availability: availability ?? entry.track.availability ?? null, denial });
+          const action = decideRecovery({ proxied: isProxied(src), started, attempts: d.recoveries, delivery, availability: availability ?? entry.track.availability ?? null, denial, fallback });
           if (action.kind === "denied") return deny(entry, action.denial, action.skip);
           if (action.kind === "skip") return skip(entry, action.reason);
           if (action.kind === "fail") return fail(d);

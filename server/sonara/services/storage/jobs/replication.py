@@ -241,11 +241,14 @@ def _replicate_video(db: Session, job: StorageReplicationJob, item: StorageJobIt
 
 
 def _replicate_variant(db: Session, job: StorageReplicationJob, item: StorageJobItem) -> int:
-    """Copy a stored streaming variant from one of its present copies (verified copies first)."""
+    """Copy a stored streaming variant from one of its present copies (verified copies first). An outdated variant,
+    or one of a retired file, is skipped (Phase 36: never replicated; a current one is made instead)."""
     try:
         destination = common.check_destination(db, job)
     except Conflict as exc:
         raise PauseJob(exc.message) from None
+    if not _variant_current(db, item.asset_id):
+        raise ItemSkipped("The variant is outdated or its file was replaced; it isn't copied.")
     failed = _existing(db, "variant", item.asset_id, destination)
     sources = list(db.scalars(select(MediaAssetLocation).where(
         MediaAssetLocation.asset_type == "variant", MediaAssetLocation.asset_id == item.asset_id,
@@ -273,6 +276,17 @@ def _replicate_variant(db: Session, job: StorageReplicationJob, item: StorageJob
         return size
     raise last or ProviderUnavailable("No copy of this variant can be read right now.",
                                       location_id=item.source_location_id)  # fmt: skip
+
+
+def _variant_current(db: Session, variant_id: uuid.UUID) -> bool:
+    from sonara.models import AudioFile, AudioVariant
+    from sonara.services.storage import variants as stored
+
+    variant = db.get(AudioVariant, variant_id)
+    audio = db.get(AudioFile, variant.audio_file_id) if variant is not None else None
+    if variant is None or audio is None or audio.status == "retired":
+        return False
+    return stored.is_current(variant, audio, stored.profile(db, variant.profile_key))
 
 
 # --- on-import replication ----------------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ from sonara.schemas.common import UTCDateTime
 
 Action = Literal["place", "replicate", "migrate"]
 RoutableType = Literal["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups",
-                       "acquisition_temp", "transcode_cache"]  # fmt: skip
+                       "acquisition_temp", "transcode_cache", "audio_backups"]  # fmt: skip
 Role = Literal["secondary", "backup", "replica"]
 Schedule = Literal["on_import", "hourly", "daily", "weekly"]
 VerifyMode = Literal["checksum", "size"]

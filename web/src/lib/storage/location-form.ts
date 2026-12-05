@@ -399,7 +399,7 @@ export function validateWhere(where: WhereDraft, kind: StorageKind): FieldErrors
 // --- options ------------------------------------------------------------------------------------------------------
 
 /** Content types a location can hold (contract §10). The rest are explained, never offered. */
-const ROUTABLE_ANYWHERE: StorageContentType[] = ["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups"];
+const ROUTABLE_ANYWHERE: StorageContentType[] = ["audio", "lossless", "archived", "video", "album_artwork", "artist_artwork", "backups", "audio_backups"];
 const LOCAL_ONLY: StorageContentType[] = ["acquisition_temp", "transcode_cache"];
 
 export function routableContentTypes(kind: StorageKind): StorageContentType[] {

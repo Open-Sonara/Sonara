@@ -257,6 +257,7 @@ describe("options and location bodies", () => {
   it("offers only content each kind of location can hold, and says why the rest can't be chosen", () => {
     expect(routableContentTypes("s3")).not.toContain("transcode_cache");
     expect(routableContentTypes("local")).toContain("acquisition_temp");
+    expect(routableContentTypes("s3")).toContain("audio_backups"); // Phase 36: backups of replaced audio
     for (const kind of ["s3", "local", "module"] as const) {
       expect(routableContentTypes(kind)).not.toContain("lyrics");
       expect(routableContentTypes(kind)).not.toContain("analysis");

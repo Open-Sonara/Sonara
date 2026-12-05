@@ -4,6 +4,7 @@ import { SettingsSection } from "@/components/settings/settings-section";
 import { LyricsDisplayFields } from "@/components/settings/lyrics-display-fields";
 import { SoundSettings } from "@/components/settings/sound-settings";
 import { StreamingQualityForm } from "@/components/settings/streaming-quality";
+import { PlaybackModeForm } from "@/components/settings/playback-mode";
 import { OfflineSettingsSection } from "@/components/offline/offline";
 import { StreamCacheSettings } from "@/components/offline/stream-cache-settings";
 import { VersionPreferencesSection } from "@/components/versions/version-settings";
@@ -15,6 +16,7 @@ export default function PlaybackSettingsPage() {
   if (!preferences) return <Skeleton className="h-96 rounded-2xl" />;
   return (
     <div className="grid min-w-0 gap-6">
+      <PlaybackModeForm preferences={preferences} />
       <StreamingQualityForm preferences={preferences} />
       <SoundSettings />
       <SettingsSection title="Lyrics" description="Where the lyrics button opens lyrics, and how the full lyrics view looks. These are yours: nobody else sees them.">

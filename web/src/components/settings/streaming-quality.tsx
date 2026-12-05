@@ -16,6 +16,7 @@ import { CUSTOM_BITRATES, QUALITY_CHOICES, snapBitrate, type QualityDraft } from
 import { validateCustomBitrate } from "@/lib/utils/validation";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { useDeviceWords } from "@/lib/desktop/use-device-words";
+import { PLAYBACK_MODE_LABELS, readPlaybackMode } from "@/lib/quality/streaming";
 
 const CODECS: { value: "server" | TranscodeCodec; label: string }[] = [
   { value: "server", label: "The server’s choice" },
@@ -78,6 +79,8 @@ export function StreamingQualityForm({ preferences }: { preferences: Preferences
   const [remote, setRemote] = useState<QualityDraft>(initialRemote);
   const [errors, setErrors] = useState<{ local: string | null; remote: string | null }>({ local: null, remote: null });
   const dirty = !sameDraft(local, initialLocal) || !sameDraft(remote, initialRemote);
+  // Phase 36: a playback mode other than Custom picks the quality; these apply in Custom (and on older servers).
+  const mode = readPlaybackMode(preferences.preferences).mode;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -112,6 +115,11 @@ export function StreamingQualityForm({ preferences }: { preferences: Preferences
           </Button>
         }
       >
+        {mode !== "custom" && (
+          <p role="status" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm" data-testid="mode-overrides-quality">
+            Your playback quality mode is {PLAYBACK_MODE_LABELS[mode]}: it picks the quality now. The qualities here apply when the mode is Custom.
+          </p>
+        )}
         <div className="flex items-start gap-2.5 rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           <p>

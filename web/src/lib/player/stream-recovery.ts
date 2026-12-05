@@ -12,6 +12,9 @@
  * - Phase 34: a stream the server refused (an allowance used up, a stream limit, a protective action, suspended cloud
  *   playback) is never retried: the player says why, then skips to the next track when another one may still play
  *   (music stored on the server), or stops.
+ * - Phase 36: when every copy of the track's preferred file can't be reached (a storage outage) and the server now
+ *   streams another version of the recording, the same stream URL is loaded again and carries on from the same
+ *   position. Servers that can do that name the file they send in /stream-info (`audio_file_id`).
  * - Everything else (local files, decode errors) keeps the existing error.
  *
  * Pure decisions here; the audio engine does the work.
@@ -49,8 +52,8 @@ export function streamTrackId(url: string): string | null {
  * stream was already proxied, or the server enforces playback limits (Phase 34; learnt from /stream-info): servers
  * that store everything locally and limit nothing keep exactly the old behaviour.
  */
-export function shouldInvestigate(track: { availability?: Availability }, src: string | null | undefined, enforcing = streamLimits().enforcing): boolean {
-  return track.availability !== undefined || isProxied(src) || enforcing;
+export function shouldInvestigate(track: { availability?: Availability }, src: string | null | undefined, enforcing = streamLimits().enforcing, alternates = serverPlaysAlternates()): boolean {
+  return track.availability !== undefined || isProxied(src) || enforcing || alternates;
 }
 
 // --- Phase 34: playback limits ------------------------------------------------------------------------------------
@@ -124,14 +127,18 @@ interface StreamLimits {
 }
 
 let limits: StreamLimits = { enforcing: false, prefetchAllowed: true, qualityHint: null };
+/** Phase 36: the server plays another version of a recording when its preferred one can't be reached. */
+let alternates = false;
 
 export function streamLimits(): StreamLimits {
   return limits;
 }
 
-/** Remembers the limits a /stream-info answer carries (servers that enforce nothing leave them out). */
-export function rememberStreamLimits(info: Pick<StreamInfo, "prefetch_allowed" | "quality_hint"> | null | undefined): void {
+/** Remembers the limits a /stream-info answer carries (servers that enforce nothing leave them out), and (Phase 36)
+ * whether the server plays another version of a recording when the preferred one can't be reached. */
+export function rememberStreamLimits(info: Pick<StreamInfo, "prefetch_allowed" | "quality_hint" | "audio_file_id"> | null | undefined): void {
   if (!info) return;
+  alternates = info.audio_file_id !== undefined;
   if (info.prefetch_allowed === undefined) {
     limits = { enforcing: false, prefetchAllowed: true, qualityHint: null };
     return;
@@ -148,6 +155,15 @@ export function noteStreamInfoError(error: { code?: string; message?: string } |
 /** Clears what was learnt (sign-out, another server). */
 export function forgetStreamLimits(): void {
   limits = { enforcing: false, prefetchAllowed: true, qualityHint: null };
+  alternates = false;
+}
+
+// --- Phase 36: another version of the recording -------------------------------------------------------------------
+
+/** Whether the server plays another asset of a recording when its preferred one can't be reached (learnt from
+ * /stream-info, which names the asset it sends on such servers). */
+export function serverPlaysAlternates(): boolean {
+  return alternates;
 }
 
 /** Whether the player may load the next track ahead of time. */
@@ -168,6 +184,8 @@ export interface FailureFacts {
   availability: Availability | null;
   /** Phase 34: the server refused the stream on purpose (from the /stream-info error), or null. */
   denial?: Denial | null;
+  /** Phase 36: the preferred file can't be reached and the server now streams another version (from /stream-info). */
+  fallback?: boolean;
 }
 
 export type Recovery =
@@ -182,6 +200,8 @@ export function decideRecovery(f: FailureFacts): Recovery {
   if (f.denial) return { kind: "denied", denial: f.denial, skip: SKIPPABLE.has(f.denial.code) };
   if (f.availability === "unavailable" || f.availability === "archived") return { kind: "skip", reason: f.availability };
   if (f.attempts >= MAX_RECOVERIES) return { kind: "fail" };
+  // The same URL now gets another version of the recording (the server chooses at each request).
+  if (f.fallback) return { kind: "reload" };
   if ((f.delivery === "direct" || f.delivery === "gateway") && !f.proxied) return f.started && f.attempts === 0 ? { kind: "reload" } : { kind: "proxy" };
   if ((f.delivery === "proxied" || f.proxied) && f.started && f.attempts === 0) return { kind: "reload" };
   return { kind: "fail" };

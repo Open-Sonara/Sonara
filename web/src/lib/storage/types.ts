@@ -24,10 +24,11 @@ export type StorageCapability =
   | "checksum_sha256" | "content_md5" | "presigned_urls" | "cors_config" | "versioning" | "storage_classes"
   | "archive_restore" | "usage_report" | "event_notifications" | "conditional_write";
 
-/** Content types that routing rules and locations accept (contract §10). */
+/** Content types that routing rules and locations accept (contract §10; Phase 36: `audio_backups`, the backups of
+ * replaced audio that Sonara Quality keeps). */
 export type StorageContentType =
   | "audio" | "lossless" | "archived" | "video" | "album_artwork" | "artist_artwork" | "backups" | "lyrics"
-  | "analysis" | "waveform" | "acquisition_temp" | "transcode_cache" | "module_assets";
+  | "analysis" | "waveform" | "acquisition_temp" | "transcode_cache" | "module_assets" | "audio_backups";
 
 export interface FlavorField {
   key: string;
@@ -234,6 +235,8 @@ export interface StorageLocation {
   enforcement?: EnforcementMatrix;
   /** Phase 34: an exhausted allowance may switch playback to this location (absent on older servers). */
   paid_fallback?: boolean;
+  /** Phase 36: false makes it backup-only: playback never reads from it on its own (absent on older servers: true). */
+  playback_allowed?: boolean;
   health: LocationHealth;
   capabilities: Partial<Record<StorageCapability, boolean>>;
   used_bytes: number | null;
@@ -281,6 +284,8 @@ export interface LocationIn {
   name: string;
   /** Phase 34: an exhausted allowance may switch playback to this location. */
   paid_fallback?: boolean;
+  /** Phase 36: false makes it backup-only (refused for a library location). */
+  playback_allowed?: boolean;
   purpose?: LocationPurpose;
   bucket?: string | null;
   prefix?: string;

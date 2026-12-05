@@ -4,4 +4,4 @@
  */
 import type { QualityPageKey } from "../nav";
 
-export const BUILT: readonly QualityPageKey[] = [];
+export const BUILT: readonly QualityPageKey[] = ["storage"];

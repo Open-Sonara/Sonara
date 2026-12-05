@@ -43,6 +43,10 @@ Purpose = Annotated[
     Query(description="stream (playing now), prefetch (the next track, preloaded), offline (an offline download) "
                       "or sync (a library sync)"),
 ]  # fmt: skip
+# Phase 36: the client says its connection is metered or saves data (the "automatic" playback mode then streams at
+# data saver; other modes ignore it).
+Metered = Annotated[bool, Query(description="The client's connection is metered or saves data (the automatic "
+                                            "playback mode then uses data saver)")]  # fmt: skip
 Viewer = Annotated[User, Depends(require("library.view"))]
 Streamer = Annotated[User, Depends(require("library.stream"))]
 StorageManager = Annotated[User, Depends(require("storage.manage"))]
@@ -115,6 +119,7 @@ def stream_track(
     ] = False,
     purpose: Purpose = "stream",
     codec: Codec = None,
+    metered: Metered = False,
 ) -> Response:
     """The original file, or a cached transcode when the browser can't play it or a lower quality was asked for.
 
@@ -128,6 +133,11 @@ def stream_track(
     ``X-Sonara-Media-Key``; ``If-None-Match`` listing it answers ``304`` (nothing is sent). Copies are chosen for
     where the client is (each location's routing preference), and a stored variant is sent instead of an on-demand
     transcode when one is current (``X-Sonara-Variant``). ``codec`` applies to ``quality=custom``.
+
+    Phase 36: the asset comes from the playback selection (the preferred asset; another present asset of the recording
+    when every copy of it is unreachable and the listener's mode allows it; never a retired asset or a backup-only
+    copy), and the listener's playback mode picks the quality when none is asked for (``metered``: the client's
+    hint for the automatic mode). ``/stream-info`` says which asset and why.
     """
     track = browse.get_track(db, track_id)
     from sonara.services.compilations import service as compilations
@@ -140,7 +150,7 @@ def stream_track(
                             headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"})  # fmt: skip
     response: Response = streaming.respond(db, track, request, user=user, quality=quality, bitrate=bitrate,
                                            formats=formats, device_id=device_id, proxy=proxy, purpose=purpose,
-                                           codec=codec if quality == "custom" else None)  # fmt: skip
+                                           codec=codec if quality == "custom" else None, metered=metered)  # fmt: skip
     return response
 
 
@@ -183,6 +193,24 @@ class StreamInfoOut(Schema):
     media_key: str
     variant: str | None = Field(default=None, exclude_if=_absent)
     network: Literal["local", "remote"] | None = Field(default=None, exclude_if=_absent)
+    # Phase 36 (Sonara Quality): the asset whose bytes are sent (another asset of the recording on a fallback, or the
+    # previous asset's stored variant while a promoted asset's are being made), the bit depth of a lossless delivery
+    # (None for a lossy one), whether that lossless source is verified lossless (decisions 5) and, when analysed,
+    # its authenticity verdict; whether it's a fallback and why; the listener's playback mode.
+    audio_file_id: uuid.UUID
+    bit_depth: int | None = None
+    verified_lossless: bool = False
+    authenticity: (
+        Literal["no_indicators", "possible_lossy_origin", "likely_lossy_origin", "confirmed_by_source",
+                "not_assessable"] | None
+    ) = Field(default=None, exclude_if=_absent)  # fmt: skip
+    fallback: bool = False
+    fallback_reason: Literal["preferred_unreachable", "previous_variant"] | None = Field(
+        default=None, exclude_if=_absent
+    )
+    mode: Literal["original", "highest_compatible", "balanced", "data_saver", "automatic", "custom"] = (
+        "custom"
+    )
 
 
 def _storage_fields(
@@ -204,15 +232,17 @@ def _storage_fields(
 
 
 def _enforcement_fields(db: DB, request: Request, user: User, track_id: uuid.UUID, audio: Any, accept: set[str] | None,
-                        *, transcoding: bool, device_id: uuid.UUID | None) -> dict[str, Any]:  # fmt: skip
-    """Phase 34: the stream authorization step as a dry run (raises the refusal a stream would get)."""
+                        *, transcoding: bool, device_id: uuid.UUID | None,
+                        found: list[storage_media.Copy] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Phase 34: the stream authorization step as a dry run (raises the refusal a stream would get). ``found``: the
+    selected asset's stream copies (Phase 36's selection), else the asset's."""
     from sonara.services.storage import enforce
 
     guard = enforce.guard_for(db, request, user=user, device_id=device_id, asset=audio, track_id=track_id,
                               preview=True)  # fmt: skip
     if guard is None or not guard.enforcing:
         return {}
-    found = storage_media.copies(db, audio, purpose="stream")
+    found = list(found) if found is not None else storage_media.copies(db, audio, purpose="stream")
 
     def delivery_of(c: storage_media.Copy) -> str:
         if c.local_path is not None:
@@ -237,11 +267,17 @@ def stream_info(
     device_id: uuid.UUID | None = None,
     purpose: Purpose = "stream",
     codec: Codec = None,
+    metered: Metered = False,
 ) -> StreamInfoOut:
     """What a stream request would send, without sending it (for quality badges in the player, and for the player
     to decide what to do when a stream fails). Never contacts a storage provider. ``purpose`` is carried into
-    ``url`` when it isn't ``stream``."""
+    ``url`` when it isn't ``stream``.
+
+    Phase 36: the asset the same selection as ``/stream`` chose (``audio_file_id``, ``fallback``,
+    ``fallback_reason``), the truth about what's sent (``lossless`` only for a lossless delivery, ``bit_depth`` only
+    then, ``verified_lossless`` and ``authenticity`` from Sonara Quality's analysis) and the listener's ``mode``."""
     from sonara.services.library import media_key as keys
+    from sonara.services.quality import playback
 
     network = streaming.request_network(request)
     track = browse.get_track(db, track_id)
@@ -253,30 +289,40 @@ def stream_info(
         source = browse.get_track(db, virtual.source_track_id)
         audio = streaming.source_file(db, source)
         info = streaming.delivery(db, source, transcoding=True, formats=accept, network=network)
+        mode = playback.policy(db, user).mode
         return StreamInfoOut(url=f"/api/v1/tracks/{track_id}/stream", transcoded=False, quality="original",
                              codec=audio.codec, bitrate_kbps=audio.bitrate_kbps, lossless=audio.lossless,
                              sample_rate_hz=audio.sample_rate_hz, reason="segment",
                              media_key=keys.media_key(audio, f"seg{virtual.start_ms}-{virtual.end_ms}"),
+                             audio_file_id=audio.id, mode=mode,
+                             **playback.stream_facts(db, audio, lossless=bool(audio.lossless)),
                              **_storage_fields(db, user, info, network))  # fmt: skip
-    audio = streaming.primary_file(db, track)
+    chosen = playback.pick(db, user, track, network=network, metered=metered)
+    audio = chosen.audio
     limits = _enforcement_fields(
-        db, request, user, track.id, audio, accept, transcoding=False, device_id=device_id
+        db, request, user, track.id, audio, accept, transcoding=False, device_id=device_id, found=chosen.found
     )
     wanted = streaming.lower_quality(quality, limits.get("quality_hint"))
     choice = transcode.plan(db, user, audio, quality=wanted, bitrate=bitrate, accept=accept, device_id=device_id,
-                            network=network, codec=codec if quality == "custom" else None)  # fmt: skip
+                            network=network, codec=codec if quality == "custom" else None, metered=metered)  # fmt: skip
     info = streaming.delivery(db, track, transcoding=choice.transcode, formats=accept, network=network,
-                              profile_key=choice.profile_key)  # fmt: skip
+                              profile_key=choice.profile_key, pick=chosen)  # fmt: skip
+    sent = info.source or audio  # the previous asset when its stored variant is what's sent
+    lossless = choice.lossless if choice.transcode else bool(sent.lossless)
+    reason = "previous_variant" if info.source is not None else chosen.choice.fallback_reason
     params = {k: v for k, v in {"quality": quality, "bitrate": bitrate, "formats": formats, "device_id": device_id,
-                                 "codec": codec, "purpose": purpose if purpose != "stream" else None}.items()
+                                 "codec": codec, "purpose": purpose if purpose != "stream" else None,
+                                 "metered": "true" if metered else None}.items()
               if v is not None}  # fmt: skip
     query = ("?" + "&".join(f"{k}={v}" for k, v in params.items())) if params else ""
     return StreamInfoOut(
         url=f"/api/v1/tracks/{track_id}/stream{query}", transcoded=choice.transcode, quality=choice.quality,
-        codec=choice.codec, bitrate_kbps=choice.bitrate_kbps, lossless=choice.lossless,
+        codec=choice.codec, bitrate_kbps=choice.bitrate_kbps, lossless=lossless,
         sample_rate_hz=48000 if choice.transcode and choice.codec == "opus" else (
-            choice.sample_rate_hz if choice.transcode and choice.sample_rate_hz else audio.sample_rate_hz),
-        reason=choice.reason, media_key=keys.media_key(audio, choice.encoding),
+            choice.sample_rate_hz if choice.transcode and choice.sample_rate_hz else sent.sample_rate_hz),
+        reason=choice.reason, media_key=keys.media_key(sent, choice.encoding),
+        audio_file_id=sent.id, fallback=reason is not None, fallback_reason=reason, mode=chosen.policy.mode,
+        **playback.stream_facts(db, sent, lossless=lossless),
         **_storage_fields(db, user, info, network), **limits,
     )  # fmt: skip
 

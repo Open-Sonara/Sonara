@@ -46,6 +46,7 @@ function LocationRow({ location, flavors }: { location: StorageLocation; flavors
             <ToneBadge tone="neutral">{PURPOSE_LABELS[l.purpose]}</ToneBadge>
             <ToneBadge tone="neutral">{TIER_LABELS[l.tier]}</ToneBadge>
             {l.mode === "read_only" && <ToneBadge tone="neutral">Read-only</ToneBadge>}
+            {l.playback_allowed === false && <ToneBadge tone="neutral">Backup-only</ToneBadge>}
           </div>
           <p className="text-xs text-muted-foreground break-words">
             {providerLine(l.provider, flavors)}

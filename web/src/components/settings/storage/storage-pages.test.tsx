@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   directCheck: vi.fn(),
   mediaOrigins: vi.fn(),
   configureCors: vi.fn(),
+  updateLocation: vi.fn(),
 }));
 const probe = vi.hoisted(() => vi.fn());
 const settings = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
@@ -216,6 +217,36 @@ describe("location page", () => {
     const rule = JSON.parse(within(help).getByTestId("cors-rule").textContent ?? "[]") as { AllowedOrigins: string[]; AllowedMethods: string[] }[];
     expect(rule[0]).toMatchObject({ AllowedOrigins: [window.location.origin], AllowedMethods: ["GET", "HEAD"] });
     expect(within(help).getByRole("button", { name: "Copy the CORS rule" })).toBeInTheDocument();
+  });
+
+  it("makes a location backup-only (Phase 36), never a library one", async () => {
+    const user = userEvent.setup();
+    api.location.mockResolvedValue(location({ purpose: "general", playback_allowed: true }));
+    api.health.mockResolvedValue({ items: [] });
+    api.updateLocation.mockImplementation(async (_id: string, body: { playback_allowed: boolean }) => location({ purpose: "general", playback_allowed: body.playback_allowed }));
+    wrap(<LocationDetailPage id="loc1" />);
+    await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    const row = await screen.findByTestId("playback-allowed");
+    const toggle = within(row).getByRole("switch", { name: "Playback may read from here" });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(api.updateLocation).toHaveBeenCalledWith("loc1", { playback_allowed: false }));
+    expect(toasts.success).toHaveBeenCalledWith("This location is now backup-only: playback won’t read from it.");
+  });
+
+  it("keeps a library location playable, and hides the switch from older servers", async () => {
+    const user = userEvent.setup();
+    api.location.mockResolvedValue(location({ purpose: "library", playback_allowed: true }));
+    api.health.mockResolvedValue({ items: [] });
+    const { unmount } = wrap(<LocationDetailPage id="loc1" />);
+    await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    expect(within(await screen.findByTestId("playback-allowed")).getByRole("switch")).toBeDisabled();
+    unmount();
+    api.location.mockResolvedValue(location());
+    wrap(<LocationDetailPage id="loc1" />);
+    await user.click(await screen.findByRole("tab", { name: "Streaming" }));
+    await screen.findByTestId("direct-check-run");
+    expect(screen.queryByTestId("playback-allowed")).not.toBeInTheDocument();
   });
 
   it("can't be enabled before a passing test", async () => {

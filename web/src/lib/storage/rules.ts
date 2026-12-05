@@ -26,6 +26,8 @@ export interface ContentTypeInfo {
   localOnly?: boolean;
   /** Temporary files: there's nothing to copy or move later, so only "Place" applies. */
   temporary?: boolean;
+  /** Phase 36: never a library location (the server refuses it). */
+  notLibrary?: boolean;
   help?: string;
 }
 
@@ -37,6 +39,13 @@ export const CONTENT_TYPES: readonly ContentTypeInfo[] = [
   { value: "album_artwork", label: "Album artwork", routable: true, help: "Artwork stored elsewhere is served through the server cache." },
   { value: "artist_artwork", label: "Artist artwork", routable: true, help: "Artwork stored elsewhere is served through the server cache." },
   { value: "backups", label: "Backups", routable: true, help: "Database backups. Keep at least one copy on a different machine." },
+  {
+    value: "audio_backups",
+    label: "Backups of replaced audio",
+    routable: true,
+    notLibrary: true,
+    help: "The files Sonara Quality keeps when a better version replaces them. A general-purpose location, never a library; a backup-only one keeps them out of playback.",
+  },
   { value: "acquisition_temp", label: "Temporary acquisitions", routable: true, localOnly: true, temporary: true, help: "Downloads in progress. Only folders on this server: they need fast local disk." },
   { value: "transcode_cache", label: "Transcoding cache", routable: true, localOnly: true, temporary: true, help: "Converted copies kept for streaming. Only folders on this server: they need fast local disk." },
   { value: "lyrics", label: "Lyrics files", routable: false, reason: "Lyrics files follow their audio: they’re always stored next to it." },
@@ -222,6 +231,7 @@ export function locationChoices(locations: StorageLocation[], type: StorageConte
       let reason: string | null = null;
       if (location.mode === "read_only") reason = "Read-only";
       else if (info?.localOnly && location.provider.kind !== "local") reason = "Not on this server";
+      else if (info?.notLibrary && location.purpose === "library") reason = "Holds a library";
       else if (!acceptsContent(location, type)) reason = `Doesn’t accept ${contentTypeLabel(type).toLowerCase()}`;
       return { location, reason };
     })
