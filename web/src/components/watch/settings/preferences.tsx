@@ -2,8 +2,9 @@
 
 /**
  * Sonara Watch (Phase 37), WX: the person's Watch preferences (`GET/PUT /watch/preferences`): regions and languages,
- * personalization, the default sort and the default monitoring profile. Other preferences (reminders, quiet hours,
- * calendar, Release Radar, relevance weights) are in their own sections.
+ * personalization and the default sort. Other preferences (reminders, quiet hours, calendar, Release Radar, relevance
+ * weights, the default monitoring profile under Automation) are in their own sections; this form sends only its own
+ * keys, so it never puts back an older value of theirs.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -15,9 +16,6 @@ import { Input } from "@/components/ui/input";
 import { ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import { useCurrentUser } from "@/lib/auth/auth-provider";
-import { hasPermission } from "@/lib/auth/permissions";
-import { monitoringKeys, profilesApi } from "@/lib/collections/monitoring";
 import { watchKeys, watchPreferencesApi } from "@/lib/watch/api";
 import { parseCodes } from "@/lib/watch/center";
 import type { WatchPreferences } from "@/lib/watch/types";
@@ -26,15 +24,11 @@ import type { WatchSettingsPart } from "./types";
 type Sort = WatchPreferences["default_sort"];
 
 function PreferencesForm({ prefs }: { prefs: WatchPreferences }) {
-  const user = useCurrentUser();
   const queryClient = useQueryClient();
-  const canMonitor = hasPermission(user, "collections.use");
   const [regions, setRegions] = useState(prefs.regions.join(", "));
   const [languages, setLanguages] = useState(prefs.languages.join(", "));
   const [personalization, setPersonalization] = useState(prefs.personalization);
   const [sort, setSort] = useState<Sort>(prefs.default_sort);
-  const [profile, setProfile] = useState(prefs.default_profile_id ?? "none");
-  const profiles = useQuery({ queryKey: monitoringKeys.profiles, queryFn: profilesApi.list, enabled: canMonitor, retry: false });
   const save = useMutation({
     mutationFn: () =>
       watchPreferencesApi.update({
@@ -42,7 +36,6 @@ function PreferencesForm({ prefs }: { prefs: WatchPreferences }) {
         languages: parseCodes(languages),
         personalization,
         default_sort: sort,
-        ...(canMonitor ? { default_profile_id: profile === "none" ? null : profile } : {}),
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData(watchKeys.preferences, saved);
@@ -54,7 +47,6 @@ function PreferencesForm({ prefs }: { prefs: WatchPreferences }) {
   });
   const fields = isApiError(save.error) ? save.error.fields : {};
   const fieldError = (key: string) => fields[key]?.[0] ?? null;
-  const usable = (profiles.data?.items ?? []).filter((p) => !p.needs_review && (p.scope === "system" || p.editable));
   return (
     <form
       className="grid max-w-2xl gap-4"
@@ -84,19 +76,6 @@ function PreferencesForm({ prefs }: { prefs: WatchPreferences }) {
             />
           )}
         </FormField>
-        {canMonitor && (
-          <FormField label="Default monitoring profile" hint="Used when you monitor an artist or release without choosing a profile." error={fieldError("default_profile_id")}>
-            {(control) => (
-              <SelectField
-                {...control}
-                value={profile}
-                onValueChange={setProfile}
-                options={[{ value: "none", label: "None (your library defaults)" }, ...usable.map((p) => ({ value: p.id, label: p.official ? `${p.name} (official)` : p.name }))]}
-                disabled={profiles.isPending}
-              />
-            )}
-          </FormField>
-        )}
       </div>
       <SwitchRow
         title="Personalization"

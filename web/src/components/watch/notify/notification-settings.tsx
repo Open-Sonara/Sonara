@@ -2,8 +2,9 @@
 
 /**
  * Sonara Watch (Phase 37), WN: how Watch notifications reach the person (§53.11, §53.35): instantly or as one daily
- * or weekly summary (`/watch/digest`), which kinds notify them, their reminder offsets and quiet hours
- * (`/watch/preferences`), and, for administrators, the server's defaults (`/settings/watch`).
+ * or weekly summary (`/watch/digest`), which kinds notify them, their reminder offsets and quiet hours, how the release
+ * calendar opens (`/watch/preferences`), and, for administrators, the server's defaults (`/settings/watch`, read
+ * again and merged on every save: `PUT` replaces the whole group).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -19,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api/errors";
 import { watchKeys, watchPreferencesApi } from "@/lib/watch/api";
 import { DIGEST_LABELS, type DigestFrequency, NOTIFY_EVENT_LABELS, notifyApi, notifyKeys, offsetText, parseOffsets, validClock, type WatchServerNotifySettings } from "@/lib/watch/notify";
-import { NOTIFY_EVENTS, type WatchPreferences } from "@/lib/watch/types";
+import { NOTIFY_EVENTS, type WatchCalendarPreferences, type WatchPreferences } from "@/lib/watch/types";
 
 function Group({ title, description, children, testId }: { title: string; description?: string; children: ReactNode; testId?: string }) {
   return (
@@ -148,7 +149,53 @@ function QuietHours({ prefs, onSave, saving }: { prefs: WatchPreferences; onSave
   );
 }
 
-/** The person's own choices: the summary, the kinds, reminders and quiet hours. */
+const CALENDAR_VIEWS: { value: WatchCalendarPreferences["view"]; label: string }[] = [
+  { value: "month", label: "Month" },
+  { value: "week", label: "Week" },
+  { value: "agenda", label: "Agenda" },
+  { value: "timeline", label: "Timeline" },
+];
+
+/** How the release calendar opens (`calendar`; the server replaces the object whole, so all of it is sent). */
+function CalendarDefaults({ prefs, onSave, saving }: { prefs: WatchPreferences; onSave: (changes: Partial<WatchPreferences>) => void; saving: boolean }) {
+  const c = prefs.calendar;
+  const set = (patch: Partial<WatchCalendarPreferences>) => onSave({ calendar: { ...c, ...patch } });
+  const toggle = (id: string, key: "show_provisional" | "include_videos" | "followed_only", label: string) => (
+    <div className="flex items-center gap-2">
+      <Switch id={id} checked={c[key]} disabled={saving} onCheckedChange={(on) => set({ [key]: on })} />
+      <Label htmlFor={id}>{label}</Label>
+    </div>
+  );
+  return (
+    <div className="grid gap-3" data-testid="watch-calendar-defaults">
+      <div className="grid gap-3 sm:max-w-md sm:grid-cols-2">
+        <FormField label="Opens in">
+          {(control) => <SelectField {...control} value={c.view} onValueChange={(v) => set({ view: v as WatchCalendarPreferences["view"] })} disabled={saving} options={CALENDAR_VIEWS} />}
+        </FormField>
+        <FormField label="Weeks start on">
+          {(control) => (
+            <SelectField
+              {...control}
+              value={c.week_starts}
+              onValueChange={(v) => set({ week_starts: v as WatchCalendarPreferences["week_starts"] })}
+              disabled={saving}
+              options={[
+                { value: "monday", label: "Monday" },
+                { value: "sunday", label: "Sunday" },
+              ]}
+            />
+          )}
+        </FormField>
+      </div>
+      {toggle("watch-calendar-provisional", "show_provisional", "Show dates known only to the month or year")}
+      {toggle("watch-calendar-videos", "include_videos", "Show music videos on the day they were found")}
+      {toggle("watch-calendar-followed", "followed_only", "Only artists I follow")}
+      <p className="text-xs text-muted-foreground">The calendar opens with these; changing a view or filter there lasts until you leave the page.</p>
+    </div>
+  );
+}
+
+/** The person's own choices: the summary, the kinds, reminders, quiet hours and the calendar's defaults. */
 export function NotificationSettings() {
   const queryClient = useQueryClient();
   const prefs = useQuery({ queryKey: watchKeys.preferences, queryFn: watchPreferencesApi.get, retry: false });
@@ -181,6 +228,9 @@ export function NotificationSettings() {
           <Group title="Quiet hours">
             <QuietHours key={`${prefs.data.quiet_hours.start}-${prefs.data.quiet_hours.end}`} prefs={prefs.data} onSave={(c) => save.mutate(c)} saving={save.isPending} />
           </Group>
+          <Group title="Release calendar" description="How the release calendar opens.">
+            <CalendarDefaults prefs={prefs.data} onSave={(c) => save.mutate(c)} saving={save.isPending} />
+          </Group>
         </>
       )}
       <p className="text-sm text-muted-foreground">Email and push notifications are available through a notification module (Settings → Modules); Sonara sends Watch notifications in the app, to your webhooks and to those modules.</p>
@@ -195,7 +245,7 @@ export function ServerNotifySettings() {
   const [offsets, setOffsets] = useState<string | null>(null);
   const [cap, setCap] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: (changes: Partial<WatchServerNotifySettings>) => notifyApi.saveServerSettings(server.data ?? {}, changes),
+    mutationFn: (changes: Partial<WatchServerNotifySettings>) => notifyApi.saveServerSettings(changes),
     onSuccess: (data) => {
       queryClient.setQueryData(notifyKeys.server, data);
       void queryClient.invalidateQueries({ queryKey: notifyKeys.digest });

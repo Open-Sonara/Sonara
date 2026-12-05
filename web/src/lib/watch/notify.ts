@@ -7,6 +7,7 @@
 import { api } from "@/lib/api/client";
 import type { UUID } from "@/lib/api/types";
 import { watchKeys, watchQuery } from "./api";
+import { type WatchSettingsGroup, watchServerSettingsApi, watchServerSettingsKey } from "./server-settings";
 import type { DatePrecision, ReleaseSummary, WatchNotifyEvent, WatchPage } from "./types";
 
 // --- shapes (server: services/watch/calendar.py, reminders.py, calendar_feeds.py, notify.py) ----------------------
@@ -30,7 +31,8 @@ export interface CalendarFilters {
 export interface CalendarVideo {
   id: UUID;
   title: string;
-  artist_name?: string | null;
+  /** The channel that published it. */
+  channel: string | null;
   discovered_at: string;
   [key: string]: unknown;
 }
@@ -150,10 +152,10 @@ export const notifyApi = {
   revokeFeed: (id: UUID) => api.delete<void>(`/watch/calendar-feeds/${encodeURIComponent(id)}`),
   digest: () => api.get<DigestSettings>("/watch/digest"),
   setDigest: (frequency: DigestFrequency | null) => api.put<DigestSettings>("/watch/digest", { frequency }),
-  /** The server's Watch settings group, whole (PUT replaces it, so changes are merged into what was read). */
-  serverSettings: () => api.get<WatchServerNotifySettings & Record<string, unknown>>("/settings/watch"),
-  saveServerSettings: (current: Record<string, unknown>, changes: Partial<WatchServerNotifySettings>) =>
-    api.put<WatchServerNotifySettings & Record<string, unknown>>("/settings/watch", { ...current, ...changes }),
+  /** The server's Watch settings group, whole. */
+  serverSettings: () => watchServerSettingsApi.get() as Promise<WatchServerNotifySettings & WatchSettingsGroup>,
+  /** PUT replaces the whole group, so the save reads it again and merges `changes` into what's there now. */
+  saveServerSettings: (changes: Partial<WatchServerNotifySettings>) => watchServerSettingsApi.save(changes) as Promise<WatchServerNotifySettings & WatchSettingsGroup>,
 };
 
 export const notifyKeys = {
@@ -163,7 +165,8 @@ export const notifyKeys = {
   releaseForAlbum: (albumId: UUID) => [...watchKeys.releases, "album", albumId] as const,
   feeds: [...watchKeys.calendar, "feeds"] as const,
   digest: ["watch", "digest"] as const,
-  server: ["watch", "server-settings"] as const,
+  /** The `watch` settings group: one key for every section that shows it. */
+  server: watchServerSettingsKey,
 };
 
 // --- dates --------------------------------------------------------------------------------------------------------

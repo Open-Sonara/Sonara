@@ -184,6 +184,16 @@ describe("Release calendar", () => {
     return () => vi.useRealTimers();
   });
 
+  it("opens as the person chose and names a music video's channel", async () => {
+    prefsGet.mockResolvedValue(prefs({ calendar: { view: "agenda", week_starts: "sunday", show_provisional: true, include_videos: true, followed_only: false } }));
+    const video = { id: "v1", title: "Neon Sign", channel: "Nova Lines VEVO", discovered_at: "2031-03-12T09:00:00Z" };
+    api.calendar.mockResolvedValue(view({ days: [{ day: "2031-03-12", releases: [], videos: [video], albums: [] }], bands: [] }));
+    wrap(<ReleaseCalendarPage />);
+    expect(await screen.findByTestId("calendar-video")).toHaveTextContent("Music video found: Neon Sign · Nova Lines VEVO");
+    expect(screen.getByRole("button", { name: "Agenda" })).toHaveAttribute("aria-pressed", "true");
+    expect(api.calendar).toHaveBeenCalledWith("2031-03-01", "2031-03-31", expect.objectContaining({ videos: true }));
+  });
+
   it("shows the month with bands for dates known only to the month", async () => {
     api.calendar.mockResolvedValue(view());
     wrap(<ReleaseCalendarPage />);
@@ -255,6 +265,17 @@ describe("Notification settings", () => {
     expect(screen.getByText(/through a notification module/)).toBeInTheDocument();
   });
 
+  it("saves how the release calendar opens (the whole calendar object)", async () => {
+    wrap(<NotificationSettings />);
+    const defaults = await screen.findByTestId("watch-calendar-defaults");
+    await userEvent.click(within(defaults).getByRole("switch", { name: "Only artists I follow" }));
+    await waitFor(() =>
+      expect(prefsUpdate).toHaveBeenLastCalledWith({ calendar: { view: "month", week_starts: "monday", show_provisional: true, include_videos: false, followed_only: true } }),
+    );
+    await userEvent.click(within(defaults).getByRole("switch", { name: "Show music videos on the day they were found" }));
+    await waitFor(() => expect(prefsUpdate).toHaveBeenLastCalledWith({ calendar: expect.objectContaining({ include_videos: true }) }));
+  });
+
   it("says when the server sends everything at once", async () => {
     api.digest.mockResolvedValue({ frequency: "instant", chosen: null, server_default: "instant", available: false, muted: true });
     wrap(<NotificationSettings />);
@@ -264,7 +285,7 @@ describe("Notification settings", () => {
 
   it("shows the server's defaults only to people who manage the server", async () => {
     api.serverSettings.mockResolvedValue({ calendar_feeds_enabled: true, max_calendar_feeds_per_user: 5, reminder_offsets_days: [7, 1, 0], digest_frequency: "daily", other: 1 });
-    api.saveServerSettings.mockImplementation((current: object, changes: object) => Promise.resolve({ ...current, ...changes }));
+    api.saveServerSettings.mockImplementation((changes: object) => Promise.resolve({ calendar_feeds_enabled: true, max_calendar_feeds_per_user: 5, reminder_offsets_days: [7, 1, 0], digest_frequency: "daily", other: 1, ...changes }));
     const { Component } = Notifications;
     expect(Notifications.available).toBe(true);
     const { unmount } = wrap(<Component canManageServer={false} />);
@@ -279,7 +300,8 @@ describe("Notification settings", () => {
     await userEvent.clear(cap);
     await userEvent.type(cap, "2");
     await userEvent.click(within(screen.getByTestId("watch-server-notify")).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.saveServerSettings).toHaveBeenCalledWith(expect.objectContaining({ other: 1 }), { max_calendar_feeds_per_user: 2 }));
+    // Only the changed key: the save merges it into the group as it is on the server then, not into this copy.
+    await waitFor(() => expect(api.saveServerSettings).toHaveBeenCalledWith({ max_calendar_feeds_per_user: 2 }));
   });
 });
 

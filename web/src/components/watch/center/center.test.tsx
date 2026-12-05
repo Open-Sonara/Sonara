@@ -429,7 +429,9 @@ describe("settings", () => {
     await user.clear(regions);
     await user.type(regions, "de, us");
     await user.click(screen.getByRole("button", { name: "Save preferences" }));
-    await waitFor(() => expect(prefs.update).toHaveBeenCalledWith(expect.objectContaining({ regions: ["de", "us"], languages: ["de"], personalization: true, default_sort: "chronological", default_profile_id: null })));
+    await waitFor(() => expect(prefs.update).toHaveBeenCalledWith(expect.objectContaining({ regions: ["de", "us"], languages: ["de"], personalization: true, default_sort: "chronological" })));
+    // The default profile has one control (Automation): this form never sends it back.
+    expect(prefs.update.mock.calls[0][0]).not.toHaveProperty("default_profile_id");
     // server: the collections group is read again and written whole, with these keys merged
     await user.click(await screen.findByRole("switch", { name: "Monitoring" }));
     await user.click(screen.getByRole("button", { name: "Save catalog checks" }));

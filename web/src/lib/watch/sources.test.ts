@@ -65,7 +65,7 @@ describe("monitoring targets client", () => {
   });
 
   it("keeps every key under the targets root, so a refetch after any change refreshes them all", () => {
-    const keys: (readonly unknown[])[] = [sourcesKeys.kinds, sourcesKeys.list({ kind: "label" }), sourcesKeys.lists, sourcesKeys.matches(ID), sourcesKeys.labels("x"), sourcesKeys.activity(ID), sourcesKeys.server];
+    const keys: (readonly unknown[])[] = [sourcesKeys.kinds, sourcesKeys.list({ kind: "label" }), sourcesKeys.lists, sourcesKeys.matches(ID), sourcesKeys.labels("x"), sourcesKeys.activity(ID)];
     for (const key of keys) expect(key.slice(0, 2)).toEqual([...watchKeys.targets]);
     expect(sourcesKeys.list({ kind: "label" })).not.toEqual(sourcesKeys.list({ kind: "feed" }));
   });
