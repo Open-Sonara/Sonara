@@ -149,6 +149,7 @@ def assign(db: Session, user: User, profile_id: uuid.UUID | None, target_kind: s
         db.flush()
         history.record(db, "profile_assigned", actor=user, before=before, after=None, details=target)
         status.schedule(db, user)
+        _recount_collection(db, target_kind, target_id)
         return None
     profile = db.get(QualityProfile, profile_id)
     if profile is None or (profile.scope != "system" and profile.owner_id != user.id):
@@ -173,7 +174,22 @@ def assign(db: Session, user: User, profile_id: uuid.UUID | None, target_kind: s
                    details=target)  # fmt: skip
     if target_kind != "collection":
         status.schedule(db, user)
+    _recount_collection(db, target_kind, target_id)
     return current
+
+
+def _recount_collection(db: Session, target_kind: str, target_id: uuid.UUID | None) -> None:
+    """A collection's quality profile decides the quality wanted: its owned recordings are judged again at once (as
+    when its collection profile is switched)."""
+    if target_kind != "collection" or target_id is None:
+        return
+    from sonara.models import Collection
+    from sonara.services.collections import completeness, requirements
+
+    collection = db.get(Collection, target_id)
+    if collection is not None:
+        requirements.satisfy(db, collection)
+        completeness.recompute(db, collection)
 
 
 def unassign(db: Session, user: User, assignment_id: uuid.UUID) -> None:

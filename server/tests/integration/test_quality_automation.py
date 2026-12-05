@@ -219,6 +219,38 @@ def test_changing_the_quality_wanted_recounts(admin: ApiClient, db: Session, lib
     assert qc.refresh_stale(db) == 0  # once
 
 
+def test_a_collections_quality_profile_assignment_and_its_edits_recount(admin: ApiClient, db: Session,
+                                                                        lib: dict[str, Any],
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.quality import assign, tiers
+
+    profile = _qprofile(db, "Shared wanted")
+    cid = _collection(admin, "Assigned")
+    _own(db, cid, [_tid(lib, "Alpha")])
+    monkeypatch.setattr(tiers, "evaluate", lambda facts, p: qc._ev("below_minimum" if p.name == "Strict now"
+                                                                   else "preferred"))  # fmt: skip
+    # assigning a quality profile to the collection judges its recordings at once
+    assign.assign(db, _user(db), profile.id, "collection", cid)
+    db.commit()
+    stats = admin.get(f"{BASE}/{cid}/statistics").json()
+    assert stats["quality_profile"]["source"] == "assignment" and stats["quality_coverage"]["preferred"] == 1
+    # editing that profile is picked up by the reconcile pass, once
+    profile.name = "Strict now"
+    db.commit()
+    db.expire_all()
+    assert qc.refresh_stale(db) == 1
+    db.commit()
+    assert admin.get(f"{BASE}/{cid}/statistics").json()["quality_coverage"]["below_quality"] == 1
+    assert qc.refresh_stale(db) == 0
+    # removing the assignment recounts at once too
+    assign.assign(db, _user(db), None, "collection", cid)
+    db.commit()
+    stats = admin.get(f"{BASE}/{cid}/statistics").json()
+    assert (
+        stats["quality_profile"]["applicable"] is False and stats["quality_coverage"]["not_applicable"] == 1
+    )
+
+
 def test_acceptable_and_temporary_fallbacks_are_reported_apart(admin: ApiClient, db: Session, lib: dict[str, Any],
                                                                monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     from sonara.services.quality import tiers

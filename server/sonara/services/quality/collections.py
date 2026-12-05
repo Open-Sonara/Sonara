@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import String, and_, cast, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound
@@ -477,13 +477,16 @@ def recompute_silently(db: Session) -> int:
 
 def refresh_stale(db: Session, *, limit: int = STALE_BATCH) -> int:
     """Collections whose owned recordings changed since their requirements were last checked (a new quality status,
-    a new preferred asset, an analysis), or whose collection profile was edited since, get their states and
-    statistics again (switching a collection's profile recounts at once); the first pass after Quality lands is
-    silent (:func:`recompute_silently`). Part of the ``collections.reconcile`` pass; returns how many."""
+    a new preferred asset, an analysis), or whose collection profile or quality profile (assigned to the collection,
+    or its collection profile's choice) was edited since, get their states and statistics again (switching a
+    collection's profile or quality profile recounts at once); the first pass after Quality lands is silent
+    (:func:`recompute_silently`). Part of the ``collections.reconcile`` pass; returns how many."""
     from sonara.models import (
         Collection,
         CollectionProfile,
         CollectionRequirement,
+        QualityProfile,
+        QualityProfileAssignment,
         RecordingQualityStatus,
         Track,
     )
@@ -500,10 +503,21 @@ def refresh_stale(db: Session, *, limit: int = STALE_BATCH) -> int:
     changed_profile = (select(req.collection_id).join(Collection, Collection.id == req.collection_id)
                        .join(CollectionProfile, CollectionProfile.id == Collection.profile_id)
                        .where(req.satisfied_track_id.isnot(None), CollectionProfile.updated_at > req.checked_at))  # fmt: skip
+    assigned_quality = (select(req.collection_id)
+                        .join(QualityProfileAssignment, and_(QualityProfileAssignment.target_kind == "collection",
+                                                             QualityProfileAssignment.target_id == req.collection_id))
+                        .join(QualityProfile, QualityProfile.id == QualityProfileAssignment.profile_id)
+                        .where(req.satisfied_track_id.isnot(None), QualityProfile.updated_at > req.checked_at))  # fmt: skip
+    chosen_quality = (select(req.collection_id).join(Collection, Collection.id == req.collection_id)
+                      .join(CollectionProfile, CollectionProfile.id == Collection.profile_id)
+                      .join(QualityProfile, cast(QualityProfile.id, String)
+                            == CollectionProfile.settings["quality"]["profile_id"].astext)
+                      .where(req.satisfied_track_id.isnot(None), QualityProfile.updated_at > req.checked_at))  # fmt: skip
     ids = list(db.scalars(select(Collection.id).where(
         Collection.state.in_(("active", "paused")),
         or_(Collection.id.in_(changed_status), Collection.id.in_(changed_track),
-            Collection.id.in_(changed_profile))).order_by(Collection.id).limit(limit)))  # fmt: skip
+            Collection.id.in_(changed_profile), Collection.id.in_(assigned_quality),
+            Collection.id.in_(chosen_quality))).order_by(Collection.id).limit(limit)))  # fmt: skip
     for collection_id in ids:
         collection = db.get(Collection, collection_id)
         if collection is None:
