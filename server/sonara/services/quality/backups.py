@@ -55,7 +55,7 @@ from sonara.models import (
 )
 from sonara.models.quality import BACKUP_LIVE, BACKUP_REASONS, BACKUP_STATES
 from sonara.services.quality import events, history, jobs
-from sonara.services.quality.base import QualityConflict, settings, track_key
+from sonara.services.quality.base import NotSupported, QualityConflict, settings, track_key
 
 logger = logging.getLogger("sonara.quality.backups")
 
@@ -215,35 +215,57 @@ def capacity_ok(db: Session, location: StorageLocation, size_bytes: int) -> bool
     return not quota or used_bytes(db) + size_bytes <= quota
 
 
+def _profile_retention(db: Session, track_id: uuid.UUID | None) -> dict[str, Any]:
+    """The recording's quality profile's retention (QP: ``{policy, days, keep_versions, protection}``, each None for
+    the server's backup defaults); empty without a shared profile."""
+    if track_id is None:
+        return {}
+    from sonara.services.quality import profiles
+
+    try:
+        profile = profiles.effective(db, [track_id]).get(track_id)
+    except NotSupported:
+        return {}
+    if profile is None or profile.profile_id is None or not profile.shared:
+        return {}
+    retention = (profile.settings or {}).get("retention") or {}
+    return {key: value for key, value in retention.items() if value is not None}
+
+
 def retention_for(db: Session, strategy: str, track_id: uuid.UUID | None) -> dict[str, Any]:
-    """The protection, ``retain_until`` and policy snapshot of a new backup under ``strategy`` (and the server's
-    retention settings)."""
+    """The protection, ``retain_until`` and policy snapshot of a new backup under ``strategy``: the recording's
+    quality profile's retention where it sets one, the server's backup settings otherwise."""
     cfg = settings(db)
+    own = _profile_retention(db, track_id)
+    days_default = int(own.get("days") or cfg.backup_retention_days)
     now = utcnow()
     if strategy == "manual_cleanup":
         return {"protection": "standard", "retain_until": None,
                 "policy": {"strategy": strategy, "retention": "manual"}}  # fmt: skip
     if strategy == "replace_after_retention":
-        days = cfg.backup_retention_days
-        return {"protection": "standard", "retain_until": now + timedelta(days=days),
-                "policy": {"strategy": strategy, "retention": "custom", "days": days}}  # fmt: skip
-    name = cfg.backup_retention
+        return {"protection": "standard", "retain_until": now + timedelta(days=days_default),
+                "policy": {"strategy": strategy, "retention": "custom", "days": days_default}}  # fmt: skip
+    name = own.get("policy") or cfg.backup_retention
     policy: dict[str, Any] = {"strategy": strategy, "retention": name}
+    if own:
+        policy["profile"] = True
     retain_until: datetime | None = None
     if name in RETENTION_DAYS or name == "custom":
-        days = RETENTION_DAYS.get(name, cfg.backup_retention_days)
+        days = RETENTION_DAYS.get(name, days_default)
         policy["days"] = days
         retain_until = now + timedelta(days=days)
     elif name in ("keep_latest", "keep_versions"):
-        policy["keep_versions"] = 1 if name == "keep_latest" else cfg.backup_keep_versions
+        policy["keep_versions"] = 1 if name == "keep_latest" else int(own.get("keep_versions")
+                                                                        or cfg.backup_keep_versions)  # fmt: skip
     elif name == "preserve_originals":
         first = track_id is None or db.scalar(select(AudioBackup.id).where(
             AudioBackup.track_id == track_id, AudioBackup.state != "deleted").limit(1)) is None  # fmt: skip
         policy["original"] = bool(first)
         if not first:
-            policy["days"] = cfg.backup_retention_days
-            retain_until = now + timedelta(days=cfg.backup_retention_days)
-    return {"protection": cfg.backup_protection, "retain_until": retain_until, "policy": policy}
+            policy["days"] = days_default
+            retain_until = now + timedelta(days=days_default)
+    return {"protection": own.get("protection") or cfg.backup_protection, "retain_until": retain_until,
+            "policy": policy}  # fmt: skip
 
 
 def _same_device(db: Session, audio: AudioFile, location: StorageLocation) -> bool:

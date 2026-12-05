@@ -91,6 +91,7 @@ class Seams:
         self.requires_approval = False
         self.shared = True
         self.replacement: str | None = None
+        self.retention: dict[str, Any] | None = None
 
 
 @pytest.fixture
@@ -116,7 +117,8 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> Seams:
     )  # type: ignore[arg-type]
     monkeypatch.setattr(profiles, "effective", lambda db, ids, *, user=None, collection_id=None: {
         i: EffectiveProfile(profile_id=uuid.uuid4(), name="Test", version=1,
-                            settings={"replacement": answers.replacement} if answers.replacement else {},
+                            settings={**({"replacement": answers.replacement} if answers.replacement else {}),
+                                      **({"retention": answers.retention} if answers.retention else {})},
                             source="server", shared=answers.shared) for i in ids})  # fmt: skip
     monkeypatch.setattr(improve, "compare", lambda current, candidate, profile, *, match=None: Improvement(
         eligible=answers.eligible, tier_steps=1, requires_approval=answers.requires_approval,
@@ -950,6 +952,20 @@ def test_keep_versions_expires_older_backups(lab: Lab, db: Session) -> None:
         "expired",
         "verified",
     ]
+
+
+def test_a_profiles_own_retention_wins_over_the_server_defaults(lab: Lab, db: Session, seams: Seams) -> None:
+    _settings(db, backup_retention="90d", backup_protection="protected")
+    seams.retention = {"policy": "keep_versions", "keep_versions": 2, "protection": "standard", "days": None}
+    assert _drive(db, _start(db, _candidate(db, lab.track_id)).id).state == "completed"
+    backup = db.scalar(select(AudioBackup))
+    assert backup is not None and backup.retain_until is None
+    assert backup.policy == {**backup.policy, "retention": "keep_versions", "keep_versions": 2, "profile": True}  # fmt: skip
+    copy = db.get(MediaAssetLocation, backup.copy_id)
+    assert copy is not None and copy.protected is False  # the profile's "standard" protection
+    # a profile that leaves retention to the server: the server's defaults
+    assert backups.retention_for(db, "replace_with_backup", None)["policy"] == {
+        "strategy": "replace_with_backup", "retention": "90d", "days": 90}  # fmt: skip
 
 
 # --- storage enforcement, permissions -----------------------------------------------------------------------------
