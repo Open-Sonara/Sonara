@@ -111,8 +111,10 @@ test.describe("Sonara Watch: calendar, reminders and notifications", () => {
       await page.getByRole("button", { name: view, exact: true }).click();
       await expect(page.getByRole("button", { name: view, exact: true })).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("calendar-title")).toHaveText(title);
+      // the timeline lists the release ahead; nothing in the mock came out in the 30 days before 10 March
+      if (view === "Timeline") await expect(page.getByTestId("calendar-timeline")).toContainText("E2E Night Drive");
+      if (view === "Recently released") await expect(page.getByText("Nothing came out lately")).toBeVisible();
     }
-    await expect(page.getByTestId("calendar-timeline").or(page.getByTestId("calendar-day")).first()).toBeVisible();
   });
 
   test("the calendar works at phone width", async ({ page }) => {
