@@ -11,8 +11,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
-import { centerApi, centerKeys } from "@/lib/watch/center";
 import { canUseWatch } from "@/lib/watch/nav";
+import { releaseKeys, watchReleaseApi } from "@/lib/watch/release";
 import { Completeness } from "./completeness";
 import { Lifecycle } from "./lifecycle";
 import { Monitoring } from "./monitoring";
@@ -28,7 +28,7 @@ export function availableReleaseParts(parts: readonly ReleaseWatchPart[] = RELEA
 
 /** On the album page: a link to the release's own page, once the album's release group is known. */
 function ReleasePageLink({ albumId }: { albumId: string }) {
-  const found = useQuery({ queryKey: centerKeys.releaseOfAlbum(albumId), queryFn: () => centerApi.releaseOfAlbum(albumId), retry: false, staleTime: 5 * 60_000 });
+  const found = useQuery({ queryKey: releaseKeys.forAlbum(albumId), queryFn: () => watchReleaseApi.forAlbum(albumId), retry: false, staleTime: 5 * 60_000 });
   const group = found.data?.items[0];
   if (!group) return null;
   return (

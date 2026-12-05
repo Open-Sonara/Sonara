@@ -27,12 +27,14 @@ from sonara.models import (
     MissingRecording,
     MonitoringTarget,
     RecordingQualityStatus,
+    ReleaseEdition,
     ReleaseGroup,
     Track,
     TrackArtist,
     User,
 )
-from sonara.services.watch import radar, usage
+from sonara.services.watch import calendar, overview, usage
+from sonara.services.watch.base import NotSupported, not_built
 from sonara.services.watch.types import METRICS
 from tests.helpers import ApiClient, complete_setup, login
 
@@ -166,8 +168,8 @@ def _names(page: dict[str, Any]) -> list[str]:
 # --- overview -----------------------------------------------------------------------------------------------------
 
 
-def test_overview_leaves_out_unbuilt_owners_and_counts_its_own(app: Any, client: TestClient, db: Session,
-                                                               monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+def test_overview_counts_every_metric_and_names_an_owner_that_cant_answer(app: Any, client: TestClient, db: Session,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     admin = _people(client, ("sam", "user"))
     sam_user, admin_user = _user(db, "sam"), _user(db, "admin")
     mine = _collection(db, sam_user, "Mine")
@@ -186,24 +188,38 @@ def test_overview_leaves_out_unbuilt_owners_and_counts_its_own(app: Any, client:
     db.commit()
     with _As(app, "sam") as sam:
         got = sam.get(f"{API}/watch/overview").json()
-        # only what WX computes is there; every owner that isn't built is named, nothing faked as zero
-        assert got["metrics"] == {"pending_approvals": 2, "acquisition_opportunities": 1,
-                                  "temporary_quality_fallbacks": 1}  # fmt: skip
-        assert got["unavailable"] == [k for k in METRICS if k not in got["metrics"]]
-        assert "monitored_artists" in got["unavailable"] and "upcoming_releases" in got["unavailable"]
-        assert got["pages"] == ["overview", "artists", "releases", "activity", "settings"]
+        # every owner is built: each metric is there, in METRICS order, and nothing is named unavailable
+        assert list(got["metrics"]) == list(METRICS) and got["unavailable"] == []
+        assert {k: got["metrics"][k] for k in ("pending_approvals", "acquisition_opportunities",
+                                               "temporary_quality_fallbacks")} == {"pending_approvals": 2,
+                                                                                  "acquisition_opportunities": 1,
+                                                                                  "temporary_quality_fallbacks": 1}  # fmt: skip
+        assert got["metrics"]["monitored_artists"] == 0 and got["metrics"]["upcoming_releases"] == 0
+        # request usage is {used, cap}: the server's daily catalog budget
+        cap = admin.get(f"{API}/settings/collections").json()["catalog_requests_per_day"]
+        assert got["metrics"]["monitoring_request_usage"] == {"used": 0, "cap": cap}
+        assert got["pages"] == list(overview.PAGE_PARTS)
         assert got["catalog"]["local_only"] is True and got["catalog"]["monitoring_enabled"] is False
         assert got["pinned"] is False and got["widgets"]["widgets"][0] == "monitored_artists"
-        # an owner's stand-in: its metrics show (in METRICS order), the rest stay unavailable
-        monkeypatch.setattr(usage, "metrics", lambda db, user: {
-            "monitored_artists": 4, "active_monitoring_jobs": 1, "provider_failures": 0, "deferred_jobs": 2,
-            "monitoring_request_usage": {"used": 10, "limit": 2000}})  # fmt: skip
-        monkeypatch.setattr(radar, "get", lambda db, user, **kw: None)
+
+        # an owner that can't answer (NotSupported) is left out and named, never faked as zero
+        def unbuilt(db: Session, user: User) -> dict[str, Any]:
+            raise NotSupported("Monitoring usage isn't built yet.")
+
+        monkeypatch.setattr(usage, "metrics", unbuilt)
         got = sam.get(f"{API}/watch/overview").json()
-        assert got["metrics"]["monitored_artists"] == 4 and got["metrics"]["provider_failures"] == 0
+        assert got["unavailable"] == ["monitored_artists", "active_monitoring_jobs", "provider_failures",
+                                      "deferred_jobs", "monitoring_request_usage"]  # fmt: skip
         assert list(got["metrics"]) == [k for k in METRICS if k in got["metrics"]]
-        assert "monitored_artists" not in got["unavailable"] and "releases_this_week" in got["unavailable"]
-        assert "radar" in got["pages"] and "calendar" not in got["pages"]
+        assert got["metrics"]["pending_approvals"] == 2 and "monitored_artists" not in got["metrics"]
+
+        # a page whose part isn't built leaves the quick links (the same test as Quality's: a stub only says so)
+        def not_yet(db: Session, user: User, *args: Any, **kwargs: Any) -> Any:
+            not_built("The release calendar")
+
+        monkeypatch.setattr(calendar, "releases", not_yet)
+        got = sam.get(f"{API}/watch/overview").json()
+        assert "calendar" not in got["pages"] and "radar" in got["pages"]
         # the dashboard panel and the sidebar pin are the person's own
         r = sam.put(f"{API}/me/workspace/panels/watch_dashboard",
                     json={"widgets": ["pending_approvals", "monitored_artists"], "hidden": ["deferred_jobs"]})  # fmt: skip
@@ -368,10 +384,12 @@ def test_activity_is_one_persons_own(app: Any, feed: dict[str, Any]) -> None:
 def test_activity_applies_content_restrictions(app: Any, client: TestClient, db: Session) -> None:
     _people(client, ("kid", "restricted"))
     kid = _user(db, "kid")
-    hidden = _artist(db, "Shouty", explicit_only=True)
+    hidden = _artist(db, "Shouty", explicit_only=True, mbid=uuid.uuid4())
     clean = _artist(db, "Calm")
     rg_hidden = _group(db, "Loud", artist=hidden, date="2026-05-01")
     rg_clean = _group(db, "Quiet", artist=clean, date="2026-05-02")
+    rg_rude = _group(db, "Rude Edit", artist=clean, date="2026-05-03")  # its only edition is explicit
+    db.add(ReleaseEdition(release_group_id=rg_rude.id, title="Rude Edit", edition_kinds=["explicit"]))
     explicit_track = db.scalar(select(Track).where(Track.title == "Shouty song"))
     assert explicit_track is not None
     _follow(db, kid, "Shouty", artist=hidden)
@@ -387,6 +405,11 @@ def test_activity_applies_content_restrictions(app: Any, client: TestClient, db:
         _change(db, "addition", NOW - timedelta(days=5), subject_kind="recording", artist_id=clean.id,
                 track_id=explicit_track.id).id,  # a hidden track of a visible artist
         _history(db, kid, "release_announced", NOW - timedelta(days=2), release_group_id=rg_hidden.id).id,
+        # the full rule: an explicit-only release of a visible artist, an event naming the artist by MusicBrainz id
+        _change(db, "addition", NOW - timedelta(days=6), release_group_id=rg_rude.id, artist_id=clean.id).id,
+        _history(db, kid, "release_announced", NOW - timedelta(days=6), release_group_id=rg_rude.id).id,
+        _change(db, "update", NOW - timedelta(days=7), subject_kind="artist",
+                musicbrainz_artist_id=hidden.musicbrainz_id).id,
     }  # fmt: skip
     db.commit()
     with _As(app, "kid") as api:
@@ -467,8 +490,9 @@ def test_monitored_artists_list_combinations_policy_and_catalog(
         # followed and monitored: each value with where it comes from
         b = rows["Boards"]
         assert b["state"] == "active" and b["followed"] is True
-        assert b["policy"]["mode"] == {"value": "future", "source": "artist"}
-        assert b["policy"]["acquisition_mode"] == {"value": "wishlist", "source": "artist"}
+        # where each value comes from: WP's resolver names the follow's own override "follow"
+        assert b["policy"]["mode"] == {"value": "future", "source": "follow"}
+        assert b["policy"]["acquisition_mode"] == {"value": "wishlist", "source": "follow"}
         assert b["policy"]["refresh_interval_hours"] == {"value": 168, "source": "server"}
         assert set(b["policy"]) == {
             "mode",
@@ -507,10 +531,14 @@ def test_monitored_artists_list_combinations_policy_and_catalog(
 def test_monitored_releases_list_and_restrictions(app: Any, client: TestClient, db: Session) -> None:
     _people(client, ("sam", "user"), ("ivy", "user"))
     sam, ivy = _user(db, "sam"), _user(db, "ivy")
-    clean, loud = _artist(db, "Calm"), _artist(db, "Shouty", explicit_only=True)
+    clean, loud = _artist(db, "Calm"), _artist(db, "Shouty", explicit_only=True, mbid=uuid.uuid4())
     rg_one = _group(db, "Album One", artist=clean, date="2025-03-01")
     rg_two = _group(db, "Album Two", artist=clean, date="2027-01-15", lifecycle="scheduled")
     rg_loud = _group(db, "Loud", artist=loud, date="2025-01-01")
+    # known only by the MusicBrainz id of the hidden artist; a clean artist's release whose only edition is explicit
+    rg_mb = _group(db, "Loud Too", mbid=loud.musicbrainz_id, date="2025-02-01")
+    rg_rude = _group(db, "Rude Edit", artist=clean, date="2025-04-01")
+    db.add(ReleaseEdition(release_group_id=rg_rude.id, title="Rude Edit", edition_kinds=["explicit"]))
     _collection(
         db,
         sam,
@@ -525,6 +553,8 @@ def test_monitored_releases_list_and_restrictions(app: Any, client: TestClient, 
         db, sam, "Album Two", "release_group", release_group_id=rg_two.id, monitoring="future", state="paused"
     )
     _collection(db, sam, "Loud", "release_group", release_group_id=rg_loud.id, monitoring="future")
+    _collection(db, sam, "Loud Too", "release_group", release_group_id=rg_mb.id, monitoring="future")
+    _collection(db, sam, "Rude Edit", "release_group", release_group_id=rg_rude.id, monitoring="future")
     _collection(
         db,
         sam,
@@ -544,20 +574,22 @@ def test_monitored_releases_list_and_restrictions(app: Any, client: TestClient, 
     with _As(app, "sam") as api:
         url = f"{API}/watch/monitoring/releases"
         page = api.get(url).json()
-        assert _names(page) == ["Album One", "Album Two", "Loud"]
+        assert _names(page) == ["Album One", "Album Two", "Loud", "Loud Too", "Rude Edit"]
         rows = {item["name"]: item for item in page["items"]}
         one = rows["Album One"]
         assert one["completion"] == 50.0 and one["eligible"] == 10 and one["satisfied"] == 5
         assert one["release"]["lifecycle"] == "released" and one["release"]["date"] == "2025-03-01"
+        # the release collection's own setting: "collection" in WP's resolver
         assert one["artist_name"] == "Calm" and one["policy"]["mode"] == {
             "value": "future",
-            "source": "release",
+            "source": "collection",
         }
         assert datetime.fromisoformat(one["last_success_at"]) == NOW
         assert rows["Album Two"]["state"] == "paused" and rows["Album Two"]["next_check_at"] is None
         assert rows["Album Two"]["release"]["lifecycle"] == "scheduled"
         assert _names(api.get(url, params={"filter": "paused"}).json()) == ["Album Two"]
-        assert _names(api.get(url, params={"filter": "active"}).json()) == ["Album One", "Loud"]
+        assert _names(api.get(url, params={"filter": "active"}).json()) == ["Album One", "Loud", "Loud Too",
+                                                                            "Rude Edit"]  # fmt: skip
         assert _names(api.get(url, params={"q": "two"}).json()) == ["Album Two"]
         assert rows["Loud"]["release"]["title"] == "Loud"
     sam.restrictions = {"hide_explicit": True, "library_root_ids": []}
@@ -567,6 +599,42 @@ def test_monitored_releases_list_and_restrictions(app: Any, client: TestClient, 
         # the collection is the person's own; the release group whose artist is hidden from them isn't shown
         assert rows["Loud"]["release"] is None and rows["Loud"]["release_group_id"] is None
         assert rows["Loud"]["artist_name"] is None
+        # the full rule (releases.visible_clause): by MusicBrainz id, and a release that's only explicit
+        assert rows["Loud Too"]["release"] is None and rows["Loud Too"]["release_group_id"] is None
+        assert rows["Rude Edit"]["release"] is None and rows["Rude Edit"]["release_group_id"] is None
         assert rows["Album One"]["release"]["title"] == "Album One"
     with _As(app, "ivy") as api:
         assert _names(api.get(f"{API}/watch/monitoring/releases").json()) == ["Ivy's"]
+
+
+# --- artist activity ----------------------------------------------------------------------------------------------
+
+
+def test_artist_activity_leaves_out_releases_the_person_may_not_see(app: Any, client: TestClient,
+                                                                    db: Session) -> None:  # fmt: skip
+    _people(client, ("kid", "restricted"))
+    kid = _user(db, "kid")
+    hidden = _artist(db, "Shouty", explicit_only=True, mbid=uuid.uuid4())
+    calm = _artist(db, "Calm", mbid=uuid.uuid4())
+    _group(db, "Quiet", artist=calm, date="2026-05-02")
+    rude = _group(db, "Rude Edit", artist=calm, date="2026-05-03")  # its only edition is explicit
+    db.add(ReleaseEdition(release_group_id=rude.id, title="Rude Edit", edition_kinds=["explicit"]))
+    duet = _group(db, "Duet", artist=hidden, date="2026-04-01")  # Calm on a hidden artist's release
+    summer = _group(db, "Summer", mbid=uuid.uuid4(), date="2026-04-02")
+    for group in (duet, rude, summer):
+        _change(db, "collaboration", NOW - timedelta(days=3), source_kind="credits",
+                source_id=str(calm.musicbrainz_id), release_group_id=group.id, artist_id=calm.id,
+                title=group.title, details={"role": "featured", "date": group.first_release_date})  # fmt: skip
+    db.commit()
+
+    def seen() -> tuple[set[str], set[str]]:
+        with _As(app, "kid") as api:
+            r = api.get(f"{API}/watch/artist-activity", params={"artist_id": str(calm.id)})
+            assert r.status_code == 200, r.text
+            body = r.json()
+        return {g["title"] for g in body["releases"]}, {a["title"] for a in body["appearances"]}
+
+    assert seen() == ({"Quiet", "Rude Edit"}, {"Duet", "Rude Edit", "Summer"})
+    kid.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    assert seen() == ({"Quiet"}, {"Summer"})

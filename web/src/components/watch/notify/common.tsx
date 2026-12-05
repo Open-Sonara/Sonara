@@ -47,7 +47,8 @@ export function ReleaseBadges({ release }: { release: ReleaseSummary }) {
       {ended ? <ToneBadge tone="bad">{LIFECYCLE_LABELS[release.lifecycle]}</ToneBadge> : release.lifecycle === "delayed" ? <ToneBadge tone="warning">Delayed</ToneBadge> : null}
       {unsure && !ended && <ToneBadge tone="warning">{unsure}</ToneBadge>}
       {release.owned ? <ToneBadge tone="good">In your library</ToneBadge> : null}
-      {release.acquisition_mode && release.acquisition_mode !== "disabled" && !release.owned ? <ToneBadge tone="neutral">{release.acquisition_mode === "automatic" ? "Acquired automatically" : "Acquisition on"}</ToneBadge> : null}
+      {/* "suggest" never acquires: only ask, wishlist and auto are acquisition */}
+      {release.acquisition_mode && !["disabled", "suggest"].includes(release.acquisition_mode) && !release.owned ? <ToneBadge tone="neutral">{release.acquisition_mode === "auto" ? "Acquired automatically" : "Acquisition on"}</ToneBadge> : null}
     </>
   );
 }

@@ -1,13 +1,14 @@
 """WP: a person's Watch data in the privacy export and delete flows (§53.46): follows, monitoring targets, reminders,
-the notification ledger, Discovery Inbox decisions, calendar feeds (never their tokens), Radar snapshots and
-generated playlists, and their ``collection_history`` rows. Shared catalog facts (release groups, change events,
+the notification ledger, Discovery Inbox decisions, the music videos Watch showed them (``watch_video_discoveries``),
+calendar feeds (never their tokens), Radar snapshots and generated playlists, and their ``collection_history`` rows. Shared catalog facts (release groups, change events,
 availability, provider usage) belong to no one and stay.
 
 Deleting comes in two sizes (``DELETE /me/watch-data?scope=…``):
 
 * ``history`` — the monitoring history: the person's history rows with Watch's actions and Collections' monitoring
   ones (``insights.MONITORING_ACTIONS``), reminders that already went out or were cancelled, the notification ledger,
-  Discovery Inbox decisions and Radar snapshot playlists. What they follow and monitor stays. Afterwards dismissed
+  Discovery Inbox decisions, the music videos Watch showed them (never the videos, their links or a downloaded copy)
+  and Radar snapshot playlists. What they follow and monitor stays. Afterwards dismissed
   discoveries can show up again and a notification already sent can come once more.
 * ``all`` — the history plus everything they set up: monitoring stops for every artist (``monitoring.stop``: its
   collection is archived, never its music) and the follows go, monitoring targets, all reminders, calendar feeds
@@ -38,6 +39,7 @@ from sonara.models import (
     WatchCalendarFeed,
     WatchInboxState,
     WatchNotificationLedger,
+    WatchVideoDiscovery,
 )
 from sonara.services.watch.insights import MONITORING_ACTIONS
 
@@ -87,6 +89,12 @@ def export(db: Session, user_id: uuid.UUID) -> dict[str, Any]:
               "updated_at": _iso(s.updated_at)}
              for s in db.scalars(select(WatchInboxState).where(WatchInboxState.user_id == user_id)
                                  .order_by(WatchInboxState.created_at))]  # fmt: skip
+    videos = [{"music_video_id": str(v.music_video_id), "kind": v.kind, "policy": v.policy, "state": v.state,
+               "source": v.source, "target_id": _id(v.target_id), "artist_id": _id(v.artist_id),
+               "track_id": _id(v.track_id), "message": v.message, "discovered_at": _iso(v.discovered_at),
+               "decided_at": _iso(v.decided_at)}
+              for v in db.scalars(select(WatchVideoDiscovery).where(WatchVideoDiscovery.user_id == user_id)
+                                  .order_by(WatchVideoDiscovery.discovered_at))]  # fmt: skip
     # calendar feeds: never the token, its hash or the encrypted copy
     feeds = [{"id": str(c.id), "name": c.name, "filters": dict(c.filters or {}), "created_at": _iso(c.created_at),
               "last_used_at": _iso(c.last_used_at), "revoked_at": _iso(c.revoked_at)}
@@ -108,7 +116,7 @@ def export(db: Session, user_id: uuid.UUID) -> dict[str, Any]:
     row = db.get(UserPreferences, user_id)
     preferences = (row.preferences or {}).get("watch") if row is not None else None
     return {"follows": follows, "targets": targets, "reminders": reminders, "notifications_sent": ledger,
-            "discovery_inbox": inbox, "calendar_feeds": feeds, "generated_playlists": generated,
+            "discovery_inbox": inbox, "video_discoveries": videos, "calendar_feeds": feeds, "generated_playlists": generated,
             "radar_snapshots": snapshots, "history": history,
             "preferences": preferences if isinstance(preferences, dict) else {}}  # fmt: skip
 
@@ -132,6 +140,8 @@ def delete(db: Session, user_id: uuid.UUID, *, scope: Scope = "all") -> dict[str
         WatchNotificationLedger.user_id == user_id)))  # fmt: skip
     counts["discovery_inbox"] = _count(db.execute(sql_delete(WatchInboxState).where(
         WatchInboxState.user_id == user_id)))  # fmt: skip
+    counts["video_discoveries"] = _count(db.execute(sql_delete(WatchVideoDiscovery).where(
+        WatchVideoDiscovery.user_id == user_id)))  # fmt: skip
     snapshots = list(
         db.scalars(select(Playlist).where(Playlist.owner_id == user_id, Playlist.kind == "snapshot"))
     )

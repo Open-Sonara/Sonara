@@ -62,13 +62,13 @@ def watch_generated_playlist_refresh(key: GeneratedKey, db: DB, user: Listener) 
 def watch_discoveries(db: DB, user: Listener, kind: Annotated[list[str] | None, Query(max_length=20)] = None,
                       state: Literal["open", "snoozed", "dismissed", "ignored", "done", "all"] = "open",
                       sort: Literal["chronological", "relevance"] | None = None, since: datetime | None = None,
-                      artist_id: uuid.UUID | None = None, q: Annotated[str | None, Query(max_length=200)] = None,
+                      artist_id: uuid.UUID | None = None, release_group_id: uuid.UUID | None = None,
+                      q: Annotated[str | None, Query(max_length=200)] = None,
                       limit: Limit = DEFAULT, cursor: Cursor = None) -> dict[str, Any]:  # fmt: skip
     """Your Discovery Inbox (open items by default; your default sort unless ``sort`` is given; ``artist_id``: items
-    about one artist, for the artist page)."""
-    filters = inbox.InboxFilters(
-        kinds=kind or [], state=state, sort=sort, artist_id=artist_id, since=since, q=q
-    )
+    about one artist, for the artist page; ``release_group_id``: items about one release, for the release page)."""
+    filters = inbox.InboxFilters(kinds=kind or [], state=state, sort=sort, artist_id=artist_id,
+                                 release_group_id=release_group_id, since=since, q=q)  # fmt: skip
     return out(inbox.items(db, user, filters, limit=limit, cursor=cursor))  # type: ignore[no-any-return]
 
 

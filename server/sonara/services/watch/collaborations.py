@@ -367,6 +367,11 @@ def activity(db: Session, user: User, *, artist_id: uuid.UUID | None = None,
             CatalogChangeEvent.source_id == str(musicbrainz_artist_id),
         ).order_by(CatalogChangeEvent.observed_at.desc()).limit(ACTIVITY_LIMIT * 2)))  # fmt: skip
         rows = targets.allowed_events(db, user, rows)
+        # appearances on releases the person may not see (a hidden artist on the release, an explicit-only release)
+        from sonara.services.watch import inbox
+
+        hidden = inbox.hidden_groups(db, user, {e.release_group_id for e in rows if e.release_group_id})
+        rows = [e for e in rows if e.release_group_id is None or e.release_group_id not in hidden]
         rows.sort(
             key=lambda e: ((e.details or {}).get("date") or "", e.observed_at.isoformat()), reverse=True
         )
@@ -406,8 +411,13 @@ def _own_releases(db: Session, user: User, artist: Artist | None,
         return []
     from sqlalchemy import or_
 
-    groups = list(db.scalars(select(ReleaseGroup).where(or_(*clauses))
-                             .order_by(ReleaseGroup.first_release_date.desc().nulls_last()).limit(20)))  # fmt: skip
+    from sonara.services.watch import releases
+
+    stmt = select(ReleaseGroup).where(or_(*clauses))
+    visible = releases.visible_clause(user)  # restrictions: explicit-only releases, hidden artists
+    if visible is not None:
+        stmt = stmt.where(visible)
+    groups = list(db.scalars(stmt.order_by(ReleaseGroup.first_release_date.desc().nulls_last()).limit(20)))
     return [ReleaseSummary.from_group(g) for g in groups]
 
 

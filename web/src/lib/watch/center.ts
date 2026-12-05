@@ -1,20 +1,18 @@
 /**
- * Sonara Watch (Phase 37), WX: the Watch center's client: the overview, the activity feed, the Monitored artists and
- * Monitored releases lists, the release detail page (WR's `GET /watch/releases/{id}`), and the actions those pages
- * take through their owners' routes (WE's follow and monitor routes, WD's Discovery Inbox actions, the wishlist).
- * Server: `services/watch/{overview,activity,monitored}.py` (docs/API.md "Overview, activity and preferences (WX)").
- * Keys live under `watchKeys` roots so real-time invalidations and the resync reach them. Not desktop-synced; no
- * `next/*` imports.
+ * Sonara Watch (Phase 37), WX: the Watch center's client: the overview, the activity feed, and the Monitored artists
+ * and Monitored releases lists. The pages' actions go through their owners' clients (`engineApi` for follows and
+ * monitored releases, `inboxApi` for Discovery Inbox items, `watchReleaseApi` for release data), one client and one
+ * query key per route. Server: `services/watch/{overview,activity,monitored}.py` (docs/API.md "Overview, activity
+ * and preferences (WX)"). Keys live under `watchKeys` roots so real-time invalidations and the resync reach them. Not
+ * desktop-synced; no `next/*` imports.
  */
 import { api } from "@/lib/api/client";
 import type { Permission, UUID } from "@/lib/api/types";
 import type { AcquisitionMode, MonitoringMode } from "@/lib/collections/types";
 import type { EffectiveSetting } from "@/lib/collections/monitoring";
-import { itemKeyPath, watchKeys, watchQuery } from "./api";
+import { watchKeys, watchQuery } from "./api";
 import type { WatchPageKey } from "./nav";
-import { WATCH_METRICS, type ChangeEventView, type ChangeType, type DateChange, type ReleaseSummary, type WatchAccepted, type WatchMetric } from "./types";
-
-const enc = encodeURIComponent;
+import { WATCH_METRICS, type ChangeType, type ReleaseSummary, type WatchMetric } from "./types";
 
 // --- shapes ---------------------------------------------------------------------------------------------------------
 
@@ -33,8 +31,8 @@ export interface WatchDashboard {
   hidden: WatchMetric[];
 }
 
-/** `monitoring_request_usage` when the engine reports it; other metrics are counts. */
-export type MetricValue = number | { used?: number; limit?: number | null; [key: string]: unknown } | null;
+/** `monitoring_request_usage` is `{used, cap}` (catalog requests today and the daily cap); other metrics are counts. */
+export type MetricValue = number | { used?: number; cap?: number | null; [key: string]: unknown } | null;
 
 export interface WatchOverview {
   metrics: Partial<Record<WatchMetric, MetricValue>>;
@@ -149,59 +147,6 @@ export interface MonitoredPage<T> {
   catalog: CatalogState;
 }
 
-/** WR's release page data (`GET /watch/releases/{id}`): sections whose part isn't built are null. */
-export interface ReleaseEditionView {
-  id: UUID;
-  title: string;
-  format: string | null;
-  country: string | null;
-  date: string | null;
-  date_precision: string;
-  label: string | null;
-  catalog_number: string | null;
-  status: string | null;
-  track_count: number | null;
-  album_id: UUID | null;
-  providers: string[];
-}
-
-export type TrackState = "owned" | "released" | "upcoming" | "requested" | "missing" | (string & {});
-
-export interface TrackAvailabilityView {
-  position: number;
-  disc: number;
-  title: string;
-  recording_mbid: string | null;
-  available_since: string | null;
-  owned_track_id: UUID | null;
-  missing_recording_id: UUID | null;
-  state: TrackState;
-}
-
-export interface RegionAvailabilityView {
-  region: string;
-  state: string;
-  available_from: string | null;
-  providers: string[];
-  edition_ids: UUID[];
-  preferred: boolean;
-}
-
-export interface ReleaseDetailView {
-  summary: ReleaseSummary;
-  editions: ReleaseEditionView[];
-  sources: { provider: string; external_id: string; checked_at: string | null }[];
-  date_history: DateChange[];
-  changes: ChangeEventView[];
-  tracks: TrackAvailabilityView[];
-  completion: { owned?: number; released?: number; total?: number; partial?: boolean } | null;
-  collection_id: UUID | null;
-  acquisition: { requested?: number; in_progress?: number; sources_available?: number } | null;
-  quality: Record<string, unknown> | null;
-  storage: Record<string, unknown> | null;
-  regions?: RegionAvailabilityView[] | null;
-}
-
 // --- client ---------------------------------------------------------------------------------------------------------
 
 export const centerApi = {
@@ -211,34 +156,6 @@ export const centerApi = {
   artists: (params: { filter?: ArtistFilter; q?: string; artist_id?: UUID; musicbrainz_artist_id?: string; limit?: number; cursor?: string | null }) =>
     api.get<MonitoredPage<MonitoredArtistView>>(`/watch/monitoring/artists${watchQuery(params)}`),
   releases: (params: { filter?: ReleaseFilter; q?: string; limit?: number; cursor?: string | null }) => api.get<MonitoredPage<MonitoredReleaseView>>(`/watch/monitoring/releases${watchQuery(params)}`),
-  /** WR's release page data. */
-  release: (id: UUID) => api.get<ReleaseDetailView>(`/watch/releases/${enc(id)}`),
-  /** WR: the release group of a local album (the album page's link to the release page). */
-  releaseOfAlbum: (albumId: UUID) => api.get<{ items: ReleaseSummary[]; next_cursor: string | null }>(`/watch/releases${watchQuery({ album_id: albumId, limit: 1 })}`),
-};
-
-/** WE's routes for a follow (any artist, in the library or not) and a monitored release group. */
-export const followApi = {
-  pause: (followId: UUID) => api.post<unknown>(`/watch/artists/${enc(followId)}/pause`),
-  resume: (followId: UUID) => api.post<unknown>(`/watch/artists/${enc(followId)}/resume`),
-  refresh: (followId: UUID) => api.post<WatchAccepted>(`/watch/artists/${enc(followId)}/refresh`),
-  /** `monitoring.mode` `disabled` stops monitoring (the follow stays); `profile_id` changes the profile. */
-  update: (followId: UUID, body: { followed?: boolean; notify?: boolean; monitoring?: { mode?: MonitoringMode; profile_id?: UUID | null } }) =>
-    api.patch<unknown>(`/watch/artists/${enc(followId)}`, body),
-  /** Stop following and monitoring; nothing acquired is removed. */
-  remove: (followId: UUID) => api.delete<void>(`/watch/artists/${enc(followId)}`),
-  monitorRelease: (releaseGroupId: UUID) => api.post<unknown>(`/watch/releases/${enc(releaseGroupId)}/monitor`, {}),
-  pauseRelease: (releaseGroupId: UUID) => api.post<unknown>(`/watch/releases/${enc(releaseGroupId)}/pause`),
-  resumeRelease: (releaseGroupId: UUID) => api.post<unknown>(`/watch/releases/${enc(releaseGroupId)}/resume`),
-  refreshRelease: (releaseGroupId: UUID) => api.post<WatchAccepted>(`/watch/releases/${enc(releaseGroupId)}/refresh`),
-  stopRelease: (releaseGroupId: UUID) => api.delete<void>(`/watch/releases/${enc(releaseGroupId)}/monitor`),
-};
-
-/** WD's Discovery Inbox actions on a release (`rg:<id>`), and the wishlist for a missing track. */
-export const releaseActionsApi = {
-  approve: (releaseGroupId: UUID) => api.post<unknown>(`/watch/discoveries/${itemKeyPath(`rg:${releaseGroupId}`)}/approve`, { params: {} }),
-  dismiss: (releaseGroupId: UUID) => api.post<unknown>(`/watch/discoveries/${itemKeyPath(`rg:${releaseGroupId}`)}/dismiss`),
-  wishlist: (body: { title: string; artists: string[]; album?: string | null }) => api.post<unknown>("/me/wishlist", body),
 };
 
 export const centerKeys = {
@@ -247,8 +164,6 @@ export const centerKeys = {
   artists: (params: object) => [...watchKeys.artists, "monitoring", params] as const,
   artistPolicy: (artistId: UUID) => [...watchKeys.artists, "monitoring", "artist", artistId] as const,
   releases: (params: object) => [...watchKeys.releases, "monitoring", params] as const,
-  release: watchKeys.release,
-  releaseOfAlbum: (albumId: UUID) => [...watchKeys.releases, "album", albumId] as const,
 };
 
 // --- words and helpers ----------------------------------------------------------------------------------------------
@@ -276,13 +191,13 @@ export function moveMetric(order: readonly WatchMetric[], id: WatchMetric, by: -
   return list;
 }
 
-/** A metric's value as text: counts with separators, request usage as "used of limit". */
+/** A metric's value as text: counts with separators, request usage as "used of cap". */
 export function metricText(value: MetricValue | undefined): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "number") return value.toLocaleString("en-US");
   const used = typeof value.used === "number" ? value.used : null;
-  const limit = typeof value.limit === "number" ? value.limit : null;
-  if (used !== null && limit !== null) return `${used.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")}`;
+  const cap = typeof value.cap === "number" ? value.cap : null;
+  if (used !== null && cap !== null) return `${used.toLocaleString("en-US")} of ${cap.toLocaleString("en-US")}`;
   if (used !== null) return used.toLocaleString("en-US");
   return "—";
 }
@@ -337,14 +252,6 @@ export const CHANGE_TYPE_LABELS: Record<ChangeType, string> = {
   collaboration: "Collaboration found",
   video: "Music video found",
   version: "New version found",
-};
-
-export const TRACK_STATE_LABELS: Record<string, string> = {
-  owned: "In your library",
-  released: "Released, not in your library",
-  upcoming: "Not released yet",
-  requested: "Requested",
-  missing: "Missing",
 };
 
 /** Policy rows in the order the pages show them. */

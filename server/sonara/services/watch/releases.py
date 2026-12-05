@@ -154,11 +154,16 @@ def visible_clause(user: User) -> Any | None:
             exists(by_mbid.where(_artist_visible(_ARTISTS.c.id, r))))),
     )  # fmt: skip
     if r.hide_explicit:
-        editions = select(ReleaseEdition.id).where(ReleaseEdition.release_group_id == ReleaseGroup.id)
-        # (not "'explicit' != ANY(kinds)": that's false for an edition without kinds)
-        clause = and_(clause, or_(~exists(editions), exists(editions.where(or_(
-            ReleaseEdition.edition_kinds.is_(None), ~(literal("explicit") == any_(ReleaseEdition.edition_kinds)))))))  # fmt: skip
+        clause = and_(clause, not_only_explicit())
     return clause
+
+
+def not_only_explicit() -> Any:
+    """SQL on ``ReleaseGroup``: not a release whose every edition is explicit (one without editions passes)."""
+    editions = select(ReleaseEdition.id).where(ReleaseEdition.release_group_id == ReleaseGroup.id)
+    # (not "'explicit' != ANY(kinds)": that's false for an edition without kinds)
+    return or_(~exists(editions), exists(editions.where(or_(
+        ReleaseEdition.edition_kinds.is_(None), ~(literal("explicit") == any_(ReleaseEdition.edition_kinds))))))  # fmt: skip
 
 
 def may_see(db: Session, user: User, group: ReleaseGroup) -> bool:
@@ -573,5 +578,6 @@ def metrics(db: Session, user: User) -> dict[str, Any]:
 
 
 __all__ = ["EditionView", "ReleaseDetail", "ReleaseFilters", "TrackAvailability", "detail", "followed_clause",
-           "list_releases", "may_see", "metrics", "missing_clause", "monitored_clause", "owned_clause", "summaries",
+           "list_releases", "may_see", "metrics", "missing_clause", "monitored_clause", "not_only_explicit", "owned_clause",
+           "summaries",
            "visible_clause", "visible_group"]  # fmt: skip

@@ -8,7 +8,7 @@ import { api } from "@/lib/api/client";
 import type { UUID } from "@/lib/api/types";
 import { watchKeys, watchQuery } from "./api";
 import { type WatchSettingsGroup, watchServerSettingsApi, watchServerSettingsKey } from "./server-settings";
-import type { DatePrecision, ReleaseSummary, WatchNotifyEvent, WatchPage } from "./types";
+import type { DatePrecision, ReleaseSummary, WatchNotifyEvent } from "./types";
 
 // --- shapes (server: services/watch/calendar.py, reminders.py, calendar_feeds.py, notify.py) ----------------------
 
@@ -144,8 +144,6 @@ export const notifyApi = {
   /** Remind me of a release: `offsets` in days before (null: my defaults). */
   remind: (releaseGroupId: UUID, offsets: number[] | null = null) => api.post<{ items: ReminderView[] }>("/watch/reminders", { release_group_id: releaseGroupId, offsets }),
   cancelReminder: (id: UUID) => api.delete<void>(`/watch/reminders/${encodeURIComponent(id)}`),
-  /** The release group of a local album (WR's release list), for the album page's reminder control. */
-  releaseForAlbum: (albumId: UUID) => api.get<WatchPage<ReleaseSummary>>(`/watch/releases${watchQuery({ album_id: albumId, limit: 1 })}`),
   feeds: () => api.get<{ items: CalendarFeedView[] }>("/watch/calendar-feeds"),
   createFeed: (name: string, filters: Partial<FeedFilters> = {}) => api.post<CreatedFeed>("/watch/calendar-feeds", { name, filters }),
   /** Revoke a feed (a revoked one is removed from the list). */
@@ -162,7 +160,6 @@ export const notifyKeys = {
   upcoming: (params: object = {}) => [...watchKeys.upcoming, params] as const,
   calendar: (start: string, end: string, filters: object = {}) => [...watchKeys.calendar, start, end, filters] as const,
   reminders: (params: object = {}) => [...watchKeys.reminders, params] as const,
-  releaseForAlbum: (albumId: UUID) => [...watchKeys.releases, "album", albumId] as const,
   feeds: [...watchKeys.calendar, "feeds"] as const,
   digest: ["watch", "digest"] as const,
   /** The `watch` settings group: one key for every section that shows it. */

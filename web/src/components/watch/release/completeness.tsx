@@ -7,7 +7,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { centerApi, centerKeys } from "@/lib/watch/center";
+import { releaseKeys, watchReleaseApi } from "@/lib/watch/release";
 import type { ReleaseWatchPart, ReleaseWatchPartProps } from "./types";
 
 export function completenessText(completion: { owned?: number; released?: number; total?: number; partial?: boolean } | null | undefined): string {
@@ -22,7 +22,7 @@ export function completenessText(completion: { owned?: number; released?: number
 }
 
 function CompletenessPart({ releaseGroupId }: ReleaseWatchPartProps) {
-  const detail = useQuery({ queryKey: centerKeys.release(releaseGroupId ?? ""), queryFn: () => centerApi.release(releaseGroupId as string), enabled: Boolean(releaseGroupId), retry: false });
+  const detail = useQuery({ queryKey: releaseKeys.detail(releaseGroupId ?? ""), queryFn: () => watchReleaseApi.detail(releaseGroupId as string), enabled: Boolean(releaseGroupId), retry: false });
   if (!releaseGroupId || !detail.data) return null;
   const { completion, collection_id: collectionId } = detail.data;
   return (

@@ -6,9 +6,9 @@ import { login, unique } from "./helpers";
 /**
  * Phase 35 (Sonara Collections), monitoring: monitor an artist from its page (with monitoring switched on for the
  * test and restored afterwards), see it under Watch → Monitored artists (moved from Collections → Artists in
- * Phase 37; the old URL redirects) and stop monitoring; create and export a
- * profile; upcoming releases (mocked: the test stack has no catalog); the settings page at phone width. Each test
- * restores what it changed and depends on nothing other specs leave behind.
+ * Phase 37; the old URL redirects) and stop monitoring (the artist stays listed as followed); create and export a
+ * profile; upcoming releases (moved to Watch → Upcoming releases; mocked: the test stack has no catalog); the settings
+ * page at phone width. Each test restores what it changed and depends on nothing other specs leave behind.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -76,7 +76,10 @@ test.describe("Sonara Collections monitoring", () => {
       await row.getByRole("button", { name: `Stop monitoring ${artist.name}` }).click();
       await expect(page.getByRole("alertdialog")).toContainText("Your music, playlists and favorites stay");
       await page.getByRole("alertdialog").getByRole("button", { name: "Stop monitoring" }).click();
-      await expect(page.getByTestId("monitored-artist").filter({ hasText: artist.name })).toHaveCount(0);
+      // the page lists followed artists too: the row stays, as followed and not monitored
+      await expect(row).toHaveAttribute("data-state", "off");
+      await expect(row).toContainText("Not monitored");
+      await expect(row.getByRole("button", { name: `Stop monitoring ${artist.name}` })).toHaveCount(0);
       const after = (await (await page.request.get(`/api/v1/artists/${artist.id}/monitoring`)).json()) as { monitored: boolean; followed: boolean };
       expect(after).toMatchObject({ monitored: false, followed: true });
     } finally {
@@ -129,21 +132,30 @@ test.describe("Sonara Collections monitoring", () => {
     }
   });
 
-  test("upcoming releases are labelled as announcements", async ({ page }) => {
-    // The test stack has no catalog: answer with one announced release.
-    await page.route("**/api/v1/releases/upcoming*", (route) =>
+  test("upcoming releases moved to Watch and show their date at its precision", async ({ page }) => {
+    // The test stack has no catalog: answer with one scheduled release (a ReleaseSummary, as GET /watch/upcoming does).
+    await page.route("**/api/v1/watch/upcoming*", (route) =>
       route.fulfill({
         json: {
-          items: [{ release_group_id: "0193a2b4-0000-7000-8000-0000000000e2", title: "E2E Night Drive", artist_id: null, artist_name: "Nova Lines", release_type: "album", secondary_types: [], release_date: "2031-03-12", date_precision: "day", artwork_url: null, editions: 1, provider: "musicbrainz", announced: true }],
-          next_cursor: null,
+          items: [
+            {
+              release_group_id: "0193a2b4-0000-7000-8000-0000000000e2", title: "E2E Night Drive", artist_name: "Nova Lines", artist_id: null, musicbrainz_artist_id: null,
+              musicbrainz_release_group_id: null, primary_type: "album", secondary_types: [], date: "2031-03-12", date_precision: "day", date_confidence: "official",
+              release_timezone: null, lifecycle: "scheduled", lifecycle_changed_at: null, announced_at: null, released_at: null, checked_at: null, genres: [], album_id: null,
+              artwork_url: null, followed: true, monitored: false, owned: false,
+            },
+          ],
         },
       }),
     );
+    // the old Collections URL redirects to the Watch center's page
     await page.goto("/collections/upcoming");
+    await expect(page).toHaveURL(/\/watch\/upcoming$/);
     const row = page.getByTestId("upcoming-release").filter({ hasText: "E2E Night Drive" });
-    await expect(row).toContainText("Announced");
-    await expect(row).toContainText("Not available yet");
     await expect(row.getByTestId("upcoming-date")).toHaveText("Expected 12 March 2031");
+    // Collections' old badges are gone: Watch says what it knows, a confirmed day here
+    await expect(row).not.toContainText("Announced");
+    await expect(row).not.toContainText("Not available yet");
     await noSeriousViolations(page, '[data-testid="upcoming-releases-page"]');
   });
 

@@ -67,7 +67,7 @@ from sonara.services import restrictions
 from sonara.services.discovery import rules as rule_engine
 from sonara.services.discovery import smart
 from sonara.services.library.text import fold
-from sonara.services.watch import base, clock, events, generated, inbox, preferences, relevance
+from sonara.services.watch import base, clock, events, generated, inbox, preferences, releases, relevance
 from sonara.services.watch.types import InboxReason, ReleaseSummary, item_key
 
 logger = logging.getLogger("sonara.watch.radar")
@@ -449,19 +449,23 @@ def _suggestions(db: Session, user: User, prefs: preferences.WatchPreferences) -
             )
             if c is not None
         ]
-        groups = list(db.scalars(select(ReleaseGroup).where(
+        stmt = select(ReleaseGroup).where(
             or_(*whose), func.length(ReleaseGroup.first_release_date) == 10,
             ReleaseGroup.first_release_date >= since.isoformat(), ReleaseGroup.first_release_date <= today.isoformat(),
-            ReleaseGroup.lifecycle.not_in(GONE), ~owned)
-            .order_by(ReleaseGroup.first_release_date.desc(), ReleaseGroup.id).limit(SUGGESTIONS)))  # fmt: skip
-        gone_a, gone_m = inbox.hidden_artists(db, user, {g.artist_id for g in groups if g.artist_id},
-                                              {g.musicbrainz_artist_id for g in groups if g.musicbrainz_artist_id})  # fmt: skip
+            ReleaseGroup.lifecycle.not_in(GONE), ~owned)  # fmt: skip
+        visible = releases.visible_clause(
+            user
+        )  # restrictions: hidden artists (by id or MusicBrainz id), explicit
+        if visible is not None:
+            stmt = stmt.where(visible)
+        if (
+            not prefs.radar.explicit
+        ):  # the person's Radar leaves out explicit music: a release that's only explicit
+            stmt = stmt.where(releases.not_only_explicit())
+        groups = list(db.scalars(stmt.order_by(ReleaseGroup.first_release_date.desc(), ReleaseGroup.id)
+                                 .limit(SUGGESTIONS)))  # fmt: skip
         for g in groups:
-            if (
-                (g.artist_id in gone_a)
-                or (g.musicbrainz_artist_id in gone_m)
-                or fold(g.artist_name) in hidden_names
-            ):
+            if fold(g.artist_name) in hidden_names:
                 continue
             follow = by_id.get(g.artist_id) or by_mb.get(g.musicbrainz_artist_id)  # type: ignore[arg-type]
             monitored = follow is not None and follow.monitoring != "disabled"

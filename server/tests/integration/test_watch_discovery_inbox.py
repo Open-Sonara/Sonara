@@ -18,16 +18,25 @@ from sqlalchemy.orm import Session
 
 from sonara.models import (
     Artist,
+    CollectionHistory,
+    Composition,
     ExternalRecording,
     Favorite,
     FollowedArtist,
     MissingRecording,
+    MonitoringTarget,
+    MusicVideo,
     PlaylistEntry,
+    ReleaseEdition,
+    ReleaseGroup,
+    SourceSubscription,
+    SubscriptionEntry,
     Track,
     TrackArtist,
     User,
     UserTrackStatistics,
     WatchInboxState,
+    WatchVideoDiscovery,
     WishlistItem,
 )
 from sonara.services.watch import changes, clock, inbox, preferences, relevance, videos
@@ -88,6 +97,20 @@ def _recording(db: Session, title: str, artist: str) -> ExternalRecording:
     return rec
 
 
+def _group(db: Session, title: str, date: str = "2027-01-15", *, explicit_only: bool = False,
+           artist: Artist | None = None) -> ReleaseGroup:  # fmt: skip
+    """A release group (still to come on the frozen day by default; ``explicit_only`` gives it one explicit edition)."""
+    group = ReleaseGroup(title=title, title_key=title.lower(), first_release_date=date, date_precision="day",
+                         artist_id=artist.id if artist else None, artist_name=artist.name if artist else None,
+                         lifecycle="announced")  # fmt: skip
+    db.add(group)
+    db.flush()
+    if explicit_only:
+        db.add(ReleaseEdition(release_group_id=group.id, title=title, edition_kinds=["explicit"]))
+        db.flush()
+    return group
+
+
 def _item(key: str, kind: str = "new_release", *, hours: float = 1, **kw: Any) -> InboxItem:
     return InboxItem(item_key=key, kind=kind, title=kw.pop("title", key), subtitle=kw.pop("subtitle", None),
                      source=kw.pop("source", "changes"), observed_at=NOW - timedelta(hours=hours), **kw)  # fmt: skip
@@ -117,13 +140,14 @@ def test_inbox_merges_sources_and_decisions_survive_regeneration(db: Session, cl
                                                                  frozen: datetime) -> None:  # fmt: skip
     admin = complete_setup(client)
     band = _artist(db, "Band")
+    big, teaser = _group(db, "Big Album"), _group(db, "Teaser")
     db.commit()
-    rg, other = item_key("rg", uuid.uuid4()), item_key("rg", uuid.uuid4())
+    rg, other = item_key("rg", big.id), item_key("rg", teaser.id)
     video = item_key("video", uuid.uuid4())
     calls = _source(monkeypatch, changes, lambda user: [
         _item(rg, title="Big Album", subtitle="Band", artist_id=band.id, actions=["remind", "monitor_release"],
-              reasons=[InboxReason("follows_artist", "You follow Band.")]),
-        _item(other, "announcement", hours=30, title="Teaser", actions=["remind"]),
+              release_group_id=big.id, reasons=[InboxReason("follows_artist", "You follow Band.")]),
+        _item(other, "announcement", hours=30, title="Teaser", actions=["remind"], release_group_id=teaser.id),
     ])  # fmt: skip
     _source(monkeypatch, videos, lambda user: [
         _item(video, "music_video", hours=2, source="videos", title="Big Video", actions=["view_source"]),
@@ -136,7 +160,7 @@ def test_inbox_merges_sources_and_decisions_survive_regeneration(db: Session, cl
     assert merged["actions"][:3] == ["remind", "monitor_release", "play"] and merged["playable"] is True
     assert [r["code"] for r in merged["reasons"]] == ["follows_artist", "recent"]
     assert merged["actions"][-4:] == ["dismiss", "snooze", "ignore", "done"] and merged["state"] is None
-    assert set(page["unavailable"]) == {"targets", "collaborations", "playlists", "schedule"}  # not built yet
+    assert page["unavailable"] == []  # every source answers
     assert page["counts"] == {"new_release": 1, "announcement": 1, "music_video": 1, "total": 3}
     assert calls[-1]["user"] == "admin" and calls[-1]["limit"] == inbox.PER_SOURCE
     # decisions survive the sources making the items again
@@ -242,13 +266,13 @@ def test_actions_call_the_existing_services_one_by_one_and_in_bulk(db: Session, 
     # in-app actions aren't the server's
     r = admin.post(f"{API}/watch/discoveries/actions", json={"item_keys": [owned], "action": "play"})
     assert r.json()["failed"][0]["error"] == "validation_error"
-    # monitoring an artist is WE's: not built yet, it says so honestly
+    # monitoring an artist is Watch's monitors service: with monitoring off on the server it says so
     r = admin.post(
         f"{API}/watch/discoveries/actions", json={"item_keys": [about], "action": "monitor_artist"}
     )
-    assert r.json()["failed"][0]["error"] == "not_supported"
-    assert admin.post(f"{API}/watch/discoveries/{about}/approve", json={}).status_code == 501
-    # with WE's service in place, it's called with the artist's identity and the item is done
+    assert r.json()["failed"][0]["error"] == "conflict"
+    assert admin.post(f"{API}/watch/discoveries/{about}/approve", json={}).status_code == 409
+    # the service is called with the artist's identity and the item is done
     from sonara.services.watch import monitors
 
     seen: list[Any] = []
@@ -332,6 +356,170 @@ def test_collections_review_shows_as_opportunities_and_approvals(db: Session, cl
     assert _keys(kid.get(f"{API}/watch/discoveries").json()) == []
 
 
+def test_only_actions_that_can_work_are_offered(db: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+                                                frozen: datetime) -> None:  # fmt: skip
+    admin = complete_setup(client)
+    owner = _user(db)
+    band = _artist(db, "Band")
+    track = _track(db, "Owned", band)
+    soon, out = _group(db, "Soon"), _group(db, "Out", "2026-11-01")
+    out.lifecycle = "released"
+    song, kept = (Composition(title=t, title_normalized=t.lower()) for t in ("Song", "Kept"))
+    db.add_all([song, kept])
+    db.flush()
+    db.add(MonitoringTarget(user_id=owner.id, kind="composition", ref_provider="musicbrainz", ref_kind="work",
+                            ref_external_id=str(uuid.uuid4()), name="Kept", composition_id=kept.id))  # fmt: skip
+    video = MusicVideo(title="Clip", source_kind="youtube", source_ref="abc123def45")
+    db.add(video)
+    db.commit()
+    _source(monkeypatch, changes, lambda user: [
+        _item("rg:soon", actions=["remind", "monitor_release"], release_group_id=soon.id),
+        _item("rg:out", actions=["remind", "monitor_release"], release_group_id=out.id),  # already out
+        _item("rg:nothing", actions=["remind"]),  # no release behind it
+        _item("ext:song", "alternative_version", actions=["monitor_composition"],
+              details={"composition_id": str(song.id)}),
+        _item("ext:kept", "alternative_version", actions=["monitor_composition"],
+              details={"composition_id": str(kept.id)}),  # monitored already
+        _item("ext:unknown", "alternative_version", actions=["monitor_composition"]),  # no song named
+        _item("rg:owned", actions=["play"], track_id=track.id, playable=True),
+    ])  # fmt: skip
+    _source(monkeypatch, videos, lambda user: [
+        _item(f"video:{video.id}", "music_video", source="videos", actions=["view_source"], track_id=track.id,
+              music_video_id=video.id),
+    ])  # fmt: skip
+    got = {i["item_key"]: i["actions"][:-4] for i in admin.get(f"{API}/watch/discoveries").json()["items"]}
+    assert got["rg:soon"] == ["remind", "monitor_release"]
+    assert got["rg:out"] == ["monitor_release"] and got["rg:nothing"] == []
+    assert got["ext:song"] == ["monitor_composition"] and got["ext:kept"] == got["ext:unknown"] == []
+    assert got["rg:owned"] == ["play", "add_to_playlist"]  # a recording to add, whichever source made it
+    assert got[f"video:{video.id}"] == ["view_source"]  # a video isn't a playlist entry
+
+
+def test_video_items_are_kept_or_downloaded_through_watch_videos(db: Session, client: TestClient,
+                                                                 monkeypatch: pytest.MonkeyPatch,
+                                                                 frozen: datetime) -> None:  # fmt: skip
+    admin = complete_setup(client)
+    owner = _user(db)
+    video = MusicVideo(title="Clip", source_kind="youtube", source_ref="abc123def45")
+    db.add(video)
+    db.flush()
+    db.add(WatchVideoDiscovery(user_id=owner.id, music_video_id=video.id, source="artist", state="new"))
+    db.commit()
+    key = f"video:{video.id}"
+    _source(monkeypatch, videos, lambda user: [
+        _item(key, "music_video", source="videos", actions=["view_source", "wishlist", "acquire"],
+              music_video_id=video.id),
+    ])  # fmt: skip
+    r = admin.post(f"{API}/watch/discoveries/actions", json={"item_keys": [key], "action": "wishlist"})
+    assert r.json() == {"done": [key], "failed": []}
+    row = db.scalar(select(WatchVideoDiscovery).where(WatchVideoDiscovery.user_id == owner.id))
+    assert row is not None and row.state == "wishlisted"
+    # downloading is the video rules' (stand-in: the real one queues a download job)
+    calls: list[tuple[uuid.UUID, str]] = []
+
+    def act(db: Session, user: User, video_id: uuid.UUID, action: str, params: Any = None) -> Any:
+        calls.append((video_id, action))
+        return type("View", (), {"id": video_id, "state": "acquiring"})()
+
+    monkeypatch.setattr(videos, "act", act)
+    r = admin.post(f"{API}/watch/discoveries/actions", json={"item_keys": [key], "action": "acquire"})
+    assert r.json() == {"done": [key], "failed": []} and calls == [(video.id, "acquire")]
+
+
+def test_items_of_one_release_and_review_items_name_their_release(db: Session, client: TestClient,
+                                                                  monkeypatch: pytest.MonkeyPatch,
+                                                                  frozen: datetime) -> None:  # fmt: skip
+    admin = complete_setup(client)
+    owner = _user(db)
+    album, other = _group(db, "Album"), _group(db, "Other")
+    edition = ReleaseEdition(release_group_id=album.id, title="Album")
+    db.add(edition)
+    db.flush()
+    found = MissingRecording(identity_key="mb:found", title="Found Song", artist_name="Band",
+                             status="candidate_found", edition_id=edition.id)  # fmt: skip
+    db.add(found)
+    db.flush()
+    db.add(WishlistItem(user_id=owner.id, title="Found Song", artists=["Band"], missing_recording_id=found.id,
+                        origin="collection"))  # fmt: skip
+    db.commit()
+    _source(monkeypatch, changes, lambda user: [
+        _item(item_key("rg", album.id), release_group_id=album.id),
+        _item(item_key("rg", other.id), release_group_id=other.id),
+    ])  # fmt: skip
+    page = admin.get(f"{API}/watch/discoveries", params={"release_group_id": str(album.id)}).json()
+    assert set(_keys(page)) == {item_key("rg", album.id), f"missing:{found.id}"}
+    assert all(i["release_group_id"] == str(album.id) for i in page["items"])
+    assert admin.get(f"{API}/watch/discoveries", params={"release_group_id": "nope"}).status_code == 422
+
+
+def test_proposed_artists_are_monitored_by_their_own_name(db: Session, client: TestClient,
+                                                          monkeypatch: pytest.MonkeyPatch,
+                                                          frozen: datetime) -> None:  # fmt: skip
+    admin = complete_setup(client)
+    owner = _user(db)
+    nova, partner = uuid.uuid4(), uuid.uuid4()
+    # automatic monitoring proposed one (above the confirmation threshold); a collaborator proposed by credits
+    db.add(CollectionHistory(user_id=owner.id, action="enrollment_proposed", created_at=NOW - timedelta(hours=1),
+                             details={"musicbrainz_artist_id": str(nova), "artist": "Nova Lines",
+                                      "rule": "listens_often", "reason": "You play Nova Lines often."}))  # fmt: skip
+    db.commit()
+    from sonara.services.watch import collaborations
+
+    _source(monkeypatch, collaborations, lambda user: [
+        _item(item_key("artist", partner), "artist_proposal", source="collaborations", title="Partner",
+              subtitle="Worked with Band on Big Album", actions=["monitor_artist"], musicbrainz_artist_id=partner,
+              details={"proposed_from": "collaboration"}),
+    ])  # fmt: skip
+    page = admin.get(f"{API}/watch/discoveries", params={"kind": "artist_proposal"}).json()
+    by_key = {i["item_key"]: i for i in page["items"]}
+    proposal = by_key[item_key("artist", nova)]
+    assert proposal["title"] == "Nova Lines" and proposal["source"] == "engine"
+    assert proposal["actions"][0] == "monitor_artist" and proposal["reasons"][0]["code"] == "listens_often"
+    current = admin.get(f"{API}/settings/collections").json()
+    assert (
+        admin.put(f"{API}/settings/collections", json={**current, "monitoring_enabled": True}).status_code
+        == 200
+    )
+    keys = [item_key("artist", nova), item_key("artist", partner)]
+    r = admin.post(f"{API}/watch/discoveries/actions", json={"item_keys": keys, "action": "monitor_artist"})
+    assert r.json() == {"done": keys, "failed": []}
+    rows = {f.musicbrainz_artist_id: f for f in db.scalars(select(FollowedArtist).where(
+        FollowedArtist.user_id == owner.id))}  # fmt: skip
+    assert rows[nova].name == "Nova Lines" and rows[partner].name == "Partner"  # never the subtitle
+    assert rows[nova].monitoring != "disabled" and rows[nova].followed is False
+    # monitored now: the proposal is gone
+    assert item_key("artist", nova) not in _keys(
+        admin.get(f"{API}/watch/discoveries", params={"kind": "artist_proposal"}).json()
+    )
+
+
+def test_playlist_entries_can_be_dismissed_and_snoozed(db: Session, client: TestClient,
+                                                       frozen: datetime) -> None:  # fmt: skip
+    admin = complete_setup(client)
+    owner = _user(db)
+    sub = SourceSubscription(owner_id=owner.id, name="Daily mix", provider="spotify", source_kind="playlist",
+                             source_id="37i9dQZF1DX0XUsuxWHRQd", notify_changes=True,
+                             source_url="https://open.spotify.com/playlist/37i9dQZF1DX0XUsuxWHRQd")  # fmt: skip
+    db.add(sub)
+    db.flush()
+    entries = [SubscriptionEntry(subscription_id=sub.id, item_id=f"t{n}", source_url=f"https://example.test/{n}",
+                                 position=n, title=f"New {n}", artists=["Band"], status="unmatched",
+                                 first_seen_at=NOW - timedelta(hours=n + 1)) for n in range(2)]  # fmt: skip
+    db.add_all(entries)
+    db.commit()
+    keys = [item_key("entry", e.id) for e in entries]
+    page = admin.get(f"{API}/watch/discoveries", params={"kind": "playlist_change"}).json()
+    assert _keys(page) == keys
+    first = page["items"][0]
+    assert first["actions"] == ["view_source", "dismiss", "snooze", "ignore", "done"]
+    assert first["details"]["subscription_id"] == str(sub.id)
+    assert admin.post(f"{API}/watch/discoveries/{keys[0]}/dismiss").json()["state"] == "dismissed"
+    r = admin.post(f"{API}/watch/discoveries/{keys[1]}/snooze",
+                   json={"until": (NOW + timedelta(days=1)).isoformat()})  # fmt: skip
+    assert r.status_code == 200 and r.json()["state"] == "snoozed"
+    assert _keys(admin.get(f"{API}/watch/discoveries", params={"kind": "playlist_change"}).json()) == []
+
+
 # --- restrictions and privacy -------------------------------------------------------------------------------------
 
 
@@ -346,6 +534,9 @@ def test_restrictions_hide_catalog_items_and_each_person_sees_only_their_own(db:
     clean_band, explicit_band = _artist(db, "Clean", uuid.uuid4()), _artist(db, "Rude", uuid.uuid4())
     _track(db, "Fine", clean_band, explicit=False)
     rude = _track(db, "Rude Song", explicit_band, explicit=True)
+    shouty = _recording(db, "Shouty", "Elsewhere")
+    shouty.explicit = True
+    edit = _group(db, "Rude Edit", explicit_only=True, artist=clean_band)
     db.commit()
 
     def made(user: User) -> list[InboxItem]:
@@ -353,7 +544,8 @@ def test_restrictions_hide_catalog_items_and_each_person_sees_only_their_own(db:
             _item("rg:clean", artist_id=clean_band.id),
             _item("rg:rude", artist_id=explicit_band.id),  # a release of an artist the kid can't see
             _item("rg:rude-mb", musicbrainz_artist_id=explicit_band.musicbrainz_id),
-            _item("ext:explicit", "alternative_version", details={"explicit": True}),
+            _item("ext:explicit", "alternative_version", external_recording_id=shouty.id),
+            _item("rg:edit", release_group_id=edit.id),  # its only edition is explicit
             _item("rg:track", track_id=rude.id),
             _item(
                 "rg:elsewhere", musicbrainz_artist_id=uuid.uuid4()
@@ -371,7 +563,7 @@ def test_restrictions_hide_catalog_items_and_each_person_sees_only_their_own(db:
         "rg:elsewhere",
         "rg:only-kid",
     }
-    assert len(_keys(admin.get(f"{API}/watch/discoveries").json())) == 7
+    assert len(_keys(admin.get(f"{API}/watch/discoveries").json())) == 8
     assert kid.get(f"{API}/watch/discoveries/rg:rude").status_code == 404
     # decisions and reasons are per person
     assert admin.post(f"{API}/watch/discoveries/rg:clean/dismiss").status_code == 200

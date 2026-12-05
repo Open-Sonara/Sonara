@@ -26,7 +26,8 @@ import { collectionKeys, collectionsApi } from "@/lib/collections/api";
 import { completionText } from "@/lib/collections/labels";
 import { MODE_LABELS, monitoringApi } from "@/lib/collections/monitoring";
 import { watchKeys } from "@/lib/watch/api";
-import { centerApi, centerKeys, followApi, type MonitoredReleaseView, type ReleaseFilter } from "@/lib/watch/center";
+import { centerApi, centerKeys, type MonitoredReleaseView, type ReleaseFilter } from "@/lib/watch/center";
+import { engineApi } from "@/lib/watch/engine";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { CatalogNotice, CenterIntro, FilterButtons, LifecycleBadge, PolicyList, releaseWhen } from "./shared";
 
@@ -41,10 +42,10 @@ type Action = "pause" | "resume" | "refresh" | "stop";
 export const releaseActions: Record<Action, (r: MonitoredReleaseView) => Promise<unknown>> = {
   pause: (r) => collectionsApi.pause(r.collection_id),
   resume: (r) => collectionsApi.resume(r.collection_id),
-  refresh: (r) => (r.release_group_id ? followApi.refreshRelease(r.release_group_id) : Promise.reject(new Error("This release has no catalog id yet, so it can’t be checked."))),
+  refresh: (r) => (r.release_group_id ? engineApi.refreshRelease(r.release_group_id) : Promise.reject(new Error("This release has no catalog id yet, so it can’t be checked."))),
   // an owned album: Collections' album route (as before the move); a release outside the library: Watch's; a
   // release collection without either: archive it (Collections)
-  stop: (r) => (r.album_id ? monitoringApi.unmonitorAlbum(r.album_id) : r.release_group_id ? followApi.stopRelease(r.release_group_id) : collectionsApi.archive(r.collection_id)),
+  stop: (r) => (r.album_id ? monitoringApi.unmonitorAlbum(r.album_id) : r.release_group_id ? engineApi.unmonitorRelease(r.release_group_id) : collectionsApi.archive(r.collection_id)),
 };
 
 export function releaseAppliesTo(action: Action, r: MonitoredReleaseView): boolean {

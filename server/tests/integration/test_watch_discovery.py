@@ -26,6 +26,7 @@ from sonara.models import (
     PlaylistEntry,
     RecommendationHide,
     RecordingRelationship,
+    ReleaseEdition,
     ReleaseGroup,
     SmartPlaylist,
     Track,
@@ -220,13 +221,25 @@ def test_radar_lists_new_owned_music_and_keeps_the_rest_beside_it(db: Session, c
     old_a = _track(db, "Old A", followed, released=date(2026, 9, 1))
     new_b = _track(db, "New B", monitored, released=date(2026, 12, 5))
     new_c = _track(db, "New C", stranger, released=date(2026, 12, 8))
+    loud_mbid = (
+        uuid.uuid4()
+    )  # an artist whose library music is all explicit, known to Radar by MusicBrainz id
+    _track(db, "Loud song", _artist(db, "Loud", loud_mbid), released=date(2026, 9, 1), explicit=True)
     _follow(db, owner, followed)
+    _follow(db, owner, mbid=loud_mbid, name="Loud")
     _follow(db, owner, monitored, followed=False, monitoring="future")
     not_owned = ReleaseGroup(title="Out Friday", title_key="out friday", artist_id=followed.id, artist_name="Followed",
                              first_release_date="2026-12-04", date_precision="day", lifecycle="released")  # fmt: skip
     vague = ReleaseGroup(title="Sometime", title_key="sometime", artist_id=followed.id, artist_name="Followed",
                          first_release_date="2026-12", date_precision="month", lifecycle="announced")  # fmt: skip
-    db.add_all([not_owned, vague])
+    rude = ReleaseGroup(title="Rude Friday", title_key="rude friday", artist_id=followed.id, artist_name="Followed",
+                        first_release_date="2026-12-03", date_precision="day", lifecycle="released")  # fmt: skip
+    loud = ReleaseGroup(title="Loud Friday", title_key="loud friday", artist_id=None, artist_name="Loud",
+                        musicbrainz_artist_id=loud_mbid, first_release_date="2026-12-02", date_precision="day",
+                        lifecycle="released")  # fmt: skip
+    db.add_all([not_owned, vague, rude, loud])
+    db.flush()
+    db.add(ReleaseEdition(release_group_id=rude.id, title="Rude Friday", edition_kinds=["explicit"]))
     db.commit()
     r = admin.get(f"{API}/watch/radar")
     assert r.status_code == 200 and r.json()["enabled"] is False and r.json()["playlist_id"] is None
@@ -244,7 +257,7 @@ def test_radar_lists_new_owned_music_and_keeps_the_rest_beside_it(db: Session, c
     assert by_b["reasons"][0]["code"] == "monitors_artist"
     # not in the library: beside it, never an entry (and a month-only date isn't placed in the window)
     suggestions = radar_view["suggestions"]
-    assert [s["title"] for s in suggestions] == ["Out Friday"]
+    assert [s["title"] for s in suggestions] == ["Out Friday", "Rude Friday", "Loud Friday"]
     assert suggestions[0]["playable"] is False and suggestions[0]["item_key"] == f"rg:{not_owned.id}"
     assert suggestions[0]["date_precision"] == "day" and suggestions[0]["owned"] is False
     assert not db.scalars(select(PlaylistEntry).where(PlaylistEntry.external_recording_id.isnot(None))).all()
@@ -255,6 +268,25 @@ def test_radar_lists_new_owned_music_and_keeps_the_rest_beside_it(db: Session, c
         and settings["external_playback"]["available"] is False
     )
     assert "Spotify" in settings["external_playback"]["reason"]
+    # Radar without explicit music leaves out a release that's only explicit; hidden explicit music hides its
+    # artist's releases too, by MusicBrainz id
+    assert (
+        admin.put(
+            f"{API}/watch/preferences", json={"radar": {"enabled": True, "explicit": False}}
+        ).status_code
+        == 200
+    )
+    titles = [s["title"] for s in admin.get(f"{API}/watch/radar").json()["suggestions"]]
+    assert titles == ["Out Friday", "Loud Friday"]
+    owner.restrictions = {"hide_explicit": True}
+    db.commit()
+    assert (
+        admin.put(f"{API}/watch/preferences", json={"radar": {"enabled": True, "explicit": True}}).status_code
+        == 200
+    )
+    assert [s["title"] for s in admin.get(f"{API}/watch/radar").json()["suggestions"]] == ["Out Friday"]
+    owner.restrictions = {}
+    db.commit()
     # settings honoured: explicit off, one per artist, no suggestions; changed on the preferences page, picked up
     r = admin.put(f"{API}/watch/preferences", json={"radar": {"enabled": True, "explicit": False, "max_per_artist": 1,
                                                               "include_suggestions": False, "size": 10}})  # fmt: skip

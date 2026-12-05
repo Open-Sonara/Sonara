@@ -28,8 +28,9 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { collectionKeys } from "@/lib/collections/api";
 import { completionText } from "@/lib/collections/labels";
 import { MODE_LABELS, monitoringApi, profilesApi, monitoringKeys } from "@/lib/collections/monitoring";
-import { type ArtistFilter, centerApi, centerKeys, followApi, type MonitoredArtistView } from "@/lib/watch/center";
+import { type ArtistFilter, centerApi, centerKeys, type MonitoredArtistView } from "@/lib/watch/center";
 import { watchKeys } from "@/lib/watch/api";
+import { engineApi } from "@/lib/watch/engine";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { CatalogNotice, CenterIntro, FilterButtons, PolicyList, releaseWhen } from "./shared";
 
@@ -41,13 +42,19 @@ const FILTERS = [
 ] as const satisfies readonly { value: ArtistFilter; label: string }[];
 
 /** One action on one row, through the route that fits the artist (library artists: Collections; others: Watch). */
-export const artistActions = {
-  pause: (a: MonitoredArtistView) => followApi.pause(a.follow_id),
-  resume: (a: MonitoredArtistView) => followApi.resume(a.follow_id),
-  refresh: (a: MonitoredArtistView) => (a.artist_id ? monitoringApi.refreshArtist(a.artist_id) : followApi.refresh(a.follow_id)),
-  stop: (a: MonitoredArtistView) => (a.artist_id ? monitoringApi.unmonitorArtist(a.artist_id) : followApi.update(a.follow_id, { monitoring: { mode: "disabled" } })),
+export const artistActions: {
+  pause: (a: MonitoredArtistView) => Promise<unknown>;
+  resume: (a: MonitoredArtistView) => Promise<unknown>;
+  refresh: (a: MonitoredArtistView) => Promise<unknown>;
+  stop: (a: MonitoredArtistView) => Promise<unknown>;
+  profile: (a: MonitoredArtistView, profileId: UUID | null) => Promise<unknown>;
+} = {
+  pause: (a: MonitoredArtistView) => engineApi.pause(a.follow_id),
+  resume: (a: MonitoredArtistView) => engineApi.resume(a.follow_id),
+  refresh: (a: MonitoredArtistView) => (a.artist_id ? monitoringApi.refreshArtist(a.artist_id) : engineApi.refresh(a.follow_id)),
+  stop: (a: MonitoredArtistView) => (a.artist_id ? monitoringApi.unmonitorArtist(a.artist_id) : engineApi.update(a.follow_id, { monitoring: { mode: "disabled" } })),
   profile: (a: MonitoredArtistView, profileId: UUID | null) =>
-    a.artist_id ? monitoringApi.updateArtist(a.artist_id, { profile_id: profileId }) : followApi.update(a.follow_id, { monitoring: { profile_id: profileId } }),
+    a.artist_id ? monitoringApi.updateArtist(a.artist_id, { profile_id: profileId }) : engineApi.update(a.follow_id, { monitoring: { profile_id: profileId } }),
 };
 
 type BulkAction = "pause" | "resume" | "refresh" | "stop" | "profile";

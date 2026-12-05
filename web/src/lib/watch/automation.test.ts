@@ -109,8 +109,13 @@ describe("your Watch data", () => {
   it("say what deleting removes", () => {
     expect(WATCH_DATA_TEXT.history.description).toContain("What you follow and monitor stays");
     expect(WATCH_DATA_TEXT.all.description).toContain("never their music");
-    expect(deletedText({ history: 3, reminders: 1, follows: 0, preferences: 1 })).toBe("Deleted 3 history entries, 1 reminder.");
+    expect(deletedText({ history: 3, reminders: 1, follows: 0, preferences: 0 })).toBe("Deleted 3 history entries, 1 reminder.");
     expect(deletedText({ history: 0 })).toBe("There was nothing to delete.");
+    // every count the server returns (scope all)
+    expect(deletedText({ history: 1, video_discoveries: 2, follows: 1, preferences: 1, generated_playlists: 2 })).toBe(
+      "Deleted 1 history entry, 2 music videos found for you, 1 followed artist, your Watch preferences. 2 generated playlists are now ordinary smart playlists.",
+    );
+    expect(deletedText({ history: 0, preferences: 0, generated_playlists: 1 })).toBe("1 generated playlist is now an ordinary smart playlist.");
   });
 });
 

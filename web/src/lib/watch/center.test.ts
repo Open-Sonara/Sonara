@@ -25,7 +25,7 @@ describe("overview widgets", () => {
   it("say a metric's value", () => {
     expect(metricText(1234)).toBe("1,234");
     expect(metricText(0)).toBe("0");
-    expect(metricText({ used: 12, limit: 2000 })).toBe("12 of 2,000");
+    expect(metricText({ used: 12, cap: 2000 })).toBe("12 of 2,000");
     expect(metricText({ used: 5 })).toBe("5");
     expect(metricText(null)).toBe("—");
   });

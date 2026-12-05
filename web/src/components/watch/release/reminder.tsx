@@ -17,6 +17,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { UUID } from "@/lib/api/types";
 import { watchKeys, watchPickerApi, watchPickerKeys } from "@/lib/watch/api";
 import { expectedText, notifyApi, notifyKeys, offsetText, parseOffsets, REMINDER_STATE_LABELS, reminderText, stillToCome, todayIn } from "@/lib/watch/notify";
+import { releaseKeys, watchReleaseApi } from "@/lib/watch/release";
 import type { ReleaseSummary } from "@/lib/watch/types";
 import type { ReleaseWatchPart, ReleaseWatchPartProps } from "./types";
 
@@ -125,8 +126,8 @@ function ReminderPart({ releaseGroupId, albumId }: ReleaseWatchPartProps) {
     retry: false,
   });
   const byAlbum = useQuery({
-    queryKey: notifyKeys.releaseForAlbum(albumId ?? ""),
-    queryFn: () => notifyApi.releaseForAlbum(albumId as UUID),
+    queryKey: releaseKeys.forAlbum(albumId ?? ""),
+    queryFn: () => watchReleaseApi.forAlbum(albumId as UUID),
     select: (d) => d.items[0] ?? null,
     enabled: !releaseGroupId && Boolean(albumId),
     retry: false,

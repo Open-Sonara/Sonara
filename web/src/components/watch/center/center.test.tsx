@@ -4,8 +4,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
-import type { ActivityEntry, CatalogState, MonitoredArtistView, MonitoredReleaseView, ReleaseDetailView, WatchOverview } from "@/lib/watch/center";
-import type { ReleaseSummary } from "@/lib/watch/types";
+import type { ActivityEntry, CatalogState, MonitoredArtistView, MonitoredReleaseView, WatchOverview } from "@/lib/watch/center";
+import type { ReleaseDetail as ReleaseDetailData } from "@/lib/watch/release";
+import type { InboxItem, ReleaseSummary } from "@/lib/watch/types";
 import { ArtistWatchPanel } from "../artist/artist-watch-panel";
 import { ReleaseWatchPanel } from "../release/release-watch-panel";
 import { WatchSettingsPage } from "../settings/settings-page";
@@ -16,16 +17,17 @@ import { MonitoredReleases } from "./monitored-releases";
 import { ReleaseDetail } from "./release-detail";
 
 let permissions = ["library.stream", "collections.use"];
-const { overview, setWidgets, activity, artists, releases, release, releaseOfAlbum, follow, actions, watchSettings, monitoring, collections, prefs, workspace } = vi.hoisted(() => ({
+const { overview, setWidgets, activity, artists, releases, release, forAlbum, follow, inbox, wishlist, watchSettings, monitoring, collections, prefs, workspace } = vi.hoisted(() => ({
   overview: vi.fn(),
   setWidgets: vi.fn(),
   activity: vi.fn(),
   artists: vi.fn(),
   releases: vi.fn(),
   release: vi.fn(),
-  releaseOfAlbum: vi.fn(),
-  follow: { pause: vi.fn(), resume: vi.fn(), refresh: vi.fn(), update: vi.fn(), remove: vi.fn(), monitorRelease: vi.fn(), pauseRelease: vi.fn(), resumeRelease: vi.fn(), refreshRelease: vi.fn(), stopRelease: vi.fn() },
-  actions: { approve: vi.fn(), dismiss: vi.fn(), wishlist: vi.fn() },
+  forAlbum: vi.fn(),
+  follow: { pause: vi.fn(), resume: vi.fn(), refresh: vi.fn(), update: vi.fn(), remove: vi.fn(), monitorRelease: vi.fn(), pauseRelease: vi.fn(), resumeRelease: vi.fn(), refreshRelease: vi.fn(), unmonitorRelease: vi.fn() },
+  inbox: { list: vi.fn(), bulk: vi.fn() },
+  wishlist: vi.fn(),
   watchSettings: { get: vi.fn(), save: vi.fn() },
   monitoring: { unmonitorArtist: vi.fn(), refreshArtist: vi.fn(), updateArtist: vi.fn(), unmonitorAlbum: vi.fn(), serverSettings: vi.fn(), saveServerSettings: vi.fn() },
   collections: { pause: vi.fn(), resume: vi.fn(), archive: vi.fn() },
@@ -35,16 +37,32 @@ const { overview, setWidgets, activity, artists, releases, release, releaseOfAlb
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/watch" }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }), useAuth: () => ({ user: { id: "me", permissions } }) }));
 vi.mock("@/lib/watch/center", async (original) => {
   const actual = await original<typeof import("@/lib/watch/center")>();
   return {
     ...actual,
-    centerApi: { overview: () => overview(), setWidgets: (b: unknown) => setWidgets(b), activity: (p: unknown) => activity(p), artists: (p: unknown) => artists(p), releases: (p: unknown) => releases(p), release: (id: string) => release(id), releaseOfAlbum: (id: string) => releaseOfAlbum(id) },
-    followApi: follow,
-    releaseActionsApi: actions,
+    centerApi: { overview: () => overview(), setWidgets: (b: unknown) => setWidgets(b), activity: (p: unknown) => activity(p), artists: (p: unknown) => artists(p), releases: (p: unknown) => releases(p) },
     watchSettingsApi: watchSettings,
   };
+});
+vi.mock("@/lib/watch/release", async (original) => {
+  const actual = await original<typeof import("@/lib/watch/release")>();
+  return { ...actual, watchReleaseApi: { ...actual.watchReleaseApi, detail: (id: string) => release(id), forAlbum: (id: string) => forAlbum(id) } };
+});
+vi.mock("@/lib/watch/engine", async (original) => {
+  const actual = await original<typeof import("@/lib/watch/engine")>();
+  return { ...actual, engineApi: { ...actual.engineApi, ...follow } };
+});
+vi.mock("@/lib/watch/discovery", async (original) => {
+  const actual = await original<typeof import("@/lib/watch/discovery")>();
+  return { ...actual, inboxApi: { ...actual.inboxApi, list: (p: unknown) => inbox.list(p), bulk: (...a: unknown[]) => inbox.bulk(...a) } };
+});
+// the settings sections that read the `watch` group directly share its query with the Server section
+vi.mock("@/lib/api/client", async (original) => {
+  const actual = await original<typeof import("@/lib/api/client")>();
+  const get = <T,>(path: string, options?: Parameters<typeof actual.api.get>[1]) => (path === "/settings/watch" ? (watchSettings.get() as Promise<T>) : actual.api.get<T>(path, options));
+  return { ...actual, api: { ...actual.api, get } };
 });
 vi.mock("@/lib/watch/api", async (original) => {
   const actual = await original<typeof import("@/lib/watch/api")>();
@@ -60,7 +78,7 @@ vi.mock("@/lib/collections/api", async (original) => {
 });
 vi.mock("@/lib/api/endpoints", async (original) => {
   const actual = await original<typeof import("@/lib/api/endpoints")>();
-  return { ...actual, workspaceApi: { ...actual.workspaceApi, ...workspace } };
+  return { ...actual, workspaceApi: { ...actual.workspaceApi, ...workspace }, discoveryApi: { ...actual.discoveryApi, addWishlist: (b: unknown) => wishlist(b) } };
 });
 
 const RG = "0193a2b4-0000-7000-8000-0000000000b1";
@@ -100,7 +118,10 @@ const MONITORED_POLICY = {
 beforeEach(() => {
   permissions = ["library.stream", "collections.use"];
   vi.clearAllMocks();
-  for (const fn of [...Object.values(follow), ...Object.values(actions), ...Object.values(monitoring), ...Object.values(collections), ...Object.values(workspace)]) fn.mockResolvedValue(undefined);
+  for (const fn of [...Object.values(follow), wishlist, ...Object.values(monitoring), ...Object.values(collections), ...Object.values(workspace)]) fn.mockResolvedValue(undefined);
+  inbox.list.mockResolvedValue({ items: [], next_cursor: null, counts: {}, unavailable: [] });
+  inbox.bulk.mockImplementation((keys: string[]) => Promise.resolve({ done: keys, failed: [] }));
+  forAlbum.mockResolvedValue({ items: [], next_cursor: null });
 });
 
 // --- overview -------------------------------------------------------------------------------------------------------
@@ -270,7 +291,7 @@ describe("monitored releases", () => {
     await waitFor(() => expect(collections.pause).toHaveBeenCalledWith("c-1"));
     await user.click(within(items[0]).getByRole("button", { name: "Stop monitoring Album One" }));
     await user.click(await screen.findByRole("button", { name: "Stop monitoring" }));
-    await waitFor(() => expect(follow.stopRelease).toHaveBeenCalledWith(RG));
+    await waitFor(() => expect(follow.unmonitorRelease).toHaveBeenCalledWith(RG));
     await user.click(within(items[1]).getByRole("button", { name: "Stop monitoring Owned" }));
     await user.click(await screen.findByRole("button", { name: "Stop monitoring" }));
     await waitFor(() => expect(monitoring.unmonitorAlbum).toHaveBeenCalledWith("al-1"));
@@ -314,18 +335,18 @@ describe("activity", () => {
 
 // --- release page ---------------------------------------------------------------------------------------------------
 
-function detail(over: Partial<ReleaseDetailView> = {}): ReleaseDetailView {
+function detail(over: Partial<ReleaseDetailData> = {}): ReleaseDetailData {
   return {
     summary: summary(),
     editions: [{ id: "ed-1", title: "Northern Lights", format: "Digital", country: "XW", date: "2027-03", date_precision: "month", label: "Label One", catalog_number: null, status: "official", track_count: 2, album_id: null, providers: ["musicbrainz"] }],
-    sources: [{ provider: "musicbrainz", external_id: "x", checked_at: "2026-12-01T10:00:00Z" }],
+    sources: [{ provider: "musicbrainz", kind: "release_group", external_id: "x", state: "ok", edition_id: null, checked_at: "2026-12-01T10:00:00Z", date: "2027-03" }],
     date_history: [{ observed_at: "2026-11-01T10:00:00Z", provider: "musicbrainz", edition_id: null, old_value: "2027", new_value: "2027-03", old_precision: "year", new_precision: "month", confidence: "unconfirmed" }],
     changes: [],
     tracks: [
       { position: 1, disc: 1, title: "First light", recording_mbid: null, available_since: "2026-10-01", owned_track_id: null, missing_recording_id: null, state: "released" },
       { position: 2, disc: 1, title: "Polar", recording_mbid: null, available_since: null, owned_track_id: null, missing_recording_id: null, state: "upcoming" },
     ],
-    completion: { owned: 0, released: 1, total: 2, partial: true },
+    completion: { owned: 0, released: 1, total: 2, partial: true, edition_id: "ed-1" },
     collection_id: null,
     acquisition: null,
     quality: null,
@@ -333,6 +354,16 @@ function detail(over: Partial<ReleaseDetailView> = {}): ReleaseDetailView {
     regions: null,
     ...over,
   };
+}
+
+function inboxItem(over: Partial<InboxItem>): InboxItem {
+  return {
+    item_key: `rg:${RG}`, kind: "new_release", title: "Northern Lights", subtitle: "Aurora", source: "changes", observed_at: "2026-12-01T10:00:00Z", reasons: [],
+    actions: ["monitor_release", "dismiss", "snooze", "ignore", "done"], playable: false, release_group_id: RG, artist_id: null, musicbrainz_artist_id: null, track_id: null,
+    external_recording_id: null, music_video_id: null, target_id: null, collection_id: null, missing_recording_id: null, change_event_id: null, score: null, state: null,
+    snooze_until: null, details: {},
+    ...over,
+  }; // prettier-ignore
 }
 
 describe("release page", () => {
@@ -351,10 +382,40 @@ describe("release page", () => {
     // the panel's completeness part (release page only)
     expect(await screen.findByTestId("release-watch-completeness")).toHaveTextContent("0 of 2 tracks in your library · 1 released so far · partly released");
     await user.click(screen.getByRole("button", { name: "Add First light to your wishlist" }));
-    await waitFor(() => expect(actions.wishlist).toHaveBeenCalledWith({ title: "First light", artists: ["Aurora"], album: "Northern Lights" }));
+    await waitFor(() => expect(wishlist).toHaveBeenCalledWith({ title: "First light", artists: ["Aurora"], album: "Northern Lights" }));
     expect(screen.queryByRole("button", { name: "Add Polar to your wishlist" })).toBeNull();
+    // nothing in the Discovery Inbox about it: no Approve or Dismiss, only the way to the inbox
+    await waitFor(() => expect(inbox.list).toHaveBeenCalledWith({ release_group_id: RG, state: "open", limit: 100 }));
+    const actions = screen.getByTestId("watch-release-actions");
+    expect(within(actions).queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(within(actions).queryByRole("button", { name: "Dismiss from Discovery Inbox" })).toBeNull();
+    expect(within(actions).getByRole("link", { name: "Discovery Inbox" })).toHaveAttribute("href", "/watch/inbox");
+  });
+
+  it("approves and dismisses only through the Discovery Inbox items that offer it", async () => {
+    release.mockResolvedValue(detail());
+    inbox.list.mockResolvedValue({
+      items: [inboxItem({}), inboxItem({ item_key: "missing:m-1", kind: "approval", source: "review", missing_recording_id: "m-1", actions: ["approve", "dismiss", "snooze", "ignore", "done"] })],
+      next_cursor: null,
+      counts: {},
+      unavailable: [],
+    });
+    const user = userEvent.setup();
+    wrap(<ReleaseDetail id={RG} />);
+    await user.click(await screen.findByRole("button", { name: "Approve download" }));
+    await waitFor(() => expect(inbox.bulk).toHaveBeenCalledWith(["missing:m-1"], "approve"));
     await user.click(screen.getByRole("button", { name: "Dismiss from Discovery Inbox" }));
-    await waitFor(() => expect(actions.dismiss).toHaveBeenCalledWith(RG));
+    await waitFor(() => expect(inbox.bulk).toHaveBeenLastCalledWith([`rg:${RG}`, "missing:m-1"], "dismiss"));
+  });
+
+  it("shows Sonara Quality's compliance by state", async () => {
+    release.mockResolvedValue(detail({ quality: { compliance: { unknown: 1, preferred: 2, below_minimum: 1 }, upgrade_available: 1, assessed: 3, owned: 4 } }));
+    wrap(<ReleaseDetail id={RG} />);
+    const quality = await screen.findByTestId("watch-release-compliance");
+    const rows = Array.from(quality.querySelectorAll("[data-compliance]")).map((r) => r.textContent);
+    expect(rows).toEqual(["Preferred2 tracks", "Below the minimum1 track", "Not assessed yet1 track"]);
+    expect(quality).toHaveTextContent("Upgrade available1 track");
+    expect(quality).toHaveTextContent("Assessed3 of 4 tracks you own");
   });
 
   it("labels a release without catalog sources", async () => {
@@ -374,9 +435,14 @@ describe("release page", () => {
     expect(await screen.findByText("Release not found")).toBeInTheDocument();
   });
 
-  it("keeps the completeness part off the album page, which has its own", () => {
-    const { container } = wrap(<ReleaseWatchPanel albumId="al-1" title="Album" surface="album" />);
-    expect(container).toBeEmptyDOMElement();
+  it("keeps the completeness part off the album page, which has its own, and links to the release's page", async () => {
+    forAlbum.mockResolvedValue({ items: [summary({ album_id: "al-1", owned: true })], next_cursor: null });
+    wrap(<ReleaseWatchPanel albumId="al-1" title="Album" surface="album" />);
+    expect(await screen.findByTestId("release-watch-page-link")).toHaveAttribute("href", `/watch/releases/${RG}`);
+    expect(screen.queryByRole("heading", { name: "Completeness" })).toBeNull();
+    expect(screen.queryByTestId("release-watch-completeness")).toBeNull();
+    // one client and one query for the album's release, whichever part asks
+    expect(forAlbum.mock.calls.every(([id]) => id === "al-1")).toBe(true);
   });
 });
 
@@ -398,8 +464,14 @@ describe("artist panel", () => {
     expect(artists).toHaveBeenCalledWith(expect.objectContaining({ artist_id: ARTIST }));
   });
 
-  it("isn't shown without collections.use", () => {
+  it("leaves out the monitoring settings without collections.use, and isn't shown without library.stream", async () => {
     permissions = ["library.stream"];
+    const first = wrap(<ArtistWatchPanel artistId={ARTIST} name="Aurora" />);
+    expect(await screen.findByRole("heading", { name: "Following" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Monitoring settings" })).toBeNull();
+    expect(artists).not.toHaveBeenCalled();
+    first.unmount();
+    permissions = [];
     const { container } = wrap(<ArtistWatchPanel artistId={ARTIST} name="Aurora" />);
     expect(container).toBeEmptyDOMElement();
   });
@@ -408,6 +480,16 @@ describe("artist panel", () => {
 // --- settings -------------------------------------------------------------------------------------------------------
 
 describe("settings", () => {
+  // the `watch` group with the server's defaults (every section reads its own keys from it)
+  const WATCH_GROUP = {
+    batch_detection: true, batch_detection_days: 30, provider_requests_per_day: { musicbrainz: 2000, deezer: 2000, listenbrainz: 24 }, interval_due_hours: 4, due_window_days: 3,
+    interval_near_hours: 24, near_days: 30, interval_far_hours: 168, active_days: 180, interval_inactive_hours: 336, jitter_pct: 15, backoff_min_minutes: 60, backoff_max_hours: 168,
+    release_retry_hours: [1, 6, 24, 72], max_followed_artists_per_user: 500, max_targets_per_user: 100, max_compositions_per_user: 50, max_labels_per_user: 25,
+    max_credit_targets_per_user: 10, max_searches_per_user: 10, max_feeds_per_user: 25, max_channels_per_user: 25, max_module_targets_per_user: 25, max_discoveries_per_refresh: 50,
+    search_results_per_run: 25, search_min_interval_hours: 24, feed_interval_minutes: 360, channel_feeds_enabled: true, enrollment_confirm_over: 10, calendar_feeds_enabled: true,
+    max_calendar_feeds_per_user: 5, reminder_offsets_days: [7, 1, 0], radar_refresh_hours: 24, radar_size: 50, radar_age_days: 14, snapshot_keep_weeks: 8, digest_frequency: "daily",
+    change_events_days: 400, ledger_days: 400, inbox_state_days: 365, usage_days: 90,
+  }; // prettier-ignore
   const preferences = { regions: ["DE"], languages: ["de"], reminders: true, reminder_offsets: null, quiet_hours: { enabled: false, start: "22:00", end: "07:00" }, personalization: true, default_sort: "chronological" as const, default_profile_id: null, radar: {} as never, generated_playlists: {}, calendar: {} as never, relevance_weights: {}, events: {} };
 
   it("composes the person's preferences and, for administrators, the server's settings", async () => {
@@ -416,12 +498,14 @@ describe("settings", () => {
     prefs.update.mockResolvedValue({ ...preferences, regions: ["DE", "US"] });
     monitoring.serverSettings.mockResolvedValue({ monitoring_enabled: false, refresh_interval_hours: 168, catalog_requests_per_run: 60, catalog_requests_per_day: 2000, max_monitored_artists_per_user: 50, max_monitored_releases_per_user: 200, history_days: 400 });
     monitoring.saveServerSettings.mockImplementation((body: unknown) => Promise.resolve(body));
-    watchSettings.get.mockResolvedValue({ release_retry_hours: [1, 6, 24, 72], change_events_days: 400, ledger_days: 400, inbox_state_days: 365, usage_days: 90, radar_size: 50 });
+    watchSettings.get.mockResolvedValue(WATCH_GROUP);
     watchSettings.save.mockImplementation((body: unknown) => Promise.resolve(body));
     const user = userEvent.setup();
     wrap(<WatchSettingsPage />);
     const sections = await screen.findAllByRole("region");
-    expect(sections.map((s) => s.getAttribute("aria-label"))).toEqual(["Your preferences", "Server", "How notifications reach you"]);
+    const labels = sections.map((s) => s.getAttribute("aria-label"));
+    expect(labels[0]).toBe("Your preferences");
+    expect(labels.slice(-2)).toEqual(["Server", "How notifications reach you"]);
     expect(screen.getByTestId("watch-delivery-channels")).toHaveTextContent("Email and push: available through a notification module");
     expect(screen.getByTestId("watch-delivery-channels")).toHaveTextContent("Desktop notifications: not available yet");
     // preferences

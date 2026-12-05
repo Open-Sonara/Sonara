@@ -215,6 +215,39 @@ test.describe("Sonara Watch", () => {
     await expect(page.getByText("Release not found")).toBeVisible();
   });
 
+  test("a release page offers Approve and Dismiss only for its own Discovery Inbox items, and shows Sound quality by state", async ({ page }) => {
+    const detail = { ...RELEASE_DETAIL, quality: { compliance: { preferred: 1, unknown: 1 }, upgrade_available: 0, assessed: 1, owned: 2 } };
+    await page.route(`**/api/v1/watch/releases/${RELEASE_GROUP}`, (route) => route.fulfill({ json: detail }));
+    // the release's open inbox items (none at first), and the bulk route the buttons use
+    let items: Record<string, unknown>[] = [];
+    await page.route(/\/api\/v1\/watch\/discoveries\?.*release_group_id=/, (route) => route.fulfill({ json: { items, next_cursor: null, counts: {}, unavailable: [] } }));
+    const sent: { item_keys: string[]; action: string }[] = [];
+    await page.route("**/api/v1/watch/discoveries/actions", async (route) => {
+      const body = route.request().postDataJSON() as { item_keys: string[]; action: string };
+      sent.push(body);
+      await route.fulfill({ json: { done: body.item_keys, failed: [] } });
+    });
+    await page.goto(`/watch/releases/${RELEASE_GROUP}`);
+    const actions = page.getByTestId("watch-release-actions");
+    await expect(actions.getByRole("link", { name: "Discovery Inbox" })).toHaveAttribute("href", "/watch/inbox");
+    await expect(actions.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+    await expect(actions.getByRole("button", { name: "Dismiss from Discovery Inbox" })).toHaveCount(0);
+    const quality = page.getByTestId("watch-release-compliance");
+    await expect(quality).toContainText("Preferred");
+    await expect(quality).toContainText("Not assessed yet");
+    await expect(quality).toContainText("1 of 2 tracks you own");
+
+    const base = { title: "Northern Lights", subtitle: "Aurora Test", observed_at: "2026-12-01T10:00:00Z", reasons: [], playable: false, release_group_id: RELEASE_GROUP, artist_id: null, musicbrainz_artist_id: null, track_id: null, external_recording_id: null, music_video_id: null, target_id: null, collection_id: null, change_event_id: null, score: null, state: null, snooze_until: null, details: {} };
+    items = [
+      { ...base, item_key: "missing:0193a2b4-0000-7000-8000-00000000e239", kind: "approval", source: "review", missing_recording_id: "0193a2b4-0000-7000-8000-00000000e239", actions: ["approve", "dismiss", "snooze", "ignore", "done"] },
+    ];
+    await page.reload();
+    await expect(actions.getByRole("button", { name: "Approve download" })).toBeVisible();
+    await noSeriousViolations(page, '[data-testid="watch-release"]');
+    await actions.getByRole("button", { name: "Dismiss from Discovery Inbox" }).click();
+    await expect.poll(() => sent.at(-1)).toEqual({ item_keys: ["missing:0193a2b4-0000-7000-8000-00000000e239"], action: "dismiss", params: {} });
+  });
+
   test("preferences round-trip, and the API refuses without a session", async ({ page, playwright }) => {
     const headers = { "X-CSRF-Token": await csrf(page) };
     const before = await page.request.get("/api/v1/watch/preferences");

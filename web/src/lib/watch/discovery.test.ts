@@ -169,17 +169,21 @@ describe("snoozing", () => {
 });
 
 describe("items", () => {
-  it("offer in bulk only what every selected item offers (never in-app actions)", () => {
+  it("offer in bulk only what every selected item offers (never in-app actions, never a choice per item)", () => {
     expect(commonActions([])).toEqual([]);
-    const a = item({ actions: ["play", "wishlist", "dismiss", "snooze"] });
-    const b = item({ actions: ["approve", "wishlist", "dismiss"] });
+    const a = item({ actions: ["play", "wishlist", "add_to_playlist", "dismiss", "snooze"] });
+    const b = item({ actions: ["approve", "wishlist", "add_to_playlist", "dismiss"] });
     expect(commonActions([a, b])).toEqual(["wishlist", "dismiss"]);
     expect(commonActions([a])).toEqual(["wishlist", "dismiss", "snooze"]);
   });
 
-  it("lead to the release, an in-app link, the collection, the videos or the artist", () => {
+  it("lead to an in-app link, the release, the collection, the videos, the watched playlist or the artist", () => {
     expect(itemHref(item({ release_group_id: ID }))).toBe(`/watch/releases/${ID}`);
     expect(itemHref(item({ details: { link: "/collections/missing?focus=1" } }))).toBe("/collections/missing?focus=1");
+    // a review item of a known release still leads to Collections' review, where it can be decided
+    expect(itemHref(item({ release_group_id: ID, details: { link: "/collections/missing?focus=1" } }))).toBe("/collections/missing?focus=1");
+    expect(itemHref(item({ details: { subscription_id: ID } }))).toBe(`/subscriptions/${ID}`);
+    expect(itemHref(item({ details: { subscription_id: "../admin" } }))).toBeNull();
     expect(itemHref(item({ details: { link: "//evil.example" } }))).toBeNull();
     expect(itemHref(item({ details: { link: "https://evil.example" } }))).toBeNull();
     expect(itemHref(item({ collection_id: ID }))).toBe(`/collections/${ID}`);

@@ -2,8 +2,8 @@
 
 /**
  * Sonara Watch (Phase 37), WR: release groups from `GET /watch/releases` with their lifecycle, date at its precision
- * and confidence, filtered and paged. WX's Monitored Releases page uses it (`fixed={{ monitored: true }}`), and the
- * artist panel shows one artist's releases with it (`fixed={{ artist_id }}`). Filters a page fixes aren't offered.
+ * and confidence, filtered and paged. The artist panel shows one artist's releases with it (`fixed={{ artist_id }}`);
+ * filters a page fixes aren't offered. (WX's Monitored releases page lists the person's release collections instead.)
  */
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
@@ -169,19 +169,5 @@ function Choice<K extends string>({ label, value, onChange, options }: { label: 
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-/** WX's Monitored Releases page: the releases you monitor (one by one or through an artist), newest first. */
-export function MonitoredReleaseList() {
-  return (
-    <ReleaseList
-      fixed={{ monitored: true }}
-      label="Monitored releases"
-      empty={{
-        title: "No monitored releases yet",
-        description: "Monitor an artist or a release, and its releases show up here with their status and date.",
-      }}
-    />
   );
 }

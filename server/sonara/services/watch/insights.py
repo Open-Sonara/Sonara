@@ -96,14 +96,28 @@ def _day(value: str | None) -> date | None:
         return None
 
 
+def _hidden(db: Session, user_id: uuid.UUID, group_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """The release groups the person's content restrictions hide (``releases.visible_clause``): left out of every
+    card and report, counts included."""
+    user = db.get(User, user_id) if group_ids else None
+    if user is None:
+        return set()
+    from sonara.services.watch import inbox
+
+    return inbox.hidden_groups(db, user, group_ids)
+
+
 def _discovered(db: Session, user_id: uuid.UUID, low: datetime, high: datetime) -> dict[uuid.UUID, datetime]:
-    """Release groups Watch told the person about in the window, with when it first did."""
+    """Release groups Watch told the person about in the window, with when it first did (those their content
+    restrictions hide left out)."""
     rows = db.execute(select(CollectionHistory.release_group_id, func.min(CollectionHistory.created_at))
                       .where(CollectionHistory.user_id == user_id, CollectionHistory.action.in_(DISCOVERED),
                              CollectionHistory.release_group_id.isnot(None), CollectionHistory.created_at >= low,
                              CollectionHistory.created_at < high)
                       .group_by(CollectionHistory.release_group_id).limit(MAX_ROWS)).all()  # fmt: skip
-    return {rg: at for rg, at in rows if rg is not None}
+    found = {rg: at for rg, at in rows if rg is not None}
+    hidden = _hidden(db, user_id, set(found))
+    return {rg: at for rg, at in found.items() if rg not in hidden}
 
 
 def _followed_keys(db: Session, user_id: uuid.UUID, low: datetime, high: datetime) -> set[str]:
@@ -213,6 +227,7 @@ def _acquisition_cards(db: Session, user_id: uuid.UUID, low: datetime, high: dat
     if not acquired:
         return cards
     group_ids = {rg for _, rg, _ in acquired if rg is not None}
+    group_ids -= _hidden(db, user_id, group_ids)
     groups = {g.id: g for g in db.scalars(select(ReleaseGroup).where(in_values(ReleaseGroup.id, group_ids)))} \
         if group_ids else {}  # fmt: skip
     on_the_day: dict[uuid.UUID, ReleaseGroup] = {}
@@ -351,8 +366,13 @@ def report(db: Session, user: User, period: str) -> dict[str, Any]:
             who.append(in_values(ReleaseGroup.artist_id, artist_ids))
         if mbids:
             who.append(in_values(ReleaseGroup.musicbrainz_artist_id, mbids))
-        for group in db.scalars(select(ReleaseGroup).where(or_(*who), ReleaseGroup.lifecycle.in_(LIFECYCLES_UPCOMING))
-                                .order_by(ReleaseGroup.first_release_date.nulls_last(), ReleaseGroup.title)
+        from sonara.services.watch import releases
+
+        stmt = select(ReleaseGroup).where(or_(*who), ReleaseGroup.lifecycle.in_(LIFECYCLES_UPCOMING))
+        visible = releases.visible_clause(user)  # content restrictions
+        if visible is not None:
+            stmt = stmt.where(visible)
+        for group in db.scalars(stmt.order_by(ReleaseGroup.first_release_date.nulls_last(), ReleaseGroup.title)
                                 .limit(20)):  # fmt: skip
             upcoming.append({**_release_card(group), "date_confidence": group.date_confidence,
                              "lifecycle": group.lifecycle})  # fmt: skip

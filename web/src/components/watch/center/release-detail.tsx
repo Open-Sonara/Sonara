@@ -5,7 +5,8 @@
  * library or not, over WR's `GET /watch/releases/{id}`: lifecycle, the expected date with its precision and
  * confidence, sources, date history, track availability, completeness (the release panel's part), acquisition,
  * Quality compliance, replication, release history and actions. A section whose part isn't built on this server is
- * labelled as not available, never filled in; the server leaves out what content restrictions hide (404).
+ * labelled as not available, never filled in; the server leaves out what content restrictions hide (404). Approve and
+ * Dismiss show only when an open Discovery Inbox item about this release offers them, and act on those items.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CloudOff, Disc3, Heart, Inbox, X } from "lucide-react";
@@ -17,13 +18,18 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { ReleaseWatchPanel } from "@/components/watch/release/release-watch-panel";
+import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { UUID } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { releaseDateText, releaseTypeSingular } from "@/lib/collections/monitoring";
+import { COMPLIANCE_LABELS } from "@/lib/quality/profiles";
+import type { Compliance } from "@/lib/quality/types";
 import { watchKeys } from "@/lib/watch/api";
-import { centerApi, centerKeys, CHANGE_TYPE_LABELS, changeDetailText, releaseActionsApi, type ReleaseDetailView, TRACK_STATE_LABELS } from "@/lib/watch/center";
+import { CHANGE_TYPE_LABELS, changeDetailText } from "@/lib/watch/center";
+import { discoveryKeys, inboxApi, type InboxParams } from "@/lib/watch/discovery";
+import { releaseKeys, TRACK_STATE_LABELS, trackStateTone, watchReleaseApi, type ReleaseDetail as ReleaseDetailData } from "@/lib/watch/release";
 import { CONFIDENCE_LABELS, type DatePrecision } from "@/lib/watch/types";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 import { LifecycleBadge, releaseWhen } from "./shared";
@@ -70,7 +76,7 @@ function Facts({ data, testId }: { data: Record<string, unknown>; testId?: strin
   );
 }
 
-function Header({ data }: { data: ReleaseDetailView }) {
+function Header({ data }: { data: ReleaseDetailData }) {
   const s = data.summary;
   const type = [releaseTypeSingular(s.primary_type), ...s.secondary_types.map(words)].join(" · ");
   return (
@@ -112,29 +118,47 @@ function Header({ data }: { data: ReleaseDetailView }) {
   );
 }
 
-function Actions({ data }: { data: ReleaseDetailView }) {
+function Actions({ data }: { data: ReleaseDetailData }) {
   const user = useCurrentUser();
   const queryClient = useQueryClient();
   const id = data.summary.release_group_id;
+  const canUse = hasPermission(user, "library.stream");
+  // the open Discovery Inbox items about this release: Approve and Dismiss act on the ones that offer them
+  const params: InboxParams = { release_group_id: id, state: "open", limit: 100 };
+  const items = useQuery({ queryKey: discoveryKeys.inbox(params), queryFn: () => inboxApi.list(params), enabled: canUse, retry: false });
+  const open = items.data?.items ?? [];
+  const approvable = open.filter((i) => i.actions.includes("approve")).map((i) => i.item_key);
+  const dismissable = open.filter((i) => i.actions.includes("dismiss")).map((i) => i.item_key);
   const act = useMutation({
-    mutationFn: (action: "approve" | "dismiss") => releaseActionsApi[action](id),
-    onSuccess: (_, action) => {
+    mutationFn: async (action: "approve" | "dismiss") => {
+      const result = await inboxApi.bulk(action === "approve" ? approvable : dismissable, action);
+      if (result.done.length === 0 && result.failed[0]) throw new Error(result.failed[0].message);
+      return result;
+    },
+    onSuccess: (result, action) => {
       void queryClient.invalidateQueries({ queryKey: watchKeys.discoveries });
-      void queryClient.invalidateQueries({ queryKey: centerKeys.release(id) });
-      toast.success(action === "approve" ? "Approved in your Discovery Inbox." : "Dismissed from your Discovery Inbox.");
+      void queryClient.invalidateQueries({ queryKey: releaseKeys.detail(id) });
+      const n = result.done.length;
+      if (action === "approve") toast.success(n === 1 ? "Download approved." : `${n} downloads approved.`);
+      else toast.success(n === 1 ? "Dismissed from your Discovery Inbox." : `${n} items dismissed from your Discovery Inbox.`);
+      const failed = result.failed[0];
+      if (failed) toast.error(`${result.failed.length} couldn’t be done: ${failed.message}`);
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t do that.")),
   });
-  const canMonitor = hasPermission(user, "collections.use");
-  if (!canMonitor) return null;
+  if (!canUse) return null;
   return (
     <div className="flex flex-wrap gap-2" data-testid="watch-release-actions">
-      <Button variant="outline" onClick={() => act.mutate("approve")} disabled={act.isPending}>
-        <Check aria-hidden /> Approve download
-      </Button>
-      <Button variant="outline" onClick={() => act.mutate("dismiss")} disabled={act.isPending}>
-        <X aria-hidden /> Dismiss from Discovery Inbox
-      </Button>
+      {approvable.length > 0 && (
+        <Button variant="outline" onClick={() => act.mutate("approve")} disabled={act.isPending}>
+          <Check aria-hidden /> {approvable.length === 1 ? "Approve download" : `Approve ${approvable.length} downloads`}
+        </Button>
+      )}
+      {dismissable.length > 0 && (
+        <Button variant="outline" onClick={() => act.mutate("dismiss")} disabled={act.isPending}>
+          <X aria-hidden /> Dismiss from Discovery Inbox
+        </Button>
+      )}
       <Button asChild variant="ghost">
         <Link href="/watch/inbox">
           <Inbox aria-hidden /> Discovery Inbox
@@ -144,9 +168,44 @@ function Actions({ data }: { data: ReleaseDetailView }) {
   );
 }
 
-function Tracks({ data }: { data: ReleaseDetailView }) {
+const COMPLIANCE_ORDER = [...(Object.keys(COMPLIANCE_LABELS) as Compliance[]), "unknown"];
+
+/** "Preferred", …, and "Not assessed yet" for owned recordings Sonara Quality hasn't looked at. */
+export function complianceLabel(key: string): string {
+  if (key === "unknown") return "Not assessed yet";
+  return COMPLIANCE_LABELS[key as Compliance] ?? words(key);
+}
+
+function Quality({ quality }: { quality: NonNullable<ReleaseDetailData["quality"]> }) {
+  const rows = Object.entries(quality.compliance)
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => (COMPLIANCE_ORDER.indexOf(a) + 1 || 99) - (COMPLIANCE_ORDER.indexOf(b) + 1 || 99));
+  const tracks = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "track" : "tracks"}`;
+  return (
+    <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]" data-testid="watch-release-compliance">
+      {rows.map(([key, n]) => (
+        <div key={key} className="contents" data-compliance={key}>
+          <dt className="text-muted-foreground">{complianceLabel(key)}</dt>
+          <dd className="font-medium tabular-nums">{tracks(n)}</dd>
+        </div>
+      ))}
+      <div className="contents">
+        <dt className="text-muted-foreground">Upgrade available</dt>
+        <dd className="font-medium tabular-nums">{tracks(quality.upgrade_available)}</dd>
+      </div>
+      <div className="contents">
+        <dt className="text-muted-foreground">Assessed</dt>
+        <dd className="font-medium tabular-nums">
+          {quality.assessed.toLocaleString("en-US")} of {tracks(quality.owned)} you own
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function Tracks({ data }: { data: ReleaseDetailData }) {
   const wish = useMutation({
-    mutationFn: (title: string) => releaseActionsApi.wishlist({ title, artists: data.summary.artist_name ? [data.summary.artist_name] : [], album: data.summary.title }),
+    mutationFn: (title: string) => discoveryApi.addWishlist({ title, artists: data.summary.artist_name ? [data.summary.artist_name] : [], album: data.summary.title }),
     onSuccess: (_, title) => toast.success(`${title} is on your wishlist.`),
     onError: (e) => toast.error(errorMessage(e, "Couldn’t add it to your wishlist.")),
   });
@@ -166,7 +225,7 @@ function Tracks({ data }: { data: ReleaseDetailView }) {
               t.title
             )}
           </span>
-          <ToneBadge tone={t.state === "owned" ? "good" : t.state === "missing" ? "warning" : "neutral"}>{TRACK_STATE_LABELS[t.state] ?? words(t.state)}</ToneBadge>
+          <ToneBadge tone={trackStateTone(t.state)}>{TRACK_STATE_LABELS[t.state] ?? words(t.state)}</ToneBadge>
           {t.available_since && <span className="text-xs text-muted-foreground">Out since {releaseDateText(t.available_since)}</span>}
           {(t.state === "missing" || t.state === "released") && (
             <Button variant="ghost" size="sm" aria-label={`Add ${t.title} to your wishlist`} onClick={() => wish.mutate(t.title)} disabled={wish.isPending}>
@@ -179,7 +238,7 @@ function Tracks({ data }: { data: ReleaseDetailView }) {
   );
 }
 
-function Body({ data }: { data: ReleaseDetailView }) {
+function Body({ data }: { data: ReleaseDetailData }) {
   const s = data.summary;
   const noCatalog = data.sources.length === 0;
   return (
@@ -200,7 +259,7 @@ function Body({ data }: { data: ReleaseDetailView }) {
           {data.acquisition ? <Facts data={data.acquisition} /> : <NotOnServer what="Acquisition status for this release" />}
         </Section>
         <Section title="Sound quality" testId="watch-release-quality">
-          {data.quality ? <Facts data={data.quality} /> : <NotOnServer what="Sonara Quality’s compliance for this release" />}
+          {data.quality ? <Quality quality={data.quality} /> : <NotOnServer what="Sonara Quality’s compliance for this release" />}
         </Section>
         <Section title="Replication" testId="watch-release-storage">
           {data.storage ? <Facts data={data.storage} /> : <NotOnServer what="Replication status for this release" />}
@@ -310,7 +369,7 @@ function Body({ data }: { data: ReleaseDetailView }) {
 
 /** `/watch/releases/[id]`. */
 export function ReleaseDetail({ id }: { id: UUID }) {
-  const query = useQuery({ queryKey: centerKeys.release(id), queryFn: () => centerApi.release(id), retry: (n, e) => !(isApiError(e) && (e.status < 500 || e.code === "not_supported")) && n < 2 });
+  const query = useQuery({ queryKey: releaseKeys.detail(id), queryFn: () => watchReleaseApi.detail(id), retry: (n, e) => !(isApiError(e) && (e.status < 500 || e.code === "not_supported")) && n < 2 });
   if (query.isPending) return <ListSkeleton rows={5} />;
   if (query.isError) {
     const e = query.error;
