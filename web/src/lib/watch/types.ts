@@ -89,6 +89,8 @@ export interface ReleaseSummary {
   followed: boolean | null;
   monitored: boolean | null;
   owned: boolean | null;
+  /** WN: the person's acquisition mode for it (the release's monitoring, else the artist's); null when nothing monitors it. */
+  acquisition_mode?: string | null;
 }
 
 export interface DateChange {
