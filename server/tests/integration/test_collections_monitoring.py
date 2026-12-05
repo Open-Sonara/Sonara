@@ -376,13 +376,17 @@ def test_upcoming_releases(app: Any, people: dict[str, Any], db: Session) -> Non
     try:
         assert sam.get("/api/v1/releases/upcoming").json() == {"items": [], "next_cursor": None}
         sam.post(f"/api/v1/artists/{band.id}/monitor", json={})
+        # Sonara Watch's upcoming query since Phase 37 (WX33): a year-only date sorts after the dated releases of its
+        # year, not before them
         page = sam.get("/api/v1/releases/upcoming", params={"limit": 1}).json()
         assert [(i["title"], i["date_precision"], i["announced"]) for i in page["items"]] == [
-            ("Next year", "year", True)
+            ("Later", "day", True)
         ]
+        assert page["items"][0]["artist_name"] == "Band" and page["items"][0]["editions"] == 1
         rest = sam.get("/api/v1/releases/upcoming", params={"cursor": page["next_cursor"]}).json()
-        assert [i["title"] for i in rest["items"]] == ["Later"] and rest["next_cursor"] is None
-        assert rest["items"][0]["artist_name"] == "Band" and rest["items"][0]["editions"] == 1
+        assert [i["title"] for i in rest["items"]] == ["Next year"] and rest["next_cursor"] is None
+        assert rest["items"][0]["date_precision"] == "year"
+        assert sam.get("/api/v1/releases/upcoming", params={"cursor": "not-a-cursor"}).status_code == 400
     finally:
         sam_c.__exit__(None, None, None)
 

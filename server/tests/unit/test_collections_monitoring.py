@@ -248,10 +248,18 @@ def test_official_profiles_are_valid_and_honest() -> None:
 
 
 def test_digest_text_and_events() -> None:
-    assert digest.text({"new_release": 2, "album_completed": 1}) == (
-        "2 new releases from artists you monitor · 1 album completed"
+    assert digest.text({"missing_found": 2, "album_completed": 1}) == (
+        "2 missing recordings found · 1 album completed"
     )
-    assert digest.text({"acquisition_failed": 1, "monitoring_started": 3}) == (
-        "1 acquisition failed · 3 artists monitored automatically"
+    # release and monitoring events are Sonara Watch's digest's since Phase 37 (WX29): not counted here, and
+    # notifications about them (or anything else this digest doesn't count) are never held for it (QD14)
+    assert (
+        digest.text({"acquisition_failed": 1, "monitoring_started": 3, "new_release": 2})
+        == "1 acquisition failed"
     )
-    assert len(digest.EVENTS) == len(digest.EVENT_KEYS) == 14
+    assert digest.WATCH_EVENTS.isdisjoint(digest.SUMMARIZED) and digest.SUMMARIZED <= digest.EVENT_KEYS
+    assert digest.summarizes({"event": "acquisition_completed"}) and not digest.summarizes(
+        {"event": "new_release"}
+    )
+    assert not digest.summarizes({"event": "approval_required"}) and not digest.summarizes(None)
+    assert len(digest.EVENTS) == len(digest.EVENT_KEYS) == 14  # people still choose each of them

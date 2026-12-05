@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -554,39 +554,41 @@ def test_digest_holds_notifications_and_sends_one_summary(server: dict[str, Any]
     release_collection = Collection(owner_id=sam.id, scope="personal", kind="release_group", name="Album")
     db.add(release_collection)
     db.flush()
-    # the server's default is a daily digest: instant notifications are held
+    # the server's default is a daily digest: what it counts is held
     assert notifications.frequency(db, sam.id, "collections") == "daily"
-    assert digest.notify(db, sam.id, "new_release", "New release from Band") is False
+    assert digest.notify(db, sam.id, "acquisition_failed", "A download failed") is False
     for _ in range(2):
         history.record(
             db, None, "release_discovered", user_id=sam.id, details={"title": "X", "upcoming": False}
         )
     history.record(db, release_collection, "completed", details={"kind": "release_group"})
     history.record(db, None, "requirement_discovered", user_id=sam.id, details={"count": 7})
+    # Phase 37: release and monitoring news is Sonara Watch's digest's (WX29); here it isn't held, so never lost
+    assert digest.notify(db, sam.id, "new_release", "New release from Band") is True
+    assert (
+        digest.notify(db, sam.id, "approval_required", "Waiting for approval") is True
+    )  # never counted: not held
+    db.execute(delete(Notification).where(Notification.user_id == sam.id))
     db.commit()
     result = digest.run(db)
     db.commit()
     assert result == {"people": 1, "sent": 1, "empty": 0}
     notes = list(db.scalars(select(Notification).where(Notification.user_id == sam.id)))
     assert len(notes) == 1 and notes[0].title == "Your collections today"
-    assert (
-        notes[0].body
-        == "2 new releases from artists you monitor · 7 missing recordings found · 1 album completed"
-    )
+    assert notes[0].body == "7 missing recordings found · 1 album completed"  # releases aren't counted here
     assert (
         notes[0].group_key == f"collections-digest:{date.today().isoformat()}"
         and notes[0].data["digest"] is True
     )
     assert digest.run(db)["people"] == 0  # not again within the day
     # events turned off are left out; an empty period sends nothing
-    from sqlalchemy import delete
-
     db.execute(delete(CollectionHistory))
     data = monitoring.prefs(db, sam.id)
     data["digest_sent_at"] = (utcnow() - timedelta(days=2)).isoformat()
-    data["events_off"] = ["new_release"]
+    data["events_off"] = ["album_completed"]
     monitoring.save_prefs(db, sam.id, data)
-    history.record(db, None, "release_discovered", user_id=sam.id, details={"title": "Y"})
+    history.record(db, release_collection, "completed", details={"kind": "release_group"})
+    history.record(db, None, "release_discovered", user_id=sam.id, details={"title": "Y"})  # Watch's now
     db.commit()
     assert digest.summary(db, sam.id, utcnow() - timedelta(hours=1)) == {}
     assert digest.run(db) == {"people": 1, "sent": 0, "empty": 1}
@@ -603,5 +605,5 @@ def test_digest_holds_notifications_and_sends_one_summary(server: dict[str, Any]
     db.commit()
     assert notifications.frequency(db, sam.id, "collections") == "instant"
     assert digest.notify(db, sam.id, "acquisition_failed", "A download failed") is True
-    assert digest.notify(db, sam.id, "new_release", "Muted event") is False  # turned off by the person
+    assert digest.notify(db, sam.id, "album_completed", "Muted event") is False  # turned off by the person
     assert digest.run(db) == {"skipped": "digests_off"}

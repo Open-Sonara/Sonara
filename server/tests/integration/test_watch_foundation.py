@@ -153,7 +153,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
             "WR": [("GET", "/watch/releases", None), ("GET", f"/watch/releases/{group.id}", None), ("GET", f"/watch/releases/{group.id}/history", None)],
             "WS": [("GET", "/watch/targets", None), ("POST", "/watch/targets", {"kind": "label", "subject": {"musicbrainz_label_id": str(uuid.uuid4())}})],
             "WM": [("GET", "/watch/videos", None), ("GET", "/watch/playlists/external", None)],
-            "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
             "WD": [("GET", "/watch/radar", None), ("GET", "/watch/playlists/generated", None), ("GET", "/watch/discoveries", None), ("POST", "/watch/discoveries/rg:x/dismiss", None)],
             "WP": [("GET", "/collection-profiles/effective", None)],
         }  # fmt: skip
@@ -166,8 +165,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         assert sam.post(f"{API}/watch/artists", json={"name": "No identity"}).status_code == 422
     finally:
         raw.__exit__(None, None, None)
-    # the public calendar feed answers too (nothing about whether a token exists); WN deletes this line
-    assert client.get(f"{API}/public/calendar/{'x' * 40}.ics").status_code == 501
 
 
 # --- shared writers -----------------------------------------------------------------------------------------------
@@ -323,7 +320,7 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
     # something is watched, but monitoring is off on the server: no provider request
     assert tasks.detect.run() == {"skipped": "nothing_to_do"}
     assert tasks.targets.run() == {"skipped": "nothing_to_do"}
-    assert tasks.digest.run() == {"skipped": "not_built"}  # WN changes this line once its digest is built
+    assert tasks.digest.run() == {"people": 0, "sent": 0, "empty": 0, "outbound": 0}  # nothing told yet
     db.execute(text("INSERT INTO system_settings (key, value) VALUES ('collections', CAST(:v AS jsonb)) "
                     "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
                {"v": '{"monitoring_enabled": true}'})  # fmt: skip

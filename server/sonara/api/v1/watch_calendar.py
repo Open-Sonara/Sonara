@@ -1,6 +1,6 @@
 """Sonara Watch (Phase 37), notifications, reminders and the calendar (WN): upcoming releases, the release calendar
-(imprecise dates in "Sometime in …" bands), your release reminders and your private calendar feeds. The feed itself
-is served by ``GET /public/calendar/{token}.ics``."""
+(imprecise dates in "Sometime in …" bands), your release reminders, your private calendar feeds and how Watch
+notifications reach you (``/watch/digest``). The feed itself is served by ``GET /public/calendar/{token}.ics``."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from sonara.api.watch_common import Listener, out
 from sonara.core.config import get_settings
 from sonara.core.errors import ValidationFailed
 from sonara.schemas.watch import WatchCalendarFeedIn, WatchReminderIn
-from sonara.services.watch import calendar, calendar_feeds, reminders
+from sonara.schemas.watch_notify import WatchDigestIn
+from sonara.services.watch import calendar, calendar_feeds, notify, reminders
 
 router = APIRouter(prefix="/watch", tags=["watch"])
 Many = Annotated[list[str] | None, Query(max_length=20)]
@@ -98,3 +99,16 @@ def watch_calendar_feed_revoke(feed_id: uuid.UUID, db: DB, user: Listener) -> Re
     """Revoke a feed now (calendar apps get 404 from then on)."""
     calendar_feeds.revoke(db, user, feed_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/digest")
+def watch_digest(db: DB, user: Listener) -> dict[str, Any]:
+    """How Watch notifications reach you: ``frequency`` (instant, daily or weekly), ``chosen`` (None: the server's
+    default), ``server_default``, ``available`` (the server offers digests) and ``muted``."""
+    return notify.digest_settings(db, user)
+
+
+@router.put("/digest")
+def watch_digest_set(body: WatchDigestIn, db: DB, user: Listener) -> dict[str, Any]:
+    """Choose instant, daily or weekly Watch notifications (null: the server's default)."""
+    return notify.set_digest(db, user, body.frequency)
