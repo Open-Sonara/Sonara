@@ -111,8 +111,8 @@ export interface Counter {
 
 export const COUNTERS: Counter[] = [
   { key: "collections", label: "Collections", href: "/collections/mine" },
-  { key: "monitored_artists", label: "Monitored artists", href: "/collections/artists" },
-  { key: "monitored_releases", label: "Monitored releases", href: "/collections/releases" },
+  { key: "monitored_artists", label: "Monitored artists", href: "/watch/artists" },
+  { key: "monitored_releases", label: "Monitored releases", href: "/watch/releases" },
   { key: "complete_albums", label: "Complete albums", href: "/collections/albums", library: true },
   { key: "incomplete_albums", label: "Incomplete albums", href: "/collections/albums", library: true },
   { key: "missing_recordings", label: "Missing recordings", href: "/collections/missing" },

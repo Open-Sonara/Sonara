@@ -1,7 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { MonitoredArtists } from "@/components/collections/monitored-artists";
-
+/** Monitored artists moved to the Watch center (Phase 37). */
 export default function Page() {
-  return <MonitoredArtists />;
+  redirect("/watch/artists");
 }

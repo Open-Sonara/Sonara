@@ -24,4 +24,6 @@ export interface ReleaseWatchPart {
   /** The part's heading inside the panel. */
   heading: string;
   Component: ComponentType<ReleaseWatchPartProps>;
+  /** Where the part shows (all surfaces when left out): a part the album page already covers lists only "release". */
+  surfaces?: readonly ReleaseWatchPartProps["surface"][];
 }

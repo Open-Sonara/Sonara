@@ -148,7 +148,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         # Routes over stubs, by owner. Each builder deletes its own line once its routes work (one line per area, so
         # the parallel branches don't conflict); the integrator removes this check when the list is empty.
         not_built: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {
-            "WX": [("GET", "/watch/overview", None), ("GET", "/watch/activity", None)],
             "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
         }  # fmt: skip
         for method, path, body in [route for routes in not_built.values() for route in routes]:

@@ -95,7 +95,8 @@ describe("Collections shell", () => {
     wrap(<CollectionsShell>inside</CollectionsShell>);
     const nav = screen.getByRole("navigation", { name: "Collections" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["Overview", "My collections", "Artists", "Albums", "Missing recordings", "Missing originals", "Missing videos", "Monitored releases", "Upcoming releases", "Review queue", "Acquisition history", "Ignored items", "Collection profiles", "Settings"]);
+    // Monitored artists, Monitored releases and Upcoming releases moved to the Watch center (Phase 37)
+    expect(links.map((l) => l.textContent)).toEqual(["Overview", "My collections", "Albums", "Missing recordings", "Missing originals", "Missing videos", "Review queue", "Acquisition history", "Ignored items", "Collection profiles", "Settings"]);
     expect(within(nav).getByRole("link", { name: "My collections" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("inside")).toBeInTheDocument();
   });

@@ -9,6 +9,7 @@ import { ArtistVersions } from "@/components/versions/version-pages";
 import { FollowButton } from "@/components/discovery/follow-button";
 import { MonitorArtistButton } from "@/components/collections/monitor-artist";
 import { ArtistWatchPanel } from "@/components/watch/artist/artist-watch-panel";
+import { ActivityFeed } from "@/components/watch/center/activity";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { ModuleSlot } from "@/components/modules/slots";
 import { headerArt } from "@/lib/theme/header-art";
@@ -30,6 +31,8 @@ import { artistsApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Album, ArtistDetail } from "@/lib/api/types";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { canUseWatch } from "@/lib/watch/nav";
 
 function AlbumSection({ title, albums }: { title: string; albums: Album[] }) {
   if (albums.length === 0) return null;
@@ -82,6 +85,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
   const canEdit = useCanEditMetadata();
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
+  const watch = canUseWatch(useCurrentUser());
   const artwork = useArtworkActions("artist", artist.id, canEdit);
   const context = { type: "artist", id: artist.id };
 
@@ -166,6 +170,11 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
           <TabsTrigger value="discography" className="h-9 px-4" data-testid="artist-tab-discography">
             Discography
           </TabsTrigger>
+          {watch && (
+            <TabsTrigger value="activity" className="h-9 px-4" data-testid="artist-tab-activity">
+              Activity
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="overview" className="grid min-w-0 gap-8 text-base">
           {artist.tracks.length > 0 ? (
@@ -186,6 +195,12 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
         <TabsContent value="discography" className="min-w-0 text-base">
           <ArtistDiscography artistId={artist.id} />
         </TabsContent>
+        {/* Phase 37: your Watch activity about this artist (your history and catalog changes), loaded when opened. */}
+        {watch && (
+          <TabsContent value="activity" className="min-w-0 text-base">
+            <ActivityFeed fixed={{ artist_id: artist.id }} embedded />
+          </TabsContent>
+        )}
       </Tabs>
       <ModuleSlot slot="artist.footer" context={{ artist_id: artist.id }} />
       {canEdit && <ArtistEditorDialog artist={artist} open={editing} onOpenChange={setEditing} />}

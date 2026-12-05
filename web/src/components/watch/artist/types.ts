@@ -1,10 +1,10 @@
 /**
  * Sonara Watch (Phase 37): what every part of an artist page's Watch panel gets. Each part lives in its own file and
  * is owned by its builder; `artist-watch-panel.tsx` (WX) composes them and leaves out a part whose `available` is
- * false.
+ * false, or whose `permission` the person lacks.
  */
 import type { ComponentType } from "react";
-import type { UUID } from "@/lib/api/types";
+import type { Permission, UUID } from "@/lib/api/types";
 
 export interface ArtistWatchPartProps {
   artistId: UUID;
@@ -17,4 +17,6 @@ export interface ArtistWatchPart {
   /** The part's heading inside the panel. */
   heading: string;
   Component: ComponentType<ArtistWatchPartProps>;
+  /** Shown only to people with this permission (library.stream is checked for the whole panel). */
+  permission?: Permission;
 }

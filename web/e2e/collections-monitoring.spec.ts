@@ -5,7 +5,8 @@ import { login, unique } from "./helpers";
 
 /**
  * Phase 35 (Sonara Collections), monitoring: monitor an artist from its page (with monitoring switched on for the
- * test and restored afterwards), see it under Collections → Artists and stop monitoring; create and export a
+ * test and restored afterwards), see it under Watch → Monitored artists (moved from Collections → Artists in
+ * Phase 37; the old URL redirects) and stop monitoring; create and export a
  * profile; upcoming releases (mocked: the test stack has no catalog); the settings page at phone width. Each test
  * restores what it changed and depends on nothing other specs leave behind.
  */
@@ -41,7 +42,7 @@ test.describe("Sonara Collections monitoring", () => {
     await login(page);
   });
 
-  test("monitor an artist from its page, find it under Artists, stop monitoring keeps the follow", async ({ page }) => {
+  test("monitor an artist from its page, find it under Monitored artists, stop monitoring keeps the follow", async ({ page }) => {
     const artists = (await (await page.request.get("/api/v1/artists?limit=1")).json()) as { items: { id: string; name: string }[] };
     const artist = artists.items[0];
     test.skip(!artist, "The test library has no artist.");
@@ -65,11 +66,13 @@ test.describe("Sonara Collections monitoring", () => {
       expect(body.settings.mode).toMatchObject({ value: "future", source: "artist" });
       await expect(page.getByTestId("monitor-artist")).toHaveText(/Monitoring/);
 
+      // the old Collections URL redirects to the Watch center's page
       await page.goto("/collections/artists");
-      await expect(page.getByRole("navigation", { name: "Collections" }).getByRole("link", { name: "Artists" })).toHaveAttribute("aria-current", "page");
+      await expect(page).toHaveURL(/\/watch\/artists$/);
+      await expect(page.getByRole("navigation", { name: "Watch" }).getByRole("link", { name: "Monitored artists" })).toHaveAttribute("aria-current", "page");
       const row = page.getByTestId("monitored-artist").filter({ hasText: artist.name });
       await expect(row).toContainText("Future releases");
-      await noSeriousViolations(page, '[data-testid="monitored-artists-page"]');
+      await noSeriousViolations(page, '[data-testid="watch-monitored-artists"]');
       await row.getByRole("button", { name: `Stop monitoring ${artist.name}` }).click();
       await expect(page.getByRole("alertdialog")).toContainText("Your music, playlists and favorites stay");
       await page.getByRole("alertdialog").getByRole("button", { name: "Stop monitoring" }).click();

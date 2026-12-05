@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import type { UUID } from "@/lib/api/types";
+import { useCurrentUser } from "@/lib/auth/auth-provider";
 import {
   CATEGORY_LABELS,
   DISCOGRAPHY_CATEGORIES,
@@ -24,6 +25,7 @@ import {
   type DiscographyRelease,
 } from "@/lib/collections/catalog";
 import { cn } from "@/lib/utils";
+import { canUseWatch } from "@/lib/watch/nav";
 import { formatDate } from "@/lib/utils/format";
 
 const ALL = "all";
@@ -181,6 +183,7 @@ function ReleaseList({ releases, label }: { releases: DiscographyRelease[]; labe
 }
 
 export function ReleaseRow({ release }: { release: DiscographyRelease }) {
+  const releasePages = canUseWatch(useCurrentUser());
   const ownership = ownershipOf(release);
   const year = release.release_date ? release.release_date.slice(0, 4) : null;
   const edition = release.edition?.label;
@@ -204,6 +207,11 @@ export function ReleaseRow({ release }: { release: DiscographyRelease }) {
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           {release.album_id ? (
             <Link href={`/albums/${release.album_id}`} className="truncate rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+              {release.title}
+            </Link>
+          ) : release.release_group_id && releasePages ? (
+            // Phase 37: a release that isn't in the library opens its Watch release page
+            <Link href={`/watch/releases/${release.release_group_id}`} className="truncate rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
               {release.title}
             </Link>
           ) : (
