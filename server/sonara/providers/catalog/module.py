@@ -135,6 +135,44 @@ def parse_video(data: Any) -> dict[str, Any] | None:
             and 0 <= confidence <= 1 else None}  # fmt: skip
 
 
+def parse_watch_item(data: Any) -> dict[str, Any] | None:
+    """One item a module's ``watch_check`` returned, as Sonara keeps it: ``kind`` one of the manifest's
+    ``WATCH_ITEM_KINDS`` and an ``id`` and ``title`` are required; text becomes plain text (markup removed, lengths
+    capped); dates, MusicBrainz ids, ISRCs, an https ``url`` and a 0-1 ``confidence`` are kept only when well formed.
+    Nothing in an item is executed or followed."""
+    from sonara.core.text import plain_text
+    from sonara.services.modules.manifest import WATCH_ITEM_KINDS
+
+    if not isinstance(data, dict) or data.get("kind") not in WATCH_ITEM_KINDS:
+        return None
+    ident = _text(data.get("id"), 200)
+    title = plain_text(data.get("title"), 300) if isinstance(data.get("title"), str) else ""
+    if not ident or not title:
+        return None
+
+    def words(key: str, limit: int) -> str | None:
+        value = data.get(key)
+        return (plain_text(value, limit) or None) if isinstance(value, str) else None
+
+    def mbid(key: str) -> str | None:
+        value = _text(data.get(key), 36)
+        return value.lower() if value and _UUID.fullmatch(value.lower()) else None
+
+    date = _text(data.get("release_date"), 10)
+    published = _text(data.get("published_at"), 40)
+    isrc = (_text(data.get("isrc"), 15) or "").upper()
+    confidence = data.get("confidence")
+    return {"id": ident, "kind": data["kind"], "title": title, "artist": words("artist", 300),
+            "release_title": words("release_title", 300),
+            "release_date": date if date and _DATE.fullmatch(date) else None,
+            "published_at": published if published and re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ][0-9:.+\-Z]{0,29})?", published) else None,
+            "musicbrainz_artist_id": mbid("musicbrainz_artist_id"),
+            "musicbrainz_release_group_id": mbid("musicbrainz_release_group_id"),
+            "isrc": isrc if _ISRC.fullmatch(isrc) else None, "url": _url(data.get("url")),
+            "confidence": float(confidence) if isinstance(confidence, int | float) and not isinstance(confidence, bool)
+            and 0 <= confidence <= 1 else None}  # fmt: skip
+
+
 class ModuleProvider(Provider):
     def __init__(self, module_id: str, name: str, spec: dict[str, Any], description: str = "") -> None:
         self.module_id = module_id
@@ -291,6 +329,36 @@ class ModuleProvider(Provider):
                           "musicbrainz_recording_id": recording_id}, "limit": min(limit, MAX_VIDEOS)}  # fmt: skip
         found = self._call("get_music_videos", body).get("videos") or []
         return [v for v in (parse_video(x) for x in found[: MAX_VIDEOS * 2]) if v][: min(limit, MAX_VIDEOS)]
+
+    # --- Sonara Watch (Phase 37): the module's own kinds of monitoring targets (manifest ``watch_targets``) -------
+
+    def watch_check(self, type_key: str, filters: dict[str, Any], *, since: str | None = None,
+                    cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:  # fmt: skip
+        """Check one monitoring target of the module's type ``type_key``: ``POST /provider/watch_check`` with ``{type,
+        filters, since, cursor}`` (never who watches it) → ``{items, cursor}``. At most ``MAX_WATCH_ITEMS`` items, each
+        checked field by field (:func:`parse_watch_item`); anything malformed is dropped. Returns (items, cursor)."""
+        from sonara.services.modules.manifest import MAX_WATCH_ITEMS
+
+        self._need(Capability.WATCH_TARGETS, "watch_check")
+        body = {
+            "type": type_key[:32],
+            "filters": filters,
+            "since": since,
+            "cursor": (cursor or None) and cursor[:500],
+        }
+        data = self._call("watch_check", body)
+        raw = data.get("items")
+        items = [
+            i
+            for i in (
+                parse_watch_item(x) for x in (raw if isinstance(raw, list) else [])[: MAX_WATCH_ITEMS * 2]
+            )
+            if i
+        ]
+        next_cursor = data.get("cursor")
+        return items[:MAX_WATCH_ITEMS], (
+            next_cursor[:500] if isinstance(next_cursor, str) and next_cursor else None
+        )
 
     def check_health(self) -> dict[str, Any]:
         from sonara.db.session import session_scope

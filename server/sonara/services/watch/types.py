@@ -237,6 +237,7 @@ class TargetView:
     next_check_at: datetime | None = None  # the reference's next_refresh_at
     last_error: str | None = None  # the reference's last_error (plain text, no URLs)
     matches: int | None = None
+    url: str | None = None  # WS: the address a feed or channel target watches (its owner's view only)
 
     @classmethod
     def from_row(cls, row: MonitoringTarget, ref: ExternalCatalogReference | None = None) -> TargetView:
