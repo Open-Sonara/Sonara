@@ -29,7 +29,8 @@ function newHref(mode: "rules" | "canvas", tab: FlowListTab): string {
   return `/flow/new?mode=${mode}${tab === "system" ? "&scope=system" : ""}`;
 }
 
-function NewWorkflowMenu({ tab, onImport }: { tab: FlowListTab; onImport: () => void }) {
+/** `testId` tells the empty list's copy of the menu apart from the one in the header. */
+function NewWorkflowMenu({ tab, onImport, testId = "flow-new" }: { tab: FlowListTab; onImport: () => void; testId?: string }) {
   const user = useCurrentUser();
   const demo = useGuestDemo();
   const allowed = tab === "system" ? canManageFlow(user) : canUseFlow(user) && tab !== "all";
@@ -47,7 +48,7 @@ function NewWorkflowMenu({ tab, onImport }: { tab: FlowListTab; onImport: () => 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button data-testid="flow-new">
+        <Button data-testid={testId}>
           <Plus aria-hidden /> New {tab === "system" ? "system workflow" : "workflow"} <ChevronDown aria-hidden />
         </Button>
       </DropdownMenuTrigger>
@@ -96,7 +97,7 @@ function NoWorkflows({ tab, query, onImport }: { tab: FlowListTab; query: string
         icon={Workflow}
         title="No system workflows yet"
         description="System workflows act for the server itself rather than for one person: scheduled library scans, backups, the download queue, storage alerts."
-        action={<NewWorkflowMenu tab={tab} onImport={onImport} />}
+        action={<NewWorkflowMenu tab={tab} onImport={onImport} testId="flow-new-empty" />}
       />
     );
   return (
@@ -115,7 +116,7 @@ function NoWorkflows({ tab, query, onImport }: { tab: FlowListTab; query: string
       action={
         canUseFlow(user) ? (
           <div className="flex flex-wrap justify-center gap-2">
-            <NewWorkflowMenu tab={tab} onImport={onImport} />
+            <NewWorkflowMenu tab={tab} onImport={onImport} testId="flow-new-empty" />
             <Button variant="outline" asChild>
               <Link href="/flow/templates">
                 <LayoutTemplate aria-hidden /> Browse templates
