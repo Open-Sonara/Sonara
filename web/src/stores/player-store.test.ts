@@ -118,6 +118,37 @@ describe("queue basics", () => {
     state().setQueue(tracks("a", "b", "c"), 1);
     expect(selectUpNext(state()).map((e) => e.track.id)).toEqual(["c"]);
   });
+
+  it("clearing what's up next keeps the song playing, and what played before it", () => {
+    state().setQueue(tracks("a", "b", "c", "d"), 1, { context: { type: "album", id: null } });
+    const playing = state().queue[1].uid;
+    state().clearUpcoming();
+    expect(order()).toEqual(["a", "b"]);
+    expect(state().queue[state().index].uid).toBe(playing);
+    expect(state().isPlaying).toBe(true);
+    expect(state().context).not.toBeNull();
+    expect(state().baseOrder).toEqual(state().queue.map((e) => e.uid));
+    // Nothing after it: nothing changes.
+    state().clearUpcoming();
+    expect(order()).toEqual(["a", "b"]);
+  });
+
+  it("clearing what's up next while shuffled keeps the original order of what stays", () => {
+    state().setQueue(tracks("a", "b", "c", "d"), 1);
+    state().toggleShuffle();
+    state().clearUpcoming();
+    expect(order()).toEqual(["b"]);
+    state().toggleShuffle();
+    expect(order()).toEqual(["b"]);
+    expect(currentId()).toBe("b");
+  });
+
+  it("clearQueue empties everything and stops", () => {
+    state().setQueue(tracks("a", "b"), 0);
+    state().clearQueue();
+    expect(state().queue).toEqual([]);
+    expect(state().isPlaying).toBe(false);
+  });
 });
 
 describe("edited tracks", () => {

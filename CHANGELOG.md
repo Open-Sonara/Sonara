@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+- **Clear queue keeps the music playing:** it clears only the songs coming up; the song playing (and what played before it) stays, and the button only shows when something is coming up. It used to empty the whole queue and stop the song. The shared player store has `clearUpcoming()` for this (Sonara Desktop uses it too).
+
 ## [1.7.1] - 2026-12-04
 
 ### Added
