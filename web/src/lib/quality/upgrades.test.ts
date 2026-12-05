@@ -89,6 +89,9 @@ describe("upgrade labels", () => {
     expect(masteringLabel({ mastering: "unknown" })).toBe("Mastering not compared yet");
     expect(masteringLabel(undefined)).toBe("Mastering not compared yet");
     expect(stoppedLabel("max_attempts")).toBe("Searched as often as allowed");
+    expect(stoppedLabel("profile_monitoring_off")).toBe("Its quality profile no longer looks for upgrades");
+    expect(stoppedLabel("profile_never")).toBe("Its quality profile never looks for upgrades");
+    expect(stoppedLabel("acceptable_reached")).toMatch(/^An acceptable quality was reached/);
     expect(stoppedLabel(null)).toBeNull();
     expect(isOpen({ state: "review" })).toBe(true);
     expect(isOpen({ state: "excluded" })).toBe(false);

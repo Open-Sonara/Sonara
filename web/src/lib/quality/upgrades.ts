@@ -77,6 +77,22 @@ export interface CandidateImprovement {
   fallback_mode?: string | null;
   shared?: boolean;
   review_reason?: ReviewReason | null;
+  /** Significant under the profile's `significant_only` monitoring policy (enough tiers better, or a repair). */
+  significant?: boolean;
+  monitoring_policy?: string | null;
+  mastering_preference_setting?: string | null;
+  /** The profile's mastering preference applied to this candidate (absent: it changes nothing). */
+  mastering_preference?: MasteringPreferenceNote;
+}
+
+export interface MasteringPreferenceNote {
+  preference: "original" | "remastered";
+  /** What the candidate is known to be (null: not known). */
+  candidate: "original" | "remastered" | null;
+  current: "original" | "remastered" | null;
+  wanted: boolean | null;
+  effect: "exclude" | "review" | "preferred" | "none";
+  note: string;
 }
 
 export interface TrackRef {
@@ -340,8 +356,11 @@ const STOPPED_LABELS: Record<string, string> = {
   disabled: "Monitoring was turned off",
   accepted: "The current file was accepted",
   target_reached: "The target quality was reached",
+  acceptable_reached: "An acceptable quality was reached (the profile stops there)",
   max_attempts: "Searched as often as allowed",
   merged: "Merged into another track",
+  profile_monitoring_off: "Its quality profile no longer looks for upgrades",
+  profile_never: "Its quality profile never looks for upgrades",
 };
 
 export function stoppedLabel(reason: string | null): string | null {

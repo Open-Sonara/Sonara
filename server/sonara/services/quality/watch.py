@@ -39,6 +39,8 @@ REASON_STRENGTH = {"requested": 7, "collection": 6, "flow": 5, "integrity": 4, "
 MODES = ("manual", "auto")
 # entries a person ended: a temporary fallback doesn't put them back on its own
 _PERSON_STOPPED = ("disabled", "accepted", "person")
+# … nor a shared profile, and neither puts back a recording searched as often as allowed
+_LEFT_ALONE = (*_PERSON_STOPPED, "max_attempts")
 
 
 def _track(db: Session, track_id: uuid.UUID) -> Track:
@@ -350,6 +352,22 @@ def active_for(db: Session, track_id: uuid.UUID) -> QualityWatch | None:
                                                 QualityWatch.status.in_(WATCH_ACTIVE)))  # fmt: skip
 
 
+def left_alone_ids() -> Any:
+    """A select of the recordings Sonara doesn't put back on the watchlist on its own (temporary fallbacks, shared
+    profiles): a person ended their last entry (disabled monitoring, accepted the fallback) or it was searched as
+    often as allowed. A person asking again puts any of them back."""
+    from sqlalchemy import exists
+    from sqlalchemy.orm import aliased
+
+    from sonara.models import QualityWatch
+
+    later = aliased(QualityWatch)
+    return select(QualityWatch.track_id).where(
+        QualityWatch.stopped_reason.in_(_LEFT_ALONE),
+        ~exists().where(later.track_id == QualityWatch.track_id, later.updated_at > QualityWatch.updated_at),
+    )
+
+
 def person_stopped(db: Session, track_id: uuid.UUID) -> bool:
     """Whether a person ended the recording's last entry (disabled monitoring, accepted the fallback): Sonara doesn't
     put it back on the list on its own."""
@@ -361,4 +379,4 @@ def person_stopped(db: Session, track_id: uuid.UUID) -> bool:
 
 
 __all__ = ["MODES", "REASON_STRENGTH", "active_for", "disable_monitoring", "enable_monitoring", "fallback_acquired",
-           "fallbacks", "list_entries", "person_stopped", "pin_mastering", "request", "stop"]  # fmt: skip
+           "fallbacks", "left_alone_ids", "list_entries", "person_stopped", "pin_mastering", "request", "stop"]  # fmt: skip

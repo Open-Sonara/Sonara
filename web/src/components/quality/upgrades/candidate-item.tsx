@@ -58,6 +58,7 @@ export function CandidateItem({ candidate, showTrack = false, actions, testId = 
   const provider = providerName(candidate.provider);
   const tier = tierText(candidate);
   const why = candidate.reason ?? (candidate.state === "found" ? candidate.improvement.reasons?.[0] : null);
+  const preference = candidate.improvement.mastering_preference;
   const trackTitle = candidate.track?.title;
   return (
     <li className="grid min-w-0 gap-2 rounded-xl border bg-card p-3" data-testid={testId} data-state={candidate.state}>
@@ -91,6 +92,12 @@ export function CandidateItem({ candidate, showTrack = false, actions, testId = 
         <dd className="min-w-0 break-words">
           {candidate.match.verdict === "different" ? "Another recording" : candidate.match.verdict === "review" ? "Possibly this recording" : "This recording"} · {masteringLabel(candidate.match)}
         </dd>
+        {preference && preference.note !== why && (
+          <>
+            <dt className="text-muted-foreground">Preferred mastering</dt>
+            <dd className="min-w-0 break-words">{preference.note}</dd>
+          </>
+        )}
       </dl>
       {why && <p className="text-sm text-muted-foreground">{why}</p>}
       {candidate.url && candidate.source === "provider" && (
