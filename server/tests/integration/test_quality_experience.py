@@ -59,6 +59,7 @@ from sonara.services.quality import (
 )
 from sonara.services.quality import history as quality_history
 from sonara.services.quality.analysis import ALGORITHM_VERSION
+from sonara.services.quality.base import not_built
 from sonara.services.quality.types import EffectiveProfile, Evaluation, TierMatch
 from tests.helpers import ApiClient, complete_setup, login
 
@@ -86,7 +87,22 @@ PARTS: dict[str, list[tuple[Any, str]]] = {
 }
 
 
+def _stub(*args: Any, **kwargs: Any) -> None:
+    not_built("this part")  # all a stub does, so overview.built reads it as not built
+
+
+def _unbuild(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every part as a stub again (each area is built on this server), to see what the overview and the comparison
+    say about parts that aren't."""
+    for module, attr in [pair for pairs in PARTS.values() for pair in pairs]:
+        monkeypatch.setattr(module, attr, _stub)
+    for module, attr in ((tiers, "evaluate"), (profiles, "effective"), (optimize, "estimate")):
+        monkeypatch.setattr(module, attr, _stub)
+
+
 def _build(monkeypatch: pytest.MonkeyPatch, *names: str, savings: int | None = None) -> None:
+    """Only these parts built (all of them without names), the evaluator and the estimate not unless a test says so."""
+    _unbuild(monkeypatch)
     for name in names or tuple(PARTS):
         for module, attr in PARTS[name]:
             monkeypatch.setattr(module, attr, _noop)
@@ -267,7 +283,10 @@ def _values(body: dict[str, Any]) -> dict[str, Any]:
 # --- overview -----------------------------------------------------------------------------------------------------
 
 
-def test_overview_says_what_is_not_available_instead_of_zero(lib: Any) -> None:
+def test_overview_says_what_is_not_available_instead_of_zero(
+    lib: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unbuild(monkeypatch)
     r = lib.sam.get(OVERVIEW)
     assert r.status_code == 200, r.text
     body = r.json()
@@ -392,6 +411,19 @@ def test_overview_counts_only_what_a_restricted_person_may_see(
     assert values["active_upgrades"] == 0  # kid started none
 
 
+def test_every_part_is_built_on_this_server(lib: Any) -> None:
+    """With all of Quality merged nothing is a stub: the overview and a comparison read the real parts."""
+    assert overview.parts() == dict.fromkeys(overview.parts(), True)
+    body = lib.admin.get(OVERVIEW).json()
+    assert body["parts"] == dict.fromkeys(overview.parts(), True)
+    assert all(metric["available"] for metric in body["metrics"].values()), body["metrics"]
+    r = _compare(lib.admin, lib.files["f1"].id, lib.files["f1b"].id)
+    assert r.status_code == 200, r.text
+    compared = r.json()
+    assert compared["playback"]["available"] is True and compared["preference"]["available"] is True
+    assert all(asset["tier"].get("reason") != "not_built" for asset in compared["assets"])
+
+
 def test_overview_needs_quality_use(app: Any, client: TestClient) -> None:
     admin = complete_setup(client)
     _person(admin, "rex", "restricted")
@@ -411,7 +443,8 @@ def _compare(api: ApiClient, *ids: Any, **params: Any) -> Any:
     return api.get(f"{API}/quality/compare", params=query)
 
 
-def test_compare_two_assets_of_a_recording(lib: Any) -> None:
+def test_compare_two_assets_of_a_recording(lib: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _unbuild(monkeypatch)
     f1, f1b = lib.files["f1"], lib.files["f1b"]
     r = _compare(lib.admin, f1.id, f1b.id)
     assert r.status_code == 200, r.text
