@@ -19,7 +19,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -278,7 +278,8 @@ def _factors(db: Session, missing: MissingRecording, ctx: _Context, today: date)
         out["low_storage"] = w.low_storage
     if ctx.low_bandwidth:
         out["low_bandwidth"] = w.low_bandwidth
-    discovered = missing.discovered_at.date() if missing.discovered_at is not None else today
+    # the UTC day, like ``today`` (the database may hand timestamps back in another time zone)
+    discovered = missing.discovered_at.astimezone(UTC).date() if missing.discovered_at is not None else today
     age = min(MAX_AGE_DAYS, max(0, (today - discovered).days))
     if age and w.age_per_day:
         out["age"] = age * w.age_per_day

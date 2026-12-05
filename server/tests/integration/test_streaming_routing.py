@@ -334,9 +334,16 @@ def test_media_key_etag_and_not_modified(admin: ApiClient, library: dict[str, st
     assert standard["media_key"] != key and media_key.source_of(standard["media_key"]) == media_key.source_of(
         key
     )
-    # New content, new key
+    # A checksum computed later doesn't change the key (Phase 36: the content version is frozen), so integrity and
+    # backup passes never make offline copies download again
     db.execute(
         text("UPDATE audio_files SET content_hash = :h WHERE id = :id"), {"h": bytes(32), "id": audio.id}
+    )
+    db.commit()
+    assert admin.client.get(url, headers={"If-None-Match": f'"{key}"'}).status_code == 304
+    # New content (the scanner or a rewrite sets a new content version when the bytes change), new key
+    db.execute(
+        text("UPDATE audio_files SET media_version = :v WHERE id = :id"), {"v": "0" * 16, "id": audio.id}
     )
     db.commit()
     assert admin.client.get(url, headers={"If-None-Match": f'"{key}"'}).status_code == 200

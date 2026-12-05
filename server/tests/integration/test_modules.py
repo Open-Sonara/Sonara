@@ -977,8 +977,9 @@ def test_module_service_accounts_receive_events(lib: dict[str, Any], net: FakeNe
         assert ws.receive_json()["channels"] == [
             "collection",
             "library",
+            "quality",
             "workspace",
-        ]  # the admin may use Collections
+        ]  # the admin may use Collections and Quality
     library_only = db.scalar(select(ApiKeyModel).where(ApiKeyModel.name == "r"))
     assert library_only is not None
     api_keys.check(library_only, "GET", "/api/v1/events")  # no longer needs playback:read
