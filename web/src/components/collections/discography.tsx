@@ -232,7 +232,8 @@ export function ReleaseRow({ release }: { release: DiscographyRelease }) {
               <Eye className="mr-1 size-3" aria-hidden /> Some tracks can’t play now
             </ToneBadge>
           )}
-          {release.quality === "upgrades_available" && <ToneBadge tone="neutral">Quality upgrades possible</ToneBadge>}
+          {release.quality === "upgrade_available" && <ToneBadge tone="neutral">Upgrade available</ToneBadge>}
+          {release.quality === "below_quality" && <ToneBadge tone="warning">Below the quality wanted</ToneBadge>}
         </div>
       </div>
       <div className="grid shrink-0 justify-items-end gap-0.5 text-right text-xs">

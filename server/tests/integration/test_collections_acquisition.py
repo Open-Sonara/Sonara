@@ -207,7 +207,7 @@ def test_newly_imported_media_resolves_matching_requirements(lib: dict[str, Any]
     from sonara.services.collections import completeness
 
     recomputed: list[uuid.UUID] = []
-    monkeypatch.setattr(completeness, "recompute", lambda db, c: recomputed.append(c.id) or {})
+    monkeypatch.setattr(completeness, "recompute", lambda db, c, **_: recomputed.append(c.id) or {})
     admin: ApiClient = lib["admin"]
     first, second = _collection(admin, "One"), _collection(admin, "Two")
     a = _req(db, first, "Mirage", isrc="USRC17607839")

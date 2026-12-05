@@ -248,8 +248,8 @@ def test_notification_category_and_workspace_destination() -> None:
 
     category = notifications.CATEGORIES["quality"]
     assert category.permission == "quality.use"
-    # nothing is held for a digest until digests of quality notifications are built (QC)
-    assert category.digest is False
+    # digests of quality notifications are built (QC); only what a digest counts is held (QD14)
+    assert category.digest is True
     assert notifications.DIGEST_DEFAULTS["quality"] == "quality"
     destination = next(d for d in workspace.DESTINATIONS if d.id == "quality")
     assert (destination.group, destination.permission) == ("management", "quality.use")

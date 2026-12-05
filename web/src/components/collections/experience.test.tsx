@@ -89,7 +89,10 @@ function collection(over: Partial<Collection> = {}): Collection {
     id: ID, kind: "recording_set", name: "Road trip", description: null, scope: "personal", owner_id: "me", owner_name: "Me", access: "owner",
     state: "active", state_changed_at: null, definition: {}, artist_id: null, album_id: null, release_group_id: null, edition_id: null,
     profile_id: null, monitoring: "disabled", acquisition_mode: "disabled", artwork_id: null, artwork_url: null, origin: "user", needs_review: false,
-    stats: { eligible: 3, satisfied: 2, owned: 2, playable: 1, quality_ok: 2, replicated: 0, unverified: 0, missing: 1, excluded: 0, completion: 66.67, provisional: false, extra: {}, computed_at: null },
+    stats: {
+      eligible: 3, satisfied: 2, owned: 2, playable: 1, quality_ok: 2, replicated: 0, unverified: 0, missing: 1, excluded: 0, completion: 66.67, provisional: false, computed_at: null,
+      extra: { quality: { applicable: 2, preferred: 2, acceptable: 0, temporary: 0, below_quality: 0, not_assessable: 0, not_applicable: 0 }, quality_profile: { applicable: true, id: "qp", name: "Flexible Audiophile", source: "official", legacy: null } },
+    },
     refreshed_at: null, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z", ...over,
   };
 }
@@ -103,7 +106,7 @@ function overview(over: Partial<Overview> = {}): Overview {
   };
 }
 
-const STATES: CellState[] = ["owned", "missing", "awaiting_acquisition", "review", "excluded", "temporarily_unavailable", "upgrade_available"];
+const STATES: CellState[] = ["owned", "missing", "awaiting_acquisition", "review", "excluded", "temporarily_unavailable", "below_quality", "upgrade_available"];
 
 function row(n: number, cells: number): MatrixRow {
   return {
@@ -219,7 +222,9 @@ describe("Collection matrix", () => {
     api.matrix.mockResolvedValue(page([row(0, 3), row(1, 2)]));
     wrap(<CollectionMatrix id={ID} />);
     expect(await screen.findByTestId("collection-matrix-grid")).toBeInTheDocument();
-    expect(within(screen.getByTestId("matrix-legend")).getByText("Quality upgrade available")).toBeInTheDocument();
+    // Phase 36: below the quality wanted and a real upgrade are two states, each in words
+    expect(within(screen.getByTestId("matrix-legend")).getByText("Below the quality wanted")).toBeInTheDocument();
+    expect(within(screen.getByTestId("matrix-legend")).getByText("Upgrade available")).toBeInTheDocument();
     expect(api.matrix).toHaveBeenCalledWith(ID, expect.objectContaining({ limit: 20 }));
     const user = userEvent.setup();
     await user.click(screen.getByTestId("matrix-view-list"));
@@ -378,7 +383,8 @@ describe("Collection page", () => {
     expect(await screen.findByTestId("collection-title")).toHaveTextContent("Road trip");
     expect(screen.getByTestId("collection-fact-owned")).toHaveTextContent("2 of 3");
     expect(screen.getByTestId("collection-fact-playable-now")).toHaveTextContent("1 of 2");
-    expect(screen.getByTestId("collection-fact-quality-compliance")).toHaveTextContent("2 of 2");
+    expect(screen.getByTestId("collection-fact-quality-compliance")).toHaveTextContent("2 of 2 at the preferred quality");
+    expect(screen.getByTestId("collection-quality-profile")).toHaveTextContent("Flexible Audiophile");
     expect(screen.getByTestId("collection-fact-cloud-replication")).toHaveTextContent("0 of 2");
     await waitFor(() => expect(screen.getByTestId("collection-fact-active-jobs")).toHaveTextContent("1"));
     expect(screen.getByTestId("collection-share")).toBeInTheDocument();

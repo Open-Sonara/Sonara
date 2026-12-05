@@ -345,7 +345,10 @@ export interface ProfileSettings {
   include_deluxe_editions?: Tri;
   preferred_edition?: PreferredEdition | null;
   preferred_language?: string | null;
-  quality?: { lossless?: Tri; min_bitrate_kbps?: number | null; prefer_verified?: Tri; preserve_masterings?: Tri } | null;
+  /** `profile_id` / `profile_key` (Phase 36): the Sonara Quality profile Collections judge quality with; the other keys
+   * are the rules read while no quality profile applies. `preserve_masterings` is accepted and ignored (masterings are
+   * always kept apart). */
+  quality?: { profile_id?: UUID | null; profile_key?: string | null; lossless?: Tri; min_bitrate_kbps?: number | null; prefer_verified?: Tri; preserve_masterings?: Tri } | null;
   acquisition_mode?: AcquisitionMode | null;
   storage?: { keep_local_original?: Tri; replicate?: Tri; location_id?: UUID | null; prefer_efficient_formats?: Tri; avoid_duplicates?: Tri; cloud_variants?: Tri } | null;
   max_acquisitions_per_week?: number | null;

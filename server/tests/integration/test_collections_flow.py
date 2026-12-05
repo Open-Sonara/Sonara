@@ -193,12 +193,20 @@ def test_requirement_and_missing_recording_entities(admin: ApiClient, client: Te
     wanted = _require(db, cid, None, satisfaction="missing", title="Lost Song", missing_id=gone.id)
     admin_user = db.scalar(select(User).where(User.username == "admin"))
     found = Entities(db, admin_user).get("requirement", owned.id)
+    # Phase 36: quality_ok is "at the collection's preferred quality", unknown (None) until Quality judged it
     assert (
         found is not None
         and found["owned"] is True
         and found["missing"] is False
-        and found["quality_ok"] is True
+        and found["quality_ok"] is None
     )
+    owned.quality_state = "preferred"
+    db.commit()
+    judged = Entities(db, admin_user).get("requirement", owned.id)
+    assert judged is not None and judged["quality_ok"] is True and judged["quality_state"] == "preferred"
+    owned.quality_state = "below_quality"
+    db.commit()
+    assert Entities(db, admin_user).get("requirement", owned.id)["quality_ok"] is False  # type: ignore[index]
     assert found["match_confidence"] == 87 and found["allowed_versions"] == ["original", "remaster"]
     missing = Entities(db, admin_user).get("requirement", wanted.id)
     assert (

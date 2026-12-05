@@ -5,6 +5,7 @@
  */
 import { api } from "@/lib/api/client";
 import type { ApiTrack, UUID } from "@/lib/api/types";
+import type { RequirementQualityState } from "@/lib/quality/automation";
 import { collectionQuery } from "./api";
 import type { Collection, CollectionJob } from "./types";
 
@@ -207,7 +208,7 @@ export interface ListenResult {
 
 // --- matrix ---------------------------------------------------------------------------------------------------------
 
-export type CellState = "owned" | "missing" | "awaiting_acquisition" | "review" | "excluded" | "temporarily_unavailable" | "upgrade_available" | "not_available";
+export type CellState = "owned" | "missing" | "awaiting_acquisition" | "review" | "excluded" | "temporarily_unavailable" | "below_quality" | "upgrade_available" | "not_available";
 
 export const CELL_STATES: Record<CellState, { label: string; symbol: string }> = {
   owned: { label: "Owned and available", symbol: "✓" },
@@ -216,7 +217,8 @@ export const CELL_STATES: Record<CellState, { label: string; symbol: string }> =
   review: { label: "Requires review", symbol: "?" },
   excluded: { label: "Excluded", symbol: "–" },
   temporarily_unavailable: { label: "Temporarily unavailable", symbol: "!" },
-  upgrade_available: { label: "Quality upgrade available", symbol: "↑" },
+  below_quality: { label: "Below the quality wanted", symbol: "▽" },
+  upgrade_available: { label: "Upgrade available", symbol: "↑" },
   not_available: { label: "Not available to you", symbol: "·" },
 };
 
@@ -238,6 +240,8 @@ export interface MatrixCell {
   missing_status: string | null;
   length_ms: number | null;
   kind: string;
+  /** Sonara Quality's state of an owned recording under the collection's quality profile (Phase 36; null otherwise). */
+  quality_state?: RequirementQualityState | null;
 }
 
 export interface MatrixRow {

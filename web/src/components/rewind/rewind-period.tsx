@@ -24,6 +24,7 @@ import { loadTracks } from "@/lib/rewind/tracks";
 import { formatDateTime } from "@/lib/utils/format";
 import { formatDay } from "@/lib/stats/stats";
 import { RewindCollectionInsights } from "@/components/collections/rewind-insights";
+import { RewindQualityInsights } from "@/components/quality/automation/rewind-quality";
 import { SharePanel } from "./share-panel";
 import { Story } from "./story";
 
@@ -213,6 +214,7 @@ export function RewindPeriodView({ period }: { period: string }) {
           )}
           <Playlists period={r.period.key} />
           <RewindCollectionInsights report={r} />
+          <RewindQualityInsights report={r} />
           <SharePanel report={r} periodTitle={title} />
         </>
       )}

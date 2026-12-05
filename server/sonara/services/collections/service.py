@@ -255,6 +255,12 @@ def update(db: Session, user: User, collection: Collection, level: str, fields: 
         from sonara.services.collections import requirements
 
         requirements.on_definition_changed(db, collection, created=False)
+    elif "profile_id" in changed:
+        from sonara.services.collections import completeness, requirements
+
+        # the profile decides the quality wanted (Phase 36): owned recordings are judged again at once
+        requirements.satisfy(db, collection)
+        completeness.recompute(db, collection)
     return collection
 
 

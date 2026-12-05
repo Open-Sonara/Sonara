@@ -19,6 +19,7 @@ import type { RewindArchiveItem, RewindWeek } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
+import { QUALITY_INSIGHTS } from "@/lib/quality/automation";
 import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, rewindPreferences, toggleHiddenCard, VERSION_INSIGHTS, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
@@ -382,7 +383,9 @@ function Games() {
  * the time zone is set. */
 function RewindSettings() {
   const queryClient = useQueryClient();
-  const canCollect = hasPermission(useCurrentUser(), "collections.use");
+  const currentUser = useCurrentUser();
+  const canCollect = hasPermission(currentUser, "collections.use");
+  const canUseQuality = hasPermission(currentUser, "quality.use");
   const { preferences, save, mutation } = useSavePreferences();
   const { showPersonality, hiddenCards } = rewindPreferences(preferences);
   const pendingPrefs = mutation.isPending && mutation.variables?.preferences ? rewindPreferences({ preferences: mutation.variables.preferences }) : null;
@@ -459,6 +462,29 @@ function RewindSettings() {
           ))}
         </fieldset>
       )}
+      <fieldset className="grid min-w-0 gap-1 border-t pt-3" data-testid="rewind-quality-insights-settings">
+        <legend className="pt-3 text-sm font-medium">Sound quality insights</legend>
+        <p className="text-sm text-muted-foreground">
+          {canUseQuality ? "The library’s quality changes and the quality of what you played." : "The quality of what you played."} Turn off the ones you don’t want; share cards leave them out unless you add them.
+        </p>
+        {QUALITY_INSIGHTS.filter((insight) => canUseQuality || !insight.library).map((insight) => (
+          <SwitchRow
+            key={insight.type}
+            className="py-1"
+            title={insight.label}
+            description={insight.description}
+            control={(p) => (
+              <Switch
+                {...p}
+                checked={!hidden.includes(insight.type)}
+                disabled={!preferences || mutation.isPending}
+                onCheckedChange={(v) => void toggleInsight(insight.type, insight.label, v)}
+                data-testid={`rewind-insight-${insight.type}`}
+              />
+            )}
+          />
+        ))}
+      </fieldset>
       <p className="text-sm text-muted-foreground">
         Time zone: <span className="font-medium text-foreground">{preferences?.timezone ?? "UTC (not set)"}</span>.{" "}
         <Link href="/settings/profile#time-zone" className="underline underline-offset-2">

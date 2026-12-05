@@ -12,6 +12,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { NotificationSettings } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { QualityNotificationSettingsSection } from "@/components/quality/automation/quality-notifications";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { WebhookServerSettings, WebhooksSection } from "./webhooks";
 
@@ -66,6 +67,11 @@ export function NotificationSettingsPage() {
           </div>
         )}
       </SettingsSection>
+      {settings.data?.categories.some((c) => c.key === "quality") && hasPermission(user, "quality.use") && (
+        <SettingsSection title="Quality" description="How often Sonara Quality tells you about damaged files, upgrades, fallbacks and backups, and which of those it tells you about.">
+          <QualityNotificationSettingsSection />
+        </SettingsSection>
+      )}
       {settings.data && <WebhooksSection categories={settings.data.categories} />}
       {hasPermission(user, "system.manage") && <WebhookServerSettings />}
     </div>

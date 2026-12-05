@@ -30,7 +30,6 @@ from sonara.models import (
     Album,
     AudioFile,
     Collection,
-    CollectionProfile,
     CollectionRequirement,
     LibraryRoot,
     MediaAssetLocation,
@@ -101,40 +100,35 @@ def replicated_map(db: Session, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUI
 
 
 def _best_files(db: Session, track_ids: list[uuid.UUID]) -> dict[uuid.UUID, AudioFile]:
-    """Each track's best audio file (lossless first, then bitrate): what quality compliance looks at. Streaming
-    variants are not audio files and never count."""
+    """The asset quality compliance looks at, per track: its primary file while it is present (the preferred present
+    asset: ``refresh_availability`` keeps a pinned preferred asset primary), never a missing, retired or backup copy
+    (QD3). Tracks without a present primary are left out (their quality is unknown, not failing). Streaming variants
+    are not audio files and never count."""
     out: dict[uuid.UUID, AudioFile] = {}
     if not track_ids:
         return out
-    rows = db.scalars(select(AudioFile).where(in_values(AudioFile.track_id, track_ids))
-                      .order_by(AudioFile.lossless.desc(), AudioFile.bitrate_kbps.desc().nulls_last()))  # fmt: skip
+    rows = db.scalars(select(AudioFile).join(Track, Track.primary_audio_file_id == AudioFile.id)
+                      .where(in_values(Track.id, track_ids), AudioFile.status == "present"))  # fmt: skip
     for row in rows:
-        if row.track_id is not None and row.track_id not in out:
+        if row.track_id is not None:
             out[row.track_id] = row
     return out
 
 
 def meets_quality(audio: AudioFile | None, constraint: dict[str, Any] | None) -> bool:
-    """Whether a file meets a quality constraint (``lossless``, ``min_bitrate_kbps``, ``min_sample_rate_hz``,
-    ``min_bit_depth``, ``formats``). No constraint: always. Lossless files meet bitrate minimums. Never judges a
-    lossless file fake: that is future Sonara Quality's work (§51.36)."""
-    if not constraint:
+    """Whether a file meets legacy quality keys (``lossless``, ``min_bitrate_kbps``, ``min_sample_rate_hz``,
+    ``min_bit_depth``, ``formats``, ``prefer_verified``): Sonara Quality's facts judged by
+    ``quality.collections.legacy_evaluate`` and ``tiers.meets(…, minimum="acceptable")``. No constraint: always.
+    Unknown facts are not a pass (and not a failure: Collections stores them as ``not_assessable``)."""
+    from sonara.services.quality import facts, tiers
+    from sonara.services.quality.collections import legacy_evaluate, legacy_rules
+
+    rules = legacy_rules(constraint)
+    if not rules:
         return True
     if audio is None:
         return False
-    if constraint.get("lossless") and not audio.lossless:
-        return False
-    formats = constraint.get("formats")
-    if isinstance(formats, list) and formats and audio.codec not in formats:
-        return False
-    minimum = constraint.get("min_bitrate_kbps")
-    if isinstance(minimum, int | float) and not audio.lossless and (audio.bitrate_kbps or 0) < minimum:
-        return False
-    rate = constraint.get("min_sample_rate_hz")
-    if isinstance(rate, int | float) and (audio.sample_rate_hz or 0) < rate:
-        return False
-    depth = constraint.get("min_bit_depth")
-    return not (isinstance(depth, int | float) and audio.lossless and (audio.bit_depth or 0) < depth)
+    return tiers.meets(legacy_evaluate(facts.from_row(audio), rules), minimum="acceptable")
 
 
 # --- evaluating an edition against the library -------------------------------------------------------------------
@@ -338,7 +332,7 @@ def _finish(db: Session, evaluation: Evaluation, quality: dict[str, Any] | None)
             p.track = _track_out(track)
         if p.track_id:
             p.playable = playable.get(p.track_id, False)
-            if quality and not meets_quality(files.get(p.track_id), quality):
+            if quality and _below(files.get(p.track_id), quality):
                 p.satisfaction = "owned_quality_fail"
                 p.issues.append("quality")
                 issues["quality"].append(_slot(p))
@@ -353,6 +347,17 @@ def _finish(db: Session, evaluation: Evaluation, quality: dict[str, Any] | None)
             issues["missing_bonus" if p.is_bonus else "missing_track"].append(_slot(p))
     _album_issues(db, evaluation, tracks)
     return evaluation
+
+
+def _below(audio: AudioFile | None, rules: dict[str, Any]) -> bool:
+    """A present asset that fails legacy quality keys (unknown facts and unreachable files never fail)."""
+    from sonara.services.quality import facts
+    from sonara.services.quality.collections import legacy_evaluate, legacy_rules
+
+    wanted = legacy_rules(rules)
+    if audio is None or not wanted:
+        return False
+    return legacy_evaluate(facts.from_row(audio), wanted).compliance == "below_minimum"
 
 
 def _slot(p: Position) -> dict[str, Any]:
@@ -590,18 +595,6 @@ def album_missing(db: Session, user: User, album_id: uuid.UUID) -> list[dict[str
 # --- collections --------------------------------------------------------------------------------------------------
 
 
-def _quality_policy(db: Session, collection: Collection) -> tuple[dict[str, Any], bool]:
-    """The collection's quality preference (its profile's ``quality``) and whether it is strict (a requirement
-    that fails it isn't satisfied) rather than a preference (it counts as owned and shows as an upgrade)."""
-    if collection.profile_id is None:
-        return {}, False
-    profile = db.get(CollectionProfile, collection.profile_id)
-    quality = (profile.settings or {}).get("quality") if profile else None
-    if not isinstance(quality, dict):
-        return {}, False
-    return {k: v for k, v in quality.items() if k != "strict"}, bool(quality.get("strict"))
-
-
 def _role(req_constraint: dict[str, Any]) -> str | None:
     role = req_constraint.get("role") if isinstance(req_constraint, dict) else None
     return role if role in ("original", "alternative") else None
@@ -618,7 +611,8 @@ def _count(db: Session, collection: Collection, *, visible_only: bool) -> dict[s
     reqs = list(db.execute(select(CollectionRequirement.id, CollectionRequirement.kind, CollectionRequirement.state,
                                   CollectionRequirement.satisfaction, CollectionRequirement.satisfied_track_id,
                                   CollectionRequirement.playable, CollectionRequirement.replicated,
-                                  CollectionRequirement.version_constraint, CollectionRequirement.edition_id)
+                                  CollectionRequirement.version_constraint, CollectionRequirement.edition_id,
+                                  CollectionRequirement.quality_state)
                            .where(CollectionRequirement.collection_id == collection.id)).all())  # fmt: skip
     visible: set[uuid.UUID] | None = None
     if visible_only:
@@ -640,8 +634,10 @@ def _count(db: Session, collection: Collection, *, visible_only: bool) -> dict[s
             continue
         c["eligible"] += 1
         c["owned"] += int(owned)
-        c["quality_ok"] += int(satisfaction == "owned")
-        c["quality_fail"] += int(satisfaction == "owned_quality_fail")
+        if owned:
+            quality = r.quality_state or "not_assessable"
+            c[f"quality_{quality}"] += 1
+            c["quality_applicable"] += int(quality != "not_applicable")
         c["unverified"] += int(satisfaction == "unverified")
         c["missing"] += int(satisfaction == "missing")
         c["playable"] += int(owned and bool(r.playable))
@@ -653,6 +649,8 @@ def _count(db: Session, collection: Collection, *, visible_only: bool) -> dict[s
         if video_kind:
             c["videos"] += 1
             c["videos_ok"] += int(owned)
+    c["quality_ok"] = c.get("quality_preferred", 0)  # preferred quality compliance (§52.29)
+    c["quality_fail"] = c.get("quality_below_quality", 0)
     editions = {r.edition_id for r in reqs if r.edition_id}
     provisional = bool((collection.stats or {}).get("catalog_incomplete"))
     if editions and not provisional:
@@ -662,17 +660,20 @@ def _count(db: Session, collection: Collection, *, visible_only: bool) -> dict[s
     return dict(c)
 
 
-def _strict(db: Session, collection: Collection) -> bool:
-    return _quality_policy(db, collection)[1]
+def recompute(db: Session, collection: Collection, *, silent: bool = False) -> dict[str, Any]:
+    """Recount a collection's requirements into its cached statistics and emit transition events. ``silent``: no
+    threshold or completion events (the first count with Sonara Quality's states is always silent, QD9: the quality
+    measure changed meaning, from "meets the profile's keys among eligible" to "preferred among owned")."""
+    from sonara.services.quality import collections as quality_collections
 
-
-def recompute(db: Session, collection: Collection) -> dict[str, Any]:
-    """Recount a collection's requirements into its cached statistics and emit transition events."""
     c = _count(db, collection, visible_only=False)
-    strict = _strict(db, collection)
     eligible, owned = c.get("eligible", 0), c.get("owned", 0)
-    satisfied = c.get("quality_ok", 0) if strict else owned
-    previous_computed = collection.stats_at is not None
+    satisfied = (
+        owned  # ownership and quality are separate (§52.29): quality never makes a recording unsatisfied
+    )
+    extra = dict(collection.stats or {})
+    silent = silent or extra.get("quality_semantics") != quality_collections.SEMANTICS
+    previous_computed = collection.stats_at is not None and not silent
     was_complete = collection.eligible_count > 0 and collection.satisfied_count >= collection.eligible_count
     before = {m: _percent_of(collection, m) for m in ("ownership", "playable", "quality")}
     old = (collection.eligible_count, collection.satisfied_count, collection.owned_count, collection.playable_count,
@@ -683,11 +684,13 @@ def recompute(db: Session, collection: Collection) -> dict[str, Any]:
     collection.replicated_count, collection.unverified_count = c.get("replicated", 0), c.get("unverified", 0)
     collection.missing_count, collection.excluded_count = c.get("missing", 0), c.get("excluded", 0)
     collection.provisional = bool(c.get("provisional"))
-    extra = dict(collection.stats or {})
+    extra.pop("quality_strict", None)
     extra.update({"quality_fail": c.get("quality_fail", 0), "originals": c.get("originals", 0),
                   "originals_ok": c.get("originals_ok", 0), "alternatives": c.get("alternatives", 0),
                   "alternatives_ok": c.get("alternatives_ok", 0), "videos": c.get("videos", 0),
-                  "videos_ok": c.get("videos_ok", 0), "quality_strict": strict})  # fmt: skip
+                  "videos_ok": c.get("videos_ok", 0), "quality": _coverage(c),
+                  "quality_profile": quality_collections.describe(db, collection),
+                  "quality_semantics": quality_collections.SEMANTICS})  # fmt: skip
     collection.stats = extra
     collection.stats_at = utcnow()
     db.flush()
@@ -712,14 +715,29 @@ def recompute(db: Session, collection: Collection) -> dict[str, Any]:
 
         events.publish(db, collection, "collection.updated", {"change": "stats"})
         smart.mark_dirty(db)
-    return _statistics_out(collection, c, strict)
+    return _statistics_out(collection, c)
+
+
+def _coverage(c: dict[str, Any]) -> dict[str, int]:
+    """Quality coverage of the owned recordings, each state separately (§52.29: acceptable and temporary fallback
+    coverage are reported on their own, never folded into compliance). ``applicable``: owned recordings a quality
+    profile judges (the denominator of the quality measure)."""
+    return {"applicable": c.get("quality_applicable", 0), "preferred": c.get("quality_preferred", 0),
+            "acceptable": c.get("quality_acceptable", 0), "temporary": c.get("quality_temporary", 0),
+            "below_quality": c.get("quality_below_quality", 0), "not_assessable": c.get("quality_not_assessable", 0),
+            "not_applicable": c.get("quality_not_applicable", 0)}  # fmt: skip
 
 
 def _percent_of(collection: Collection, measure: str) -> float | None:
+    if measure == "quality":
+        coverage = (collection.stats or {}).get("quality")
+        applicable = int(coverage.get("applicable") or 0) if isinstance(coverage, dict) else 0
+        if applicable <= 0 or (collection.stats or {}).get("quality_semantics") is None:
+            return None
+        return round(collection.quality_ok_count * 100.0 / applicable, 2)
     if collection.eligible_count <= 0:
         return None
-    value = {"ownership": collection.owned_count, "playable": collection.playable_count,
-             "quality": collection.quality_ok_count}[measure]  # fmt: skip
+    value = {"ownership": collection.owned_count, "playable": collection.playable_count}[measure]
     return round(value * 100.0 / collection.eligible_count, 2)
 
 
@@ -739,19 +757,21 @@ def _transition(db: Session, collection: Collection, complete: bool) -> None:
                                                               "satisfied": collection.satisfied_count})  # fmt: skip
 
 
-def _statistics_out(collection: Collection, c: dict[str, Any], strict: bool) -> dict[str, Any]:
+def _statistics_out(collection: Collection, c: dict[str, Any]) -> dict[str, Any]:
     eligible = c.get("eligible", 0)
+    coverage = _coverage(c)
     return {
         "ownership": _measure(eligible, c.get("owned", 0)),
-        "satisfied": _measure(eligible, c.get("quality_ok", 0) if strict else c.get("owned", 0)),
+        "satisfied": _measure(eligible, c.get("owned", 0)),
         "playable": _measure(eligible, c.get("playable", 0)),
-        "quality": _measure(eligible, c.get("quality_ok", 0)),
+        "quality": _measure(coverage["applicable"], coverage["preferred"]),
+        "quality_coverage": coverage,
         "originals": _measure(c.get("originals", 0), c.get("originals_ok", 0)),
         "alternatives": _measure(c.get("alternatives", 0), c.get("alternatives_ok", 0)),
         "videos": _measure(c.get("videos", 0), c.get("videos_ok", 0)),
         "replication": _measure(eligible, c.get("replicated", 0)),
         "unverified": c.get("unverified", 0), "missing": c.get("missing", 0), "excluded": c.get("excluded", 0),
-        "quality_fail": c.get("quality_fail", 0), "quality_strict": strict,
+        "quality_fail": c.get("quality_fail", 0),
         "provisional": bool(c.get("provisional")),
         "computed_at": collection.stats_at.isoformat() if collection.stats_at else None,
     }  # fmt: skip
@@ -759,14 +779,16 @@ def _statistics_out(collection: Collection, c: dict[str, Any], strict: bool) -> 
 
 def statistics(db: Session, user: User, collection: Collection) -> dict[str, Any]:
     """``GET /collections/{id}/statistics``: ``{ownership, playable, quality, originals, alternatives, videos,
-    replication}``, each ``{eligible, satisfied, percent (null: not applicable)}``, plus ``provisional``,
-    ``estimated_bytes`` (labelled estimated) and ``computed_at``. Restricted people get counts of the music they may
-    see, computed now (trap T9)."""
+    replication}``, each ``{eligible, satisfied, percent (null: not applicable)}``, plus ``quality_coverage``,
+    ``quality_profile``, ``provisional``, ``estimated_bytes`` (labelled estimated) and ``computed_at``. Restricted
+    people get counts of the music they may see, computed now (trap T9)."""
     from sonara.services.collections import catalog
+    from sonara.services.quality import collections as quality_collections
 
     restricted = catalog._restricted(db)
     c = _count(db, collection, visible_only=restricted)
-    out = _statistics_out(collection, c, _strict(db, collection))
+    out = _statistics_out(collection, c)
+    out["quality_profile"] = quality_collections.describe(db, collection)
     owned_bytes, average = _sizes(db, collection)
     out["storage"] = {"owned_bytes": owned_bytes,
                       "estimated_missing_bytes": int(average * c.get("missing", 0)) if average else None,

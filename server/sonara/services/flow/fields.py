@@ -549,6 +549,9 @@ MONITORING_LABELS = {"disabled": "Off", "manual": "Manual", "selected": "Selecte
 ACQUISITION_LABELS = {"disabled": "Off", "suggest": "Suggest only", "ask": "Request approval", "wishlist": "Wishlist",
                       "auto": "Automatic"}  # fmt: skip
 _OPTIONS = _collection_options()
+_QUALITY_STATES = (("preferred", "Preferred quality"), ("acceptable", "Acceptable quality"),
+                   ("temporary", "Temporary fallback"), ("below_quality", "Below the quality wanted"),
+                   ("not_assessable", "Quality unknown"), ("not_applicable", "Not applicable (no quality profile)"))  # fmt: skip
 
 
 def _entity_value(kind: str, key: str) -> FieldLoader:
@@ -591,7 +594,10 @@ for _id, _label, _type, _key, _opts, _entity in (
     ("requirement.state", "Requirement state", "enum", "state", _OPTIONS["requirement_state"], None),
     ("requirement.satisfaction", "Requirement satisfied by", "enum", "satisfaction", _OPTIONS["satisfaction"], None),
     ("requirement.match_confidence", "Match confidence (%)", "number", "match_confidence", None, None),
-    ("requirement.quality_ok", "Recording satisfies quality requirements", "boolean", "quality_ok", None, None),
+    ("requirement.quality_ok", "Recording has the collection's preferred quality", "boolean", "quality_ok", None,
+     None),
+    ("requirement.quality_state", "Recording's quality in the collection", "enum", "quality_state",
+     _QUALITY_STATES, None),
     ("requirement.allowed_versions", "Recording versions the requirement allows", "list", "allowed_versions", None,
      "version_type"),
 ):  # fmt: skip
@@ -630,3 +636,81 @@ def _replication_allowed(ctx: EvalContext) -> Any:
 
 field("system.replication_allowed", "Replication can run now (budget, pauses, window)", group=STORAGE,
       type="boolean")(_system_loader("replication_allowed"))  # fmt: skip
+
+
+# --- Sonara Quality (Phase 36) ----------------------------------------------------------------------------------
+# What the owning parts stored (``services/quality/flow.py``): QP's assessment of the recording's best present asset
+# under its effective profile, QA's integrity and authenticity, QU's flags. Empty ("does not exist") while Quality
+# never assessed the recording, and on servers without the part behind a value.
+
+QUALITY = "Quality"
+_COMPLIANCE = (("preferred", "Preferred quality"), ("acceptable", "Acceptable quality"),
+               ("temporary", "Temporary fallback"), ("below_minimum", "Below the minimum"),
+               ("not_assessable", "Not assessable"), ("unavailable", "Unavailable"),
+               ("no_profile", "No quality profile"))  # fmt: skip
+_TIER_KINDS = (("preferred", "Preferred"), ("acceptable", "Acceptable"), ("temporary", "Temporary"),
+               ("emergency", "Emergency"), ("rejected", "Rejected"))  # fmt: skip
+_INTEGRITY = (("unknown", "Not verified"), ("ok", "Verified"), ("warnings", "Verified with warnings"),
+              ("failed", "Damaged"), ("unavailable", "Couldn't be read (storage unavailable)"))  # fmt: skip
+_AUTHENTICITY = (("no_indicators", "No suspicious indicators"), ("possible_lossy_origin", "Possible lossy origin"),
+                 ("likely_lossy_origin", "Likely lossy origin (suspected transcode)"),
+                 ("confirmed_by_source", "Confirmed by reliable source evidence"),
+                 ("not_assessable", "Not assessable"))  # fmt: skip
+_MONITORING = (("off", "Off"), ("manual", "Manual"), ("auto", "Automatic"))
+
+for _id, _label, _type, _key, _opts, _entity in (
+    ("track.quality_tier", "Quality tier", "text", "quality_tier", None, None),
+    ("track.quality_tier_kind", "Quality tier kind", "enum", "quality_tier_kind", _TIER_KINDS, None),
+    ("track.quality_compliance", "Quality profile compliance", "enum", "quality_compliance", _COMPLIANCE, None),
+    ("track.temporary_fallback", "Is a temporary quality fallback", "boolean", "temporary_fallback", None, None),
+    ("track.fallback_accepted", "Fallback accepted permanently", "boolean", "fallback_accepted", None, None),
+    ("track.quality_upgrade_available", "Quality upgrade available", "boolean", "quality_upgrade_available", None,
+     None),
+    ("track.quality_monitoring", "Quality monitoring", "enum", "quality_monitoring", _MONITORING, None),
+    ("track.quality_watched", "On the upgrade watchlist", "boolean", "quality_watched", None, None),
+    ("track.quality_profile_id", "Quality profile", "text", "quality_profile_id", None, "quality_profile"),
+    ("track.integrity_status", "Integrity", "enum", "integrity_status", _INTEGRITY, None),
+    ("track.authenticity", "Lossless authenticity", "enum", "authenticity", _AUTHENTICITY, None),
+    ("track.verified_lossless", "Verified lossless", "boolean", "verified_lossless", None, None),
+    ("track.effective_bit_depth", "Effective bit depth (measured)", "number", "effective_bit_depth", None, None),
+    ("track.has_verified_backup", "Has a verified backup of a replaced asset", "boolean", "has_verified_backup",
+     None, None),
+):  # fmt: skip
+    _track_field(_id, _label, QUALITY, _type, _key, entity=_entity, options=_opts)  # type: ignore[arg-type]
+
+
+@_system_value("quality_searches_left")
+def _quality_searches_left(ctx: EvalContext) -> Any:
+    """Provider searches Sonara Quality's own budget still allows today (None while monitoring isn't built)."""
+    if ctx.db is None:
+        return None
+    from sonara.services.quality import flow as quality_flow
+
+    return quality_flow.searches_left(ctx.db)
+
+
+@_system_value("backup_room_bytes")
+def _backup_room(ctx: EvalContext) -> Any:
+    """Room left under the backup quota of replaced assets (None: no separate quota)."""
+    if ctx.db is None:
+        return None
+    from sonara.services.quality import flow as quality_flow
+
+    return quality_flow.backup_room_bytes(ctx.db)
+
+
+field("system.quality_searches_left", "Quality searches left today", group=QUALITY, type="number")(
+    _system_loader("quality_searches_left")
+)
+field("system.backup_room_bytes", "Room left for audio backups", group=QUALITY, type="bytes")(
+    _system_loader("backup_room_bytes")
+)
+for _id, _label, _type, _key in (
+    ("quality_candidate.eligible", "Candidate is an improvement", "boolean", "eligible"),
+    ("quality_candidate.requires_approval", "Candidate needs approval", "boolean", "requires_approval"),
+    ("quality_candidate.source", "Candidate source", "text", "source"),
+    ("quality_candidate.lossless", "Candidate claims lossless", "boolean", "lossless"),
+):
+    field(_id, _label, group=QUALITY, type=_type, subject="quality_candidate")(  # type: ignore[arg-type]
+        _entity_value("quality_candidate", _key)
+    )

@@ -5,7 +5,6 @@ import { FileUp, Plus, SlidersHorizontal } from "lucide-react";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ListTextarea, NumberInput } from "@/components/ui/fields";
@@ -44,11 +43,13 @@ import {
   type Tri,
   usedByText,
 } from "@/lib/collections/monitoring";
+import { QualityProfileSelect } from "@/components/quality/automation/quality-profile-select";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
 import { SectionIntro } from "./monitored-artists";
 
 export const DELETE_PROFILE_PROMISE = "Artists and collections that use it keep monitoring with inherited settings. No music is touched.";
-export const QUALITY_FUTURE = "Preferring verified lossless recordings needs Sonara Quality, a future phase. Until then Sonara can only check the format and bitrate.";
+/** Phase 36 (QD6): verified lossless is Sonara Quality's analysis; different masterings are never merged. */
+export const QUALITY_VERIFIED = "Counts a lossless file as lossless only once Sonara Quality’s analysis verified it (not a converted lossy file). Different masterings are always kept apart.";
 
 function Group({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
@@ -189,18 +190,12 @@ export function ProfileForm({ initial, mode, options, onDone, profileId }: { ini
         <div className="grid gap-4 sm:grid-cols-2">
           {tri("Lossless only", s.quality?.lossless, (v) => setIn("quality", { lossless: v ?? undefined }))}
           <OptionalNumber label="Lowest bitrate" value={s.quality?.min_bitrate_kbps} onChange={(v) => setIn("quality", { min_bitrate_kbps: v })} error={errors.min_bitrate_kbps} suffix="kbps" />
-          {tri("Keep different masterings", s.quality?.preserve_masterings, (v) => setIn("quality", { preserve_masterings: v ?? undefined }), "Remasters that sound different are kept next to the original.")}
-        </div>
-        <div className="flex items-start gap-2">
-          <Checkbox id="profile-prefer-verified" disabled checked={false} aria-describedby="profile-prefer-verified-note" className="mt-0.5" />
-          <div className="grid gap-0.5">
-            <Label htmlFor="profile-prefer-verified" className="text-sm font-normal text-muted-foreground">
-              Prefer verified lossless recordings
-            </Label>
-            <p id="profile-prefer-verified-note" className="text-[0.8rem] text-muted-foreground">
-              {QUALITY_FUTURE}
-            </p>
-          </div>
+          {tri("Prefer verified lossless recordings", s.quality?.prefer_verified, (v) => setIn("quality", { prefer_verified: v ?? undefined }), QUALITY_VERIFIED)}
+          <QualityProfileSelect
+            profileId={s.quality?.profile_id}
+            profileKey={s.quality?.profile_key}
+            onChange={(v) => setIn("quality", { profile_id: v.profile_id, profile_key: v.profile_key, preserve_masterings: undefined })}
+          />
         </div>
       </Group>
 

@@ -1,5 +1,6 @@
 import type { Preferences, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPeriods, RewindPersonality, RewindQuiz, RewindReport, RewindWeek } from "@/lib/api/types";
 import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
+import { QUALITY_INSIGHTS } from "@/lib/quality/automation";
 
 // --- periods ------------------------------------------------------------------------------------------------------
 
@@ -188,8 +189,9 @@ export function rewindPreferences(prefs: Pick<Preferences, "preferences"> | null
   return { showPersonality, hiddenCards };
 }
 
-/** Insight cards a listener can turn off: version insights, then collection insights (Phase 35). */
-export const HIDEABLE_CARDS: string[] = [...VERSION_INSIGHTS.map((v) => v.type as string), ...COLLECTION_INSIGHTS.map((c) => c.type)];
+/** Insight cards a listener can turn off: version insights, then collection insights (Phase 35), then quality insights
+ * (Phase 36). */
+export const HIDEABLE_CARDS: string[] = [...VERSION_INSIGHTS.map((v) => v.type as string), ...COLLECTION_INSIGHTS.map((c) => c.type), ...QUALITY_INSIGHTS.map((q) => q.type)];
 
 /** `hidden` with `type` turned on (removed) or off (added), in the order of {@link HIDEABLE_CARDS}. */
 export function toggleHiddenCard(hidden: readonly string[], type: string, show: boolean): string[] {
