@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Upgrades } from "@/components/quality/track/upgrades";
 import type { TrackUpgrades, UpgradeCandidate, WatchEntry } from "@/lib/quality/upgrades";
 import { AvailableUpgrades } from "./available-upgrades";
-import { candidateActions } from "./candidate-item";
+import { CandidateItem, candidateActions } from "./candidate-item";
 import { MasteringList } from "./mastering-list";
 import { QualityReviewQueue } from "./review-queue";
 import { Watchlist } from "./watchlist";
@@ -153,6 +153,21 @@ describe("Available upgrades", () => {
     fns.list.mockResolvedValue({ items: [], next_cursor: null });
     wrap(<AvailableUpgrades />);
     expect(await screen.findByText("No upgrades available")).toBeInTheDocument();
+  });
+
+  it("shows what the profile's mastering preference says, including what isn't known", () => {
+    const note = "The profile prefers the original mastering; whether this one is isn't known. Its title doesn't say (that doesn't make it the original).";
+    const unknown = candidate({ improvement: { ...candidate().improvement, mastering_preference: { preference: "original", candidate: null, current: "original", wanted: null, effect: "none", note } } });
+    const { unmount } = render(<ul><CandidateItem candidate={unknown} /></ul>);
+    expect(screen.getByText("Preferred mastering")).toBeInTheDocument();
+    expect(screen.getByText(note)).toBeInTheDocument();
+    unmount();
+    // when the note is the reason itself (set aside or held for review), it isn't repeated
+    const reason = "It's a remaster; the profile prefers the original mastering, which the current file is.";
+    const excluded = candidate({ state: "excluded", reason, improvement: { ...candidate().improvement, mastering_preference: { preference: "original", candidate: "remastered", current: "original", wanted: false, effect: "exclude", note: reason } } });
+    render(<ul><CandidateItem candidate={excluded} /></ul>);
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+    expect(screen.queryByText("Preferred mastering")).not.toBeInTheDocument();
   });
 });
 

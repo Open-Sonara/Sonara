@@ -206,6 +206,141 @@ def _mastering_of_file(db: Session, track: Track, audio_file_id: uuid.UUID | Non
     return compare_mastering(measures(db, reference), measures(db, audio_file_id))
 
 
+# --- the profile's mastering preference ---------------------------------------------------------------------------
+
+_KIND_NAMES = {"original": "the original mastering", "remastered": "a remaster"}
+
+
+def track_mastering_kind(db: Session, track: Track) -> tuple[str | None, str]:
+    """Whether a recording's metadata says it's the original mastering or a remaster: ("original" | "remastered" |
+    None, the basis in a sentence). Only what Sonara has: its title markers and version types, its album's edition
+    words and release editions, and its album's release and original years. Nothing found is None, never "original"."""
+    from sonara.models import Album, ReleaseEdition
+    from sonara.services.collections.catalog import edition_words
+
+    if "remastered" in track_versions(db, track):
+        return "remastered", "Its title or version type says remastered."
+    album = db.get(Album, track.album_id) if track.album_id is not None else None
+    if album is None:
+        return None, "Nothing Sonara has says whether it's the original mastering or a remaster."
+    kinds = set(edition_words(album.title)[1])
+    for edition_kinds in db.scalars(
+        select(ReleaseEdition.edition_kinds).where(ReleaseEdition.album_id == album.id)
+    ):
+        kinds |= set(edition_kinds or [])
+    if "remastered" in kinds:
+        return "remastered", f"Its album, “{album.title}”, is a remastered edition."
+    if "original" in kinds:
+        return "original", f"Its album, “{album.title}”, is the original edition."
+    if album.original_year and album.release_year:
+        if album.release_year == album.original_year:
+            return "original", f"Its album is the first release ({album.release_year})."
+        if album.release_year > album.original_year:
+            return None, (f"Its album is a {album.release_year} release of music first released in "
+                          f"{album.original_year}; whether it was remastered isn't known.")  # fmt: skip
+    return (
+        None,
+        "Nothing in its title, album or release years says whether it's the original mastering or a remaster.",
+    )
+
+
+def candidate_mastering_kind(db: Session, track: Track,
+                             candidate: QualityUpgradeCandidate) -> tuple[str | None, str]:  # fmt: skip
+    """What a candidate is said to be: a duplicate's recording by its own metadata, anything else by its title (and a
+    file's tags). A title without a marker doesn't make a candidate the original."""
+    from sonara.models import Track as TrackModel
+
+    if candidate.source == "duplicate" and candidate.related_track_id is not None:
+        other = db.get(TrackModel, candidate.related_track_id)
+        if other is not None:
+            return track_mastering_kind(db, other)
+    if candidate.source == "library":
+        return (
+            None,
+            "It's another file of this recording: only measuring both files tells their masterings apart.",
+        )
+    evidence = (candidate.match or {}).get("evidence") or {}
+    tags = evidence.get("tags") if isinstance(evidence.get("tags"), dict) else None
+    if "remastered" in title_versions(candidate.title, tags):
+        return "remastered", "Its title says remastered."
+    return None, "Its title doesn't say (that doesn't make it the original)."
+
+
+def mastering_preference(db: Session, track: Track, candidate: QualityUpgradeCandidate,
+                         preference: str) -> dict[str, Any] | None:  # fmt: skip
+    """The profile's ``mastering.preference`` applied to a candidate: ``{preference, candidate, current, wanted,
+    effect, note}`` or None when the preference doesn't change anything (``keep_current``, ``any``, or a pinned
+    mastering, which wins). ``effect``: ``exclude`` (known to be the mastering the profile doesn't want while the
+    current file is known to be the one it wants), ``review`` (known unwanted, the current file unknown: a person
+    decides), ``preferred`` (the mastering the profile wants, the current file isn't known to be: still a person's
+    decision, never automatic) or ``none`` (nothing known changes the decision; the note says what's unknown)."""
+    from sonara.services.quality import status
+
+    if preference not in _KIND_NAMES:
+        return None
+    row = status.get(db, track.id)
+    if row is not None and row.pinned_mastering:
+        return None
+    wanted = _KIND_NAMES[preference]
+    theirs, their_basis = candidate_mastering_kind(db, track, candidate)
+    ours, our_basis = track_mastering_kind(db, track)
+    out: dict[str, Any] = {"preference": preference, "candidate": theirs, "current": ours,
+                           "wanted": None if theirs is None else theirs == preference}  # fmt: skip
+    if theirs is None:
+        return {**out, "effect": "none",
+                "note": f"The profile prefers {wanted}; whether this one is isn't known. {their_basis}"}  # fmt: skip
+    if theirs == ours:
+        return {**out, "effect": "none", "note": f"It's {_KIND_NAMES[theirs]}, like the current file."}
+    if theirs == preference:
+        return {**out, "effect": "preferred",
+                "note": (f"It's {wanted}, which the profile prefers. {their_basis} Another mastering is still a "
+                         "person's decision: keep both is offered.")}  # fmt: skip
+    if ours == preference:
+        return {
+            **out,
+            "effect": "exclude",
+            "note": f"It's {_KIND_NAMES[theirs]}; the profile prefers {wanted}, which the current file is.",
+        }
+    return {**out, "effect": "review",
+            "note": (f"It's {_KIND_NAMES[theirs]} and the profile prefers {wanted}; whether the current file is "
+                     f"isn't known. {our_basis} A person decides.")}  # fmt: skip
+
+
+def wanted_mastering(db: Session, track: Track, preference: str, pinned: str | None) -> tuple[str, str]:
+    """Whether the recording's current file is the mastering wanted (``preferred_mastering`` monitoring): ("yes" |
+    "no" | "unknown", why). The pinned mastering first (a pinned file compared by measures; a pinned release edition
+    by the current file's album), else the profile's preference (``keep_current`` and ``any``: yes)."""
+    from sonara.models import ReleaseEdition
+
+    if track.primary_audio_file_id is None:
+        return "unknown", "The recording has no current file."
+    kind, _, ident = (pinned or "").partition(":")
+    if kind == "file":
+        try:
+            pinned_id = uuid.UUID(ident)
+        except ValueError:
+            pinned_id = None
+        if pinned_id == track.primary_audio_file_id:
+            return "yes", "The current file is the pinned one."
+        if pinned_id is not None:
+            same, sentence = compare_mastering(
+                measures(db, pinned_id), measures(db, track.primary_audio_file_id)
+            )
+            return {"same": "yes", "different": "no"}.get(same, "unknown"), sentence
+    if kind == "edition":
+        with contextlib.suppress(ValueError):
+            edition = db.get(ReleaseEdition, uuid.UUID(ident))
+            if edition is not None and edition.album_id is not None and edition.album_id == track.album_id:
+                return "yes", "The current file is from the pinned release edition."
+        return "unknown", "Whether the current file is the pinned edition's mastering needs a person."
+    if preference not in _KIND_NAMES:
+        return "yes", "The profile keeps the current mastering."
+    ours, basis = track_mastering_kind(db, track)
+    if ours is None:
+        return "unknown", basis
+    return ("yes" if ours == preference else "no"), basis
+
+
 # --- identity before a download ------------------------------------------------------------------------------------
 
 
@@ -401,5 +536,6 @@ def staged(db: Session, track_id: uuid.UUID, path: Path, outcome: AnalysisOutcom
     return MatchResult(verdict, confidence, mastering, method, tuple(reasons))  # type: ignore[arg-type]
 
 
-__all__ = ["compare_mastering", "identity", "measures", "pinned_reference", "staged", "title_versions",
-           "track_versions", "version_veto"]  # fmt: skip
+__all__ = ["candidate_mastering_kind", "compare_mastering", "identity", "mastering_preference", "measures",
+           "pinned_reference", "staged", "title_versions", "track_mastering_kind", "track_versions", "version_veto",
+           "wanted_mastering"]  # fmt: skip

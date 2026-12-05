@@ -618,8 +618,9 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
                {"v": '{"monitoring_enabled": true, "analysis_scan_enabled": true}'})  # fmt: skip
     db.commit()
     # QU's monitor: the watched recording is due, so one budgeted search is queued
-    assert tasks.monitor.run() == {"expired": 0, "fallbacks_watched": 0, "closed": 0, "upgrades_started": 0,
-                                   "queued": 1, "due": 1, "searches_left": 200, "budget_exhausted": False}  # fmt: skip
+    assert tasks.monitor.run() == {"expired": 0, "profile_stopped": 0, "fallbacks_watched": 0, "profile_watched": 0,
+                                   "closed": 0, "upgrades_started": 0, "queued": 1, "due": 1, "searches_left": 200,
+                                   "budget_exhausted": False}  # fmt: skip
     assert [name for name, _ in dispatched] == ["quality.job"]
     ran = tasks.run.run()  # QA's runner: nothing to analyse here (or outside its window, or no FFmpeg)
     assert ran == {"idle": True} or ran.get("skipped") in ("outside_window", "ffmpeg_missing"), ran

@@ -14,9 +14,14 @@ How :func:`record` decides a candidate's state (identity first, then the profile
 
 - ``excluded``: another recording (:func:`.verify.identity` says "different": a cover, live, remix, nightcore …),
   below the profile's minimum, not its preferred tier under a strict profile, a provider result under an
-  "existing recording only" profile that isn't the preferred tier, or not an improvement (QP's ``improve.compare``).
+  "existing recording only" profile that isn't the preferred tier, not an improvement (QP's ``improve.compare``), not
+  a significant one under the ``significant_only`` monitoring policy (:func:`.policy.significant`), or known to be the
+  mastering the profile's ``mastering.preference`` doesn't want while the current file is known to be the wanted one
+  (:func:`.verify.mastering_preference`; the note is in ``improvement.mastering_preference``).
 - ``review`` (a person decides; ``improvement.review_reason``): an uncertain match (``low_confidence``), a version
-  marker Sonara can't place (``version``), another mastering or mix (``mastering_different``, never automatic), a
+  marker Sonara can't place (``version``), another mastering or mix (``mastering_different``, never automatic; also
+  the preferred mastering when the current file isn't known to be it, and a known unwanted one when the current
+  file's mastering isn't known), a
   profile asking for approval (``profile``), "ask before fallback" below the preferred tier
   (``ask_before_fallback``), or an Inbox file while ``quality.inbox_candidates_to_review`` is on (``inbox``).
 - ``found``: offered (Available upgrades).
@@ -47,6 +52,7 @@ from sonara.services.quality.types import EffectiveProfile, Evaluation, FileFact
 
 if TYPE_CHECKING:
     from sonara.models import InboxItem, QualityJob, QualityUpgradeCandidate, QualityWatch, Track, User
+    from sonara.services.quality.policy import Monitoring
 
 logger = logging.getLogger("sonara.quality.candidates")
 
@@ -130,10 +136,11 @@ def _candidate_facts(db: Session, row: QualityUpgradeCandidate) -> FileFacts:
 
 
 def _assess(db: Session, row: QualityUpgradeCandidate, match: MatchResult) -> dict[str, Any]:
-    """The candidate under the recording's effective profile (QP): its tier, the current asset's tier and QP's
-    improvement verdict. Not assessed while QP's evaluator isn't available."""
+    """The candidate under the recording's effective profile (QP): its tier, the current asset's tier, QP's
+    improvement verdict and whether it's significant (:func:`.policy.significant`), with the profile's monitoring
+    policy and mastering preference. Not assessed while QP's evaluator isn't available."""
     from sonara.models import QualityWatch
-    from sonara.services.quality import improve, profiles, tiers
+    from sonara.services.quality import improve, policy, profiles, tiers
 
     track = _track(db, row.track_id)
     try:
@@ -150,18 +157,40 @@ def _assess(db: Session, row: QualityUpgradeCandidate, match: MatchResult) -> di
     except NotSupported:
         return {"assessed": False, "eligible": False, "tier_steps": None, "requires_approval": False,
                 "reasons": [NOT_ASSESSED], "codes": ["not_assessed"], "tier": None, "current_tier": None}  # fmt: skip
-    return {**improvement.to_json(), "assessed": True,
+    verdict = improvement.to_json()
+    monitoring = policy.of(profile)
+    return {**verdict, "assessed": True, "significant": policy.significant(verdict),
+            "monitoring_policy": monitoring.policy if monitoring.profile_id else None,
+            "mastering_preference_setting": monitoring.preference if monitoring.profile_id else None,
             "profile_id": str(profile.profile_id) if profile.profile_id else None, "shared": profile.shared,
             "fallback_mode": fallback_mode(profile), "tier": _tier_json(evaluation.tier),
             "desired_tier": _tier_json(evaluation.desired), "compliance": evaluation.compliance,
             "current_tier": _tier_json(current_eval.tier) if current_eval is not None else None}  # fmt: skip
 
 
+def _approval_reason(codes: Sequence[str]) -> str:
+    """Why QP's verdict needs a person (``improve.compare``'s codes), as a review reason: another or an unknown
+    mastering, an uncertain match, "ask before fallback", else the profile asking for approval."""
+    for code, reason in (("different_mastering", "mastering_different"), ("mastering_unknown", "mastering_unknown"),
+                         ("identity_review", "low_confidence"), ("ask_before_fallback", "ask_before_fallback")):  # fmt: skip
+        if code in codes:
+            return reason
+    return "profile"
+
+
 def _decide(row: QualityUpgradeCandidate, match: MatchResult, assessment: dict[str, Any], *,
-            force_review: bool) -> tuple[str, str | None, str | None]:  # fmt: skip
-    """(state, reason, review reason) of a candidate (see the module docstring)."""
+            force_review: bool, preference: dict[str, Any] | None = None) -> tuple[str, str | None, str | None]:  # fmt: skip
+    """(state, reason, review reason) of a candidate (see the module docstring). ``preference``: the profile's
+    mastering preference applied to it (:func:`.verify.mastering_preference`)."""
     if match.verdict == "different":
         return "excluded", (match.reasons[0] if match.reasons else "It's another recording."), None
+    effect = (preference or {}).get("effect")
+    if effect == "exclude":
+        return (
+            "excluded",
+            str((preference or {}).get("note") or "It's not the mastering the profile prefers."),
+            None,
+        )
     kind = (assessment.get("tier") or {}).get("kind")
     mode = assessment.get("fallback_mode")
     if assessment.get("assessed"):
@@ -179,20 +208,24 @@ def _decide(row: QualityUpgradeCandidate, match: MatchResult, assessment: dict[s
                 (str(reasons[0]) if reasons else "It isn't an improvement under the profile."),
                 None,
             )
+        if assessment.get("monitoring_policy") == "significant_only" and not assessment.get("significant"):
+            return "excluded", ("Not a significant improvement: the profile offers only candidates at least as many "
+                                "tiers better as it asks for, or ones that replace a damaged or suspected file."), None  # fmt: skip
     review: str | None = None
     if match.verdict == "review":
         review = ("mastering_different" if match.mastering == "different"
                   else "version" if match.method == "version" else "low_confidence")  # fmt: skip
-    elif match.mastering == "different":
+    elif match.mastering == "different" or effect in ("review", "preferred"):
         review = "mastering_different"
     elif assessment.get("requires_approval"):
-        review = "profile"
+        review = _approval_reason(assessment.get("codes") or ())
     elif mode == "ask" and assessment.get("assessed") and kind not in (None, "preferred"):
         review = "ask_before_fallback"
     elif force_review:
         review = "inbox"
     if review is not None:
-        return "review", REVIEW_REASONS[review], review
+        note = (preference or {}).get("note") if effect in ("review", "preferred") else None
+        return "review", str(note or REVIEW_REASONS[review]), review
     return "found", None, None
 
 
@@ -298,7 +331,13 @@ def record(db: Session, track_id: uuid.UUID, *, source: str, source_key: str, pr
     match = verify.identity(db, track_id, row)
     row.match = {**match.to_json(), "evidence": (row.match or {}).get("evidence") or {}}
     assessment = _assess(db, row, match)
-    state, reason, review_reason = _decide(row, match, assessment, force_review=force_review)
+    preference = (verify.mastering_preference(db, track, row, str(assessment["mastering_preference_setting"]))
+                  if assessment.get("mastering_preference_setting") else None)  # fmt: skip
+    if preference is not None:
+        assessment["mastering_preference"] = preference
+    state, reason, review_reason = _decide(
+        row, match, assessment, force_review=force_review, preference=preference
+    )
     row.improvement = {**assessment, "review_reason": review_reason}
     row.state, row.reason = state, reason
     db.flush()
@@ -514,34 +553,46 @@ def _source_key(entry: dict[str, Any]) -> str:
         return f"{provider}:{url}"[:200]
 
 
-def _satisfied(db: Session, entry: QualityWatch) -> str | None:
-    """Why an entry is finished (``accepted``, ``target_reached``), or None."""
-    from sonara.services.quality import status
+def _satisfied(db: Session, entry: QualityWatch, monitoring: Monitoring | None = None) -> str | None:
+    """Why an entry is finished (``accepted``, ``target_reached``, ``acceptable_reached``), or None. The target is
+    the entry's own, else the desired tier QP assessed (``monitoring.target_tier``, else the first preferred), else a
+    preferred tier. The profile's policy (:mod:`.policy`): ``stop_on_acceptable`` also ends at an acceptable tier;
+    ``preferred_mastering`` goes on at the target while the current file is known to be another mastering than the
+    pinned or preferred one (unknown counts as reached: Sonara doesn't search for what it can't tell apart)."""
+    from sonara.services.quality import policy, status, verify
 
     row = status.get(db, entry.track_id)
     if row is None:
         return None
     if row.accepted_permanently:
         return "accepted"
-    if (
-        entry.target_tier_rank is not None
-        and row.tier_rank is not None
-        and row.tier_rank <= entry.target_tier_rank
-    ):
-        return "target_reached"
-    if entry.target_tier_rank is None and row.tier_kind == "preferred":
-        return "target_reached"
-    return None
+    monitoring = monitoring or policy.for_track(db, entry.track_id)
+    target = entry.target_tier_rank if entry.target_tier_rank is not None else row.desired_tier_rank
+    why: str | None = None
+    if target is None:
+        reached = row.tier_kind == "preferred"
+    else:
+        reached = row.tier_rank is not None and row.tier_kind != "rejected" and row.tier_rank <= target
+    if reached:
+        why = "target_reached"
+    elif monitoring.policy == "stop_on_acceptable" and row.tier_kind in ("preferred", "acceptable"):
+        why = "acceptable_reached"
+    if why == "target_reached" and monitoring.policy == "preferred_mastering":
+        wanted, _ = verify.wanted_mastering(db, _track(db, entry.track_id), monitoring.preference,
+                                            row.pinned_mastering)  # fmt: skip
+        if wanted == "no":
+            return None
+    return why
 
 
-def close_if_finished(db: Session, entry: QualityWatch) -> int:
+def close_if_finished(db: Session, entry: QualityWatch, monitoring: Monitoring | None = None) -> int:
     """Stop an entry whose recording reached its target (``satisfied``) or was accepted (``stopped``). 1 if it did."""
     from sonara.services.quality import watch
 
-    why = _satisfied(db, entry)
+    why = _satisfied(db, entry, monitoring)
     if why is None:
         return 0
-    watch.stop(db, entry, why, status="satisfied" if why == "target_reached" else "stopped")
+    watch.stop(db, entry, why, status="stopped" if why == "accepted" else "satisfied")
     return 1
 
 
@@ -623,12 +674,13 @@ def _search(db: Session, track: Track, entry: QualityWatch | None, job: QualityJ
     results ranked by the profile and recorded, then the local candidates; the watch entry's bookkeeping (attempts,
     backoff, failures, stopping conditions) and an automatic upgrade where allowed. Returns (candidates, summary)."""
     from sonara.services.external_discovery import finding
-    from sonara.services.quality import monitor, profiles
+    from sonara.services.quality import monitor, policy, profiles
     from sonara.services.quality.base import settings
 
     cfg = settings(db)
     now = utcnow()
-    if entry is not None and close_if_finished(db, entry):
+    monitoring = policy.for_track(db, track.id)
+    if entry is not None and close_if_finished(db, entry, monitoring):
         return [], {"skipped": entry.stopped_reason, "units": 0}
     blocked = monitor.blocked_providers(db, now)
     try:
@@ -703,7 +755,8 @@ def _search(db: Session, track: Track, entry: QualityWatch | None, job: QualityJ
                 retry = min(retry, min(blocked.values()))
             entry.next_search_at = max(retry, now + timedelta(minutes=15))
         db.flush()
-        if not close_if_finished(db, entry) and entry.attempts >= cfg.max_search_attempts:
+        if (not close_if_finished(db, entry, monitoring)
+                and entry.attempts >= policy.attempt_cap(monitoring, cfg.max_search_attempts)):  # fmt: skip
             from sonara.services.quality import watch
 
             watch.stop(db, entry, "max_attempts", status="exhausted")
@@ -787,11 +840,19 @@ def rank_found(
     below the minimum. Used for upgrades and for Collections' missing recordings when QC passes the profile.
 
     Results below the profile's minimum (tier kind ``rejected``) are dropped under every profile; a strict profile
-    also drops whatever isn't its preferred tier (and what can't be assessed). Ties keep the finder's order (authorized
-    first, then by match score)."""
-    from sonara.services.quality import facts, tiers
+    also drops whatever isn't its preferred tier (and what can't be assessed). Inside one tier, the mastering the
+    profile's ``mastering.preference`` wants comes first (a "remastered" title marker is all a result says: without
+    one it may or may not be the original). Ties keep the finder's order (authorized first, then by match score)."""
+    from sonara.services.quality import facts, policy, tiers, verify
 
     strict = fallback_mode(profile) == "strict"
+    preference = policy.of_settings(profile.profile_id, profile.settings).preference
+
+    def mastering_rank(entry: dict[str, Any]) -> int:
+        """Inside one tier, the mastering the profile prefers first (known only from a "remastered" marker)."""
+        remastered = "remastered" in verify.title_versions(str(entry.get("title") or ""))
+        return {"original": int(remastered), "remastered": int(not remastered)}.get(preference, 0)
+
     ranked: list[tuple[dict[str, Any], Evaluation, FileFacts]] = []
     for entry in found:
         claimed = entry.get("claims") or {"provider": entry.get("provider")}
@@ -801,7 +862,12 @@ def rank_found(
         if kind == "rejected" or (strict and kind != "preferred"):
             continue
         ranked.append((entry, evaluation, candidate))
-    ranked.sort(key=lambda item: tiers.sort_key(item[1], item[2]))
+
+    def key(item: tuple[dict[str, Any], Evaluation, FileFacts]) -> tuple[object, ...]:
+        order = tiers.sort_key(item[1], item[2])
+        return (*order[:2], mastering_rank(item[0]), *order[2:])
+
+    ranked.sort(key=key)
     return [(entry, evaluation) for entry, evaluation, _ in ranked]
 
 

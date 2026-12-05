@@ -14,7 +14,8 @@ signature and seam):
 * QA analysis: :mod:`.probe`, :mod:`.analysis`, :mod:`.diagnostics`, :mod:`.spectrogram`, :mod:`.integrity`,
   :mod:`.authenticity`;
 * QP profiles: :mod:`.profiles`, :mod:`.tiers`, :mod:`.assign`, :mod:`.status`, :mod:`.improve`;
-* QU upgrades: :mod:`.watch`, :mod:`.candidates`, :mod:`.claims`, :mod:`.verify`, :mod:`.review`, :mod:`.monitor`;
+* QU upgrades: :mod:`.watch`, :mod:`.candidates`, :mod:`.claims`, :mod:`.verify`, :mod:`.review`, :mod:`.monitor`,
+  :mod:`.policy`;
 * QL lifecycle: :mod:`.assets`, :mod:`.backups`, :mod:`.upgrade`, :mod:`.rollback`;
 * QS streaming and storage: :mod:`.playback`, :mod:`.variants`, :mod:`.optimize`;
 * QC collections and automation: :mod:`.collections`, :mod:`.flow`, :mod:`.digest`, :mod:`.insights`;

@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Profile } from "@/components/quality/track/profile";
 import { blankRule, type ProfileList, type QualityProfile, type QualityProfileSettings, type QualitySettings, type Tier, type TrackQuality } from "@/lib/quality/profiles";
+import { MASTERING_HINTS, monitoringPolicyHint } from "./profile-editor";
 import { QualityProfiles } from "./quality-profiles";
 import { QualitySettingsPage } from "./quality-settings";
 import { TierEditor } from "./tier-editor";
@@ -177,6 +178,46 @@ describe("Quality profiles", () => {
     expect(body.name).toBe("Mine");
     expect(body.scope).toBe("personal");
     expect(body.settings.tiers.map((t) => t.key)).toEqual(["lossless", "high", "low"]);
+  });
+});
+
+describe("monitoring and mastering in the editor", () => {
+  it("says what each setting does, and what Sonara can't tell apart", async () => {
+    const user = userEvent.setup();
+    permissions = ["quality.use", "quality.manage"];
+    const house = profile({
+      id: "p-house",
+      name: "House",
+      origin: "user",
+      official: false,
+      official_key: null,
+      editable: true,
+      settings: { ...settings(LADDER), monitoring: { enabled: true, policy: "preferred_mastering", target_tier: null, max_attempts: null }, mastering: { preference: "original", cross_mastering: "ask" } },
+    });
+    const mine = profile({ id: "p-mine", name: "Mine", scope: "personal", origin: "user", official: false, official_key: null, editable: true, owner_id: "me" });
+    list.mockResolvedValue(profileList([house, mine], true));
+    wrap(<QualityProfiles />);
+    await user.click(await screen.findByRole("button", { name: "Edit House" }));
+    let dialog = await screen.findByTestId("quality-profile-dialog");
+    expect(within(dialog).getByText(/join the quality watchlist: searched within the server’s daily budget and offered, never downloaded unless automatic upgrades are allowed/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/when it can’t tell, it stops at the desired tier/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/a candidate without a marker may be either/)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("quality-profile-dialog")).not.toBeInTheDocument());
+    // a personal profile never puts recordings on the shared watchlist, and says so
+    await user.click(screen.getByRole("button", { name: "Edit Mine" }));
+    dialog = await screen.findByTestId("quality-profile-dialog");
+    expect(within(dialog).getByText(/it never puts recordings on the shared quality watchlist/)).toBeInTheDocument();
+  });
+
+  it("names each policy's stopping rule and the tier steps a significant improvement needs", () => {
+    expect(monitoringPolicyHint("until_preferred", 1)).toBe("Searches until a recording reaches the desired tier.");
+    expect(monitoringPolicyHint("stop_on_acceptable", 1)).toMatch(/acceptable or preferred tier/);
+    expect(monitoringPolicyHint("significant_only", 1)).toMatch(/at least one tier better/);
+    expect(monitoringPolicyHint("significant_only", 2)).toMatch(/at least 2 tiers better/);
+    expect(monitoringPolicyHint("never", 1)).toMatch(/not even temporary fallbacks\. A person can still ask/);
+    expect(MASTERING_HINTS.any).toMatch(/still waits for a person/);
+    expect(MASTERING_HINTS.keep_current).toMatch(/current \(or pinned\) mastering/);
   });
 });
 

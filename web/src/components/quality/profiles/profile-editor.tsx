@@ -68,6 +68,33 @@ const MASTERING_LABELS: Record<QualityProfileSettings["mastering"]["preference"]
   any: "Any mastering",
 };
 
+/** What each monitoring policy does (QU's monitoring pass), told plainly where Sonara can only partly tell. */
+export function monitoringPolicyHint(policy: MonitoringPolicy, minTierSteps: number): string {
+  const tiers = minTierSteps === 1 ? "one tier" : `${minTierSteps} tiers`;
+  switch (policy) {
+    case "until_preferred":
+      return "Searches until a recording reaches the desired tier.";
+    case "stop_on_acceptable":
+      return "Stops once a recording reaches an acceptable or preferred tier.";
+    case "preferred_mastering":
+      return "At the desired tier, goes on while the current file is known to be another mastering than the pinned one or the preference below. Sonara can tell an original from a remaster only by titles, release editions and release years; when it can’t tell, it stops at the desired tier.";
+    case "significant_only":
+      return `Offers only candidates at least ${tiers} better (“Tiers better, at least”) or that replace a damaged or suspected file. Same-tier gains, such as a higher bitrate in the same format, are set aside.`;
+    case "never":
+      return "Sonara doesn’t watch these recordings on its own, not even temporary fallbacks. A person can still ask for one recording.";
+  }
+}
+
+/** What each mastering preference does to upgrade candidates, and what Sonara can't know. */
+export const MASTERING_HINTS: Record<QualityProfileSettings["mastering"]["preference"], string> = {
+  keep_current: "Upgrades must match the current (or pinned) mastering. Another mastering waits for a person.",
+  original:
+    "Sonara knows a remaster only by its title, release edition or release years, so a candidate without a marker may be either. A known remaster is set aside while the current file is known to be the original; anything else in doubt goes to a person.",
+  remastered:
+    "Sonara knows a remaster only by its title, release edition or release years. A known remaster is offered for a person to approve (keep both is offered); a known original is set aside while the current file is known to be a remaster.",
+  any: "No mastering is preferred. Another mastering still waits for a person’s approval.",
+};
+
 function Group({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
     <fieldset className="grid min-w-0 gap-4 rounded-xl border p-4">
@@ -212,12 +239,16 @@ function ProfileForm({ profile, defaults, options, onDone, onCopy }: { profile: 
           <div className="rounded-lg border px-3">
             <SwitchRow
               title="Look for upgrades"
-              description="Recordings below the desired tier are watched for better versions."
+              description={
+                scope === "personal"
+                  ? "A personal profile shows how recordings measure up for you; it never puts recordings on the shared quality watchlist."
+                  : "Recordings this profile applies to that are below the desired tier join the quality watchlist: searched within the server’s daily budget and offered, never downloaded unless automatic upgrades are allowed. Turning it off takes them off again; requests people made stay."
+              }
               control={(c) => <Switch {...c} checked={s.monitoring.enabled} onCheckedChange={(enabled) => set("monitoring", { enabled })} />}
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Stop looking">
+            <FormField label="Stop looking" hint={monitoringPolicyHint(s.monitoring.policy, s.improvement.min_tier_steps)}>
               {(control) => (
                 <SelectField<MonitoringPolicy>
                   {...control}
@@ -263,7 +294,7 @@ function ProfileForm({ profile, defaults, options, onDone, onCopy }: { profile: 
 
         <Group title="Mastering" description="Another mastering is never an improvement by itself.">
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Preference">
+            <FormField label="Preference" hint={MASTERING_HINTS[s.mastering.preference]}>
               {(control) => (
                 <SelectField
                   {...control}
