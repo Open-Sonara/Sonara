@@ -129,6 +129,10 @@ def test_settings_group_needs_system_manage_and_turns_schedules_on(app: Any, cli
         f"{API}/settings/quality", json={**current, "replacement_default": "replace_without_backup"}
     )
     assert bad.status_code == 422
+    zone = admin.put(f"{API}/settings/quality", json={**current, "timezone": "Mars/Olympus"})
+    assert zone.status_code == 422 and "timezone" in zone.json()["error"]["details"]["fields"]
+    berlin = admin.put(f"{API}/settings/quality", json={**current, "timezone": "Europe/Berlin"})
+    assert berlin.status_code == 200
     raw, lea = _as(app, "lea")
     try:
         assert lea.get(f"{API}/settings/quality").status_code == 403  # library managers lack system.manage

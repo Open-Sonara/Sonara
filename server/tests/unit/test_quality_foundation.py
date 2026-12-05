@@ -48,6 +48,7 @@ def test_everything_automatic_is_off_by_default() -> None:
         {"verification": {"acquisition": "everything"}},
         {"verification": {"surprise": "container"}},
         {"backup_retention": "forever"},
+        {"timezone": "Mars/Olympus"},  # an unknown zone would silently count as UTC
     ],
 )
 def test_settings_refuse_inconsistent_values(change: dict[str, Any]) -> None:

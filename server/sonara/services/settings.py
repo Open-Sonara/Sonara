@@ -1264,24 +1264,30 @@ class QualitySettings(_Group):
     (``backup_maintenance_enabled``) and automatic cleanup of expired backups (``automatic_cleanup``). A server that
     never opens Quality does no extra work beyond a header probe of newly imported files (``probe_on_import``).
 
-    The runner (schedule ``quality.run``) works inside ``window_start``-``window_end`` (HH:MM in ``timezone``; both or
-    neither; the end may be after midnight; none: any time) with ``max_concurrency`` files at once, at most
-    ``max_minutes_per_run`` minutes and ``max_files_per_run`` files per run and ``max_temp_gb`` of temporary space,
-    below playback (``low_priority`` runs decoders at a low CPU priority). ``analyze_non_primary``: other present files
-    of a track are analysed after the primaries.
+    The runner (schedule ``quality.run``) starts the scheduled library scans only inside ``window_start``-``window_end``
+    (HH:MM in ``timezone``, an IANA zone; both or neither; the end may be after midnight; none: any time), and a
+    scheduled scan stops at the window's end or after ``max_minutes_per_run`` minutes and takes at most
+    ``max_files_per_run`` files. Upgrade searches don't use the window (their own limits follow). Every scan works on
+    ``max_concurrency`` files at once with at most ``max_temp_gb`` of temporary space; ``low_priority`` runs the
+    decoders of every analysis and verification at a low CPU priority. ``analyze_non_primary``: other present files of
+    a track are analysed after the primaries.
 
     Upgrades: ``replacement_default`` is the strategy when a profile doesn't choose one; ``replace_without_backup`` is
     refused unless ``replace_without_backup_allowed``. Monitoring searches are capped per run and per day and back off
     from ``search_backoff_hours`` up to ``max_backoff_days`` after empty searches; a recording is searched at most
-    ``max_search_attempts`` times. ``inbox_candidates_to_review``: a file the Inbox would quarantine as a quality
-    variant of an owned recording goes to Quality review instead (off: quarantined as before, and still offered as an
-    upgrade candidate).
+    ``max_search_attempts`` times unless its profile sets ``monitoring.max_attempts``. ``auto_upgrade_enabled`` applies
+    only to recordings whose monitoring is ``auto``. ``inbox_candidates_to_review``: a file the Inbox quarantines as a
+    quality variant of an owned recording is an upgrade candidate either way; on, the candidate waits in the review
+    queue (never used automatically). The file stays quarantined either way.
 
     Backups of replaced assets go where Sonara Storage routes the ``audio_backups`` content type; without such a
     location "replace with backup" waits. ``backup_retention`` (``custom``: ``backup_retention_days``;
     ``keep_versions``: ``backup_keep_versions``), ``backup_protection`` and ``backup_quota_gb`` (0: no separate quota)
-    are the defaults a profile may override. Expiring backups are announced ``backup_expiring_notice_days`` ahead;
-    cleanup previews of more than ``cleanup_confirm_over`` backups need an administrator's explicit confirmation.
+    are the defaults a profile may override (a protected backup within its retention is left alone by cleanups and by
+    Storage, and only an administrator can delete it). Expiring backups are announced ``backup_expiring_notice_days``
+    ahead; cleanup previews of more than ``cleanup_confirm_over`` backups need an administrator's explicit
+    confirmation. ``automatic_cleanup`` works only with ``backup_maintenance_enabled``: each daily pass deletes up to
+    ``cleanup_confirm_over`` expired backups and tells the managers about the rest.
 
     ``alternate_asset_fallback``: when every copy of a track's preferred asset is unreachable, another present asset
     may play (never in the "original only" mode). ``digest_frequency`` is the default of the ``quality`` notification
@@ -1343,6 +1349,17 @@ class QualitySettings(_Group):
         if self.history_days and self.history_days < 30:
             raise ValueError("history_days must be 0 (forever) or at least 30")
         return self
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("unknown time zone") from None
+        return value
 
 
 class ServiceKeyStore(_Group):
