@@ -29,6 +29,7 @@ from sonara.models import (
     FollowedArtist,
     ListeningEvent,
     MonitoringTarget,
+    MusicVideo,
     Playlist,
     ReleaseEdition,
     ReleaseGroup,
@@ -40,6 +41,7 @@ from sonara.models import (
     WatchCalendarFeed,
     WatchInboxState,
     WatchNotificationLedger,
+    WatchVideoDiscovery,
 )
 from sonara.services import hooks
 from sonara.services.collections import monitoring
@@ -602,6 +604,42 @@ def test_rewind_watch_cards_from_verified_data_only(admin: ApiClient, client: Te
     assert "watch_genres" not in {c["type"] for c in shown["watch_insights"]["discovery"]}
 
 
+def test_watch_cards_and_reports_leave_out_what_restrictions_hide(admin: ApiClient, client: TestClient,
+                                                                  db: Session) -> None:  # fmt: skip
+    make_user(admin, client, "kid")
+    kid = _user(db, "kid")
+    today = date.today()
+    start, end = today - timedelta(days=30), today
+    released, soon = (today - timedelta(days=5)).isoformat(), (today + timedelta(days=20)).isoformat()
+    mbid = uuid.uuid4()  # an artist the library doesn't have: their releases aren't library content
+    clean = _group(db, "Clean", day=released, lifecycle="released", musicbrainz_artist_id=mbid)
+    rude = _group(db, "Rude", day=released, lifecycle="released", musicbrainz_artist_id=mbid)
+    _group(db, "Soon", day=soon, musicbrainz_artist_id=mbid)
+    soon_rude = _group(db, "Soon Rude", day=soon, musicbrainz_artist_id=mbid)
+    for group in (rude, soon_rude):  # their only edition is explicit
+        db.add(ReleaseEdition(release_group_id=group.id, title=group.title, edition_kinds=["explicit"]))
+    _follow(db, kid, name="Nova Lines", musicbrainz_artist_id=mbid)
+    at = datetime.combine(today - timedelta(days=6), datetime.min.time(), tzinfo=UTC)
+    for group in (clean, rude):
+        db.add(CollectionHistory(user_id=kid.id, action="release_discovered", release_group_id=group.id,
+                                 created_at=at))  # fmt: skip
+    db.commit()
+
+    def seen() -> tuple[int, list[str], list[str]]:
+        section = insights.rewind_cards(db, kid.id, start, end, zone=UTC)
+        assert section is not None
+        cards = {c["type"]: c for part in section.values() for c in part}
+        report = insights.report(db, kid, "month")
+        return (cards["watch_releases_discovered"]["count"], [g["title"] for g in report["upcoming"]],
+                sorted(g["title"] for g in report["discovered"]))  # fmt: skip
+
+    assert seen() == (2, ["Soon", "Soon Rude"], ["Clean", "Rude"])
+    kid.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    db.commit()
+    db.refresh(kid)
+    assert seen() == (1, ["Soon"], ["Clean"])
+
+
 # --- privacy -------------------------------------------------------------------------------------------------------
 
 
@@ -610,6 +648,9 @@ def test_privacy_export_and_delete(admin: ApiClient, client: TestClient, db: Ses
     make_user(admin, client, "lea", ["library_manager"])
     sam_user, lea_user = _user(db, "sam"), _user(db, "lea")
     group = _group(db, "Neon Rain", day="2031-05-01")
+    video = MusicVideo(title="Neon Rain (Official Video)", source_kind="youtube", source_ref="abc123def45")
+    db.add(video)
+    db.flush()
     for person in (sam_user, lea_user):
         _follow(db, person, name="Nova Lines")
         _target(db, person)
@@ -622,6 +663,11 @@ def test_privacy_export_and_delete(admin: ApiClient, client: TestClient, db: Ses
             )
         )
         db.add(WatchInboxState(user_id=person.id, item_key=f"rg:{group.id}", state="dismissed"))
+        db.add(
+            WatchVideoDiscovery(
+                user_id=person.id, music_video_id=video.id, source="artist", state="wishlisted"
+            )
+        )
         db.add(WatchCalendarFeed(user_id=person.id, name="Phone", token_hash=uuid.uuid4().bytes * 2,
                                  token_encrypted=b"secret", prefix="abc"))  # fmt: skip
         db.add(CollectionHistory(user_id=person.id, action="followed", details={"name": "Nova Lines"}))
@@ -636,6 +682,9 @@ def test_privacy_export_and_delete(admin: ApiClient, client: TestClient, db: Ses
     assert sorted(r["state"] for r in watch["reminders"]) == ["pending", "sent"]
     assert watch["notifications_sent"][0]["event"] == "watch.release_due"
     assert watch["discovery_inbox"][0]["state"] == "dismissed"
+    assert [(v["music_video_id"], v["state"]) for v in watch["video_discoveries"]] == [
+        (str(video.id), "wishlisted")
+    ]
     feed = watch["calendar_feeds"][0]
     assert feed["name"] == "Phone" and not {"token", "token_hash", "token_encrypted", "prefix"} & set(feed)
     assert [h["action"] for h in watch["history"]] == ["followed"]
@@ -647,7 +696,7 @@ def test_privacy_export_and_delete(admin: ApiClient, client: TestClient, db: Ses
     assert r.status_code == 200, r.text
     deleted = r.json()["deleted"]
     assert (deleted["history"], deleted["reminders"], deleted["notifications_sent"], deleted["discovery_inbox"],
-            deleted["radar_snapshots"]) == (1, 1, 1, 1, 1)  # fmt: skip
+            deleted["video_discoveries"], deleted["radar_snapshots"]) == (1, 1, 1, 1, 1, 1)  # fmt: skip
     db.expire_all()
 
     def count(model: Any, person: User, *where: Any) -> int:
@@ -657,13 +706,16 @@ def test_privacy_export_and_delete(admin: ApiClient, client: TestClient, db: Ses
 
     assert count(FollowedArtist, sam_user) == 1 and count(ReleaseReminder, sam_user) == 1
     assert count(CollectionHistory, sam_user) == 1  # Collections' own history stays
+    assert (
+        count(WatchVideoDiscovery, lea_user) == 1 and db.get(MusicVideo, video.id) is not None
+    )  # the video stays
     # everything
     r = sam.delete(f"{API}/me/watch-data", params={"scope": "all"})
     assert r.status_code == 200, r.text
     assert r.json()["deleted"]["follows"] == 1 and r.json()["deleted"]["calendar_feeds"] == 1
     db.expire_all()
     for model in (FollowedArtist, MonitoringTarget, ReleaseReminder, WatchCalendarFeed, WatchInboxState,
-                  WatchNotificationLedger):  # fmt: skip
+                  WatchNotificationLedger, WatchVideoDiscovery):  # fmt: skip
         assert count(model, sam_user) == 0, model
         assert count(model, lea_user) >= 1, model  # lea's stay
     assert "watch" not in (db.get(UserPreferences, sam_user.id).preferences or {})  # type: ignore[union-attr]

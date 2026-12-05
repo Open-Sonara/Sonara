@@ -11,7 +11,9 @@ first; filters by kind, artist and date; restrictions applied explicitly; never 
   ``changes.for_user``; the feed queries it itself because it merges two sources on one cursor and filters by artist,
   release and date, which ``for_user`` doesn't take.
 * **Restrictions** (WX22): the catalog tables have no loader criteria, so release groups, tracks and artists hidden
-  from a restricted person are filtered here explicitly (a group is hidden when its library artist is).
+  from a restricted person are filtered here explicitly: release groups by the full rule of
+  ``releases.visible_clause`` (a hidden library artist, by id or by MusicBrainz id; a release whose every edition is
+  explicit when explicit music is hidden), and an event's own artist by library id or by MusicBrainz id.
 
 Both sources are ordered by time (history ``created_at``, changes ``observed_at``), then source, then id, so one
 opaque cursor pages through the merge without repeating or skipping an entry.
@@ -24,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select, tuple_
+from sqlalchemy import exists, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import BadRequest, ValidationFailed
@@ -38,6 +40,7 @@ from sonara.models import (
     MonitoringTarget,
     ReleaseGroup,
     Track,
+    TrackArtist,
     User,
 )
 from sonara.services.watch.base import Page
@@ -133,18 +136,48 @@ def _before(column: Any, id_column: Any, rank: int, boundary: tuple[datetime, in
 # --- who and what ---------------------------------------------------------------------------------------------------
 
 
-def _restricted(db: Session) -> bool:
+def _group_ok(user: User, column: Any) -> Any | None:
+    """``column`` (a release group id) is empty or a release group the person may see (``releases.visible_clause``);
+    None without restrictions."""
+    from sonara.services.watch import releases
+
+    clause = releases.visible_clause(user)
+    if clause is None:
+        return None
+    return or_(column.is_(None), column.in_(select(ReleaseGroup.id).where(clause)))
+
+
+def _artist_ok(user: User, column: Any) -> Any:
+    """``column`` (a library artist id) is empty or an artist the person may see (one of their tracks is)."""
+    return or_(column.is_(None), column.in_(_visible_artists(user)))
+
+
+def _musicbrainz_ok(user: User, column: Any) -> Any:
+    """``column`` (a MusicBrainz artist id) is empty, an artist the library doesn't have (not library content), or
+    one with a library artist the person may see."""
+    every = Artist.__table__  # Core: every artist row
+    return or_(column.is_(None), ~exists(select(every.c.id).where(every.c.musicbrainz_id == column)),
+               exists(select(every.c.id).where(every.c.musicbrainz_id == column,
+                                               every.c.id.in_(_visible_artists(user)))))  # fmt: skip
+
+
+def _visible_artists(user: User) -> Any:
+    """Library artists with a track the person may see (written out: no loader criteria needed)."""
     from sonara.services import restrictions
+    from sonara.services.watch.inbox import _visible_track_clause
 
-    current = restrictions.current(db)
-    return bool(current and current.active)
+    tracks, credits = Track.__table__, TrackArtist.__table__
+    return (select(credits.c.artist_id).join(tracks, tracks.c.id == credits.c.track_id)
+            .where(_visible_track_clause(restrictions.of(user), tracks)))  # fmt: skip
 
 
-def _visible_groups() -> Any:
-    """Release groups a restricted person may see: no library artist, or one the loader criteria let through."""
-    return select(ReleaseGroup.id).where(
-        or_(ReleaseGroup.artist_id.is_(None), ReleaseGroup.artist_id.in_(select(Artist.id)))
-    )
+def _track_ok(user: User, column: Any) -> Any:
+    from sonara.services import restrictions
+    from sonara.services.watch.inbox import _visible_track_clause
+
+    tracks = Track.__table__
+    return or_(column.is_(None), column.in_(
+        select(tracks.c.id).where(_visible_track_clause(restrictions.of(user), tracks))))  # fmt: skip
 
 
 def _artist_identity(db: Session, filters: ActivityFilters) -> tuple[set[uuid.UUID], set[uuid.UUID]] | None:
@@ -202,9 +235,9 @@ def _history_query(db: Session, user: User, filters: ActivityFilters, actions: l
                 CollectionHistory.details["musicbrainz_artist_id"].astext.in_([str(m) for m in mbids])
             )
         stmt = stmt.where(or_(*clauses))
-    if _restricted(db):
-        stmt = stmt.where(or_(CollectionHistory.release_group_id.is_(None),
-                              CollectionHistory.release_group_id.in_(_visible_groups())))  # fmt: skip
+    groups = _group_ok(user, CollectionHistory.release_group_id)
+    if groups is not None:
+        stmt = stmt.where(groups)
     return stmt
 
 
@@ -254,12 +287,10 @@ def _change_query(db: Session, user: User, filters: ActivityFilters, types: list
         if mbids:
             clauses.append(event.musicbrainz_artist_id.in_(mbids))
         stmt = stmt.where(or_(*clauses))
-    if _restricted(db):
-        stmt = stmt.where(
-            or_(event.artist_id.is_(None), event.artist_id.in_(select(Artist.id))),
-            or_(event.release_group_id.is_(None), event.release_group_id.in_(_visible_groups())),
-            or_(event.track_id.is_(None), event.track_id.in_(select(Track.id))),
-        )
+    groups = _group_ok(user, event.release_group_id)
+    if groups is not None:
+        stmt = stmt.where(groups, _artist_ok(user, event.artist_id),
+                          _musicbrainz_ok(user, event.musicbrainz_artist_id), _track_ok(user, event.track_id))  # fmt: skip
     return stmt
 
 

@@ -16,11 +16,12 @@ approvals (key ``missing:<id>``).
 
 Actions: dismiss, snooze, ignore, done and restore are decisions (``watch_inbox_state``; ignoring a recording found
 outside the library also tells Discover the person isn't interested). The others call the service that owns them:
-acquire, approve and wishlist (Collections' missing recordings, Discover's wishlist), monitor artist (WE
-``monitors.monitor``), monitor release (``monitors.monitor_release``), monitor composition (WS ``targets.create``),
-remind (WN ``reminders.create``) and add to playlist (the playlists service, or an external entry). Play, preview,
-view source and adjust profile happen in the app. An action that's done with the item (acquire, approve, wishlist,
-monitor, remind) marks it done. A part of Watch another builder hasn't built answers ``not_supported``.
+acquire, approve and wishlist (Collections' missing recordings, Discover's wishlist, Watch's videos for a music
+video), monitor artist (WE ``monitors.monitor``), monitor release (``monitors.monitor_release``), monitor composition
+(WS ``targets.create``), remind (WN ``reminders.create``) and add to playlist (the playlists service, or an external
+entry). Play, preview, view source and adjust profile happen in the app. An action that's done with the item
+(acquire, approve, wishlist, monitor, remind) marks it done. Only actions that can work are offered
+(:func:`offerable`), whichever source made the item.
 """
 
 from __future__ import annotations
@@ -42,7 +43,9 @@ from sonara.models import (
     AudioFile,
     Collection,
     CollectionRequirement,
+    ExternalRecording,
     MissingRecording,
+    ReleaseEdition,
     ReleaseGroup,
     Track,
     TrackArtist,
@@ -89,6 +92,7 @@ class InboxFilters:
     state: Literal["open", "snoozed", "dismissed", "ignored", "done", "all"] = "open"
     sort: Literal["chronological", "relevance"] | None = None  # None: the person's default
     artist_id: uuid.UUID | None = None
+    release_group_id: uuid.UUID | None = None  # items about one release (the release page)
     since: datetime | None = None
     q: str | None = None
 
@@ -163,44 +167,87 @@ def hidden_tracks(db: Session, user: User, track_ids: set[uuid.UUID]) -> set[uui
     return set(track_ids) - visible
 
 
+def hidden_groups(db: Session, user: User, group_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """The release groups the person's restrictions hide (``releases.visible_clause``: a hidden library artist, by
+    id or by MusicBrainz id, and, when explicit music is hidden, a release whose every edition is explicit)."""
+    from sonara.services.watch import releases
+
+    clause = releases.visible_clause(user)
+    if clause is None or not group_ids:
+        return set()
+    rows = db.execute(select(ReleaseGroup.id, clause.label("visible")).where(ReleaseGroup.id.in_(group_ids)))
+    return {group_id for group_id, visible in rows if not visible}
+
+
 def allowed(db: Session, user: User, items: list[InboxItem]) -> list[InboxItem]:
-    """``items`` without what the person's restrictions hide: a track they can't see, an artist (library or
-    MusicBrainz, the item's or its release group's) whose music they can't see, explicit content when they don't
-    see explicit music (``details.explicit``)."""
+    """``items`` without what the person's restrictions hide: a release group they may not see (the full rule of
+    :func:`hidden_groups`), a track they can't see, an artist (library or MusicBrainz) whose music they can't see,
+    and an explicit recording outside the library when they don't see explicit music. Checked here for every
+    source, whatever the source already left out."""
     r = restrictions.of(user)
     if not r.active or not items:
         return items
-    groups = {it.release_group_id for it in items if it.release_group_id is not None}
-    group_artists = {gid: (artist_id, mbid) for gid, artist_id, mbid in db.execute(
-        select(ReleaseGroup.id, ReleaseGroup.artist_id, ReleaseGroup.musicbrainz_artist_id)
-        .where(ReleaseGroup.id.in_(groups)))} if groups else {}  # fmt: skip
-
-    def ids(it: InboxItem) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
-        a = {it.artist_id} if it.artist_id is not None else set()
-        m = {it.musicbrainz_artist_id} if it.musicbrainz_artist_id is not None else set()
-        if it.release_group_id in group_artists:
-            ga, gm = group_artists[it.release_group_id]
-            a |= {ga} if ga is not None else set()
-            m |= {gm} if gm is not None else set()
-        return a, m
-
-    all_a: set[uuid.UUID] = set()
-    all_m: set[uuid.UUID] = set()
-    for it in items:
-        a, m = ids(it)
-        all_a |= a
-        all_m |= m
-    hidden_a, hidden_m = hidden_artists(db, user, all_a, all_m)
+    hidden_g = hidden_groups(
+        db, user, {it.release_group_id for it in items if it.release_group_id is not None}
+    )
+    hidden_a, hidden_m = hidden_artists(db, user, {it.artist_id for it in items if it.artist_id is not None},
+                                        {it.musicbrainz_artist_id for it in items
+                                         if it.musicbrainz_artist_id is not None})  # fmt: skip
     hidden_t = hidden_tracks(db, user, {it.track_id for it in items if it.track_id is not None})
-    out = []
+    recordings = {it.external_recording_id for it in items if it.external_recording_id is not None}
+    explicit = set(db.scalars(select(ExternalRecording.id).where(
+        ExternalRecording.id.in_(recordings), ExternalRecording.explicit.is_(True)))) \
+        if r.hide_explicit and recordings else set()  # fmt: skip
+    return [it for it in items if not (
+        (it.release_group_id is not None and it.release_group_id in hidden_g)
+        or (it.artist_id is not None and it.artist_id in hidden_a)
+        or (it.musicbrainz_artist_id is not None and it.musicbrainz_artist_id in hidden_m)
+        or (it.track_id is not None and it.track_id in hidden_t)
+        or (it.external_recording_id is not None and it.external_recording_id in explicit))]  # fmt: skip
+
+
+def _composition_of(it: InboxItem) -> uuid.UUID | None:
+    raw = it.details.get("composition_id")
+    try:
+        return uuid.UUID(str(raw)) if raw else None
+    except ValueError:
+        return None
+
+
+def offerable(db: Session, user: User, items: list[InboxItem]) -> list[InboxItem]:
+    """Only actions that can work, in place (a control that always fails is never offered): ``remind`` for a
+    release still to come for the person (reminders refuse the rest), ``monitor_composition`` for an item naming a
+    composition they don't monitor yet, and ``add_to_playlist`` wherever there's a recording to add (a library
+    track, or a recording outside the library as an external entry), whichever source made the item."""
+    from sonara.models import MonitoringTarget
+    from sonara.services.watch import reminders
+
+    wanted = {
+        it.release_group_id for it in items if "remind" in it.actions and it.release_group_id is not None
+    }
+    remindable: set[uuid.UUID] = set()
+    if wanted and user.has_permission("library.stream"):
+        today = clock.today_for(db, user)
+        remindable = {g.id for g in db.scalars(select(ReleaseGroup).where(ReleaseGroup.id.in_(wanted)))
+                      if reminders.still_to_come(g, today)}  # fmt: skip
+    named = {
+        c for it in items if "monitor_composition" in it.actions and (c := _composition_of(it)) is not None
+    }
+    monitored = set(db.scalars(select(MonitoringTarget.composition_id).where(
+        MonitoringTarget.user_id == user.id, MonitoringTarget.kind == "composition",
+        MonitoringTarget.state != "archived", MonitoringTarget.composition_id.in_(named)))) if named else set()  # fmt: skip
     for it in items:
-        a, m = ids(it)
-        if (a & hidden_a) or (m & hidden_m) or (it.track_id is not None and it.track_id in hidden_t):
-            continue
-        if r.hide_explicit and it.details.get("explicit") is True:
-            continue
-        out.append(it)
-    return out
+        actions = list(it.actions)
+        if "remind" in actions and it.release_group_id not in remindable:
+            actions.remove("remind")
+        composition = _composition_of(it)
+        if "monitor_composition" in actions and (composition is None or composition in monitored):
+            actions.remove("monitor_composition")
+        if ("add_to_playlist" not in actions and it.kind != "music_video"
+                and (it.track_id is not None or it.external_recording_id is not None)):  # fmt: skip
+            actions.append("add_to_playlist")
+        it.actions = actions
+    return items
 
 
 # --- the Collections review part ----------------------------------------------------------------------------------
@@ -233,6 +280,10 @@ def review_items(db: Session, user: User, *, since: datetime | None, limit: int)
         .order_by(Collection.name)):  # fmt: skip
         if missing_id is not None:
             names.setdefault(missing_id, (collection_id, name))
+    editions = {m.edition_id for m in rows if m.edition_id is not None}
+    group_of: dict[uuid.UUID, uuid.UUID | None] = dict(db.execute(
+        select(ReleaseEdition.id, ReleaseEdition.release_group_id).where(ReleaseEdition.id.in_(editions))
+    ).tuples().all()) if editions else {}  # fmt: skip
     approver = user.has_permission("acquisition.approve")
     out: list[InboxItem] = []
     for m in rows:
@@ -278,6 +329,7 @@ def review_items(db: Session, user: User, *, since: datetime | None, limit: int)
             subtitle=" · ".join(x for x in (m.artist_name, m.release_title) if x) or None, source="review",
             observed_at=m.updated_at, actions=[*actions, "view_source"] if best is not None else actions,
             playable=track_id is not None, artist_id=m.artist_id,
+            release_group_id=group_of.get(m.edition_id) if m.edition_id is not None else None,
             musicbrainz_artist_id=None, track_id=track_id, external_recording_id=m.external_recording_id,
             collection_id=collection[0] if collection else None, missing_recording_id=m.id, details=details,
             reasons=[InboxReason("collection_requirement", f"{collection[1]} needs it." if collection
@@ -336,7 +388,7 @@ def _gather(db: Session, user: User, *, since: datetime | None) -> tuple[list[In
             if getattr(first, attr) is None and getattr(it, attr) is not None:
                 setattr(first, attr, getattr(it, attr))
         first.details = {**it.details, **first.details}
-    return allowed(db, user, list(merged.values())), unavailable
+    return offerable(db, user, allowed(db, user, list(merged.values()))), unavailable
 
 
 def _states(db: Session, user: User, keys: list[str]) -> dict[str, WatchInboxState]:
@@ -394,6 +446,8 @@ def items(
         artist_id, mbid = _artist_match(db, filters.artist_id)
         found = [it for it in found if it.artist_id == artist_id
                  or (mbid is not None and it.musicbrainz_artist_id == mbid)]  # fmt: skip
+    if filters.release_group_id is not None:
+        found = [it for it in found if it.release_group_id == filters.release_group_id]
     if filters.q:
         needle = filters.q.casefold().strip()
         found = [
@@ -514,8 +568,13 @@ def _uuid(value: Any, name: str) -> uuid.UUID:
 
 
 def _artist_name(it: InboxItem) -> str | None:
-    name = it.details.get("artist_name")
-    return name if isinstance(name, str) and name.strip() else it.subtitle
+    """The artist's name: what the source named, else an artist proposal's title (its subtitle says why it's
+    proposed: "Suggested by…", "Worked with…"), else the subtitle (a release's artist)."""
+    for key in ("artist_name", "artist"):
+        name = it.details.get(key)
+        if isinstance(name, str) and name.strip():
+            return name
+    return it.title if it.kind == "artist_proposal" else it.subtitle
 
 
 def _wishlist(db: Session, user: User, it: InboxItem) -> dict[str, Any]:
@@ -535,6 +594,16 @@ def _run(db: Session, user: User, it: InboxItem, action: str, params: dict[str, 
 
     if action in IN_APP:
         raise ValidationFailed({"action": ["this one happens in the app: open the item"]})
+    if it.music_video_id is not None and action in ("wishlist", "acquire"):
+        # a music video: Watch's videos keep it for later or download it (the existing video rules)
+        from sonara.services.watch import videos
+
+        if action == "acquire":
+            demo.refuse(user, "acquisition")
+            view = videos.act(db, user, it.music_video_id, "acquire")
+        else:
+            view = videos.act(db, user, it.music_video_id, "wishlist")
+        return {"music_video_id": view.id, "state": view.state}
     if action == "wishlist":
         return _wishlist(db, user, it)
     if action == "acquire":
@@ -718,9 +787,11 @@ __all__ = [
     "bulk",
     "decide",
     "hidden_artists",
+    "hidden_groups",
     "hidden_tracks",
     "item",
     "items",
+    "offerable",
     "page",
     "review_items",
 ]

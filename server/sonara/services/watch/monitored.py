@@ -117,18 +117,14 @@ class MonitoredReleaseView:
 # --- shared helpers -------------------------------------------------------------------------------------------------
 
 
-def _restricted(db: Session) -> bool:
-    from sonara.services import restrictions
+def _visible(user: User, stmt: Any) -> Any:
+    """Leave out release groups the person's content restrictions hide (WX22): the full rule of
+    ``releases.visible_clause`` (a hidden library artist, by id or by MusicBrainz id; a release whose every edition
+    is explicit when explicit music is hidden)."""
+    from sonara.services.watch import releases
 
-    current = restrictions.current(db)
-    return bool(current and current.active)
-
-
-def _visible(db: Session, stmt: Any) -> Any:
-    """Leave out release groups whose library artist the person's content restrictions hide (WX22)."""
-    if not _restricted(db):
-        return stmt
-    return stmt.where(or_(ReleaseGroup.artist_id.is_(None), ReleaseGroup.artist_id.in_(select(Artist.id))))
+    clause = releases.visible_clause(user)
+    return stmt if clause is None else stmt.where(clause)
 
 
 def _profiles(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, ProfileBrief]:
@@ -202,7 +198,8 @@ def _artist_refs(db: Session, rows: list[FollowedArtist],
     return out
 
 
-def _releases_of(db: Session, rows: list[FollowedArtist], *, upcoming: bool) -> dict[uuid.UUID, ReleaseGroup]:
+def _releases_of(db: Session, user: User, rows: list[FollowedArtist], *,
+                 upcoming: bool) -> dict[uuid.UUID, ReleaseGroup]:  # fmt: skip
     """Each follow's newest released group (or soonest upcoming one), one query for the page (DISTINCT ON)."""
     if not rows:
         return {}
@@ -221,7 +218,7 @@ def _releases_of(db: Session, rows: list[FollowedArtist], *, upcoming: bool) -> 
                    ReleaseGroup.lifecycle.in_(UPCOMING if upcoming else RELEASED))
             .distinct(FollowedArtist.id))  # fmt: skip
     order = ReleaseGroup.first_release_date.asc() if upcoming else ReleaseGroup.first_release_date.desc()
-    stmt = _visible(db, stmt.order_by(FollowedArtist.id, order, ReleaseGroup.id))
+    stmt = _visible(user, stmt.order_by(FollowedArtist.id, order, ReleaseGroup.id))
     return {row[0]: row[1] for row in db.execute(stmt)}
 
 
@@ -281,8 +278,8 @@ def monitored_artists(db: Session, user: User, *, filter: ArtistFilter = "all", 
     artists = {a.id: a for a in db.scalars(select(Artist).where(Artist.id.in_(ids)))} if ids else {}
     mb_of = {a.id: a.musicbrainz_id for a in artists.values() if a.musicbrainz_id}
     refs = _artist_refs(db, rows, mb_of)
-    latest = _releases_of(db, rows, upcoming=False)
-    upcoming = _releases_of(db, rows, upcoming=True)
+    latest = _releases_of(db, user, rows, upcoming=False)
+    upcoming = _releases_of(db, user, rows, upcoming=True)
     collections = {c.id: c for c in db.scalars(select(Collection).where(
         Collection.id.in_({r.collection_id for r in rows if r.collection_id})))}  # fmt: skip
     profiles = _profiles(db, {r.profile_id for r in rows if r.profile_id})
@@ -361,7 +358,7 @@ def monitored_releases(db: Session, user: User, *, filter: ReleaseFilter = "all"
     )
     rows = rows[:limit]
     group_ids = {c.release_group_id for c in rows if c.release_group_id}
-    groups = {g.id: g for g in db.scalars(_visible(db, select(ReleaseGroup).where(ReleaseGroup.id.in_(group_ids))))} \
+    groups = {g.id: g for g in db.scalars(_visible(user, select(ReleaseGroup).where(ReleaseGroup.id.in_(group_ids))))} \
         if group_ids else {}  # fmt: skip
     hidden = group_ids - set(groups)
     refs: dict[uuid.UUID, list[ExternalCatalogReference]] = {}
