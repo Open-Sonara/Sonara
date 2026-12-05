@@ -18,21 +18,24 @@ import { kindLabel } from "@/lib/collections/labels";
 import { COLLECTION_SECTIONS } from "@/lib/collections/nav";
 import { COUNTERS, experienceApi, experienceKeys, moveWidget, visibleWidgets, WIDGET_LABELS, WIDGETS, type Overview, type WidgetId } from "@/lib/collections/experience";
 import { JOB_LABELS } from "@/lib/collections/job-labels";
+import { visibleWatchSections } from "@/lib/watch/nav";
 import { CollectionImportDialog } from "./collection-import-dialog";
 
 const LINKS_ALWAYS = new Set(["/downloads", "/library/missing-originals"]);
 
-/** A counter links to its page only when that page exists (sections that work, plus pages outside Collections). */
-function counterHref(href: string | undefined, canDownload: boolean): string | undefined {
+/** A counter links to its page only when that page exists (sections that work, plus pages outside Collections:
+ * monitored artists and releases are in the Watch center since Phase 37). */
+function counterHref(href: string | undefined, canDownload: boolean, watchPages: readonly string[]): string | undefined {
   if (!href) return undefined;
   if (href === "/downloads") return canDownload ? href : undefined;
-  if (LINKS_ALWAYS.has(href) || COLLECTION_SECTIONS.some((s) => s.href === href)) return href;
+  if (LINKS_ALWAYS.has(href) || COLLECTION_SECTIONS.some((s) => s.href === href) || watchPages.includes(href)) return href;
   return undefined;
 }
 
 function Counters({ overview }: { overview: Overview }) {
   const user = useCurrentUser();
   const canDownload = hasPermission(user, "acquisition.request");
+  const watchPages = visibleWatchSections(user).map((s) => s.href);
   return (
     <section aria-labelledby="collections-counters" className="grid min-w-0 gap-2" data-testid="collections-counters">
       <h3 id="collections-counters" className="text-base font-semibold">
@@ -41,7 +44,7 @@ function Counters({ overview }: { overview: Overview }) {
       <ul className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
         {COUNTERS.map((counter) => {
           const value = overview.counts[counter.key];
-          const href = counterHref(counter.href, canDownload);
+          const href = counterHref(counter.href, canDownload, watchPages);
           const number = typeof value === "number" ? value.toLocaleString("en-US") : null;
           const body = (
             <>

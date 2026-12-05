@@ -1,7 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { MonitoredReleases } from "@/components/collections/monitored-releases";
-
+/** Monitored releases moved to the Watch center (Phase 37). */
 export default function Page() {
-  return <MonitoredReleases />;
+  redirect("/watch/releases");
 }

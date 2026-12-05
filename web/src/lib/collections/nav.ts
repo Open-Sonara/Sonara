@@ -4,18 +4,18 @@
  *
  *   Overview            /collections            B5
  *   My collections      /collections/mine       core
- *   Artists             /collections/artists    B2
  *   Albums              /collections/albums     B1
  *   Missing recordings  /collections/missing    B3
  *   Missing originals   /library/missing-originals  (Phase 33's page)
  *   Missing videos      /collections/videos     B5
- *   Monitored releases  /collections/releases   B2
- *   Upcoming releases   /collections/upcoming   B2
  *   Review queue        /collections/review     B3
  *   Acquisition history /collections/history    B3
  *   Ignored items       /collections/ignored    B3
  *   Collection profiles /collections/profiles   B2
  *   Settings            /collections/settings   B2
+ *
+ * Monitored artists, Monitored releases and Upcoming releases moved to the Watch center (Phase 37, `/watch/…`);
+ * their old URLs redirect there.
  */
 import type { Permission } from "@/lib/api/types";
 
@@ -29,13 +29,10 @@ export interface CollectionSection {
 export const COLLECTION_SECTIONS: CollectionSection[] = [
   { href: "/collections", label: "Overview" },
   { href: "/collections/mine", label: "My collections" },
-  { href: "/collections/artists", label: "Artists" },
   { href: "/collections/albums", label: "Albums", permission: "library.view" },
   { href: "/collections/missing", label: "Missing recordings" },
   { href: "/library/missing-originals", label: "Missing originals", permission: "library.view" },
   { href: "/collections/videos", label: "Missing videos" },
-  { href: "/collections/releases", label: "Monitored releases" },
-  { href: "/collections/upcoming", label: "Upcoming releases" },
   { href: "/collections/review", label: "Review queue" },
   { href: "/collections/history", label: "Acquisition history" },
   { href: "/collections/ignored", label: "Ignored items" },

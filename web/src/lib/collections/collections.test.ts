@@ -88,7 +88,9 @@ describe("collections sections", () => {
     expect(activeCollectionSection("/collections/mine")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/0193a2b4-0000-7000-8000-000000000001")).toBe("/collections/mine");
     expect(activeCollectionSection("/collections/somewhere-else")).toBeNull();
-    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["Overview", "My collections", "Artists", "Albums", "Missing recordings", "Missing originals", "Missing videos", "Monitored releases", "Upcoming releases", "Review queue", "Acquisition history", "Ignored items", "Collection profiles", "Settings"]);
+    // Monitored artists, Monitored releases and Upcoming releases moved to the Watch center (Phase 37)
+    expect(COLLECTION_SECTIONS.map((s) => s.label)).toEqual(["Overview", "My collections", "Albums", "Missing recordings", "Missing originals", "Missing videos", "Review queue", "Acquisition history", "Ignored items", "Collection profiles", "Settings"]);
+    expect(activeCollectionSection("/collections/artists")).toBeNull();
     expect(activeCollectionSection("/collections/albums")).toBe("/collections/albums");
     expect(activeCollectionSection("/collections/missing")).toBe("/collections/missing");
     expect(activeCollectionSection("/collections/ignored")).toBe("/collections/ignored");
