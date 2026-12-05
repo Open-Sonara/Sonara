@@ -61,7 +61,12 @@ function TechnicalPart({ trackId, title }: QualityPartProps) {
   const jobs = useQuery({
     queryKey: qualityKeys.jobList(listParams),
     queryFn: () => qualityJobsApi.list(listParams),
-    refetchInterval: (q) => (runningJobs(q.state.data?.items).length > 0 ? 3_000 : false),
+    // quick while one works; slowly while they wait for the file's storage or a window
+    refetchInterval: (q) => {
+      const active = runningJobs(q.state.data?.items);
+      if (active.length === 0) return false;
+      return active.every((j) => j.state === "waiting" || j.state === "paused") ? 30_000 : 3_000;
+    },
   });
   const running = runningJobs(jobs.data?.items);
   // The running jobs are part of the key: when one finishes the part fetches again (even without live updates).

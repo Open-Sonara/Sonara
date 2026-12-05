@@ -66,7 +66,12 @@ export function SpectrogramViewer({ audioFileId, title, durationMs, summary }: {
     queryFn: () => qualityJobsApi.get((started as QualityJob).id),
     enabled: started !== null,
     initialData: started ?? undefined,
-    refetchInterval: (q) => (q.state.data && QUALITY_JOB_ACTIVE.includes(q.state.data.state) ? 2_000 : false),
+    // quick while it draws; slowly while it waits for the file's storage (it tries again in half an hour or more)
+    refetchInterval: (q) => {
+      const state = q.state.data?.state;
+      if (!state || !QUALITY_JOB_ACTIVE.includes(state)) return false;
+      return state === "waiting" || state === "paused" ? 30_000 : 2_000;
+    },
   });
   const current = started ? (job.data ?? started) : null;
   const ready = current?.state === "completed" && current.result.ready === true;
