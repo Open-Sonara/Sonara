@@ -10,6 +10,7 @@ ETag come from the stored object, so nothing is downloaded again.
 from __future__ import annotations
 
 import contextlib
+import logging
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -23,6 +24,8 @@ from sonara.services.library.tags import AudioMetadata, read_metadata
 
 if TYPE_CHECKING:
     from sonara.services.storage.media import StoredObject
+
+logger = logging.getLogger(__name__)
 
 
 def ingest_file(
@@ -83,8 +86,25 @@ def ingest_file(
     )
     if content_hash is not None:
         audio.content_hash = content_hash
+    _probe(db, audio, path, relative)
     db.add(audio)
     db.flush()
     filename = PurePosixPath(relative).name if stored is not None else path.name
     apply_metadata(db, audio, meta, filename=filename, artwork_id=art_id, cache=CatalogCache())
     return audio
+
+
+def _probe(db: Session, audio: AudioFile, path: Path, relative: str) -> None:
+    """Phase 36 (§52.3): Sonara Quality's header probe of a file Sonara just placed (codec profile, bitrate mode,
+    encoder, channel layout, losslessness from the header) when ``quality.probe_on_import`` is on. Headers only, no
+    decode; it never fails an import."""
+    from sonara.services.quality import base, probe
+
+    try:
+        if not base.settings(db).probe_on_import:
+            return
+        result = probe.probe_file(path, extension=PurePosixPath(relative).suffix.lower() or None)
+    except Exception:  # a probe is a bonus: the tags were read already
+        logger.info("import probe skipped", extra={"file": PurePosixPath(relative).name}, exc_info=True)
+        return
+    probe.apply(audio, result)

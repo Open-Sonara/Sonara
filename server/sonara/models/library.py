@@ -442,6 +442,11 @@ class LibraryScan(UUIDPrimaryKey, Base):
     error_samples: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
+    # Phase 36: audio files in formats Sonara doesn't catalogue, per library and extension ({root id: {ext: count}};
+    # whole-library scans only), reported by Sonara Quality's Audio Health
+    skipped_formats: Mapped[dict[str, dict[str, int]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
     attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     message: Mapped[str | None] = mapped_column(Text)
     worker_id: Mapped[str | None] = mapped_column(String(128))

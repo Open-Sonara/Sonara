@@ -29,10 +29,9 @@ test.describe("Sonara Quality", () => {
     await expect(page).toHaveURL(/\/quality$/);
     await expect(page.getByTestId("quality-shell")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Quality" })).toBeVisible();
-    // Only built sections are listed (each appears once its builder marks it built): QP's two are.
+    // Only built sections are listed (each appears once its builder marks it built).
     const nav = page.getByRole("navigation", { name: "Quality" });
-    await expect(nav.getByRole("link", { name: "Quality profiles" })).toBeVisible();
-    await expect(nav.getByRole("link", { name: "Settings" })).toBeVisible();
+    for (const name of ["Quality profiles", "Settings", "Audio health"]) await expect(nav.getByRole("link", { name })).toBeVisible();
     await expect(page.getByText("No Quality pages are available yet")).toHaveCount(0);
     await noSeriousViolations(page, '[data-testid="quality-shell"]');
   });
@@ -57,5 +56,6 @@ test.describe("Sonara Quality", () => {
     await expect(section).toBeVisible();
     await expect(section.getByRole("heading", { level: 3, name: "Quality profile" })).toBeVisible();
     await expect(section.getByTestId("track-quality-profile")).toBeVisible();
+    await expect(section.getByRole("heading", { level: 3, name: "Technical quality" })).toBeVisible();
   });
 });

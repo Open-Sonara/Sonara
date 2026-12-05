@@ -161,10 +161,10 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
     raw, sam = _as(app, "sam")
     try:
         assert sam.get(f"{API}/quality/jobs").json() == {"items": [], "next_cursor": None}
-        for path in ("/quality/profiles", f"/tracks/{track.id}/quality"):  # QP built them
+        for path in ("/quality/profiles", f"/tracks/{track.id}/quality", f"/audio-files/{audio.id}/analysis",
+                     "/quality/health"):  # built by QP and QA
             assert sam.get(f"{API}{path}").status_code == 200, path
-        for path in (f"/audio-files/{audio.id}/analysis", "/quality/overview", "/quality/upgrades", "/quality/backups",
-                     "/quality/health"):  # fmt: skip
+        for path in ("/quality/overview", "/quality/upgrades", "/quality/backups"):  # fmt: skip
             r = sam.get(f"{API}{path}")
             assert r.status_code == 501, (path, r.status_code, r.text)
             assert r.json()["error"]["code"] == "not_supported", path
@@ -617,7 +617,8 @@ def test_scheduled_passes_cost_nothing_until_used(db: Session, client: TestClien
                {"v": '{"monitoring_enabled": true, "analysis_scan_enabled": true}'})  # fmt: skip
     db.commit()
     assert tasks.monitor.run() == {"skipped": "not_built"}  # QU builds the monitor
-    assert tasks.run.run() == {"skipped": "not_built"}  # QA builds the runner
+    ran = tasks.run.run()  # QA's runner: nothing to analyse here (or outside its window, or no FFmpeg)
+    assert ran == {"idle": True} or ran.get("skipped") in ("outside_window", "ffmpeg_missing"), ran
     with get_engine().connect() as conn:
         errors = conn.execute(
             text("SELECT count(*) FROM scheduled_tasks WHERE last_error IS NOT NULL")
