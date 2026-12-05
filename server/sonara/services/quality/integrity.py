@@ -15,6 +15,7 @@ opt-in, ``partial_decode`` by default; ``params``: ``{"level", "track_ids"?}``).
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -66,9 +67,32 @@ def gate_acquisition(path: Path, *, level: IntegrityLevel | None = None) -> Inte
 
 
 def request(db: Session, user: User | None, audio_file_ids: list[uuid.UUID], *, level: IntegrityLevel,
+            track_id: uuid.UUID | None = None, track_ids: list[uuid.UUID] | None = None,
             origin: dict[str, Any] | None = None) -> QualityJob:  # fmt: skip
-    """Queue verification of some files (``verify`` jobs, or one ``verify_scan`` for many); returns the job to report."""
+    """Queue verification: files, every present file of ``track_id``, or (bulk, ``quality.manage``) ``track_ids`` /
+    the whole library when all are empty (one ``verify_scan``); returns the job the route reports (202)."""
     not_built("Quality integrity verification")
 
 
-__all__ = ["gate_acquisition", "record", "request", "verify", "verify_path", "verify_staged"]
+def view(db: Session, user: User, audio: AudioFile, *, limit: int = 20) -> dict[str, Any]:
+    """``GET /audio-files/{id}/integrity``: ``{"status", "level", "checked_at", "checks": [...]}`` (latest first)."""
+    not_built("Quality integrity verification")
+
+
+def failures(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None = None,
+             limit: int = 50) -> dict[str, Any]:  # fmt: skip
+    """``GET /quality/integrity-failures`` (Corrupted Recordings): files whose last verification failed (never
+    ``unavailable`` ones), ``{items, next_cursor}``."""
+    not_built("Quality integrity verification")
+
+
+__all__ = [
+    "failures",
+    "gate_acquisition",
+    "record",
+    "request",
+    "verify",
+    "verify_path",
+    "verify_staged",
+    "view",
+]

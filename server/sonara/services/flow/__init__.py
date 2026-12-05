@@ -218,7 +218,8 @@ variants, reports). They call ``services/collections`` as the API routes do (acc
 for the owner or the system workflow's ``as_user``; long work returns a job id or, with ``wait``, parks the step and
 checks the job every minute (``Wait`` / ``resume``). The ``collection``, ``requirement`` and ``missing_recording``
 entities and the Collections fields read ``services/collections/flow.py``; ``collection`` and
-``collection_profile`` are picker types (export strips them). Download jobs keep the requesting step's origin
+``collection_profile`` are picker types (export strips them), and so is ``quality_profile`` (Phase 36, Sonara
+Quality profiles; ``services/quality/profiles.py``). Download jobs keep the requesting step's origin
 (``download_jobs.origin``, ``collections.flow.stamp_origin``) and ``acquisition.run`` executes inside it, so a
 workflow's downloads can't start a loop.
 

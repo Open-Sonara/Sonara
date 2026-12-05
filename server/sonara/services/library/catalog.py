@@ -504,7 +504,9 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
 
     The track's preferred file (``tracks.preferred_audio_file_id``, Phase 36: chosen by someone or promoted by Sonara
     Quality) stays primary while it is present (QM1); otherwise the best present file by the ranking below. Retired,
-    missing and unreadable files are never primary."""
+    missing and unreadable files are never primary. Pending changes are flushed first (a pin or a status set on the
+    ORM objects just before counts)."""
+    db.flush()
     for chunk_start in range(0, len(track_ids), 500):
         chunk = track_ids[chunk_start : chunk_start + 500]
         present = (

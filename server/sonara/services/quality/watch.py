@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from sonara.services.quality.base import not_built
 
 if TYPE_CHECKING:
-    from sonara.models import QualityWatch, User
+    from sonara.models import QualityWatch, RecordingQualityStatus, User
 
 
 def request(db: Session, user: User | None, track_id: uuid.UUID, *, reason: str = "requested",
@@ -53,6 +53,21 @@ def list_entries(db: Session, user: User, *, status: str | None = None, reason: 
     not_built("the Quality watchlist")
 
 
+def fallbacks(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None = None,
+              limit: int = 50) -> dict[str, Any]:  # fmt: skip
+    """``GET /quality/fallbacks`` (Temporary Fallbacks): recordings whose status is temporary, with their tier,
+    desired tier and monitoring state, ``{items, next_cursor}``."""
+    not_built("the Quality watchlist")
+
+
+def pin_mastering(
+    db: Session, user: User, track_id: uuid.UUID, mastering: str | None
+) -> RecordingQualityStatus:
+    """Pin the mastering upgrades must match (``recording_quality_status.pinned_mastering``: a mastering key such as
+    the current asset's fingerprint family or a release edition; None unpins); history ``mastering_pinned``."""
+    not_built("the Quality watchlist")
+
+
 def active_for(db: Session, track_id: uuid.UUID) -> QualityWatch | None:
     """The recording's active or paused entry (implemented)."""
     from sonara.models import QualityWatch
@@ -62,4 +77,5 @@ def active_for(db: Session, track_id: uuid.UUID) -> QualityWatch | None:
                                                 QualityWatch.status.in_(WATCH_ACTIVE)))  # fmt: skip
 
 
-__all__ = ["active_for", "disable_monitoring", "enable_monitoring", "list_entries", "request", "stop"]
+__all__ = ["active_for", "disable_monitoring", "enable_monitoring", "fallbacks", "list_entries", "pin_mastering",
+           "request", "stop"]  # fmt: skip

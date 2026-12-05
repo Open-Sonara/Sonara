@@ -57,6 +57,10 @@ export const PERMISSIONS = [
   // Phase 35 (Sonara Collections): personal collections and monitoring; shared and system collections, profiles.
   "collections.use",
   "collections.manage",
+  // Phase 36 (Sonara Quality): see quality, keep personal profiles and request upgrades; shared profiles,
+  // assignments, approvals, reviews and backups of replaced assets.
+  "quality.use",
+  "quality.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

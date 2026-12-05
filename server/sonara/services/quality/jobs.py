@@ -52,6 +52,10 @@ TASK = "quality.job"
 ANALYSIS_KINDS = frozenset({"analyze", "analyze_scan", "verify", "verify_scan", "spectrogram"})
 Handler = Callable[[Session, QualityJob], dict[str, Any]]
 _HANDLERS: dict[str, Handler] = {}
+# What carries out a ``ready`` preview when a person confirms it (POST /quality/jobs/{id}/confirm), per kind:
+# ``backup_cleanup`` (QL), ``optimize_preview`` (QS). Gets (db, user, job), returns the job doing the work.
+Confirmer = Callable[[Session, User, QualityJob], QualityJob]
+_CONFIRMERS: dict[str, Confirmer] = {}
 
 # Which module registers which kind (imported by _load_handlers): analyze, analyze_scan, spectrogram (analysis,
 # spectrogram: QA), verify, verify_scan (integrity: QA), classify (status: QP), search (candidates: QU), upgrade
@@ -71,6 +75,34 @@ def handler(kind: str) -> Callable[[Handler], Handler]:
         return fn
 
     return register
+
+
+def confirmer(kind: str) -> Callable[[Confirmer], Confirmer]:
+    """Register what confirms a ready preview of ``kind`` (one per kind)."""
+    if kind not in JOB_KINDS:
+        raise ValueError(f"unknown quality job kind {kind!r}")
+
+    def register(fn: Confirmer) -> Confirmer:
+        _CONFIRMERS[kind] = fn
+        return fn
+
+    return register
+
+
+def confirm(db: Session, user: User, job: QualityJob) -> QualityJob:
+    """Confirm a ``ready`` preview (``POST /quality/jobs/{id}/confirm``): the confirmer registered for its kind
+    checks permissions and starts the work. 409 when it isn't ready (or expired), ``not_supported`` when its kind has
+    no confirmer yet."""
+    _can_control(user, job)
+    if job.state != "ready" or (job.expires_at is not None and job.expires_at < utcnow()):
+        raise Conflict("This preview can't be confirmed any more.", details={"state": job.state})
+    _load_handlers()
+    fn = _CONFIRMERS.get(job.kind)
+    if fn is None:
+        from sonara.services.quality.base import not_built
+
+        not_built(f"Confirming quality {job.kind.replace('_', ' ')} previews")
+    return fn(db, user, job)
 
 
 def _load_handlers() -> None:
@@ -401,6 +433,8 @@ __all__ = [
     "active",
     "can_see",
     "cancel",
+    "confirm",
+    "confirmer",
     "create",
     "get",
     "handler",

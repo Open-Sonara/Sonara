@@ -31,13 +31,13 @@ def create_celery() -> Celery:
     app = Celery(
         "sonara",
         broker=settings.redis_url,
-        include=["sonara.worker.tasks", "sonara.worker.tasks_collections"],
+        include=["sonara.worker.tasks", "sonara.worker.tasks_collections", "sonara.worker.tasks_quality"],
     )
     app.conf.update(
         task_default_queue="default",
         task_queues=[Queue(name) for name in QUEUES],
         # by name, so tasks sent without a queue (the scheduler sends scheduled tasks by name) land on theirs
-        task_routes={"flow.*": {"queue": "flow"}},
+        task_routes={"flow.*": {"queue": "flow"}, "quality.run": {"queue": "analysis"}},
         task_ignore_result=True,
         task_acks_late=True,
         task_reject_on_worker_lost=True,

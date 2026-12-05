@@ -160,3 +160,114 @@ def tag_wav(path: Path, *, title: str, artist: str, album: str | None = None) ->
         audio.tags.add(TALB(encoding=3, text=album))
     audio.save()
     return path
+
+
+# --- Phase 36 (Sonara Quality): real PCM signals with known quality traits ----------------------------------------
+# Written with ``wave`` and numpy, so analysis, diagnostics and integrity tests don't need FFmpeg to make their input.
+# Signals are float arrays in -1..1, shaped (frames,) for mono or (frames, channels).
+
+
+def write_pcm(path: Path, signal: np.ndarray, rate: int = 44100, *, bits: int = 16) -> Path:
+    """A PCM WAV of ``signal`` at ``bits`` (16 or 24) per sample; 2-D signals are (frames, channels)."""
+    if bits not in (16, 24):
+        raise ValueError("bits must be 16 or 24")
+    frames = signal if signal.ndim == 2 else signal[:, None]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    peak = 2 ** (bits - 1) - 1
+    ints = np.round(np.clip(frames, -1, 1) * peak).astype("<i4")
+    if bits == 16:
+        data = ints.astype("<i2").tobytes()
+    else:
+        raw = ints.reshape(-1).astype("<i4").view(np.uint8).reshape(-1, 4)
+        data = raw[:, :3].tobytes()  # little-endian: the low three bytes
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(frames.shape[1])
+        w.setsampwidth(bits // 8)
+        w.setframerate(rate)
+        w.writeframes(data)
+    return path
+
+
+def read_pcm(path: Path) -> tuple[np.ndarray, int, int]:
+    """(signal as (frames, channels) floats, sample rate, bits) of a PCM WAV written by :func:`write_pcm`."""
+    with wave.open(str(path), "rb") as w:
+        channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+        raw = w.readframes(w.getnframes())
+    if width == 2:
+        ints = np.frombuffer(raw, dtype="<i2").astype(np.int32)
+    elif width == 3:
+        bytes3 = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
+        ints = (bytes3[:, 0].astype(np.int32) | (bytes3[:, 1].astype(np.int32) << 8)
+                | (bytes3[:, 2].astype(np.int8).astype(np.int32) << 16))  # fmt: skip
+    else:
+        raise ValueError(f"unsupported sample width {width}")
+    peak = 2 ** (width * 8 - 1) - 1
+    return ints.reshape(-1, channels) / peak, rate, width * 8
+
+
+def lowpassed(signal: np.ndarray, cutoff_hz: float, rate: int = 44100) -> np.ndarray:
+    """``signal`` with nothing above ``cutoff_hz`` (a brick-wall FFT filter): what a lossy encode leaves, e.g. a
+    16 kHz shelf for a 128 kbps MP3 decoded to a lossless container (a suspected transcode)."""
+    spectrum = np.fft.rfft(signal, axis=0)
+    freqs = np.fft.rfftfreq(signal.shape[0], 1 / rate)
+    spectrum[freqs > cutoff_hz] = 0
+    return np.asarray(np.fft.irfft(spectrum, n=signal.shape[0], axis=0))
+
+
+def upsampled(signal: np.ndarray, from_rate: int, to_rate: int) -> np.ndarray:
+    """``signal`` (made at ``from_rate``) resampled to ``to_rate`` by zero-padding its spectrum: a high sample rate
+    file with nothing above the original Nyquist frequency (``from_rate / 2``), an upsampled "hi-res" file."""
+    n_out = round(signal.shape[0] * to_rate / from_rate)
+    spectrum = np.fft.rfft(signal, axis=0)
+    padded = np.zeros((n_out // 2 + 1, *spectrum.shape[1:]), dtype=spectrum.dtype)
+    padded[: spectrum.shape[0]] = spectrum
+    return np.asarray(np.fft.irfft(padded, n=n_out, axis=0) * (n_out / signal.shape[0]))
+
+
+def padded_16_to_24(path: Path, signal: np.ndarray, rate: int = 44100) -> Path:
+    """A 24-bit WAV whose samples are 16-bit values shifted left by 8 bits (the low byte always zero): 24-bit by its
+    header, 16 bits of real resolution (effective bit depth 16)."""
+    quantized = np.round(np.clip(signal, -1, 1) * 32767) / 32767  # 16-bit steps
+    frames = quantized if quantized.ndim == 2 else quantized[:, None]
+    ints = (np.round(frames * 32767).astype(np.int32) << 8).astype("<i4")
+    raw = ints.reshape(-1).view(np.uint8).reshape(-1, 4)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(frames.shape[1])
+        w.setsampwidth(3)
+        w.setframerate(rate)
+        w.writeframes(raw[:, :3].tobytes())
+    return path
+
+
+def truncate_file(path: Path, keep: float = 0.5) -> Path:
+    """Cut a written file to ``keep`` of its size in place, leaving its header as it was: the header promises more
+    audio than the file holds (a truncated download)."""
+    data = path.read_bytes()
+    path.write_bytes(data[: max(64, int(len(data) * keep))])
+    return path
+
+
+def clipped(signal: np.ndarray, gain: float = 4.0) -> np.ndarray:
+    """``signal`` amplified by ``gain`` and clipped at full scale: runs of samples stuck at ±1."""
+    return np.asarray(np.clip(signal * gain, -1.0, 1.0))
+
+
+def with_dc_offset(signal: np.ndarray, offset: float = 0.1) -> np.ndarray:
+    """``signal`` shifted by a constant ``offset`` (a DC offset), scaled down so it doesn't clip."""
+    return np.asarray(signal * (1 - abs(offset)) + offset)
+
+
+def mono_in_stereo(signal: np.ndarray, *, inverted: bool = False) -> np.ndarray:
+    """A two-channel signal whose channels are the same mono signal (``inverted``: the right one phase-inverted, so
+    the channels cancel when summed to mono)."""
+    mono = signal if signal.ndim == 1 else signal[:, 0]
+    return np.stack([mono, -mono if inverted else mono], axis=1)
+
+
+def with_silence(signal: np.ndarray, gaps: list[tuple[float, float]], rate: int = 44100) -> np.ndarray:
+    """``signal`` with digital silence over each ``(start_s, duration_s)`` gap (excessive or internal silence)."""
+    out = np.array(signal, copy=True)
+    for start, duration in gaps:
+        out[int(start * rate) : int((start + duration) * rate)] = 0
+    return out

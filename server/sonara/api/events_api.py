@@ -43,7 +43,7 @@ RATE_WINDOW_S, RATE_LIMIT = 10.0, 60
 REVALIDATE_S = 60.0
 CHANNEL_PERMISSIONS = {"playback": "library.stream", "library": "library.view", "playlist": "library.view",
                        "download": "acquisition.request", "workspace": "library.view",
-                       "collection": "collections.use"}  # fmt: skip
+                       "collection": "collections.use", "quality": "quality.use"}  # fmt: skip
 UNAUTHENTICATED, FORBIDDEN, TOO_MANY = 4401, 4403, 4429
 
 

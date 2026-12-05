@@ -58,6 +58,16 @@ def list_backups(db: Session, user: User, *, state: str | None = None, track_id:
     not_built("Quality backups")
 
 
+def get(db: Session, user: User, backup_id: uuid.UUID) -> AudioBackup:
+    """A backup (``quality.use`` sees backups of recordings they can see); 404 otherwise."""
+    not_built("Quality backups")
+
+
+def request_verify(db: Session, user: User, backup: AudioBackup) -> QualityJob:
+    """Queue a ``backup_verify`` job for one backup (``POST /quality/backups/{id}/verify``, 202)."""
+    not_built("Quality backups")
+
+
 def delete(db: Session, user: User, backup: AudioBackup) -> None:
     """Delete one backup's copy and mark it ``deleted`` (``quality.manage``; a protected backup within retention needs
     the administrator's ``automatic_cleanup``-level confirmation per the route); history ``backup_deleted``."""
@@ -83,5 +93,5 @@ def run(db: Session) -> dict[str, Any]:
     not_built("Quality backup maintenance")
 
 
-__all__ = ["capacity_ok", "cleanup_confirm", "cleanup_preview", "create", "delete", "destination", "list_backups",
-           "run", "verify"]  # fmt: skip
+__all__ = ["capacity_ok", "cleanup_confirm", "cleanup_preview", "create", "delete", "destination", "get",
+           "list_backups", "request_verify", "run", "verify"]  # fmt: skip

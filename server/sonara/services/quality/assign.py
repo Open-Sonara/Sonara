@@ -37,10 +37,11 @@ _PRUNE = (
 )
 
 
-def assign(db: Session, user: User, profile_id: uuid.UUID, target_kind: str, target_id: uuid.UUID | None, *,
-           priority: int = 0) -> QualityProfileAssignment:  # fmt: skip
-    """Assign (or re-assign) a profile to a target; the governed recordings are marked dirty; history
-    ``profile_assigned``. A profile that needs review can't be assigned (409)."""
+def assign(db: Session, user: User, profile_id: uuid.UUID | None, target_kind: str, target_id: uuid.UUID | None, *,
+           priority: int = 0) -> QualityProfileAssignment | None:  # fmt: skip
+    """Assign (or re-assign) a profile to a target (``profile_id`` None removes the target's assignment; returns
+    None then); the governed recordings are marked dirty; history ``profile_assigned``. Shared levels need
+    ``quality.manage``; a profile that needs review can't be assigned (409)."""
     not_built("Quality profile assignments")
 
 

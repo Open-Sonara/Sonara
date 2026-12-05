@@ -57,10 +57,24 @@ _ASSIGNMENTS = (
     " SELECT 1 FROM quality_profile_assignments WHERE target_kind = :k AND target_id = :t)",
     "UPDATE quality_profile_assignments SET target_id = :t WHERE target_kind = :k AND target_id = :s",
 )
+# When either side had a profile assigned, the recordings of both (the callers may already have moved the links to
+# the target) may now resolve to another profile: assessed again. Nothing to do when neither had one.
 _ALBUM = (
     *_ASSIGNMENTS,
-    # the album's recordings may now resolve to another profile
-    "UPDATE recording_quality_status SET dirty = true WHERE track_id IN (SELECT id FROM tracks WHERE album_id = :s)",
+    "UPDATE recording_quality_status SET dirty = true WHERE track_id IN (SELECT id FROM tracks WHERE album_id IN"
+    " (:s, :t)) AND EXISTS (SELECT 1 FROM quality_profile_assignments WHERE target_kind = :k AND target_id = :t)",
+)
+_ARTIST = (
+    *_ASSIGNMENTS,
+    "UPDATE recording_quality_status SET dirty = true WHERE track_id IN (SELECT track_id FROM track_artists WHERE"
+    " artist_id IN (:s, :t)) AND EXISTS (SELECT 1 FROM quality_profile_assignments WHERE target_kind = :k"
+    " AND target_id = :t)",
+)
+_GENRE = (
+    *_ASSIGNMENTS,
+    "UPDATE recording_quality_status SET dirty = true WHERE track_id IN (SELECT track_id FROM track_genres WHERE"
+    " genre_id IN (:s, :t)) AND EXISTS (SELECT 1 FROM quality_profile_assignments WHERE target_kind = :k"
+    " AND target_id = :t)",
 )
 
 
@@ -83,12 +97,12 @@ def on_album_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> N
 
 def on_artist_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
     """Artist ``source`` is about to be merged into ``target`` and deleted."""
-    _run(db, _ASSIGNMENTS, source_id, target_id, "artist")
+    _run(db, _ARTIST, source_id, target_id, "artist")
 
 
 def on_genre_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
     """Genre ``source`` is about to be merged into ``target`` and deleted."""
-    _run(db, _ASSIGNMENTS, source_id, target_id, "genre")
+    _run(db, _GENRE, source_id, target_id, "genre")
 
 
 __all__ = ["on_album_merge", "on_artist_merge", "on_genre_merge", "on_track_merge"]

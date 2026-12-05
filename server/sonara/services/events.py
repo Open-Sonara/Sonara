@@ -38,9 +38,14 @@ TYPES = (
     # Phase 35 (Sonara Collections): throttled progress snapshots of scans, previews and completions, completeness
     # changes (batched per run), review queue and monitoring changes; never one event per requirement
     "collection.progress", "collection.updated", "collection.review_changed", "collection.monitoring_changed",
+    # Phase 36 (Sonara Quality): throttled job progress, job state changes, status changes of recordings (batched),
+    # candidates and the review queue, backups (services/quality/events.py)
+    "quality.progress", "quality.job_updated", "quality.status_changed", "quality.candidates_changed",
+    "quality.review_changed", "quality.backup_updated",
 )  # fmt: skip
 CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playlist": "playlists:read",
-                  "download": "downloads:read", "workspace": "library:read", "collection": "library:read"}  # fmt: skip
+                  "download": "downloads:read", "workspace": "library:read", "collection": "library:read",
+                  "quality": "library:read"}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

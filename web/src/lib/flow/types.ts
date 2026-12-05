@@ -136,7 +136,9 @@ export type FlowFieldType =
   | "storage_location"
   /** Sonara Collections (Phase 35): a collection the person can see, or a collection profile they can use. */
   | "collection"
-  | "collection_profile";
+  | "collection_profile"
+  /** Sonara Quality (Phase 36): a quality profile the person can use (official, server or their own). */
+  | "quality_profile";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

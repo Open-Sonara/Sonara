@@ -8,8 +8,8 @@ file, job, backup, candidate, profile) and plain quality values, never file path
 :data:`MAX_IDS` ids. Byte checksums of storage copies stay ``storage.integrity_failed``; regenerated variants stay
 ``storage.variant_generated``; database backups stay ``backup.completed``.
 
-Real-time events go to everyone holding ``quality.use`` (and modules' service accounts granted ``library:read``).
-They are snapshots: :func:`progress` sends at most one every :data:`PROGRESS_EVERY_S` seconds per job; clients that
+Real-time events go to the people holding ``quality.use`` (channel permission; API keys also need the channel's
+scope ``library:read``). Modules follow Quality through the hook events, not the real-time channel. They are snapshots: :func:`progress` sends at most one every :data:`PROGRESS_EVERY_S` seconds per job; clients that
 reconnect refetch the REST state.
 """
 
@@ -90,18 +90,16 @@ def emit(db: Session, event_type: str, payload: dict[str, Any]) -> None:
 
 
 def quality_users(db: Session) -> list[uuid.UUID]:
-    """Everyone who holds ``quality.use`` (active people), and the service accounts of enabled modules granted
-    ``library:read`` (the channel's scope)."""
+    """Everyone who holds ``quality.use`` (active people): the ``quality`` channel's audience."""
     from sonara.models import Permission, Role, RolePermission, User, UserRole
 
-    people = list(db.scalars(
+    return list(db.scalars(
         select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
         .join(RolePermission, RolePermission.role_id == Role.id)
         .join(Permission, Permission.code == RolePermission.permission_code)
         .join(User, User.id == UserRole.user_id)
         .where(Permission.code == "quality.use", User.is_active.is_(True), User.kind == "person").distinct()
     ))  # fmt: skip
-    return people + realtime._granted_accounts(db, "library:read")
 
 
 def publish(db: Session, event_type: str, payload: dict[str, Any], *,

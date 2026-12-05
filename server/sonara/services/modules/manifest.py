@@ -196,6 +196,28 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "album.incomplete": ("system", "library:read"),
     "album.liked": ("user", "library:read"),
     "artist.liked": ("user", "library:read"),
+    # Phase 36 (Sonara Quality): analysis, integrity, compliance with quality profiles, upgrades, backups of replaced
+    # assets and rollbacks; all about shared assets (system), stable ids only (services/quality/events.py)
+    "quality.analysis_completed": ("system", "library:read"),
+    "quality.analysis_failed": ("system", "library:read"),
+    "quality.integrity_failed": ("system", "library:read"),
+    "quality.suspected_transcode": ("system", "library:read"),
+    "quality.profile_violation": ("system", "library:read"),
+    "quality.target_achieved": ("system", "library:read"),
+    "quality.fallback_accepted": ("system", "library:read"),
+    "quality.fallback_available": ("system", "library:read"),
+    "quality.upgrade_available": ("system", "library:read"),
+    "quality.approval_required": ("system", "library:read"),
+    "quality.upgrade_started": ("system", "library:read"),
+    "quality.upgrade_completed": ("system", "library:read"),
+    "quality.upgrade_failed": ("system", "library:read"),
+    "quality.preferred_changed": ("system", "library:read"),
+    "quality.backup_created": ("system", "library:read"),
+    "quality.backup_failed": ("system", "library:read"),
+    "quality.backup_expiring": ("system", "library:read"),
+    "quality.backup_expired": ("system", "library:read"),
+    "quality.backup_quota_reached": ("system", "library:read"),
+    "quality.rollback_completed": ("system", "library:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

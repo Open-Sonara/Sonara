@@ -2788,6 +2788,88 @@ A missing recording is one per expected recording (its identity), shared by ever
 
 ---
 
+## Sonara Quality (Phase 36; `quality.use`, shared assets and profiles: `quality.manage`)
+
+Sonara Quality knows how each recording is encoded, whether its files are intact, whether a lossless file is really lossless, and which better versions exist — and replaces audio only through a staged, verified, reversible pipeline. Analysis, verification and classification never change or delete audio. Everything that acts on its own (library scans, monitoring, automatic upgrades, backup maintenance, automatic cleanup) is off until an administrator turns it on (settings group `quality`). API keys use `library:read` / `library:write` for `/quality`, `/audio-files` and the `/tracks/{id}/…` routes below.
+
+Parts of Phase 36 that aren't built yet answer **`501 not_supported`** (`details.feature`); the web app lists only the pages that work. Other codes:
+
+| Code | Status | When |
+|------|--------|------|
+| `not_supported` | 501 | That part of Quality isn't built yet, or a ready preview whose kind has no confirmer yet. |
+| `quality_conflict` | 409 | The operation can't run now (`details.reason`: another upgrade or rollback of the track is active, no backup location, …). |
+| `conflict` | 409 | Cancelling, pausing or resuming a job in the wrong state; confirming a preview that isn't ready or expired. |
+| `forbidden` | 403 | Missing `quality.use`, or `quality.manage` for a change to shared assets or profiles (`details.missing`). |
+
+Lists use cursor pagination (`{ items, next_cursor }`, newest first; cursors are opaque). Operations that start work answer **202** with `{ job }` (a quality job, below). Recordings are tracks (`/tracks/{id}`); assets are audio files (`/audio-files/{id}`). Responses never carry file paths, credentials or signed URLs; claimed qualities (tags, headers, provider metadata) are labelled claimed until measured, and estimates are labelled estimates.
+
+### Who may do what
+
+- `quality.use` (admin, library_manager, user): see quality information, analyse and verify individual recordings, keep personal quality profiles, request upgrades, monitor recordings, follow their own jobs.
+- `quality.manage` (admin, library_manager): shared and system profiles and assignments, approving upgrades and anything that changes a shared file (the preferred asset, rollbacks, cancelling upgrades), bulk verification, authenticity overrides, pinned masterings, backups (verify, restore, delete, cleanup), storage optimization previews, the monitoring budget; sees every quality job.
+- The settings group `quality` needs `system.manage`.
+
+### Quality jobs (implemented)
+
+`GET /quality/jobs?kind=&state=&track_id=&active=&limit=&cursor=` (your jobs; every job with `quality.manage`), `GET /quality/jobs/{id}`, `POST /quality/jobs/{id}/cancel`, `/pause` (queued and waiting jobs pause at once, running ones at their next checkpoint: `pausing`), `/resume`, `POST /quality/jobs/{id}/confirm` (202: confirm a `ready` preview — backup cleanup, storage optimization). Job: `{ id, kind (analyze | analyze_scan | verify | verify_scan | spectrogram | classify | search | upgrade | rollback | backup | backup_verify | backup_cleanup | variant_refresh | optimize_preview | report), state (queued | running | pausing | paused | waiting | ready | completed | failed | cancelled), step (validating | acquiring | staged | verifying | analyzing | matching | comparing | awaiting_approval | backing_up | registering | switching | confirming | refreshing | restoring | finishing | undoing), waiting_for (approval | backup_location | backup_capacity | storage | window | budget | acquisition), track_id, audio_file_id, candidate_id, created_by_id, progress, params, result, error, attempts, next_attempt_at, expires_at, created_at, started_at, finished_at, updated_at }`. Asking for the same work twice returns the active job; one upgrade or rollback per recording at a time.
+
+### Analysis and integrity
+
+- `GET /audio-files/{id}/analysis`: technical facts (actual codec, sample rate, bit depth, bitrate with provenance), loudness, diagnostics, the authenticity verdict with its confidence and signals.
+- `GET /audio-files/{id}/integrity?limit=`: the file's verifications, newest first.
+- `GET /audio-files/{id}/spectrogram?start_ms=&end_ms=&width=&height=`: a PNG (cached), or 202 with `{ job }` while it renders.
+- `PUT /audio-files/{id}/authenticity` (`quality.manage`): `{ verdict | null, note }` overrides (or clears) the verdict; recorded in history.
+- `POST /tracks/{id}/quality/analyze` (202): `{ audio_file_ids: [] }` (empty: every present file of the track).
+- `POST /tracks/{id}/quality/verify` (202): `{ level, audio_file_ids: [] }`; levels `metadata`, `container`, `partial_decode`, `full_decode` (default), `checksum`, `comprehensive`.
+- `POST /quality/verify` (202, `quality.manage`): `{ level (default partial_decode), track_ids: [] }` (empty: the library), run within the window and budget.
+- `GET /quality/health`, `GET /quality/analysis/queue`, `GET /quality/suspected-transcodes`, `GET /quality/integrity-failures`: Audio Health, the analysis queue, suspected transcodes and corrupted recordings (paged). "Couldn't read" (an outage) is never reported as corruption.
+
+### Profiles, assignments and status
+
+- `GET /quality/profiles` (`{ items }`: officials, system profiles and your own), `POST /quality/profiles` (201; `scope` `system` needs `quality.manage`), `POST /quality/profiles/import` (201; a portable profile, marked for review), `POST /quality/profiles/preview` (how the library would classify: counts, not assessable apart).
+- `GET` / `PATCH` / `DELETE /quality/profiles/{id}` (officials are read-only; `version` bumps on change), `POST /quality/profiles/{id}/copy` (201), `POST /quality/profiles/{id}/review`, `GET /quality/profiles/{id}/export` (the portable form, the content of a `quality_profile` template).
+- `GET /quality/assignments?target_kind=&target_id=&profile_id=`, `PUT /quality/assignments` (`quality.manage`): `{ target_kind (server | library_root | genre | artist | album | track | collection), target_id, profile_id | null, priority }`; `DELETE /quality/assignments/{id}` (`quality.manage`).
+- `GET /quality/effective?track_id=…` (repeat up to 200): `{ <track id>: { profile_id, name, version, source, shared, limited } }`.
+- `GET /tracks/{id}/quality`: the recording's status (tier, compliance, dimensions with provenance, flags) and effective profile. `PUT /tracks/{id}/quality/profile` (`quality.manage`): `{ profile_id | null }`. `POST /tracks/{id}/quality/accept-fallback`: `{ permanent }` (accept the current asset permanently, or undo). `POST /tracks/{id}/quality/approve-fallback`: approve a temporary fallback (it stays monitored).
+
+### Upgrades, watchlist and review
+
+- `GET /quality/upgrades?state=&track_id=&source=&open_only=&limit=&cursor=` (Available Upgrades: candidates), `GET /quality/upgrades/{id}` (`{id}` is always the candidate id; its jobs are listed by `GET /quality/jobs?kind=upgrade`).
+- `POST /quality/upgrades/{id}/approve` (202, `quality.manage`: starts the upgrade), `POST /quality/upgrades/{id}/reject` (`{ permanently, reason }`), `POST /quality/upgrades/{id}/cancel` (`quality.manage`: undoes what the upgrade started).
+- `GET /quality/fallbacks`, `GET /quality/watchlist?status=&reason=&collection_id=`, `GET /quality/reviews?reason=`, `POST /quality/reviews/{id}`: `{ decision (approve | reject | reject_permanently | keep_both | use_for_collection), collection_id, note }` (decisions that change shared files need `quality.manage`).
+- `GET /quality/monitoring/budget` (`quality.manage`): searches used and left today.
+- `GET /tracks/{id}/quality/candidates?open_only=`, `POST /tracks/{id}/quality/search-upgrades` (202), `POST /tracks/{id}/quality/request-upgrade` (`{ profile_id, target_tier_rank }`), `PUT /tracks/{id}/quality/monitor` (`{ mode: manual | auto }`) / `DELETE` (204), `PUT /tracks/{id}/quality/pinned-mastering` (`quality.manage`; `{ mastering | null }`).
+
+### Assets, rollback and backups
+
+- `GET /tracks/{id}/audio-files?include_retired=`: the recording's assets (preferred, primary, retired ones and their backups).
+- `PUT /tracks/{id}/preferred-audio-file` (`quality.manage`): `{ audio_file_id | null }` (null: the ranking decides).
+- `GET /tracks/{id}/quality/rollback-preview?backup_id=&audio_file_id=`, `POST /tracks/{id}/quality/rollback` (202, `quality.manage`): `{ backup_id, audio_file_id, retire_current }`.
+- `GET /quality/backups?state=&track_id=`, `GET /quality/backups/{id}`, `POST /quality/backups/{id}/verify` (202), `POST /quality/backups/{id}/restore` (202), `DELETE /quality/backups/{id}?confirm=` (204; protected backups need `confirm=true`), `POST /quality/backups/cleanup-preview` (202: a `backup_cleanup` preview job; confirm it with `POST /quality/jobs/{id}/confirm`). Backup changes need `quality.manage`. "Protected" is enforced by Sonara, not by a provider's object lock.
+
+### Streaming and storage
+
+- `GET` / `HEAD /audio-files/{id}/stream?quality=` (`quality.use` and `library.stream`): one specific asset of a recording (never a retired asset or a backup-only copy).
+- `GET /quality/optimization` (Storage Optimization), `POST /quality/optimization/preview` (202, `quality.manage`): `{ action, filters }`, a preview job to confirm.
+
+### Overview, history and comparison
+
+- `GET /quality/overview?library_root_id=&artist_id=&album_id=&collection_id=&codec=&tier_kind=&location_id=`: the Quality center's metrics, each `{ available, value }`.
+- `GET /quality/history?track_id=&action=&actor_id=&outcome=&verified=&since=&until=&limit=&cursor=`, `GET /quality/history/export?format=csv|json&…` (streamed; no paths), `GET /tracks/{id}/quality/history`.
+- `GET /quality/compare?audio_file_id=…` (2–6 assets): side by side, claimed and measured values labelled.
+
+### Events
+
+- Hook events (modules, event webhooks, Flow triggers, group "Quality"; every one `system` scope, modules need `library:read`): `quality.analysis_completed`, `quality.analysis_failed`, `quality.integrity_failed`, `quality.suspected_transcode`, `quality.profile_violation`, `quality.target_achieved`, `quality.fallback_accepted`, `quality.fallback_available`, `quality.upgrade_available`, `quality.approval_required`, `quality.upgrade_started`, `quality.upgrade_completed`, `quality.upgrade_failed`, `quality.preferred_changed`, `quality.backup_created`, `quality.backup_failed`, `quality.backup_expiring`, `quality.backup_expired`, `quality.backup_quota_reached`, `quality.rollback_completed`. Payloads carry ids (a quality job is `quality_job_id`) and plain quality values; bulk work sends one event with `count` and at most 100 ids. Upgrades never fire `track.imported`.
+- Real-time (`/ws`, `/events`), channel `quality` (`quality.use`; API keys `library:read`): `quality.progress` (throttled job snapshots), `quality.job_updated`, `quality.status_changed` (batched `{ track_ids, count }`), `quality.candidates_changed`, `quality.review_changed`, `quality.backup_updated`. After a reconnect, refetch the REST state.
+- Notifications: category `quality` (`quality.use`).
+
+### Settings group `quality` (`system.manage`)
+
+`GET` / `PUT /settings/quality`: `{ "probe_on_import": true, "analysis_scan_enabled": false, "verification_scan_enabled": false, "analyze_non_primary": true, "window_start": "01:00", "window_end": "06:00", "timezone": "UTC", "max_concurrency": 1, "max_minutes_per_run": 60, "max_files_per_run": 500, "max_temp_gb": 5, "low_priority": true, "verification": { "acquisition": "container", "upgrade_candidate": "full_decode", "library_scan": "partial_decode", "restore": "full_decode" }, "spectrogram_cache_mb": 512, "monitoring_enabled": false, "searches_per_run": 20, "searches_per_day": 200, "search_backoff_hours": 24, "max_backoff_days": 30, "max_search_attempts": 10, "auto_upgrade_enabled": false, "inbox_candidates_to_review": false, "replacement_default": "replace_with_backup", "replace_without_backup_allowed": false, "backup_maintenance_enabled": false, "backup_retention": "90d", "backup_retention_days": 90, "backup_keep_versions": 1, "backup_protection": "protected", "backup_quota_gb": 0, "backup_verify_interval_days": 30, "backup_expiring_notice_days": 7, "automatic_cleanup": false, "cleanup_confirm_over": 20, "alternate_asset_fallback": true, "digest_frequency": "off", "notification_min_severity": "info", "history_days": 0 }`. The window is both-or-neither (HH:MM; may cross midnight); `replace_without_backup` can be the default only when allowed; `history_days` is 0 (forever) or at least 30. Saving turns the schedules `quality.run` (scans), `quality.monitor`, `quality.backups` and `quality.digest` on or off; `quality.reconcile` always runs and costs one lookup until Quality is used.
+
+---
+
 ## Planned endpoints
 
 | Area | Endpoints | Phase |

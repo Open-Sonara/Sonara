@@ -11,7 +11,7 @@ and the person's fields. To describe a new event::
                    "An album appeared in the library for the first time.")
 
 and add it to ``HOOK_EVENTS`` with an emission point (``hooks.emit(db, "album.added", {...})``). Groups follow the
-specification: Library, Acquisition, Playback, User, System (and Collections, Phase 35). ``resolves=False`` keeps
+specification: Library, Acquisition, Playback, User, System (and Collections, Phase 35; Quality, Phase 36). ``resolves=False`` keeps
 entity fields out of ``produces`` when the ids name something already gone (``track.removed``).
 """
 
@@ -134,6 +134,7 @@ def describe_event(
 T, N, B, D, L, BY = "text", "number", "boolean", "date", "list", "bytes"
 LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playback", "User", "System"
 COLLECTIONS = "Collections"  # Phase 35
+QUALITY = "Quality"  # Phase 36
 
 for _event, _label, _group, _payload, _description in (
     # Library
@@ -435,6 +436,86 @@ for _event, _label, _group, _payload, _description in (
      "unavailable file never counts."),
     ("album.liked", "Album liked", USER, {"album_id": T}, "You added an album to your favorites."),
     ("artist.liked", "Artist liked", USER, {"artist_id": T}, "You added an artist to your favorites."),
+    # Phase 36 (Sonara Quality). Quality job ids are quality_job_id (job_id names a download). Bulk runs send one
+    # event with count and at most 100 ids (track_ids, backup_ids) and no single track_id.
+    ("quality.analysis_completed", "Audio analysis completed", QUALITY,
+     {"track_id": T, "audio_file_id": T, "quality_job_id": T, "authenticity": T, "lossless": B, "count": N,
+      "track_ids": L},
+     "Sonara measured an audio file (loudness, peaks, spectrum, effective bit depth…). authenticity is the verdict "
+     "(no_indicators, possible_lossy_origin, likely_lossy_origin, confirmed_by_source or not_assessable). A scan "
+     "sends one event with count and track_ids."),
+    ("quality.analysis_failed", "Audio analysis failed", QUALITY,
+     {"track_id": T, "audio_file_id": T, "quality_job_id": T, "reason": T, "count": N, "track_ids": L},
+     "An audio file couldn't be analysed (reason such as undecodable or unsupported). A storage outage never "
+     "counts: the analysis waits and tries again."),
+    ("quality.integrity_failed", "Audio integrity check failed", QUALITY,
+     {"track_id": T, "audio_file_id": T, "level": T, "failure": T, "trigger": T, "quality_job_id": T},
+     "Verification found a damaged audio file (failure such as decode_errors, truncated, audio_md5_mismatch; level "
+     "container, partial_decode, full_decode or comprehensive). A file that couldn't be read because storage was "
+     "unavailable never counts. Byte checksums of storage copies are Storage's own event."),
+    ("quality.suspected_transcode", "Suspected transcode found", QUALITY,
+     {"track_id": T, "audio_file_id": T, "verdict": T, "confidence": N, "codec": T},
+     "Analysis suggests a lossless file came from a lossy source (verdict likely_lossy_origin; confidence in %). A "
+     "heuristic: nothing is changed or deleted because of it."),
+    ("quality.profile_violation", "Recording below its quality profile", QUALITY,
+     {"track_id": T, "profile_id": T, "compliance": T, "previous_compliance": T, "tier_key": T, "count": N,
+      "track_ids": L},
+     "A recording's best asset no longer meets the minimum of its quality profile (compliance below_minimum). Fires "
+     "when it becomes so, not on every check."),
+    ("quality.target_achieved", "Quality target reached", QUALITY,
+     {"track_id": T, "profile_id": T, "tier_key": T, "audio_file_id": T},
+     "A recording reached the quality its profile wants (its preferred tier); monitoring for it stops."),
+    ("quality.fallback_accepted", "Quality fallback accepted", QUALITY,
+     {"track_id": T, "audio_file_id": T, "tier_key": T, "permanent": B},
+     "Someone accepted a recording's lower-quality asset (permanent: stop looking for better; otherwise keep it as a "
+     "temporary fallback while monitoring continues)."),
+    ("quality.fallback_available", "Quality fallback available", QUALITY,
+     {"track_id": T, "candidate_id": T, "tier_key": T, "tier_kind": T},
+     "Nothing at the preferred quality was found, but an acceptable or temporary alternative was (tier_kind "
+     "acceptable or temporary)."),
+    ("quality.upgrade_available", "Quality upgrade available", QUALITY,
+     {"track_id": T, "candidate_id": T, "source": T, "provider": T, "tier_key": T, "current_tier_key": T,
+      "requires_approval": B},
+     "A better asset of a recording was found (source provider, inbox, library, duplicate or module). Qualities from "
+     "providers are what they claim until the file is downloaded and measured."),
+    ("quality.approval_required", "Quality upgrade needs approval", QUALITY,
+     {"track_id": T, "candidate_id": T, "quality_job_id": T, "reason": T},
+     "An upgrade waits for a person (reason such as mastering_unknown, low_confidence, profile or "
+     "ask_before_fallback)."),
+    ("quality.upgrade_started", "Quality upgrade started", QUALITY,
+     {"track_id": T, "candidate_id": T, "quality_job_id": T, "strategy": T, "automatic": B},
+     "Sonara started replacing or adding an asset (strategy keep_both, replace_with_backup …)."),
+    ("quality.upgrade_completed", "Quality upgrade completed", QUALITY,
+     {"track_id": T, "candidate_id": T, "quality_job_id": T, "audio_file_id": T, "previous_audio_file_id": T,
+      "strategy": T, "tier_key": T, "previous_tier_key": T, "verified": B},
+     "A verified better asset is now the recording's preferred one (the track, its likes, playlists and history "
+     "stay). Upgrades never fire track.imported."),
+    ("quality.upgrade_failed", "Quality upgrade failed", QUALITY,
+     {"track_id": T, "candidate_id": T, "quality_job_id": T, "step": T, "reason": T},
+     "An upgrade stopped (step where it stopped; reason). The current asset and everything linked to it stay "
+     "exactly as they were."),
+    ("quality.preferred_changed", "Preferred asset changed", QUALITY,
+     {"track_id": T, "audio_file_id": T, "previous_audio_file_id": T, "reason": T},
+     "The asset a recording plays changed (reason upgrade, manual or rollback)."),
+    ("quality.backup_created", "Audio backup created", QUALITY,
+     {"backup_id": T, "track_id": T, "audio_file_id": T, "location_id": T, "size_bytes": BY},
+     "A replaced asset was copied to backup storage and its checksum verified."),
+    ("quality.backup_failed", "Audio backup failed", QUALITY,
+     {"backup_id": T, "track_id": T, "audio_file_id": T, "reason": T},
+     "A backup couldn't be made or verified (reason such as no_backup_location, no_capacity, checksum_mismatch). "
+     "Nothing that needed it was replaced."),
+    ("quality.backup_expiring", "Audio backups expiring", QUALITY,
+     {"count": N, "backup_ids": L, "expires_before": D},
+     "Backups of replaced assets reach the end of their retention soon."),
+    ("quality.backup_expired", "Audio backups expired", QUALITY,
+     {"count": N, "backup_ids": L, "deleted": B},
+     "Backups reached the end of their retention (deleted true when automatic cleanup removed them)."),
+    ("quality.backup_quota_reached", "Audio backup quota reached", QUALITY,
+     {"location_id": T, "used_bytes": BY, "quota_bytes": BY},
+     "Backup storage is full: replacements that need a backup wait until there is room."),
+    ("quality.rollback_completed", "Previous asset restored", QUALITY,
+     {"track_id": T, "quality_job_id": T, "audio_file_id": T, "previous_audio_file_id": T, "backup_id": T},
+     "A recording's previous asset was brought back from its backup and is preferred again."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

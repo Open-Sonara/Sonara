@@ -56,8 +56,8 @@ def promote(db: Session, track: Track, audio: AudioFile, *, job: QualityJob | No
 
 def set_preferred(db: Session, user: User, track_id: uuid.UUID, audio_file_id: uuid.UUID | None) -> Track:
     """A person chooses the preferred asset (``PUT /tracks/{id}/preferred-audio-file``; None clears the pin and lets
-    the ranking decide). Shared assets: ``quality.manage``. Only present, non-retired assets of the track; history
-    ``preference_changed``; ``quality.preferred_changed``."""
+    the ranking decide). The route requires ``quality.manage`` (tracks are shared). Only present, non-retired assets
+    of the track; history ``preference_changed``; ``quality.preferred_changed``."""
     not_built("Quality assets")
 
 

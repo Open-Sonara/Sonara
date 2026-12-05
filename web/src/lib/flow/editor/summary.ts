@@ -26,6 +26,7 @@ const ENTITY_TYPES = new Set([
   "storage_location",
   "collection",
   "collection_profile",
+  "quality_profile",
   "users",
 ]);
 

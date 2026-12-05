@@ -29,6 +29,13 @@ from sonara.api.v1 import (
     playlists,
     providers,
     public,
+    quality,
+    quality_analysis,
+    quality_automation,
+    quality_lifecycle,
+    quality_profiles,
+    quality_streaming,
+    quality_upgrades,
     recognition,
     recommendations,
     rewind,
@@ -111,6 +118,14 @@ for module in (
     collections_monitoring,
     collection_profiles,
     collections_missing,
+    # Phase 36 (Sonara Quality): one router per area (foundation jobs + QX, QA, QP, QU, QL, QS, QC)
+    quality,
+    quality_analysis,
+    quality_profiles,
+    quality_upgrades,
+    quality_lifecycle,
+    quality_streaming,
+    quality_automation,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

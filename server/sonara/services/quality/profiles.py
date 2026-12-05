@@ -115,9 +115,17 @@ def parse_portable(content: dict[str, Any]) -> dict[str, Any]:
 
 
 def import_portable(db: Session, user: User, content: dict[str, Any], *, origin: str = "import",
-                    name: str | None = None) -> tuple[QualityProfile, list[str]]:  # fmt: skip
-    """Create a personal profile from a portable one, ``needs_review`` true; returns (profile, review notes) like
-    ``collections.profiles.import_portable`` (``templates.apply`` calls it with origin "template")."""
+                    name: str | None = None) -> tuple[QualityProfile, dict[str, Any]]:  # fmt: skip
+    """Create a personal profile from a portable one, ``needs_review`` true; returns (profile, review) like
+    ``collections.profiles.import_portable`` (the review says what was stripped or turned off, with
+    ``needs_review``; ``templates.apply`` calls it with origin "template")."""
+    not_built("Quality profiles")
+
+
+def preview(db: Session, user: User, settings: dict[str, Any], *, sample: int = 2000) -> dict[str, Any]:
+    """How the library would classify under ``settings`` (``POST /quality/profiles/preview``): counts per tier and
+    compliance over up to ``sample`` recordings, ``{"counts", "not_assessable", "sampled", "total"}`` (honest
+    counts: not assessable is its own number)."""
     not_built("Quality profiles")
 
 
@@ -145,6 +153,7 @@ __all__ = [
     "get",
     "import_portable",
     "parse_portable",
+    "preview",
     "review",
     "update",
     "validate_settings",

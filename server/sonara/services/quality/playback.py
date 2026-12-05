@@ -47,6 +47,16 @@ def select(db: Session, user: User, track: Track, *, network: str | None = None,
     not_built("Quality playback selection")
 
 
+def stream(
+    db: Session, user: User, audio_file_id: uuid.UUID, request: Any, *, quality: str | None = None
+) -> Any:
+    """``GET /audio-files/{id}/stream``: a response streaming one specific non-retired asset (QX's comparison and
+    blind tests; ``quality.use`` + ``library.stream``), through ``streaming.respond``'s machinery (ranges,
+    transcoding, Phase 34 budgets) with :func:`select`'s ``audio_file_id``. Never a retired asset or a backup-only
+    copy unless the caller may manage Quality."""
+    not_built("Quality asset streaming")
+
+
 def delivered(choice: PlaybackChoice, *, codec: str | None, transcoded_quality: str | None, network: str | None,
               bit_depth: int | None = None, sample_rate_hz: int | None = None) -> dict[str, Any]:  # fmt: skip
     """The ``listening_events.delivered`` document: ``{"audio_file_id", "codec", "bit_depth", "sample_rate_hz",
@@ -54,4 +64,4 @@ def delivered(choice: PlaybackChoice, *, codec: str | None, transcoded_quality: 
     not_built("Quality delivery capture")
 
 
-__all__ = ["ADAPTIVE_MODES", "PlaybackChoice", "delivered", "select"]
+__all__ = ["ADAPTIVE_MODES", "PlaybackChoice", "delivered", "select", "stream"]

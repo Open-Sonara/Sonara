@@ -59,7 +59,7 @@ MAX_FILE = 2 * 1024 * 1024
 # pickers whose values are ids of things stored on this server (or a person's): never exported
 STORED_FIELDS = frozenset({"notification_webhook", "device", "playlist", "playlist_folder", "user", "users",
                            "library_root", "workflow", "subscription", "storage_location", "collection",
-                           "collection_profile"})  # fmt: skip
+                           "collection_profile", "quality_profile"})  # fmt: skip
 # settings that hold such an id whatever their field type: whom a system workflow's action acts for, a subscription
 STORED_KEYS = frozenset({"as_user", "subscription_id"})
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")

@@ -16,7 +16,9 @@ as Sonara's own forms and creates something you then own and can change:
   needs ``collections.use``;
 * ``collection`` — a collection definition (``content`` is a portable collection file,
   ``services/collections/portable.py``), created paused, with monitoring and acquisition off, for review; needs
-  ``collections.use``.
+  ``collections.use``;
+* ``quality_profile`` — a Sonara Quality profile (``content`` is a portable quality profile,
+  ``services/quality/profiles.py``), created as your own personal profile marked for review; needs ``quality.use``.
 
 Nothing in a template runs code, and nothing is applied without a person asking.
 """
@@ -33,10 +35,11 @@ from sonara.models import User
 from sonara.services.modules import manifest as mf
 
 KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-         "collection")  # fmt: skip
+         "collection", "quality_profile")  # fmt: skip
 PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
                "organization": "system.manage", "inbox_rules": "system.manage", "workflow": "flow.use",
-               "collection_profile": "collections.use", "collection": "collections.use"}  # fmt: skip
+               "collection_profile": "collections.use", "collection": "collections.use",
+               "quality_profile": "quality.use"}  # fmt: skip
 
 
 class TemplateManifest(BaseModel):
@@ -45,7 +48,7 @@ class TemplateManifest(BaseModel):
     id: str = Field(max_length=64)
     type: Literal["template"] = "template"
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-                  "collection"]  # fmt: skip
+                  "collection", "quality_profile"]  # fmt: skip
     name: str = Field(min_length=1, max_length=100)
     version: str = Field(max_length=32)
     author: str = Field(default="", max_length=200)
@@ -105,6 +108,10 @@ def validate(data: Any) -> TemplateManifest:
         from sonara.services.collections import portable as collection_portable
 
         collection_portable.parse_file(manifest.content)  # a portable collection file this server reads
+    elif manifest.kind == "quality_profile":
+        from sonara.services.quality import profiles as quality_profiles
+
+        quality_profiles.parse_portable(manifest.content)  # a portable quality profile this server reads
     return manifest
 
 
@@ -142,6 +149,14 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
 
         collection, review = collection_portable.import_file(db, user, content, origin="template", name=title)
         return {"kind": "collection", "collection_id": str(collection.id), "name": collection.name,
+                "review": review}  # fmt: skip
+    if manifest.kind == "quality_profile":
+        from sonara.services.quality import profiles as quality_profiles
+
+        quality_profile, review = quality_profiles.import_portable(
+            db, user, content, origin="template", name=title
+        )
+        return {"kind": "quality_profile", "profile_id": str(quality_profile.id), "name": quality_profile.name,
                 "review": review}  # fmt: skip
     if manifest.kind == "layout":
         from sonara.services import workspace

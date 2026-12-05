@@ -19,6 +19,7 @@ Strategies (``settings.replacement`` of the effective profile, or the server's `
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
@@ -43,8 +44,9 @@ def start(db: Session, candidate: QualityUpgradeCandidate, *, user: User | None,
     not_built("Quality upgrades")
 
 
-def cancel(db: Session, user: User, candidate: QualityUpgradeCandidate) -> QualityJob:
-    """Cancel the candidate's active upgrade (undoing what it started); history ``upgrade_cancelled``."""
+def cancel(db: Session, user: User, candidate_id: uuid.UUID) -> QualityJob:
+    """Cancel the candidate's active upgrade (``POST /quality/upgrades/{id}/cancel``; undoing what it started);
+    history ``upgrade_cancelled``. 409 when no upgrade of it is active."""
     not_built("Quality upgrades")
 
 

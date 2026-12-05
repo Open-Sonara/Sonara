@@ -1,6 +1,6 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -10,6 +10,7 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   inbox_rules: "Inbox rules",
   collection_profile: "Collection profile",
   collection: "Collection",
+  quality_profile: "Quality profile",
 };
 
 /** Plural headings for the kind filter. */
@@ -22,6 +23,7 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "inbox_rules", label: "Inbox rules" },
   { value: "collection_profile", label: "Collection profiles" },
   { value: "collection", label: "Collections" },
+  { value: "quality_profile", label: "Quality profiles" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -37,6 +39,7 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   inbox_rules: "system.manage",
   collection_profile: "collections.use",
   collection: "collections.use",
+  quality_profile: "quality.use",
 };
 
 /** What applying a template of this kind creates. */
@@ -48,6 +51,7 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   inbox_rules: "Applying adds these Inbox rules to the existing ones (rules with the same name are skipped).",
   collection_profile: "Applying adds the profile to your collection profiles, with automatic acquisition off, for you to review.",
   collection: "Applying creates a paused collection for you, with monitoring and acquisition off, for you to review. No music is downloaded.",
+  quality_profile: "Applying adds the profile to your personal quality profiles, assigned to nothing, for you to review.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -144,6 +148,8 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
       const id = (result as TemplateApplyResult & { collection_id?: string }).collection_id;
       return { href: id ? `/collections/${id}` : "/collections", label: "Open the collection", message: `Created the collection ${name}. Review it before you turn anything on.` };
     }
+    case "quality_profile":
+      return { href: "/quality/profiles", label: "Open your quality profiles", message: `Added the quality profile ${name}. Review it before you assign it.` };
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }

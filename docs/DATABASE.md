@@ -140,18 +140,20 @@ Other releases a recording appears on (§48.2). A track has one album (`tracks.a
 | relative_path | text | relative to the root; unique per root |
 | size_bytes | bigint | |
 | mtime | timestamptz | change detection |
-| content_hash | bytea null | SHA-256 of the file content (tier 1 duplicates, fingerprint database); computed with the fingerprint, cleared when the file changes |
-| codec / container | text | from FFprobe |
+| content_hash | bytea null | SHA-256 of the file content (tier 1 duplicates, fingerprint database); computed with the fingerprint, cleared when the file changes. Never part of the media key once `media_version` is set (Phase 36) |
+| codec / container | text | from Mutagen, else FFprobe (FFprobe's names normalized to the same vocabulary since Phase 36: `pcm_s24le` → `pcm`, `mov` → `mp4` …) |
 | bitrate_kbps / sample_rate_hz / bit_depth / channels | int null | |
-| lossless | bool | true only for genuinely lossless codecs |
+| lossless | bool | true only for lossless codecs; what it rests on is `lossless_basis` (Phase 36) |
 | replaygain_track_db / replaygain_album_db / peak | real null | |
-| status | text | `present`/`missing`/`unreadable` |
+| status | text | `present`/`missing`/`unreadable`/`retired` (`retired`, Phase 36: an asset Sonara Quality replaced; never primary, scanned or streamed) |
 | missing_since | timestamptz null | |
-| source_id | uuid FK → external_sources null | provenance for acquired files |
+| source_key | varchar(200) null | provenance of acquired files: `<provider>:<kind>:<id>` (e.g. `youtube:video:<id>`); no foreign key (there is no `external_sources` table) |
 | acquired_at | timestamptz null | |
 | tags_raw | jsonb | embedded tags snapshot (for precedence/undo) |
+| status_detail / has_embedded_lyrics / artwork_id | | why a file is unreadable; lyrics in the tags; the embedded picture |
 | object_etag / object_version | text null | Phase 31, remote roots: the object's ETag and version (opaque; never a checksum) |
-| scanned_at | timestamptz | |
+| scanned_at / created_at | timestamptz | |
+| Phase 36 columns | | `superseded_by_id`, `codec_profile`, `bitrate_mode`, `encoder`, `channel_layout`, `lossless_basis`, `integrity_status`, `integrity_level`, `integrity_checked_at`, `metadata_authority`, `media_version`: see Sonara Quality below |
 
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 
@@ -353,28 +355,23 @@ Unique `(task_name, entity_id)` (nulls not distinct).
 | job_key | text | dedupe key; partial unique index where state not in terminal states |
 | state | text | `queued`, `awaiting_approval`, `resolving`, `downloading`, `paused`, `verifying`, `converting`, `extracting_metadata`, `fingerprinting`, `analyzing`, `categorizing`, `importing`, `completed`, `failed`, `cancelled`, `skipped` |
 | failure_kind | text null | `transient`/`unavailable`/`policy`/`invalid`/`disk_full`/`internal` |
-| provider | text | |
-| external_source_id | uuid FK | |
-| import_entry_id / subscription_id | uuid null | |
-| requested_by | uuid FK users null | |
+| provider / source_kind / source_id / source_url | text | what to download: the provider, the kind of source, the provider's id (text, no foreign key) and the link |
+| title / artist / uploader / duration_s / via_playlist_id | | what the provider said about it |
+| import_entry_id / subscription_entry_id / target_playlist_id | uuid null (set null) | |
+| requested_by_id | uuid FK users null (set null) | |
 | priority | smallint | -10..10; the dispatcher starts higher first |
 | automatic | boolean | migration 0048, default false: requested by a Sonara Flow workflow; never skips the authorized sources (`admins_any_source` doesn't apply), whoever owns the workflow |
 | progress / bytes_total / bytes_done / speed_bps / eta_s | | |
 | attempts / max_attempts / next_attempt_at | | |
 | worker_id / heartbeat_at | | |
-| workdir | text null | inside `/data/downloads/.sonara-tmp` |
-| result_audio_file_id | uuid FK null | |
-| error_message | text null | redacted |
+| message | text null | the last progress or (redacted) error message |
+| result_track_id | uuid FK tracks null (set null) | the track the download became; the file is found through the track (there is no `result_audio_file_id`) |
+| result_path / media / result_video_id | | where the result landed, `audio` or `video`, the music video it became |
+| origin | jsonb null | who asked beyond the person (Collections, Sonara Flow, Sonara Quality's upgrades: `{"kind": "quality_upgrade", ...}`) |
+| split | jsonb null | splitting a long download into tracks |
 | created_at / started_at / finished_at / updated_at | | |
 
-### `job_attempts` — Phase 4
-`id`, `job_id`, `attempt`, `started_at`, `finished_at`, `outcome`, `error`.
-
-### `job_events` — Phase 4
-`id`, `job_type`, `job_id`, `level`, `message`, `data jsonb`, `created_at`. Retention-pruned.
-
-### `analysis_jobs` — Phase 6
-Same durable-job pattern for audio analysis: `id`, `audio_file_id`, `job_key`, `state`, `analyzer`, `priority`, `attempts`, `heartbeat_at`, timestamps.
+Downloads work in a temporary folder under `/data/downloads/.sonara-tmp` that isn't stored on the row. There are no `job_attempts`, `job_events` or `analysis_jobs` tables: attempts are counted on the job rows (`attempts`, `message`), progress goes out as real-time events, and audio analysis results live in `audio_features` (Phase 6) and, for Sonara Quality, `audio_analysis_results` (Phase 36).
 
 ### `library_scans` — Phase 2
 `id`, `library_root_id` null (null = all roots), `kind` (`full`/`incremental`), `state` (`queued`/`running`/`completed`/`failed`/`cancelled`), `trigger`, `requested_by_id`, counters (`files_seen`, `files_added`, `files_updated`, `files_unchanged`, `files_missing`, `errors`), `error_samples jsonb`, `attempts`, `worker_id`, `heartbeat_at`, `message`, `created_at`, `started_at`, `finished_at`. Partial unique index allows one active scan per root (or one all-roots scan). Migration 0048: `sub_path` text null (one folder of the root, relative; only files under it are read or marked missing), and `trigger` may also be `automation` (a Sonara Flow workflow).
@@ -950,3 +947,73 @@ Identity strings are built only by `services/collections/keys.py`: `identity_key
 - Collection history actions written by acquisition: `acquisition_requested`, `recording_acquired` (verified), `acquisition_failed`, `duplicate_avoided` (merged), and `requirement_matched` (verified, merged) when an import resolves a missing recording outside a collection's own download. `details`: `missing_recording_id`, `title`, `artist`, `job_id`, `track_id`, `requirement_id`, `reason`, `automatic`.
 - **`followed_artists.overrides jsonb`** (migration 0062, default `{}`): the monitoring settings a person set for this artist (`mode`, `release_types`, `existing`, `future`, `alternatives`, `videos`, `acquisition_mode`, `notify`); everything else is inherited (its profile, the person's library defaults, the server's `collections.monitoring_defaults`). The monitoring columns hold the effective values, so the batched passes read them in SQL. Existing follows get `{}` (all inherited); downgrading drops the column.
 - **`user_preferences.preferences`** keys written by the server (never by `PUT /me/preferences`): `collections` (`defaults`, `default_profile_id`, `enrollment` rules, `events_off`, `declined` — artists never monitored automatically again —, `digest_sent_at`) and `notification_frequency` (`{category: instant | daily | weekly}` for digest categories).
+
+## Sonara Quality — Phase 36 (migration 0067)
+
+Sonara Quality (spec §52) treats a **track as the recording** and its **`audio_files` rows as assets** of it. Analysis, verification and classification never change or delete audio; replacing an asset keeps the old one as a `retired` row whose bytes live in a protected backup copy. The migration adds the permissions `quality.use` (roles admin, library_manager, user) and `quality.manage` (admin, library_manager), the settings group `quality` (everything automatic off), and the built-in version type `alternate_mix` ("Alternate mix", category `release`, same performance; a custom type with that slug becomes the built-in one in place). Tables that reference `tracks` use `CASCADE` (per-recording state) or `SET NULL` (durable records), never `RESTRICT`, and the duplicate, album, artist and genre merges re-key them (`services/quality/merges.py`). Nothing stores a file path or a URL except `audio_backups.original_relative_path`/`object_key` (where the bytes are) and `quality_upgrade_candidates.url` (a provider's public page). Builders of Phase 36 add their columns here.
+
+### Profiles and status
+
+**`quality_profiles`**: ordered quality tiers with per-codec rules, the fallback mode, monitoring, improvement, mastering, integrity and authenticity rules, the replacement strategy and backup references (`settings jsonb`, validated by `services/quality/profiles.py`; never credentials).
+- `id`, `owner_id` (FK users, cascade; null for system profiles), `created_by_id` (set null), `scope` (`personal`, `system`; check `(scope = 'system') = (owner_id IS NULL)`), `name`, `description`, `settings jsonb`, `version` (≥ 1, bumped on every change), `official_key` (unique where set: the read-only official profiles), `origin` (`user`, `official`, `template`, `import`, `registry`), `needs_review` + `reviewed_at` (imported and template profiles), timestamps. Index on `owner_id`.
+
+**`quality_profile_assignments`**: which profile applies at a shared level (resolved track → album → primary artist → genre → library root → server default; a system collection's profile applies to its requirements).
+- `id`, `profile_id` (cascade), `target_kind` (`server`, `library_root`, `genre`, `artist`, `album`, `track`, `collection`), `target_id` (no foreign key: it names rows of several tables; null only for `server`, check), `priority` (genres: higher first), `assigned_by_id` (set null), `created_at`. Unique (`target_kind`, `target_id`) where `target_id` is set, and one `server` row. `quality.reconcile` prunes assignments whose target is gone.
+
+**`recording_quality_status`**: one row per recording Quality has looked at (PK `track_id`, cascade).
+- `assessed_audio_file_id` (set null), `profile_id` (set null) + `profile_source` (`track`, `album`, `artist`, `genre`, `library_root`, `server`, `collection`, `personal`) + `profile_version`, `tier_key`, `tier_rank` (0 = the profile's best tier), `tier_kind` (`preferred`, `acceptable`, `temporary`, `emergency`, `rejected`), `desired_tier_rank`.
+- `compliance` (`preferred`, `acceptable`, `temporary`, `below_minimum`, `not_assessable` — missing facts, never a pass or a failure —, `unavailable`, `no_profile`; default `not_assessable`), `dimensions jsonb` (encoding, integrity, authenticity, mastering, compatibility, profile, storage: `{state, provenance, codes, reasons}`), `temporary`.
+- Per-recording flags: `accepted_permanently` + `accepted_by_id` (set null) + `accepted_at` (no more upgrade searches), `pinned_mastering`, `monitoring` (`off`, `manual`, `auto`), `upgrade_available`.
+- `dirty` (default true: assessed again by the next refresh), `assessed_at`, `analysis_version`, timestamps. Partial indexes where `dirty` and where `upgrade_available`; indexes on `compliance`, `tier_kind`, `profile_id`, `assessed_audio_file_id`.
+
+### Upgrades
+
+**`quality_watchlist`**: recordings Sonara looks for better assets of.
+- `id`, `track_id` (cascade), `status` (`active`, `paused`, `satisfied`, `stopped`, `exhausted`; one `active` or `paused` entry per track, partial unique), `reason` (`temporary_fallback`, `below_target`, `integrity`, `suspected_transcode`, `mastering`, `requested`, `collection`, `flow`), `target_tier_rank`, `requested_by_id` (set null), `requested_profile_id` (FK quality_profiles, set null), `collection_id` (FK collections, set null), `request_only` (a personal or collection profile asked: a request, not a shared replacement).
+- Backoff: `attempts`, `empty_searches`, `last_searched_at`, `next_search_at` (index with `status`), `failure jsonb`, `deferred_reason`, `stopped_reason` (`merged` when a merge stopped it), `origin jsonb` (the Sonara Flow step), timestamps.
+
+**`quality_upgrade_candidates`**: one possible better asset of a recording.
+- `id`, `track_id` (cascade), `watch_id` (set null), `source` (`provider`, `inbox`, `library`, `duplicate`, `module`), `provider`, `source_key` (unique per track: the same source is never offered twice), `url` (a provider's public page; never signed), `title`.
+- `claimed jsonb` (what the source says; labelled claimed until measured), `match jsonb` (identity verification), `measured jsonb` (after staging and analysis), `improvement jsonb` (`improve.compare`).
+- `state` (`found`, `excluded`, `requested`, `staged`, `verified`, `review`, `approved`, `promoting`, `promoted`, `rejected`, `failed`, `expired`), `reason`, `rejected_permanently` (never offered again; survives merges), `decided_by_id` (set null), `decided_at`.
+- `audio_file_id` (set null: the staged or attached file), `related_track_id` (set null: a library file of another track), `download_job_id` (FK download_jobs, set null), `inbox_item_id` (set null), `expires_at`, timestamps. Indexes on (`state`, `updated_at`), `watch_id`, `audio_file_id`, `related_track_id`, `download_job_id`.
+
+### Analysis and integrity
+
+**`audio_analysis_results`**: the latest analysis of one file (PK `audio_file_id`, cascade).
+- `algorithm_version` (`services/quality/analysis.ALGORITHM_VERSION`), `content_version` (the file's `media_version` when analysed: a changed file is analysed again), `status` (`ok`, `failed`, `deferred` — the bytes weren't reachable: an outage, never corruption), `error`.
+- `measured jsonb` (sample rate, channels, bit depth, effective bit depth, duration, loudness, true peak …), `spectral jsonb` (cutoff and its confidence, the compact `summary`), `claims jsonb` (what tags and headers claimed), `diagnostics jsonb` (`[{code, severity, …}]`).
+- `authenticity` (`no_indicators`, `possible_lossy_origin`, `likely_lossy_origin`, `confirmed_by_source`, `not_assessable`) + `authenticity_confidence` + `authenticity_signals jsonb`; a manager's `authenticity_override` (same values) + `_by_id` (set null) + `_at` + `_note`.
+- `source_location_id` (FK storage_locations, set null: where the bytes were read), `elapsed_ms`, `analyzed_at`, timestamps. Indexes on (`status`, `algorithm_version`) and `authenticity`.
+
+**`audio_integrity_checks`**: every content verification (the latest is summarized on `audio_files`).
+- `id`, `audio_file_id` (set null), `track_id` (set null), `level` (`metadata`, `container`, `partial_decode`, `full_decode`, `checksum`, `comprehensive`), `result` (`ok`, `warnings`, `failed`, `unavailable` — couldn't read: not a failure —, `skipped`), `failure` (`unreadable_header`, `no_audio_stream`, `decode_errors`, `truncated`, `duration_mismatch`, `checksum_mismatch`, `audio_md5_mismatch`, `unsupported`, `empty`), `trigger` (`acquisition`, `upgrade`, `scan`, `manual`, `flow`, `backup`).
+- `detail`, `decoder_messages`, `measured_duration_ms`, `header_duration_ms`, `content_version`, `storage_check_id` (FK storage_integrity_checks, set null: byte checksums of copies stay there), `job_id` (FK quality_jobs, set null), `checked_at`. Indexes on (`audio_file_id`, `checked_at`), (`result`, `checked_at`), `track_id`.
+
+### Backups, history and jobs
+
+**`audio_backups`**: a protected backup of a replaced (or manually backed-up) asset; its bytes are a `media_asset_locations` copy with role `backup` and `protected` true.
+- `id`, `audio_file_id` (set null; one live backup per file: unique where `state` in `creating`, `verified`, `restoring`), `track_id` (set null), `replacement_audio_file_id` (set null), `copy_id` (FK media_asset_locations, set null), `location_id` (FK storage_locations, set null) + `location_name`, `object_key`.
+- Where it was: `original_root_id` (FK library_roots, set null), `original_relative_path`, `original_tier`, `original_quality jsonb` (`FileFacts.summary()` plus tier and profile).
+- `size_bytes`, `source_sha256` (of the original bytes), `backup_sha256`, `verified_at`, `verify_ok`, `same_device` (on the same device as the library: shown with a warning).
+- `state` (`creating`, `verified`, `failed`, `restoring`, `restored`, `expired`, `deleted`), `protection` (`protected`, `standard`), `retain_until` (null: indefinitely), `policy jsonb` (the retention policy when made), `reason` (`upgrade`, `manual`, `rollback_safety`, `corruption_recovery`), `created_by_id` (set null), `job_id` (FK quality_jobs, set null), `restored_at`, `deleted_at`, timestamps. Indexes on (`state`, `retain_until`), `track_id`, `location_id`, `copy_id`.
+
+**`quality_history`**: the durable quality record (§52.33), surviving deletions.
+- `id`, `track_id` (set null) with `track_title` and `artist_name` copied, `audio_file_id` (no foreign key), `action` (`services/quality/history.ACTIONS`), `actor_id` (set null; null: Sonara), `origin jsonb` (the Flow step, schedule or module), `before jsonb` / `after jsonb` (quality characteristics, tier, profile), `outcome` (`ok`, `failed`, `cancelled`, `skipped`, `pending`), `verified` (backed by verification), `count` (> 1: one entry summarizing a bulk run), `details jsonb` (ids, names and counts only), `created_at`. Indexes on (`track_id`, `created_at`), (`action`, `created_at`), (`actor_id`, `created_at`), `created_at`. Kept `quality.history_days` (0: forever).
+
+**`quality_jobs`**: durable Quality jobs (Celery carries the id; the row is the source of truth).
+- `id`, `kind` (`analyze`, `analyze_scan`, `verify`, `verify_scan`, `spectrogram`, `classify`, `search`, `upgrade`, `rollback`, `backup`, `backup_verify`, `backup_cleanup`, `variant_refresh`, `optimize_preview`, `report`), `state` (`queued`, `running`, `pausing`, `paused`, `waiting`, `ready` — a preview waiting for confirmation —, `completed`, `failed`, `cancelled`), `step` (`validating`, `acquiring`, `staged`, `verifying`, `analyzing`, `matching`, `comparing`, `awaiting_approval`, `backing_up`, `registering`, `switching`, `confirming`, `refreshing`, `restoring`, `finishing`, `undoing`), `waiting_for` (`approval`, `backup_location`, `backup_capacity`, `storage`, `window`, `budget`, `acquisition`).
+- `job_key` (unique while active: `queued` … `ready`; `quality:track:<id>` serializes changes to one track's assets), `track_id` / `audio_file_id` / `candidate_id` (set null), `created_by_id` (set null), `progress`, `params jsonb`, `intent jsonb` (what a multi-step job must know to resume or undo after a crash, written before each irreversible step), `result jsonb`, `origin jsonb`, `attempts`, `next_attempt_at`, `worker_id`, `heartbeat_at`, `error`, `expires_at`, `created_at`, `started_at`, `finished_at`, `updated_at`. Indexes on (`state`, `next_attempt_at`), (`kind`, `created_at`), (`track_id`, `created_at`), `candidate_id`. The scheduler requeues jobs whose worker stopped (failing them after three attempts), sends lost ones again, wakes waiting ones whose `next_attempt_at` passed and cancels previews nobody confirmed.
+
+### Columns on existing tables
+
+- **`audio_files`**: `status` may be `retired` (never primary, never scanned as present or missing, never streamed; a retired row whose bytes left the library gets the placeholder path `.sonara-retired/<id hex>`); `superseded_by_id` (FK audio_files, set null; partial index); `codec_profile` (`lc`, `he_aac`, `he_aac_v2` …), `bitrate_mode` (`cbr`, `vbr`, `abr`, `unknown`), `encoder`, `channel_layout`; `lossless_basis` (`codec` — the codec name —, `header` — Quality's probe —, `decoded` — a decode confirmed it; every existing file with a known codec gets `codec`); `integrity_status` (`unknown`, `ok`, `warnings`, `failed`, `unavailable`; partial index where not `unknown`), `integrity_level`, `integrity_checked_at`; `metadata_authority` (default true; false for a file Sonara Quality promoted: its tags never re-identify the track); `media_version` (the content version in media keys, frozen: set when the row is created and when the file's bytes change, never because a checksum appeared later; backfilled with the existing media key formula, so no key changed). A rescan that sees changed bytes resets the integrity summary and the technical extras.
+- **`tracks.preferred_audio_file_id`** (FK audio_files, set null; partial index): the asset someone chose or Sonara Quality promoted; it stays primary while it is present. Null for every existing track.
+- **`media_asset_locations`**: `protected` (default false) and `retain_until`: a protected copy (a Quality backup) is never removed by cleanup, migration or replication pruning until `retain_until` passes. Enforced by Sonara, not by a provider lock.
+- **`storage_locations.playback_allowed`** (default true): false for backup-only locations, whose copies are never streamed.
+- **`storage_routing_rules.content_type`** may be `audio_backups` (where backups of replaced assets go); **`audio_variants.origin`** may be `upgrade` (variants made for a promoted asset).
+- **`collection_requirements.quality_state`** (`preferred`, `acceptable`, `temporary`, `below_quality`, `not_assessable`, `not_applicable`; null until Quality computes it). Quality never changes `satisfaction`.
+- **`listening_events.delivered jsonb`**: what was actually delivered (`audio_file_id`, `codec`, `lossless`, `bit_depth`, `sample_rate_hz`, `transcoded`, `quality`, `network`); null for earlier plays.
+- **`download_jobs.origin`** of an upgrade download: `{"kind": "quality_upgrade", "candidate_id", "quality_job_id", "track_id", "automatic"}` (no migration: `origin` is jsonb since 0060).
+
+Downgrading to 0066 drops the Quality tables and columns, turns `retired` files into `missing` ones (nothing is deleted), makes `upgrade` variants `request` ones, removes `audio_backups` routing rules, removes the permissions, and drops `alternate_mix` unless recordings use it (then it stays as a custom type).

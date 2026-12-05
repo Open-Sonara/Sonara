@@ -160,7 +160,7 @@ class TemplateRequires(_Open):
 
 class TemplateEntry(ThemeEntry):
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-                  "collection"]  # fmt: skip
+                  "collection", "quality_profile"]  # fmt: skip
     requires: TemplateRequires | None = None  # workflow templates
 
 

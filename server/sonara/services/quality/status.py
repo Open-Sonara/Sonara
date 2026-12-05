@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
@@ -64,11 +64,19 @@ def mark_all_dirty(db: Session, *, profile_id: uuid.UUID | None = None) -> int:
     return int(db.execute(stmt.values(dirty=True)).rowcount or 0)  # type: ignore[attr-defined]
 
 
+def view(db: Session, user: User, track_id: uuid.UUID) -> dict[str, Any]:
+    """``GET /tracks/{id}/quality``: the status row (assessed asset, tier, desired tier, compliance, dimensions with
+    reasons and provenance, flags) and the effective profile with its source, for display (the person's own profile
+    when they have one)."""
+    not_built("Quality status")
+
+
 def refresh(db: Session, track_ids: list[uuid.UUID]) -> list[uuid.UUID]:
     """Re-assess recordings now (effective profile, best present asset, ``tiers.evaluate``), clear ``dirty`` and
-    return the ids whose tier or compliance changed (emitting ``quality.status_changed`` once, and
-    ``quality.profile_violation``/``quality.target_achieved``/``quality.fallback_available`` as ``contracts.md``
-    lists)."""
+    return the ids whose tier or compliance changed (emitting ``quality.status_changed`` once, history
+    ``classified``, and ``quality.profile_violation`` when compliance becomes ``below_minimum`` /
+    ``quality.target_achieved`` when the desired tier is reached; ``quality.fallback_available`` is QU's, from
+    candidates)."""
     not_built("Quality status")
 
 
@@ -92,4 +100,4 @@ def approve_temporary(db: Session, user: User, track_id: uuid.UUID) -> Recording
 
 
 __all__ = ["accept_permanently", "approve_temporary", "ensure", "get", "mark_all_dirty", "mark_dirty", "refresh",
-           "refresh_dirty"]  # fmt: skip
+           "refresh_dirty", "view"]  # fmt: skip

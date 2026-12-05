@@ -542,6 +542,86 @@
     "artist.liked": {
       "scope": "user",
       "needs": "library:read"
+    },
+    "quality.analysis_completed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.analysis_failed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.integrity_failed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.suspected_transcode": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.profile_violation": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.target_achieved": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.fallback_accepted": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.fallback_available": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.upgrade_available": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.approval_required": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.upgrade_started": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.upgrade_completed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.upgrade_failed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.preferred_changed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.backup_created": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.backup_failed": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.backup_expiring": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.backup_expired": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.backup_quota_reached": {
+      "scope": "system",
+      "needs": "library:read"
+    },
+    "quality.rollback_completed": {
+      "scope": "system",
+      "needs": "library:read"
     }
   },
   "capabilities": {
@@ -1015,7 +1095,8 @@
       "playlist": "playlists:read",
       "download": "downloads:read",
       "workspace": "library:read",
-      "collection": "library:read"
+      "collection": "library:read",
+      "quality": "library:read"
     },
     "module_channels": {
       "playback": "playback:read",

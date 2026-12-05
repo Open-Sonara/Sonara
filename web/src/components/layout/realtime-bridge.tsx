@@ -7,6 +7,8 @@ import type { NowPlaying } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { collectionEventHandler } from "@/lib/collections/realtime";
+import { canUseQuality } from "@/lib/quality/nav";
+import { qualityEventHandler } from "@/lib/quality/realtime";
 import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
 
 export const NOW_PLAYING_KEY = ["me", "now-playing"] as const;
@@ -23,20 +25,24 @@ export function RealtimeBridge() {
   const canView = hasPermission(user, "library.view");
   const canDownload = hasPermission(user, "acquisition.request");
   const canCollect = hasPermission(user, "collections.use") || hasPermission(user, "collections.manage");
+  const canQuality = canUseQuality(user);
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection"].filter(
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality"].filter(
       (c): c is string => Boolean(c),
     );
     // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
     const collections = collectionEventHandler(queryClient);
+    // Phase 36: the same for Sonara Quality's snapshots (jobs, status changes, candidates, reviews, backups).
+    const quality = qualityEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
       void queryClient.invalidateQueries({ queryKey: queryKeys.downloads });
       void queryClient.invalidateQueries({ queryKey: queryKeys.playlists });
       if (canCollect) collections.resync();
+      if (canQuality) quality.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -57,14 +63,16 @@ export function RealtimeBridge() {
           void queryClient.invalidateQueries({ queryKey: queryKeys.playlists, exact: true });
         } else if (type.startsWith("library.")) void queryClient.invalidateQueries({ queryKey: queryKeys.libraryStats });
         else if (type.startsWith("collection.")) collections.handle(event);
+        else if (type.startsWith("quality.")) quality.handle(event);
       },
     });
     client.start();
     return () => {
       client.stop();
       collections.stop();
+      quality.stop();
     };
-  }, [userId, canStream, canView, canDownload, canCollect, queryClient]);
+  }, [userId, canStream, canView, canDownload, canCollect, canQuality, queryClient]);
 
   return null;
 }

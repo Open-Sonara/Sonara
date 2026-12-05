@@ -15,6 +15,7 @@ budgeted batch from :func:`due`).
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -69,10 +70,37 @@ def due(db: Session, *, limit: int, include_non_primary: bool = True) -> list[uu
     not_built("Quality analysis")
 
 
-def request(db: Session, user: User | None, audio_file_ids: list[uuid.UUID], *,
+def request(db: Session, user: User | None, audio_file_ids: list[uuid.UUID], *, track_id: uuid.UUID | None = None,
             origin: dict[str, Any] | None = None) -> QualityJob:  # fmt: skip
-    """Queue an analysis of some files (one ``analyze`` job per file, or one ``analyze_scan`` for many); returns the
-    job the caller reports (``job_id``)."""
+    """Queue an analysis of some files (empty with ``track_id``: every present file of the track; one ``analyze`` job
+    per file, or one ``analyze_scan`` for many); returns the job the route reports (202)."""
+    not_built("Quality analysis")
+
+
+def view(db: Session, user: User, audio: AudioFile) -> dict[str, Any]:
+    """``GET /audio-files/{id}/analysis``: the stored analysis (measured, spectral summary, claims, diagnostics,
+    authenticity with confidence, signals and any override), ``algorithm_version``, ``current`` (algorithm and
+    ``content_version`` match), ``analyzed_at``; ``{"status": "missing"}`` when never analysed."""
+    not_built("Quality analysis")
+
+
+def health(db: Session, user: User) -> dict[str, Any]:
+    """``GET /quality/health`` (Audio Health): counts of files by integrity status and analysis state, recent
+    failures, unavailable files kept apart from damaged ones."""
+    not_built("Quality analysis")
+
+
+def queue(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None = None,
+          limit: int = 50) -> dict[str, Any]:  # fmt: skip
+    """``GET /quality/analysis/queue``: files awaiting analysis or verification and the active analysis jobs,
+    ``{items, next_cursor, active_jobs}``."""
+    not_built("Quality analysis")
+
+
+def suspected(db: Session, user: User, *, before: tuple[datetime, uuid.UUID] | None = None,
+              limit: int = 50) -> dict[str, Any]:  # fmt: skip
+    """``GET /quality/suspected-transcodes``: files with a possible or likely lossy origin, ``{items,
+    next_cursor}``."""
     not_built("Quality analysis")
 
 
@@ -89,8 +117,12 @@ __all__ = [
     "analyze",
     "analyze_path",
     "due",
+    "health",
+    "queue",
     "record",
     "request",
     "result",
     "run_scheduled",
+    "suspected",
+    "view",
 ]

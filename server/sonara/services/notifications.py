@@ -5,10 +5,12 @@ their transaction. Unread notifications that share a ``group_key`` are merged, s
 shows up as one entry with a count. After the transaction commits, the user's connected devices get a
 ``notification`` event over Sonara Connect.
 
-Categories marked ``digest`` (Collections) can come instantly or as one daily or weekly digest (:func:`frequency`:
+Categories marked ``digest`` (Collections; Quality once its digests are built) can come instantly or as one daily or weekly digest (:func:`frequency`:
 the person's choice, else the server's default; a server that turned digests off sends everything instantly). While
 a person gets a category as a digest, :func:`notify` holds its notifications (returns None) and the category's
-digest pass sends one summary per period (``notify(..., digest=True)``).
+digest pass sends one summary per period (``notify(..., digest=True)``). A category is marked ``digest`` only once
+its digest pass exists, so nothing is ever held without a summary (QD14); each digest category's server default is
+its settings group's ``digest_frequency`` (:data:`DIGEST_DEFAULTS`).
 """
 
 from __future__ import annotations
@@ -82,6 +84,15 @@ CATEGORIES: dict[str, Category] = {
             "collections.use",
             digest=True,
         ),
+        # Phase 36: instant until Sonara Quality's digest pass exists (services/quality/digest.py sets digest=True
+        # here when it's built; its default is quality.digest_frequency, "off")
+        Category(
+            "quality",
+            "Quality",
+            "Damaged or suspected transcoded audio, recordings below their quality profile, upgrades found, waiting "
+            "for approval, completed or failed, and backups of replaced audio that fail or expire.",
+            "quality.use",
+        ),
         Category(
             "account",
             "Account and security",
@@ -123,14 +134,19 @@ def set_muted(db: Session, user: User, categories: Sequence[str]) -> set[str]:
 FREQUENCIES = ("instant", "daily", "weekly")
 
 
+# digest category → the settings group whose ``digest_frequency`` ("off", "daily" or "weekly") is its server default
+DIGEST_DEFAULTS = {"collections": "collections", "quality": "quality"}
+
+
 def default_frequency(db: Session, category: str) -> str:
     """The server's default for a digest category: ``instant`` when digests are off on the server."""
-    if category == "collections":
-        from sonara.services.settings import CollectionSettings, get_group
+    group = DIGEST_DEFAULTS.get(category)
+    if group is None:
+        return "instant"
+    from sonara.services.settings import GROUPS, get_group
 
-        value = get_group(db, "collections", CollectionSettings).digest_frequency
-        return "instant" if value == "off" else value
-    return "instant"
+    value = str(getattr(get_group(db, group, GROUPS[group]), "digest_frequency", "off"))
+    return "instant" if value == "off" else value
 
 
 def chosen_frequency(db: Session, user_id: uuid.UUID, category: str) -> str | None:

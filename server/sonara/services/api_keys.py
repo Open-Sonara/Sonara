@@ -48,7 +48,7 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
          r"recommendations|mixes|radio|metadata|recognition|me/favorites|me/ratings|version-types|versions|"
          r"compositions|relationships|collections|collection-profiles|collection-jobs|release-groups|"
          r"release-editions|recording-matches|releases/upcoming|me/monitored-artists|me/monitored-releases|"
-         r"me/collection-preferences)(/|$)", "library:read", "library:write"),
+         r"me/collection-preferences|quality|audio-files)(/|$)", "library:read", "library:write"),
     )
 )  # fmt: skip
 

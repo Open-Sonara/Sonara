@@ -34,7 +34,8 @@ def record(db: Session, track_id: uuid.UUID, *, source: str, source_key: str, pr
            expires_at: datetime | None = None) -> tuple[QualityUpgradeCandidate | None, bool]:  # fmt: skip
     """Add or refresh a candidate; (None, False) when it was rejected permanently. Returns (row, created). Emits
     ``quality.candidates_changed`` (batched by the caller's run) and, for an eligible new one,
-    ``quality.upgrade_available``; history ``upgrade_discovered``."""
+    ``quality.upgrade_available`` (``quality.fallback_available`` when the best new one is only acceptable or
+    temporary and none is preferred); history ``upgrade_discovered``."""
     not_built("Quality upgrade candidates")
 
 
@@ -67,6 +68,11 @@ def rank_found(
     not_built("profile-aware acquisition selection")
 
 
+def get(db: Session, user: User, candidate_id: uuid.UUID) -> QualityUpgradeCandidate:
+    """A candidate the user may see (``quality.use``); 404 otherwise."""
+    not_built("Quality upgrade candidates")
+
+
 def approve(db: Session, user: User, candidate: QualityUpgradeCandidate) -> QualityJob:
     """Approve a candidate (``quality.manage`` plus the acquisition permissions when it changes a shared asset):
     ``upgrade.start(db, candidate, user=user)``; history ``upgrade_approved``."""
@@ -88,6 +94,7 @@ def list_candidates(db: Session, user: User, *, state: str | None = None, track_
 
 __all__ = [
     "approve",
+    "get",
     "list_candidates",
     "local",
     "rank_found",
