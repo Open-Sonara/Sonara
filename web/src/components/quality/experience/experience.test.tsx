@@ -175,7 +175,7 @@ describe("the Overview", () => {
     const upgrades = screen.getByTestId("metric-active_upgrades").closest("a");
     expect(upgrades).toHaveAttribute("href", "/quality/history"); // Upgrade History is built
     expect(screen.getByText("Yours · 1 waiting for approval")).toBeInTheDocument();
-    expect(screen.getByTestId("metric-integrity_failures").closest("a")).toBeNull(); // Corrupted recordings isn’t built here
+    expect(screen.getByTestId("metric-integrity_failures").closest("a")).toHaveAttribute("href", "/quality/corrupted"); // QA built Corrupted recordings
     const compliance = within(screen.getByTestId("quality-compliance"));
     expect(compliance.getByText("Below minimum")).toBeInTheDocument();
     expect(compliance.getAllByText("50 %").length).toBeGreaterThan(0);

@@ -87,9 +87,9 @@ describe("Storage optimization", () => {
     expect(within(items[0]).getByText("About 3.0 MB (estimated)")).toBeInTheDocument();
     expect(within(items[0]).queryByRole("button", { name: "Preview removal" })).toBeNull();
     expect(within(items[0]).getByText(/needs the “Manage quality” and “Manage storage” permissions/)).toBeInTheDocument();
-    // A large file is never assumed unnecessary, and a page that isn't on this build isn't linked.
+    // A large file is never assumed unnecessary; Suspected transcodes (QA) is built, so it's linked.
     expect(within(items[1]).getByText(/never assumed unnecessary/)).toBeInTheDocument();
-    expect(within(items[1]).queryByRole("link")).toBeNull();
+    expect(within(items[1]).getByRole("link", { name: "Review in Suspected transcodes" })).toHaveAttribute("href", "/quality/suspected-transcodes");
     expect(within(items[2]).getByRole("link", { name: "Review in Duplicates" })).toHaveAttribute("href", "/library/duplicates");
     expect(within(items[2]).getByText("4 files in 2 groups · 1.0 KB")).toBeInTheDocument();
     expect(within(items[3]).getByText("No cold or archive storage location is set up.")).toBeInTheDocument();
