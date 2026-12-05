@@ -943,8 +943,11 @@ def test_watching_rules_restrictions_and_decisions_waiting_for_approval(app: Any
     assert api.put(monitor_route, json={"mode": "auto"}).status_code == 200
     raw, sam = _as(app, "sam")
     try:
-        for r in (sam.put(monitor_route, json={"mode": "manual"}), sam.delete(monitor_route)):
-            assert r.status_code == 403 and r.json()["error"]["details"]["missing"] == ["quality.manage"]
+        # asking for monitoring changes nothing (it's monitored already); turning it off is refused
+        on = sam.put(monitor_route, json={"mode": "manual"})
+        assert on.status_code == 200 and on.json()["monitoring"] == "auto"
+        off = sam.delete(monitor_route)
+        assert off.status_code == 403 and off.json()["error"]["details"]["missing"] == ["quality.manage"]
         assert sam.get(f"{API}/tracks/{track.id}/quality/upgrades").json()["monitoring"] == "auto"
     finally:
         raw.__exit__(None, None, None)

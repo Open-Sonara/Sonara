@@ -177,7 +177,9 @@ def fallback_acquired(db: Session, track_id: uuid.UUID, *, collection_id: uuid.U
 
 def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str = "manual") -> QualityWatch:
     """Monitoring on for a recording (``recording_quality_status.monitoring`` = ``mode``, an active entry); history
-    ``monitoring_changed``. ``auto``, and going back from ``auto`` to ``manual``, need ``quality.manage``."""
+    ``monitoring_changed``. ``auto`` needs ``quality.manage``, and so does going back from ``auto`` to ``manual``:
+    without it, asking for ``manual`` monitoring of a recording set to ``auto`` changes nothing (it's monitored
+    already), so a request or a workflow never takes automatic upgrades away."""
     from sonara.services.quality import events, history, status
 
     if mode not in MODES:
@@ -191,9 +193,10 @@ def enable_monitoring(db: Session, user: User, track_id: uuid.UUID, *, mode: str
         raise QualityConflict("Its current file was accepted permanently, so Sonara doesn't look for a better one.",
                               details={"reason": "accepted_permanently"})  # fmt: skip
     if row.monitoring == "auto" and mode == "manual" and not user.has_permission("quality.manage"):
-        raise Forbidden("Automatic upgrades were allowed for this recording by someone who manages Quality: "
-                        "changing that needs permission to manage Quality.",
-                        details={"missing": ["quality.manage"]})  # fmt: skip
+        current = active_for(db, track_id)
+        if current is not None:
+            return current
+        mode = "auto"  # no entry to keep (an inconsistency): add one, still automatic
     only = _request_only(db, user, None, None)
     entry, created = _entry(db, user, track_id, reason="requested", collection_id=None, profile_id=None,
                             target_tier_rank=None, origin=None, request_only=only)  # fmt: skip
