@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-05
+
 ### Added
 #### Phase 36 — Sonara Quality (§52)
 - **Sonara Quality:** measures, verifies, ranks and upgrades the audio you already have, and keeps every replaced file recoverable. Nothing in Quality changes, repairs or normalizes audio, and everything that acts on its own (scheduled scans, upgrade monitoring, automatic upgrades, backup maintenance, automatic cleanup) is off until an administrator turns it on. The Quality center (`/quality`, from the account menu or pinned as a page) and a Quality section on track pages list only the parts that work on the server. "Use Sonara Quality" (`quality.use`) is given to every user, library manager and administrator, "Manage Sonara Quality" (`quality.manage`) to library managers and administrators. Content restrictions apply throughout Quality: a restricted person's lists, counts, digests and reports leave out recordings they can't see, and they can't act on them, and which storage location holds a file or backup is shown only to people who manage Quality or Storage.
