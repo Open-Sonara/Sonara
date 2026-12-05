@@ -18,7 +18,7 @@ import contextlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -76,6 +76,10 @@ class Item:
     preferred: bool = False
     genres: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    # Phase 37 (Sonara Watch): the recording is out since (a pre-released single, WC22) and whether a provider lists
+    # the edition's whole tracklist (a month or year date counts once its period began, decisions 8)
+    available_since: str | None = None
+    listed: bool = False
 
 
 def _commentary(item: Item, _: dict[str, Any]) -> bool:
@@ -427,7 +431,7 @@ def mode_reason(item: Item, mode: dict[str, Any]) -> str | None:
             return "mode:existing_releases_off"
     elif not when and not mode.get("existing"):
         return "mode:existing_releases_off"
-    if when and when[:10] > date.today().isoformat()[: len(when)]:
+    if when and _not_out(item):
         return "mode:not_released_yet"  # announced releases are placeholders until their day
     if mode.get("studio") and item.secondary_types:
         return "mode:not_a_studio_album"
@@ -438,6 +442,18 @@ def mode_reason(item: Item, mode: dict[str, Any]) -> str | None:
     if not mode.get("videos") and item.media_kind == "video":
         return "mode:videos_off"
     return None
+
+
+def _not_out(item: Item) -> bool:
+    """Whether an item's release is still to come (decisions 8, WC11): a day date before its day; a month or a year
+    before the period ends (or begins, when a provider lists the tracklist). A recording already out on an earlier
+    release (a single before its album) is out (WC22). Days are UTC (Sonara Watch's clock)."""
+    from sonara.services.watch import clock, lifecycle
+
+    today = clock.today_utc()
+    if lifecycle.date_out(item.available_since, today):
+        return False
+    return not lifecycle.date_out(item.release_date, today, listed=item.listed)
 
 
 def _rules_for(db: Session, collection: Collection) -> tuple[list[Rules], dict[str, Any]]:
@@ -537,6 +553,9 @@ def _items(db: Session, collection: Collection, rows: list[Any], want_genres: bo
             preferred=bool(collection.edition_id and req.edition_id == collection.edition_id),
             genres=sorted(genres.get(req.artist_id, set())) if req.artist_id else [],
             tags=sorted(tags.get(req.satisfied_track_id, set())) if req.satisfied_track_id else [],
+            available_since=(slot.available_since if slot is not None else None) or (
+                edition.available_since if edition is not None else None),
+            listed=edition is not None and edition.catalog_state == "complete",
         )  # fmt: skip
         out.append((req, item))
     return out

@@ -10,6 +10,19 @@ change apart; ``refresh`` re-exports every name, so existing imports keep workin
 
 Days come from Sonara Watch's clock (``services/watch/clock.py``): shared transitions and shared group keys use UTC
 (decisions 7). Release intelligence (Sonara Watch's lifecycle, precision and change events) builds on this module.
+
+Phase 37 (WR): a release new to Sonara is announced by what its date says (precision-aware, ``watch/lifecycle``):
+
+* still to come → "X announced T" (an ``addition`` change event, ``is_new_release``);
+* out in the last :data:`NEW_RELEASE_DAYS` → "New release from X" (the same);
+* out for longer → a *newly discovered older release* (WC33): no "New release" notification and no
+  ``release.discovered``; an ``addition`` change event with ``is_new_release`` false and history
+  ``older_release_discovered``, so it shows in catalog changes, the activity log and the Discovery Inbox;
+* undated → recorded (history ``release_discovered``, a change event), never called new.
+
+Notifications go through Sonara Watch's ``notify.send`` (kind ``release_announced``); while that isn't available the
+Collections notification is sent as before. Requirements are rebuilt for at most ``refresh.REBUILDS_PER_RUN``
+collections per call; the others are listed in ``result["rebuild_deferred"]`` for the next pass (WC7).
 """
 
 from __future__ import annotations
@@ -19,7 +32,7 @@ from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.models import (
@@ -35,6 +48,8 @@ from sonara.services.collections import events, history
 from sonara.services.collections.base import settings
 from sonara.services.settings import CollectionSettings
 from sonara.services.watch import clock
+
+NEW_RELEASE_DAYS = 30  # out longer than this when first seen: a newly discovered older release, not a new one
 
 if TYPE_CHECKING:
     from sonara.services.collections.refresh import Monitor
@@ -91,18 +106,95 @@ def eligible(db: Session, group: ReleaseGroup, m: Monitor, cfg: CollectionSettin
     return None
 
 
+def classify(db: Session, group: ReleaseGroup) -> str:
+    """What a release new to Sonara is, by its date (precision-aware, the release's own day through the clock seam):
+    ``upcoming``, ``new`` (out in the last :data:`NEW_RELEASE_DAYS`), ``older`` (out for longer, or cancelled or
+    withdrawn) or ``undated``."""
+    from sonara.services.watch import lifecycle
+
+    state, _ = lifecycle.derive(db, group, sticky=False)
+    if state in ("cancelled", "withdrawn"):
+        return "older"
+    if not group.first_release_date or lifecycle.period(group.first_release_date) is None:
+        return "undated"
+    if state in lifecycle.UPCOMING:
+        return "upcoming"
+    return (
+        "new"
+        if lifecycle.recent(group.first_release_date, clock.release_today(group), days=NEW_RELEASE_DAYS)
+        else "older"
+    )
+
+
+def _record_addition(db: Session, group: ReleaseGroup, kind: str, provider: str | None) -> None:
+    """The shared change event of a release new to Sonara (once however many monitors) and ``watch.catalog_changed``."""
+    from sonara.services.watch import changes
+    from sonara.services.watch import events as watch_events
+
+    fresh = kind in ("upcoming", "new")
+    event_id = changes.record(
+        db, change_type="addition", subject_kind="release_group", key=changes.dedupe_key("addition", "release_group", group.id),
+        title=group.title, provider=provider, confidence=group.date_confidence, is_new_release=fresh,
+        artist_id=group.artist_id, musicbrainz_artist_id=group.musicbrainz_artist_id, release_group_id=group.id,
+        source_kind="release_group" if group.musicbrainz_release_group_id else None,
+        source_id=str(group.musicbrainz_release_group_id) if group.musicbrainz_release_group_id else None,
+        details={"date": group.first_release_date, "date_precision": group.date_precision, "kind": kind,
+                 **({"date_unknown": True} if kind == "undated" else {})},
+    )  # fmt: skip
+    if event_id is not None:
+        watch_events.emit_system(db, "watch.catalog_changed", {
+            "change_event_id": event_id, "change_type": "addition", "subject_kind": "release_group", "field": None,
+            "release_group_id": group.id, "edition_id": None, "artist_id": group.artist_id,
+            "musicbrainz_artist_id": group.musicbrainz_artist_id, "provider": provider,
+            "confidence": group.date_confidence, "is_new_release": fresh})  # fmt: skip
+
+
+def _announce(db: Session, monitors: list[Monitor], group: ReleaseGroup, event: str, title: str, body: str, *,
+              data: dict[str, Any], group_key: str) -> int:  # fmt: skip
+    """One notification per person monitoring (their follow's or collection's ``notify`` honoured) through Sonara
+    Watch (kind ``release_announced``); the Collections notification while Watch's isn't available (S12)."""
+    from sonara.services.collections import monitoring
+    from sonara.services.watch import notify
+    from sonara.services.watch.base import NotSupported
+    from sonara.services.watch.types import item_key
+
+    people = []
+    seen: set[uuid.UUID] = set()
+    for m in monitors:
+        if m.user is None or m.user.id in seen:
+            continue
+        seen.add(m.user.id)
+        if m.follow is not None and not m.follow.notify:
+            continue
+        if m.follow is None and m.collection is not None and not monitoring.effective_for_collection(
+                db, m.collection)["notify"].value:  # fmt: skip
+            continue
+        people.append(m.user)
+    sent = 0
+    try:
+        for user in people:
+            note = notify.send(db, user, "release_announced", subject_key=item_key("rg", group.id), title=title,
+                               body=body, variant=event, link=f"/watch/releases/{group.id}",
+                               data={**data, "event": event})  # fmt: skip
+            sent += note is not None
+    except NotSupported:
+        return _notify_people(db, monitors, event, title, body, data=data, group_key=group_key)
+    return sent
+
+
 def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGroup], *, provider: str | None,
                       budget: Any, result: dict[str, Any]) -> None:  # fmt: skip
     """The 51.24 flow for an artist's new release groups: verify the identity, check each monitor's eligibility and
-    exclusions, create requirements (the tracklist first, within the budget), notify and apply acquisition."""
+    exclusions, create requirements (the tracklist first, within the budget), notify and apply acquisition. Releases
+    out for longer than :data:`NEW_RELEASE_DAYS` are newly discovered older releases, never "new" (WC33)."""
     from sonara.services.collections.refresh import (
         REBUILDS_PER_RUN,
         _fetch_tracklist,
         _main_edition,
         artist_monitors,
-        is_upcoming,
         rebuild,
     )
+    from sonara.services.watch import history as watch_history
 
     cfg = settings(db)
     artist = db.get(Artist, artist_id)
@@ -119,13 +211,20 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
         ):
             result["skipped"] += 1
             continue
-        upcoming = is_upcoming(group.first_release_date, today)
-        result["upcoming" if upcoming else "new_releases"] += 1
+        kind = classify(db, group)
+        upcoming = kind == "upcoming"
+        if kind in ("older", "undated"):  # counted apart: neither is a new release
+            counter = "older_releases" if kind == "older" else "undated_releases"
+            result[counter] = result.get(counter, 0) + 1
+        else:
+            result["upcoming" if upcoming else "new_releases"] += 1
         name = artist.name if artist else (group.artist_name or "")
-        events.emit(db, "release.discovered", None, {
-            "release_group_id": str(group.id), "title": group.title, "artist_id": str(artist_id), "artist": name,
-            "release_type": group.primary_type, "release_date": group.first_release_date, "upcoming": upcoming,
-            "provider": provider})  # fmt: skip
+        _record_addition(db, group, kind, provider)
+        if kind != "older":
+            events.emit(db, "release.discovered", None, {
+                "release_group_id": str(group.id), "title": group.title, "artist_id": str(artist_id), "artist": name,
+                "release_type": group.primary_type, "release_date": group.first_release_date, "upcoming": upcoming,
+                "provider": provider})  # fmt: skip
         wanted = []
         for m in monitors:
             # 2-3. eligibility and exclusions, per monitor
@@ -135,11 +234,16 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
                 continue
             wanted.append(m)
             if m.user is not None:
-                history.record(db, m.collection, "release_discovered", user_id=m.user.id,
-                               verified=group.musicbrainz_release_group_id is not None,
-                               details={"release_group_id": str(group.id), "title": group.title, "artist": name,
-                                        "artist_id": str(artist_id), "release_date": group.first_release_date,
-                                        "upcoming": upcoming})  # fmt: skip
+                details = {"release_group_id": str(group.id), "title": group.title, "artist": name,
+                           "artist_id": str(artist_id), "release_date": group.first_release_date,
+                           "upcoming": upcoming}  # fmt: skip
+                if kind == "older":
+                    watch_history.record(db, "older_release_discovered", user_id=m.user.id, collection=m.collection,
+                                         release_group_id=group.id, details=details,
+                                         verified=group.musicbrainz_release_group_id is not None)  # fmt: skip
+                else:
+                    history.record(db, m.collection, "release_discovered", user_id=m.user.id,
+                                   verified=group.musicbrainz_release_group_id is not None, details=details)  # fmt: skip
             if m.collection is not None and not upcoming:
                 touched[m.collection.id] = m.collection
         if not wanted:
@@ -147,34 +251,56 @@ def announce_releases(db: Session, artist_id: uuid.UUID, groups: list[ReleaseGro
         # 4. the tracklist, so requirements are exact (announced releases stay placeholders)
         if not upcoming:
             _fetch_tracklist(db, _main_edition(db, group), budget, result)
+        if kind not in ("upcoming", "new"):
+            continue  # older and undated releases aren't news: they show in catalog changes and the activity
         # 5. notify
-        kind = (group.primary_type or "release").replace("_", " ")
+        words = (group.primary_type or "release").replace("_", " ")
         when = f", {group.first_release_date}" if group.first_release_date else ""
-        result["notified"] += _notify_people(
-            db, wanted, "upcoming_release" if upcoming else "new_release",
+        result["notified"] += _announce(
+            db, wanted, group, "upcoming_release" if upcoming else "new_release",
             f"{name} announced {group.title}" if upcoming else f"New release from {name}",
-            f"{group.title} ({kind}{when})" + (". It isn't available yet." if upcoming else "."),
+            f"{group.title} ({words}{when})" + (". It isn't available yet." if upcoming else "."),
             data={"artist_id": str(artist_id), "release_group_id": str(group.id), "upcoming": upcoming,
                   **({"collection_id": str(wanted[0].collection.id)} if wanted[0].collection is not None else {})},
             group_key=f"collections-release:{artist_id}:{today}")  # fmt: skip
-    # 4 and 6. requirements, then the acquisition mode, once per collection
-    for collection in list(touched.values())[:REBUILDS_PER_RUN]:
+    # 4 and 6. requirements, then the acquisition mode, once per collection; the rest wait for the next pass (WC7)
+    pending = list(touched.values())
+    for collection in pending[:REBUILDS_PER_RUN]:
         rebuild(db, collection, result)
         events.publish(db, collection, "collection.updated", {"change": "stats"})
+    if len(pending) > REBUILDS_PER_RUN:
+        deferred = result.setdefault("rebuild_deferred", [])
+        deferred.extend(str(c.id) for c in pending[REBUILDS_PER_RUN:] if str(c.id) not in deferred)
 
 
 def _release_day(db: Session, result: dict[str, Any]) -> None:
-    """Requirements left out because their release wasn't out yet come back on release day."""
+    """Release day: releases whose date passed (or whose editions changed) move on in their lifecycle (Sonara
+    Watch's ``lifecycle.advance``: change events, ``watch.release_available`` …), and requirements left out because
+    their release wasn't out come back once it is: a day date on its day, a month or a year once it ended (or began,
+    when a provider lists the tracklist), a recording already out on an earlier release (a single, WC22) at once
+    (decisions 8, WC11, WC32). Eligible means searched for on authorized sources; the date alone is never a
+    source."""
     from sonara.services.collections import exclusions
     from sonara.services.collections.refresh import RELEASE_DAY_PER_RUN, rebuild
+    from sonara.services.watch import lifecycle
 
-    today = clock.today_utc().isoformat()
-    released = func.coalesce(ReleaseEdition.release_date, ReleaseGroup.first_release_date)
+    made = lifecycle.advance(db, limit=200)
+    if made:
+        result["transitions"] = result.get("transitions", 0) + len(made)
+    today = clock.today_utc()
+    listed = ReleaseEdition.catalog_state == "complete"
+    out = or_(
+        lifecycle.out_clause(ReleaseEdition.release_date, today, listed=listed),
+        lifecycle.out_clause(ReleaseEdition.available_since, today, listed=listed),
+        and_(ReleaseEdition.release_date.is_(None),
+             lifecycle.out_clause(ReleaseGroup.first_release_date, today, listed=listed)),
+        lifecycle.out_clause(ReleaseEditionTrack.available_since, today),
+    )  # fmt: skip
     ids = list(db.scalars(select(CollectionRequirement.collection_id).join(
         ReleaseEdition, ReleaseEdition.id == CollectionRequirement.edition_id).outerjoin(
-        ReleaseGroup, ReleaseGroup.id == ReleaseEdition.release_group_id).where(
-        CollectionRequirement.exclusion_reason == "mode:not_released_yet", released <= today,
-        func.length(released) >= 4).distinct().limit(RELEASE_DAY_PER_RUN)))  # fmt: skip
+        ReleaseGroup, ReleaseGroup.id == ReleaseEdition.release_group_id).outerjoin(
+        ReleaseEditionTrack, ReleaseEditionTrack.id == CollectionRequirement.edition_track_id).where(
+        CollectionRequirement.exclusion_reason == "mode:not_released_yet", out).distinct().limit(RELEASE_DAY_PER_RUN)))  # fmt: skip
     for collection in db.scalars(select(Collection).where(Collection.id.in_(ids))) if ids else []:
         if exclusions.evaluate(db, collection):
             result["release_day"] += 1
@@ -226,4 +352,12 @@ def stored_new_releases(db: Session, follows: Iterable[FollowedArtist], *, days:
     return out
 
 
-__all__ = ["_notify_people", "_release_day", "announce_releases", "eligible", "stored_new_releases"]
+__all__ = [
+    "NEW_RELEASE_DAYS",
+    "_notify_people",
+    "_release_day",
+    "announce_releases",
+    "classify",
+    "eligible",
+    "stored_new_releases",
+]

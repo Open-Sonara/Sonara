@@ -148,6 +148,13 @@ class ExternalCollection:
     disc_count: int | None = None
     edition_label: str | None = None  # "Deluxe Edition", a disambiguation
     editions: list[ExternalCollection] = field(default_factory=list)  # a release group's editions (no tracks)
+    # Phase 37 (Sonara Watch, built-in providers only; not part of the module protocol's collection fields): an
+    # edition's label and catalog number, its release events as (region, date) pairs (ISO 3166-1 alpha-2 or
+    # MusicBrainz's XW/XE; date None when the event has none) and the genres the provider gives (lower case)
+    label: str | None = None
+    catalog_number: str | None = None
+    release_events: list[tuple[str, str | None]] = field(default_factory=list)
+    genres: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {f: getattr(self, f) for f in self.__slots__ if f not in ("tracks", "editions")}

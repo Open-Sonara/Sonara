@@ -312,6 +312,50 @@ def parse_release(obj: dict[str, Any]) -> ReleaseInfo:
     )
 
 
+_EVENT_DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
+_REGION = re.compile(r"^(?:[A-Z]{2}|XW|XE)$")
+
+
+def label_info(obj: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A release's first label and catalog number (``label-info``, present with ``inc=labels``); a "[no label]"
+    entry gives no label. Plain strings, cut to the stored lengths."""
+    label: str | None = None
+    number: str | None = None
+    for info in obj.get("label-info") or []:
+        if not isinstance(info, dict):
+            continue
+        name = str(((info.get("label") or {}).get("name")) or "").strip()
+        if name and name.lower() != "[no label]" and label is None:
+            label = name[:300]
+        catalog = str(info.get("catalog-number") or "").strip()
+        if catalog and catalog.lower() != "[none]" and number is None:
+            number = catalog[:100]
+    return label, number
+
+
+def release_events(obj: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """A release's release events as (region, date) pairs: the area's ISO 3166-1 code (MusicBrainz's XW for
+    worldwide, XE for Europe), the date as given (YYYY, YYYY-MM or YYYY-MM-DD) or None. Events without a coded
+    area are left out (an unknown region stays unknown)."""
+    out: list[tuple[str, str | None]] = []
+    for event in obj.get("release-events") or []:
+        if not isinstance(event, dict):
+            continue
+        area = event.get("area") or {}
+        codes = area.get("iso-3166-1-codes") if isinstance(area, dict) else None
+        when = str(event.get("date") or "").strip()
+        for code in codes or []:
+            region = str(code or "").strip().upper()
+            if _REGION.fullmatch(region) and all(r != region for r, _ in out):
+                out.append((region, when if _EVENT_DATE.fullmatch(when) else None))
+    return out[:300]
+
+
+def genre_names(obj: dict[str, Any]) -> list[str]:
+    """Genre names of an object fetched with ``inc=genres`` (lower case, most voted first), empty otherwise."""
+    return [name.lower()[:64] for name, _ in _counted(obj.get("genres"))][:10]
+
+
 # --- requests -------------------------------------------------------------------------------------------------
 
 RECORDING_INC = "artists+releases+release-groups+media+isrcs+genres+tags"
@@ -440,7 +484,7 @@ def browse_release_groups(artist_mbid: str, *, release_types: list[str] | None =
                           limit: int = CATALOG_PAGE, contact: str | None = None) -> tuple[list[dict[str, Any]], int]:  # fmt: skip
     """One page of an artist's release groups (raw MusicBrainz objects) and the total count. One request."""
     params = {"artist": artist_mbid, "limit": str(max(1, min(limit, CATALOG_PAGE))), "offset": str(max(0, offset)),
-              "inc": "artist-credits"}  # fmt: skip
+              "inc": "artist-credits+genres"}  # fmt: skip
     types = [_MB_TYPES[t] for t in release_types or () if t in _MB_TYPES]
     if types:
         params["type"] = "|".join(dict.fromkeys(types))
@@ -466,8 +510,8 @@ def browse_releases(release_group_id: str, *, offset: int = 0, limit: int = CATA
 
 def lookup_release_group(release_group_id: str, *, contact: str | None = None) -> dict[str, Any] | None:
     """A release group (raw), for groups that have no release yet (announced). One request."""
-    data = get_json(f"release-group/{release_group_id}", {"inc": "artist-credits"}, contact=contact, cache=False,
-                    background=True)  # fmt: skip
+    data = get_json(f"release-group/{release_group_id}", {"inc": "artist-credits+genres"}, contact=contact,
+                    cache=False, background=True)  # fmt: skip
     return data if isinstance(data, dict) else None
 
 

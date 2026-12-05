@@ -149,7 +149,6 @@ def test_routes_enforce_permissions_and_answer_not_supported_until_built(app: An
         # the parallel branches don't conflict); the integrator removes this check when the list is empty.
         not_built: dict[str, list[tuple[str, str, dict[str, Any] | None]]] = {
             "WX": [("GET", "/watch/overview", None), ("GET", "/watch/activity", None)],
-            "WR": [("GET", "/watch/releases", None), ("GET", f"/watch/releases/{group.id}", None), ("GET", f"/watch/releases/{group.id}/history", None)],
             "WN": [("GET", "/watch/upcoming", None), ("GET", "/watch/calendar?start=2026-01-01&end=2026-01-31", None), ("GET", "/watch/reminders", None), ("GET", "/watch/calendar-feeds", None)],
             "WD": [("GET", "/watch/radar", None), ("GET", "/watch/playlists/generated", None), ("GET", "/watch/discoveries", None), ("POST", "/watch/discoveries/rg:x/dismiss", None)],
             "WP": [("GET", "/collection-profiles/effective", None)],
