@@ -395,11 +395,20 @@ def test_actions_delegate_to_the_services_their_routes_call(admin: ApiClient, cl
 
 
 def test_unbuilt_parts_and_missing_permissions_fail_honestly(admin: ApiClient, client: TestClient, db: Session,
-                                                             dispatched: list[Any]) -> None:  # fmt: skip
+                                                             dispatched: list[Any],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    from sonara.services.watch import monitors
+    from sonara.services.watch.base import NotSupported
+
     sam, _ = make_user(admin, client, "sam")
     group = _group(db, "Neon Rain", day="2031-05-01")
     db.commit()
-    # another builder's part not on this server yet: the step says so
+
+    def unbuilt(*args: Any, **kwargs: Any) -> Any:
+        raise NotSupported("Monitoring releases")
+
+    # a part of Watch not on this server: the step says so (patched, so it holds once every part is built)
+    monkeypatch.setattr(monitors, "monitor_release", unbuilt)
     step = one_action(sam, dispatched, "action.watch.monitor_release", release_group_id=str(group.id))
     assert step["error"]["code"] == "not_supported", step
     # a release nobody can see: not found before any service is asked
