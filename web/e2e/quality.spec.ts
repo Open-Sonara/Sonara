@@ -4,8 +4,8 @@ import { login, waitForLibrary } from "./helpers";
 
 /**
  * Phase 36 (Sonara Quality) foundation: the Quality center's frame, its entry in the account menu, the durable job
- * list, and the track page staying free of an empty Quality section. Nothing is written. Each area's builder extends
- * this as its pages are listed (the empty state below goes once any section is built).
+ * list, and the track page's Quality section. Nothing is written. Each area's builder extends this as its pages are
+ * listed.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -29,9 +29,8 @@ test.describe("Sonara Quality", () => {
     await expect(page).toHaveURL(/\/quality$/);
     await expect(page.getByTestId("quality-shell")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Quality" })).toBeVisible();
-    // The foundation lists no section: each appears once its builder marks it built.
-    await expect(page.getByText("No Quality pages are available yet")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Quality" })).toHaveCount(0);
+    // Sections appear once their builders mark them built (QA's Audio health is).
+    await expect(page.getByRole("navigation", { name: "Quality" }).getByRole("link", { name: "Audio health" })).toBeVisible();
     await noSeriousViolations(page, '[data-testid="quality-shell"]');
   });
 
@@ -45,12 +44,12 @@ test.describe("Sonara Quality", () => {
     await anonymous.dispose();
   });
 
-  test("a track page shows no Quality section until a part of it works", async ({ page }) => {
+  test("a track page shows its Quality section once a part of it works (QA's technical part)", async ({ page }) => {
     await waitForLibrary(page.request, 1);
     const tracks = (await (await page.request.get("/api/v1/tracks?limit=1")).json()) as { items: { id: string }[] };
     test.skip(tracks.items.length === 0, "Needs a track on the stack.");
     await page.goto(`/tracks/${tracks.items[0].id}`);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByTestId("track-quality")).toHaveCount(0);
+    await expect(page.getByTestId("track-quality").getByRole("heading", { level: 3, name: "Technical quality" })).toBeVisible();
   });
 });
