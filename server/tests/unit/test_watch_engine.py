@@ -72,3 +72,9 @@ def test_what_providers_cant_do_is_said_for_known_capabilities() -> None:
             assert capability in known, (provider, capability)
             assert reason.endswith("."), (provider, capability)
     assert set(providers.WATCH_CAPABILITIES) <= known
+
+
+def test_no_provider_says_it_both_can_and_cant_do_something() -> None:
+    # TIDAL follows public playlists since Phase 37: its old "imported once" reason contradicted its capability
+    for provider, reasons in providers.UNAVAILABLE.items():
+        assert not set(reasons) & set(providers.capabilities(provider)), provider

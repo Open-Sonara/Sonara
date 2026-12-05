@@ -36,11 +36,13 @@ UNAVAILABLE: dict[str, dict[str, str]] = {
         "uses it once a day to find which monitored artists have something new.",
     },
     "spotify": {
-        "artist_discography": "Sonara uses Spotify for your own playlists only (metadata, with your account).",
+        "artist_discography": (
+            "Sonara uses Spotify for playlists you own or collaborate on only (metadata, with your account): since February"
+            " 2026 Spotify returns no other playlists' contents."
+        ),
         "upcoming_releases": "Spotify removed its new-releases listing (February 2026).",
         "label_releases": "Spotify no longer returns album labels (February 2026).",
         "regional_availability": "Spotify no longer returns available markets (February 2026).",
-        "playlist_sync": "Spotify returns the contents of playlists you own or collaborate on only (February 2026).",
         "event_notifications": _NO_PUSH,
     },
     "deezer": {
@@ -60,7 +62,6 @@ UNAVAILABLE: dict[str, dict[str, str]] = {
     "tidal": {
         "artist_discography": "Not built: Sonara uses TIDAL for playlist imports.",
         "upcoming_releases": "TIDAL doesn't offer announced releases.",
-        "playlist_sync": "TIDAL playlists are imported once, not kept in sync.",
     },
     "youtube": {
         "artist_discography": "YouTube Music has no public API.",
@@ -141,9 +142,11 @@ def status(db: Session) -> list[ProviderStatus]:
         except ValueError:
             last_success = None
         until = blocked.get(provider.id)
+        offered = capabilities(provider.id)
         out.append(ProviderStatus(
-            provider=provider.id, name=provider.name, configured=configured, capabilities=capabilities(provider.id),
-            unavailable=[{"capability": c, "reason": r} for c, r in UNAVAILABLE.get(provider.id, {}).items()],
+            provider=provider.id, name=provider.name, configured=configured, capabilities=offered,
+            unavailable=[{"capability": c, "reason": r} for c, r in UNAVAILABLE.get(provider.id, {}).items()
+                         if c not in offered],  # a capability is never both
             health=_health(configured=configured, blocked=until, counts=mine,
                            failing_refs=int(failing.get(provider.id, 0)), used=provider.id in used),
             requests_today=int(mine.get("requests", 0)), cap_today=caps.get(provider.id),
