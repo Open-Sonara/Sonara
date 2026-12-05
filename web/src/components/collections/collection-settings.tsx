@@ -131,6 +131,13 @@ export function PreferencesForm({ preferences: p }: { preferences: CollectionPre
           columns="sm:grid-cols-2"
           testId="preferences-events"
         />
+        <p className="text-[0.8rem] text-muted-foreground" data-testid="preferences-release-news">
+          News about new and upcoming releases of the artists you follow or monitor comes from Sonara Watch: choose it in{" "}
+          <Link href="/watch/notifications" className="underline underline-offset-4">
+            Watch notifications
+          </Link>
+          .
+        </p>
       </SettingsSection>
 
       <SettingsSection title="Library defaults" description="What monitoring uses when an artist, release or its profile doesn’t say. Anything not set here comes from the server.">

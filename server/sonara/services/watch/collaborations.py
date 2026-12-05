@@ -1,8 +1,10 @@
-"""WS: credit-role targets, collaborations and artist activity (§53.17, §53.18). Roles are opt-in per target or
-profile (:data:`ROLES`); MusicBrainz browses with strict page caps. Compilation appearances and uploader channels are
-kept apart from real involvement (never attribute an uploader's activity to a performer). A monitored artist on
-someone else's release becomes a change event of type ``collaboration`` + ``watch.collaboration_discovered``;
-collaborators are proposed in the Discovery Inbox (kind ``artist_proposal``), never monitored automatically.
+"""WS: credit-role targets, collaborations and artist activity (§53.17, §53.18). Roles are opt-in per target
+(:data:`ROLES`); a target's resolved profile (``collaboration_roles``, through ``watch.profiles.resolve``) narrows which
+of them are proposed (:func:`proposed_roles`). MusicBrainz browses with strict page caps. Compilation appearances and
+uploader channels are kept apart from real involvement (never attribute an uploader's activity to a performer). A
+watched artist on someone else's release becomes a change event of type ``collaboration`` +
+``watch.collaboration_discovered``; collaborators are proposed in the Discovery Inbox (kind ``artist_proposal``), never
+monitored automatically.
 
 A check costs at most 1 + :data:`PAGES` MusicBrainz requests: the artist's relationships (producer, remixer, mix,
 engineer, vocals, instruments, arranger, conductor, composer, lyricist, writer… on recordings, releases and works) when
@@ -107,6 +109,19 @@ def clean_filters(filters: dict[str, Any]) -> dict[str, Any]:
         raise ValidationFailed({"filters.roles": [f"choose at least one of {', '.join(ROLES)}"]})
     order = {r: i for i, r in enumerate(ROLES)}
     return {"roles": sorted(set(roles), key=order.__getitem__)}
+
+
+def proposed_roles(db: Session, user: User, row: MonitoringTarget) -> set[str]:
+    """The roles a credit target proposes (Discovery Inbox, notifications, ``watch.discovery_matched``): its own
+    ``filters.roles``, narrowed to its resolved profile's ``collaboration_roles`` when that list isn't empty (the
+    target's overrides and profile, the person's default profile, their Collections defaults; an empty list keeps
+    every role the target watches). The target's matches list still shows everything its own roles found."""
+    from sonara.services.watch import profiles
+
+    own = {r for r in (row.filters or {}).get("roles") or [] if r in ROLES}
+    found = profiles.resolve(db, user, target=row, keys=["collaboration_roles"]).get("collaboration_roles")
+    narrowed = {r for r in (found.value if found is not None else None) or [] if r in ROLES}
+    return own & narrowed if narrowed else own
 
 
 def _visible_artist(db: Session, user: User, artist_id: uuid.UUID) -> Artist | None:
@@ -320,8 +335,14 @@ def check(
                                      reverse=True)[:MAX_COMPILATIONS]  # fmt: skip
     ref.details = details
     db.flush()
+    owners = {u.id: u for u in db.scalars(select(User).where(User.id.in_({t.user_id for t in targets_})))}
+    allowed = {t.id: proposed_roles(db, owners[t.user_id], t) for t in targets_ if t.user_id in owners}
+
+    def accept(row: MonitoringTarget, match: targets.Match) -> bool:
+        return match.facets.get("role") in allowed.get(row.id, set())
+
     delivered = targets.deliver(
-        db, targets_, matches, discovery_type="collaboration", notify_kind="collaboration"
+        db, targets_, matches, discovery_type="collaboration", notify_kind="collaboration", accept=accept
     )
     rows = {t.id: t for t in targets_}
     for target_id, mine in delivered.items():
@@ -457,6 +478,7 @@ def inbox_items(db: Session, user: User, *, since: datetime | None, limit: int) 
         stmt.order_by(CatalogChangeEvent.observed_at.desc()).limit(limit * 3))))  # fmt: skip
     followed = {str(m) for m in db.scalars(select(FollowedArtist.musicbrainz_artist_id).where(
         FollowedArtist.user_id == user.id, FollowedArtist.musicbrainz_artist_id.isnot(None)))}  # fmt: skip
+    roles = {r.id: proposed_roles(db, user, r) for r in by_source.values()}
     out: dict[str, InboxItem] = {}
     proposals: dict[str, InboxItem] = {}
     for event in found:
@@ -468,8 +490,8 @@ def inbox_items(db: Session, user: User, *, since: datetime | None, limit: int) 
             or d.get("offered") is False
         ):
             continue  # someone else's, from before the target, or history (an older credit)
-        if d.get("role") not in ((row.filters or {}).get("roles") or []):
-            continue
+        if d.get("role") not in roles.get(row.id, set()):
+            continue  # a role the target doesn't watch, or its profile doesn't propose
         key = (
             item_key("rg", event.release_group_id) if event.release_group_id else item_key("change", event.id)
         )
@@ -515,4 +537,13 @@ def _uuid(value: str) -> uuid.UUID | None:
         return None
 
 
-__all__ = ["ROLES", "ArtistActivity", "activity", "check", "clean_filters", "inbox_items", "prepare"]
+__all__ = [
+    "ROLES",
+    "ArtistActivity",
+    "activity",
+    "check",
+    "clean_filters",
+    "inbox_items",
+    "prepare",
+    "proposed_roles",
+]

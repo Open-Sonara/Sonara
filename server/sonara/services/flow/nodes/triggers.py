@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from sonara.services.flow.entities import ENTITIES, KEYS
 from sonara.services.flow.nodes import Field, NodeResult, NodeType, Option, Port, Produced, register
 from sonara.services.modules.manifest import HOOK_EVENTS
+from sonara.services.watch import collaborations
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -178,6 +179,8 @@ LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playba
 COLLECTIONS = "Collections"  # Phase 35
 QUALITY = "Quality"  # Phase 36
 WATCH = "Watch"  # Phase 37
+# the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
+_CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
 for _event, _label, _group, _payload, _description in (
     # Library
@@ -455,7 +458,7 @@ for _event, _label, _group, _payload, _description in (
      "manual), or changed the mode."),
     ("artist.monitoring_disabled", "Artist monitoring stopped", COLLECTIONS,
      {"artist_id": T, "name": T, "followed_artist_id": T, "previous_mode": T},
-     "You stopped monitoring an artist (or unfollowed them). Their music stays in the library."),
+     "You stopped monitoring an artist (unfollowing doesn't stop monitoring). Their music stays in the library."),
     ("artist.discography_updated", "Artist discography updated", COLLECTIONS,
      {"artist_id": T, "name": T, "musicbrainz_artist_id": T, "release_groups": N, "new_release_groups": N,
       "provider": T},
@@ -598,7 +601,8 @@ for _event, _label, _group, _payload, _description in (
     ("watch.collaboration_discovered", "Collaboration discovered", WATCH,
      {"change_event_id": T, "artist_id": T, "musicbrainz_artist_id": T, "collaborator_musicbrainz_artist_id": T,
       "collaborator": T, "role": T, "release_group_id": T, "title": T},
-     "A monitored artist appears on someone else's release (featured, joint, producer, songwriter or remixer)."),
+     "An artist whose credits someone watches appears on another artist's release in one of the roles watched; "
+     f"role is {_CREDIT_ROLES}. Compilations aren't collaborations."),
     ("watch.music_video_discovered", "Music video discovered", WATCH,
      {"change_event_id": T, "music_video_id": T, "artist_id": T, "track_id": T, "kind": T, "title": T,
       "provider": T},

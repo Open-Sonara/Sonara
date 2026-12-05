@@ -74,6 +74,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - The follow limit is a setting (`watch.max_followed_artists_per_user`, 500) instead of a fixed 500.
 - Collections' effective monitoring settings (an artist's, a collection's) include your default monitoring profile, between the collection's profile and your library defaults.
 - Subscriptions: a "wishlist" acquisition mode ("Add to my wishlist", offered to everyone; downloading modes still need the acquisition permission), entries "On your wishlist", and sync history counts of songs changed at the source, replaced and available again. Removals in a synced playlist never delete music. While Watch tells you about a playlist's changes, the Subscriptions page's "N new items" notification isn't sent as well. Subscriptions set to download automatically on the Subscriptions page keep today's behaviour; only automatic downloads chosen in Watch go through the shared acquisition limiter.
+- **Monitoring profiles' Watch settings take effect:** a profile's collaboration roles narrow what the credit watches using it propose in the Discovery Inbox and notifications (none chosen: every role the watch follows); its refresh priority puts the artists it monitors ahead of the other artists due for a check, so they're checked first when the request budget runs out; its regions come first in a release's availability by region, before the regions in your Watch preferences.
+- **Watch preferences:** the Languages field is gone, because nothing used it (saved values stay readable). The Regions hint now says what regions do: they order a release's availability by region. Release dates don't follow regions.
+- **Collections notifications:** "Upcoming releases announced" leaves your own Collections notification choices, because release news comes from Watch now (a line links to Watch notifications). "New release announced" is now "New editions of releases you monitor", which is what it controls. Monitoring profiles keep both choices, and there they still silence Watch's release announcements for what uses the profile. `PUT /me/collection-preferences` still accepts `upcoming_release` and ignores it.
 
 ### Fixed
 - **Monitored artists outside the library:** an artist followed from a service, or one whose library entry was removed, was never checked for new releases, because monitoring went through library rows.
@@ -87,6 +90,13 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - Saving your general preferences (from the lyrics settings or Rewind, for example) could overwrite your Sonara Quality personal profile and Quality notification choices with an older copy.
 - API keys couldn't reach Discover's recommendations from services, your wishlist, the artists you follow or your discovery preferences; they now can with the library scopes (acquiring a wishlist item needs the downloads scope).
 - Collections' history could count an automatic entry that belongs to no collection into another person's entry from the same ten minutes; entries now merge only within one person's history.
+- **Descriptions that promised more than Sonara does:**
+  - Flow's "Create discovery search" listed `composer` and gave an example using `types`, which the API refuses; it now lists the real filters and gives an example that works.
+  - The "Collaboration discovered" trigger named five credit roles of the thirteen; it now lists them all.
+  - "Artist monitoring stopped" said unfollowing stops monitoring, which it no longer does.
+  - The module protocol said a `watch_check` item's `url` is shown as its source; Sonara checks it and then drops it (`docs/module-protocol-v1.json` regenerated).
+  - Flow's condition choices offered a date precision "window", a date confidence "official" and the lifecycles "unavailable" and "archived", which nothing sets; they're left out.
+  - The API reference gave the monitoring pass as every 30 minutes; it runs every 10 minutes, at most 25 artists a pass.
 
 ## [1.8.0] - 2026-12-05
 

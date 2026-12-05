@@ -292,17 +292,19 @@ class MonitorComposition(_WatchAction):
 class CreateSearch(_WatchAction):
     type = "action.watch.create_search"
     label = "Create discovery search"
-    description = "Adds a discovery search: structured filters (genre or tag, release type, label, date window, " \
-                  "country, composer, version type) checked at most once a day within the server's limits. Matches " \
-                  "go to the Discovery Inbox and start watch.discovery_matched."  # fmt: skip
+    description = "Adds a discovery search: structured filters (genre, tag, primary_type, secondary_type, label, " \
+                  "date_from, date_to, country, version_type, and provider musicbrainz or deezer) checked at most " \
+                  "once a day within the server's limits. Matches go to the Discovery Inbox and start " \
+                  "watch.discovery_matched."  # fmt: skip
     icon = "search"
     permission = "collections.use"
     fields = (
         Field("name", "Name", "template", required=True),
         Field("filters", "Filters (JSON)", "textarea", required=True, expressions=False,
-              placeholder='{"genre": "synthwave", "types": ["album", "ep"]}',
+              placeholder='{"genre": "synthwave", "primary_type": "album"}',
               help="The search's filters as the API takes them (see the API reference, Sonara Watch: discovery "
-                   "searches). At least one narrowing filter."),
+                   "searches). At least one of genre, tag, label or version_type. MusicBrainz's search can't filter "
+                   "by composer: monitor a composition instead."),
         ac.PROFILE, AS_USER,
     )  # fmt: skip
     produces = (Produced("target_id", "text", "Monitoring target"), Produced("name", "text", "Name"))

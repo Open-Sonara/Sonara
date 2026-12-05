@@ -1783,7 +1783,7 @@
     "max_items": 25,
     "target_kind": "module",
     "module_type": "<module id>:<key>",
-    "text": "titles and names are kept as plain text (markup removed, lengths capped); url must be https and is shown as the item's source, never fetched or followed; nothing in an item is executed",
+    "text": "titles and names are kept as plain text (markup removed, lengths capped, addresses dropped); url, when given, must be https, and Sonara neither keeps nor shows it (never fetched or followed); nothing in an item is executed",
     "privacy": "requests carry the target's settings only, never who watches it"
   },
   "block_types": [

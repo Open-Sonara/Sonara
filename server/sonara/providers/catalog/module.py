@@ -139,7 +139,7 @@ def parse_watch_item(data: Any) -> dict[str, Any] | None:
     """One item a module's ``watch_check`` returned, as Sonara keeps it: ``kind`` one of the manifest's
     ``WATCH_ITEM_KINDS`` and an ``id`` and ``title`` are required; text becomes plain text (markup removed, lengths
     capped); dates, MusicBrainz ids, ISRCs, an https ``url`` and a 0-1 ``confidence`` are kept only when well formed.
-    Nothing in an item is executed or followed."""
+    Nothing in an item is executed or followed; ``watch.module_targets.check`` doesn't store the ``url``."""
     from sonara.core.text import plain_text
     from sonara.services.modules.manifest import WATCH_ITEM_KINDS
 

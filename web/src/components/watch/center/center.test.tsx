@@ -499,7 +499,9 @@ describe("settings", () => {
     monitoring.serverSettings.mockResolvedValue({ monitoring_enabled: false, refresh_interval_hours: 168, catalog_requests_per_run: 60, catalog_requests_per_day: 2000, max_monitored_artists_per_user: 50, max_monitored_releases_per_user: 200, history_days: 400 });
     monitoring.saveServerSettings.mockImplementation((body: unknown) => Promise.resolve(body));
     watchSettings.get.mockResolvedValue(WATCH_GROUP);
-    watchSettings.save.mockImplementation((body: unknown) => Promise.resolve(body));
+    // like the real save: the group as it is now, the changes merged in, written and returned whole (every section of
+    // the page shares this query, so a partial answer here would leave the others without their keys)
+    watchSettings.save.mockImplementation((changes: object) => Promise.resolve({ ...WATCH_GROUP, ...changes }));
     const user = userEvent.setup();
     wrap(<WatchSettingsPage />);
     const sections = await screen.findAllByRole("region");
@@ -513,9 +515,12 @@ describe("settings", () => {
     await user.clear(regions);
     await user.type(regions, "de, us");
     await user.click(screen.getByRole("button", { name: "Save preferences" }));
-    await waitFor(() => expect(prefs.update).toHaveBeenCalledWith(expect.objectContaining({ regions: ["de", "us"], languages: ["de"], personalization: true, default_sort: "chronological" })));
+    await waitFor(() => expect(prefs.update).toHaveBeenCalledWith(expect.objectContaining({ regions: ["de", "us"], personalization: true, default_sort: "chronological" })));
     // The default profile has one control (Automation): this form never sends it back.
     expect(prefs.update.mock.calls[0][0]).not.toHaveProperty("default_profile_id");
+    // Languages are stored but nothing uses them: no control offers them and the form leaves the stored value alone.
+    expect(screen.queryByLabelText(/Languages/)).not.toBeInTheDocument();
+    expect(prefs.update.mock.calls[0][0]).not.toHaveProperty("languages");
     // server: the collections group is read again and written whole, with these keys merged
     await user.click(await screen.findByRole("switch", { name: "Monitoring" }));
     await user.click(screen.getByRole("button", { name: "Save catalog checks" }));

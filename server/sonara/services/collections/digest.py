@@ -13,7 +13,8 @@ actions: ``requirement_discovered`` (missing recordings found), ``recording_acqu
 
 Phase 37: releases and monitoring belong to Sonara Watch's one digest (``services/watch/notify.py``, WX29). This
 digest no longer counts new and upcoming releases, artists monitored automatically, paused monitoring or catalog
-services being unavailable (:data:`WATCH_EVENTS`); Collections notifications about them are sent at once.
+services being unavailable (:data:`WATCH_EVENTS`); Collections notifications about them are sent at once. Release
+announcements are Watch notifications, so a person's choices here offer :data:`PERSON_EVENTS`.
 """
 
 from __future__ import annotations
@@ -46,6 +47,14 @@ EVENTS: tuple[tuple[str, str], ...] = (
     ("provider_unavailable", "Catalog services unavailable"),
 )
 EVENT_KEYS = frozenset(k for k, _ in EVENTS)
+# What a person chooses in Collections → Notifications (``GET /me/collection-preferences``). Sonara Watch's
+# notification settings own release news (Phase 37): ``upcoming_release`` no longer does anything for a person, so it
+# isn't offered (a stored choice is kept and ignored; inside a profile it still silences Watch's announcements), and
+# ``new_release`` here only covers new editions of the releases they monitor.
+PERSON_LABELS = {"new_release": "New editions of releases you monitor"}
+PERSON_EVENTS: tuple[tuple[str, str], ...] = tuple(
+    (key, PERSON_LABELS.get(key, label)) for key, label in EVENTS if key != "upcoming_release"
+)
 PERIODS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 SLACK = timedelta(minutes=10)  # the pass runs hourly: don't skip a period for a few minutes
 MAX_PEOPLE = 500  # per run

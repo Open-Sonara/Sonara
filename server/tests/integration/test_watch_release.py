@@ -29,6 +29,7 @@ from sonara.models import (
     CatalogChangeEvent,
     Collection,
     CollectionHistory,
+    CollectionProfile,
     CollectionRequirement,
     DownloadJob,
     ExternalCatalogReference,
@@ -926,6 +927,19 @@ def test_release_events_become_regional_rows_in_the_persons_order(
         ("GB", "scheduled", when, False), ("DE", "available", None, False)]  # fmt: skip
     # a region nobody listed stays unknown: no row
     assert "FR" not in {r.region for r in regions}
+    # a profile's regions come first (the profile of sam's follow of the artist), then the preferences'
+    uk_first = CollectionProfile(owner_id=sam.id, created_by_id=sam.id, scope="personal", name="UK first",
+                                 settings={"regions": ["GB"]}, origin="user")  # fmt: skip
+    db.add(uk_first)
+    db.flush()
+    db.add(FollowedArtist(user_id=sam.id, name=artist.name, name_key=artist.name.lower(), artist_id=artist.id,
+                          followed=True, followed_at=utcnow(), profile_id=uk_first.id))  # fmt: skip
+    db.commit()
+    assert availability.preferred_regions(db, sam, group) == ["GB", "US", "JP"]
+    ordered = [(r.region, r.preferred) for r in availability.for_release(db, sam, group.id)]
+    assert ordered[:4] == [("GB", True), ("US", True), ("JP", True), ("XW", False)]
+    # someone else's profile and follow don't change their order
+    assert next(r.region for r in availability.for_release(db, person(db, "admin"), group.id)) == "XW"
     # dates pass between refreshes; a listing that drops a region drops its row
     at["now"] = NOW + timedelta(days=5)
     tick(at)

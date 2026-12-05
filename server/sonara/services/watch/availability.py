@@ -1,7 +1,8 @@
 """WR: regional availability (§53.15). MusicBrainz release events (country + date per release) become
 ``release_availability`` rows per edition (provider ``musicbrainz``); providers that state availability per region add
-theirs. Unknown is the default and never stored. Release views order regions by the person's
-``preferences.watch.regions``.
+theirs. Unknown is the default and never stored. Release views list the person's regions first
+(:func:`preferred_regions`: a profile's ``regions`` when the profile resolved for the release sets them, then
+``preferences.watch.regions``). Regions order this list only: a release's own date stays the catalog's.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from sonara.models import ReleaseAvailability, ReleaseEdition, User
+from sonara.models import Collection, FollowedArtist, ReleaseAvailability, ReleaseEdition, ReleaseGroup, User
 from sonara.services.watch import clock, types
 
 
@@ -82,11 +83,37 @@ def store_release_events(db: Session, edition: ReleaseEdition, events: list[Rele
     return written
 
 
-def for_release(db: Session, user: User, release_group_id: uuid.UUID) -> list[RegionAvailability]:
-    """A release group's availability by region, the person's regions first."""
-    from sonara.services.watch import lifecycle, preferences, releases
+def preferred_regions(db: Session, user: User, group: ReleaseGroup) -> list[str]:
+    """The person's regions for a release, most important first: the ``regions`` of the profile resolved for it
+    (``watch.profiles.resolve``: their monitor of this release, else their follow of its artist, else their defaults:
+    the default monitoring profile, then their Collections defaults) when one sets them, then their Watch preferences'
+    regions."""
+    from sonara.services.watch import preferences, profiles
 
-    releases.visible_group(db, user, release_group_id)
+    collection = db.scalar(select(Collection).where(
+        Collection.owner_id == user.id, Collection.kind == "release_group", Collection.release_group_id == group.id,
+        Collection.state == "active").limit(1))  # fmt: skip
+    follow = None
+    if collection is None:
+        who: list[Any] = []
+        if group.artist_id is not None:
+            who.append(FollowedArtist.artist_id == group.artist_id)
+        if group.musicbrainz_artist_id is not None:
+            who.append(FollowedArtist.musicbrainz_artist_id == group.musicbrainz_artist_id)
+        if who:
+            follow = db.scalar(select(FollowedArtist).where(FollowedArtist.user_id == user.id, or_(*who))
+                               .order_by(FollowedArtist.created_at).limit(1))  # fmt: skip
+    found = profiles.resolve(db, user, follow=follow, collection=collection, keys=["regions"]).get("regions")
+    chosen = [str(r) for r in (found.value if found is not None else None) or []]
+    mine = preferences.get(db, user).regions
+    return list(dict.fromkeys([*chosen, *mine]))
+
+
+def for_release(db: Session, user: User, release_group_id: uuid.UUID) -> list[RegionAvailability]:
+    """A release group's availability by region, the person's regions first (:func:`preferred_regions`)."""
+    from sonara.services.watch import lifecycle, releases
+
+    group = releases.visible_group(db, user, release_group_id)
     editions = {e.id: e for e in db.scalars(select(ReleaseEdition).where(
         ReleaseEdition.release_group_id == release_group_id))}  # fmt: skip
     clauses = [
@@ -120,7 +147,7 @@ def for_release(db: Session, user: User, release_group_id: uuid.UUID) -> list[Re
             item.providers.append(row.provider)
         if row.edition_id is not None and row.edition_id not in item.edition_ids:
             item.edition_ids.append(row.edition_id)
-    mine = preferences.get(db, user).regions
+    mine = preferred_regions(db, user, group)
     for item in found.values():
         item.preferred = item.region in mine
 
@@ -135,4 +162,4 @@ def for_release(db: Session, user: User, release_group_id: uuid.UUID) -> list[Re
 _RANK = {"available": 3, "preorder": 2, "scheduled": 1, "unavailable": 0}
 
 
-__all__ = ["RegionAvailability", "ReleaseEvent", "for_release", "store_release_events"]
+__all__ = ["RegionAvailability", "ReleaseEvent", "for_release", "preferred_regions", "store_release_events"]

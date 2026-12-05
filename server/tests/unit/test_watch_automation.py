@@ -183,6 +183,34 @@ def test_release_fields_and_entities() -> None:
     precision = fields.FIELDS["release.date_precision"]
     assert {value for value, _ in precision.options or ()} >= {"day", "month", "year"}
     assert "release" in triggers.ENTITY_PRODUCES and "monitoring_target" in triggers.ENTITY_PRODUCES
+    # values nothing sets (an unavailable or archived lifecycle, a window, an official date) aren't offered as choices
+    for key, name in (("release.lifecycle", "lifecycle"), ("release.date_precision", "precision"),
+                      ("release.date_confidence", "confidence")):  # fmt: skip
+        offered = {value for value, _ in fields.FIELDS[key].options or ()}
+        assert offered and not offered & set(fields.NEVER_SET[name]), key
+    assert {"cancelled", "withdrawn", "delayed"} <= {
+        v for v, _ in fields.FIELDS["release.lifecycle"].options or ()
+    }
+
+
+def test_watch_descriptions_say_what_the_code_does() -> None:
+    from sonara.services.watch import collaborations, searches
+
+    # the collaboration trigger names every role a credit watch can follow (built from ROLES)
+    collab = triggers.EVENTS["watch.collaboration_discovered"].description
+    assert all(role in collab for role in collaborations.ROLES)
+    # unfollowing no longer stops monitoring
+    assert "unfollowed" not in triggers.EVENTS["artist.monitoring_disabled"].description
+    # "Create discovery search": the filters it lists are the API's, and its example is a valid search
+    node = flow_nodes.get("action.watch.create_search")
+    assert node is not None
+    for key in searches.FILTERS:
+        assert (key in node.description) == (key != "composer"), key
+    spec = next(f for f in node.fields if f.key == "filters")
+    example = json.loads(spec.placeholder or "{}")
+    assert searches.validate_filters(example)["genre"] == "synthwave"
+    with pytest.raises(ValidationFailed):
+        searches.validate_filters({"genre": "synthwave", "types": ["album"]})
 
 
 # --- Rewind ------------------------------------------------------------------------------------------------------

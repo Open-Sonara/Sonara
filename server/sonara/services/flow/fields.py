@@ -723,21 +723,29 @@ for _id, _label, _type, _key in (
 # and the trigger's discovery confidence. Dates keep their precision: ``release.days_until`` exists only for a day.
 
 WATCH = "Watch"
+# Values the shared catalog's vocabularies reserve but nothing sets yet (no lifecycle step makes a release
+# unavailable or archived, no catalog date is a window, and no person's date override exists to be official): left
+# out of the choices so no condition is built on a value that never occurs. The API still accepts them.
+NEVER_SET = {"lifecycle": ("unavailable", "archived"), "precision": ("window",), "confidence": ("official",)}
 
 
 def _watch_options() -> dict[str, tuple[tuple[str, str], ...]]:
     from sonara.models.watch import DATE_CONFIDENCES, DATE_PRECISIONS, LIFECYCLES, TARGET_KINDS
     from sonara.services.collections.definitions import RELEASE_WORDS
 
+    def offered(name: str, values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(v for v in values if v not in NEVER_SET[name])
+
     return {
         "type": _labelled(RELEASE_WORDS, {"ep": "EP", "dj_mix": "DJ mix", "spokenword": "Spoken word"}),
-        "lifecycle": _labelled(LIFECYCLES, {"pre_release": "Pre-release (some tracks out)",
-                                            "partially_released": "Partly released",
-                                            "available": "Available (tracklist listed)"}),
-        "precision": _labelled(DATE_PRECISIONS, {"day": "Day", "month": "Month only", "year": "Year only",
-                                                 "window": "A window", "unknown": "Unknown"}),
-        "confidence": _labelled(DATE_CONFIDENCES, {"official": "Official", "catalog": "A catalog",
-                                                   "unconfirmed": "Unconfirmed", "conflicting": "Sources disagree"}),
+        "lifecycle": _labelled(offered("lifecycle", LIFECYCLES), {"pre_release": "Pre-release (some tracks out)",
+                                                                  "partially_released": "Partly released",
+                                                                  "available": "Available (tracklist listed)"}),
+        "precision": _labelled(offered("precision", DATE_PRECISIONS), {"day": "Day", "month": "Month only",
+                                                                       "year": "Year only", "unknown": "Unknown"}),
+        "confidence": _labelled(offered("confidence", DATE_CONFIDENCES), {"catalog": "A catalog",
+                                                                          "unconfirmed": "Unconfirmed",
+                                                                          "conflicting": "Sources disagree"}),
         "target_kind": _labelled(TARGET_KINDS, {"credit_role": "Credit", "search": "Discovery search"}),
     }  # fmt: skip
 

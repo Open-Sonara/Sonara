@@ -96,7 +96,7 @@ function prefs(over: Partial<CollectionPreferences> = {}): CollectionPreferences
     digest_frequency: null,
     effective_digest_frequency: "daily",
     events: [
-      { key: "new_release", label: "New releases", enabled: true },
+      { key: "new_release", label: "New editions of releases you monitor", enabled: true },
       { key: "album_completed", label: "Albums completed", enabled: true },
     ],
     defaults: {},
@@ -284,6 +284,8 @@ describe("Collections preferences", () => {
     expect(screen.getByTestId("enrollment-off")).toHaveTextContent("Automatic monitoring is turned off on this server.");
     expect(screen.getByRole("switch", { name: "Monitor artists automatically" })).toBeDisabled();
     expect(screen.getByTestId("preferences-save")).toBeDisabled();
+    // release news is Sonara Watch's: the person's choice for it lives there
+    expect(within(screen.getByTestId("preferences-release-news")).getByRole("link", { name: "Watch notifications" })).toHaveAttribute("href", "/watch/notifications");
     const user = userEvent.setup();
     await user.click(within(screen.getByTestId("preferences-events")).getByLabelText("Albums completed"));
     await user.click(screen.getByTestId("preferences-save"));

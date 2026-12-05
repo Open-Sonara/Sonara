@@ -403,7 +403,16 @@ def test_personal_preferences(app: Any, people: dict[str, Any], db: Session) -> 
     try:
         got = sam.get("/api/v1/me/collection-preferences").json()
         assert got["digest_frequency"] is None and got["effective_digest_frequency"] == "daily"
-        assert len(got["events"]) == 14 and all(e["enabled"] for e in got["events"])
+        assert len(got["events"]) == 13 and all(e["enabled"] for e in got["events"])
+        # release news is Sonara Watch's (Phase 37): upcoming releases aren't a Collections choice for a person, and
+        # new_release here means new editions of monitored releases
+        labels = {e["key"]: e["label"] for e in got["events"]}
+        assert (
+            "upcoming_release" not in labels
+            and labels["new_release"] == "New editions of releases you monitor"
+        )
+        r = sam.put("/api/v1/me/collection-preferences", json={"events": {"upcoming_release": False}})
+        assert r.status_code == 200 and "upcoming_release" not in {e["key"] for e in r.json()["events"]}
         assert got["enrollment"]["enabled"] is False and got["server"]["monitoring_enabled"] is False
         assert (
             got["server"]["monitoring_defaults"]["mode"] == "full" and got["usage"]["monitored_artists"] == 0

@@ -320,6 +320,7 @@ export interface WatchCalendarPreferences {
 
 export interface WatchPreferences {
   regions: string[];
+  /** Stored and returned so older saves stay readable; nothing uses it and no screen offers it. */
   languages: string[];
   reminders: boolean;
   /** Days before; null: the server's defaults. */

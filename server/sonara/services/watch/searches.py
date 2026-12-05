@@ -1,5 +1,5 @@
 """WS: discovery searches (§53.23). Structured filters only (:data:`FILTERS`: genre/tag, type, label, date window,
-country, composer, version type), MusicBrainz search by default, Deezer optional; at least
+country, version type; ``composer`` is refused, below), MusicBrainz search by default, Deezer optional; at least
 ``watch.search_min_interval_hours`` between runs, at most ``watch.search_results_per_run`` new results per run, the
 person's cap; no unrestricted crawling. Matches → ``watch.discovery_matched`` (user scope) and the Discovery Inbox
 (kind ``search_match``).

@@ -737,6 +737,51 @@ def test_collaborations_opt_in_roles_compilations_apart_proposals_not_monitored(
     assert _match_titles(sam, target["id"]) == ["Produced Song", "Summer Lights"]
 
 
+def test_a_profiles_collaboration_roles_narrow_what_a_credit_target_proposes(
+    people: dict[str, ApiClient], db: Session, mb: FakeMusicBrainz
+) -> None:
+    """``collaboration_roles`` of the target's resolved profile: only those roles are proposed (Inbox, notifications,
+    ``watch.discovery_matched``); an empty list keeps every role the target watches; one shared reference."""
+    sam, kim = people["sam"], people["kim"]
+    recent = (clock.today_utc() - timedelta(days=3)).isoformat()
+    mb.appearances = [
+        _appearance(_group(_mbid(22), "Summer Lights", recent, owner="Rio Park"), _mbid(32), [(RIO, "Rio Park")]),
+    ]  # fmt: skip
+    mb.relations = [{"type": "producer", "target_type": "recording", "id": _mbid(41), "title": "Produced Song",
+                     "date": recent}]  # fmt: skip
+    r = sam.post(f"{API}/collection-profiles", json={"name": "Featured only",
+                                                     "settings": {"collaboration_roles": ["featured", "remixer"]}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    profile_id = r.json()["id"]
+    body = {"kind": "credit_role", "subject": {"musicbrainz_artist_id": ANA, "name": "Ana Vale"},
+            "filters": {"roles": ["featured", "producer"]}}  # fmt: skip
+    sams = _create(sam, {**body, "profile_id": profile_id})
+    kims = _create(kim, body)  # no profile sets roles: everything the target watches
+    sam_user, kim_user = _user(db, "sam"), _user(db, "kim")
+    target_rows = {t.id: t for t in db.scalars(select(MonitoringTarget))}
+    assert collaborations.proposed_roles(db, sam_user, target_rows[uuid.UUID(sams["id"])]) == {"featured"}
+    assert collaborations.proposed_roles(db, kim_user, target_rows[uuid.UUID(kims["id"])]) == {
+        "featured",
+        "producer",
+    }
+    out = targets.check_reference(db, _ref(db, "credits"), Budget())
+    db.commit()
+    assert out["checked"] == 1, out
+    assert mb.ops("artist_relations") == 1  # one shared reference, browsed for the roles its targets watch
+    sam_items = collaborations.inbox_items(db, sam_user, since=None, limit=20)
+    kim_items = collaborations.inbox_items(db, kim_user, since=None, limit=20)
+    assert sorted(i.title for i in sam_items if i.kind == "collaboration") == ["Summer Lights"]
+    assert sorted(i.title for i in kim_items if i.kind == "collaboration") == [
+        "Produced Song",
+        "Summer Lights",
+    ]
+    matched = list(db.scalars(select(CollectionHistory).where(CollectionHistory.action == "target_matched")))
+    counts = {str(h.user_id): h.details["count"] for h in matched}
+    assert counts == {str(sam_user.id): 1, str(kim_user.id): 2}
+    # the target's own matches list still shows everything its roles found
+    assert _match_titles(sam, sams["id"]) == ["Produced Song", "Summer Lights"]
+
+
 # --- discovery searches -------------------------------------------------------------------------------------------
 
 

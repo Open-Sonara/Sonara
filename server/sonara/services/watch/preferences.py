@@ -1,7 +1,9 @@
 """A person's Sonara Watch preferences (``user_preferences.preferences["watch"]``, a server-managed key: only
 ``PUT /watch/preferences`` writes it, ``PUT /me/preferences`` keeps it).
 
-Regions and languages (ISO 3166-1 alpha-2 / ISO 639 codes) order regional availability and searches; reminders and
+Regions (ISO 3166-1 alpha-2) come first in a release's availability by region (after a profile's regions,
+``availability.preferred_regions``); ``languages`` (ISO 639) is kept and validated so older saves stay readable, but
+nothing uses it and no screen offers it; reminders and
 their offsets (None: the server's ``watch.reminder_offsets_days``); quiet hours in the person's own time zone (they
 defer webhooks and module delivery only; in-app notifications are still written); personalization (off: no
 listening-based relevance inputs or reasons); the Discovery Inbox's default sort; the default monitoring profile
@@ -95,7 +97,7 @@ class CalendarPreferences(_Strict):
 
 class WatchPreferences(_Strict):
     regions: list[str] = Field(default_factory=list, max_length=MAX_REGIONS)
-    languages: list[str] = Field(default_factory=list, max_length=MAX_LANGUAGES)
+    languages: list[str] = Field(default_factory=list, max_length=MAX_LANGUAGES)  # stored, not used
     reminders: bool = True
     reminder_offsets: list[int] | None = Field(default=None, max_length=5)
     quiet_hours: QuietHours = Field(default_factory=QuietHours)

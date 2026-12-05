@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * Sonara Watch (Phase 37), WX: the person's Watch preferences (`GET/PUT /watch/preferences`): regions and languages,
+ * Sonara Watch (Phase 37), WX: the person's Watch preferences (`GET/PUT /watch/preferences`): regions,
  * personalization and the default sort. Other preferences (reminders, quiet hours, calendar, Release Radar, relevance
  * weights, the default monitoring profile under Automation) are in their own sections; this form sends only its own
- * keys, so it never puts back an older value of theirs.
+ * keys, so it never puts back an older value of theirs. The stored `languages` key has no control: nothing uses it.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -26,21 +26,18 @@ type Sort = WatchPreferences["default_sort"];
 function PreferencesForm({ prefs }: { prefs: WatchPreferences }) {
   const queryClient = useQueryClient();
   const [regions, setRegions] = useState(prefs.regions.join(", "));
-  const [languages, setLanguages] = useState(prefs.languages.join(", "));
   const [personalization, setPersonalization] = useState(prefs.personalization);
   const [sort, setSort] = useState<Sort>(prefs.default_sort);
   const save = useMutation({
     mutationFn: () =>
       watchPreferencesApi.update({
         regions: parseCodes(regions),
-        languages: parseCodes(languages),
         personalization,
         default_sort: sort,
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData(watchKeys.preferences, saved);
       setRegions(saved.regions.join(", "));
-      setLanguages(saved.languages.join(", "));
       toast.success("Preferences saved");
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t save your preferences.")),
@@ -57,11 +54,8 @@ function PreferencesForm({ prefs }: { prefs: WatchPreferences }) {
       }}
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <FormField label="Regions" hint="Two-letter country codes, most important first (for example DE, US). Release dates and availability for these come first." error={fieldError("regions")} optional>
+        <FormField label="Regions" hint="Two-letter country codes, most important first (for example DE, US). A release’s availability by region lists these first." error={fieldError("regions")} optional>
           {(control) => <Input {...control} value={regions} onChange={(e) => setRegions(e.target.value)} placeholder="DE, US" autoComplete="off" />}
-        </FormField>
-        <FormField label="Languages" hint="Language codes (for example de, en), used to choose titles and searches." error={fieldError("languages")} optional>
-          {(control) => <Input {...control} value={languages} onChange={(e) => setLanguages(e.target.value)} placeholder="de, en" autoComplete="off" />}
         </FormField>
         <FormField label="Sort discoveries by" error={fieldError("default_sort")}>
           {(control) => (

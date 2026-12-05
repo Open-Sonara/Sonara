@@ -181,6 +181,8 @@ test.describe("Sonara Watch", () => {
     await page.goto("/watch/settings");
     const form = page.getByTestId("watch-preferences");
     await expect(form).toBeVisible();
+    // languages are stored but nothing uses them, so no control offers them
+    await expect(form.getByLabel("Languages")).toHaveCount(0);
     await expect(page.getByTestId("watch-delivery-channels")).toContainText("Desktop notifications");
     await expect(page.getByTestId("watch-server-settings")).toBeVisible();
     await expect(page.getByTestId("watch-server-monitoring").getByRole("button", { name: "Save catalog checks" })).toBeVisible();

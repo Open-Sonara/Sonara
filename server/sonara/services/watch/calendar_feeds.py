@@ -1,7 +1,7 @@
-"""WN: private calendar feeds (§53.10). ``watch_calendar_feeds`` tokens follow the widget token pattern (SHA-256 hash
-for lookup, an encrypted copy so the person can copy it again, a short prefix to recognize it, revocation, last
-used). ``GET /public/calendar/{token}.ics`` (the ``/public`` router and limiter) serves hand-written RFC 5545 all-day
-events: UID per release group, SEQUENCE bumped on date changes, day-precision releases only, no artwork, no stream,
+"""WN: private calendar feeds (§53.10). ``watch_calendar_feeds`` keeps only a token's SHA-256 hash (for lookup), a
+short prefix to recognize it, revocation and when it was last used: the address is shown once, when the feed is
+created, and can't be shown again (migration 0076 dropped the encrypted copy). ``GET /public/calendar/{token}.ics``
+(the ``/public`` router and limiter) serves hand-written RFC 5545 all-day events: UID per release group, SEQUENCE bumped on date changes, day-precision releases only, no artwork, no stream,
 download or storage links. Demo mode refuses feeds; revocation is immediate; ``watch.calendar_feeds_enabled`` and
 ``watch.max_calendar_feeds_per_user`` (``usage.check_cap(…, "calendar_feed")``) apply.
 

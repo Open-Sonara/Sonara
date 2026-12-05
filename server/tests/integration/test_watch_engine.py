@@ -849,6 +849,40 @@ def test_provider_caps_and_429_blocks_defer_without_failing(
     assert ref_for(db, uuid.UUID(failing)).next_refresh_at == until
 
 
+def test_a_profiles_refresh_priority_goes_first_when_the_budget_runs_out(
+    server: dict[str, Any], db: Session, catalog: FakeCatalog
+) -> None:
+    """``refresh_priority``: among the artists a pass claims, those whose monitors' resolved profiles rank higher are
+    refreshed first (after batched detection's finds), whatever has been due longer."""
+    from sonara.models import CollectionProfile
+
+    watch_settings(server["admin"], provider_requests_per_day={"musicbrainz": 1, "listenbrainz": 24})
+    early, ranked = artist(db, "Due Longer"), artist(db, "Ranked Higher")
+    monitor(db, "sam", early)
+    follow = monitor(db, "lea", ranked)
+    lea = person(db, "lea")
+    profile = CollectionProfile(owner_id=lea.id, created_by_id=lea.id, scope="personal", name="Mine first",
+                                settings={"refresh_priority": 50}, origin="user")  # fmt: skip
+    db.add(profile)
+    db.flush()
+    follow.profile_id = profile.id
+    db.commit()
+    due(db, early.musicbrainz_id, ago=timedelta(hours=5))
+    due(db, ranked.musicbrainz_id, ago=timedelta(minutes=1))
+    refs = [ref_for(db, early.musicbrainz_id), ref_for(db, ranked.musicbrainz_id)]
+    assert refresh._profile_priority(db, refs[0]) == 0 and refresh._profile_priority(db, refs[1]) == 50
+    catalog.discography = [release("g1", "Old", "2001-01-01")]
+    result = refresh.run_due(db)
+    db.commit()
+    assert catalog.asked == [str(ranked.musicbrainz_id)] and result["deferred"] == 1, result
+    # batched detection's finds still come first
+    detected = ref_for(db, early.musicbrainz_id)
+    detected.priority = schedule.DETECTED
+    db.commit()
+    ordered = refresh._by_profile_priority(db, [(ref_for(db, ranked.musicbrainz_id), None), (detected, None)])
+    assert [r.external_id for r, _ in ordered] == [str(early.musicbrainz_id), str(ranked.musicbrainz_id)]
+
+
 def test_rebuilds_over_the_per_run_cap_wait_for_the_next_passes_never_dropped(
         people: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     """WC7: a refresh that changes more monitored collections than ``REBUILDS_PER_RUN`` rebuilds the rest later."""

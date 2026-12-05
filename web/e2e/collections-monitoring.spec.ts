@@ -164,6 +164,9 @@ test.describe("Sonara Collections monitoring", () => {
     await page.goto("/collections/settings");
     await expect(page.getByTestId("collection-preferences")).toBeVisible();
     await expect(page.getByTestId("server-limits")).toBeVisible();
+    // release news is Sonara Watch's: no Collections choice for upcoming releases, a link to Watch's instead
+    await expect(page.getByTestId("preferences-events").getByLabel("Upcoming releases announced")).toHaveCount(0);
+    await expect(page.getByTestId("preferences-release-news").getByRole("link", { name: "Watch notifications" })).toHaveAttribute("href", "/watch/notifications");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
     const box = await page.getByTestId("preferences-save").boundingBox();

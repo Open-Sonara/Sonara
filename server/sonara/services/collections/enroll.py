@@ -3,7 +3,8 @@
 in set-based SQL (artist favorited, among the person's most played artists, listened to for N minutes, play count
 above a threshold, followed, liked in Discover's recommendations, in a chosen playlist, several albums imported, a
 genre), never per playback event, within ``max_monitored_artists_per_user``. Removing a favorite never deletes
-acquired music. ``artist.liked`` may enroll at once; Flow's "Monitor artist" action does the same.
+acquired music. Enrollment happens only in this pass: liking an artist (``artist.liked``) doesn't enroll it at once,
+though a workflow on that trigger can monitor it with Flow's "Monitor artist" action.
 
 A person's rules live in ``/me/collection-preferences`` (``enrollment``). The pass monitors at most
 :data:`PER_PERSON` artists per person and run, most clearly wanted first (:data:`RULE_ORDER`), never an artist the

@@ -14,10 +14,11 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProfileSettings } from "@/lib/collections/monitoring";
 import { ACTION_LABELS, actionTypeLabel, type DiscoveryAction, MAIN_ACTION_TYPES, parseOffsets, VIDEO_POLICY_LABELS, type VideoPolicy, type WatchProfileOptions } from "@/lib/watch/automation";
+import { CREDIT_ROLE_LABELS } from "@/lib/watch/sources";
 
 const INHERIT = "inherit";
 const ACTIONS = Object.keys(ACTION_LABELS) as DiscoveryAction[];
-const ROLE_LABELS: Record<string, string> = { featured: "Featured", remixer: "Remixer", producer: "Producer", composer: "Composer", lyricist: "Lyricist", writer: "Writer", performer: "Performer", vocalist: "Vocalist" };
+const ROLE_LABELS: Record<string, string | undefined> = CREDIT_ROLE_LABELS;
 /** The playlist behaviours the server applies from a profile when someone subscribes (`playlists.PROFILE_BEHAVIOURS`). */
 const PROFILE_PLAYLIST_BEHAVIOURS = ["notify", "discovery_playlist", "wishlist", "acquire"] as const;
 type ProfilePlaylistBehaviour = (typeof PROFILE_PLAYLIST_BEHAVIOURS)[number];
@@ -126,10 +127,10 @@ export function WatchProfileFields({ settings, set, options, errors }: { setting
             </Select>
           )}
         </LabelledSelect>
-        <FormField label="Refresh priority" optional error={errors.refresh_priority} hint="From −100 to 100: higher is checked first when the request budget is tight.">
+        <FormField label="Refresh priority" optional error={errors.refresh_priority} hint="From −100 to 100. Among the artists due for a check, those whose profile ranks higher are checked first, so they go first when the request budget runs out. Labels, searches and other targets use their own priority.">
           {(control) => <NumberInput {...control} value={settings.refresh_priority ?? null} onValueChange={(v) => set({ refresh_priority: Number.isNaN(v) ? undefined : v })} />}
         </FormField>
-        <FormField label="Regions" optional error={errors.regions} hint="Country codes such as GB, US (for availability and release dates).">
+        <FormField label="Regions" optional error={errors.regions} hint="Country codes such as GB, US. A release’s availability by region lists these first, before the regions in your Watch preferences.">
           {(control) => (
             <Input
               {...control}
@@ -152,8 +153,8 @@ export function WatchProfileFields({ settings, set, options, errors }: { setting
       )}
       {(options?.collaboration_roles?.length ?? 0) > 0 && (
         <CheckboxGroup
-          legend="Collaborations to watch"
-          hint="Releases where an artist you monitor appears in one of these roles."
+          legend="Collaborations to propose"
+          hint="Credit watches that use this profile only propose these roles (in the Discovery Inbox and notifications). None chosen: every role the watch follows."
           options={(options?.collaboration_roles ?? []).map((r) => ({ value: r, label: ROLE_LABELS[r] ?? actionTypeLabel(r) }))}
           value={settings.collaboration_roles ?? []}
           onChange={(v) => set({ collaboration_roles: v.length ? v : undefined })}

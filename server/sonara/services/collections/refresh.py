@@ -32,6 +32,9 @@ Phase 37 (Sonara Watch):
   daily budget reached is reported once a day (``schedule.quota_reached``), at most
   ``watch.max_discoveries_per_refresh`` new release groups are stored per refresh (the rest on the next one), and
   nothing becomes a failed job.
+* **Profile priority**: the artists a pass claims are refreshed what batched detection marked first, then by the
+  highest ``refresh_priority`` of their monitors' resolved profiles, then longest due (:func:`_by_profile_priority`),
+  so when the request budget runs out the artists people ranked higher have gone first.
 * **Pauses**: a person's pause (``monitoring_paused_reason`` ``person``) is never resumed by :func:`_enforce_caps`,
   which pauses and resumes only for the server's limit (``cap``).
 * Days come from Watch's clock (``services/watch/clock.py``).
@@ -913,6 +916,38 @@ def _claim(
     return claimed
 
 
+def _profile_priority(db: Session, ref: ExternalCatalogReference) -> int:
+    """The highest ``refresh_priority`` (-100 to 100; 0 when nobody chose one) of the profiles resolved for the
+    people monitoring an artist reference (``watch.profiles.resolve``: a follow's overrides and profile, the person's
+    default profile, their Collections defaults)."""
+    from sonara.services.watch import profiles
+
+    best: int | None = None
+    for m in artist_monitors(db, ref.artist_id, ref=ref):
+        if m.user is None:
+            continue
+        found = profiles.resolve(db, m.user, follow=m.follow, collection=m.collection if m.follow is None else None,
+                                 keys=["refresh_priority"]).get("refresh_priority")  # fmt: skip
+        value = found.value if found is not None else None
+        if isinstance(value, int) and not isinstance(value, bool):
+            best = value if best is None else max(best, value)
+    return best or 0
+
+
+def _by_profile_priority(
+    db: Session, claimed: list[tuple[ExternalCatalogReference, datetime | None]]
+) -> list[tuple[ExternalCatalogReference, datetime | None]]:
+    """The claimed artist references in the order the pass refreshes them, which decides who goes first when the
+    request budget runs out before the end: what batched detection marked first (``priority``), then the monitors'
+    highest profile ``refresh_priority`` (:func:`_profile_priority`), then the longest due (the claim's order)."""
+    if len(claimed) < 2:
+        return claimed
+    wanted = {(ref.provider, ref.external_id): _profile_priority(db, ref) for ref, _ in claimed}
+    return sorted(
+        claimed, key=lambda item: (-(item[0].priority or 0), -wanted[(item[0].provider, item[0].external_id)])
+    )
+
+
 def _isolated(
     db: Session, ref: ExternalCatalogReference, work: Callable[[], Any], result: dict[str, Any]
 ) -> None:
@@ -1014,7 +1049,7 @@ def run_due(db: Session) -> dict[str, Any]:
     ref = ExternalCatalogReference
     starting = and_(ref.fetched_at.is_(None), monitored_clause(automatic=False))
     artists = _claim(db, "artist", or_(monitored_clause(automatic=True), starting), ARTISTS_PER_RUN)
-    _run_claimed(db, artists, budget, result, refresh_reference)
+    _run_claimed(db, _by_profile_priority(db, artists), budget, result, refresh_reference)
     groups = select(Collection.release_group_id).where(
         Collection.kind == "release_group", Collection.release_group_id.isnot(None), Collection.state == "active",
         Collection.monitoring.notin_(AUTOMATIC))  # fmt: skip

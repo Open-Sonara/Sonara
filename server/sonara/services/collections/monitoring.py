@@ -1418,7 +1418,8 @@ def enrollment_rules(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def preferences(db: Session, user: User) -> dict[str, Any]:
-    """``GET /me/collection-preferences``: the user's digest frequency, enrollment rules and default profile."""
+    """``GET /me/collection-preferences``: the user's digest frequency, event choices (``digest.PERSON_EVENTS``),
+    enrollment rules and default profile."""
     from sonara.services import notifications
     from sonara.services.collections import digest
 
@@ -1434,7 +1435,8 @@ def preferences(db: Session, user: User) -> dict[str, Any]:
     return {
         "digest_frequency": chosen,
         "effective_digest_frequency": notifications.frequency(db, user.id, "collections"),
-        "events": [{"key": key, "label": label, "enabled": key not in disabled} for key, label in digest.EVENTS],
+        "events": [{"key": key, "label": label, "enabled": key not in disabled}
+                   for key, label in digest.PERSON_EVENTS],
         "defaults": {k: v for k, v in defaults.items() if k in KEYS},
         "default_profile_id": data.get("default_profile_id"),
         "enrollment": enrollment_rules(data),

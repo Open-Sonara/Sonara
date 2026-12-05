@@ -71,7 +71,8 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
         if added is not None and entity_type in ("track", "album", "artist"):
             from sonara.services import hooks
 
-            # track.liked, and since Phase 35 album.liked / artist.liked (Collections enrollment, Flow templates)
+            # track.liked, and since Phase 35 album.liked / artist.liked (Flow triggers and templates; enrollment reads
+            # favorites in its daily pass instead)
             hooks.emit(db, f"{entity_type}.liked", {f"{entity_type}_id": str(entity_id)}, user_id=user.id)
     else:
         db.execute(
