@@ -2071,7 +2071,7 @@ Every item lists its real reasons and the providers it came from. No models are 
 - `POST /me/wishlist/{id}/acquire { url? }` (`acquisition.request`) goes through the acquisition engine: authorized sources, approvals and duplicate checks apply (and, for automatic requests, the storage quota). Pass `url` to request one of the authorized alternatives.
 - An entry is `{ id, title, artists, album, duration_ms, status, origin (discovery | original | manual | rule | reverse), source_url, message, note, download_job_id, recording, track, related_track_id, created_at, resolved_at, source_candidates: [{ url, provider, provider_name, title, artist, channel, duration_s, score, authorized, note, claims }], searched_at, automatic }`. `claims` (Phase 36) is what the source says about the file it would deliver (`codec`, `bitrate_kbps`, `lossless`, `format`, `source`, `provider` …; labelled claimed until a download is measured; `{}` on older entries).
 - States: `interested`, `searching`, `source_available`, `awaiting_approval`, `queued`, `processing`, `added`, `unavailable`, `dismissed`.
-- Entries resolve on their own when matching music reaches the library, however it arrives: right away when a download or the inbox imports a track, after a scan that added tracks (it queues `wishlist.reconcile`), every ten minutes, and while the list is open.
+- Entries resolve on their own when matching music reaches the library, however it arrives: right away when a download or the inbox imports a track, after a scan that added tracks (it queues `wishlist.reconcile`), every ten minutes, and while the list is open. A match keeps the version: an entry for a remix isn't fulfilled by the original, and an ISRC shared across versions doesn't count. Each pass looks up only the tracks added since the last one (by ISRC, MusicBrainz id and normalized title), so a large wishlist costs no more than a small one.
 
 **External-reference playlist entries:**
 - `POST /playlists/{id}/external-entries { recording_id, before_entry_id?, after_entry_id? }` → 201 `{ entry_id, in_library, playlist_id }` (`library.stream` and the right to add to the playlist). Adds a recording found outside the library; 409 when it is already in the playlist. When the library has it already, the slot links the track.
@@ -3357,6 +3357,37 @@ A job is a durable migration run: `import`, `sync`, `rollback` or `export_bundle
 - `GET /migration/jobs/{id}/reviews?state=&limit=&cursor=` — the job's review items (builder MX; 501 until built).
 - `POST /migration/jobs/{id}/rollback-preview` — what a rollback would remove, restore and keep (rows changed since the import or used elsewhere are kept and listed). Writes nothing. `POST /migration/jobs/{id}/rollback` (202) — a `rollback` job; source files are never touched (builder MP; 501 until built).
 - `GET /migration/jobs/{id}/followup` / `POST` — `{ selection }`: the automations held back during the import (`defer`), offered for approval (builder MC; 501 until built).
+
+### Identity, matching and metadata
+
+Every category recognizes a source's recordings the same way (§54.11–§54.15), and the result is kept as a mapping so the next run or sync recognizes them again without asking:
+
+1. **Mapped before.** A person's decision (`confirmed`, `rejected`, `separate`, `skip`) is final: no later run, sync or retry overrides it. An earlier automatic match is reused while the record is unchanged (`source_hash`) and its track still exists. Source ids are scoped to their source (and, for personal data, to the source account): the same id from another server is another item.
+2. **Exact**: the file at the mapped path (path mappings), the same bytes (`sha256:` checksum), or a verified fingerprint.
+3. **Verified**: MusicBrainz recording id or ISRC on the same version. An identifier never matches across versions: a nightcore, cover, live or remix that carries its original's ISRC (or the reverse) is `conflicting` with an `incorrect_version` review item, never a match.
+4. **High / review / possible**: title, artists, album and duration scored like imports, above `matching.auto_threshold` (automatic) or `matching.review_threshold` (a review item with the candidates; two automatic candidates within 2 points also go to review). Versions are compared first, so an original is never matched to its cover by title.
+5. **Unmatched**: kept as a reference recording (an external recording, version-aware) unless `reference_unmatched` is off; playlist slots, favorites, wishlist entries and history then point at the reference and switch to the library track when matching music arrives (the `wishlist.reconcile` pass, after scans and every ten minutes).
+
+A batch is matched at most 3,000 records at a time (the Collections matcher's bound); a record the matcher couldn't compare in its batch says so (`reason`) instead of being reported as not in the library.
+
+**`plan.matching`** (validated with the plan): `{ auto_threshold?: 50–100, review_threshold?: 50–100 (at most auto), methods?: { path, checksum, identifiers, fingerprint, metadata: bool }, review_candidates?: true, review_unmatched?: false, reference_unmatched?: true }`. Missing values come from the server's matching thresholds (`/settings/matching`); turning `metadata` off matches only by path, checksum, fingerprint and identifiers.
+
+**`plan.metadata_policy`**: `{ mode, fields?: { <field>: mode }, override_locks?: [field] }`, fields `title`, `artists`, `album`, `track_number`, `disc_number`, `year`, `isrc`, `explicit`, `composer`, `genres` (and `artwork`: `preserve` keeps an existing cover). Modes:
+
+| Mode | What happens to a matched track |
+|------|----------------------------------|
+| `preserve` (default) | Nothing changes. The source is remembered as one of the track's metadata sources (`mig:<adapter>`), its differing values kept as candidates, not applied. |
+| `fill_missing`, `prefer_providers` | Fills only empty fields (and placeholders such as "Unknown Artist"). |
+| `prefer_source` | The source's value replaces Sonara's (a destructive step: `overwrite_metadata`, needs `confirm_destructive`). |
+| `prefer_verified` | Replaces only when the match is identifier-verified (MusicBrainz id or ISRC) and no identifier-verified provider set the field; otherwise fills empty fields. |
+| `merge_compatible` | Fills empty fields and adds credited artists the source has on top of Sonara's; never replaces. |
+| `ask` | Fills empty fields; every other difference becomes a `metadata_conflict` review item (`payload.fields.<field>: { current, source }`). |
+
+A field someone edited (locked) is never changed unless it is in `override_locks`; values a migration set itself are not a person's edit, so a later run or sync may update them. Every batch is one metadata change set (source `migration`, visible in the track's history and undoable there); genres join through the source's metadata row. Rolling a job back restores the previous values except where someone edited the field since (kept, and listed as `kept_modified`).
+
+**Library categories.** `library` records the mappings and links global provider ids (Spotify, TIDAL, Deezer) to the tracks they matched exactly or by identifier; it creates no tracks, albums or artists. Album mappings follow the matched recordings (several Sonara albums for one source album: a `conflicting_edition` review item); artist mappings use the MusicBrainz id, else the name when exactly one library artist carries it or the matched recordings credit one of the same-named artists (else an `ambiguous_artist` review item). Various Artists is never mapped as an artist. `metadata` applies `metadata_policy`. `artwork` takes a matched recording's cover when its album has none or the new image has more pixels (at most 20 MB, a real image; covers someone chose stay); artwork source `migration`. `wishlist` adds wanted recordings as wishlist entries (origin `migration`, never searched or acquired automatically); the same recording already wanted counts as a duplicate prevented. Rolling back removes the links, entries and covers the job added, unless they changed since.
+
+**Corrections.** Correcting a match (the review action `correct_mapping`) to another library track, a reference recording (`external_recording`), album or artist re-points the mapping as a person's decision and, when nothing else from that source maps to the old recording, moves what the source's jobs created from it (playlist slots, favorites, ratings, imported history and play counts; rows that would collide stay). Only the source's owner or someone with `migration.manage` may correct; each correction is audited (`migration.mapping_corrected`).
 
 ### Review queue
 

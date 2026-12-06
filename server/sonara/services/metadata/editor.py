@@ -352,6 +352,70 @@ def edit_track(
     )
 
 
+def apply_source_values(
+    db: Session,
+    track: Track,
+    changes: dict[str, Any],
+    *,
+    lock: Iterable[str] = (),
+    change_set: MetadataChangeSet,
+    cache: CatalogCache,
+    field_source: str,
+) -> list[str]:
+    """Apply values an import source gave (Sonara Migration, Phase 38) to one track: unlike :func:`edit_track` they
+    are not a person's edit, so only the fields in ``lock`` are locked (with no person as the locker: the fields a
+    policy says the source wins), and ``field_sources`` names ``field_source`` for every applied field. ``album``
+    takes ``(title, album_artist)``. Entries go to ``change_set`` (undoable like any edit, which reports fields that
+    changed again since). Never writes the files. Returns the fields whose value changed."""
+    unknown = set(changes) - set(TRACK_FIELDS)
+    if unknown:
+        raise ValidationFailed({sorted(unknown)[0]: ["not an editable field"]})
+    before = track_snapshot(db, track)
+    locks_before = history.locked_fields(db, "track", track.id)
+    old_album_id = track.album_id
+    old_artists = set(role_ids(track, "primary")) | set(role_ids(track, "featured"))
+    if "album" in changes:
+        _apply_track_change(db, track, "album", changes["album"], cache)
+    for name, value in changes.items():
+        if name != "album":
+            _apply_track_change(db, track, name, value, cache)
+            db.flush()
+    if "artists" in changes:
+        # a name credited as a main artist now isn't also a featured one
+        primary = set(role_ids(track, "primary"))
+        featured = role_ids(track, "featured")
+        if primary & set(featured):
+            set_role_links(track, "featured", [a for a in featured if a not in primary])
+    for name in lock:
+        history.set_lock(db, "track", track.id, name, True, None)
+    db.flush()
+    db.expire(track, ["album"])
+    sources = dict(track.field_sources or {})
+    for name in changes:
+        sources[name] = field_source
+    track.field_sources = sources
+    refresh_search_text(db, track)
+    db.flush()
+    after = track_snapshot(db, track)
+    locks_now = history.locked_fields(db, "track", track.id)
+    for name in TRACK_FIELDS:
+        history.record(db, change_set, "track", track.id, name, before[name], after[name],
+                       old_locked=name in locks_before, new_locked=name in locks_now)  # fmt: skip
+    current_artists = set(role_ids(track, "primary")) | set(role_ids(track, "featured"))
+    prune_entities(db, album_ids=[old_album_id] if old_album_id and old_album_id != track.album_id else [],
+                   artist_ids=list(old_artists - current_artists))  # fmt: skip
+    changed = [name for name in TRACK_FIELDS if not _same(name, before[name], after[name])]
+    if changed:
+        from sonara.services import hooks
+
+        hooks.emit(
+            db,
+            "track.metadata_updated",
+            {"track_id": str(track.id), "fields": changed, "source": "migration"},
+        )
+    return changed
+
+
 def get_track(db: Session, track_id: uuid.UUID) -> Track:
     track = db.get(Track, track_id)
     if track is None:
