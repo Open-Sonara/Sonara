@@ -4,4 +4,4 @@
  */
 import type { MigrationPageKey } from "../nav";
 
-export const BUILT: readonly MigrationPageKey[] = [];
+export const BUILT: readonly MigrationPageKey[] = ["exports"];

@@ -181,9 +181,8 @@ def test_routes_need_migration_use_and_answer_not_supported_until_built(client: 
     assert by_id["plex"]["available"] is False  # listed honestly as not built yet
     assert listener.get(f"{API}/migration/sources", params={"everyone": True}).status_code == 403
 
-    for method, url, body in (("get", "/migration/overview", None), ("get", "/migration/reviews", None),
-                              ("post", "/migration/exports", {"format": "json", "categories": ["playlists"]}),
-                              ("post", "/migration/bundles", {"categories": ["playlists"]})):  # fmt: skip
+    # exports and bundles are built (MP: tests/integration/test_migrate_portable.py)
+    for method, url, body in (("get", "/migration/overview", None), ("get", "/migration/reviews", None)):  # fmt: skip
         r = getattr(listener, method)(f"{API}{url}", **({"json": body} if body is not None else {}))
         assert r.status_code == 501, (url, r.text)
         assert r.json()["error"]["code"] == "not_supported"
@@ -529,8 +528,8 @@ def test_cleanup_expires_uploads_and_drops_old_previews(client: TestClient, db: 
     assert (result["uploads_expired"], result["previews_dropped"], result["exports_expired"]) == (
         1,
         1,
-        "not_built",
-    )
+        0,
+    )  # exports are built (MP): none was due
     assert result["temp_removed"] == 0 and leftover.is_dir()  # younger than the retention
     db.commit()
     db.expire_all()
