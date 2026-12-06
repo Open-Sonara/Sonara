@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from sonara.core.config import get_settings
 from sonara.core.crypto import decrypt_secret, encrypt_secret
 from sonara.core.errors import BadRequest, Forbidden, NotFound, ValidationFailed
+from sonara.core.net import same_site_path
 from sonara.core.redis import get_redis
 from sonara.db.session import get_sessionmaker
 from sonara.models import ProviderAccount, User
@@ -31,6 +32,7 @@ PROVIDER = "tidal"
 CALLBACK_PATH = "/api/v1/integrations/tidal/callback"
 _STATE_PREFIX = "sonara:tidal:oauth:"
 _STATE_TTL_S = 600
+RETURN_PREFIX = "/migration"  # the only pages a sign-in returns to besides the Integrations page
 COLLECTION_SCOPE = (
     "collection.read"  # favorites; asked for only when a person starts a TIDAL migration (Phase 38)
 )
@@ -91,17 +93,37 @@ def _authorize_url(uri: str, state: str, challenge: str, scopes: tuple[str, ...]
     return f"{tidal.LOGIN}?{query}"
 
 
-def start_authorization(db: Session, user: User, *, collection: bool = False) -> str:
+def start_authorization(
+    db: Session, user: User, *, collection: bool = False, return_to: str | None = None
+) -> str:
     """The TIDAL sign-in address. ``collection`` also asks to read favorites (``collection.read``: Sonara Migration's
-    incremental consent; a regular connection asks for playlists and the profile only)."""
+    incremental consent; a regular connection asks for playlists and the profile only). ``return_to`` (a Migration
+    center page) is where the callback sends the browser afterwards instead of the Integrations page."""
     _require_configured()
     verifier, challenge = tidal.pkce_pair()
     state = secrets.token_urlsafe(24)
     uri = redirect_uri(db)
     scopes = requested_scopes(account(db, user), collection=collection)
     get_redis().set(_STATE_PREFIX + state, json.dumps({"user_id": str(user.id), "verifier": verifier, "redirect": uri,
-                                                       "scopes": list(scopes)}), ex=_STATE_TTL_S)  # fmt: skip
+                                                       "scopes": list(scopes),
+                                                       "return_to": same_site_path(return_to, RETURN_PREFIX)}),
+                    ex=_STATE_TTL_S)  # fmt: skip
     return _authorize_url(uri, state, challenge, scopes)
+
+
+def pending_return_to(state: str | None) -> str | None:
+    """Where a sign-in that is still pending asked to come back to (``start_authorization``'s ``return_to``), read
+    without using the sign-in up; None for the Integrations page."""
+    if not state:
+        return None
+    raw = get_redis().get(_STATE_PREFIX + state[:256])
+    if not raw:
+        return None
+    try:
+        data = json.loads(str(raw))
+    except ValueError:
+        return None
+    return same_site_path(data.get("return_to"), RETURN_PREFIX) if isinstance(data, dict) else None
 
 
 def _encrypt(tokens: tidal.UserTokens) -> bytes:

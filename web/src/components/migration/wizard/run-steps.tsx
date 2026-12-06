@@ -70,13 +70,18 @@ export function PreviewStep({ plan, advance, busy }: RunStepProps) {
  * When this plan's migration is already in progress, that one is used; another plan's migration of the same source
  * keeps the server's refusal.
  */
+/** The draft's preview job: a new one, or the plan's own one already waiting. One waiting for approval is previewed
+ * again, since an earlier step may have changed since its preview was made. */
 export async function createPreviewJob(planId: UUID): Promise<UUID> {
   try {
     return (await migrationApi.createJob(planId)).id;
   } catch (error) {
     const running = isApiError(error) && error.status === 409 ? error.details?.job_id : null;
-    if (typeof running === "string" && (await migrationApi.job(running)).plan_id === planId) return running;
-    throw error;
+    if (typeof running !== "string") throw error;
+    const job = await migrationApi.job(running);
+    if (job.plan_id !== planId) throw error;
+    if (job.state === "ready" && !job.approved_at) await migrationApi.previewAgain(job.id);
+    return running;
   }
 }
 
@@ -84,7 +89,11 @@ export function useCreatePreviewJob(planId: UUID) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => createPreviewJob(planId),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: centerKeys.wizard(planId) }),
+    onSuccess: (jobId) => {
+      void queryClient.invalidateQueries({ queryKey: migrationKeys.job(jobId) });
+      void queryClient.invalidateQueries({ queryKey: migrationKeys.preview(jobId) });
+      void queryClient.invalidateQueries({ queryKey: centerKeys.wizard(planId) });
+    },
     onError: (error) => toast.error(errorMessage(error)),
   });
 }
@@ -278,6 +287,15 @@ export function SyncStep({ plan, source, advance, busy }: RunStepProps) {
   const part = availableParts(PLAN_PARTS, user).find((p) => p === Sync);
   return (
     <div className="grid gap-4">
+      {source?.credential_missing && (
+        <p role="alert" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="sync-no-credential">
+          This source’s credential was deleted when the migration finished, so it can’t be synchronized yet.{" "}
+          <Link href={`/migration/sources/${source.id}`} className="font-medium underline underline-offset-4">
+            Give it a new one on the source’s page
+          </Link>
+          , then synchronize from Saved configurations.
+        </p>
+      )}
       {part ? (
         <PartPanel heading={part.heading}>
           <part.Component plan={plan} source={source} canManage={canManage} onSaved={(next) => queryClient.setQueryData(migrationKeys.plan(plan.id), next)} />
@@ -286,7 +304,7 @@ export function SyncStep({ plan, source, advance, busy }: RunStepProps) {
         <p className="text-sm">This source can be synchronized: run this configuration again from Saved configurations whenever you like, and only what changed since is imported.</p>
       )}
       <div>
-        <Button onClick={() => advance({ sync: { mode: "manual" } })} disabled={busy}>
+        <Button onClick={() => advance({})} disabled={busy}>
           Finish
         </Button>
       </div>

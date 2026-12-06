@@ -25,7 +25,6 @@ import { migrationKeys } from "@/lib/migration/api";
 import { type AccountState, centerApi, centerKeys, type ClaimLink, isNotSupported, USER_ACTION_LABELS, type UserMappingConflict, type UserSuggestion } from "@/lib/migration/center";
 import { USER_MAPPING_ACTIONS, type PlanView, type UserMapping, type UserMappingAction } from "@/lib/migration/types";
 import { formatDateTime } from "@/lib/utils/format";
-import { NotBuilt } from "./shared";
 
 interface Row {
   source_user_id: string;
@@ -262,9 +261,13 @@ export function UserMappingsEditor({ plan, disabled }: { plan: PlanView; disable
       </p>
       {mappings.data.conflicts !== null && <Conflicts conflicts={mappings.data.conflicts} />}
       {discoveryMissing && (
-        <NotBuilt title="Reading the source’s accounts isn’t available on this server yet">
-          Add the accounts you want to migrate by their id in the source; each starts as “Don’t import” until you confirm where it goes.
-        </NotBuilt>
+        <div className="flex items-start gap-3 rounded-xl border p-4 text-sm" data-testid="accounts-not-listed">
+          <UserRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <div className="grid gap-1">
+            <p className="font-medium">This source doesn’t list its accounts</p>
+            <p className="text-muted-foreground">Add the accounts you want to migrate by their ID in the source (as its play history or its own settings show them); each starts as “Don’t import” until you confirm where it goes.</p>
+          </div>
+        </div>
       )}
       {found.isError && !discoveryMissing && <ErrorState error={found.error} title="Couldn’t read the source’s accounts" onRetry={() => void found.refetch()} />}
       {rows.length > 0 && (

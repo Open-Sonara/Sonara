@@ -16,7 +16,8 @@ The fourteen stages (``plans.WIZARD_STEPS``) and what each saves:
    go to ``source.settings.libraries``.
 4. ``categories``: ``data.categories`` (``{<category>: {enabled, options}}``, at least one enabled; each one must be
    offered by the source and built on this server) and ``data.mode``.
-5. ``users`` (administrators, server sources): no blocking user mapping conflict (``accounts.conflicts``).
+5. ``users`` (administrators, server sources that have accounts: their report, else their adapter, offers ``users``):
+   no blocking user mapping conflict (``accounts.conflicts``).
 6. ``libraries`` (administrators, when media or the catalog is imported, or in advanced mode): ``data.media_mode``.
 7. ``matching`` (advanced mode): ``matching``, ``metadata_policy``, ``playlist_conflict``, ``automation_policy`` and
    category options (``data.options``).
@@ -25,8 +26,13 @@ The fourteen stages (``plans.WIZARD_STEPS``) and what each saves:
 9. ``warnings``: ``data.job_id`` (the plan's job with a preview) and ``data.acknowledged`` true.
 10. ``confirm``: ``data.job_id`` approved (``POST /jobs/{id}/approve``).
 11. ``progress``, 12. ``results``, 13. ``review``: ``data.job_id`` approved, finished, finished.
-14. ``sync`` (when the source supports incremental runs): ``data.sync`` (``manual``; ``scheduled`` is MP's
-    ``sync.schedule``).
+14. ``sync`` (when the source supports incremental runs): ``data.sync`` when given (``manual``, or ``scheduled``
+    through ``sync.schedule``); without it the plan's synchronization stays as it is (as the Synchronization part set
+    it).
+
+A draft made from a template (``templates.create_draft``) has no source and ``wizard_step`` ``source``: its
+``connection`` step sets the source and keeps the template's ``template_ref`` and the categories the person may import
+from that source.
 """
 
 from __future__ import annotations
@@ -84,6 +90,22 @@ def _incremental(report: CapabilityReport | None, plan: MigrationPlan) -> bool:
     return any(report.get(c).incremental for c in plans.enabled_categories(plan))
 
 
+def has_accounts(db: Session, source: MigrationSource) -> bool:
+    """Whether the source has accounts to map: its capability report's ``users`` category, else its adapter's
+    declaration (folders, buckets and Lidarr have none)."""
+    from sonara.core.errors import NotFound
+    from sonara.services.migrate.adapters import registry
+
+    report = _report(source)
+    if report is not None and "users" in report.categories:
+        return report.categories["users"].level != "unsupported"
+    try:
+        declared = registry.get(source.adapter, db).categories.get("users")
+    except (NotSupported, NotFound):
+        return False
+    return declared is not None and declared.level != "unsupported"
+
+
 def applicable(db: Session, user: User, plan: MigrationPlan) -> dict[str, str | None]:
     """Each step: None when it applies to this draft, else why it's skipped (plain text)."""
     source = _source(db, plan)
@@ -91,6 +113,8 @@ def applicable(db: Session, user: User, plan: MigrationPlan) -> dict[str, str | 
     out: dict[str, str | None] = dict.fromkeys(STEPS)
     if source is None or source.scope != "server" or not _manage(user):
         out["users"] = "Only for administrators migrating a server's accounts."
+    elif not has_accounts(db, source):
+        out["users"] = "This source has no accounts."
     if not _manage(user):
         out["libraries"] = "Only administrators choose what happens to files."
     elif not (enabled & set(_LIBRARY_CATEGORIES)) and plan.mode != "advanced":
@@ -339,13 +363,17 @@ def _step_results(db: Session, user: User, plan: MigrationPlan, data: dict[str, 
 
 
 def _step_sync(db: Session, user: User, plan: MigrationPlan, data: dict[str, Any]) -> None:
-    raw = data.get("sync") or {"mode": "manual"}
+    """``data.sync`` changes the plan's synchronization; without it the step only completes, keeping what the
+    Synchronization part set (``PUT /plans/{id}/sync``), a schedule included."""
+    raw = data.get("sync")
+    if raw is None:
+        return
     if not isinstance(raw, dict):
         raise _invalid("data.sync", "manual or scheduled")
     if raw.get("mode") == "scheduled":
         from sonara.services.migrate import sync
 
-        sync.schedule(db, plan, user, plans.validate_sync(raw))  # MP's; NotSupported (501) until built
+        sync.schedule(db, plan, user, plans.validate_sync(raw))
         return
     plans.update(db, user, plan, sync=raw)
 
@@ -381,4 +409,4 @@ def advance(db: Session, user: User, plan: MigrationPlan, step: str, data: dict[
     return plan
 
 
-__all__ = ["LABELS", "STEPS", "advance", "applicable", "category_problems", "state"]
+__all__ = ["LABELS", "STEPS", "advance", "applicable", "category_problems", "has_accounts", "state"]

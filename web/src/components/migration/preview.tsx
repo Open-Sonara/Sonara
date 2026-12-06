@@ -36,7 +36,7 @@ export function PreviewView({ preview }: { preview: JobPreview }) {
         A dry run: nothing was imported. {preview.expires_at ? `This preview stays valid until ${formatRelativeTime(preview.expires_at)}.` : ""}
       </p>
       {rows.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border">
+        <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint] [&>[data-slot=table-container]]:overflow-visible" role="region" aria-label="What each category would import" tabIndex={0}>
           <Table>
             <caption className="sr-only">What each category would import</caption>
             <TableHeader>

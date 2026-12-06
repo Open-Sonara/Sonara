@@ -5,7 +5,8 @@ is out of reach of API keys (``api/migrate_common``).
 * ``GET /migration/connections``: your Spotify and TIDAL connections, and whether they may read your library yet.
 * ``POST /migration/connections/spotify/authorize`` / ``.../tidal/authorize``: the sign-in address that also asks to
   read your library (Spotify: saved tracks and albums, followed artists, recent plays; TIDAL: favorites). Nothing is
-  asked until you start a migration; the sign-in returns to the Integrations page as before.
+  asked until you start a migration; the sign-in returns to the Migration center page given as ``return_to`` (the
+  wizard's draft), else to the Integrations page.
 * ``POST /migration/sources/{id}/plex/pin`` and ``.../plex/pin/{pin_id}`` (administrators): Plex's sign-in for a Plex
   source. The token is stored as the source's encrypted credential and never returned.
 """
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Session
 from sonara.api.deps import DB
 from sonara.api.migrate_common import MigrationAdmin, Migrator, migration_router, obj
 from sonara.models import ProviderAccount, User
+from sonara.schemas.migrate import MigrationAuthorizeIn
 from sonara.services import spotify, tidal_account
 from sonara.services.migrate import sources
 from sonara.services.migrate.adapters import plex
@@ -59,16 +61,25 @@ def migration_connections(db: DB, user: Migrator) -> dict[str, Any]:
 
 
 @router.post("/connections/spotify/authorize")
-def migration_spotify_authorize(db: DB, user: Migrator) -> dict[str, Any]:
+def migration_spotify_authorize(
+    db: DB, user: Migrator, body: MigrationAuthorizeIn | None = None
+) -> dict[str, Any]:
     """Spotify's sign-in address asking to read your library too (saved tracks and albums, followed artists, recent
-    plays) besides your playlists."""
-    return {"authorize_url": spotify.start_authorization(db, user, library=True)}
+    plays) besides your playlists. ``return_to``: the Migration center page the sign-in comes back to."""
+    return_to = body.return_to if body is not None else None
+    return {"authorize_url": spotify.start_authorization(db, user, library=True, return_to=return_to)}
 
 
 @router.post("/connections/tidal/authorize")
-def migration_tidal_authorize(db: DB, user: Migrator) -> dict[str, Any]:
-    """TIDAL's sign-in address asking to read your favorites too (``collection.read``) besides your playlists."""
-    return {"authorize_url": tidal_account.start_authorization(db, user, collection=True)}
+def migration_tidal_authorize(
+    db: DB, user: Migrator, body: MigrationAuthorizeIn | None = None
+) -> dict[str, Any]:
+    """TIDAL's sign-in address asking to read your favorites too (``collection.read``) besides your playlists.
+    ``return_to``: the Migration center page the sign-in comes back to."""
+    return_to = body.return_to if body is not None else None
+    return {
+        "authorize_url": tidal_account.start_authorization(db, user, collection=True, return_to=return_to)
+    }
 
 
 @router.post("/sources/{source_id}/plex/pin")

@@ -92,7 +92,7 @@ function ConnectionStep({ source, advance, busy }: StepProps) {
       </dl>
       {broken && (
         <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
-          {source.state === "disconnected" ? "This source is disconnected. Connect it again from its page first." : (source.last_error ?? "The last check of this source failed.")}{" "}
+          {source.state === "disconnected" ? "This source is disconnected. If it signs in with a credential, give it a new one on its page; otherwise start a new migration." : (source.last_error ?? "The last check of this source failed.")}{" "}
           <Link href={`/migration/sources/${source.id}`} className="underline-offset-4 hover:underline">
             Open the source
           </Link>
@@ -238,7 +238,12 @@ function Draft({ plan, state, source }: { plan: PlanView; state: WizardState; so
   const advance = useMutation({
     mutationFn: async ({ key, data }: { key: WizardStep; data: Record<string, unknown> }) => {
       const next = await centerApi.advance(plan.id, key, data);
-      if (key === "preview") await createPreviewJob(plan.id);
+      if (key === "preview") {
+        // a preview made before an earlier step changed is made again: drop what this page holds of it
+        const jobId = await createPreviewJob(plan.id);
+        void queryClient.invalidateQueries({ queryKey: migrationKeys.job(jobId) });
+        void queryClient.invalidateQueries({ queryKey: migrationKeys.preview(jobId) });
+      }
       return next;
     },
     onSuccess: async (next) => {

@@ -95,15 +95,18 @@ def callback(
     state: Annotated[str | None, Query(max_length=256)] = None,
     error: Annotated[str | None, Query(max_length=256)] = None,
 ) -> Response:
-    """Where TIDAL sends the browser back. Completes the connection and returns to the settings page."""
+    """Where TIDAL sends the browser back. Completes the connection and returns to the settings page, or to the
+    Migration center page the sign-in was started from (its ``return_to``)."""
+    back = svc.pending_return_to(state) or "/settings/integrations"
+    joiner = "&" if "?" in back else "?"
     if ctx is None:
-        return RedirectResponse("/login?next=/settings/integrations", status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse(f"/login?next={quote(back)}", status_code=status.HTTP_303_SEE_OTHER)
     try:
         _complete(db, ctx.user, code, state, error, ip)
     except SonaraError as exc:
-        return RedirectResponse(f"/settings/integrations?tidal=error&message={quote(exc.message[:300])}",
+        return RedirectResponse(f"{back}{joiner}tidal=error&message={quote(exc.message[:300])}",
                                 status_code=status.HTTP_303_SEE_OTHER)  # fmt: skip
-    return RedirectResponse("/settings/integrations?tidal=connected", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(f"{back}{joiner}tidal=connected", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/complete", response_model=TidalStatusOut, dependencies=[Depends(no_demo("account"))])

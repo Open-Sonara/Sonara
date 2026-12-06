@@ -180,6 +180,9 @@ export interface SourceView {
   updated_at: string;
   disconnected_at: string | null;
   credential: CredentialHint | null;
+  /** A server source that can only be read with a credential has none (deleted when its migration finished, or a Plex
+   * sign-in that never completed): give it a new one before it's synchronized. */
+  credential_missing?: boolean;
 }
 
 /** The credential sent once when connecting (stored encrypted; never shown again). */
@@ -201,6 +204,19 @@ export interface SourceInput {
   settings?: Record<string, unknown>;
   upload_ids?: UUID[];
   provider_account_id?: UUID;
+  storage_location_id?: UUID;
+  library_root_id?: UUID;
+  credential?: CredentialInput;
+}
+
+/** What `PATCH /migration/sources/{id}` changes: a credential sent here replaces the stored one (and reconnects a
+ * disconnected source); `account_ref` can change only until a migration from the source was approved. */
+export interface SourcePatch {
+  name?: string;
+  base_url?: string;
+  account_ref?: string;
+  settings?: Record<string, unknown>;
+  upload_ids?: UUID[];
   storage_location_id?: UUID;
   library_root_id?: UUID;
   credential?: CredentialInput;

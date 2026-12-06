@@ -103,7 +103,7 @@ const STATE_TONES: Record<CategoryRunState, "good" | "warning" | "bad" | "neutra
 export function CategoryTable({ categories }: { categories: CategoryMetrics[] }) {
   if (categories.length === 0) return null;
   return (
-    <div className="overflow-x-auto rounded-xl border">
+    <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint] [&>[data-slot=table-container]]:overflow-visible" role="region" aria-label="Progress per category" tabIndex={0}>
       <Table>
         <caption className="sr-only">Progress per category</caption>
         <TableHeader>

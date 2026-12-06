@@ -32,6 +32,8 @@ ReviewAction = Literal["confirm", "reject", "choose", "search", "keep_separate",
                        "correct_mapping", "retry", "dismiss"]  # fmt: skip
 ExportScope = Literal["personal", "server"]
 ExportFormat = Literal["json", "csv", "m3u8", "xspf", "bundle"]
+# a Migration center page an OAuth sign-in comes back to (a path with an optional query; never another site)
+RETURN_TO = r"^/migration(/[A-Za-z0-9_\-/]*)?(\?[A-Za-z0-9_\-=&%.]*)?$"
 
 
 class MigrationCredentialIn(Schema):
@@ -64,14 +66,25 @@ class MigrationSourceIn(Schema):
 
 
 class MigrationSourcePatch(Schema):
-    """``PATCH /migration/sources/{id}``: rename, change settings, the address, the files or the credential (a new
-    credential replaces the old one)."""
+    """``PATCH /migration/sources/{id}``: rename, change settings, the address, the account (until a migration from
+    the source was approved), the files, the folder, the storage location or the credential (a new credential
+    replaces the old one)."""
 
     name: str | None = Field(default=None, max_length=200)
     settings: dict[str, Any] | None = None
     base_url: str | None = Field(default=None, max_length=2000)
+    account_ref: str | None = Field(default=None, max_length=255)
     upload_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
+    storage_location_id: uuid.UUID | None = None
+    library_root_id: uuid.UUID | None = None
     credential: MigrationCredentialIn | None = None
+
+
+class MigrationAuthorizeIn(Schema):
+    """``POST /migration/connections/{spotify|tidal}/authorize``: where the sign-in comes back to (a Migration center
+    page, such as the wizard's draft; without it, the Integrations page)."""
+
+    return_to: str | None = Field(default=None, max_length=500, pattern=RETURN_TO)
 
 
 class MigrationPathMappingIn(Schema):

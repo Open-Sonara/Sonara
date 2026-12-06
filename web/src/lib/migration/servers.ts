@@ -66,8 +66,9 @@ export const serversApi = {
   /** A source's accounts and what each one's data its credentials can read (administrators). */
   users: (sourceId: UUID) => api.get<{ items: SourceUser[] }>(`/migration/sources/${enc(sourceId)}/users`),
   connections: () => api.get<StreamingConnections>("/migration/connections"),
-  /** The sign-in address that also asks to read your library; the sign-in returns to the Integrations page. */
-  authorize: (service: StreamingService) => api.post<{ authorize_url: string }>(`/migration/connections/${service}/authorize`),
+  /** The sign-in address that also asks to read your library. The sign-in comes back to `returnTo` (a Migration center
+   * page, with `?spotify=connected` or `?tidal=error&message=…` added), else to the Integrations page. */
+  authorize: (service: StreamingService, returnTo?: string) => api.post<{ authorize_url: string }>(`/migration/connections/${service}/authorize`, returnTo ? { return_to: returnTo } : undefined),
   startPlexPin: (sourceId: UUID) => api.post<PlexPin>(`/migration/sources/${enc(sourceId)}/plex/pin`),
   checkPlexPin: (sourceId: UUID, pinId: string) => api.post<{ state: PlexPinState }>(`/migration/sources/${enc(sourceId)}/plex/pin/${enc(pinId)}`),
 };

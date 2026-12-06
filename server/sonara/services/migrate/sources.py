@@ -13,6 +13,22 @@ marks the source disconnected without ever contacting it to change anything (MX4
 scoped to them, so a later reconnection matches the same items again.
 
 :func:`context` builds the :class:`~sonara.services.migrate.adapters.base.AdapterContext` every adapter operation gets.
+
+How each source type connects is its adapter's ``auth_methods`` (:data:`AUTH_METHODS`; the Migration center picks its
+connection form from them, docs/API.md "Connecting a source"):
+
+* ``upload``: made of the person's uploads (``upload_ids``); no credential.
+* ``username``: ``account_ref`` names the account at a public service (Last.fm, ListenBrainz); no credential.
+* ``api_key``, ``token``, ``password``: a credential of that kind (a password's user name in ``credential.extra``
+  ``username``).
+* ``oauth``: the person's own streaming connection (``provider_account_id``, else theirs); no credential.
+* ``plex_pin``: Plex's sign-in once the source exists (``…/plex/pin``) stores a ``token`` credential.
+* ``path``: a folder, ``settings.path`` inside the library bases, or an existing library (``library_root_id``).
+* ``storage_location``: a Sonara Storage location (``storage_location_id``).
+* ``module``: a module's ``config_schema``: plain fields in ``settings.config``, secret ones in ``credential.extra``.
+
+A credential whose kind the adapter doesn't sign in with is refused (422 ``credential.kind``), and so is any
+credential for a source type that takes none (:func:`credential_kinds`).
 """
 
 from __future__ import annotations
@@ -51,6 +67,9 @@ from sonara.services.migrate.base import NotSupported, SourceUnreachable, safe_m
 
 CAPABILITY_MAX_AGE = timedelta(hours=24)
 MAX_PATH_MAPPINGS = 50
+AUTH_METHODS = ("upload", "username", "api_key", "token", "password", "oauth", "plex_pin", "path",
+                "storage_location", "module")  # fmt: skip
+CREDENTIAL_METHODS = ("api_key", "token", "password")
 _SECRET_SETTING = (
     "password",
     "token",
@@ -108,6 +127,70 @@ def list_sources(db: Session, user: User, *, everyone: bool = False, include_dis
 def adapter_of(db: Session, source: MigrationSource) -> Adapter:
     """The source's adapter (``NotSupported`` when its module adapter went away or it isn't built)."""
     return registry.get(source.adapter, db)
+
+
+def credential_kinds(adapter: Adapter) -> tuple[str, ...]:
+    """The credential kinds a source type signs in with (empty: it takes no credential). Plex's sign-in stores a
+    ``token``; a module's secret settings ride in a credential of any kind."""
+    methods = tuple(adapter.auth_methods)
+    if "module" in methods:
+        return CREDENTIAL_METHODS
+    kinds = [m for m in CREDENTIAL_METHODS if m in methods]
+    if "plex_pin" in methods and "token" not in kinds:
+        kinds.append("token")
+    return tuple(kinds)
+
+
+SIGNS_IN = frozenset({"api_key", "token", "password", "plex_pin"})
+NO_CREDENTIAL = ("This source has no credential any more (it was deleted when its migration finished). Give it a new "
+                 "one on the source's page first.")  # fmt: skip
+
+
+def credential_missing(db: Session, source: MigrationSource) -> bool:
+    """Whether a server source that can only be read with a credential has none (or only a CA certificate): deleted
+    when the migration that used it finished, or Plex's sign-in never completed. Nothing can be read from it until a
+    new one is given (``update``)."""
+    try:
+        methods = set(adapter_of(db, source).auth_methods)
+    except (NotSupported, NotFound):
+        return False
+    if not methods or not methods <= SIGNS_IN:
+        return False
+    row = credentials.get(db, source.id)
+    return row is None or row.secret_encrypted is None
+
+
+def require_credential(db: Session, source: MigrationSource) -> None:
+    """409 ``no_credential`` when :func:`credential_missing`."""
+    if credential_missing(db, source):
+        raise Conflict(NO_CREDENTIAL, details={"reason": "no_credential", "source_id": str(source.id)})
+
+
+def _check_credential(adapter: Adapter, credential: CredentialInput) -> None:
+    kinds = credential_kinds(adapter)
+    if not kinds:
+        raise ValidationFailed({"credential": [f"{adapter.name} sources take no credential"]})
+    if credential.kind not in kinds:
+        raise ValidationFailed({"credential.kind": [f"{adapter.name} signs in with {' or '.join(kinds)}"]})
+
+
+def _storage_location(db: Session, user: User, location_id: uuid.UUID) -> uuid.UUID:
+    if not user.has_permission("migration.manage") or db.get(StorageLocation, location_id) is None:
+        raise ValidationFailed({"storage_location_id": ["a storage location (administrators only)"]})
+    return location_id
+
+
+def _library_root(db: Session, user: User, root_id: uuid.UUID) -> uuid.UUID:
+    if not user.has_permission("migration.manage") or db.get(LibraryRoot, root_id) is None:
+        raise ValidationFailed({"library_root_id": ["a library folder (administrators only)"]})
+    return root_id
+
+
+def _imported(db: Session, source: MigrationSource) -> bool:
+    """Whether a migration from the source was ever approved (it may have written data scoped to its account)."""
+    found = db.scalar(select(MigrationJob.id).where(MigrationJob.source_id == source.id,
+                                                    MigrationJob.approved_at.is_not(None)).limit(1))  # fmt: skip
+    return found is not None
 
 
 def _clean_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
@@ -197,16 +280,11 @@ def create(
             raise ValidationFailed({"provider_account_id": ["one of your own connections"]})
         source.provider_account_id = account.id
     if storage_location_id is not None:
-        if (
-            not user.has_permission("migration.manage")
-            or db.get(StorageLocation, storage_location_id) is None
-        ):
-            raise ValidationFailed({"storage_location_id": ["a storage location (administrators only)"]})
-        source.storage_location_id = storage_location_id
+        source.storage_location_id = _storage_location(db, user, storage_location_id)
     if library_root_id is not None:
-        if not user.has_permission("migration.manage") or db.get(LibraryRoot, library_root_id) is None:
-            raise ValidationFailed({"library_root_id": ["a library folder (administrators only)"]})
-        source.library_root_id = library_root_id
+        source.library_root_id = _library_root(db, user, library_root_id)
+    if credential is not None:
+        _check_credential(found, credential)
     db.add(source)
     db.flush()
     if credential is not None:
@@ -226,11 +304,16 @@ def _store_credential(db: Session, source: MigrationSource, cred: CredentialInpu
 
 
 def update(db: Session, user: User, source: MigrationSource, *, name: str | None = None,
-           settings_: dict[str, Any] | None = None, base_url: str | None = None,
-           upload_ids: list[uuid.UUID] | None = None, credential: CredentialInput | None = None) -> MigrationSource:  # fmt: skip
-    """Change a source's name, settings, address, uploads or credential (owner or manager)."""
+           settings_: dict[str, Any] | None = None, base_url: str | None = None, account_ref: str | None = None,
+           upload_ids: list[uuid.UUID] | None = None, storage_location_id: uuid.UUID | None = None,
+           library_root_id: uuid.UUID | None = None, credential: CredentialInput | None = None) -> MigrationSource:  # fmt: skip
+    """Change a source's name, settings, address, account, uploads, folder, storage location or credential (owner or
+    manager). The account (``account_ref``) can be corrected only until a migration from the source was approved:
+    what it imported is scoped to that account, so another account is another source."""
     if source.owner_id != user.id and not user.has_permission("migration.manage"):
         raise Forbidden("Only the source's owner or an administrator can change it.")
+    if credential is not None:
+        _check_credential(adapter_of(db, source), credential)
     if name is not None:
         source.name = plain_text(name, 200) or source.name
     if settings_ is not None:
@@ -241,9 +324,22 @@ def update(db: Session, user: User, source: MigrationSource, *, name: str | None
         source.base_url = _base_url(db, source, base_url)
         source.installation_id = installation_key(source.base_url)
         source.capabilities, source.capabilities_checked_at = {}, None
+    if account_ref is not None and (plain_text(account_ref, 255) or None) != source.account_ref:
+        if _imported(db, source):
+            raise Conflict("A migration from this source already imported data for its account. Connect a new "
+                           "source for another account.", details={"reason": "account_in_use"})  # fmt: skip
+        source.account_ref = plain_text(account_ref, 255) or None
+        source.capabilities, source.capabilities_checked_at = {}, None
     if upload_ids is not None:
         rows = uploads.require_ready(db, user, list(upload_ids))
         source.upload_ids = [u.id for u in rows]
+        source.capabilities, source.capabilities_checked_at = {}, None
+    if storage_location_id is not None:
+        source.storage_location_id = _storage_location(db, user, storage_location_id)
+        source.capabilities, source.capabilities_checked_at = {}, None
+    if library_root_id is not None:
+        source.library_root_id = _library_root(db, user, library_root_id)
+        source.capabilities, source.capabilities_checked_at = {}, None
     if credential is not None:
         _store_credential(db, source, credential)
         source.capabilities, source.capabilities_checked_at = {}, None
@@ -422,9 +518,11 @@ def out(db: Session, source: MigrationSource, user: User | None = None) -> dict[
             "last_error": source.last_error, "last_tested_at": source.last_tested_at,
             "created_at": source.created_at, "updated_at": source.updated_at,
             "disconnected_at": source.disconnected_at,
-            "credential": credentials.out(credentials.get(db, source.id))}  # fmt: skip
+            "credential": credentials.out(credentials.get(db, source.id)),
+            "credential_missing": credential_missing(db, source)}  # fmt: skip
 
 
-__all__ = ["CAPABILITY_MAX_AGE", "CredentialInput", "adapter_of", "can_see", "can_use", "capabilities", "context",
-           "create", "disconnect", "get_for", "installation_key", "libraries", "list_sources", "out", "path_mappings",
+__all__ = ["AUTH_METHODS", "CAPABILITY_MAX_AGE", "CREDENTIAL_METHODS", "CredentialInput", "adapter_of", "can_see",
+           "can_use", "capabilities", "context", "create", "credential_kinds", "credential_missing", "disconnect",
+           "get_for", "installation_key", "libraries", "list_sources", "out", "path_mappings", "require_credential",
            "set_path_mappings", "test", "update"]  # fmt: skip

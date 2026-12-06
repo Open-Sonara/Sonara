@@ -1,13 +1,16 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { login } from "./helpers";
+import { login, unique } from "./helpers";
 
 /**
- * Phase 38 (Sonara Migration, the Migration center): the wizard from an upload to the results, the review queue, an
- * administrator's account mapping and preview warnings, pausing and resuming, the sources Sonara can't read, and axe on
- * every page at desktop width and 360 px. The stack has no source to migrate from, so every `/api/v1/migration/*`
- * answer (and the `migration` settings group) is a small in-test server behind page.route; pages, words, focus and
- * links are real. Nothing is written to the server.
+ * Phase 38 (Sonara Migration, the Migration center): a playlist-file migration through the wizard on the real stack,
+ * from the upload to its results (and removed again); then, with the sources, plans and jobs answered by a small
+ * in-test server behind page.route (the stack has no server to migrate from): connecting a server with an API key, a
+ * Plex server with Plex's sign-in and a folder, the review queue, an administrator's account mapping and preview
+ * warnings, pausing and resuming, the sources Sonara can't read, and axe on every page at desktop width and 360 px.
+ * The source types and categories always come from the real server; a read the in-test server doesn't answer goes to
+ * the real server too (which knows none of its ids), and a write it doesn't answer fails the test, so nothing is
+ * written to the server by the mocked tests.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -28,7 +31,7 @@ async function noSeriousViolations(page: Page, include = "main") {
   await page.waitForTimeout(300);
   const result = await new AxeBuilder({ page }).withTags(TAGS).include(include).analyze();
   const blocking = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  expect(blocking.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`)).toEqual([]);
 }
 
 interface World {
@@ -41,10 +44,14 @@ interface World {
   job: null | { state: string; step: string | null; approved: boolean; finishAfter: number | null; waiting_for: string | null };
   reviews: { id: string; state: string; payload: Record<string, unknown>; actions: string[] }[];
   sent: { method: string; path: string; body: unknown }[];
+  /** Writes the in-test server didn't answer (each fails the test). */
+  unanswered: string[];
+  /** Plex sign-in checks so far (the second is approved). */
+  plexChecks: number;
 }
 
 function world(over: Partial<World> = {}): World {
-  return { scope: "personal", adapter: "files", done: null, planState: "draft", hasSource: false, job: null, reviews: [], sent: [], ...over };
+  return { scope: "personal", adapter: "files", done: null, planState: "draft", hasSource: false, job: null, reviews: [], sent: [], unanswered: [], plexChecks: 0, ...over };
 }
 
 function skips(w: World): Partial<Record<Step, string>> {
@@ -69,7 +76,7 @@ function source(w: World) {
     id: SOURCE, adapter: w.adapter, name: w.adapter === "files" ? "My playlists" : "Family server", owner_id: "me", scope: w.scope, base_url: w.scope === "server" ? "https://music.example.org" : null,
     account_ref: null, installation_id: null, detected_version: null, provider_account_id: null, storage_location_id: null, library_root_id: null, upload_ids: w.adapter === "files" ? [UPLOAD] : [],
     settings: {}, capabilities: null, capabilities_checked_at: null, state: "active", last_error: null, last_tested_at: AT, created_at: AT, updated_at: AT, disconnected_at: null,
-    credential: w.scope === "server" ? { kind: "api_key", key_hint: "9f2c", remove_after: "completion", expires_at: null, has_ca: false, has_extra: false, created_at: AT, updated_at: AT, last_used_at: null } : null,
+    credential: w.scope === "server" ? { kind: "api_key", key_hint: "9f2c", remove_after: "completion", expires_at: null, has_ca: false, has_extra: false, created_at: AT, updated_at: AT, last_used_at: null } : null, credential_missing: false,
   }; // prettier-ignore
 }
 
@@ -106,7 +113,7 @@ function metrics(w: World) {
   const running = j.state === "running" || j.state === "paused";
   return {
     job_id: JOB, kind: "import", state: j.state, step: j.step, waiting_for: j.waiting_for, plan: { id: PLAN, name: plan(w).name, mode: "simple" },
-    source: { id: SOURCE, name: source(w).name, adapter: w.adapter, adapter_name: w.adapter === "files" ? "Playlist files" : "Navidrome", scope: w.scope }, media_mode: null,
+    source: { id: SOURCE, name: source(w).name, adapter: w.adapter, adapter_name: w.adapter === "files" ? "Playlist files" : "Subsonic or OpenSubsonic server", scope: w.scope }, media_mode: null,
     current: running ? { category: "playlists", label: "Playlists", stage: "apply" } : null,
     progress: { fraction: running ? 0.4 : 1, processed: running ? 4 : 12, expected: 12, categories_done: running ? 0 : 1, categories_total: 1 },
     processed: running ? 4 : 12, imported: running ? 4 : 11, matched: running ? 3 : 10, merged: 0, skipped: 0, duplicates_prevented: 1, failed: 0, review: w.reviews.length, bytes: 0,
@@ -132,14 +139,8 @@ function review(w: World, r: World["reviews"][number]) {
   return { id: r.id, kind: "unmatched_recording", category: "playlists", state: r.state, source_key: `track:${r.id}`, source_id: SOURCE, job_id: JOB, owner_id: "me", mapping_id: null, payload: r.payload, actions: r.actions, resolution: r.state === "resolved" ? "create_wishlist" : null, created_at: AT, resolved_at: null };
 }
 
-const PROVIDERS = [
-  { id: "files", name: "Playlist files", scopes: ["personal"], available: true, reason: null, alternative: null, allowed: true, auth_methods: [], supported_versions: null, categories: {}, export_formats: ["m3u8", "xspf"], media: "none", rate_limit: null, limitations: [], requirements: [], module_id: null, config_schema: null },
-  { id: "navidrome", name: "Navidrome", scopes: ["server"], available: true, reason: null, alternative: null, allowed: true, auth_methods: ["api_key"], supported_versions: null, categories: {}, export_formats: [], media: "none", rate_limit: null, limitations: [], requirements: [], module_id: null, config_schema: null },
-  { id: "apple_music", name: "Apple Music", scopes: ["personal"], available: false, reason: "Apple Music has no export Sonara can read.", alternative: "Export your library as XML from the Music app on a Mac.", allowed: true, auth_methods: [], supported_versions: null, categories: {}, export_formats: [], media: "none", rate_limit: null, limitations: [], requirements: [], module_id: null, config_schema: null },
-  { id: "tidal", name: "TIDAL", scopes: ["personal"], available: false, reason: "Reading TIDAL isn’t built on this server yet.", alternative: null, allowed: true, auth_methods: [], supported_versions: null, categories: {}, export_formats: [], media: "none", rate_limit: null, limitations: [], requirements: [], module_id: null, config_schema: null },
-]; // prettier-ignore
-
-/** Answers the Migration center's requests from `w` (unknown ones get the server's "not built" answer). */
+/** Answers the Migration center's requests from `w`. Source types and categories, and any other read, go to the real
+ * server; a write not answered here is recorded in `w.unanswered` and refused. */
 async function serve(page: Page, w: World) {
   const answer = async (route: Route) => {
     const request = route.request();
@@ -154,8 +155,6 @@ async function serve(page: Page, w: World) {
     if (key === "GET /migration/overview") {
       return json({ everyone: false, counts: { active: w.job && w.job.state === "running" ? 1 : 0, awaiting_approval: 0, paused: 0, waiting: 0, completed: w.job?.state === "completed" ? 1 : 0, completed_with_errors: 0, failed: 0, cancelled: 0, rolled_back: 0 }, active: w.job && w.job.state === "running" ? [metrics(w)] : [], awaiting_approval: [], recent: [], reviews: { open: w.reviews.filter((r) => r.state === "open").length, deferred: 0, kinds: w.reviews.length ? { unmatched_recording: w.reviews.length } : {} }, sources: { active: w.hasSource ? 1 : 0, error: 0, disconnected: 0 }, plans: { draft: w.planState === "draft" && w.hasSource ? 1 : 0, ready: w.planState === "ready" ? 1 : 0 } });
     }
-    if (key === "GET /migration/providers") return json({ items: PROVIDERS });
-    if (key === "GET /migration/categories") return json({ items: ["users", "playlists", "favorites", "history"].map((k) => ({ key: k, label: k === "users" ? "Accounts" : k[0].toUpperCase() + k.slice(1), description: "", personal: k !== "users", manage_only: k === "users", built: true })) });
     if (key === "POST /migration/uploads") return json({ id: UPLOAD, filename: "road-trip.m3u8", size_bytes: 512, sha256: null, detected_kind: "m3u8", state: "ready", created_at: AT, expires_at: null });
     if (key === "GET /migration/sources") return json({ items: w.hasSource ? [source(w)] : [] });
     if (key === "POST /migration/sources") {
@@ -164,6 +163,8 @@ async function serve(page: Page, w: World) {
     }
     if (key === `GET /migration/sources/${SOURCE}`) return json(source(w));
     if (key === `POST /migration/sources/${SOURCE}/test`) return json({ ok: true, detail: null, version: null, installation_id: null, account_ref: null });
+    if (key === `POST /migration/sources/${SOURCE}/plex/pin`) return json({ pin_id: "pin-e2e", code: "K7Q2", auth_url: "https://app.plex.tv/auth#?code=K7Q2", expires_at: "2026-12-01T10:15:00Z" });
+    if (key === `POST /migration/sources/${SOURCE}/plex/pin/pin-e2e`) return json({ state: ++w.plexChecks < 2 ? "waiting" : "connected" });
     if (key === `GET /migration/sources/${SOURCE}/capabilities`) return json(report(w));
     if (key === "GET /migration/plans") return json({ items: w.hasSource ? [plan(w)] : [] });
     if (key === "POST /migration/plans") return json(plan(w), 201);
@@ -177,12 +178,18 @@ async function serve(page: Page, w: World) {
     if (key === `GET /migration/plans/${PLAN}/user-mappings`) {
       return json({ items: plan(w).user_mappings, conflicts: [{ kind: "excluded_with_data", severity: "warning", text: "carol is excluded: nothing more of theirs is imported.", source_user_ids: ["u3"], user_id: null }] });
     }
+    if (key === `GET /migration/plans/${PLAN}/user-suggestions`) {
+      return json({ items: [
+        { source_user_id: "u2", name: "bob", display_name: "Bob", is_admin: false, readable: { playlists: "full" }, mapping: { action: "create", user_id: "acc-bob" }, suggestions: [] },
+        { source_user_id: "u4", name: "dana", display_name: "Dana", is_admin: false, readable: { playlists: "full", history: "unsupported" }, mapping: null, suggestions: [] },
+      ] }); // prettier-ignore
+    }
     if (key === `GET /migration/plans/${PLAN}/accounts`) {
       return json({ items: [{ source_user_id: "u2", action: "create", user_id: "acc-bob", username: "bob", display_name: "Bob", active: false, claimed: false, invite: { id: "inv", status: "pending", expires_at: "2026-12-15T10:00:00Z" } }], conflicts: [] });
     }
     if (key === "POST /migration/jobs") {
       w.job = { state: "ready", step: "preview", approved: false, finishAfter: 2, waiting_for: "approval" };
-      return json(jobView(w), 201);
+      return json(jobView(w), 202);
     }
     if (key === "GET /migration/jobs") return json({ items: w.job ? [jobView(w)] : [], next_cursor: null });
     if (key === `GET /migration/jobs/${JOB}` && w.job) {
@@ -193,7 +200,7 @@ async function serve(page: Page, w: World) {
     if (key === `GET /migration/jobs/${JOB}/preview` && w.job) return json(previewDoc(w));
     if (key === `POST /migration/jobs/${JOB}/approve` && w.job) {
       w.job = { ...w.job, approved: true, state: "running", step: "apply", waiting_for: null };
-      return json(jobView(w));
+      return json(jobView(w), 202);
     }
     if (key === `POST /migration/jobs/${JOB}/pause` && w.job) {
       w.job.state = "paused";
@@ -201,7 +208,7 @@ async function serve(page: Page, w: World) {
     }
     if (key === `POST /migration/jobs/${JOB}/resume` && w.job) {
       w.job.state = "running";
-      return json(jobView(w));
+      return json(jobView(w), 202);
     }
     if (key === "GET /migration/reviews/counts") return json({ open: w.reviews.filter((r) => r.state === "open").length, deferred: 0, kinds: { unmatched_recording: w.reviews.length } });
     if (key === "GET /migration/reviews") return json({ items: w.reviews.filter((r) => r.state === "open" || url.searchParams.get("state") === "all").map((r) => review(w, r)), next_cursor: null });
@@ -211,11 +218,11 @@ async function serve(page: Page, w: World) {
       if (item) item.state = "resolved";
       return json(item ? review(w, item) : {});
     }
-    if (key === "GET /settings/migration") return json({ allow_private_networks: false, allow_loopback: false, max_upload_mb: 2048, upload_retention_hours: 72, max_concurrent_jobs: 2, default_automation_policy: "suppress", history_dedupe_seconds: 30, batch_size: 200, keep_credentials_default: false, temp_retention_hours: 24 });
-    return json({ error: { code: "not_supported", message: `${method} ${path} isn’t built yet.`, details: { feature: path } } }, 501);
+    if (method === "GET") return route.continue();
+    w.unanswered.push(key);
+    return json({ error: { code: "not_found", message: `The in-test server doesn’t answer ${key}.`, details: null } }, 404);
   };
   await page.route(/\/api\/v1\/migration(\/|\?|$)/, answer);
-  await page.route(/\/api\/v1\/settings\/migration$/, answer);
 }
 
 async function continueStep(page: Page, next: string, button: string | RegExp = "Continue") {
@@ -225,50 +232,127 @@ async function continueStep(page: Page, next: string, button: string | RegExp = 
   await expect(heading).toBeFocused();
 }
 
-test.describe("Migration center", () => {
+async function csrf(page: Page): Promise<string> {
+  return (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+}
+
+test.describe("Migration center on the real stack", () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
   });
 
-  test("a personal playlist-file migration from the upload to its results", async ({ page }) => {
-    const w = world();
+  test("a playlist-file migration through the wizard, from the upload to its results", async ({ page }) => {
+    test.setTimeout(240_000);
+    const providers = (await (await page.request.get("/api/v1/migration/providers")).json()) as { items: { id: string; available: boolean; auth_methods: string[] }[] };
+    const files = providers.items.find((p) => p.id === "files");
+    test.skip(!files?.available, "Playlist files can't be imported on this server.");
+    expect(files?.auth_methods).toEqual(["upload"]);
+    const headers = { "X-CSRF-Token": await csrf(page) };
+    const name = unique("E2E wizard trip");
+    let planId: string | null = null;
+    try {
+      await page.goto("/migration/new");
+      await expect(page.getByTestId("wizard-start")).toBeVisible();
+      await page.getByTestId("provider-choice").filter({ hasText: "Playlist files" }).click();
+      await page.getByTestId("upload-input").setInputFiles({ name: "trip.m3u8", mimeType: "audio/x-mpegurl", buffer: Buffer.from(["#EXTM3U", `#PLAYLIST:${name}`, "#EXTINF:200,E2E Artist - Wizard Song", "/music/e2e/wizard-song.flac"].join("\n")) });
+      await expect(page.getByRole("list", { name: "Uploaded files" })).toContainText("trip.m3u8");
+      await page.getByRole("button", { name: "Continue" }).click();
+      await expect(page).toHaveURL(/\/migration\/new\?plan=[0-9a-f-]{36}/, { timeout: 30_000 });
+      planId = new URL(page.url()).searchParams.get("plan");
+
+      await expect(page.getByRole("heading", { name: "What the source offers", exact: true })).toBeVisible();
+      // the reason is laid out beside its category, never squeezed to nothing (with or without the side panel)
+      await expect(page.locator('[data-testid="capability-line"][data-key="playlists"]').getByText(/Playlist files keep only what their format stores/)).toBeVisible();
+      await continueStep(page, "What to import");
+      await page.locator('[data-testid="category-choice"][data-category="playlists"]').getByRole("checkbox").check();
+      await continueStep(page, "Preview");
+      await continueStep(page, "Warnings and unsupported data", /Make the preview/);
+      const read = page.getByRole("checkbox", { name: /I’ve read the warnings/ });
+      await expect(read).toBeVisible({ timeout: 120_000 });
+      await expect(page.getByTestId("migration-preview")).toBeVisible();
+      await read.check();
+      await continueStep(page, "Confirm");
+      await page.getByTestId("approval-panel").getByRole("button", { name: /Approve and start/ }).click();
+      await expect(page.getByRole("heading", { name: "Progress", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "See the results" })).toBeEnabled({ timeout: 120_000 });
+      await continueStep(page, "Results", "See the results");
+      await expect(page.locator('[data-testid="category-row"][data-category="playlists"]')).toBeVisible();
+      await continueStep(page, "Outstanding matches");
+      await continueStep(page, "Done", "Continue");
+      await expect(page.getByTestId("wizard-complete")).toBeVisible();
+
+      const listing = (await (await page.request.get("/api/v1/playlists")).json()) as { playlists: { id: string; name: string; entry_count: number }[] };
+      expect(listing.playlists.find((p) => p.name === name)?.entry_count).toBe(1);
+    } finally {
+      const listing = (await (await page.request.get("/api/v1/playlists")).json()) as { playlists: { id: string; name: string }[] };
+      for (const p of listing.playlists.filter((p) => p.name === name)) await page.request.delete(`/api/v1/playlists/${p.id}`, { headers });
+      if (planId) {
+        const plan = (await (await page.request.get(`/api/v1/migration/plans/${planId}`)).json()) as { source_id: string | null };
+        await page.request.delete(`/api/v1/migration/plans/${planId}`, { headers });
+        if (plan.source_id) await page.request.delete(`/api/v1/migration/sources/${plan.source_id}`, { headers });
+      }
+    }
+  });
+});
+
+test.describe("Migration center", () => {
+  let w: World;
+
+  test.beforeEach(async ({ page }) => {
+    w = world();
+    await login(page);
+  });
+
+  test.afterEach(() => {
+    expect(w.unanswered, "writes the in-test server didn't answer").toEqual([]);
+  });
+
+  test("a server is connected with its API key, sent once as the credential", async ({ page }) => {
+    w = world({ scope: "server", adapter: "subsonic" });
     await serve(page, w);
     await page.goto("/migration/new");
-    await expect(page.getByTestId("wizard-start")).toBeVisible();
+    await page.getByTestId("provider-choice").filter({ hasText: "Subsonic or OpenSubsonic server" }).click();
+    await expect(page.getByRole("radio", { name: "API key" })).toBeChecked();
+    await page.getByRole("textbox", { name: "Address" }).fill("https://music.example.org");
+    await page.getByLabel("API key", { exact: true }).and(page.locator("input[type=password]")).fill("e2e-key-0123456789");
     await noSeriousViolations(page);
-    await page.getByTestId("provider-choice").filter({ hasText: "Playlist files" }).click();
-    await page.getByTestId("upload-input").setInputFiles({ name: "road-trip.m3u8", mimeType: "audio/x-mpegurl", buffer: Buffer.from("#EXTM3U\n#EXTINF:200,Aurora - Runaway\nRunaway.flac\n") });
-    await expect(page.getByRole("list", { name: "Uploaded files" })).toContainText("road-trip.m3u8");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Connect and continue" }).click();
     await expect(page).toHaveURL(new RegExp(`/migration/new\\?plan=${PLAN}`));
+    expect(w.sent.find((s) => s.method === "POST" && s.path === "/migration/sources")?.body).toEqual({ adapter: "subsonic", base_url: "https://music.example.org", credential: { kind: "api_key", secret: "e2e-key-0123456789" } });
+    expect(w.sent.find((s) => s.path === `/migration/plans/${PLAN}/wizard`)?.body).toEqual({ step: "connection", data: { source_id: SOURCE } });
+  });
 
-    await expect(page.getByRole("heading", { name: "What the source offers", exact: true })).toBeVisible();
-    await expect(page.getByText("Playlist files don’t contain likes.")).toBeVisible();
+  test("a Plex server signs in with Plex's code; the token never reaches the page", async ({ page }) => {
+    w = world({ scope: "server", adapter: "plex" });
+    await serve(page, w);
+    await page.goto("/migration/new");
+    await page.getByTestId("provider-choice").filter({ hasText: "Plex Media Server" }).click();
+    await expect(page.getByRole("radio", { name: "Sign in with Plex" })).toBeChecked();
+    await page.getByRole("textbox", { name: "Address" }).fill("http://plex.lan:32400");
+    await page.getByRole("button", { name: "Continue to the Plex sign-in" }).click();
+    await expect(page.getByTestId("plex-code")).toHaveText("K7Q2");
+    await expect(page.getByRole("link", { name: /Open Plex’s sign-in page/ })).toHaveAttribute("href", "https://app.plex.tv/auth#?code=K7Q2");
     await noSeriousViolations(page);
-    await continueStep(page, "What to import");
-    await expect(page.getByTestId("category-choice").filter({ hasText: "Favorites" }).getByRole("checkbox")).toBeDisabled();
-    await continueStep(page, "Preview");
-    await continueStep(page, "Warnings and unsupported data", /Make the preview/);
-    await expect(page.getByTestId("preview-warnings")).toContainText("2 tracks weren’t found in your library");
+    await expect(page).toHaveURL(new RegExp(`/migration/new\\?plan=${PLAN}`), { timeout: 15_000 });
+    expect(w.plexChecks).toBe(2);
+    expect(w.sent.find((s) => s.method === "POST" && s.path === "/migration/sources")?.body).toEqual({ adapter: "plex", base_url: "http://plex.lan:32400" });
+  });
+
+  test("a folder on this server is connected by its path", async ({ page }) => {
+    w = world({ scope: "server", adapter: "filesystem" });
+    await serve(page, w);
+    await page.goto("/migration/new");
+    await page.getByTestId("provider-choice").filter({ hasText: "Folder, NAS or mounted share" }).click();
+    await page.getByRole("textbox", { name: "Folder" }).fill("/music/old-library");
     await noSeriousViolations(page);
-    await page.getByRole("checkbox", { name: /I’ve read the warnings/ }).check();
-    await continueStep(page, "Confirm");
-    await page.getByTestId("approval-panel").getByRole("button", { name: /Approve and start/ }).click();
-    await expect(page.getByRole("heading", { name: "Progress", exact: true })).toBeVisible();
-    await expect(page.getByTestId("job-progress")).toBeVisible();
-    await expect(page.getByRole("button", { name: "See the results" })).toBeEnabled({ timeout: 15_000 });
-    await continueStep(page, "Results", "See the results");
-    await expect(page.getByTestId("category-row")).toContainText("Playlists");
-    await continueStep(page, "Outstanding matches");
-    await continueStep(page, "Done", "Continue");
-    await expect(page.getByTestId("wizard-complete")).toBeVisible();
-    expect(w.sent.filter((s) => s.path === `/migration/plans/${PLAN}/wizard`).map((s) => (s.body as { step: string }).step)).toEqual(["connection", "discovery", "categories", "preview", "warnings", "confirm", "progress", "results", "review"]);
-    expect(w.sent.find((s) => s.path === `/migration/jobs/${JOB}/approve`)?.body).toMatchObject({ preview_fingerprint: "fp-e2e" });
+    await page.getByRole("button", { name: "Check the folder and continue" }).click();
+    await expect(page).toHaveURL(new RegExp(`/migration/new\\?plan=${PLAN}`));
+    expect(w.sent.find((s) => s.method === "POST" && s.path === "/migration/sources")?.body).toEqual({ adapter: "filesystem", settings: { path: "/music/old-library" } });
   });
 
   test("the wizard works by keyboard at 360 px", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const w = world({ hasSource: true, done: "connection" });
+    w = world({ hasSource: true, done: "connection" });
     await serve(page, w);
     await page.goto(`/migration/new?plan=${PLAN}`);
     await expect(page.getByRole("heading", { name: "What the source offers", exact: true })).toBeVisible();
@@ -283,7 +367,7 @@ test.describe("Migration center", () => {
   });
 
   test("a review item is decided and leaves the queue", async ({ page }) => {
-    const w = world({ hasSource: true, job: { state: "completed", step: "finalize", approved: true, finishAfter: null, waiting_for: null }, reviews: [{ id: "r1", state: "open", payload: { title: "Runaway", artists: ["Aurora"] }, actions: ["choose", "search", "skip", "create_wishlist", "defer"] }] });
+    w = world({ hasSource: true, job: { state: "completed", step: "finalize", approved: true, finishAfter: null, waiting_for: null }, reviews: [{ id: "r1", state: "open", payload: { title: "Runaway", artists: ["Aurora"] }, actions: ["choose", "search", "skip", "create_wishlist", "defer"] }] });
     await serve(page, w);
     await page.goto("/migration/reviews");
     const row = page.getByTestId("review-row");
@@ -295,13 +379,14 @@ test.describe("Migration center", () => {
   });
 
   test("an administrator maps a server's accounts and reads the preview's warnings", async ({ page }) => {
-    const w = world({ scope: "server", adapter: "navidrome", hasSource: true, done: "categories" });
+    w = world({ scope: "server", adapter: "subsonic", hasSource: true, done: "categories" });
     await serve(page, w);
     await page.goto(`/migration/new?plan=${PLAN}`);
     await expect(page.getByRole("heading", { name: "Accounts", exact: true })).toBeVisible();
     await expect(page.getByTestId("user-mappings")).toContainText("carol is excluded: nothing more of theirs is imported.");
-    await expect(page.getByText("Reading the source’s accounts isn’t available on this server yet")).toBeVisible();
-    await expect(page.getByTestId("user-mapping-row")).toContainText("Account bob waits to be claimed");
+    await expect(page.getByTestId("user-mapping-row")).toHaveCount(2);
+    await expect(page.getByTestId("user-mapping-row").filter({ hasText: "bob" })).toContainText("Account bob waits to be claimed");
+    await expect(page.getByTestId("user-mapping-row").filter({ hasText: "dana" })).toBeVisible();
     await noSeriousViolations(page);
     await continueStep(page, "Preview");
     await continueStep(page, "Warnings and unsupported data", /Make the preview/);
@@ -310,7 +395,7 @@ test.describe("Migration center", () => {
   });
 
   test("a running migration is paused and resumed", async ({ page }) => {
-    const w = world({ hasSource: true, planState: "ready", job: { state: "running", step: "apply", approved: true, finishAfter: null, waiting_for: null } });
+    w = world({ hasSource: true, planState: "ready", job: { state: "running", step: "apply", approved: true, finishAfter: null, waiting_for: null } });
     await serve(page, w);
     await page.goto(`/migration/jobs/${JOB}`);
     await expect(page.getByTestId("job-eta")).toHaveText("Measuring the speed before estimating the time left");
@@ -322,13 +407,14 @@ test.describe("Migration center", () => {
   });
 
   test("sources Sonara can't read are listed with the reason, and every page passes axe at both widths", async ({ page }) => {
-    const w = world({ hasSource: true, planState: "ready", job: { state: "completed", step: "finalize", approved: true, finishAfter: null, waiting_for: null } });
+    w = world({ hasSource: true, planState: "ready", job: { state: "completed", step: "finalize", approved: true, finishAfter: null, waiting_for: null } });
     await serve(page, w);
     await page.goto("/migration/new");
     const unavailable = page.getByTestId("unavailable-providers");
-    await expect(unavailable).toContainText("Apple Music has no export Sonara can read.");
-    await expect(unavailable).toContainText("Reading TIDAL isn’t built on this server yet.");
-    await expect(page.getByTestId("provider-choice").filter({ hasText: "TIDAL" })).toHaveCount(0);
+    await expect(unavailable).toContainText("Qobuz has no public API for reading your library.");
+    await expect(unavailable).toContainText("Apple's Music API needs a paid Apple Developer membership for every server.");
+    await expect(page.getByTestId("provider-choice").filter({ hasText: "Qobuz" })).toHaveCount(0);
+    await expect(page.getByTestId("provider-choice").filter({ hasText: "Playlist files" })).toHaveCount(1);
     for (const width of [1280, 360]) {
       await page.setViewportSize({ width, height: 800 });
       for (const [path, testId] of [

@@ -1147,7 +1147,8 @@ def test_scheduled_sync_uses_scheduled_tasks_and_never_approves_destructive_prev
 
     complete_setup(client)
     admin = _user(db)
-    source = sources.create(db, admin, adapter=_SyncServer.id)
+    source = sources.create(db, admin, adapter=_SyncServer.id,
+                            credential=sources.CredentialInput(kind="api_key", secret="sync-server-key-0123"))  # fmt: skip
     plan = plans.create(db, admin, source_id=source.id, categories={"playlists": {"enabled": True}})
     assert sync.upload_only(db, source) is False
 
