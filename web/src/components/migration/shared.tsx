@@ -5,8 +5,6 @@
  * with the measured speed and time left, the capability level chip, section headings, "not built yet" notices and
  * the composition slots' frame.
  */
-import type { LucideIcon } from "lucide-react";
-import { Hammer } from "lucide-react";
 import type { ReactNode } from "react";
 import { Progress } from "@/components/ui/progress";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -112,19 +110,6 @@ export function JobCounters({ metrics }: { metrics: Pick<JobMetrics, "processed"
         </div>
       ))}
     </dl>
-  );
-}
-
-/** Says plainly that something isn't available on this server yet (never an empty or fake control). */
-export function NotBuilt({ title, children, icon: Icon = Hammer }: { title: ReactNode; children?: ReactNode; icon?: LucideIcon }) {
-  return (
-    <div className="flex items-start gap-3 rounded-xl border border-dashed p-4 text-sm" data-testid="not-built">
-      <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="grid gap-1">
-        <p className="font-medium">{title}</p>
-        {children && <div className="text-muted-foreground">{children}</div>}
-      </div>
-    </div>
   );
 }
 

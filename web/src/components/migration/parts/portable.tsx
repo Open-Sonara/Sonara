@@ -334,7 +334,7 @@ function RollbackPreviewView({ preview }: { preview: RollbackPreview }) {
       {preview.blocked && <p className="text-sm font-medium">{preview.blocked_reason}</p>}
       {preview.blocked !== "nothing_left" && <p className="text-sm">{rollbackSummary(preview)}</p>}
       {tables.length > 0 && columns.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border">
+        <div className="overflow-x-auto rounded-xl border" role="region" aria-label="What a rollback would do" tabIndex={0}>
           <table className="w-full min-w-[28rem] text-sm">
             <caption className="sr-only">What a rollback would do, by kind of data</caption>
             <thead className="bg-muted/50 text-left text-muted-foreground">
@@ -486,7 +486,7 @@ function ImportReport({ doc }: { doc: MigrationReport }) {
     <div className="grid gap-4">
       <Totals items={shownTotals} />
       {categories.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border">
+        <div className="overflow-x-auto rounded-xl border" role="region" aria-label="Results by kind of data" tabIndex={0}>
           <table className="w-full min-w-[32rem] text-sm">
             <caption className="sr-only">Results by kind of data</caption>
             <thead className="bg-muted/50 text-left text-muted-foreground">
