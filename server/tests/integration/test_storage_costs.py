@@ -93,9 +93,13 @@ def test_usage_report_with_estimates(admin: Any, db: Session, music_dir: Path) -
     ).days
     if first >= today - timedelta(days=6):  # the snapshot day is inside the window
         assert item["days"][-1]["stored_bytes"] == 10 * GB  # carried forward
-    # month to date: the first day (stored, egress, class B) and every day after it with the carried-forward storage
-    stored_day = 10 * 0.006 / days_in_month
-    expected = stored_day * today.day + 0.01 + 1000 / 1000 * 0.0004 + 1000 / 1000 * 0.005
+    # month to date: the first day (stored, egress, class B) and every day after it with the carried-forward storage,
+    # today with its class A requests; each day's estimate is rounded to a millionth, as the engine does (summing
+    # unrounded days drifts past the tolerance late in a 31-day month)
+    days = [10 * 0.006 / days_in_month] * today.day
+    days[0] += 0.01 + 1000 / 1000 * 0.0004
+    days[-1] += 1000 / 1000 * 0.005
+    expected = sum(round(day, 6) for day in days)
     assert item["month_to_date_estimate"] == pytest.approx(expected, rel=1e-4)
     assert item["projected_month_estimate"] == pytest.approx(expected / today.day * days_in_month, rel=1e-4)
     assert any("90 days" in note for note in item["notes"])
