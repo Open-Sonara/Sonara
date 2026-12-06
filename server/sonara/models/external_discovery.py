@@ -178,6 +178,9 @@ class WishlistItem(UUIDPrimaryKey, Timestamps, Base):
     missing_recording_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("missing_recordings.id", ondelete="SET NULL")
     )
+    # Phase 38: the title's key whatever its version (as ``external_recordings.title_key``), how entries without a
+    # recording are found when music arrives; filled on creation and, for older entries, by the resolver
+    title_key: Mapped[str | None] = mapped_column(String(500))
 
     __table_args__ = (
         Index("ix_discovery_wishlist_user", "user_id", "status"),
@@ -189,6 +192,15 @@ class WishlistItem(UUIDPrimaryKey, Timestamps, Base):
             unique=True,
             postgresql_where=text("recording_id IS NOT NULL"),
         ),
+        # Phase 38 (MD19): the indexed resolver looks entries up from the arrived music's side
+        Index(
+            "ix_discovery_wishlist_recording",
+            "recording_id",
+            postgresql_where=text("recording_id IS NOT NULL"),
+        ),
+        Index("ix_discovery_wishlist_isrc", "isrc", postgresql_where=text("isrc IS NOT NULL")),
+        Index("ix_discovery_wishlist_title_key", "title_key", postgresql_where=text("recording_id IS NULL")),
+        Index("ix_discovery_wishlist_unkeyed", "id", postgresql_where=text("title_key IS NULL")),
     )
 
 

@@ -206,6 +206,22 @@ def _versions_of(db: Session, track_ids: list[uuid.UUID]) -> dict[uuid.UUID, set
     return out
 
 
+def _title_and_assigned_versions(db: Session, track_ids: Iterable[uuid.UUID],
+                                 derivative: frozenset[str]) -> dict[uuid.UUID, frozenset[str]]:  # fmt: skip
+    """Derivative versions of tracks in the §48 vocabulary: written in their titles or assigned (not rejected)."""
+    from sonara.services.versions.detect import parse
+
+    ids = list(dict.fromkeys(track_ids))
+    if not ids:
+        return {}
+    out: dict[uuid.UUID, set[str]] = {}
+    for track_id, title in db.execute(select(Track.id, Track.title).where(in_values(Track.id, ids))):
+        out[track_id] = set(parse(title).slugs) & derivative
+    for track_id, slugs in _versions_of(db, ids).items():
+        out.setdefault(track_id, set()).update(slugs)
+    return {k: frozenset(v) for k, v in out.items()}
+
+
 def _candidate(track: Track) -> engine.Candidate:
     return engine.Candidate(title=track.title, artists=[a.name for a in track.display_artists],
                             album=track.album.title if track.album else None, duration_ms=track.duration_ms,
@@ -330,10 +346,17 @@ def _scored(item: Expected, track: Track, versions: set[str], slot: tuple[int, i
 
 
 def find(db: Session, items: list[Expected], *, library: bool = True, candidates: Iterable[uuid.UUID] = (),
-         thresholds: engine.Thresholds | None = None) -> dict[str, list[Found]]:  # fmt: skip
+         thresholds: engine.Thresholds | None = None, identifier_veto: bool = False,
+         unscored: set[str] | None = None) -> dict[str, list[Found]]:  # fmt: skip
     """Matches for expected recordings, without writing anything: identifier joins, then scoring against the
     owned album of each position, the ``candidates`` given and (``library``) the library by title. Reviewed matches
-    stored for these recordings win; rejected pairs are never proposed. ``identity -> [Found]`` best first."""
+    stored for these recordings win; rejected pairs are never proposed. ``identity -> [Found]`` best first.
+
+    Phase 38 (Sonara Migration), both off by default so Collections behaves as before: with ``identifier_veto`` an
+    identifier hit on a track of another version (a nightcore edit or a live recording carrying the original's
+    ISRC; ``Expected.versions`` then holds §48 version slugs) is ``conflicting`` instead of ``verified``, and scoring
+    still looks for the right one. ``unscored`` collects the requested recordings that went unscored against the
+    library because the call passed ``MAX_SCORED`` (so a caller never mistakes "not looked for" for "not found")."""
     thresholds = thresholds or engine.Thresholds()
     if not items:
         return {}
@@ -355,10 +378,25 @@ def find(db: Session, items: list[Expected], *, library: bool = True, candidates
                 out[row.identity_key][row.track_id] = Found(row.track_id, row.state, row.confidence or 1.0,
                                                             row.method or "user", dict(row.evidence or {}), True,
                                                             row.origin, row.id)  # fmt: skip
-    for identity, hits in _identifier_hits(db, items).items():
+    identifier_hits = _identifier_hits(db, items)
+    derivative: frozenset[str] = frozenset()
+    hit_versions: dict[uuid.UUID, frozenset[str]] = {}
+    if identifier_veto and identifier_hits:
+        derivative = frozenset(_derivative_slugs(db))
+        hit_versions = _title_and_assigned_versions(db, {t for pairs in identifier_hits.values() for t, _ in pairs},
+                                                    derivative)  # fmt: skip
+    for identity, hits in identifier_hits.items():
         for track_id, method in hits:
             if (identity, track_id) in rejected or track_id in out[identity]:
                 continue
+            if identifier_veto:
+                expected = frozenset(by_identity[identity].versions) & derivative
+                found_versions = hit_versions.get(track_id, frozenset())
+                if expected != found_versions:
+                    out[identity][track_id] = Found(track_id, "conflicting", 0.5, method, {
+                        "identifier": method, "versions": sorted(found_versions),
+                        "expected_versions": sorted(expected)})  # fmt: skip
+                    continue
             out[identity][track_id] = Found(track_id, "verified", 1.0, method, {"identifier": method})
     # scoring: the positions' own albums first, then given candidates and the library by title
     contexts = list({i.context_album_id for i in items if i.context_album_id})
@@ -372,9 +410,12 @@ def find(db: Session, items: list[Expected], *, library: bool = True, candidates
         if item.context_album_id:
             pool[item.identity_key] |= set(album_slots.get(item.context_album_id, {}))
         pool[item.identity_key] |= set(extra)
-        if library and not item.context_album_id and scored_library < MAX_SCORED and item.title:
-            scored_library += 1
-            pool[item.identity_key] |= set(_library_candidates(db, item))
+        if library and not item.context_album_id and item.title:
+            if scored_library < MAX_SCORED:
+                scored_library += 1
+                pool[item.identity_key] |= set(_library_candidates(db, item))
+            elif unscored is not None and item.identity_key in requested:
+                unscored.add(item.identity_key)
     tracks = _load_tracks(db, {t for ids in pool.values() for t in ids})
     versions = _versions_of(db, list(tracks))
     # a track verified as one position of an edition (an identifier, a person) is no candidate for its others

@@ -133,22 +133,59 @@ def _keys(title: str, artists: list[str]) -> tuple[str, str]:
     return title_key(title) or search_key(title)[:500], search_key(artists[0] if artists else "")[:300]
 
 
+# version types that don't make another recording: the same performance released again (Phase 38, MD9)
+SAME_RECORDING_VERSIONS = frozenset({"original", "remastered", "clean", "explicit", "unknown"})
+
+
+def version_key(title: str | None) -> str:
+    """The versions a title names that make it another recording than the plain song ("nightcore", "acoustic+live"),
+    sorted and joined; ``""`` for the song itself. ``title_key`` strips these decorations to find other versions, so
+    "Song", "Song (Live)" and "Song (Nightcore)" share a title key: the version key keeps them apart (MD9)."""
+    from sonara.services.versions.detect import parse
+
+    return "+".join(sorted(parse(title).slugs - SAME_RECORDING_VERSIONS))
+
+
+def find_recording(db: Session, *, title: str, artists: list[str], isrc: str | None = None,
+                   musicbrainz_recording_id: uuid.UUID | str | None = None) -> ExternalRecording | None:  # fmt: skip
+    """The external recording that is this one, version-aware: the same MusicBrainz recording or ISRC, else the same
+    base title and first artist, and in every case the same version (a live, a cover or a nightcore edit of a song
+    is never the song, whatever identifier it was tagged with)."""
+    wanted = version_key(title)
+
+    def first(query: Any) -> ExternalRecording | None:
+        rows: list[ExternalRecording] = list(db.scalars(query.order_by(ExternalRecording.created_at,
+                                                                       ExternalRecording.id).limit(50)))  # fmt: skip
+        return next((row for row in rows if version_key(row.title) == wanted), None)
+
+    if musicbrainz_recording_id:
+        try:
+            mbid = uuid.UUID(str(musicbrainz_recording_id))
+        except ValueError:
+            mbid = None
+        if mbid is not None and (
+            row := first(select(ExternalRecording).where(ExternalRecording.musicbrainz_recording_id == mbid))
+        ):
+            return row
+    if isrc and (row := first(select(ExternalRecording).where(ExternalRecording.isrc == isrc.upper()[:15]))):
+        return row
+    title_key, artist_key = _keys(title, artists)
+    if title_key and artist_key:
+        return first(select(ExternalRecording).where(ExternalRecording.title_key == title_key,
+                                                     ExternalRecording.artist_key == artist_key))  # fmt: skip
+    return None
+
+
 def upsert_recording(db: Session, track: ExternalTrack, genres: list[str] | None = None) -> ExternalRecording:
-    """One row per real-world recording; the provider id is remembered and merged with others."""
+    """One row per real-world recording; the provider id is remembered and merged with others. Merging is
+    version-aware (:func:`find_recording`): "Song (Live)" never becomes "Song"."""
     known = db.get(ExternalRecordingIdentifier, (track.provider, track.id[:200]))
     if known is not None:
         row = db.get(ExternalRecording, known.recording_id)
         assert row is not None
     else:
         title_key, artist_key = _keys(track.title, track.artists)
-        row = None
-        if track.isrc:
-            row = db.scalar(
-                select(ExternalRecording).where(ExternalRecording.isrc == track.isrc.upper()).limit(1)
-            )
-        if row is None and title_key and artist_key:
-            row = db.scalar(select(ExternalRecording).where(ExternalRecording.title_key == title_key,
-                                                            ExternalRecording.artist_key == artist_key).limit(1))  # fmt: skip
+        row = find_recording(db, title=track.title, artists=track.artists, isrc=track.isrc)
         if row is None:
             row = ExternalRecording(title=track.title[:500], artists=[a[:300] for a in track.artists[:10]],
                                     title_key=title_key, artist_key=artist_key)  # fmt: skip
@@ -170,16 +207,22 @@ def upsert_recording(db: Session, track: ExternalTrack, genres: list[str] | None
 
 
 def match_local(db: Session, row: ExternalRecording) -> uuid.UUID | None:
-    """The library track that is this recording, if any (ISRC first, then the matching engine)."""
+    """The library track that is this recording, if any (ISRC first, then the matching engine), and only the same
+    version: a nightcore edit or a live recording tagged with the original's ISRC is not the original (MD9)."""
     from sonara.services import matching
+    from sonara.services.external_discovery.wishlist import same_version
 
     if row.isrc:
-        found = db.scalar(select(Track.id).where(Track.isrc == row.isrc, Track.available.is_(True)).limit(1))
+        ids = list(db.scalars(select(Track.id).where(Track.isrc == row.isrc, Track.available.is_(True))
+                              .order_by(Track.id).limit(10)))  # fmt: skip
+        same = same_version(db, row.title, ids) if ids else {}
+        found = next((track_id for track_id in ids if same.get(track_id)), None)
         if found is not None:
             return found
     result = matching.match(db, matching.TrackRef(title=row.title, artists=tuple(row.artists), album=row.album,
                                                   duration_ms=row.duration_ms, isrc=row.isrc), matching.Thresholds())  # fmt: skip
-    return result.best[0] if result.decision == "auto" and result.best is not None else None
+    best = result.best[0] if result.decision == "auto" and result.best is not None else None
+    return best if best is not None and same_version(db, row.title, [best]).get(best, False) else None
 
 
 def links(db: Session, recording_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, str]]]:
