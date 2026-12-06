@@ -67,14 +67,15 @@ MONITORING_MODES = ("disabled", "manual", "selected", "studio", "existing", "fut
                     "custom")  # fmt: skip
 # The acquisition vocabulary of external_discovery/policy.py (MODES), reused as is.
 ACQUISITION_MODES = ("disabled", "suggest", "ask", "wishlist", "auto")
-COLLECTION_ORIGINS = ("user", "template", "import", "registry", "flow", "module", "enrollment")
+# "migration" (Phase 38, migration 0077): made by Sonara Migration; "import" stays the portable-file importer
+COLLECTION_ORIGINS = ("user", "template", "import", "registry", "flow", "module", "enrollment", "migration")
 SHARE_ACCESS = ("view", "edit")
 REQUIREMENT_KINDS = ("recording", "edition_track", "composition", "video")
 REQUIREMENT_STATES = ("eligible", "excluded", "ignored")
 SATISFACTIONS = ("owned", "owned_quality_fail", "unverified", "missing")
-REQUIREMENT_SOURCES = ("catalog", "user", "rule", "import", "module", "flow")
+REQUIREMENT_SOURCES = ("catalog", "user", "rule", "import", "module", "flow", "migration")
 PROFILE_SCOPES = ("personal", "system")
-PROFILE_ORIGINS = ("user", "official", "template", "import", "registry")
+PROFILE_ORIGINS = ("user", "official", "template", "import", "registry", "migration")
 MISSING_STATUSES = ("missing", "searching", "candidate_found", "review", "awaiting_approval", "wishlisted", "queued",
                     "acquiring", "processing", "verifying", "completed", "unavailable", "temporarily_unavailable",
                     "failed", "ignored", "excluded")  # fmt: skip

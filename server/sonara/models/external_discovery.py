@@ -233,7 +233,8 @@ class FollowedArtist(UUIDPrimaryKey, Base):
     )
     # Phase 37 (Sonara Watch, migration 0069): following and monitoring are independent. ``followed`` false with
     # monitoring on = monitor only; a row goes away only when neither is on. ``monitoring_paused_reason``: ``person``
-    # (they paused it) or ``cap`` (over the server's limit).
+    # (they paused it), ``cap`` (over the server's limit) or ``imported`` (brought in by a migration, waiting for the
+    # person to review and activate it; Phase 38).
     followed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     followed_at: Mapped[datetime | None]
     monitoring_paused_reason: Mapped[str | None] = mapped_column(String(8))
@@ -245,8 +246,8 @@ class FollowedArtist(UUIDPrimaryKey, Base):
         Index("uq_followed_artists_mb", "user_id", "musicbrainz_artist_id", unique=True,
               postgresql_where=text("musicbrainz_artist_id IS NOT NULL")),
         Index("ix_followed_artists_followed", "user_id", postgresql_where=text("followed")),
-        CheckConstraint("monitoring_paused_reason IS NULL OR monitoring_paused_reason IN ('person', 'cap')",
-                        name="monitoring_paused_reason"),
+        CheckConstraint("monitoring_paused_reason IS NULL OR monitoring_paused_reason IN ('person', 'cap', "
+                        "'imported')", name="monitoring_paused_reason"),
         Index("ix_followed_artists_monitored", "artist_id", postgresql_where=text("monitoring <> 'disabled'")),
         CheckConstraint("monitoring IN ('disabled', 'manual', 'selected', 'studio', 'existing', 'future', 'full', "
                         "'completionist', 'custom')", name="monitoring"),

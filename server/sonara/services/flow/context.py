@@ -42,6 +42,47 @@ class Origin:
 current_origin: ContextVar[Origin | None] = ContextVar("flow_origin", default=None)
 
 
+# Phase 38 (Sonara Migration): the automation policy of the migration whose work is running.
+MIGRATION_POLICIES = ("suppress", "defer", "allow_selected", "allow_all")
+
+
+@dataclass(slots=True)
+class MigrationContext:
+    """The migration job whose work is running (set by ``services/migrate/context.inside``; persisted on
+    ``migration_jobs.context`` and restored by every migration task). :func:`sonara.services.hooks.emit` marks the
+    events it causes (``payload.migration`` and the envelope's ``migration``: ``{job_id, historical, bulk}``) and
+    applies ``policy`` (decisions §9): ``suppress`` (default) keeps them from Flow, modules and webhooks; ``defer``
+    keeps Flow-bound ones for a follow-up preview (Sonara Migration's automation part; counted like ``suppress``
+    until it is built); ``allow_selected`` lets only ``workflow_ids`` see them; ``allow_all`` lets everything see them
+    (approved explicitly). ``historical`` events (imported listening history) never reach automation under any
+    policy. Events of type ``migration.*`` are about the migration itself and always pass. ``suppressed`` counts what
+    was held back per event type (the job flushes it into its counters)."""
+
+    job_id: uuid.UUID
+    source_id: uuid.UUID | None = None
+    user_id: uuid.UUID | None = None
+    historical: bool = False
+    bulk: bool = True
+    policy: str = "suppress"
+    workflow_ids: tuple[uuid.UUID, ...] = ()
+    suppressed: dict[str, int] = field(default_factory=dict)
+    deferred: dict[str, int] = field(default_factory=dict)
+
+    def marker(self) -> dict[str, Any]:
+        """What events caused by this migration carry (module protocol: ``migration``)."""
+        return {"job_id": str(self.job_id), "historical": self.historical, "bulk": self.bulk}
+
+    def count(self, event_type: str, n: int = 1) -> None:
+        self.suppressed[event_type] = self.suppressed.get(event_type, 0) + n
+
+    def reaches_outward(self) -> bool:
+        """Whether modules and webhooks receive this migration's events (only ``allow_all``, never history)."""
+        return self.policy == "allow_all" and not self.historical
+
+
+current_migration: ContextVar[MigrationContext | None] = ContextVar("migration_context", default=None)
+
+
 # --- system.* values -------------------------------------------------------------------------------------------
 
 SystemLoader = Callable[["EvalContext"], Any]

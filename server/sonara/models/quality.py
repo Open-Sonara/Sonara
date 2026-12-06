@@ -51,7 +51,7 @@ from sonara.models.library import LOSSLESS_BASES as LOSSLESS_BASES
 
 # profiles
 PROFILE_SCOPES = ("personal", "system")
-PROFILE_ORIGINS = ("user", "official", "template", "import", "registry")
+PROFILE_ORIGINS = ("user", "official", "template", "import", "registry", "migration")
 ASSIGNMENT_TARGETS = ("server", "library_root", "genre", "artist", "album", "track", "collection")
 TIER_KINDS = ("preferred", "acceptable", "temporary", "emergency", "rejected")
 PROFILE_SOURCES = ("track", "album", "artist", "genre", "library_root", "server", "collection", "personal")

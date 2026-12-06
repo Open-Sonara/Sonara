@@ -262,6 +262,9 @@ class Invite(UUIDPrimaryKey, CreatedAt, Base):
     used_at: Mapped[datetime | None]
     used_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     revoked_at: Mapped[datetime | None]
+    # Phase 38 (migration 0077): a claim invitation bound to an existing inactive account (a migrated source user):
+    # accepting it sets that account's password and activates it instead of creating a new account.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
 
     role: Mapped[Role] = relationship(lazy="joined")
     created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_id], lazy="joined")

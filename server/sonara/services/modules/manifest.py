@@ -45,6 +45,8 @@ CAPABILITIES: dict[str, str] = {
     "recommendation_engine": "catalog provider interface (recommendations) and discovery sections",
     "export_provider": "events, the REST API and context actions",
     "theme": "declarative theme colors",
+    "migration_integration": "migration adapters (the manifest's migration_adapters, with migration:adapter): Sonara "
+    "Migration reads a source's records through the module's signed migration calls, one way into Sonara",
     "authentication_integration": "not available: modules can't sign people in",
 }
 UNSUPPORTED_CAPABILITIES = {"authentication_integration"}
@@ -96,6 +98,9 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "watch:targets": ("Add its own kinds of monitoring targets to Sonara Watch (the manifest's watch_targets): Sonara "
                       "sends a target's settings (never who watches it) to the module's watch_check call within "
                       "Watch's request budget, and keeps what comes back as plain text.", (), ()),
+    "migration:adapter": ("Act as a migration adapter (the manifest's migration_adapters): Sonara Migration sends a "
+                          "migration source's settings, credentials included, with each migration call and imports "
+                          "the records it returns, one way into Sonara, after a person approved a preview.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
 MODULE_ONLY_SCOPES = ("analysis:write", "automation:events", "versions:write")
@@ -239,6 +244,24 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "watch.release_due": ("user", "library:read"),
     "watch.discovery_matched": ("user", "library:read"),
     "watch.playlist_changed": ("user", "library:read"),
+    # Phase 38 (Sonara Migration): about the person who owns the migration; one per job step (records_imported is
+    # batched), never one per record
+    "migration.created": ("user", "library:read"),
+    "migration.preview_completed": ("user", "library:read"),
+    "migration.approved": ("user", "library:read"),
+    "migration.started": ("user", "library:read"),
+    "migration.stage_completed": ("user", "library:read"),
+    "migration.records_imported": ("user", "library:read"),
+    "migration.match_required": ("user", "library:read"),
+    "migration.paused": ("user", "library:read"),
+    "migration.resumed": ("user", "library:read"),
+    "migration.quota_reached": ("user", "library:read"),
+    "migration.completed": ("user", "library:read"),
+    "migration.partially_completed": ("user", "library:read"),
+    "migration.failed": ("user", "library:read"),
+    "migration.rollback_started": ("user", "library:read"),
+    "migration.rollback_completed": ("user", "library:read"),
+    "migration.sync_completed": ("user", "library:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
@@ -343,6 +366,17 @@ WATCH_ITEM_KINDS = ("release", "recording", "video", "announcement", "event")
 WATCH_ITEM_FIELDS = ("id", "kind", "title", "artist", "release_title", "release_date", "published_at",
                      "musicbrainz_artist_id", "musicbrainz_release_group_id", "isrc", "url", "confidence")  # fmt: skip
 MAX_WATCH_TARGETS, MAX_WATCH_TARGET_FIELDS, MAX_WATCH_ITEMS = 10, 10, 25
+# Sonara Migration (Phase 38): the manifest's "migration_adapters", sources the module reads for Sonara Migration
+# (permission migration:adapter, capability migration_integration). An adapter is "module:<module id>:<key>"; Sonara
+# calls POST /sonara/v1/migration/<key>/<operation> (MIGRATION_OPERATIONS), signed, answers at most 1 MB.
+MIGRATION_PERMISSION, MIGRATION_CAPABILITY = "migration:adapter", "migration_integration"
+MIGRATION_ADAPTER_KEY = r"^[a-z][a-z0-9_]{1,31}$"
+MIGRATION_ADAPTER_KEYS = ("key", "name", "description", "scope", "config_schema", "categories", "supported_versions",
+                          "limitations")  # fmt: skip
+MIGRATION_CATEGORY_KEYS = ("support", "reason", "incremental")
+MIGRATION_OPERATIONS = ("test", "capabilities", "users", "records")
+MAX_MIGRATION_ADAPTERS, MAX_MIGRATION_LIMITATIONS = 10, 20
+MIGRATION_ADAPTER_MAX = 160  # "module:<module id>:<key>" fits migration_sources.adapter
 WATCH_INTERVAL_MINUTES = (60, 10_080, 360)  # minimum, maximum, default
 
 
@@ -786,6 +820,66 @@ class WatchTargetSpec(_Strict):
         return value
 
 
+class MigrationCategorySpec(_Strict):
+    """What a module adapter declares for one data category: full, partial or unsupported (with a reason), and
+    whether it can fetch only what changed since the last run."""
+
+    support: Literal["full", "partial", "unsupported"]
+    reason: str | None = Field(default=None, max_length=300)
+    incremental: bool = False
+
+    @model_validator(mode="after")
+    def _reason(self) -> MigrationCategorySpec:
+        if self.support != "full" and not (self.reason or "").strip():
+            raise ValueError("a partial or unsupported category needs a reason people can read")
+        return self
+
+
+class MigrationAdapterSpec(_Strict):
+    """A source the module reads for Sonara Migration (adapter ``module:<module id>:<key>``): its connection form
+    (``config_schema``; ``secret: true`` fields are kept encrypted with the source's credential), whether people
+    (``personal``, migration.use) or administrators (``server``, migration.manage) connect it, and what it supports
+    per category."""
+
+    key: str = Field(pattern=MIGRATION_ADAPTER_KEY)
+    name: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default="", max_length=300)
+    scope: Literal["personal", "server"] = "server"
+    config_schema: dict[str, ConfigField] = Field(default_factory=dict, max_length=MAX_CONFIG_FIELDS)
+    categories: dict[str, MigrationCategorySpec] = Field(min_length=1)
+    supported_versions: str | None = Field(default=None, max_length=200)
+    limitations: list[str] = Field(default_factory=list, max_length=MAX_MIGRATION_LIMITATIONS)
+
+    @field_validator("config_schema")
+    @classmethod
+    def _config_keys(cls, value: dict[str, ConfigField]) -> dict[str, ConfigField]:
+        for key in value:
+            if not re.fullmatch(CONFIG_KEY, key):
+                raise ValueError(f"config key {key!r}: lower case letters, digits and _")
+        return value
+
+    @field_validator("categories")
+    @classmethod
+    def _categories(cls, value: dict[str, MigrationCategorySpec]) -> dict[str, MigrationCategorySpec]:
+        from sonara.services.migrate.categories import BUNDLE_ONLY, CATEGORIES
+
+        unknown = [c for c in value if c not in CATEGORIES]
+        if unknown:
+            raise ValueError(f"unknown migration categories: {', '.join(unknown)}")
+        bundle_only = [c for c, spec in value.items() if c in BUNDLE_ONLY and spec.support != "unsupported"]
+        if bundle_only:
+            raise ValueError(f"only Sonara bundles carry {', '.join(bundle_only)}: declare them unsupported")
+        return value
+
+    @field_validator("limitations")
+    @classmethod
+    def _limitations(cls, value: list[str]) -> list[str]:
+        for item in value:
+            if not item.strip() or len(item) > 300:
+                raise ValueError("each limitation is a sentence of at most 300 characters")
+        return value
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -831,6 +925,9 @@ class Manifest(_Strict):
     watch_targets: list[WatchTargetSpec] = Field(
         default_factory=list, max_length=MAX_WATCH_TARGETS
     )  # Phase 37
+    migration_adapters: list[MigrationAdapterSpec] = Field(
+        default_factory=list, max_length=MAX_MIGRATION_ADAPTERS
+    )  # Phase 38
 
     @field_validator("id")
     @classmethod
@@ -912,7 +1009,30 @@ class Manifest(_Strict):
             if len({t.slug for t in self.version_types}) != len(self.version_types):
                 raise ValueError("version_types: a slug is used twice")
         self._watch_targets()
+        self._migration_adapters()
         return self
+
+    def _migration_adapters(self) -> None:
+        """migration_adapters, the migration:adapter permission and the migration_integration capability go
+        together; static modules can't have them (Sonara must call the module)."""
+        if not self.migration_adapters:
+            if MIGRATION_PERMISSION in self.permissions:
+                raise ValueError(f"permissions: {MIGRATION_PERMISSION} needs migration_adapters")
+            if MIGRATION_CAPABILITY in self.capabilities:
+                raise ValueError(f"capabilities: {MIGRATION_CAPABILITY} needs migration_adapters")
+            return
+        if self.runtime == "static":
+            raise ValueError("migration_adapters: a static module has no service to read sources through")
+        if MIGRATION_PERMISSION not in self.permissions:
+            raise ValueError(f"migration_adapters need the {MIGRATION_PERMISSION} permission")
+        if MIGRATION_CAPABILITY not in self.capabilities:
+            raise ValueError(f"migration_adapters need the {MIGRATION_CAPABILITY} capability")
+        if len({a.key for a in self.migration_adapters}) != len(self.migration_adapters):
+            raise ValueError("migration_adapters: a key is used twice")
+        for adapter in self.migration_adapters:
+            if len(f"module:{self.id}:{adapter.key}") > MIGRATION_ADAPTER_MAX:
+                raise ValueError(f"migration_adapters.{adapter.key}: 'module:', the module id, ':' and the key "
+                                 f"together are at most {MIGRATION_ADAPTER_MAX} characters")  # fmt: skip
 
     def _watch_targets(self) -> None:
         """watch_targets, the watch:targets permission and the provider's watch_targets capability go together."""

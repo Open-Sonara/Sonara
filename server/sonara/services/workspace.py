@@ -104,6 +104,13 @@ DESTINATIONS: tuple[Destination, ...] = (
         "quality", "Quality", "management", "quality.use", "Audio quality, analysis, upgrades and backups."
     ),
     Destination(
+        "migration",
+        "Migration center",
+        "management",
+        "migration.use",
+        "Bring playlists, likes, history and more from other music apps and servers.",
+    ),
+    Destination(
         "versions", "Versions", "library", "library.view", "Browse covers, remixes, nightcore and more."
     ),
     Destination(

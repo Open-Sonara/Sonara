@@ -48,6 +48,8 @@ RESTRICTED: dict[str, str] = {
     "paid_services": "Paid recognition services (recognition modules still work)",
     "shared_changes": "Changes other people would see (fetching lyrics, original recordings, compilation tracks)",
     "automations": "Automations (Sonara Flow): creating, changing and running workflows",
+    "migration": "Migrations from other music apps (Sonara Migration): connecting sources, uploading exports and "
+    "importing or exporting data",
 }
 
 

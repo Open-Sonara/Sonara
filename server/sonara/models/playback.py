@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,12 +69,43 @@ class ListeningEvent(UUIDPrimaryKey, Base):
     # "sample_rate_hz", "transcoded", "quality", "network": "local"|"remote"}; null for earlier plays.
     delivered: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Phase 38 (Sonara Migration, migration 0077): imported history. Every column is null on native events, so they
+    # cost nothing. ``origin`` 'migration' marks an imported event; ``time_precision`` null = to the second;
+    # ``duration_source`` null = measured natively, 'unknown' = the source gave no duration (``played_ms`` 0, never
+    # fabricated); the snapshots and ``external_recording_id`` keep an unmatched event resolvable later.
+    origin: Mapped[str | None] = mapped_column(String(16))
+    migration_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("migration_sources.id", ondelete="SET NULL")
+    )
+    migration_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("migration_jobs.id", ondelete="SET NULL")
+    )
+    time_precision: Mapped[str | None] = mapped_column(String(8))
+    duration_source: Mapped[str | None] = mapped_column(String(8))
+    device_label: Mapped[str | None] = mapped_column(String(120))
+    title_snapshot: Mapped[str | None] = mapped_column(String(500))
+    artist_snapshot: Mapped[str | None] = mapped_column(String(500))
+    album_snapshot: Mapped[str | None] = mapped_column(String(500))
+    external_recording_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("external_recordings.id", ondelete="SET NULL")
+    )
 
     __table_args__ = (
         Index("uq_listening_events_client", "user_id", "client_event_id", unique=True),
         Index("ix_listening_events_user_started", "user_id", "started_at"),
         Index("ix_listening_events_track", "track_id"),
-    )
+        Index("ix_listening_events_migration_job", "migration_job_id",
+              postgresql_where=text("migration_job_id IS NOT NULL")),
+        Index("ix_listening_events_migration_source", "migration_source_id",
+              postgresql_where=text("migration_source_id IS NOT NULL")),
+        Index("ix_listening_events_external_recording", "external_recording_id",
+              postgresql_where=text("external_recording_id IS NOT NULL")),
+        CheckConstraint("origin IS NULL OR origin IN ('migration')", name="origin"),
+        CheckConstraint("time_precision IS NULL OR time_precision IN ('second', 'minute', 'day')",
+                        name="time_precision"),
+        CheckConstraint("duration_source IS NULL OR duration_source IN ('source', 'unknown')",
+                        name="duration_source"),
+    )  # fmt: skip
 
 
 class UserTrackStatistics(Base):
@@ -86,7 +117,8 @@ class UserTrackStatistics(Base):
     complete_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     partial_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     skip_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
-    total_listened_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # bigint since migration 0077 (a long imported history passes 2^31 ms, about 24.8 days)
+    total_listened_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     last_played_at: Mapped[datetime | None]
 
     __table_args__ = (Index("ix_user_track_statistics_last_played", "user_id", "last_played_at"),)

@@ -6,6 +6,12 @@ workflow listens to the event type it returns after one set lookup (the set of l
 settings change). Otherwise it writes a ``flow_events`` row, copying the running step's origin (recursion
 tracking), and queues ``flow.match`` for after the commit. It never raises.
 
+Phase 38 (Sonara Migration): while a migration's work runs (``context.current_migration``), ``record()`` applies its
+automation policy first (:func:`_migration_gate`): imported data never starts workflows unless the policy allows it
+(``allow_selected``: only the workflows listed, kept in ``payload.migration.workflow_ids`` and checked by
+``match_event()``; ``allow_all``), never for imported listening history, and never through unprocessed intake rows
+(``defer`` keeps events in ``migration_deferred_events`` instead). Held-back events are counted per type.
+
 ``match_event()`` runs on the ``flow`` queue: for each enabled workflow with a trigger on that event type it
 applies, in order: ownership (personal and shared workflows get ``user`` events about their owner and ``system``
 events their owner's permissions allow, like event webhooks), the recursion rules (``chain_events``, depth,
@@ -25,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import FlowEvent, FlowTrigger, FlowWorkflow, User
-from sonara.services.flow.context import current_origin
+from sonara.services.flow.context import MigrationContext, current_migration, current_origin
 from sonara.worker import dispatch
 
 logger = logging.getLogger(__name__)
@@ -78,6 +84,12 @@ def record(
             return None  # test runs' events never trigger workflows
         if event_type not in listened_types(db):
             return None
+        migration = current_migration.get()
+        if migration is not None and not event_type.startswith("migration."):
+            gated = _migration_gate(db, migration, event_type, payload, user_id)
+            if gated is None:
+                return None
+            payload = gated
         from sonara.services.flow import expr
 
         row = FlowEvent(event_id=uuid.uuid4().hex, event_type=event_type, payload=expr.to_json(payload),
@@ -96,6 +108,45 @@ def record(
     except Exception:
         logger.warning("could not hand an event to Flow", extra={"event": event_type}, exc_info=True)
         return None
+
+
+def _migration_gate(
+    db: Session,
+    migration: MigrationContext,
+    event_type: str,
+    payload: dict[str, Any],
+    user_id: uuid.UUID | None,
+) -> dict[str, Any] | None:
+    """The payload to record under the running migration's automation policy, or None when held back (counted)."""
+    if migration.historical:
+        migration.count(event_type)
+        return None
+    if migration.policy == "allow_all":
+        return payload
+    if migration.policy == "allow_selected" and migration.workflow_ids:
+        marker = dict(payload.get("migration") or migration.marker())
+        marker["workflow_ids"] = [str(w) for w in migration.workflow_ids]
+        return {**payload, "migration": marker}
+    if migration.policy == "defer":
+        from sonara.services.migrate import automation
+        from sonara.services.migrate.base import NotSupported
+
+        try:
+            if automation.defer(db, migration, event_type, payload, user_id):
+                migration.deferred[event_type] = migration.deferred.get(event_type, 0) + 1
+                return None
+        except NotSupported:
+            pass  # deferring isn't built here yet: held back like "suppress"
+    migration.count(event_type)
+    return None
+
+
+def _selected(event: FlowEvent) -> set[str] | None:
+    """The workflows a migration's ``allow_selected`` policy lets this event reach (None: no such limit)."""
+    marker = (event.payload or {}).get("migration")
+    if isinstance(marker, dict) and isinstance(marker.get("workflow_ids"), list):
+        return {str(w) for w in marker["workflow_ids"]}
+    return None
 
 
 def receives(
@@ -119,6 +170,11 @@ def receives(
 
 def trigger_data(event: FlowEvent) -> dict[str, Any]:
     data = dict(event.payload or {})
+    marker = data.get("migration")
+    if (
+        isinstance(marker, dict) and "workflow_ids" in marker
+    ):  # the policy's routing, not the workflow's business
+        data["migration"] = {k: v for k, v in marker.items() if k != "workflow_ids"}
     if event.user_id is not None:
         data.setdefault("user_id", str(event.user_id))
     data["event"] = {"id": event.event_id, "type": event.event_type, "at": event.created_at.isoformat()
@@ -153,7 +209,10 @@ def match_event(event_row_id: uuid.UUID) -> int:
         label_type = get(f"trigger.{event.event_type}")
         label = label_type.label if label_type else event.event_type
         data = trigger_data(event)
+        selected = _selected(event)
         for trigger, workflow in rows:
+            if selected is not None and str(workflow.id) not in selected:
+                continue  # a migration's allow_selected policy: only the workflows it lists
             owner = db.get(User, workflow.owner_id) if workflow.owner_id else None
             if not receives(workflow, owner, event.event_type, event.user_id):
                 continue

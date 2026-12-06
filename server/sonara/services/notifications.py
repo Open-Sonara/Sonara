@@ -116,6 +116,16 @@ CATEGORIES: dict[str, Category] = {
             "library.stream",
             digest=True,
         ),
+        # Phase 38: Sonara Migration. One notification per job event (never per record): a preview ready for
+        # approval, a migration that finished, partly finished, failed or reached a quota, items waiting for review,
+        # a rollback that finished. Not a digest category: these are sent at once.
+        Category(
+            "migration",
+            "Migration",
+            "Your migrations from other music apps: previews ready to approve, migrations that finished, partly "
+            "finished or failed, items waiting for your review, quotas reached and rollbacks.",
+            "migration.use",
+        ),
         Category(
             "account",
             "Account and security",

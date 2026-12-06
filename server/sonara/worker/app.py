@@ -23,7 +23,8 @@ from sonara.services.health import WORKER_HEARTBEAT_PREFIX, write_heartbeat
 logger = logging.getLogger("sonara.worker")
 
 # "flow": Sonara Flow steps and matching, apart from playback and everything else (see services/flow).
-QUEUES = ("interactive", "default", "acquisition", "analysis", "flow")
+# "migrate": Sonara Migration jobs, long and batched, so they never hold up playback or other work (services/migrate).
+QUEUES = ("interactive", "default", "acquisition", "analysis", "flow", "migrate")
 
 
 def create_celery() -> Celery:
@@ -36,13 +37,18 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_collections",
             "sonara.worker.tasks_quality",
             "sonara.worker.tasks_watch",
+            "sonara.worker.tasks_migrate",
         ],
     )
     app.conf.update(
         task_default_queue="default",
         task_queues=[Queue(name) for name in QUEUES],
         # by name, so tasks sent without a queue (the scheduler sends scheduled tasks by name) land on theirs
-        task_routes={"flow.*": {"queue": "flow"}, "quality.run": {"queue": "analysis"}},
+        task_routes={
+            "flow.*": {"queue": "flow"},
+            "quality.run": {"queue": "analysis"},
+            "migrate.*": {"queue": "migrate"},
+        },
         task_ignore_result=True,
         task_acks_late=True,
         task_reject_on_worker_lost=True,

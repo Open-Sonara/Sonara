@@ -179,6 +179,7 @@ LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playba
 COLLECTIONS = "Collections"  # Phase 35
 QUALITY = "Quality"  # Phase 36
 WATCH = "Watch"  # Phase 37
+MIGRATION = "Migration"  # Phase 38
 # the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
 _CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
@@ -637,6 +638,73 @@ for _event, _label, _group, _payload, _description in (
      {"subscription_id": T, "playlist_id": T, "sync_run_id": T, "added": N, "removed": N, "reordered": N,
       "metadata_changed": N, "replaced": N, "newly_available": N},
      "An external playlist you watch changed. Removals there never delete your music."),
+    # Phase 38 (Sonara Migration): one event per job step, never one per record (records_imported is batched). They
+    # are about the person who owns the migration. A workflow can react to a migration but never approve one.
+    ("migration.created", "Migration created", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "plan_id": T, "adapter": T, "kind": T},
+     "A migration job was created from a plan (kind import, sync, rollback or export_bundle; adapter is the source "
+     "type, such as subsonic, plex or spotify_export)."),
+    ("migration.preview_completed", "Migration preview ready", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "records": N, "matched": N, "unmatched": N,
+      "conflicts": N, "unsupported": N, "destructive": N, "expires_at": D},
+     "The dry run of a migration finished and waits for approval (nothing was written). destructive counts the "
+     "proposed operations that replace or remove something; the preview expires at expires_at."),
+    ("migration.approved", "Migration approved", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "approved_by_id": T, "automation_policy": T},
+     "A person approved a migration's preview (automation_policy says how automations treat its imported data: "
+     "suppress, defer, allow_selected or allow_all)."),
+    ("migration.started", "Migration started", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "kind": T},
+     "An approved migration began writing to Sonara."),
+    ("migration.stage_completed", "Migration stage finished", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "category": T, "stage": T, "state": T,
+      "imported": N, "matched": N, "skipped": N, "failed": N, "review": N},
+     "One category of a migration (playlists, history, media…) finished a stage (fetch, match, apply, media or "
+     "verify); state is completed, completed_with_errors, failed or skipped."),
+    ("migration.records_imported", "Migration records imported", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "category": T, "stage": T, "count": N,
+      "imported": N, "matched": N, "skipped": N, "failed": N},
+     "A batch of records was handled (at most one event per batch of up to 1,000 records, never one per record)."),
+    ("migration.match_required", "Migration needs review", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "category": T, "review_items": N, "kinds": L},
+     "A migration left items for a person to decide (unmatched or ambiguous recordings, conflicts, unsupported "
+     "rules…) in the review queue."),
+    ("migration.paused", "Migration paused", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "reason": T},
+     "A migration paused (reason person, storage, window, budget, quota, source or resources); it resumes from its "
+     "last checkpoint."),
+    ("migration.resumed", "Migration resumed", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T},
+     "A paused or waiting migration runs again from its last checkpoint."),
+    ("migration.quota_reached", "Migration quota reached", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "quota": T, "limit": N, "used": N},
+     "A migration stopped at a limit (a storage quota, a transfer budget, a source's rate limit, a follow limit); "
+     "the rest waits."),
+    ("migration.completed", "Migration completed", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "kind": T, "imported": N, "matched": N,
+      "skipped": N, "duplicates_prevented": N},
+     "A migration finished with nothing failed and nothing left to review."),
+    ("migration.partially_completed", "Migration partly completed", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "kind": T, "imported": N, "matched": N,
+      "skipped": N, "failed": N, "review": N},
+     "A migration finished, but some records failed or wait for review (the report lists them)."),
+    ("migration.failed", "Migration failed", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "step": T, "error": T},
+     "A migration stopped with an error. What it already imported stays (roll it back to remove it)."),
+    ("migration.rollback_started", "Migration rollback started", MIGRATION,
+     {"migration_job_id": T, "rollback_of_id": T, "migration_source_id": T},
+     "Rolling back a migration began (rollback_of_id is the migration being undone)."),
+    ("migration.rollback_completed", "Migration rolled back", MIGRATION,
+     {"migration_job_id": T, "rollback_of_id": T, "migration_source_id": T, "removed": N, "restored": N, "kept": N,
+      "review": N},
+     "A migration was rolled back: what it created and nobody changed since was removed, earlier values restored; "
+     "kept counts what stayed because it changed after the import or is used elsewhere. Source files are never "
+     "touched."),
+    ("migration.sync_completed", "Migration sync completed", MIGRATION,
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "imported": N, "updated": N,
+      "removed_at_source": N},
+     "An incremental sync from a source finished (removed_at_source counts what disappeared at the source; Sonara "
+     "keeps it)."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

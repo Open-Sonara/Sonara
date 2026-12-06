@@ -1,6 +1,6 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -11,6 +11,7 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   collection_profile: "Collection profile",
   collection: "Collection",
   quality_profile: "Quality profile",
+  migration_plan: "Migration plan",
 };
 
 /** Plural headings for the kind filter. */
@@ -24,6 +25,7 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "collection_profile", label: "Collection profiles" },
   { value: "collection", label: "Collections" },
   { value: "quality_profile", label: "Quality profiles" },
+  { value: "migration_plan", label: "Migration plans" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -40,6 +42,7 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   collection_profile: "collections.use",
   collection: "collections.use",
   quality_profile: "quality.use",
+  migration_plan: "migration.use",
 };
 
 /** What applying a template of this kind creates. */
@@ -52,6 +55,7 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   collection_profile: "Applying adds the profile to your collection profiles, with automatic acquisition off, for you to review.",
   collection: "Applying creates a paused collection for you, with monitoring and acquisition off, for you to review. No music is downloaded.",
   quality_profile: "Applying adds the profile to your personal quality profiles, assigned to nothing, for you to review.",
+  migration_plan: "Applying creates a draft migration plan in the Migration center. Nothing is imported: you choose the source, preview and approve it first.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -150,6 +154,10 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
     }
     case "quality_profile":
       return { href: "/quality/profiles", label: "Open your quality profiles", message: `Added the quality profile ${name}. Review it before you assign it.` };
+    case "migration_plan": {
+      const id = (result as TemplateApplyResult & { plan_id?: string }).plan_id;
+      return { href: id ? `/migration/plans/${id}` : "/migration/plans", label: "Open the plan", message: `Created the draft migration plan ${name}. Choose its source and preview it; nothing was imported.` };
+    }
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }

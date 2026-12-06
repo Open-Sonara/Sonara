@@ -61,6 +61,10 @@ export const PERMISSIONS = [
   // assignments, approvals, reviews and backups of replaced assets.
   "quality.use",
   "quality.manage",
+  // Phase 38 (Sonara Migration): bring your own data from other apps; servers, folders, media, other people's data,
+  // destructive steps, rollback of any migration and the migration settings.
+  "migration.use",
+  "migration.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -549,7 +553,7 @@ export interface SettingsLimits {
 
 export type ScanKind = "incremental" | "full";
 export type ScanState = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type ScanTrigger = "manual" | "scheduled" | "setup" | "root_added" | "watch";
+export type ScanTrigger = "manual" | "scheduled" | "setup" | "root_added" | "watch" | "migration";
 
 export interface Scan {
   id: UUID;

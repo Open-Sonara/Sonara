@@ -30,6 +30,7 @@ const TRIGGER_LABEL: Record<string, string> = {
   setup: "during setup",
   root_added: "folder added",
   watch: "file change detected",
+  migration: "adopted by a migration",
 };
 
 function ScanRow({ scan }: { scan: Scan }) {

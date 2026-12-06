@@ -28,10 +28,11 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | HTTPX | Spotify Web API and OAuth, MusicBrainz and Cover Art Archive clients | BSD-3-Clause | 4 |
 | PyJWT (with `cryptography`) | Verifying OpenID Connect ID tokens | MIT | 9 |
 | segno | QR codes (SVG) for authenticator-app setup | BSD-3-Clause | 9 |
-| defusedxml | Parsing RSS/Atom/podcast feeds safely (no external entities or entity expansion) | PSF-2.0 | 23 |
+| defusedxml | Parsing RSS/Atom/podcast feeds and Sonara Migration's uploaded XML exports safely (no external entities or entity expansion) | PSF-2.0 | 23 |
 | watchfiles | Filesystem events (inotify, FSEvents, ReadDirectoryChangesW) for the inbox's continuous mode, in the scheduler process | MIT | 27 |
 | PyYAML | Reading LRCLIB's Lyricsfile (word-timed lyrics) with a restricted safe loader; already installed through `uvicorn[standard]` | MIT | 28 |
 | boto3 (+ botocore, s3transfer) | Sonara Storage: Amazon S3 and S3-compatible providers (R2, B2, Wasabi, MinIO, Garage, Google Cloud Storage's XML API) | Apache-2.0 | 31 |
+| ijson | Sonara Migration: streaming large JSON exports (Spotify, Apple, Google Takeout, ListenBrainz) item by item instead of loading them whole | BSD-3-Clause | 38 |
 
 Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0), moto[server] (Apache-2.0; a local S3 server for the storage tests, nothing contacts AWS).
 

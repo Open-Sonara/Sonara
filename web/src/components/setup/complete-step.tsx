@@ -2,9 +2,10 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { FolderOpen } from "lucide-react";
+import { ArrowRightLeft, FolderOpen } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { IntegrationList } from "@/components/settings/integration-list";
@@ -14,6 +15,8 @@ import { setupApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { SetupSummary } from "@/lib/api/types";
+import { useAuth } from "@/lib/auth/auth-provider";
+import { visibleMigrationSections } from "@/lib/migration/nav";
 import { describeInterval } from "@/lib/utils/settings-validation";
 import { renderTemplatePreview } from "@/lib/utils/template";
 import { StepFooter, StepHeader } from "./step-layout";
@@ -72,15 +75,19 @@ function SettingsSummary({ summary }: { summary: SetupSummary }) {
 export function CompleteStep({ onBack }: { onBack: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const summary = useQuery({ queryKey: queryKeys.setupSummary, queryFn: setupApi.summary });
+  // Phase 38: an optional way into the Migration center once its pages work here; never a required step (MX41).
+  const migration = visibleMigrationSections(user).length > 0;
 
-  const finish = useMutation({
-    mutationFn: setupApi.complete,
-    onSuccess: async () => {
+  // the variable is where to go afterwards ("/" or the Migration center)
+  const finish = useMutation<SetupSummary, Error, string>({
+    mutationFn: () => setupApi.complete(),
+    onSuccess: async (_summary, next) => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.setupStatus });
       await queryClient.invalidateQueries({ queryKey: queryKeys.systemInfo });
       toast.success("Setup complete. Welcome to Sonara.");
-      router.replace("/");
+      router.replace(next);
     },
     onError: async (error) => {
       if (isApiError(error) && error.code === "setup_already_completed") {
@@ -143,6 +150,19 @@ export function CompleteStep({ onBack }: { onBack: () => void }) {
               <IntegrationList integrations={summary.data.integrations} compact />
             )}
           </Section>
+          {migration && (
+            <Section title="Coming from another music app?">
+              <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="setup-migration">
+                <p className="text-sm text-muted-foreground">
+                  The Migration center brings playlists, likes, ratings and listening history from other apps and servers, with a preview before anything
+                  is imported. You can also open it later from your account menu.
+                </p>
+                <Button type="button" variant="outline" onClick={() => finish.mutate("/migration")} disabled={finish.isPending || summary.isPending}>
+                  <ArrowRightLeft aria-hidden /> Finish and open it
+                </Button>
+              </div>
+            </Section>
+          )}
           <Section title="Services">
             <ServiceList services={summary.data.services} />
             {Object.values(summary.data.services).some((s) => s.status !== "ok") && (
@@ -157,7 +177,7 @@ export function CompleteStep({ onBack }: { onBack: () => void }) {
       <StepFooter
         onBack={onBack}
         primaryType="button"
-        onPrimary={() => finish.mutate()}
+        onPrimary={() => finish.mutate("/")}
         primaryLabel="Finish setup"
         busy={finish.isPending}
         busyLabel="Finishing…"

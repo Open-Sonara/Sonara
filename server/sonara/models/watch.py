@@ -64,7 +64,8 @@ CHANGE_SUBJECTS = ("artist", "release_group", "edition", "track", "recording", "
 AVAILABILITY_STATES = ("available", "unavailable", "preorder", "scheduled")
 TARGET_KINDS = ("label", "composition", "credit_role", "channel", "feed", "search", "module")
 TARGET_STATES = ("active", "paused", "archived")
-PAUSE_REASONS = ("person", "cap")
+# "imported": created paused by a migration (Phase 38, migration 0077) until the person activates it
+PAUSE_REASONS = ("person", "cap", "imported")
 REMINDER_STATES = ("pending", "sent", "cancelled", "skipped")
 REMINDER_ORIGINS = ("auto", "user", "flow")
 INBOX_STATES = ("dismissed", "snoozed", "ignored", "done")

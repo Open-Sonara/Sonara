@@ -45,10 +45,19 @@ TYPES = (
     # Phase 37 (Sonara Watch): hints to refetch, to the people concerned only (services/watch/events.py)
     "watch.progress", "watch.release_changed", "watch.discoveries_changed", "watch.reminder_due",
     "watch.monitoring_changed", "watch.radar_updated",
+    # Phase 38 (Sonara Migration): throttled job progress (one per job every 2 s), job and stage state changes,
+    # review queue changes, uploads that are ready; to the job's owner and migration managers only
+    # (services/migrate/events.py)
+    "migration.progress", "migration.job_updated", "migration.stage_updated", "migration.review_changed",
+    "migration.upload_ready", "migration.source_updated",
 )  # fmt: skip
+# The scope an API key needs per channel. SESSION_ONLY: no key scope grants it (signed-in sessions only).
+SESSION_ONLY = "session"
 CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playlist": "playlists:read",
                   "download": "downloads:read", "workspace": "library:read", "collection": "library:read",
-                  "quality": "library:read", "watch": "library:read"}  # fmt: skip
+                  "quality": "library:read", "watch": "library:read",
+                  # Phase 38: API keys never reach Sonara Migration, its events included
+                  "migration": SESSION_ONLY}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

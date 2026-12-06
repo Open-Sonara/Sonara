@@ -173,6 +173,10 @@ RESTRICTED_CALLS = [
     ("post", f"/api/v1/compilations/{RANDOM}/process", {"mode": "virtual"}, "shared_changes"),
     ("post", f"/api/v1/imports/{RANDOM}/find", {}, "acquisition"),
     ("post", f"/api/v1/me/wishlist/{RANDOM}/find-source", {}, "acquisition"),
+    # Phase 38: every Migration route refuses guests (router-level no_demo)
+    ("post", "/api/v1/migration/sources", {"adapter": "files"}, "migration"),
+    ("post", "/api/v1/migration/jobs", {"plan_id": RANDOM}, "migration"),
+    ("post", f"/api/v1/migration/sources/{RANDOM}/test", {}, "migration"),
 ]
 
 

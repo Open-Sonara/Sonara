@@ -7,6 +7,8 @@ import type { NowPlaying } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { collectionEventHandler } from "@/lib/collections/realtime";
+import { canUseMigration } from "@/lib/migration/nav";
+import { migrationEventHandler } from "@/lib/migration/realtime";
 import { canUseQuality } from "@/lib/quality/nav";
 import { qualityEventHandler } from "@/lib/quality/realtime";
 import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
@@ -27,10 +29,11 @@ export function RealtimeBridge() {
   const canDownload = hasPermission(user, "acquisition.request");
   const canCollect = hasPermission(user, "collections.use") || hasPermission(user, "collections.manage");
   const canQuality = canUseQuality(user);
+  const canMigrate = canUseMigration(user);
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch"].filter(
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration"].filter(
       (c): c is string => Boolean(c),
     );
     // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
@@ -39,6 +42,8 @@ export function RealtimeBridge() {
     const quality = qualityEventHandler(queryClient);
     // Phase 37: Sonara Watch (monitoring, release changes, the Discovery Inbox, reminders, Release Radar).
     const watch = watchEventHandler(queryClient);
+    // Phase 38: Sonara Migration (job progress, stages, the review queue, uploads and sources); session-only channel.
+    const migration = migrationEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
@@ -47,6 +52,7 @@ export function RealtimeBridge() {
       if (canCollect) collections.resync();
       if (canQuality) quality.resync();
       if (canStream) watch.resync();
+      if (canMigrate) migration.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -69,6 +75,7 @@ export function RealtimeBridge() {
         else if (type.startsWith("collection.")) collections.handle(event);
         else if (type.startsWith("quality.")) quality.handle(event);
         else if (type.startsWith("watch.")) watch.handle(event);
+        else if (type.startsWith("migration.")) migration.handle(event);
       },
     });
     client.start();
@@ -77,8 +84,9 @@ export function RealtimeBridge() {
       collections.stop();
       quality.stop();
       watch.stop();
+      migration.stop();
     };
-  }, [userId, canStream, canView, canDownload, canCollect, canQuality, queryClient]);
+  }, [userId, canStream, canView, canDownload, canCollect, canQuality, canMigrate, queryClient]);
 
   return null;
 }

@@ -228,6 +228,13 @@ not; searched through ``GET /watch/releases``) and ``monitoring_target`` (one of
 ``GET /watch/targets``); export strips both. Its actions live in ``nodes/actions_watch.py`` and its events
 (``watch.*``) in ``nodes/triggers.py``.
 
+Sonara Migration (Phase 38) adds two picker types, ``migration_source`` (one of the person's migration sources,
+``GET /migration/sources``) and ``migration_job`` (one of their migration jobs, ``GET /migration/jobs``); export
+strips both. Its events (``migration.*``) live in ``nodes/triggers.py`` and its actions in
+``nodes/actions_migrate.py``. Work a migration does runs inside its migration context (``context.current_migration``):
+intake applies the job's automation policy (suppress, defer, allow selected, allow all) before matching, so an
+import never fires a library's worth of workflows; ``event["migration"]`` tells workflows the event came from one.
+
 
 8. Portable files and templates
 ===============================

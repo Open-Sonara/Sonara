@@ -26,6 +26,10 @@ MAX_KEYS = 25
 _SAFE = ("GET", "HEAD", "OPTIONS")
 # The real-time event stream: any key with a channel's scope may open it; each channel then needs its own scope.
 EVENT_STREAM = "events"
+# Paths no API key ever reaches, whatever a later rule says (checked first). Phase 38: Sonara Migration handles
+# credentials of other services, imports other people's data and approves destructive steps: signed-in sessions only
+# (decisions MX11). The rules below don't cover /migration either; this keeps it so if one ever grows a prefix.
+DENIED: tuple[re.Pattern[str], ...] = (re.compile(r"^/migration(/|$)"),)
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
     (re.compile(pattern), read, write)
@@ -128,6 +132,8 @@ def resolve(db: Session, token: str) -> ApiKey | None:
 def needed_scope(method: str, path: str) -> str | None:
     """The scope a request needs, or None when API keys can't make it at all."""
     relative = path.removeprefix("/api/v1")
+    if any(pattern.search(relative) for pattern in DENIED):
+        return None
     for pattern, read, write in SCOPE_RULES:
         if pattern.search(relative):
             return read if method.upper() in _SAFE else write

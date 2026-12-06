@@ -3253,6 +3253,118 @@ Monitoring profiles are collection profiles (`/collection-profiles`): old profil
 
 ---
 
+## Sonara Migration (Phase 38; `migration.use`, server sources and other people's data: `migration.manage`)
+
+Sonara Migration brings libraries, playlists, likes, ratings, follows, listening history, collections, monitoring and settings into Sonara from other music servers, streaming accounts and export files, and exports your data back out. Everything is under `/api/v1/migration`. Nothing is imported until a person approves a preview: connecting a source reads nothing, a preview writes nothing (its work runs in a savepoint that is always rolled back), and the run imports only what the approved preview listed. Imported data never reaches Sonara Flow, modules or webhooks unless the approved automation policy allows it (`suppress` by default). Migration never writes to a source, never deletes audio, and never copies passwords or tokens into anything but the encrypted credential store.
+
+**Who may do what.** `migration.use` (users, library managers, administrators): personal sources (uploaded export files, a ListenBrainz or Last.fm account, your Spotify or TIDAL connection, personal Sonara bundles) into your own account; categories `playlists`, `smart_playlists`, `favorites`, `ratings`, `follows`, `play_counts`, `history`, `wishlist`, `collections`, `monitoring`, `preferences` (monitoring arrives paused). `migration.manage` (administrators): server sources with an address or credentials, folder and S3 sources, every media mode, user mappings (other people's data), library-wide categories (`users`, `media`, `storage`, `library`, `metadata`, `artwork`, `tags`, `quality_profiles`, `automation`, `settings`, `music_videos`, `lyrics`), destructive steps, everyone's jobs, reviews and exports (`everyone=true`), and the `migration` settings group. Someone else's source, plan, job, review item, upload or export answers 404. API keys never reach `/migration` (whatever their scopes), and demo guests are refused on every route.
+
+Parts of Phase 38 that aren't built yet answer **`501 not_supported`** (`details.feature`); a source type that isn't built is listed with `available: false` and its reason, and the web app lists only the pages that work. Other codes:
+
+| Code | Status | When |
+|------|--------|------|
+| `not_supported` | 501 | That part of Migration, or that source type, isn't built on this server yet. |
+| `conflict` | 409 | The state doesn't allow it; `details.reason`: `job_active` (the source already has a job of that kind in progress: `details.job_id`, `details.state`), `no_preview`, `approval_refused` (`details.problems`: storage space, quotas, reachability), `not_approved`, `nothing_to_retry`, `no_plan`, `no_source`, `disconnected`, `in_use` (an upload a job in progress reads), `upload_expired`; or `details.state` for a job or plan in the wrong state. |
+| `preview_stale` | 409 | Approval refused: `details.reason` `preview_expired` (previews last 24 hours), `preview_stale` (the plan, the source or its capabilities changed since) or `fingerprint_mismatch` (not the preview you saw). Preview again. |
+| `validation_failed` | 422 | Invalid input, including a `base_url` the network policy refuses (`details.base_url`), a file over `migration.max_upload_mb`, a category you may not import, and approval of a preview with destructive steps without `confirm_destructive`. |
+| `unreadable_file` | 422 | An export can't be read safely (`details.reason`: `unsafe_path`, `link`, `special_file`, `too_many_members`, `member_too_large`, `too_large`, `ratio`, `not_an_archive`, `encrypted`, `entities`, `malformed`, `too_big_to_load`). |
+| `source_unreachable` | 502 | The source didn't answer or refused the credentials (a test or capability probe). The message never carries credentials or a full URL. |
+| `not_found` | 404 | Not yours, or doesn't exist. |
+| `forbidden` | 403 | Missing a permission (`details.missing`), or `everyone=true` without `migration.manage`. |
+
+Lists answer `{ items }` (jobs and review items also `next_cursor`; cursors are opaque, `limit` ≤ 200). Work that runs in the background answers **202** with the job. Times are ISO 8601 UTC.
+
+### Overview and source types
+
+- `GET /migration/overview?everyone=` — the Migration center's dashboard: active jobs, recent results, open reviews, connected sources (builder MX; 501 until built).
+- `GET /migration/providers` — every source type: `[{ id, name, scopes, available, reason, alternative, allowed, auth_methods, supported_versions, categories: { <category>: { level, reason, incremental } }, export_formats, media, rate_limit, limitations, requirements, module_id, config_schema }]`. Built-in types first (`available: false` with `reason` "not built yet" until their builder ships them), then module adapters (`module:<module id>:<key>`), then the platforms Sonara can't read with the reason and an alternative (Qobuz, the Deezer API, the Apple Music API, …). `allowed`: whether you may connect it.
+- `GET /migration/module-adapters` — the same, only the source types enabled modules offer.
+
+Capability levels (`level`): `full`, `partial`, `unsupported`, `needs_permission`, `needs_export`, `needs_setup`, `unknown`, always with a `reason` unless `full`. Categories: `users`, `media`, `storage`, `library`, `metadata`, `artwork`, `tags`, `playlists`, `smart_playlists`, `favorites`, `ratings`, `follows`, `play_counts`, `history`, `wishlist`, `collections`, `monitoring`, `quality_profiles`, `automation`, `lyrics`, `music_videos`, `preferences`, `settings` (in the order a job runs them). `automation`, `lyrics`, `preferences` and `settings` come only from Sonara bundles.
+
+### Uploads
+
+- `POST /migration/uploads` (201; `multipart/form-data`, field `file`) — an export file or archive, streamed to disk, at most `migration.max_upload_mb` (default 2048; the gateway allows `SONARA_MIGRATION_MAX_UPLOAD_SIZE`, default 2GB, on this path only), hashed and sniffed: `{ id, filename, size_bytes, sha256, detected_kind, state, created_at, expires_at }`. `detected_kind` comes from the first bytes and the name (`zip`, `tar`, `gzip`, `json`, `jsonl`, `csv`, `tsv`, `xml`, `plist`, `m3u`, `pls`, `xspf`, `jspf`, `nsp`, `text`, `unknown`), never from the browser. The name is kept for display only. Uploads expire after `migration.upload_retention_hours` (72) unless a job in progress reads them.
+- `GET /migration/uploads?limit=` — your uploads that still have a file, newest first. `GET /migration/uploads/{id}`.
+- `DELETE /migration/uploads/{id}` (204) — delete the file now (409 `in_use` while a job in progress reads it).
+
+### Sources
+
+A source is a place data comes from. Connecting one stores its credential encrypted and imports nothing; only `test`, `capabilities?refresh=true`, `libraries` and `users` contact it, read-only.
+
+- `GET /migration/sources?everyone=&include_disconnected=true&limit=` — your sources, newest first.
+- `POST /migration/sources` (201) — `{ adapter, name?, scope?, base_url?, account_ref?, settings?, upload_ids?, provider_account_id?, storage_location_id?, library_root_id?, credential?: { kind: api_key | token | password | oauth_ref, secret?, extra?, ca_pem?, remove_after?: never | completion | timestamp, expires_at? } }`. `base_url` only for server sources, never with a user name or password in it; personal sources reach public addresses only, server sources private ones too unless `migration.allow_private_networks` is off (loopback only with `migration.allow_loopback`). `upload_ids` must be your own ready uploads. A password is removed when the job that used it ends unless `remove_after` says otherwise (or `migration.keep_credentials_default` is on). 501 for a source type that isn't built.
+- `GET /migration/sources/{id}` — `{ id, adapter, name, owner_id, scope, base_url, account_ref, installation_id, detected_version, provider_account_id, storage_location_id, library_root_id, upload_ids, settings, capabilities, capabilities_checked_at, state: active | error | disconnected, last_error, last_tested_at, created_at, updated_at, disconnected_at, credential: { kind, key_hint, remove_after, expires_at, has_ca, has_extra, created_at, updated_at, last_used_at } | null }`. A credential's value is never returned, logged or exported.
+- `PATCH /migration/sources/{id}` — `{ name?, settings?, base_url?, upload_ids?, credential? }` (a new credential replaces the old one).
+- `DELETE /migration/sources/{id}` — disconnect: the credential is deleted, the source kept (`disconnected`) with its history, mappings and reports. Never contacts the source; 409 `job_active` while one of its jobs is in progress.
+- `POST /migration/sources/{id}/test` — `{ ok, detail, version, installation_id, account_ref }` (recorded on the source).
+- `GET /migration/sources/{id}/capabilities?refresh=` — the capability report: `{ adapter, version, checked_at, categories: { <category>: { level, reason, incremental } }, areas: { <area>: … }, notes, report_version }`; areas `libraries`, `users`, `media_files`, `playlists`, `favorites`, `history`, `ratings`, `collections`, `monitoring`, `incremental`, `export_limits`, `required_permissions`. Kept for 24 hours; `refresh` probes the source again (the adapter's declaration narrowed by the detected version, never widened).
+- `GET /migration/sources/{id}/libraries` — the source's libraries (sections, folders, buckets): `[{ source_id, name, kind, paths, item_count }]`.
+- `GET /migration/sources/{id}/users` (`migration.manage`) — the source's accounts, `[{ source_user_id, name, display_name, is_admin, readable }]`, never matched to Sonara accounts automatically (builder MS; 501 until built).
+- `GET /migration/sources/{id}/path-mappings` / `PUT` (`migration.manage`) — `{ items: [{ source_prefix, style: posix | windows | unc | s3, case_insensitive, unicode_form: none | nfc | nfd, library_root_id, dest_prefix }] }` (at most 50; the longest matching prefix wins; destinations stay inside an existing library root). Answers the stored rows with `id` and `position`.
+- `POST /migration/sources/{id}/path-mappings/validate?sample=500` (`migration.manage`) — `{ sampled, mapped, unmapped, missing, examples }` for a sample of the source's paths (builder MA; 501 until built).
+- `GET /migration/sources/{id}/checkpoints` — where incremental runs resume: `[{ category, source_user_id, high_water_at, job_id, updated_at }]` (never the cursor's contents).
+
+### Plans (saved configurations)
+
+A plan is the wizard's server-side draft and a reusable configuration. It never holds credentials.
+
+- `GET /migration/plans?state=draft|ready|archived&source_id=&everyone=&limit=`, `GET /migration/plans/{id}`.
+- `POST /migration/plans` (201) — `{ source_id, name?, mode: simple | advanced, categories?: { <category>: { enabled, media_mode?, conflict?, options } }, media_mode?: zero_copy | read_only | copy | move | metadata_only | reference_only | cloud, matching?, metadata_policy?, playlist_conflict: separate | merge | append | replace | skip | ask, automation_policy?: { mode: suppress | defer | allow_selected | allow_all, workflow_ids? }, sync?: { mode: manual | scheduled, interval_hours? }, template_ref?, wizard_step? }`. Categories you may not import are refused (422). `allow_all` is stored as asked but counts only when given again at approval.
+- `PATCH /migration/plans/{id}` — any subset (validated like creation; archived plans can't change). `DELETE /migration/plans/{id}` (204) — archive (jobs, reports and mappings stay; 409 while one of its jobs is active).
+- Plans answer `{ id, owner_id, source_id, name, mode, wizard_step, categories, media_mode, matching, metadata_policy, playlist_conflict, automation_policy, sync, state, template_ref, cutover_at, created_at, updated_at, user_mappings: [{ source_user_id, source_user_name, action, user_id, invite_id, confirmed_at }] }`.
+- `POST /migration/plans/{id}/wizard` — `{ step, data }`: complete one wizard step (`source`, `connection`, `discovery`, `categories`, `users`, `libraries`, `matching`, `preview`, `warnings`, `confirm`, `progress`, `results`, `review`, `sync`), validated server-side (builder MX; 501 until built).
+- `POST /migration/plans/{id}/template` — `{ content, ref? }`: apply a `migration_plan` template's preset to a draft (builder MC; 501 until built). Applying a `migration_plan` template from the templates page creates a draft plan without a source.
+- `GET /migration/plans/{id}/user-mappings` (`migration.manage`) — `{ items, conflicts }`: where each source account's data goes. `conflicts` is `null` while those checks aren't built (never an empty list that would claim there are none).
+- `PUT /migration/plans/{id}/user-mappings` (`migration.manage`) — `{ source_user_id, action: existing | create | historical | exclude, user_id?, source_user_name? }`: `existing` needs the Sonara account; `create` makes an inactive account with a claim invitation, `historical` an inactive profile holding the imported data. `DELETE /migration/plans/{id}/user-mappings/{source_user_id}` (204).
+- `POST /migration/plans/{id}/sync` (202) — synchronize now (one way, source to Sonara: a `sync` job queued for its preview); `PUT /migration/plans/{id}/sync` — `{ mode: manual | scheduled, interval_hours? }` (builder MP; 501 until built). Sync never writes to the source and never deletes Sonara data when something disappears at the source.
+- `GET /migration/plans/{id}/cutover` — the cutover checklist `[{ key, label, state: ok | attention | unknown, detail }]`; `POST /migration/plans/{id}/cutover` — mark the plan as cut over (records it; never touches the source) (builder MP; 501 until built).
+
+### Jobs
+
+A job is a durable migration run: `import`, `sync`, `rollback` or `export_bundle`. States: `queued`, `running`, `pausing`, `paused`, `waiting` (`waiting_for`: `approval`, `storage`, `window`, `budget`, `quota`, `source`, `review`, `resources`), `ready` (the preview waits for approval), `completed`, `completed_with_errors` (something failed, was skipped or waits for review: never reported as completed), `failed`, `cancelling`, `cancelled`, `rolling_back`, `rolled_back`. Steps: `validate`, `discover`, `preview`, `apply`, `media`, `verify`, `finalize`. Each enabled category runs as stages `fetch`, `match`, `apply` (plus `media`, `verify` for media) in batches of at most `migration.batch_size` records, each batch its own transaction and checkpoint; one bad record is an item failure, not a job failure. At most `migration.max_concurrent_jobs` jobs import at once; one job per source and kind is active at a time.
+
+- `GET /migration/jobs?state=&kind=&active=&source_id=&plan_id=&everyone=&limit=&cursor=` — newest first, without stages.
+- `POST /migration/jobs` (202) — `{ plan_id, kind: import | sync }`: queued for its preview (a dry run that writes nothing). 409 `job_active`.
+- `GET /migration/jobs/{id}` — `{ id, kind, state, step, waiting_for, plan_id, source_id, owner_id, counters, preview_at, preview_expires_at, approved_at, approved_by_id, started_at, finished_at, created_at, error, automation_policy, open_reviews, rollback_of_id, followup_reviewed_at, stages: [{ category, stage, position, state, counters, failures, error, started_at, finished_at }] }`. Counters: `discovered`, `imported`, `matched`, `merged`, `skipped`, `rejected`, `review`, `failed`, `duplicates_prevented`, `bytes`, plus `suppressed` and `deferred` per event type (events held back from automation).
+- `GET /migration/jobs/{id}/preview` — `{ job_id, fingerprint, expires_at, preview: { version, generated_at, expires_at, source: { id, adapter, name, installation_id, version }, capabilities, categories: { <category>: { category, level, records, matched, unmatched, duplicates, conflicts, unsupported, review, bytes, destructive, warnings, unavailable, details } }, unsupported: [{ category, label, level, reason }], destructive: [{ category, … }], warnings: [{ category, text }], totals, users: [{ source_user_id, user_id }], sections: [{ key, title, counts, lines, items }], config_fingerprint } }` (409 `no_preview` until it's made). A category that isn't built, or that the source doesn't offer, is listed under `unsupported` with the reason; counts nobody can know are null, never guessed.
+- `POST /migration/jobs/{id}/preview` (202) — make the preview again (it expired, or the plan or source changed).
+- `POST /migration/jobs/{id}/approve` (202) — `{ preview_fingerprint, confirm_destructive?: false, automation_policy?, start?: true }`: approve the preview you saw and start (`start: false`: approved, waiting `paused`). Personal sources: their owner; everything else `migration.manage`. Destructive steps (move, replacing playlists, overwriting metadata) need `migration.manage` and `confirm_destructive`. Registered checks re-validate storage space, quotas and reachability (409 `approval_refused`). Flow can never approve a migration.
+- `POST /migration/jobs/{id}/start` (202) — start an approved job that waits paused (never approves). `POST …/pause` (a running job stops after its current batch), `POST …/resume` (202; from the last checkpoint), `POST …/cancel` (stops for good; what was imported stays — roll it back to remove it), `POST …/retry` (202; runs what failed again: what was imported is recognized through mappings, never duplicated).
+- `POST /migration/jobs/{id}/sync` (202) — synchronize this job's plan again (builder MP; 501 until built).
+- `GET /migration/jobs/{id}/report` — `{ job, report, journal: { <table>: { <op>: count } } }`: the durable report (the engine keeps a basic one until builder MP's full report is built); `GET …/report.csv` (streamed) and `GET …/diagnostics` (a redacted bundle for support: no credentials, tokens, signed URLs, URL user names or absolute paths) are MP's (501 until built).
+- `GET /migration/jobs/{id}/reviews?state=&limit=&cursor=` — the job's review items (builder MX; 501 until built).
+- `POST /migration/jobs/{id}/rollback-preview` — what a rollback would remove, restore and keep (rows changed since the import or used elsewhere are kept and listed). Writes nothing. `POST /migration/jobs/{id}/rollback` (202) — a `rollback` job; source files are never touched (builder MP; 501 until built).
+- `GET /migration/jobs/{id}/followup` / `POST` — `{ selection }`: the automations held back during the import (`defer`), offered for approval (builder MC; 501 until built).
+
+### Review queue
+
+- `GET /migration/reviews?state=open|resolved|deferred|dismissed&kind=&job_id=&source_id=&everyone=&limit=&cursor=` — items waiting for your decision: `{ items: [{ id, kind, category, state, source_key, source_id, job_id, owner_id, mapping_id, payload, actions, resolution, created_at, resolved_at }], next_cursor }`. Kinds: `unmatched_recording`, `ambiguous_artist`, `conflicting_edition`, `incorrect_version`, `metadata_conflict`, `duplicate_candidate`, `unsupported_smart_rule`, `user_mapping_conflict`, `unresolved_path`, `unavailable_file`, `ambiguous_listen`, `unsupported_quality_rule`, `unsupported_monitoring_rule`, `over_limit`, `playlist_conflict`, `rollback_conflict`.
+- `POST /migration/reviews/{id}/resolve` — `{ action, data? }`; actions `confirm`, `reject`, `choose`, `search`, `keep_separate`, `skip`, `defer`, `create_wishlist`, `correct_mapping`, `retry`, `dismiss` (each item lists those that apply). Decisions stick across later runs and syncs.
+- `POST /migration/reviews/resolve` — `{ ids (≤ 500), action, data? }`: `{ resolved, skipped: [{ id, reason }] }`.
+
+Listing and resolving are builder MX's (501 until built); jobs add items from the start.
+
+### Exports and Sonara bundles
+
+- `GET /migration/exports?everyone=&limit=`, `POST /migration/exports` (202) — `{ scope: personal | server, format: json | csv | m3u8 | xspf | bundle, categories, options? }` (`server` needs `migration.manage`), `GET /migration/exports/{id}`, `GET /migration/exports/{id}/download`, `DELETE /migration/exports/{id}` (204). Exports never contain credentials or restricted third-party content; downloads expire. `GET /me/export` stays the synchronous personal JSON.
+- `POST /migration/bundles` (202) — `{ categories, scope?, options? }`: a Sonara migration bundle (`*.sonara-migration.zip`, an `export_bundle` job; the download appears under exports). Import a bundle by uploading it and connecting a `sonara_bundle` source.
+
+All of these are builder MP's (501 until built).
+
+### Events
+
+- Hook events (modules, event webhooks, Flow triggers, group "Migration"), about the person who owns the job; one per step, never one per record: `migration.created`, `migration.preview_completed`, `migration.approved`, `migration.started`, `migration.stage_completed`, `migration.records_imported` (one per batch, with counts), `migration.match_required`, `migration.paused`, `migration.resumed`, `migration.quota_reached`, `migration.completed`, `migration.partially_completed`, `migration.failed`, `migration.rollback_started`, `migration.rollback_completed`, `migration.sync_completed`. Payloads carry `migration_job_id`, `migration_source_id`, `adapter`, categories, stages, states and counts — never credentials, URLs, file paths, tokens or listening details. Modules need `library:read`.
+- Events a migration causes (a playlist created, a track favorited, a scan) carry `migration: { job_id, historical, bulk }` in their payload and on the delivered envelope. Under `suppress` (default) they reach no workflow, module or webhook; `defer` keeps Flow-bound events for the follow-up review; `allow_selected` lets only the listed workflows run; `allow_all` (only when chosen at approval) lets everything through. Imported listening history never reaches automation under any policy. Held-back events are counted per type in the job's `counters.suppressed` / `counters.deferred`.
+- Real-time (`/ws`, `/events`), channel `migration` (`migration.use`, signed-in sessions only; never API keys), to the job's owner and the people with `migration.manage`: `migration.progress` (throttled: at most one per job every 2 s), `migration.job_updated`, `migration.stage_updated`, `migration.review_changed`, `migration.upload_ready`, `migration.source_updated`. They are hints to refetch; after a reconnect, refetch the REST state.
+- Notifications: category `migration` (`migration.use`; sent at once, not a digest category): preview ready, completed, partly completed, failed, review needed, quota reached, rollback finished, linking to the job (`data.job_id`).
+
+### Settings group `migration` (`migration.manage`)
+
+`GET` / `PUT /settings/migration`: `{ "allow_private_networks": true, "allow_loopback": false, "max_upload_mb": 2048, "upload_retention_hours": 72, "max_concurrent_jobs": 2, "default_automation_policy": "suppress" (or "defer"), "history_dedupe_seconds": 60, "batch_size": 1000 (50–1000), "keep_credentials_default": false, "temp_retention_hours": 24 }`. Bandwidth, transfer windows and budgets are Sonara Storage's settings. Schedules (`/settings/schedules`): `migrate.cleanup` (hourly: expired uploads, credentials, temporary files, exports and old previews); stalled jobs are reconciled by the scheduler on every tick.
+
+---
+
 ## Planned endpoints
 
 | Area | Endpoints | Phase |

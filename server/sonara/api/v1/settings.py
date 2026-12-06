@@ -43,6 +43,8 @@ _GROUP_PERMISSIONS = {
     "quality": "system.manage",
     # Phase 37 (Sonara Watch): monitoring budgets, intervals and caps, like collections and discovery
     "watch": "acquisition.manage",
+    # Phase 38 (Sonara Migration): network policy, upload caps, concurrency and retention
+    "migration": "migration.manage",
 }
 
 

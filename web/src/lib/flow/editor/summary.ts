@@ -29,6 +29,8 @@ const ENTITY_TYPES = new Set([
   "quality_profile",
   "release_group",
   "monitoring_target",
+  "migration_source",
+  "migration_job",
   "users",
 ]);
 

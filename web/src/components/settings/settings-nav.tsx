@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   Archive,
+  ArrowRightLeft,
   AudioLines,
   AudioWaveform,
   Bell,
@@ -48,6 +49,7 @@ import type { ReactNode } from "react";
 import type { Permission } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasAnyPermission, hasPermission } from "@/lib/auth/permissions";
+import { migrationSettingsAvailable } from "@/lib/migration/nav";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/states";
 import { useModuleItems } from "@/components/modules/use-extensions";
@@ -59,6 +61,8 @@ export interface SettingsSection {
   permission?: Permission;
   /** Listed for people with any of these (instead of one `permission`). */
   anyPermission?: Permission[];
+  /** False: the page isn't built on this server yet, so it isn't listed (no placeholder). */
+  available?: boolean;
 }
 
 export const ACCOUNT_SECTIONS: SettingsSection[] = [
@@ -98,6 +102,8 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/lyrics", label: "Lyrics", icon: MicVocal, permission: "metadata.edit" },
   { href: "/settings/acquisition", label: "Acquisition", icon: ShieldCheck, permission: "acquisition.manage" },
   { href: "/settings/flow", label: "Flow", icon: Workflow, anyPermission: ["flow.manage", "system.manage"] },
+  // Phase 38: the `migration` settings group lives in the Migration center (listed once MX's page works)
+  { href: "/migration/settings", label: "Migration", icon: ArrowRightLeft, permission: "migration.manage", available: migrationSettingsAvailable() },
   { href: "/settings/subscriptions", label: "Subscriptions", icon: Rss, permission: "system.manage" },
   { href: "/settings/server", label: "Server settings", icon: Server, permission: "system.manage" },
   { href: "/settings/modules", label: "Modules", icon: Puzzle, permission: "system.manage" },
@@ -130,7 +136,7 @@ function NavLink({ section, active }: { section: SettingsSection; active: boolea
 export function SettingsNav() {
   const pathname = usePathname();
   const user = useCurrentUser();
-  const admin = ADMIN_SECTIONS.filter((s) => (!s.permission || hasPermission(user, s.permission)) && (!s.anyPermission || hasAnyPermission(user, s.anyPermission)));
+  const admin = ADMIN_SECTIONS.filter((s) => s.available !== false && (!s.permission || hasPermission(user, s.permission)) && (!s.anyPermission || hasAnyPermission(user, s.anyPermission)));
   const modulePanels = useModuleItems("settings_panels").length > 0;
   const account = modulePanels ? [...ACCOUNT_SECTIONS, MODULE_SETTINGS_SECTION] : ACCOUNT_SECTIONS;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);

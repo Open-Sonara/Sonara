@@ -20,6 +20,8 @@ import type { FlowCatalog, FlowFieldType } from "@/lib/flow/types";
 import { buildGenreTree, flattenTree } from "@/lib/metadata/genre-tree";
 import { roleLabel } from "@/lib/auth/permissions";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
+import { migrationPickerApi, migrationPickerKeys } from "@/lib/migration/api";
+import { JOB_STATE_LABELS } from "@/lib/migration/types";
 import { watchPickerApi, watchPickerKeys } from "@/lib/watch/api";
 import { LIFECYCLE_LABELS, TARGET_KIND_LABELS } from "@/lib/watch/types";
 
@@ -53,6 +55,8 @@ const PLACEHOLDERS: Record<string, string> = {
   quality_profile: "Choose a quality profile",
   release_group: "Search for a release",
   monitoring_target: "Choose a monitoring target",
+  migration_source: "Choose a migration source",
+  migration_job: "Choose a migration",
 };
 
 /** Lists the pickers (and node summaries) read; each loads only when `need` includes its type. */
@@ -69,6 +73,8 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
   const profiles = useQuery({ queryKey: collectionProfileKeys.list, queryFn: collectionProfilesApi.list, enabled: need.has("collection_profile"), staleTime: 60_000, retry: false });
   const qualityProfiles = useQuery({ queryKey: qualityProfileOptionKeys.list, queryFn: qualityProfileOptionsApi.list, enabled: need.has("quality_profile"), staleTime: 60_000, retry: false });
   const targets = useQuery({ queryKey: watchPickerKeys.targets, queryFn: watchPickerApi.targets, enabled: need.has("monitoring_target"), staleTime: 60_000, retry: false });
+  const migrationSources = useQuery({ queryKey: migrationPickerKeys.sources, queryFn: migrationPickerApi.sources, enabled: need.has("migration_source"), staleTime: 60_000, retry: false });
+  const migrationJobs = useQuery({ queryKey: migrationPickerKeys.jobs, queryFn: migrationPickerApi.jobs, enabled: need.has("migration_job"), staleTime: 60_000, retry: false });
   const genres = useGenres();
   const moods = useMoods();
   const versionTypes = useVersionTypes();
@@ -88,6 +94,8 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       collection_profile: (profiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.scope === "system" ? "Server profile" : undefined })),
       quality_profile: flowQualityProfiles(qualityProfiles.data?.items ?? []).map((p) => ({ value: p.id, label: p.name, hint: qualityProfileHint(p) })),
       monitoring_target: (targets.data?.items ?? []).filter((t) => t.state !== "archived").map((t) => ({ value: t.id, label: t.name, hint: t.state === "paused" ? `${TARGET_KIND_LABELS[t.kind]} · paused` : TARGET_KIND_LABELS[t.kind] })),
+      migration_source: (migrationSources.data?.items ?? []).map((s) => ({ value: s.id, label: s.name, hint: s.scope === "server" ? `${s.adapter} · server` : s.adapter })),
+      migration_job: (migrationJobs.data?.items ?? []).map((j) => ({ value: j.id, label: `${j.kind === "sync" ? "Sync" : "Migration"} of ${new Date(j.created_at).toLocaleDateString()}`, hint: JOB_STATE_LABELS[j.state] })),
       genre: flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
       mood: [
         ...(moods.data?.moods ?? []).map((m) => ({ value: m.id, label: m.name, group: "Moods" })),
@@ -112,13 +120,15 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       collection_profile: profiles.isLoading,
       quality_profile: qualityProfiles.isLoading,
       monitoring_target: targets.isLoading,
+      migration_source: migrationSources.isLoading,
+      migration_job: migrationJobs.isLoading,
       genre: genres.isLoading,
       mood: moods.isLoading,
       version_type: versionTypes.isLoading,
     };
-    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error };
+    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error, migration_source: migrationSources.error, migration_job: migrationJobs.error };
     return { options, loading, errors };
-  }, [catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
+  }, [catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, migrationSources.data, migrationSources.error, migrationSources.isLoading, migrationJobs.data, migrationJobs.error, migrationJobs.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
 }
 
 export type EntityLists = ReturnType<typeof useEntityLists>;

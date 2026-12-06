@@ -1478,6 +1478,39 @@ class QualitySettings(_Group):
         return value
 
 
+class MigrationSettings(_Group):
+    """Sonara Migration (Phase 38, spec §54). Network: server-scope sources (administrators only) may reach private
+    networks when ``allow_private_networks`` (the common case is a Navidrome, Plex or Jellyfin on the LAN) and this
+    machine only when ``allow_loopback``; personal sources only reach their fixed public endpoints. Uploads are capped
+    at ``max_upload_mb`` (the gateway allows this route a larger body than the others) and deleted after
+    ``upload_retention_hours`` unless a job in progress still uses them; temporary files go after
+    ``temp_retention_hours``. At most ``max_concurrent_jobs`` migration jobs run at once (others wait for resources).
+    ``default_automation_policy`` is what a new plan starts with (``suppress``: no automation reacts to imported data;
+    ``defer``: Flow-bound events are kept for a follow-up preview). Imported listening events from different sources
+    within ``history_dedupe_seconds`` of each other are probable duplicates (plans may override). Records are handled in
+    batches of ``batch_size``, each its own transaction and checkpoint. ``keep_credentials_default`` pre-ticks "keep
+    for later syncs" on new server sources. Bandwidth, transfer windows and budgets are Sonara Storage's settings."""
+
+    allow_private_networks: bool = True
+    allow_loopback: bool = False
+    max_upload_mb: int = Field(default=2048, ge=1, le=65_536)
+    upload_retention_hours: int = Field(default=72, ge=1, le=24 * 90)
+    max_concurrent_jobs: int = Field(default=2, ge=1, le=16)
+    default_automation_policy: Literal["suppress", "defer"] = "suppress"
+    history_dedupe_seconds: int = Field(default=60, ge=0, le=3600)
+    batch_size: int = Field(default=1000, ge=50, le=1000)
+    keep_credentials_default: bool = False
+    temp_retention_hours: int = Field(default=24, ge=1, le=24 * 30)
+
+
+class InstanceState(_Group):
+    """This installation's identity (internal; see ``services/migrate/instance.py``): a random id generated once,
+    named in exported migration bundles so an import can tell "from this server" from "from another server" (restored
+    backups share every row UUID, so rows can't tell)."""
+
+    instance_id: str | None = Field(default=None, max_length=64)
+
+
 class ServiceKeyStore(_Group):
     """API keys for other services saved in Settings → Integrations (internal; see ``services.service_keys``).
     ``values`` holds ids and other non-secret values, ``secrets`` Fernet tokens of the secret ones."""
@@ -1539,6 +1572,7 @@ GROUPS: dict[str, type[_Group]] = {
     "collections": CollectionSettings,
     "quality": QualitySettings,
     "watch": WatchSettings,
+    "migration": MigrationSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,
@@ -1553,6 +1587,7 @@ _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "update_state": UpdateState,
     "service_keys": ServiceKeyStore,
     "module_directories": ModuleDirectoryStore,
+    "instance": InstanceState,
 }
 
 

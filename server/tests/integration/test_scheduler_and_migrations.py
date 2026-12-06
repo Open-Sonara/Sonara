@@ -65,6 +65,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "maintenance.transcode_cache",
         "maintenance.update_check",
         "metadata.enrich",
+        "migrate.cleanup",
         "modules.health",
         "modules.registry",
         "quality.backups",
@@ -116,6 +117,8 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert watch_on == {"watch.cleanup": (86400, True), "watch.detect": (86400, False),
                         "watch.digest": (3600, True), "watch.radar": (3600, True), "watch.reminders": (600, True),
                         "watch.targets": (600, False)}  # fmt: skip
+    # Phase 38: Migration's housekeeping is one indexed lookup while nothing was migrated
+    assert (by_name["migrate.cleanup"].interval_seconds, by_name["migrate.cleanup"].enabled) == (3600, True)
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

@@ -59,6 +59,16 @@
 		reverse_proxy {$SONARA_API_UPSTREAM:api:8000}
 	}
 
+	# Sonara Migration's export uploads (Phase 38): this one route takes larger bodies (2 GB by default); the server
+	# streams them to disk and enforces its own cap (the migration setting max_upload_mb), so keep this at least that.
+	@migration_uploads path /api/v1/migration/uploads
+	handle @migration_uploads {
+		request_body {
+			max_size {$SONARA_MIGRATION_MAX_UPLOAD_SIZE:2GB}
+		}
+		reverse_proxy {$SONARA_API_UPSTREAM:api:8000}
+	}
+
 	@backend path /api/* /ws/* /rest/*
 	handle @backend {
 		request_body {

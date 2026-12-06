@@ -26,7 +26,7 @@ FieldType = Literal[
     "condition", "track", "album", "artist", "playlist", "playlist_folder", "user", "role", "library_root", "device",
     "genre", "mood", "version_type", "event", "workflow", "notification_webhook", "variable_name", "key_value", "list",
     "users", "subscription", "storage_location", "collection", "collection_profile", "quality_profile",
-    "release_group", "monitoring_target",
+    "release_group", "monitoring_target", "migration_source", "migration_job",
 ]  # fmt: skip
 Scope = Literal["personal", "shared", "system"]
 DryRun = Literal["simulated", "safe", "skipped"]
@@ -35,7 +35,8 @@ ALL_SCOPES: tuple[Scope, ...] = ("personal", "shared", "system")
 ENTITY_FIELDS = frozenset({"track", "album", "artist", "playlist", "playlist_folder", "user", "role", "library_root",
                            "device", "genre", "mood", "version_type", "workflow", "notification_webhook",
                            "subscription", "storage_location", "collection", "collection_profile",
-                           "quality_profile", "release_group", "monitoring_target"})  # fmt: skip
+                           "quality_profile", "release_group", "monitoring_target", "migration_source",
+                           "migration_job"})  # fmt: skip
 # a list of people (user ids, or templates that render one): the editor's multi-person picker
 MAX_USERS = 100
 

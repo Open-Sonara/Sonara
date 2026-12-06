@@ -19,6 +19,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.category === "quality" || n.data?.kind === "quality") return id("track_id") ? `/tracks/${id("track_id")}` : "/quality";
   // Phase 37: Sonara Watch notifications open the release (WX's release page), else the Watch center.
   if (n.category === "watch" || n.data?.kind === "watch") return id("release_group_id") ? `/watch/releases/${id("release_group_id")}` : "/watch";
+  // Phase 38: Sonara Migration notifications open the job (its preview, progress or report), else the Migration center.
+  if (n.category === "migration" || n.data?.kind === "migration") return id("job_id") ? `/migration/jobs/${id("job_id")}` : "/migration";
   // Compilation imports (a split that is done, or waits for review) open the import, not the playlist imports.
   if (n.data?.kind === "compilation") return id("import_id") ? `/compilations/${id("import_id")}` : "/compilations";
   if (id("playlist_id")) return `/playlists/${id("playlist_id")}`;

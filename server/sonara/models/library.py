@@ -431,6 +431,11 @@ class LibraryScan(UUIDPrimaryKey, Base):
     state: Mapped[str] = mapped_column(String(16), nullable=False, server_default="queued")
     trigger: Mapped[str] = mapped_column(String(16), nullable=False, server_default="manual")
     requested_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Phase 38 (migration 0077): the migration job this scan adopts media for (trigger 'migration'). The scanner reads
+    # it to skip on-import replication and variants, defer duplicate detection and send one migration notification.
+    migration_job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("migration_jobs.id", ondelete="SET NULL")
+    )
     # only this folder of the root (relative, "/"-separated); files elsewhere in the root are left alone
     sub_path: Mapped[str | None] = mapped_column(Text)
     files_seen: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
@@ -461,7 +466,8 @@ class LibraryScan(UUIDPrimaryKey, Base):
         CheckConstraint("kind IN ('full', 'incremental')", name="kind"),
         CheckConstraint("state IN ('queued', 'running', 'completed', 'failed', 'cancelled')", name="state"),
         CheckConstraint(
-            "trigger IN ('manual', 'scheduled', 'setup', 'root_added', 'watch', 'automation')", name="trigger"
+            "trigger IN ('manual', 'scheduled', 'setup', 'root_added', 'watch', 'automation', 'migration')",
+            name="trigger",
         ),
         # At most one active scan per root (NULL root = all roots).
         Index(

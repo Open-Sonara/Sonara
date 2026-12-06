@@ -18,7 +18,10 @@ as Sonara's own forms and creates something you then own and can change:
   ``services/collections/portable.py``), created paused, with monitoring and acquisition off, for review; needs
   ``collections.use``;
 * ``quality_profile`` — a Sonara Quality profile (``content`` is a portable quality profile,
-  ``services/quality/profiles.py``), created as your own personal profile marked for review; needs ``quality.use``.
+  ``services/quality/profiles.py``), created as your own personal profile marked for review; needs ``quality.use``;
+* ``migration_plan`` — a Sonara Migration plan preset (``content`` is a portable plan: categories, modes, matching,
+  metadata and automation policies; ``services/migrate/templates.py``), created as a draft plan with no source, for
+  you to finish in the Migration center; never holds credentials, URLs, paths or user ids; needs ``migration.use``.
 
 Nothing in a template runs code, and nothing is applied without a person asking.
 """
@@ -35,11 +38,11 @@ from sonara.models import User
 from sonara.services.modules import manifest as mf
 
 KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-         "collection", "quality_profile")  # fmt: skip
+         "collection", "quality_profile", "migration_plan")  # fmt: skip
 PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
                "organization": "system.manage", "inbox_rules": "system.manage", "workflow": "flow.use",
                "collection_profile": "collections.use", "collection": "collections.use",
-               "quality_profile": "quality.use"}  # fmt: skip
+               "quality_profile": "quality.use", "migration_plan": "migration.use"}  # fmt: skip
 
 
 class TemplateManifest(BaseModel):
@@ -48,7 +51,7 @@ class TemplateManifest(BaseModel):
     id: str = Field(max_length=64)
     type: Literal["template"] = "template"
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-                  "collection", "quality_profile"]  # fmt: skip
+                  "collection", "quality_profile", "migration_plan"]  # fmt: skip
     name: str = Field(min_length=1, max_length=100)
     version: str = Field(max_length=32)
     author: str = Field(default="", max_length=200)
@@ -112,6 +115,12 @@ def validate(data: Any) -> TemplateManifest:
         from sonara.services.quality import profiles as quality_profiles
 
         quality_profiles.parse_portable(manifest.content)  # a portable quality profile this server reads
+    elif manifest.kind == "migration_plan":
+        from sonara.services.migrate import templates as migration_templates
+
+        migration_templates.validate_plan_template(
+            manifest.content
+        )  # a plan preset with nothing private in it
     return manifest
 
 
@@ -158,6 +167,13 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
         )
         return {"kind": "quality_profile", "profile_id": str(quality_profile.id), "name": quality_profile.name,
                 "review": review}  # fmt: skip
+    if manifest.kind == "migration_plan":
+        from sonara.services import demo
+        from sonara.services.migrate import templates as migration_templates
+
+        demo.refuse(user, "migration")
+        plan = migration_templates.create_draft(db, user, content, name=title, ref=manifest.id)
+        return {"kind": "migration_plan", "plan_id": str(plan.id), "name": plan.name}
     if manifest.kind == "layout":
         from sonara.services import workspace
 

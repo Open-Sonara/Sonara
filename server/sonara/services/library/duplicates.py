@@ -779,6 +779,9 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     quality_merges.on_track_merge(
         db, source_id, target_id
     )  # Phase 36: status, watchlist, candidates, history
+    from sonara.services.migrate import merges as migrate_merges
+
+    migrate_merges.on_track_merge(db, source_id, target_id)  # Phase 38: source mappings, imported play counts
     db.execute(
         delete(MetadataLock).where(MetadataLock.entity_type == "track", MetadataLock.entity_id == source_id)
     )

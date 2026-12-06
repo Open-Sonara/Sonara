@@ -418,6 +418,11 @@ def describe() -> dict[str, Any]:
             "an item is executed",
             "privacy": "requests carry the target's settings only, never who watches it",
         },
+        # Sonara Migration (Phase 38): sources a module reads (manifest "migration_adapters"; permission
+        # migration:adapter, capability migration_integration). Sonara calls POST /sonara/v1/migration/<key>/<operation>
+        # with the source's settings and secret fields; records are turned into Sonara's normalized records (text
+        # cleaned, unknown fields dropped); a record that doesn't fit is an item failure, never a job failure.
+        "migration_adapters": _migration_adapters(),
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),
         "theme_colors": sorted(mf.THEME_COLORS),
@@ -439,6 +444,57 @@ def describe() -> dict[str, Any]:
             },
         },
     }
+
+
+def _migration_adapters() -> dict[str, Any]:
+    import dataclasses
+
+    from sonara.services.migrate import categories, records
+    from sonara.services.migrate.adapters import module as migrate_module
+
+    return {
+        "needs": mf.MIGRATION_PERMISSION,
+        "capability": mf.MIGRATION_CAPABILITY,
+        "keys": list(mf.MIGRATION_ADAPTER_KEYS),
+        "key_pattern": mf.MIGRATION_ADAPTER_KEY,
+        "adapter_id": "module:<module id>:<key>",
+        "adapter_id_max": mf.MIGRATION_ADAPTER_MAX,
+        "scopes": _literal(mf.MigrationAdapterSpec, "scope"),
+        "field_types": _literal(mf.ConfigField, "type"),
+        "max_adapters": mf.MAX_MIGRATION_ADAPTERS,
+        "max_limitations": mf.MAX_MIGRATION_LIMITATIONS,
+        "categories": list(categories.CATEGORIES),
+        "category_keys": list(mf.MIGRATION_CATEGORY_KEYS),
+        "declared_levels": _literal(mf.MigrationCategorySpec, "support"),
+        "reported_levels": list(categories.SUPPORT_LEVELS),
+        "areas": list(categories.AREAS),
+        "path": "/sonara/v1" + migrate_module.PATH,
+        "operations": {
+            "test": {"request": ["config"],
+                     "response": ["ok", "detail", "version", "installation_id", "account_ref"]},
+            "capabilities": {"request": ["config"], "response": ["version", "categories", "areas", "notes"],
+                             "category_fields": ["level", "reason", "incremental"],
+                             "narrowed": "a category can't be reported above what the manifest declares"},
+            "users": {"request": ["config"], "response": ["users"],
+                      "user_fields": ["id", "name", "display_name", "is_admin"]},
+            "records": {"request": ["config", "category", "cursor", "source_user_id", "limit"],
+                        "response": ["records", "cursor", "total"], "limit": migrate_module.PAGE_LIMIT,
+                        "end": "cursor null ends the category"},
+        },
+        "operation_names": list(mf.MIGRATION_OPERATIONS),
+        "timeout_s": migrate_module.TIMEOUT_S,
+        "max_json_response_bytes": client.MAX_BYTES,
+        "record_types": {
+            name: [f.name for f in dataclasses.fields(cls)] for name, cls in sorted(records.RECORD_TYPES.items())
+        },
+        "category_records": {key: info.record for key, info in categories.INFO.items() if info.record},
+        "bundle_only_categories": list(categories.BUNDLE_ONLY),
+        "bundle_only": "only Sonara bundles carry these categories: a module adapter declares them unsupported",
+        "secrets": "config_schema fields with secret: true are kept encrypted with the source's credential and sent "
+        "only in these calls; never logged, returned or exported",
+        "privacy": "listening history and personal data are read only for the person who owns the source (or the "
+        "people an administrator mapped); nothing is written back to the source",
+    }  # fmt: skip
 
 
 def render() -> str:

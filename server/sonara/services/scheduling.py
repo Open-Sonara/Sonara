@@ -148,6 +148,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("watch.digest", 3600, enabled=watch.digest_frequency != "off"),
         SystemSchedule("watch.radar", 3600),
         SystemSchedule("watch.cleanup", 86400),
+        # Sonara Migration (Phase 38): expired uploads, credentials, temporary files, exports and old previews; a single
+        # indexed lookup while nothing was ever migrated (services/migrate/cleanup.py; jobs are reconciled by the
+        # scheduler itself)
+        SystemSchedule("migrate.cleanup", 3600),
     ]
 
 

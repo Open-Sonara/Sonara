@@ -12,6 +12,11 @@ Who receives what:
   to share their activity with modules (off by default).
 * **Event webhooks** of a person: their own activity, and library/system events their permissions allow
   (:func:`person_may_receive`: the module permission's Sonara permission, and ``quality.use`` for Quality's events).
+
+Phase 38 (Sonara Migration): while a migration's work runs (``flow.context.current_migration``), every event it
+causes carries ``payload.migration`` (``{job_id, historical, bulk}``, also on the envelope when delivered) and nothing
+reaches modules or webhooks unless the migration's approved policy is ``allow_all`` (never for imported history);
+Flow applies the policy in ``flow/intake.record``. Held-back events are counted per type on the job.
 """
 
 from __future__ import annotations
@@ -199,11 +204,25 @@ def emit(db: Session, event_type: str, payload: dict[str, Any], *, user_id: uuid
         raise ValueError(f"unknown hook event {event_type}")
     # Sonara Flow: an intake row when an enabled workflow listens (one cached set lookup otherwise; never raises).
     from sonara.services.flow import intake
-    from sonara.services.flow.context import current_origin
+    from sonara.services.flow.context import current_migration, current_origin
 
+    # Phase 38: events a migration causes carry its marker and follow its automation policy (decisions §9); the
+    # migration's own events (migration.*) are about the job and always pass.
+    migration = current_migration.get()
+    if migration is not None and event_type.startswith("migration."):
+        migration = None
+    held_before = 0
+    if migration is not None:
+        payload = {**payload, "migration": migration.marker()}
+        held_before = migration.suppressed.get(event_type, 0) + migration.deferred.get(event_type, 0)
     intake.record(db, event_type, payload, user_id)
     try:
         if event_type not in _subscribed_types(db):
+            return 0
+        if migration is not None and not migration.reaches_outward():
+            held = migration.suppressed.get(event_type, 0) + migration.deferred.get(event_type, 0)
+            if held == held_before:  # Flow didn't hold it back already: count it once
+                migration.count(event_type)
             return 0
         event = {"id": uuid.uuid4().hex, "type": event_type, "version": VERSION, "ts": utcnow().isoformat(),
                  "user_id": str(user_id) if user_id else None, "payload": payload}  # fmt: skip
@@ -211,6 +230,8 @@ def emit(db: Session, event_type: str, payload: dict[str, Any], *, user_id: uuid
         if origin is not None:  # caused by a Sonara Flow run
             event["origin"] = {"execution_id": str(origin.execution_id), "workflow_id": str(origin.workflow_id),
                                "correlation_id": str(origin.correlation_id), "depth": origin.depth}  # fmt: skip
+        if migration is not None:  # caused by an approved migration whose policy is allow_all
+            event["migration"] = migration.marker()
         count = 0
         with db.begin_nested():
             for module_id in _module_targets(db, event_type, user_id):

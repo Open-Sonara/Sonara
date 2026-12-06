@@ -181,6 +181,11 @@
       "description": "Add its own kinds of monitoring targets to Sonara Watch (the manifest's watch_targets): Sonara sends a target's settings (never who watches it) to the module's watch_check call within Watch's request budget, and keeps what comes back as plain text.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "migration:adapter": {
+      "description": "Act as a migration adapter (the manifest's migration_adapters): Sonara Migration sends a migration source's settings, credentials included, with each migration call and imports the records it returns, one way into Sonara, after a person approved a preview.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -687,6 +692,70 @@
     "watch.playlist_changed": {
       "scope": "user",
       "needs": "library:read"
+    },
+    "migration.created": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.preview_completed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.approved": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.started": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.stage_completed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.records_imported": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.match_required": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.paused": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.resumed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.quota_reached": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.completed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.partially_completed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.failed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.rollback_started": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.rollback_completed": {
+      "scope": "user",
+      "needs": "library:read"
+    },
+    "migration.sync_completed": {
+      "scope": "user",
+      "needs": "library:read"
     }
   },
   "capabilities": {
@@ -752,6 +821,10 @@
     },
     "theme": {
       "interface": "declarative theme colors",
+      "supported": true
+    },
+    "migration_integration": {
+      "interface": "migration adapters (the manifest's migration_adapters, with migration:adapter): Sonara Migration reads a source's records through the module's signed migration calls, one way into Sonara",
       "supported": true
     },
     "authentication_integration": {
@@ -1170,7 +1243,8 @@
       "workspace": "library:read",
       "collection": "library:read",
       "quality": "library:read",
-      "watch": "library:read"
+      "watch": "library:read",
+      "migration": "session"
     },
     "module_channels": {
       "playback": "playback:read",
@@ -1785,6 +1859,334 @@
     "module_type": "<module id>:<key>",
     "text": "titles and names are kept as plain text (markup removed, lengths capped, addresses dropped); url, when given, must be https, and Sonara neither keeps nor shows it (never fetched or followed); nothing in an item is executed",
     "privacy": "requests carry the target's settings only, never who watches it"
+  },
+  "migration_adapters": {
+    "needs": "migration:adapter",
+    "capability": "migration_integration",
+    "keys": [
+      "key",
+      "name",
+      "description",
+      "scope",
+      "config_schema",
+      "categories",
+      "supported_versions",
+      "limitations"
+    ],
+    "key_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "adapter_id": "module:<module id>:<key>",
+    "adapter_id_max": 160,
+    "scopes": [
+      "personal",
+      "server"
+    ],
+    "field_types": [
+      "string",
+      "integer",
+      "number",
+      "boolean"
+    ],
+    "max_adapters": 10,
+    "max_limitations": 20,
+    "categories": [
+      "users",
+      "media",
+      "storage",
+      "library",
+      "metadata",
+      "artwork",
+      "tags",
+      "playlists",
+      "smart_playlists",
+      "favorites",
+      "ratings",
+      "follows",
+      "play_counts",
+      "history",
+      "wishlist",
+      "collections",
+      "monitoring",
+      "quality_profiles",
+      "automation",
+      "lyrics",
+      "music_videos",
+      "preferences",
+      "settings"
+    ],
+    "category_keys": [
+      "support",
+      "reason",
+      "incremental"
+    ],
+    "declared_levels": [
+      "full",
+      "partial",
+      "unsupported"
+    ],
+    "reported_levels": [
+      "full",
+      "partial",
+      "unsupported",
+      "needs_permission",
+      "needs_export",
+      "needs_setup",
+      "unknown"
+    ],
+    "areas": [
+      "libraries",
+      "users",
+      "media_files",
+      "playlists",
+      "favorites",
+      "history",
+      "ratings",
+      "collections",
+      "monitoring",
+      "incremental",
+      "export_limits",
+      "required_permissions"
+    ],
+    "path": "/sonara/v1/migration/{key}/{operation}",
+    "operations": {
+      "test": {
+        "request": [
+          "config"
+        ],
+        "response": [
+          "ok",
+          "detail",
+          "version",
+          "installation_id",
+          "account_ref"
+        ]
+      },
+      "capabilities": {
+        "request": [
+          "config"
+        ],
+        "response": [
+          "version",
+          "categories",
+          "areas",
+          "notes"
+        ],
+        "category_fields": [
+          "level",
+          "reason",
+          "incremental"
+        ],
+        "narrowed": "a category can't be reported above what the manifest declares"
+      },
+      "users": {
+        "request": [
+          "config"
+        ],
+        "response": [
+          "users"
+        ],
+        "user_fields": [
+          "id",
+          "name",
+          "display_name",
+          "is_admin"
+        ]
+      },
+      "records": {
+        "request": [
+          "config",
+          "category",
+          "cursor",
+          "source_user_id",
+          "limit"
+        ],
+        "response": [
+          "records",
+          "cursor",
+          "total"
+        ],
+        "limit": 500,
+        "end": "cursor null ends the category"
+      }
+    },
+    "operation_names": [
+      "test",
+      "capabilities",
+      "users",
+      "records"
+    ],
+    "timeout_s": 30.0,
+    "max_json_response_bytes": 1000000,
+    "record_types": {
+      "aggregate": [
+        "source_key",
+        "track",
+        "as_of",
+        "source_user_id",
+        "play_count",
+        "skip_count",
+        "first_played_at",
+        "last_played_at",
+        "last_skipped_at",
+        "listened_ms"
+      ],
+      "favorite": [
+        "source_id",
+        "kind",
+        "source_user_id",
+        "track",
+        "name",
+        "artist",
+        "musicbrainz_id",
+        "created_at"
+      ],
+      "follow": [
+        "source_id",
+        "name",
+        "source_user_id",
+        "musicbrainz_artist_id",
+        "provider_ids",
+        "followed_at"
+      ],
+      "library": [
+        "source_id",
+        "name",
+        "kind",
+        "paths",
+        "item_count"
+      ],
+      "listen": [
+        "source_event_id",
+        "started_at",
+        "track",
+        "source_user_id",
+        "time_precision",
+        "played_ms",
+        "duration_ms",
+        "skipped",
+        "counted",
+        "device_label"
+      ],
+      "monitor": [
+        "source_id",
+        "kind",
+        "name",
+        "source_user_id",
+        "musicbrainz_id",
+        "provider_ids",
+        "monitored",
+        "profile_source_id",
+        "options"
+      ],
+      "playlist": [
+        "source_id",
+        "name",
+        "source_user_id",
+        "description",
+        "items",
+        "folder_path",
+        "visibility",
+        "collaborative",
+        "smart",
+        "created_at",
+        "updated_at",
+        "artwork_url",
+        "owner_name",
+        "extra"
+      ],
+      "quality_profile": [
+        "source_id",
+        "name",
+        "raw",
+        "upgrade_allowed"
+      ],
+      "rating": [
+        "source_id",
+        "value",
+        "scale_max",
+        "scale_min",
+        "kind",
+        "source_user_id",
+        "track",
+        "name",
+        "created_at"
+      ],
+      "smart_playlist": [
+        "source_id",
+        "name",
+        "source_user_id",
+        "format",
+        "rules",
+        "rules_text",
+        "items",
+        "created_at"
+      ],
+      "tag": [
+        "source_id",
+        "name",
+        "tracks"
+      ],
+      "track": [
+        "source_id",
+        "title",
+        "artists",
+        "album",
+        "album_artist",
+        "track_number",
+        "disc_number",
+        "duration_ms",
+        "year",
+        "isrc",
+        "musicbrainz_recording_id",
+        "musicbrainz_release_id",
+        "musicbrainz_artist_ids",
+        "provider_ids",
+        "path",
+        "size_bytes",
+        "checksum",
+        "genres",
+        "explicit",
+        "added_at",
+        "extra"
+      ],
+      "user": [
+        "source_user_id",
+        "name",
+        "display_name",
+        "email",
+        "is_admin",
+        "created_at"
+      ]
+    },
+    "category_records": {
+      "users": "user",
+      "media": "track",
+      "storage": "track",
+      "library": "track",
+      "metadata": "track",
+      "artwork": "track",
+      "tags": "tag",
+      "playlists": "playlist",
+      "smart_playlists": "smart_playlist",
+      "favorites": "favorite",
+      "ratings": "rating",
+      "follows": "follow",
+      "play_counts": "aggregate",
+      "history": "listen",
+      "wishlist": "track",
+      "collections": "monitor",
+      "monitoring": "monitor",
+      "quality_profiles": "quality_profile",
+      "music_videos": "track"
+    },
+    "bundle_only_categories": [
+      "automation",
+      "lyrics",
+      "preferences",
+      "settings"
+    ],
+    "bundle_only": "only Sonara bundles carry these categories: a module adapter declares them unsupported",
+    "secrets": "config_schema fields with secret: true are kept encrypted with the source's credential and sent only in these calls; never logged, returned or exported",
+    "privacy": "listening history and personal data are read only for the person who owns the source (or the people an administrator mapped); nothing is written back to the source"
   },
   "block_types": [
     "heading",

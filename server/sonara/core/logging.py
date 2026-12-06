@@ -15,6 +15,9 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 _SENSITIVE_KEYS = re.compile(
     r"(pass(word)?|secret|token|api[_-]?key|authorization|cookie|credential|session)", re.IGNORECASE
 )
+# Keys too short to search for inside other names, redacted only when they are the whole key: the Subsonic API's
+# salted token (t), salt (s) and password (p) parameters (Phase 38, Sonara Migration).
+_SENSITIVE_EXACT_KEYS = frozenset({"t", "s", "p"})
 # Values that look like credentials embedded in strings: "password=...", "Bearer xyz", URLs with userinfo.
 _INLINE_PATTERNS = [
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[REDACTED]"),
@@ -29,6 +32,21 @@ _INLINE_PATTERNS = [
         re.compile(
             r"(?i)([?&](?:x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential"
             r"|awsaccesskeyid|signature|sig|key-pair-id|policy|authorization)=)[^&\s\"'<>]+"
+        ),
+        r"\1[REDACTED]",
+    ),
+    # Phase 38 (Sonara Migration): credentials other music servers take in the query string or a header: Subsonic's
+    # t, s and p and OpenSubsonic's apiKey, Plex's X-Plex-Token, Jellyfin's and Emby's api_key and X-Emby-Token.
+    (
+        re.compile(
+            r"(?i)([?&](?:t|s|p|apikey|api_key|x-plex-token|x-emby-token|x-mediabrowser-token|token)=)[^&\s\"'<>]+"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
+        re.compile(
+            r"(?i)((?:x-plex-token|x-emby-token|x-mediabrowser-token|x-emby-authorization|authorization)\s*:\s*)"
+            r"[^\s,;]+"
         ),
         r"\1[REDACTED]",
     ),
@@ -49,7 +67,7 @@ def redact_text(text: str) -> str:
 
 def redact(value: Any, key: str | None = None) -> Any:
     """Recursively redact sensitive values in structures destined for logs or audit details."""
-    if key is not None and _SENSITIVE_KEYS.search(key):
+    if key is not None and (_SENSITIVE_KEYS.search(key) or key in _SENSITIVE_EXACT_KEYS):
         return "[REDACTED]"
     if isinstance(value, dict):
         return {k: redact(v, str(k)) for k, v in value.items()}

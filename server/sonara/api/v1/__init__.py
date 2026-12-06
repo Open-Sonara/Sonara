@@ -24,6 +24,9 @@ from sonara.api.v1 import (
     lyrics,
     me,
     metadata,
+    migrate,
+    migrate_exports,
+    migrate_jobs,
     modules,
     notifications,
     playlists,
@@ -142,6 +145,10 @@ for module in (
     watch_media,
     watch_calendar,
     watch_discovery,
+    # Phase 38 (Sonara Migration): /migration (foundation; builders fill the services behind the routes)
+    migrate,
+    migrate_jobs,
+    migrate_exports,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)
