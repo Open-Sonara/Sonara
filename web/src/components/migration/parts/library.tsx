@@ -531,5 +531,14 @@ export const LibraryOptions: CategoryOptionsPart = {
   Component: LibraryOptionsPart,
 };
 
-/** Job page and review center: which smart playlist rules translate, partly translate or don't. */
-export const SmartCompatibility: MigrationPart<JobPartProps> = { available: true, owner: "ML", heading: "Smart playlist rules", Component: SmartCompatibilityPart };
+/**
+ * Job page and review center: which smart playlist rules translate, partly translate or don't. On the job page: with the
+ * preview while it waits for approval, and afterwards on jobs that imported smart playlists.
+ */
+export const SmartCompatibility: MigrationPart<JobPartProps> = {
+  available: true,
+  owner: "ML",
+  heading: "Smart playlist rules",
+  appliesTo: ({ job }) => job.preview_at !== null && (job.state === "ready" || job.stages.some((s) => s.category === "smart_playlists")),
+  Component: SmartCompatibilityPart,
+};

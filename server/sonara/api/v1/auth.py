@@ -18,6 +18,7 @@ from sonara.core.ratelimit import Limit
 from sonara.core.timeutil import utcnow
 from sonara.models import User
 from sonara.schemas.accounts import (
+    InviteClaimOut,
     InviteValidation,
     LoginIn,
     MeResponse,
@@ -33,7 +34,7 @@ from sonara.schemas.accounts import (
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.services import audit, demo, notifications, oidc, two_factor
 from sonara.services import auth as auth_service
-from sonara.services.auth import IssuedSession, find_valid_invite
+from sonara.services.auth import IssuedSession
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -373,11 +374,18 @@ def start_demo(
 
 @router.get("/invites/{token}", response_model=InviteValidation)
 def validate_invite(token: str, db: DB) -> InviteValidation:
-    invite = find_valid_invite(db, token)
-    if invite is None:
-        return InviteValidation(valid=False)
+    checked = auth_service.check_invite(db, token)
+    claim = checked.claim
     return InviteValidation(
-        valid=True, role=invite.role.code, email=invite.email, expires_at=invite.expires_at
+        valid=checked.valid,
+        role=checked.role,
+        email=checked.email,
+        expires_at=checked.expires_at,
+        claim=InviteClaimOut(
+            username=claim.username, display_name=claim.display_name, imported=claim.imported
+        )
+        if claim is not None
+        else None,
     )
 
 

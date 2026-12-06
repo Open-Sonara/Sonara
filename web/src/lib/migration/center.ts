@@ -65,7 +65,7 @@ export interface CategoryMetrics {
   duplicates_prevented: number;
   bytes: number;
   expected: number | null;
-  /** Why the category can't run here (not offered by the source, or not built yet on this server). */
+  /** Why the category can't run here (the source doesn't offer it, or its source type isn't available on this server). */
   unavailable: string | null;
   error: string | null;
   stages: { stage: StageName; state: StageState }[];
@@ -282,7 +282,7 @@ export const centerApi = {
     api.put<PlanView>(`/migration/plans/${enc(planId)}/user-mappings`, input),
   deleteUserMapping: (planId: UUID, sourceUserId: string) => api.delete<void>(`/migration/plans/${enc(planId)}/user-mappings/${enc(sourceUserId)}`),
   accounts: (planId: UUID) => api.get<{ items: AccountState[]; conflicts: UserMappingConflict[] }>(`/migration/plans/${enc(planId)}/accounts`),
-  /** Read from the source (501 `not_supported` until source account discovery is built). Never applied automatically. */
+  /** The source's accounts, read from the source, with suggested Sonara accounts (`{ items: [] }` for a source without accounts). Never applied automatically. */
   suggestions: (planId: UUID) => api.get<{ items: UserSuggestion[] }>(`/migration/plans/${enc(planId)}/user-suggestions`),
   claimLink: (planId: UUID, sourceUserId: string, input: { email?: string | null; expires_in_hours?: number } = {}) =>
     api.post<ClaimLink>(`/migration/plans/${enc(planId)}/user-mappings/${enc(sourceUserId)}/claim-link`, input),
@@ -297,7 +297,7 @@ export const centerApi = {
 
 // --- helpers ----------------------------------------------------------------------------------------------------
 
-/** Whether an error is the server's "not built yet" answer (501 `not_supported`): show the part as unavailable. */
+/** Whether an error is the server's 501 `not_supported` (a source Sonara can't read, or a module's source type that was turned off): show it as unavailable. */
 export function isNotSupported(error: unknown): boolean {
   return isApiError(error) && error.code === "not_supported";
 }

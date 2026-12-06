@@ -348,8 +348,17 @@ class InviteCreatedOut(Schema):
     path: str
 
 
+class InviteClaimOut(Schema):
+    """The account a claim invitation (Phase 38) takes over."""
+
+    username: str
+    display_name: str
+    imported: bool
+
+
 class InviteValidation(Schema):
     valid: bool
     role: str | None = None
     email: str | None = None
     expires_at: UTCDateTime | None = None
+    claim: InviteClaimOut | None = None

@@ -52,6 +52,18 @@ describe("notifications", () => {
     expect(notificationTarget({ category: "playlists", data: { playlist_id: PID, execution_id: PID } })).toBe(`/playlists/${PID}`);
   });
 
+  it("opens a Sonara Migration job by category, and a Sonara Storage job on its storage page (Phases 38 and 31)", () => {
+    // Sonara Migration (services/migrate/events.notify): category `migration`, no `data.kind`.
+    expect(notificationTarget({ category: "migration", data: { job_id: PID, source_id: PID, event: "completed" } })).toBe(`/migration/jobs/${PID}`);
+    expect(notificationTarget({ category: "migration", data: { event: "failed" } })).toBe("/migration");
+    expect(notificationTarget({ category: "migration", data: { job_id: "../admin" } })).toBe("/migration");
+    // Sonara Storage's own jobs (services/storage/jobs/common.notify_admins): category `system`, `data.kind` the job's kind.
+    expect(notificationTarget({ category: "system", data: { job_id: PID, kind: "migration" } })).toBe(`/settings/storage/migrations/${PID}`);
+    expect(notificationTarget({ category: "system", data: { job_id: PID, kind: "replication" } })).toBe(`/settings/storage/replications/${PID}`);
+    expect(notificationTarget({ category: "system", data: { kind: "migration" } })).toBe("/settings/storage");
+    expect(notificationTarget({ data: { job_id: PID, kind: "migration" } })).not.toContain("/migration/jobs/");
+  });
+
   it("shows a count only when the title doesn't carry one", () => {
     expect(countLabel({ count: 3, title: "Sam added 5 tracks to “Road Trip”" })).toBeNull();
     expect(countLabel({ count: 3, title: "Zoey shared “Road Trip” with you" })).toBe("3 times");

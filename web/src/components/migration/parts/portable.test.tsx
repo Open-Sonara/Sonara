@@ -20,8 +20,11 @@ const api = vi.hoisted(() => ({
 }));
 const uploadFile = vi.fn();
 const deleteUpload = vi.fn();
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: ["migration.use"] }) }));
 vi.mock("@/lib/migration/portable", async (original) => {
   const actual = await original<typeof import("@/lib/migration/portable")>();
@@ -39,6 +42,8 @@ beforeAll(() => {
 });
 
 const ID = "0193a2b4-0000-7000-8000-000000000001";
+const SYNC_JOB = "0193a2b4-0000-7000-8000-0000000000f1";
+const ROLLBACK_JOB = "0193a2b4-0000-7000-8000-0000000000f2";
 const UPLOAD = { id: ID, filename: "home.sonara-migration.zip", size_bytes: 2048, sha256: null, detected_kind: "zip", state: "ready", created_at: "2026-12-06T10:00:00Z", expires_at: null };
 
 function wrap(children: ReactNode) {
@@ -73,6 +78,9 @@ function source(over: Partial<SourceView> = {}): SourceView {
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
+  router.push.mockReset();
+  toasts.success.mockReset();
+  toasts.error.mockReset();
   uploadFile.mockReset().mockResolvedValue(UPLOAD);
   deleteUpload.mockReset().mockResolvedValue(undefined);
 });
@@ -108,6 +116,18 @@ describe("Sonara bundle upload", () => {
     expect(deleteUpload).toHaveBeenCalledWith(ID);
     expect(onUploaded).not.toHaveBeenCalled();
   });
+
+  it("treats a check that fails as an error, never as a bundle to use unchecked", async () => {
+    api.bundleSummary.mockRejectedValue(new ApiError({ status: 404, code: "not_found", message: "This upload has no file." }));
+    const onUploaded = vi.fn();
+    wrap(<BundleUpload.Component onUploaded={onUploaded} />);
+    await userEvent.upload(screen.getByLabelText("Bundle file"), new File(["PK"], "gone.zip"));
+    await userEvent.click(screen.getByRole("button", { name: "Upload and check" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t upload and check the bundle");
+    expect(screen.queryByRole("button", { name: "Use this bundle" })).toBeNull();
+    expect(screen.queryByText(/checked when you connect it/)).toBeNull();
+    expect(deleteUpload).not.toHaveBeenCalled();
+  });
 });
 
 describe("rollback", () => {
@@ -119,7 +139,7 @@ describe("rollback", () => {
 
   it("previews, then rolls back after confirming", async () => {
     api.rollbackPreview.mockResolvedValue(PREVIEW);
-    api.rollback.mockResolvedValue(job({ kind: "rollback", state: "queued" }));
+    api.rollback.mockResolvedValue(job({ id: ROLLBACK_JOB, kind: "rollback", state: "queued" }));
     wrap(<Rollback.Component job={job()} canManage={false} />);
     await userEvent.click(screen.getByRole("button", { name: "Preview rollback" }));
     expect(await screen.findByText("3 items removed, 1 restored, 1 kept.")).toBeInTheDocument();
@@ -131,6 +151,9 @@ describe("rollback", () => {
     const dialog = await screen.findByRole("alertdialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Roll back" }));
     await waitFor(() => expect(api.rollback).toHaveBeenCalledWith(ID));
+    // the rollback is a job of its own: its page shows the progress
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(`/migration/jobs/${ROLLBACK_JOB}`));
+    expect(toasts.success).toHaveBeenCalledWith("Rollback started.");
   });
 
   it("says why it can't roll back instead of offering the button", async () => {
@@ -204,6 +227,22 @@ describe("cutover", () => {
     expect(api.markCutOver).toHaveBeenCalledWith(ID);
   });
 
+  it("opens the final sync's job, or the synchronization already in progress", async () => {
+    api.cutover.mockResolvedValue({ items: [] });
+    api.syncNow.mockResolvedValueOnce(job({ id: SYNC_JOB, kind: "sync", state: "queued" }));
+    wrap(<Cutover.Component plan={plan()} source={source()} canManage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Final sync" }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(`/migration/jobs/${SYNC_JOB}`));
+    expect(toasts.success).toHaveBeenCalledWith("Final sync started. Approve its preview to apply it.");
+
+    api.syncNow.mockRejectedValueOnce(
+      new ApiError({ status: 409, code: "conflict", message: "Another migration of this source is in progress.", details: { reason: "job_active", job_id: ROLLBACK_JOB } }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Final sync" }));
+    await waitFor(() => expect(router.push).toHaveBeenLastCalledWith(`/migration/jobs/${ROLLBACK_JOB}`));
+    expect(toasts.error).toHaveBeenCalledWith("A synchronization from this source is already in progress.");
+  });
+
   it("offers no final sync for a disconnected source", async () => {
     api.cutover.mockResolvedValue({ items: [] });
     wrap(<Cutover.Component plan={plan()} source={source({ state: "disconnected" })} canManage />);
@@ -228,6 +267,16 @@ describe("synchronization", () => {
     expect(onSaved).toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Synchronize now" }));
     await waitFor(() => expect(api.syncNow).toHaveBeenCalledWith(ID));
+    // the sync's preview is approved on its job's page
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(`/migration/jobs/${ID}`));
+  });
+
+  it("says why a sync couldn't start without leaving the page", async () => {
+    api.syncNow.mockRejectedValue(new ApiError({ status: 409, code: "conflict", message: "This source is disconnected. Connect it again first." }));
+    wrap(<Sync.Component plan={plan()} source={source()} canManage />);
+    await userEvent.click(screen.getByRole("button", { name: "Synchronize now" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("This source is disconnected. Connect it again first."));
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("refuses an interval out of range", async () => {

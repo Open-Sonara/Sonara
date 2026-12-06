@@ -6,8 +6,9 @@ import { login } from "./helpers";
  * Phase 38 (Sonara Migration), MC: what follows a migration on its job page. Follow-up automation shows what was held
  * back and replays it only to the chosen workflows. Imported monitoring stays paused until someone starts it, with
  * request estimates and limits. Quality analysis of the imported audio is asked for here too. Checked at desktop and
- * phone widths, with axe. The job and MC's endpoints are mocked: the stack has no finished migration to show. Skipped
- * where MX's job page (`/migration/jobs/[id]`) isn't built.
+ * phone widths, with axe. The job page lists these under "What to do next", with links to each panel. The job and
+ * every endpoint of it the page reads are mocked (the stack has no finished migration to show); a request for one
+ * that isn't fails the test.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -82,8 +83,57 @@ async function noSeriousViolations(page: Page, include: string) {
   expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 }
 
-async function mockJob(page: Page) {
+const METRICS = {
+  job_id: JOB,
+  kind: "import",
+  state: "completed",
+  step: null,
+  waiting_for: null,
+  plan: null,
+  source: null,
+  media_mode: null,
+  current: null,
+  progress: { fraction: 1, processed: 7, expected: 7, categories_done: 2, categories_total: 2 },
+  processed: 7,
+  imported: 7,
+  matched: 7,
+  merged: 0,
+  skipped: 0,
+  duplicates_prevented: 0,
+  failed: 0,
+  review: 0,
+  bytes: 0,
+  speed: null,
+  remaining: { records: 0, bytes: null, categories: 0 },
+  eta_seconds: null,
+  eta_at: null,
+  eta_reason: null,
+  quotas: [],
+  categories: [],
+  created_at: JOB_VIEW.created_at,
+  started_at: JOB_VIEW.started_at,
+  finished_at: JOB_VIEW.finished_at,
+  preview_expires_at: null,
+  error: null,
+};
+
+const REPORT = {
+  job: JOB_VIEW,
+  report: { version: 1, state: "completed", kind: "import", outcome: "completed", final: true, summary: ["5 liked tracks and 2 followed artists imported."], source: null, categories: [], totals: { imported: 7 } },
+  journal: {},
+};
+
+/** The job's endpoints the page reads; anything else under the job is answered 404 and listed in the returned array. */
+async function mockJob(page: Page): Promise<string[]> {
+  const unmocked: string[] = [];
+  // registered first, so the routes below (which Playwright tries last-registered first) take precedence
+  await page.route(`**/api/v1/migration/jobs/${JOB}/**`, (route) => {
+    unmocked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+    return route.fulfill({ status: 404, json: { error: { code: "not_found", message: "Not mocked in this spec." } } });
+  });
   await page.route(`**/api/v1/migration/jobs/${JOB}`, (route) => route.fulfill({ json: JOB_VIEW }));
+  await page.route(`**/api/v1/migration/jobs/${JOB}/metrics`, (route) => route.fulfill({ json: METRICS }));
+  await page.route(`**/api/v1/migration/jobs/${JOB}/report`, (route) => route.fulfill({ json: REPORT }));
   await page.route(`**/api/v1/migration/jobs/${JOB}/followup`, (route) =>
     route.request().method() === "POST"
       ? route.fulfill({ json: { job_id: JOB, replayed: 5, remaining: 0, discarded: 2, workflow_ids: [W1], event_types: ["track.liked"], followup_reviewed_at: "2026-12-06T09:30:00Z" } })
@@ -96,22 +146,45 @@ async function mockJob(page: Page) {
         })
       : route.fulfill({ json: MONITORING }),
   );
-  await page.route(`**/api/v1/migration/jobs/${JOB}/quality-analysis`, (route) => route.fulfill({ status: 202, json: { job_id: JOB, requested: 4, analysis: { files: 4 } } }));
-}
-
-async function openJob(page: Page): Promise<boolean> {
-  const response = await page.goto(`/migration/jobs/${JOB}`);
-  return response?.status() !== 404;
+  await page.route(`**/api/v1/migration/jobs/${JOB}/quality-analysis`, (route) =>
+    route.fulfill({ status: 202, json: { job_id: JOB, requested: 4, analysis: { requested: 4, files: 4, last_requested_at: "2026-12-06T09:31:00Z", after: null } } }),
+  );
+  return unmocked;
 }
 
 test.describe("Migration follow-up and imported monitoring", () => {
+  let unmocked: string[] = [];
+
   test.beforeEach(async ({ page }) => {
     await login(page);
-    await mockJob(page);
+    unmocked = await mockJob(page);
+  });
+
+  test.afterEach(() => {
+    expect(unmocked, "every request the job page makes is mocked").toEqual([]);
+  });
+
+  test("says what to do next and shows the job's parts in order", async ({ page }) => {
+    await page.goto(`/migration/jobs/${JOB}`);
+    const next = page.getByRole("region", { name: "What to do next" });
+    await expect(next.getByTestId("next-followup")).toHaveText(/^7 events were held back while importing: choose the workflows that receive them\./);
+    await expect(next.getByTestId("next-monitoring")).toHaveText(/^Imported monitoring waits, paused: 3 monitored artists, 1 playlist subscription\./);
+    await expect(next.getByTestId("next-reviews")).toHaveCount(0);
+    await expect(next.getByRole("link", { name: "Review the follow-up" })).toHaveAttribute("href", "#part-follow-up-automation");
+    await expect(next.getByRole("link", { name: "Start it when you’re ready" })).toHaveAttribute("href", "#part-imported-monitoring");
+    await noSeriousViolations(page, '[data-testid="job-next-steps"]');
+
+    await expect(page.getByTestId("migration-report")).toContainText("5 liked tracks and 2 followed artists imported.");
+    await expect(page.getByTestId("migration-monitoring")).toBeVisible();
+    // no audio files and no smart playlists in this job, so neither panel
+    await expect(page.locator('[data-testid="migration-job"] section:has(> [data-part-body]) > h3')).toHaveText(["Report", "Follow-up automation", "Imported monitoring", "Roll back"]);
+    await next.getByRole("link", { name: "Review the follow-up" }).click();
+    await expect(page).toHaveURL(/#part-follow-up-automation$/);
+    await expect(page.getByRole("heading", { name: "Follow-up automation", level: 3 })).toBeInViewport();
   });
 
   test("replays held-back events only to the chosen workflows and starts imported monitoring", async ({ page }) => {
-    test.skip(!(await openJob(page)), "MX's migration job page isn't built in this tree");
+    await page.goto(`/migration/jobs/${JOB}`);
     const followup = page.getByTestId("migration-followup");
     await expect(followup.getByText("7 events held for review.")).toBeVisible();
     await expect(page.getByTestId("migration-followup-gate")).toBeVisible();
@@ -143,7 +216,7 @@ test.describe("Migration follow-up and imported monitoring", () => {
 
   test("works at phone width", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 760 });
-    test.skip(!(await openJob(page)), "MX's migration job page isn't built in this tree");
+    await page.goto(`/migration/jobs/${JOB}`);
     await expect(page.getByTestId("migration-followup")).toBeVisible();
     await expect(page.getByTestId("migration-monitoring")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
