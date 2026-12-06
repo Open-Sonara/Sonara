@@ -264,6 +264,15 @@ Following and monitoring music in one center, built on the catalog, Collections,
 - Release Radar, thirteen generated playlists, the Discovery Inbox with relevance and reasons, and new smart playlist rules.
 - The Watch center (overview, monitored artists and releases moved from Collections, activity, release pages, settings), monitoring profiles with precedence and four new official profiles, Sonara Flow actions and templates, Rewind's Watch insights, and Watch data in the export and deletion.
 
+## Phase 38 — Sonara Migration (§54)
+Bringing music, playlists, history and settings from other music apps, servers and accounts into Sonara, with a preview that writes nothing, a person's approval, a report and a rollback, over the import, matching, Storage, Collections, Quality, Watch and Flow services Sonara already has. Released in 1.10.0.
+- Plans, previews in a rolled-back transaction with a fingerprint, approval, durable jobs in batches with checkpoints, pause, resume, retry and recovery; encrypted credentials, safe uploads and archives, network rules for sources, and permissions that keep personal sources to their owner.
+- Sources: Subsonic and OpenSubsonic servers, Plex, Jellyfin (Emby best effort) and Lidarr; Spotify and TIDAL libraries with consent asked when a migration starts; playlist files in every common format, iTunes, Music and MusicBee XML, beets, ListenBrainz, Last.fm and the Spotify, Apple and YouTube Music data exports; folders and storage buckets; module adapters; platforms that can't be read listed with the reason and an alternative.
+- Folders adopted where they are (read-only by default), copied, moved or cloud-copied through Sonara Storage, path mappings for every way a path is written, move and rename detection in scans, and estimates of storage, transfer and cost.
+- Recording identity with sticky decisions, version-aware reference recordings that fill in when music arrives, metadata policies with history and undo, covers that only get better, and no duplicates on repeated runs.
+- Playlists with their order and duplicates, smart playlists translated rule by rule, favorites, ratings and follows in bulk, listening history and play counts without double counting or made-up listening time, imported-history preferences, and coverage notes in Statistics and Rewind.
+- The Migration center: a step-by-step wizard, account mapping with claim links, the review queue, measured progress, follow-up automation, imported monitoring and Lidarr quality profiles started only after review, exports and Sonara migration bundles, rollback with a preview, reports, incremental and scheduled synchronization, the cutover checklist, plan templates and Sonara Flow actions.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
