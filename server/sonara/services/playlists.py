@@ -211,8 +211,9 @@ def get_for_entries(
     return playlist, rights
 
 
-def _touch(db: Session, playlist: Playlist) -> None:
-    """Recompute denormalized counters and bump the version (optimistic concurrency)."""
+def _recount(db: Session, playlist: Playlist) -> None:
+    """Recompute denormalized counters, bump the version (optimistic concurrency) and refresh open views of the
+    playlist (owner and members), without the ``playlist.updated`` hook (:func:`_touch` adds it)."""
     entry_count, duration = db.execute(
         select(func.count(PlaylistEntry.id), func.coalesce(func.sum(Track.duration_ms), 0))
         .select_from(PlaylistEntry)
@@ -232,6 +233,11 @@ def _touch(db: Session, playlist: Playlist) -> None:
     events.after_commit(db, [playlist.owner_id, *members], "playlist.updated",
                         {"playlist_id": str(playlist.id), "version": playlist.version,
                          "entry_count": playlist.entry_count})  # fmt: skip
+
+
+def _touch(db: Session, playlist: Playlist) -> None:
+    """Recompute denormalized counters and bump the version (optimistic concurrency)."""
+    _recount(db, playlist)
     from sonara.services import hooks
 
     hooks.emit(db, "playlist.updated", {"playlist_id": str(playlist.id), "version": playlist.version,
@@ -1296,3 +1302,171 @@ def delete_folder(db: Session, user: User, folder_id: uuid.UUID) -> None:
     db.execute(update(Playlist).where(Playlist.folder_id.in_(descendant_ids)).values(folder_id=None))
     db.delete(folder)
     db.flush()
+
+
+# --- bulk paths (Phase 38, Sonara Migration) ------------------------------------------------------------------------
+#
+# What migrations write playlists with: whole playlists and thousands of entries at once, in order with intentional
+# duplicates, without per-entry hooks or activity (one count refresh per playlist), and slots that wait for a recording
+# the library doesn't have yet (snapshot + external recording: references.reconcile fills them later).
+
+
+@dataclass(slots=True)
+class BulkEntry:
+    """One entry to write in bulk: a library track, or an empty slot with a snapshot of what it was and the external
+    recording it waits for."""
+
+    track_id: uuid.UUID | None
+    title: str | None = None
+    artist: str | None = None
+    external_recording_id: uuid.UUID | None = None
+    added_at: datetime | None = None
+
+
+def import_name(name: str | None, fallback: str = "Imported playlist") -> str:
+    """A source's playlist name made valid here (one line, 1-200 characters)."""
+    value = _one_line(name or "").strip()[:200].strip()
+    return value or fallback
+
+
+def bulk_create(db: Session, owner: User, *, name: str, description: str = "", folder_id: uuid.UUID | None = None,
+                visibility: str = "private", kind: str = "imported", created_at: datetime | None = None) -> Playlist:  # fmt: skip
+    """A playlist for an import: :func:`create_playlist` (activity and the ``playlist.created`` hook, which a migration
+    holds back) with the import's kind and the source's creation date."""
+    if kind not in MANUAL_KINDS:
+        raise ValueError(f"imports create manual playlists, not {kind!r}")
+    playlist = create_playlist(db, owner, name=import_name(name), description=_one_line_keep_breaks(description),
+                               folder_id=folder_id, visibility=visibility)  # fmt: skip
+    playlist.kind = kind
+    if created_at is not None and created_at <= utcnow():
+        playlist.created_at = created_at
+    db.flush()
+    return playlist
+
+
+def _one_line_keep_breaks(value: str | None) -> str:
+    """A description: control characters except line breaks removed, at most 2,000 characters."""
+    text = "".join(ch for ch in (value or "") if ch in "\n" or (ord(ch) >= 32 and ord(ch) != 127))
+    return text.strip()[:2000]
+
+
+def room_left(db: Session, playlist: Playlist) -> int:
+    """How many entries a playlist can still take (:data:`MAX_ENTRIES`)."""
+    count = (
+        db.scalar(select(func.count(PlaylistEntry.id)).where(PlaylistEntry.playlist_id == playlist.id)) or 0
+    )
+    return max(0, MAX_ENTRIES - int(count))
+
+
+def bulk_add_entries(db: Session, playlist: Playlist, entries: Sequence[BulkEntry], *,
+                     added_by_id: uuid.UUID | None) -> list[uuid.UUID]:  # fmt: skip
+    """Append entries in their order (duplicates kept) in bulk statements. No hooks, activity or counters: call
+    :func:`_recount` once afterwards. The caller keeps within :func:`room_left`. Returns the new entries' ids."""
+    if not entries:
+        return []
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from sonara.core.ids import uuid7
+
+    last = db.scalar(select(func.max(PlaylistEntry.position)).where(PlaylistEntry.playlist_id == playlist.id))
+    keys = keys_after(last, len(entries))
+    now = utcnow()
+    ids = [uuid7() for _ in entries]
+    rows = [{"id": entry_id, "playlist_id": playlist.id, "track_id": e.track_id, "position": key,
+             "added_by_id": added_by_id, "added_at": e.added_at if e.added_at is not None and e.added_at <= now else now,
+             "title_snapshot": (e.title or None) and e.title[:500], "artist_snapshot": (e.artist or None) and e.artist[:500],
+             "external_recording_id": e.external_recording_id}
+            for entry_id, key, e in zip(ids, keys, entries, strict=True)]  # fmt: skip
+    for start in range(0, len(rows), 1000):
+        db.execute(pg_insert(PlaylistEntry).values(rows[start : start + 1000]))
+    db.flush()
+    return ids
+
+
+ENTRY_FIELDS = ("id", "track_id", "position", "added_by_id", "added_at", "title_snapshot", "artist_snapshot",
+                "external_recording_id")  # fmt: skip
+
+
+def entry_rows(db: Session, playlist_id: uuid.UUID) -> list[dict[str, Any]]:
+    """A playlist's entries as plain values in order (what a replacement journals, to restore them)."""
+    columns = [getattr(PlaylistEntry, name) for name in ENTRY_FIELDS]
+    rows = db.execute(
+        select(*columns).where(PlaylistEntry.playlist_id == playlist_id).order_by(PlaylistEntry.position)
+    )
+    return [dict(zip(ENTRY_FIELDS, row, strict=True)) for row in rows]
+
+
+def restore_entries(db: Session, playlist: Playlist, rows: Sequence[dict[str, Any]]) -> None:
+    """Put back entries saved by :func:`entry_rows` (their ids and positions), replacing what the playlist holds."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    db.execute(delete(PlaylistEntry).where(PlaylistEntry.playlist_id == playlist.id))
+    values = []
+    for row in rows:
+        values.append({"id": uuid.UUID(str(row["id"])), "playlist_id": playlist.id,
+                       "track_id": uuid.UUID(str(row["track_id"])) if row.get("track_id") else None,
+                       "position": str(row["position"]),
+                       "added_by_id": uuid.UUID(str(row["added_by_id"])) if row.get("added_by_id") else None,
+                       "added_at": datetime.fromisoformat(row["added_at"]) if isinstance(row.get("added_at"), str)
+                       else row.get("added_at") or utcnow(),
+                       "title_snapshot": row.get("title_snapshot"), "artist_snapshot": row.get("artist_snapshot"),
+                       "external_recording_id": uuid.UUID(str(row["external_recording_id"]))
+                       if row.get("external_recording_id") else None})  # fmt: skip
+    if values:
+        existing = set(db.scalars(select(Track.id).where(in_values(Track.id, [v["track_id"] for v in values
+                                                                             if v["track_id"]]))))  # fmt: skip
+        # a track deleted since keeps its slot (the snapshot), as a deletion would leave it
+        for value in values:
+            if value["track_id"] is not None and value["track_id"] not in existing:
+                value["track_id"] = None
+        for start in range(0, len(values), 1000):
+            db.execute(pg_insert(PlaylistEntry).values(values[start : start + 1000]))
+    db.flush()
+
+
+def bulk_folder(db: Session, owner: User, names: Sequence[str], *,
+                cache: dict[tuple[uuid.UUID | None, str], uuid.UUID] | None = None
+                ) -> tuple[uuid.UUID | None, list[uuid.UUID], bool]:  # fmt: skip
+    """The folder for a source's folder path (found by name under its parent regardless of case, else created):
+    ``(folder id, ids of folders created, flattened)``. Folders nest :data:`MAX_FOLDER_DEPTH` levels deep: deeper
+    levels are joined into the deepest one's name ("A / B"), and ``flattened`` says so."""
+    cleaned = [n for n in (_one_line(str(x)).strip()[:100].strip() for x in names) if n]
+    flattened = len(cleaned) > MAX_FOLDER_DEPTH
+    if flattened:
+        cleaned = [
+            *cleaned[: MAX_FOLDER_DEPTH - 1],
+            " / ".join(cleaned[MAX_FOLDER_DEPTH - 1 :])[:100].strip(),
+        ]
+    memo = cache if cache is not None else {}
+    parent: uuid.UUID | None = None
+    created: list[uuid.UUID] = []
+    for name in cleaned:
+        key = (parent, name.casefold())
+        found = memo.get(key)
+        if found is None:
+            cond = (
+                PlaylistFolder.parent_id.is_(None) if parent is None else PlaylistFolder.parent_id == parent
+            )
+            found = db.scalar(select(PlaylistFolder.id).where(PlaylistFolder.owner_id == owner.id, cond,
+                                                              func.lower(PlaylistFolder.name) == name.lower())
+                              .order_by(PlaylistFolder.position, PlaylistFolder.id).limit(1))  # fmt: skip
+            if found is None:
+                found = create_folder(db, owner, name=name, parent_id=parent).id
+                created.append(found)
+            memo[key] = found
+        parent = found
+    return parent, created, flattened
+
+
+def import_cover(db: Session, playlist: Playlist, data: bytes) -> bool:
+    """Use a source's artwork as the playlist's cover (as an uploaded cover would be). False when it isn't an image
+    Sonara accepts."""
+    from sonara.services.library import artwork as artwork_service
+
+    try:
+        art = artwork_service.store_image(db, data, source="user")
+    except artwork_service.InvalidImage:
+        return False
+    playlist.artwork_id = art.id
+    db.flush()
+    return True

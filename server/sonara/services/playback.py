@@ -129,6 +129,74 @@ def _listening_changed(db: Session, user: User) -> None:
     mark_dirty(db, owner_id=user.id)
 
 
+# --- bulk paths (Phase 38, Sonara Migration) ------------------------------------------------------------------------
+#
+# Imports write thousands of favorites and ratings at once: one statement per 1,000 rows, the source's dates kept, no
+# ``*.liked`` hooks per row (Flow and enrollment would otherwise react to every imported like), and one smart playlist
+# refresh per person at the end (:func:`listening_changed_for`).
+
+
+def bulk_set_favorites(db: Session, user_id: uuid.UUID, items: Sequence[tuple[str, uuid.UUID, datetime | None]]
+                       ) -> set[tuple[str, uuid.UUID]]:  # fmt: skip
+    """Add favorites ``(entity type, id, liked at)`` for one person, keeping the source's dates; favorites the person
+    already has stay as they are. The caller checks the entities exist. Returns the ``(type, id)`` pairs added."""
+    now = utcnow()
+    unique: dict[tuple[str, uuid.UUID], datetime] = {}
+    for entity_type, entity_id, created_at in items:
+        if entity_type not in ("track", "album", "artist"):
+            raise ValueError(f"imports add track, album and artist favorites, not {entity_type!r}")
+        when = created_at if created_at is not None and created_at <= now else now
+        key = (entity_type, entity_id)
+        unique[key] = min(unique.get(key, when), when)
+    rows = [
+        {"user_id": user_id, "entity_type": t, "entity_id": i, "created_at": c}
+        for (t, i), c in unique.items()
+    ]
+    added: set[tuple[str, uuid.UUID]] = set()
+    for start in range(0, len(rows), 1000):
+        stmt = (insert(Favorite).values(rows[start : start + 1000]).on_conflict_do_nothing()
+                .returning(Favorite.entity_type, Favorite.entity_id))  # fmt: skip
+        added.update((t, i) for t, i in db.execute(stmt))
+    return added
+
+
+def bulk_set_ratings(db: Session, user_id: uuid.UUID, ratings: dict[uuid.UUID, int], *,
+                     update: Sequence[uuid.UUID] = ()) -> tuple[set[uuid.UUID], set[uuid.UUID]]:  # fmt: skip
+    """Set 1-5 ratings for one person in bulk: tracks without a rating get one; tracks with one keep it unless they're
+    in ``update`` (an import refreshing its own earlier rating). Returns ``(created, updated)`` track ids."""
+    for value in ratings.values():
+        if not 1 <= int(value) <= 5:
+            raise ValueError("ratings are 1-5")
+    rows = [{"user_id": user_id, "track_id": t, "rating": int(r)} for t, r in ratings.items()]
+    created: set[uuid.UUID] = set()
+    for start in range(0, len(rows), 1000):
+        stmt = (insert(UserRating).values(rows[start : start + 1000]).on_conflict_do_nothing()
+                .returning(UserRating.track_id))  # fmt: skip
+        created.update(db.scalars(stmt))
+    updated: set[uuid.UUID] = set()
+    by_value: dict[int, list[uuid.UUID]] = {}
+    for track_id in update:
+        if track_id in ratings and track_id not in created:
+            by_value.setdefault(int(ratings[track_id]), []).append(track_id)
+    from sqlalchemy import update as sql_update
+
+    for value, ids in by_value.items():
+        for start in range(0, len(ids), 1000):
+            chunk = ids[start : start + 1000]
+            changed = db.scalars(sql_update(UserRating).where(UserRating.user_id == user_id,
+                                                              in_values(UserRating.track_id, chunk))
+                                 .values(rating=value, updated_at=func.now()).returning(UserRating.track_id))  # fmt: skip
+            updated.update(changed)
+    return created, updated
+
+
+def listening_changed_for(db: Session, user_id: uuid.UUID) -> None:
+    """One person's favorites or ratings changed in bulk: their smart playlists refresh once."""
+    from sonara.services.discovery.smart import mark_dirty
+
+    mark_dirty(db, owner_id=user_id)
+
+
 def liked_ids(db: Session, user: User, entity_type: str, ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
     if not ids:
         return set()

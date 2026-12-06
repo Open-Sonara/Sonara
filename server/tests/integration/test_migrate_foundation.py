@@ -389,7 +389,9 @@ def test_engine_runs_a_job_end_to_end(
     apply_row = db.scalar(select(MigrationJobStage).where(MigrationJobStage.job_id == job.id,
                                                           MigrationJobStage.stage == "apply"))  # fmt: skip
     assert apply_row is not None and apply_row.state == "completed_with_errors"
-    assert [f["reason"] for f in apply_row.failures] == ["json files can't be read yet"]
+    assert [f["reason"] for f in apply_row.failures] == [
+        "This JSON file isn't a playlist Sonara reads (JSPF, a Sonara playlist export or Spotify's Playlist1.json)."
+    ]
     assert job.report["state"] == "completed_with_errors" and job.report["journal"] == {
         "playlists": {"created": 2}
     }

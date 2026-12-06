@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Major Version</key><integer>1</integer>
+	<key>Minor Version</key><integer>1</integer>
+	<key>Date</key><date>2026-11-30T18:00:00Z</date>
+	<key>Application Version</key><string>1.4.5.7</string>
+	<key>Features</key><integer>5</integer>
+	<key>Show Content Ratings</key><true/>
+	<key>Music Folder</key><string>file:///Users/zoe/Music/Music/Media.localized/</string>
+	<key>Library Persistent ID</key><string>8E1F3D2C4B5A6978</string>
+	<key>Tracks</key>
+	<dict>
+		<key>101</key>
+		<dict>
+			<key>Track ID</key><integer>101</integer>
+			<key>Name</key><string>Midnight City</string>
+			<key>Artist</key><string>M83</string>
+			<key>Album Artist</key><string>M83</string>
+			<key>Album</key><string>Hurry Up, We're Dreaming</string>
+			<key>Genre</key><string>Electronic</string>
+			<key>Kind</key><string>MPEG audio file</string>
+			<key>Size</key><integer>9876543</integer>
+			<key>Total Time</key><integer>243000</integer>
+			<key>Disc Number</key><integer>1</integer>
+			<key>Track Number</key><integer>2</integer>
+			<key>Year</key><integer>2011</integer>
+			<key>Date Added</key><date>2019-03-04T10:00:00Z</date>
+			<key>Play Count</key><integer>42</integer>
+			<key>Play Date</key><integer>3847291234</integer>
+			<key>Play Date UTC</key><date>2026-11-20T21:13:54Z</date>
+			<key>Skip Count</key><integer>3</integer>
+			<key>Skip Date</key><date>2026-10-01T08:00:00Z</date>
+			<key>Rating</key><integer>80</integer>
+			<key>Album Rating</key><integer>60</integer>
+			<key>Loved</key><true/>
+			<key>Album Loved</key><true/>
+			<key>Persistent ID</key><string>A1B2C3D4E5F60001</string>
+			<key>Track Type</key><string>File</string>
+			<key>Location</key><string>file:///Users/zoe/Music/Music/Media.localized/M83/Hurry%20Up,%20We're%20Dreaming/02%20Midnight%20City.mp3</string>
+			<key>File Folder Count</key><integer>5</integer>
+			<key>Library Folder Count</key><integer>1</integer>
+		</dict>
+		<key>102</key>
+		<dict>
+			<key>Track ID</key><integer>102</integer>
+			<key>Name</key><string>Wait</string>
+			<key>Artist</key><string>M83</string>
+			<key>Album Artist</key><string>M83</string>
+			<key>Album</key><string>Hurry Up, We're Dreaming</string>
+			<key>Kind</key><string>MPEG audio file</string>
+			<key>Total Time</key><integer>343000</integer>
+			<key>Track Number</key><integer>5</integer>
+			<key>Year</key><integer>2011</integer>
+			<key>Date Added</key><date>2019-03-04T10:00:01Z</date>
+			<key>Rating</key><integer>60</integer>
+			<key>Rating Computed</key><true/>
+			<key>Album Rating</key><integer>60</integer>
+			<key>Album Loved</key><true/>
+			<key>Persistent ID</key><string>A1B2C3D4E5F60002</string>
+			<key>Track Type</key><string>File</string>
+			<key>Location</key><string>file:///Users/zoe/Music/Music/Media.localized/M83/Hurry%20Up,%20We're%20Dreaming/05%20Wait.mp3</string>
+		</dict>
+		<key>103</key>
+		<dict>
+			<key>Track ID</key><integer>103</integer>
+			<key>Name</key><string>Cloud Song</string>
+			<key>Artist</key><string>Someone</string>
+			<key>Album</key><string>Streaming Only</string>
+			<key>Kind</key><string>Apple Music AAC audio file</string>
+			<key>Total Time</key><integer>200000</integer>
+			<key>Date Added</key><date>2024-05-01T12:00:00Z</date>
+			<key>Play Count</key><integer>5</integer>
+			<key>Play Date UTC</key><date>2026-01-02T03:04:05Z</date>
+			<key>Favorited</key><true/>
+			<key>Apple Music</key><true/>
+			<key>Persistent ID</key><string>A1B2C3D4E5F60003</string>
+			<key>Track Type</key><string>Remote</string>
+		</dict>
+		<key>104</key>
+		<dict>
+			<key>Track ID</key><integer>104</integer>
+			<key>Name</key><string>Episode 12</string>
+			<key>Artist</key><string>Some Podcast</string>
+			<key>Kind</key><string>MPEG audio file</string>
+			<key>Podcast</key><true/>
+			<key>Play Count</key><integer>1</integer>
+			<key>Persistent ID</key><string>A1B2C3D4E5F60004</string>
+			<key>Track Type</key><string>File</string>
+			<key>Location</key><string>file:///Users/zoe/Music/Podcasts/ep12.mp3</string>
+		</dict>
+		<key>105</key>
+		<dict>
+			<key>Track ID</key><integer>105</integer>
+			<key>Name</key><string>Old Purchase</string>
+			<key>Artist</key><string>Classic Band</string>
+			<key>Album</key><string>Hits</string>
+			<key>Kind</key><string>Protected AAC audio file</string>
+			<key>Protected</key><true/>
+			<key>Disliked</key><true/>
+			<key>Persistent ID</key><string>A1B2C3D4E5F60005</string>
+			<key>Track Type</key><string>File</string>
+			<key>Location</key><string>file:///Users/zoe/Music/Music/Media.localized/Classic%20Band/Hits/01%20Old%20Purchase.m4p</string>
+		</dict>
+	</dict>
+	<key>Playlists</key>
+	<array>
+		<dict>
+			<key>Master</key><true/>
+			<key>Playlist ID</key><integer>900</integer>
+			<key>Playlist Persistent ID</key><string>F00000000000000A</string>
+			<key>All Items</key><true/>
+			<key>Visible</key><false/>
+			<key>Name</key><string>Library</string>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Music</string>
+			<key>Playlist ID</key><integer>901</integer>
+			<key>Playlist Persistent ID</key><string>F00000000000000B</string>
+			<key>Distinguished Kind</key><integer>4</integer>
+			<key>Music</key><true/>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Electronic</string>
+			<key>Playlist ID</key><integer>910</integer>
+			<key>Playlist Persistent ID</key><string>F0000000000000C0</string>
+			<key>All Items</key><true/>
+			<key>Folder</key><true/>
+		</dict>
+		<dict>
+			<key>Name</key><string>Night Drive</string>
+			<key>Description</key><string>For the motorway</string>
+			<key>Playlist ID</key><integer>911</integer>
+			<key>Playlist Persistent ID</key><string>F0000000000000C1</string>
+			<key>Parent Persistent ID</key><string>F0000000000000C0</string>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+				<dict><key>Track ID</key><integer>104</integer></dict>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+				<dict><key>Track ID</key><integer>103</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Most Played</string>
+			<key>Playlist ID</key><integer>912</integer>
+			<key>Playlist Persistent ID</key><string>F0000000000000C2</string>
+			<key>All Items</key><true/>
+			<key>Smart Info</key>
+			<data>
+			AQEAAwAAAAIAAAAZAAAAAAAAAAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+			</data>
+			<key>Smart Criteria</key>
+			<data>
+			U0xzdAABAAEAAAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+			</data>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+				<dict><key>Track ID</key><integer>103</integer></dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
