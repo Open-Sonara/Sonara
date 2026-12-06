@@ -771,3 +771,82 @@ def sort_columns(sort: str, direction: str, user_id: uuid.UUID, seed: int) -> li
         return [ordered(year_expr()), ordered(release_day_expr()), Track.album_id,
                 Track.disc_number.asc().nulls_last(), Track.track_number.asc().nulls_last(), Track.id]  # fmt: skip
     return [ordered(exprs[sort]()), Track.title_normalized, Track.id]
+
+
+# --- translation helpers (Phase 38, Sonara Migration: smart playlists made in other apps) ---------------------------
+
+# Sonara's codecs for the file extensions and codec names other apps use in their rules. An extension that holds more
+# than one codec ("m4a": AAC or ALAC) maps to all of them; one Sonara can't tell apart (DSD files) maps to none.
+FORMAT_ALIASES: dict[str, tuple[str, ...]] = {
+    "flac": ("flac",), "fla": ("flac",), "alac": ("alac",), "aac": ("aac",), "m4a": ("aac", "alac"),
+    "mp4": ("aac", "alac"), "m4b": ("aac",), "mp3": ("mp3",), "mpeg": ("mp3",), "wav": ("wav",), "wave": ("wav",),
+    "pcm": ("wav", "aiff"), "aif": ("aiff",), "aiff": ("aiff",), "aifc": ("aiff",), "opus": ("opus",), "ogg": ("vorbis", "opus"),
+    "oga": ("vorbis", "opus"), "vorbis": ("vorbis",), "wma": ("wma",), "asf": ("wma",), "ape": ("ape",),
+    "monkey's audio": ("ape",), "wv": ("wavpack",), "wavpack": ("wavpack",),
+}  # fmt: skip
+
+
+def codecs_for(name: str) -> tuple[str, ...]:
+    """Sonara's ``format`` values for another app's file type or codec name (empty when Sonara has none)."""
+    key = " ".join(str(name).strip().lower().lstrip(".").split())
+    return FORMAT_ALIASES.get(key, (key,) if key in CODECS else ())
+
+
+def genre_finder(db: Session) -> Callable[[str], uuid.UUID | None]:
+    """Find genres by name the way file tags are classified: spelling-insensitive, aliases included. None for an
+    unknown name or a spelling the library ignores. Loads the taxonomy once."""
+    index = genres.GenreIndex.load(db)
+
+    def find(name: str) -> uuid.UUID | None:
+        key = genres.genre_key(str(name))
+        return index.keys.get(key) if key else None
+
+    return find
+
+
+def tag_by_name(db: Session, name: str) -> uuid.UUID | None:
+    """The custom tag with this name (by its slug), if the library has one."""
+    from sonara.services.discovery.tags import slugify
+
+    slug = slugify(str(name))
+    return db.scalar(select(Tag.id).where(Tag.slug == slug)) if slug else None
+
+
+def shift_day(value: str, days: int) -> str | None:
+    """A ``YYYY-MM-DD`` date moved by ``days`` (None when it isn't such a date or leaves the calendar)."""
+    try:
+        return (date.fromisoformat(str(value)[:10]) + timedelta(days=days)).isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
+def check_conditions(
+    db: Session, rules: dict[str, Any]
+) -> tuple[dict[str, Any], list[tuple[dict[str, Any], str]]]:
+    """Run every condition of a translated tree through the validator one by one: the tree without the conditions
+    it refuses (groups left empty dropped), and those conditions with the validator's reason. A translation never
+    keeps a condition the editor wouldn't accept."""
+    refused: list[tuple[dict[str, Any], str]] = []
+
+    def walk(group: dict[str, Any]) -> dict[str, Any] | None:
+        kept: list[dict[str, Any]] = []
+        for item in group.get("rules", []):
+            if isinstance(item, dict) and "rules" in item:
+                child = walk(item)
+                if child is not None:
+                    kept.append(child)
+                continue
+            try:
+                kept.append(_condition(item if isinstance(item, dict) else {}, "", db))
+            except ValidationFailed as exc:
+                fields = (exc.details or {}).get("fields") or {}
+                reasons = [m for msgs in fields.values() for m in msgs] if isinstance(fields, dict) else []
+                refused.append(
+                    (item if isinstance(item, dict) else {}, str(reasons[0] if reasons else exc.message))
+                )
+        if not kept and group.get("rules"):
+            return None
+        return {"match": group.get("match", "all"), "rules": kept}
+
+    tree = walk(rules) or {"match": rules.get("match", "all"), "rules": []}
+    return tree, refused

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Major Version</key><integer>1</integer>
+<key>Minor Version</key><integer>1</integer>
+<key>Application Version</key><string>MusicBee 3.5</string>
+<key>Music Folder</key><string>file://localhost/C:/Users/Zoe/Music/</string>
+<key>Library Persistent ID</key><string>0000000000000001</string>
+<key>Tracks</key>
+<dict>
+<key>1</key>
+<dict>
+<key>Track ID</key><integer>1</integer>
+<key>Name</key><string>Teardrop</string>
+<key>Artist</key><string>Massive Attack</string>
+<key>Album Artist</key><string>Massive Attack</string>
+<key>Album</key><string>Mezzanine</string>
+<key>Genre</key><string>Trip-Hop</string>
+<key>Kind</key><string>FLAC audio file</string>
+<key>Size</key><integer>45678901</integer>
+<key>Total Time</key><integer>330000</integer>
+<key>Track Number</key><integer>3</integer>
+<key>Year</key><integer>1998</integer>
+<key>Date Added</key><date>2015-06-01T09:30:00Z</date>
+<key>Play Count</key><integer>17</integer>
+<key>Play Date UTC</key><date>2026-09-09T22:00:00Z</date>
+<key>Rating</key><integer>100</integer>
+<key>Loved</key><true/>
+<key>Persistent ID</key><string>00000000000000A1</string>
+<key>Track Type</key><string>File</string>
+<key>Location</key><string>file://localhost/C:/Users/Zoe/Music/Massive%20Attack/Mezzanine/03%20Teardrop.flac</string>
+</dict>
+<key>2</key>
+<dict>
+<key>Track ID</key><integer>2</integer>
+<key>Name</key><string>Angel</string>
+<key>Artist</key><string>Massive Attack</string>
+<key>Album</key><string>Mezzanine</string>
+<key>Kind</key><string>FLAC audio file</string>
+<key>Total Time</key><integer>379000</integer>
+<key>Track Number</key><integer>1</integer>
+<key>Rating</key><integer>50</integer>
+<key>Persistent ID</key><string>00000000000000A2</string>
+<key>Track Type</key><string>File</string>
+<key>Location</key><string>file://nas/music/Massive%20Attack/Mezzanine/01%20Angel.flac</string>
+</dict>
+</dict>
+<key>Playlists</key>
+<array>
+<dict>
+<key>Name</key><string>Evening</string>
+<key>Playlist ID</key><integer>10</integer>
+<key>Playlist Persistent ID</key><string>00000000000000B1</string>
+<key>All Items</key><true/>
+<key>Playlist Items</key>
+<array>
+<dict><key>Track ID</key><integer>2</integer></dict>
+<dict><key>Track ID</key><integer>1</integer></dict>
+<dict><key>Track ID</key><integer>2</integer></dict>
+</array>
+</dict>
+</array>
+</dict>
+</plist>

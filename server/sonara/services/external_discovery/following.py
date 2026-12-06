@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import timedelta
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -212,6 +214,88 @@ def _followed(db: Session, user: User, row: FollowedArtist, on: bool) -> None:
     if on:
         hooks.emit(db, "artist.followed", {"artist_id": details["artist_id"], "name": row.name,
                                            "provider": row.provider}, user_id=user.id)  # fmt: skip
+    _library_changed(db, user)
+    _smart_changed(db, user)
+
+
+@dataclass(slots=True)
+class BulkFollow:
+    """One artist to follow in bulk: a name and what tells it apart (MusicBrainz id, a service's id)."""
+
+    name: str
+    musicbrainz_artist_id: uuid.UUID | None = None
+    provider: str | None = None
+    external_id: str | None = None
+    followed_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class BulkFollowResult:
+    """Per item index: ``created`` (a new row), ``followed`` (an existing monitor-only row now followed too),
+    ``already`` (followed before), ``over_cap`` (past ``watch.max_followed_artists_per_user``: left for review),
+    ``ambiguous`` (only a name, and the person has several artists of that name). Rows by index for the first three."""
+
+    created: dict[int, FollowedArtist] = field(default_factory=dict)
+    followed: dict[int, FollowedArtist] = field(default_factory=dict)
+    already: dict[int, FollowedArtist] = field(default_factory=dict)
+    over_cap: list[int] = field(default_factory=list)
+    ambiguous: list[int] = field(default_factory=list)
+    maximum: int = 0
+
+
+def bulk_follow(db: Session, user: User, items: Sequence[BulkFollow]) -> BulkFollowResult:
+    """Follow many artists at once (an import): like :func:`follow` per identity (library artist by MusicBrainz id,
+    one row per identity, existing rows learn what they lacked), the source's dates kept, but cap-aware for the whole
+    batch (items past the cap are returned, never dropped silently or half-written) and without ``artist.followed``
+    hooks or Watch history per row. Monitoring isn't touched: new rows aren't monitored. The caller refreshes the
+    library and smart playlists once (:func:`refresh_after_bulk`)."""
+    from sonara.services.watch import usage
+    from sonara.services.watch.base import settings as watch_settings
+
+    out = BulkFollowResult(maximum=int(watch_settings(db).max_followed_artists_per_user))
+    room = max(0, out.maximum - usage.count(db, user.id, "follow"))
+    now = utcnow()
+    for index, item in enumerate(items):
+        name = (item.name or "").strip()[:300]
+        if not name:
+            continue
+        mbid = item.musicbrainz_artist_id
+        artist = (db.scalar(select(Artist).where(Artist.musicbrainz_id == mbid).order_by(Artist.created_at).limit(1))
+                  if mbid is not None else None)  # fmt: skip
+        row = find(db, user.id, artist=artist, musicbrainz_artist_id=mbid, provider=item.provider,
+                   external_id=item.external_id, name=name)  # fmt: skip
+        if row is None and artist is None and mbid is None and not (item.provider and item.external_id):
+            named = db.scalar(select(func.count()).select_from(FollowedArtist).where(
+                FollowedArtist.user_id == user.id, FollowedArtist.name_key == fold(name)[:300]))  # fmt: skip
+            if named and named > 1:
+                out.ambiguous.append(index)
+                continue
+        when = item.followed_at if item.followed_at is not None and item.followed_at <= now else now
+        if row is not None and row.followed:
+            _learn(db, row, artist=artist, mbid=mbid, provider=item.provider, external_id=item.external_id,
+                   artwork_url=None)  # fmt: skip
+            out.already[index] = row
+            continue
+        if room <= 0:
+            out.over_cap.append(index)
+            continue
+        room -= 1
+        if row is None:
+            row = _new_row(db, user, artist=artist, name=name, mbid=mbid, provider=item.provider,
+                           external_id=item.external_id, artwork_url=None, followed=True)  # fmt: skip
+            row.followed_at = when
+            out.created[index] = row
+        else:
+            _learn(db, row, artist=artist, mbid=mbid, provider=item.provider, external_id=item.external_id,
+                   artwork_url=None)  # fmt: skip
+            row.followed, row.followed_at = True, when
+            out.followed[index] = row
+    db.flush()
+    return out
+
+
+def refresh_after_bulk(db: Session, user: User) -> None:
+    """After :func:`bulk_follow`: Your Library and smart playlists ("Artist you follow") refresh once."""
     _library_changed(db, user)
     _smart_changed(db, user)
 
