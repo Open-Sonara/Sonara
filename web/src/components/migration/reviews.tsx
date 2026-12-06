@@ -3,11 +3,12 @@
 /**
  * Sonara Migration (Phase 38), MX: the Review queue (`/migration/reviews`, §54.40): what migrations couldn't decide by
  * themselves (a recording not found, a possible duplicate, an account not mapped…), filtered by state, kind and job.
- * Each decision is kept against the item's identity in the source, so later runs and synchronizations don't ask again.
- * Several items can be decided at once with an action they all offer.
+ * Each kind offers only what works for it, in its own words, and its per-item choice opens a panel
+ * (`review-panels.tsx`). Each decision is kept against the item's identity in the source, so later runs and
+ * synchronizations don't ask again. Several items can be decided at once with an action they all offer.
  */
 import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ListChecks, Search } from "lucide-react";
+import { ListChecks } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -16,17 +17,16 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SelectField } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
-import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { errorMessage } from "@/lib/api/errors";
 import type { UUID } from "@/lib/api/types";
 import { migrationKeys } from "@/lib/migration/api";
-import { type BulkResult, candidates, centerApi, centerKeys, commonActions, describeReview, PER_ITEM_ACTIONS, REVIEW_ACTION_LABELS, REVIEW_KIND_LABELS, type ReviewFilters, USER_ACTION_LABELS } from "@/lib/migration/center";
+import { actionLabel, type BulkResult, bulkLabel, centerApi, centerKeys, commonActions, describeReview, PANEL_LABELS, PER_ITEM_ACTIONS, REVIEW_KIND_LABELS, type ReviewFilters, reviewPanel, USER_ACTION_LABELS } from "@/lib/migration/center";
 import { CATEGORY_LABELS, type Page, REVIEW_KINDS, type ReviewAction, type ReviewItemView, type ReviewKind, type ReviewState, USER_MAPPING_ACTIONS, type UserMappingAction } from "@/lib/migration/types";
-import { formatDuration, formatRelativeTime } from "@/lib/utils/format";
+import { formatRelativeTime } from "@/lib/utils/format";
+import { ChooseCandidate, ListenPanel, MetadataPanel, PlaylistPanel, SmartPanel } from "./review-panels";
 import { useCanManage } from "./shared";
 import { AccountPicker } from "./user-mappings";
 
@@ -45,73 +45,6 @@ function useInvalidate() {
     void queryClient.invalidateQueries({ queryKey: migrationKeys.reviews });
     void queryClient.invalidateQueries({ queryKey: migrationKeys.overview });
   };
-}
-
-function FindRecording({ item, onDone }: { item: ReviewItemView; onDone: () => void }) {
-  const described = describeReview(item);
-  const [query, setQuery] = useState(String(item.payload?.searched_for ?? described.title));
-  const [chosen, setChosen] = useState<string>("");
-  const options = candidates(item);
-  const search = useMutation({
-    mutationFn: () => centerApi.resolve(item.id, "search", { query }),
-    onSuccess: (next) => {
-      onDone();
-      if (candidates(next).length === 0) toast.message("Nothing in your library matches. Try other words, or add it to your wishlist.");
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
-  const action: ReviewAction = item.actions.includes("choose") ? "choose" : "correct_mapping";
-  const choose = useMutation({
-    mutationFn: () => {
-      const picked = options.find((c) => c.dest_id === chosen);
-      return centerApi.resolve(item.id, action, picked?.dest_type === "track" ? { track_id: chosen } : { dest_type: picked?.dest_type, dest_id: chosen });
-    },
-    onSuccess: () => {
-      toast.success("Decided. Later runs keep this choice.");
-      onDone();
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
-  return (
-    <div className="grid gap-3 rounded-xl bg-muted/40 p-3">
-      {item.actions.includes("search") && (
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (query.trim()) search.mutate();
-          }}
-        >
-          <FormField label="Search your library" className="min-w-0 flex-1">
-            {(control) => <Input {...control} type="search" value={query} onChange={(e) => setQuery(e.target.value)} />}
-          </FormField>
-          <Button type="submit" variant="outline" disabled={search.isPending || !query.trim()}>
-            <Search aria-hidden /> Search
-          </Button>
-        </form>
-      )}
-      {options.length > 0 && (
-        <div className="grid gap-2">
-          <RadioGroup value={chosen} onValueChange={setChosen} aria-label={`Recordings for ${described.title}`}>
-            {options.map((c) => (
-              <label key={c.dest_id} className="flex min-w-0 items-start gap-2 text-sm">
-                <RadioGroupItem value={c.dest_id} className="mt-0.5" />
-                <span className="min-w-0">
-                  <span className="font-medium">{c.title ?? "Untitled"}</span>
-                  <span className="block text-muted-foreground">{[c.artists.join(", "), c.album, c.duration_ms ? formatDuration(c.duration_ms / 1000) : null].filter(Boolean).join(" · ")}</span>
-                </span>
-              </label>
-            ))}
-          </RadioGroup>
-          <div>
-            <Button size="sm" onClick={() => choose.mutate()} disabled={!chosen || choose.isPending}>
-              Use this recording
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
 }
 
 function CorrectAccount({ item, onDone }: { item: ReviewItemView; onDone: () => void }) {
@@ -151,8 +84,10 @@ function ReviewRow({ item, selected, onSelect, canManage }: { item: ReviewItemVi
   });
   const simple = item.actions.filter((a) => !PER_ITEM_ACTIONS.includes(a) && !(a === "defer" && item.state === "deferred"));
   if (pending && item.state !== "deferred" && !simple.includes("defer")) simple.push("defer");
-  const finds = item.actions.includes("search") || item.actions.includes("choose") || (item.actions.includes("correct_mapping") && item.kind !== "user_mapping_conflict" && candidates(item).length > 0);
-  const corrects = item.kind === "user_mapping_conflict" && item.actions.includes("correct_mapping") && canManage;
+  // the per-item choice (a candidate, values per field, rules, a playlist, a play), when the kind has one; mapping an
+  // account is an administrator's
+  const found = reviewPanel(item);
+  const panel = found === "account" && !canManage ? null : found;
   return (
     <li className="grid min-w-0 gap-3 rounded-xl border bg-card p-3" data-testid="review-row" data-kind={item.kind}>
       <div className="flex min-w-0 items-start gap-3">
@@ -162,7 +97,7 @@ function ReviewRow({ item, selected, onSelect, canManage }: { item: ReviewItemVi
             <span className="min-w-0 font-medium break-words">{title}</span>
             <ToneBadge tone="neutral">{REVIEW_KIND_LABELS[item.kind]}</ToneBadge>
             {item.state === "deferred" && <ToneBadge tone="warning">For later</ToneBadge>}
-            {item.state === "resolved" && <ToneBadge tone="good">Decided{item.resolution ? `: ${REVIEW_ACTION_LABELS[item.resolution as ReviewAction] ?? item.resolution}` : ""}</ToneBadge>}
+            {item.state === "resolved" && <ToneBadge tone="good">Decided{item.resolution ? `: ${actionLabel(item.kind, item.resolution as ReviewAction)}` : ""}</ToneBadge>}
             {item.state === "dismissed" && <ToneBadge tone="neutral">Dismissed</ToneBadge>}
           </div>
           {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
@@ -182,20 +117,29 @@ function ReviewRow({ item, selected, onSelect, canManage }: { item: ReviewItemVi
       </div>
       {pending && (
         <div className="flex flex-wrap gap-2">
-          {(finds || corrects) && (
+          {panel && (
             <Button size="sm" variant="outline" onClick={() => setOpen(!open)} aria-expanded={open}>
-              {corrects ? "Map the account" : "Find the recording"}
+              {PANEL_LABELS[panel]}
             </Button>
           )}
           {simple.map((action) => (
             <Button key={action} size="sm" variant={action === "confirm" ? "default" : "outline"} onClick={() => resolve.mutate(action)} disabled={resolve.isPending}>
-              {REVIEW_ACTION_LABELS[action]}
+              {actionLabel(item.kind, action)}
             </Button>
           ))}
+          {item.kind === "unresolved_path" && (
+            <Button size="sm" variant="ghost" asChild>
+              <Link href={`/migration/sources/${item.source_id}`}>Fix the source’s path mappings</Link>
+            </Button>
+          )}
         </div>
       )}
-      {pending && open && finds && <FindRecording item={item} onDone={invalidate} />}
-      {pending && open && corrects && <CorrectAccount item={item} onDone={invalidate} />}
+      {pending && open && (panel === "recording" || panel === "album" || panel === "artist") && <ChooseCandidate item={item} onDone={invalidate} what={panel} />}
+      {pending && open && panel === "metadata" && <MetadataPanel item={item} onDone={invalidate} />}
+      {pending && open && panel === "smart" && <SmartPanel item={item} onDone={invalidate} />}
+      {pending && open && panel === "playlist" && <PlaylistPanel item={item} onDone={invalidate} canManage={canManage} />}
+      {pending && open && panel === "listen" && <ListenPanel item={item} onDone={invalidate} />}
+      {pending && open && panel === "account" && <CorrectAccount item={item} onDone={invalidate} />}
     </li>
   );
 }
@@ -288,7 +232,7 @@ export function ReviewQueue() {
           {selected.size > 0 &&
             shared.map((action) => (
               <Button key={action} size="sm" variant="outline" onClick={() => bulk.mutate(action)} disabled={bulk.isPending}>
-                {REVIEW_ACTION_LABELS[action]}
+                {bulkLabel(chosen, action)}
               </Button>
             ))}
           {selected.size > 0 && shared.length === 0 && <span className="text-sm text-muted-foreground">These items have no action in common: decide them one at a time.</span>}

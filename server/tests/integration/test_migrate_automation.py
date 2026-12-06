@@ -386,7 +386,9 @@ def test_imported_monitoring_is_created_paused_and_stays_paused(
     )
     assert release is not None and release.state == "paused" and release.acquisition_mode == "disabled"
     unknown = _reviews(db, job, "unsupported_monitoring_rule")
-    assert [r.payload["name"] for r in unknown] == ["Never Heard Of"] and "search" in unknown[0].actions
+    # Retry once its artist's discography is known (a search has nothing to choose a release from here)
+    assert [r.payload["name"] for r in unknown] == ["Never Heard Of"] and unknown[0].actions == [
+        "retry", "skip", "defer", "dismiss"]  # fmt: skip
     # the label: a Watch target created paused
     target = db.scalar(select(MonitoringTarget).where(MonitoringTarget.user_id == admin.id,
                                                       MonitoringTarget.ref_external_id == str(label)))  # fmt: skip
@@ -449,7 +451,8 @@ def test_rows_over_a_persons_caps_wait_in_the_review_queue(
     assert job.state == "completed_with_errors" and job.counters["failed"] == 0
     over = _reviews(db, job, "over_limit")
     assert len(over) == 2 and {r.payload["limit"] for r in over} == {"monitored artists"}
-    assert all("confirm" in r.actions and r.state == "open" for r in over)
+    # over a limit: Retry monitors it once there's room (there is no suggestion to confirm)
+    assert all(r.actions == ["retry", "skip", "defer", "dismiss"] and r.state == "open" for r in over)
     monitored = db.scalar(select(func.count()).select_from(FollowedArtist).where(
         FollowedArtist.user_id == admin.id, FollowedArtist.monitoring != "disabled"))  # fmt: skip
     assert monitored == 1

@@ -20,7 +20,8 @@ one of the person's own playlists with the same name (any case). Conflict modes 
 * ``replace``: the playlist's entries become the source's. Its previous entries are journaled for rollback, and it
   only happens when the job's preview listed it and an administrator approved that (otherwise ``ask``).
 * ``skip``: existing playlists are left alone. ``ask``: a ``playlist_conflict`` review item; the decision (keep
-  separate, choose a playlist to merge into, skip) is sticky on later runs.
+  separate, choose one of the person's playlists to merge into, append to or, approved by an administrator in the
+  review, replace once; skip) is sticky on later runs. A chosen playlist is kept up to date afterwards (merged).
 
 Unmatched entries keep their place as empty slots (title and artist snapshot, the external recording identity matching
 keeps for them), fill on a later run once their recording resolves, and are listed with their playlists and
@@ -306,6 +307,13 @@ def _ours(db: Session, mapping: MigrationSourceMapping | None, owner: User) -> P
     return None
 
 
+def chosen_mode(mapping: MigrationSourceMapping | None) -> str | None:
+    """How a person chose in the review queue to bring this source playlist into one of theirs (``merge``,
+    ``append``, ``replace``; ``replaced`` once done), if they did."""
+    value = (mapping.details or {}).get("review_mode") if mapping is not None else None
+    return value if isinstance(value, str) else None
+
+
 def _named(db: Session, owner: User, name: str, exclude: Iterable[uuid.UUID] = ()) -> Playlist | None:
     """The person's own manual playlist with this name (any case), the oldest first."""
     query = select(Playlist).where(Playlist.owner_id == owner.id, Playlist.kind.in_(playlist_service.MANUAL_KINDS),
@@ -546,7 +554,7 @@ def _conflict_review(ctx: StageContext, part: Part, target: Playlist, owner: Use
 
 def _into(ctx: StageContext, write: _Write, part: Part, target: Playlist, owner: User, resolver: Resolver,
           planned: list[tuple[rec.PlaylistItem, playlist_service.BulkEntry]], mode: str, result: BatchResult,
-          filled: int = 0) -> None:  # fmt: skip
+          filled: int = 0, extra: dict[str, Any] | None = None) -> None:  # fmt: skip
     """Bring the source's entries into an existing playlist: ``merge``, ``append`` or ``replace`` (approved)."""
     replaced = False
     if mode == "merge":
@@ -574,7 +582,13 @@ def _into(ctx: StageContext, write: _Write, part: Part, target: Playlist, owner:
     else:
         result.duplicates_prevented += 1
     _map_playlist(
-        ctx, write, part, state="exact", playlist=target, digest=part.digest(), extra={"mode": mode}
+        ctx,
+        write,
+        part,
+        state="exact",
+        playlist=target,
+        digest=part.digest(),
+        extra={"mode": mode, **(extra or {})},
     )
 
 
@@ -597,13 +611,21 @@ def _write_part(ctx: StageContext, write: _Write, part: Part, owner: User, opts:
             or (mode == "replace" and not replace_ok)
         ):
             mode = "merge"
+        extra: dict[str, Any] | None = None
+        chosen = chosen_mode(mapping) if decision == "confirmed" else None
+        if chosen == "append":
+            mode = "append"
+        elif chosen == "replace":
+            # a person chose to replace its entries in the review queue (an administrator, confirming it): once,
+            # journaled for rollback; later runs keep it up to date like any chosen playlist
+            mode, extra = "replace", {"review_mode": "replaced"}
         if mode == "skip":
             result.skipped += 1
             _map_playlist(ctx, write, part, state="exact", playlist=ours, digest=part.digest())
             return
         filled = _fill_slots(ctx, part, ours, resolver)
         result.matched += filled
-        _into(ctx, write, part, ours, owner, resolver, planned, mode, result, filled)
+        _into(ctx, write, part, ours, owner, resolver, planned, mode, result, filled, extra)
         return
     target = None if decision in ("separate", "confirmed") else _named(ctx.db, owner, part.name)
     mode = opts.conflict
@@ -624,7 +646,7 @@ def _write_part(ctx: StageContext, write: _Write, part: Part, owner: User, opts:
         _into(ctx, write, part, target, owner, resolver, planned, mode, result)
 
 
-def _flush(ctx: StageContext, write: _Write, owner: User, opts: Options) -> int:
+def _flush(ctx: StageContext, write: _Write, owner: User, opts: Options, resolver: Resolver) -> int:
     """Mappings, journal entries and review items of the batch. Returns how many review items were added."""
     db = ctx.db
     ids = mappings.upsert_many(db, ctx.source.id, write.playlist_maps, job_id=ctx.job.id)
@@ -648,13 +670,17 @@ def _flush(ctx: StageContext, write: _Write, owner: User, opts: Options) -> int:
     added = 0
     if opts.review_unmatched:
         for key, (track, where) in write.unmatched.items():
-            reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="unmatched_recording",
-                        source_key=key, category=ctx.category,
-                        payload={"title": _safe(track.title), "artists": [_safe(a) for a in track.artists[:10]],
-                                 "album": _safe(track.album), "isrc": track.isrc,
-                                 "musicbrainz_recording_id": track.musicbrainz_recording_id, "playlists": where},
-                        actions=["search", "choose", "create_wishlist", "skip", "defer"])  # fmt: skip
-            added += 1
+            found = resolver.resolution(track)
+            # the recording's own mapping (the decision lands where identity resolution reads it)
+            item = reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="unmatched_recording",
+                               source_key=key, category=ctx.category,
+                               mapping_id=found.mapping_id if found is not None else None,
+                               payload={"title": _safe(track.title), "artists": [_safe(a) for a in track.artists[:10]],
+                                        "album": _safe(track.album), "isrc": track.isrc,
+                                        "musicbrainz_recording_id": track.musicbrainz_recording_id, "playlists": where,
+                                        "entity_type": "track", "source_user_id": ctx.scope.source_user_id},
+                               actions=["search", "choose", "create_wishlist", "skip", "defer"])  # fmt: skip
+            added += int(item is not None)
     return added
 
 
@@ -683,7 +709,7 @@ def write_playlists(ctx: StageContext, records: list[Any]) -> BatchResult:
         _write_part(
             ctx, write, part, owner, opts, resolver, existing.get(part.key), result, folder_cache, replace_ok
         )
-    result.review += _flush(ctx, write, owner, opts)
+    result.review += _flush(ctx, write, owner, opts, resolver)
     return result
 
 
@@ -765,6 +791,10 @@ def estimate(pctx: PreviewContext) -> CategoryEstimate:
     if smart:
         estimate.warnings.append(f"{smart} smart playlist(s) are imported as snapshots of their tracks: "
                                  f"{SMART_LABEL.lower()}.")  # fmt: skip
+    chosen = _chosen_replacements(pctx)
+    if chosen:
+        estimate.warnings.append(f"{chosen} playlist(s) you chose in the review queue get their entries replaced by "
+                                 "the source's (the current entries are kept for rollback).")  # fmt: skip
     if opts.conflict == "replace" and (conflicts or not complete):
         count = f"{conflicts} existing playlist(s)" if complete else "existing playlists with the same names"
         estimate.destructive.append({"kind": "replace_playlists", "count": conflicts if complete else None,
@@ -774,6 +804,14 @@ def estimate(pctx: PreviewContext) -> CategoryEstimate:
     _estimate_matching(pctx, sample, details, estimate, sample_user)
     estimate.details = details
     return estimate
+
+
+def _chosen_replacements(pctx: PreviewContext) -> int:
+    """Playlists a person chose in the review queue to have replaced on the next run (not done yet)."""
+    return int(pctx.db.scalar(select(func.count()).select_from(MigrationSourceMapping).where(
+        MigrationSourceMapping.source_id == pctx.source.id, MigrationSourceMapping.entity_type == "playlist",
+        MigrationSourceMapping.decision == "confirmed",
+        MigrationSourceMapping.details["review_mode"].astext == "replace")) or 0)  # fmt: skip
 
 
 def _estimate_target(pctx: PreviewContext, part: Part, owner: User | None, source_user_id: str, opts: Options

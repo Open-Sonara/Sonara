@@ -15,8 +15,11 @@ validator the editor uses. A playlist with untranslated conditions follows the `
 in ``per_playlist``):
 
 * ``keep`` (default): nothing is created yet. The untranslated rule text stays in the mapping and an
-  ``unsupported_smart_rule`` review item asks: ``confirm`` creates it with the rules that translate, ``choose`` with
-  replacement rules (``resolution_data.rules``, in Sonara's format), ``skip`` leaves it out. The decision is sticky.
+  ``unsupported_smart_rule`` review item asks: ``confirm`` creates it with the rules that translate (offered when some
+  do), ``keep_separate`` keeps it as a snapshot of its tracks (offered when the source lists them), ``choose`` with
+  replacement rules (``resolution_data.rules``, in Sonara's format), ``skip`` leaves it out. The decision is sticky:
+  the mapping records which choice it was (``details.review_choice``: ``without``, ``snapshot`` or ``rules``), so a
+  later "keep separate" on a same-named playlist (which shares the mapping) doesn't undo it.
 * ``exclude``: created at once without the untranslated conditions (they stay in the mapping, and the description says
   some were left out). Refused when none of its conditions translate (it would match the whole library).
 * ``snapshot``: a static playlist of the source's current tracks when the source lists them (``.nsp`` files don't:
@@ -77,6 +80,7 @@ SNAPSHOT_PREFIX = "smart:"
 COMPATIBILITY_MAX = 200
 ESTIMATE_BUDGET_S = 10.0
 RULES_TEXT_MAX = 16_000
+TRANSLATED_PAYLOAD_MAX = 8_000
 LIST_MAX = 30
 TEXT_MAX = 300
 PARTIAL_NOTE = ("Some of the original smart playlist rules couldn't be translated and were left out; the migration "
@@ -778,8 +782,25 @@ class Outcome:
     reason: str | None = None
 
 
+def rule_decision(mapping: MigrationSourceMapping | None) -> str | None:
+    """A person's decision about a smart playlist, as :func:`outcome` reads it: ``skip``/``rejected``, ``confirmed``
+    (create it without the rules that don't translate, or with replacement rules), ``snapshot`` (keep it as a snapshot
+    of its tracks), ``separate`` (a same-named playlist kept apart, nothing said about the rules) or None."""
+    if mapping is None or mapping.decision is None:
+        return None
+    if mapping.decision in ("skip", "rejected"):
+        return mapping.decision
+    choice = (mapping.details or {}).get("review_choice")
+    if choice == "snapshot":
+        return "snapshot"
+    if choice in ("without", "rules"):
+        return "confirmed"
+    return str(mapping.decision)
+
+
 def outcome(translation: Translation | None, record: rec.SmartPlaylistRecord, mode: str, decision: str | None,
             replacement: dict[str, Any] | None = None) -> Outcome:  # fmt: skip
+    """What happens to a smart playlist; ``decision`` is :func:`rule_decision`'s."""
     if decision in ("skip", "rejected"):
         return Outcome("skip")
     if translation is None:
@@ -792,6 +813,8 @@ def outcome(translation: Translation | None, record: rec.SmartPlaylistRecord, mo
         return Outcome("smart", config=replacement)
     if translation.complete:
         return Outcome("smart", config=translation.config())
+    if decision == "snapshot" and record.items:
+        return Outcome("snapshot")  # a person chose to keep it as a snapshot of its tracks
     if decision == "confirmed" or mode == "exclude":
         if translation.partial_ok:
             return Outcome("partial", config=translation.config())
@@ -802,12 +825,17 @@ def outcome(translation: Translation | None, record: rec.SmartPlaylistRecord, mo
     return Outcome("review")
 
 
-def _replacement(db: Session, source_id: uuid.UUID, key: str) -> dict[str, Any] | None:
-    """Replacement rules a person chose in the review center (``choose`` with ``{"rules": ...}``)."""
-    item = db.scalar(select(MigrationReviewItem).where(
+def _replacement(db: Session, source_id: uuid.UUID, key: str, mapping_id: uuid.UUID | None = None
+                 ) -> dict[str, Any] | None:  # fmt: skip
+    """Replacement rules a person chose in the review center (``choose`` with ``{"rules": ...}``): the latest decided
+    item of this smart playlist (of its mapping when given, so two people's playlists with one source id stay
+    apart). A later decision without rules (``confirm``) means no replacement."""
+    query = select(MigrationReviewItem).where(
         MigrationReviewItem.source_id == source_id, MigrationReviewItem.kind == "unsupported_smart_rule",
-        MigrationReviewItem.source_key == key, MigrationReviewItem.state == "resolved",
-    ).order_by(MigrationReviewItem.resolved_at.desc().nulls_last()).limit(1))  # fmt: skip
+        MigrationReviewItem.source_key == key, MigrationReviewItem.state == "resolved")  # fmt: skip
+    if mapping_id is not None:
+        query = query.where(MigrationReviewItem.mapping_id == mapping_id)
+    item = db.scalar(query.order_by(MigrationReviewItem.resolved_at.desc().nulls_last()).limit(1))
     data = (item.resolution_data or {}) if item is not None else {}
     rules = data.get("rules") if isinstance(data, dict) else None
     if not isinstance(rules, dict):
@@ -906,21 +934,39 @@ def _rules_text(record: rec.SmartPlaylistRecord) -> str | None:
 
 def _review(
     ctx: StageContext, owner: User, record: rec.SmartPlaylistRecord, t: Translation, mode: str
-) -> None:
+) -> bool:
+    """Ask about a smart playlist with rules Sonara can't express. True when the item was added (False: a person
+    already decided it)."""
     mapping = mappings.upsert(ctx.db, ctx.source.id, "smart_playlist", record.source_id,
                               source_user_id=ctx.scope.source_user_id, state="review",
                               source_hash=mappings.source_hash(record), job_id=ctx.job.id,
                               details=_details(record, t, rules_text=_rules_text(record),
                                                translated_rules=t.config() if t.rules is not None else None))  # fmt: skip
-    payload = {"name": _safe(t.name or record.name), "format": record.format, "conditions": t.conditions,
-               "translated": t.translated, "untranslated": [_safe(u) for u in t.untranslated[:LIST_MAX]],
-               "notes": [_safe(n) for n in t.notes[:LIST_MAX]], "can_create_without": t.partial_ok,
-               "can_snapshot": bool(record.items), "mode": mode,
-               "text": ("Some of its rules can't be expressed in Sonara. Confirm to create it without them, choose "
-                        "replacement rules, or skip it.")}  # fmt: skip
-    reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="unsupported_smart_rule",
-                source_key=record.source_id, category=ctx.category, mapping_id=mapping.id, payload=payload,
-                actions=["confirm", "choose", "skip", "defer"])  # fmt: skip
+    payload: dict[str, Any] = {"name": _safe(t.name or record.name), "format": record.format,
+                               "conditions": t.conditions, "translated": t.translated,
+                               "untranslated": [_safe(u) for u in t.untranslated[:LIST_MAX]],
+                               "notes": [_safe(n) for n in t.notes[:LIST_MAX]], "can_create_without": t.partial_ok,
+                               "can_snapshot": bool(record.items), "mode": mode,
+                               "source_user_id": ctx.scope.source_user_id,
+                               "text": "Some of its rules can't be expressed in Sonara."}  # fmt: skip
+    if t.rules is not None:
+        # the rules that translate, as a starting point for replacement rules (left out when too big for a payload)
+        translated = t.config()
+        if len(json.dumps(translated, default=str)) <= TRANSLATED_PAYLOAD_MAX:
+            payload["translated_rules"] = translated
+    # each choice only where it can work: without the untranslated rules when some translate, a snapshot when the
+    # source lists the tracks; replacement rules always
+    actions = [
+        *(["confirm"] if t.partial_ok else []),
+        "choose",
+        *(["keep_separate"] if record.items else []),
+        "skip",
+        "defer",
+    ]
+    made = reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="unsupported_smart_rule",
+                       source_key=record.source_id, category=ctx.category, mapping_id=mapping.id, payload=payload,
+                       actions=actions)  # fmt: skip
+    return made is not None
 
 
 def _conflict_review(ctx: StageContext, owner: User, record: rec.SmartPlaylistRecord, name: str, target: Playlist
@@ -930,7 +976,7 @@ def _conflict_review(ctx: StageContext, owner: User, record: rec.SmartPlaylistRe
     reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="playlist_conflict",
                 source_key=record.source_id, category=ctx.category, mapping_id=mapping.id,
                 payload={"name": _safe(name), "smart": True, "existing_playlist_id": target.id,
-                         "existing_name": _safe(target.name)},
+                         "existing_name": _safe(target.name), "source_user_id": ctx.scope.source_user_id},
                 actions=["keep_separate", "skip", "defer"])  # fmt: skip
 
 
@@ -1026,9 +1072,10 @@ def write_smart_playlists(ctx: StageContext, records: list[Any]) -> BatchResult:
                                  source_user_id=ctx.scope.source_user_id)  # fmt: skip
     for record in items:
         mapping = existing.get(record.source_id)
-        decision = mapping.decision if mapping is not None else None
+        decision = rule_decision(mapping)
         t = translation_of(record, db)
-        replacement = _replacement(db, ctx.source.id, record.source_id) if decision == "confirmed" else None
+        replacement = (_replacement(db, ctx.source.id, record.source_id, mapping.id if mapping is not None else None)
+                       if decision == "confirmed" else None)  # fmt: skip
         mode = opts.mode_for(record.source_id)
         plan = outcome(t, record, mode, decision, replacement)
         if plan.kind == "skip":
@@ -1048,8 +1095,7 @@ def write_smart_playlists(ctx: StageContext, records: list[Any]) -> BatchResult:
             _map(write, ctx, record, state="exact", details=_details(record, t, snapshot=True))
         elif plan.kind == "review":
             assert t is not None
-            _review(ctx, owner, record, t, mode)
-            result.review += 1
+            result.review += int(_review(ctx, owner, record, t, mode))
         else:
             assert t is not None
             _create(ctx, write, owner, record, t, result, plan, opts, mapping)
@@ -1109,7 +1155,7 @@ def estimate(pctx: PreviewContext) -> CategoryEstimate:
                         mapping = decided.get(record.source_id)
                         t = translation_of(record, pctx.db)
                         mode = opts.mode_for(record.source_id)
-                        plan = outcome(t, record, mode, mapping.decision if mapping is not None else None)
+                        plan = outcome(t, record, mode, rule_decision(mapping))
                     elif isinstance(record, rec.PlaylistRecord):
                         t, mode, plan = None, opts.untranslatable, Outcome("snapshot")
                     else:

@@ -75,7 +75,8 @@ ARTIST_REQUESTS = 2  # an artist check: its discography listing, then what chang
 RELEASE_REQUESTS = 1
 TARGET_REQUESTS = 1
 ACTIVATION_KINDS = ("artists", "releases", "targets", "subscriptions", "collections")
-REVIEW_ACTIONS = ["confirm", "skip", "defer", "dismiss"]
+# over a limit: the next run (Retry) monitors it once there's room, or the person skips it
+REVIEW_ACTIONS = ["retry", "skip", "defer", "dismiss"]
 # Lidarr's album types (primary and secondary) as Sonara's release words
 LIDARR_TYPES = {"album": "album", "ep": "ep", "single": "single", "broadcast": "broadcast", "other": "other",
                 "live": "live", "compilation": "compilation", "soundtrack": "soundtrack", "remix": "remix",
@@ -181,23 +182,25 @@ class _Room:
 
 def _over_limit(ctx: StageContext, user: User, record: Any, what: str, maximum: int | None, result: BatchResult,
                 mapping_id: uuid.UUID | None = None) -> None:  # fmt: skip
-    reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user.id, kind="over_limit",
-                source_key=_key(record), category=ctx.category,
-                payload={"name": record.name, "kind": record.kind, "musicbrainz_id": record.musicbrainz_id,
-                         "limit": what, "maximum": maximum,
-                         "message": f"Over your limit of {what}: monitor it after making room."},
-                actions=REVIEW_ACTIONS, mapping_id=mapping_id)  # fmt: skip
-    result.review += 1
+    made = reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user.id, kind="over_limit",
+                       source_key=_key(record), category=ctx.category,
+                       payload={"name": record.name, "kind": record.kind, "musicbrainz_id": record.musicbrainz_id,
+                                "limit": what, "maximum": maximum, "entity_type": "monitor",
+                                "source_user_id": ctx.scope.source_user_id,
+                                "message": f"Over your limit of {what}: monitor it after making room."},
+                       actions=REVIEW_ACTIONS, mapping_id=mapping_id)  # fmt: skip
+    result.review += int(made is not None)
 
 
 def _unsupported(ctx: StageContext, user: User, record: Any, message: str, result: BatchResult, *,
                  actions: list[str] | None = None, **extra: Any) -> None:  # fmt: skip
-    reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user.id, kind="unsupported_monitoring_rule",
-                source_key=_key(record), category=ctx.category,
-                payload={"name": record.name, "kind": record.kind, "musicbrainz_id": record.musicbrainz_id,
-                         "message": message, **extra},
-                actions=actions or ["skip", "defer", "dismiss"])  # fmt: skip
-    result.review += 1
+    made = reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user.id,
+                       kind="unsupported_monitoring_rule", source_key=_key(record), category=ctx.category,
+                       payload={"name": record.name, "kind": record.kind, "musicbrainz_id": record.musicbrainz_id,
+                                "message": message, "entity_type": "monitor",
+                                "source_user_id": ctx.scope.source_user_id, **extra},
+                       actions=actions or ["skip", "defer", "dismiss"])  # fmt: skip
+    result.review += int(made is not None)
 
 
 def _map(ctx: StageContext, record: Any, dest_type: str, dest_id: uuid.UUID | None, *, state: str = "exact",
@@ -216,8 +219,9 @@ _DEST_TABLES = {"followed_artist": FollowedArtist, "collection": Collection, "mo
 
 
 def _already(ctx: StageContext, mapping: Any) -> bool:
-    """Whether an earlier run imported this record and its row is still there."""
-    if mapping is None or mapping.dest_id is None:
+    """Whether an earlier run imported this record and its row is still there (a record waiting in the review queue,
+    such as a follow created while monitoring was over the limit, isn't done: Retry monitors it)."""
+    if mapping is None or mapping.dest_id is None or mapping.state == "review":
         return False
     model = _DEST_TABLES.get(str(mapping.dest_type))
     return model is not None and ctx.db.get(model, mapping.dest_id) is not None
@@ -396,8 +400,8 @@ def _release(ctx: StageContext, user: User, record: Any, room: _Room, result: Ba
     group_id = _group_for(db, _mbid(record.musicbrainz_id))
     if group_id is None:
         _unsupported(ctx, user, record, "This release isn't in Sonara's catalog yet. It can be monitored once its "
-                     "artist's discography is known (monitor the artist, or search for the release).", result,
-                     actions=["search", "retry", "skip", "dismiss"])  # fmt: skip
+                     "artist's discography is known (monitor the artist, then retry).", result,
+                     actions=["retry", "skip", "defer", "dismiss"])  # fmt: skip
         return
     existing = monitoring.group_collection(db, user, group_id)
     if existing is not None and existing.monitoring != "disabled" and existing.state != "archived":

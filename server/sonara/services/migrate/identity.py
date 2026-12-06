@@ -40,7 +40,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select, tuple_, update
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -976,25 +976,87 @@ def map_albums_and_artists(db: Session, source: MigrationSource, pairs: list[tup
         counts["albums"] = sum(1 for w in writes if w.entity_type == "album")
         counts["artists"] = sum(1 for w in writes if w.entity_type == "artist")
         if opts.review_candidates:
+            album_views = _album_choices(db, {uuid.UUID(a) for _, albums in album_reviews for a in albums})
             for key, albums in album_reviews:
                 if mappings.settled(existing_albums.get(key)):
                     continue
+                choices = [album_views[uuid.UUID(a)] for a in albums if uuid.UUID(a) in album_views]
+                # confirm keeps the album most of the matched recordings are on (the mapping's destination)
                 reviews.add(db, job=job, source_id=source.id, owner_id=_owner(source, job), kind="conflicting_edition",
                             source_key=f"album:{key}"[:512], category="library",
-                            payload={"album": album_name.get(key), "albums": albums},
-                            actions=["choose", "keep_separate", "skip", "defer"],
+                            payload={"album": album_name.get(key), "album_ids": albums, "candidates": choices,
+                                     "entity_type": "album"},
+                            actions=["confirm", "choose", "keep_separate", "skip", "defer"],
                             mapping_id=ids.get(("", "album", key)))  # fmt: skip
                 counts["review"] += 1
+            artist_views = artist_choices(db, {uuid.UUID(a) for _, _, ids_ in artist_reviews for a in ids_})
             for key, name, candidates in artist_reviews:
                 if mappings.settled(existing_artists.get(key)):
                     continue
+                choices = [artist_views[uuid.UUID(a)] for a in candidates if uuid.UUID(a) in artist_views]
                 reviews.add(db, job=job, source_id=source.id, owner_id=_owner(source, job), kind="ambiguous_artist",
                             source_key=f"artist:{key}"[:512], category="library",
-                            payload={"name": name, "artists": candidates},
+                            payload={"name": name, "artist_ids": candidates, "candidates": choices,
+                                     "entity_type": "artist"},
                             actions=["choose", "keep_separate", "skip", "defer"],
                             mapping_id=ids.get(("", "artist", key)))  # fmt: skip
                 counts["review"] += 1
     return counts
+
+
+def _album_choices(db: Session, album_ids: set[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
+    """Albums as review candidates (what a person needs to tell editions apart)."""
+    if not album_ids:
+        return {}
+    rows = db.scalars(select(Album).where(in_values(Album.id, list(album_ids)))).unique()
+    return {a.id: {"dest_type": "album", "dest_id": str(a.id), "title": a.title,
+                   "artists": [a.album_artist.name] if a.album_artist is not None else [], "album": None,
+                   "duration_ms": None, "detail": str(a.release_year) if a.release_year else None}
+            for a in rows}  # fmt: skip
+
+
+def artist_choices(db: Session, artist_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
+    """Library artists as review candidates, with what tells same-named artists apart (how many recordings credit
+    them, their MusicBrainz id)."""
+    wanted = list(dict.fromkeys(artist_ids))
+    if not wanted:
+        return {}
+    credited: dict[uuid.UUID, int] = {
+        row[0]: int(row[1])
+        for row in db.execute(select(TrackArtist.artist_id, func.count(func.distinct(TrackArtist.track_id)))
+                              .where(in_values(TrackArtist.artist_id, wanted)).group_by(TrackArtist.artist_id))
+    }  # fmt: skip
+    out: dict[uuid.UUID, dict[str, Any]] = {}
+    for a in db.scalars(select(Artist).where(in_values(Artist.id, wanted))):
+        count = int(credited.get(a.id, 0))
+        detail = f"{count} recording{'' if count == 1 else 's'} in the library"
+        if a.musicbrainz_id:
+            detail += f" · MusicBrainz {str(a.musicbrainz_id)[:8]}"
+        out[a.id] = {"dest_type": "artist", "dest_id": str(a.id), "title": a.name, "artists": [], "album": None,
+                     "duration_ms": None, "detail": detail}  # fmt: skip
+    return out
+
+
+def track_choices(db: Session, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The matcher's candidates (track ids) as review candidates a person can recognize: title, artists, album and
+    length, best first (a recording that left the library is left out)."""
+    wanted: list[uuid.UUID] = []
+    for c in candidates:
+        try:
+            wanted.append(uuid.UUID(str(c.get("track_id") or c.get("dest_id"))))
+        except (TypeError, ValueError):
+            continue
+    tracks = _tracks_exist(db, wanted)
+    out = []
+    for c, track_id in zip(candidates, wanted, strict=False):
+        t = tracks.get(track_id)
+        if t is None:
+            continue
+        out.append({"dest_type": "track", "dest_id": str(t.id), "track_id": str(t.id), "title": t.title,
+                    "artists": [a.name for a in t.display_artists][:5],
+                    "album": t.album.title if t.album is not None else None, "duration_ms": t.duration_ms,
+                    "confidence": c.get("confidence"), "state": c.get("state")})  # fmt: skip
+    return out
 
 
 def _owner(source: MigrationSource, job: MigrationJob | None) -> uuid.UUID:
@@ -1014,6 +1076,7 @@ def review_recordings(db: Session, source: MigrationSource, pairs: list[tuple[Tr
     for record, r in pairs:
         if not r.source_key or r.state in USABLE or r.state in ("skipped", "rejected"):
             continue
+        choices = track_choices(db, r.candidates) if r.candidates else []
         if r.state == "conflicting":
             if not opts.review_candidates:
                 continue
@@ -1021,21 +1084,29 @@ def review_recordings(db: Session, source: MigrationSource, pairs: list[tuple[Tr
         elif r.state in ("possible", "review"):
             if not opts.review_candidates:
                 continue
-            kind, actions = (
-                "unmatched_recording",
-                ["confirm", "choose", "search", "keep_separate", "skip", "defer"],
-            )
+            # confirm only when there is one suggestion to confirm; with several a person chooses among them
+            kind = "unmatched_recording"
+            actions = [
+                *(["confirm"] if len(choices) == 1 else []),
+                "choose",
+                "search",
+                "keep_separate",
+                "skip",
+                "defer",
+            ]
         elif r.state == "unmatched" and opts.review_unmatched and r.reason != "Kept separate by a person.":
-            kind, actions = "unmatched_recording", ["search", "create_wishlist", "skip", "defer"]
+            kind, actions = "unmatched_recording", ["search", "choose", "create_wishlist", "skip", "defer"]
         else:
             continue
         payload = {"title": (record.title or "")[:300], "artists": [a[:200] for a in record.artists[:5]],
                    "album": (record.album or "")[:300] or None, "duration_ms": record.duration_ms,
-                   "isrc": record.isrc, "state": r.state, "reason": r.reason, "candidates": r.candidates,
+                   "isrc": record.isrc, "state": r.state, "reason": r.reason, "candidates": choices,
+                   "entity_type": "track",
                    "external_recording_id": str(r.external_recording_id) if r.external_recording_id else None}  # fmt: skip
-        reviews.add(db, job=job, source_id=source.id, owner_id=owner, kind=kind, source_key=f"track:{r.source_key}"[:512],
-                    category=category, payload=payload, actions=actions, mapping_id=r.mapping_id)  # fmt: skip
-        added += 1
+        made = reviews.add(db, job=job, source_id=source.id, owner_id=owner, kind=kind,
+                           source_key=f"track:{r.source_key}"[:512], category=category, payload=payload,
+                           actions=actions, mapping_id=r.mapping_id)  # fmt: skip
+        added += int(made is not None)
     return added
 
 

@@ -396,27 +396,133 @@ export const REVIEW_ACTION_LABELS: Record<ReviewAction, string> = {
   dismiss: "Dismiss",
 };
 
+/** What each action does for each kind of item, in the person's words (the server's `KIND_ACTIONS`). */
+const KIND_ACTION_LABELS: Partial<Record<ReviewKind, Partial<Record<ReviewAction, string>>>> = {
+  unmatched_recording: { confirm: "Use the suggestion", reject: "Not this one" },
+  incorrect_version: { confirm: "Use the suggestion", reject: "Not this one" },
+  duplicate_candidate: { keep_separate: "Keep both" },
+  ambiguous_artist: { choose: "Choose the artist", keep_separate: "Keep as a separate artist" },
+  conflicting_edition: { confirm: "Keep the suggested album", choose: "Choose the album" },
+  metadata_conflict: { confirm: "Use the source’s values", skip: "Keep Sonara’s values", choose: "Choose per field" },
+  unsupported_smart_rule: { confirm: "Keep without these rules", keep_separate: "Keep as a snapshot", choose: "Write new rules", skip: "Don’t import it" },
+  user_mapping_conflict: { correct_mapping: "Map the account", skip: "Don’t import it" },
+  unresolved_path: { retry: "Retry on the next run" },
+  unavailable_file: { retry: "Retry on the next run" },
+  ambiguous_listen: { keep_separate: "Keep both plays", choose: "Same play: merge" },
+  unsupported_quality_rule: { confirm: "Acknowledge" },
+  unsupported_monitoring_rule: { retry: "Retry on the next run" },
+  over_limit: { retry: "Retry once there’s room" },
+  playlist_conflict: { keep_separate: "Create it beside yours", choose: "Add to one of your playlists", skip: "Leave it out" },
+  rollback_conflict: { skip: "Keep it as it is" },
+};
+
+/** An action's label for one kind of item. */
+export function actionLabel(kind: ReviewKind, action: ReviewAction): string {
+  return KIND_ACTION_LABELS[kind]?.[action] ?? REVIEW_ACTION_LABELS[action] ?? action;
+}
+
 /** Actions that need a choice per item: never offered for several items at once. */
 export const PER_ITEM_ACTIONS: readonly ReviewAction[] = ["choose", "search", "correct_mapping"];
 
-/** The actions every selected item offers (bulk resolution), in the queue's order. */
-export function commonActions(items: Pick<ReviewItemView, "actions">[]): ReviewAction[] {
+/** Bulk actions that change something worth seeing per item (the server's `BULK_ONE_AT_A_TIME`): the source's values
+ * over Sonara's, a smart playlist without some of its rules. */
+export const ONE_AT_A_TIME: readonly (readonly [ReviewKind, ReviewAction])[] = [
+  ["metadata_conflict", "confirm"],
+  ["unsupported_smart_rule", "confirm"],
+];
+
+function oneAtATime(kind: ReviewKind, action: ReviewAction): boolean {
+  return ONE_AT_A_TIME.some(([k, a]) => k === kind && a === action);
+}
+
+/** The actions every selected item offers (bulk resolution), in the queue's order: never one that needs a choice per
+ * item, or one that's decided one at a time for some selected kind. */
+export function commonActions(items: Pick<ReviewItemView, "actions" | "kind">[]): ReviewAction[] {
   if (items.length === 0) return [];
   const order = Object.keys(REVIEW_ACTION_LABELS) as ReviewAction[];
-  return order.filter((action) => !PER_ITEM_ACTIONS.includes(action) && items.every((item) => action === "defer" || item.actions.includes(action)));
+  return order.filter(
+    (action) => !PER_ITEM_ACTIONS.includes(action) && items.every((item) => (action === "defer" || item.actions.includes(action)) && !oneAtATime(item.kind, action)),
+  );
+}
+
+/** A bulk action's label: the kind's own words when every selected item is of one kind. */
+export function bulkLabel(items: Pick<ReviewItemView, "kind">[], action: ReviewAction): string {
+  const kinds = new Set(items.map((i) => i.kind));
+  return kinds.size === 1 ? actionLabel(items[0].kind, action) : REVIEW_ACTION_LABELS[action];
 }
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-/** A review item's title and the line under it, from what the writer put in its payload. */
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+}
+
+const PATH_REASONS: Record<string, string> = {
+  unmapped_folder: "No path mapping covers its folder.",
+  outside_library: "Its mapped path would be outside the library.",
+  ambiguous: "More than one library file answers its path.",
+  different_file: "The file at its mapped path is a different file.",
+  missing: "The file isn’t at its mapped path.",
+};
+
+const ROLLBACK_TABLES: Record<string, string> = {
+  playlists: "A playlist",
+  playlist_entries: "A playlist entry",
+  smart_playlists: "A smart playlist",
+  favorites: "A favorite",
+  followed_artists: "A followed artist",
+  tracks: "A recording’s metadata",
+  collections: "A collection",
+  users: "An account",
+};
+
+/** A review item's title and the line under it, from what the writer put in its payload (per kind). */
 export function describeReview(item: Pick<ReviewItemView, "kind" | "payload" | "source_key">): { title: string; detail: string | null } {
   const p = item.payload ?? {};
-  const artists = Array.isArray(p.artists) ? p.artists.filter((a): a is string => typeof a === "string") : text(p.artist) ? [text(p.artist) as string] : [];
-  const title = text(p.title) ?? text(p.display_name) ?? text(p.name) ?? text(p.path) ?? item.source_key;
-  const parts = [artists.join(", ") || null, text(p.album), text(p.reason)].filter(Boolean);
-  return { title, detail: parts.length ? parts.join(" · ") : null };
+  const artists = strings(p.artists).length ? strings(p.artists) : text(p.artist) ? [text(p.artist) as string] : [];
+  const fallback = text(p.title) ?? text(p.display_name) ?? text(p.name) ?? text(p.album) ?? text(p.file) ?? text(p.path) ?? item.source_key;
+  const join = (...parts: (string | null | undefined)[]) => {
+    const kept = parts.filter((v): v is string => Boolean(v));
+    return kept.length ? kept.join(" · ") : null;
+  };
+  const many = (count: number, noun: string) => (count > 1 ? `${count} ${noun}` : null);
+  switch (item.kind) {
+    case "ambiguous_artist":
+      return { title: text(p.name) ?? fallback, detail: join(many(candidates(item).length, "artists have this name"), item.payload?.entity_type === "follow" ? "Among the artists you follow" : null) };
+    case "conflicting_edition":
+      return { title: text(p.album) ?? fallback, detail: many(candidates(item).length, "editions in your library") };
+    case "metadata_conflict": {
+      const fields = metadataFields(item).map((f) => f.label);
+      return { title: text(p.title) ?? fallback, detail: fields.length ? `Differs: ${fields.join(", ")}` : null };
+    }
+    case "unsupported_smart_rule": {
+      const untranslated = strings(p.untranslated);
+      return { title: text(p.name) ?? fallback, detail: join(untranslated.length ? `Not expressible in Sonara: ${untranslated.join("; ")}` : text(p.text)) };
+    }
+    case "playlist_conflict":
+      return {
+        title: text(p.name) ?? fallback,
+        detail: join(text(p.existing_name) ? `You already have “${text(p.existing_name)}”` : null, typeof p.entries === "number" ? plural(p.entries, "entry", "entries") + " in the source" : null),
+      };
+    case "ambiguous_listen":
+      return { title: text(p.title) ?? fallback, detail: join(artists.join(", ") || null, many(listenPlays(item).length, "plays it could be") ?? "It could be a play you already have") };
+    case "unresolved_path":
+    case "unavailable_file":
+      return { title: text(p.file) ?? text(p.path) ?? fallback, detail: join(text(p.library), PATH_REASONS[String(p.reason)] ?? text(p.reason)) };
+    case "unsupported_quality_rule":
+      return { title: join(text(p.profile), text(p.rule)) ?? fallback, detail: text(p.reason) };
+    case "unsupported_monitoring_rule":
+    case "over_limit":
+      return { title: text(p.name) ?? fallback, detail: text(p.message) ?? text(p.text) };
+    case "rollback_conflict":
+      return { title: `${ROLLBACK_TABLES[String(p.table)] ?? "A row"} changed since the migration`, detail: "Rolling back left it as it is, because it changed after the migration made it." };
+    case "user_mapping_conflict":
+      return { title: text(p.display_name) ?? text(p.name) ?? fallback, detail: text(p.reason) };
+    default:
+      return { title: fallback, detail: join(artists.join(", ") || null, text(p.album), text(p.reason)) };
+  }
 }
 
 export interface Candidate {
@@ -426,9 +532,11 @@ export interface Candidate {
   artists: string[];
   album: string | null;
   duration_ms: number | null;
+  /** What tells same-named candidates apart (recordings credited, MusicBrainz id…). */
+  detail: string | null;
 }
 
-/** The recordings a search (or the writer) offered for an item. */
+/** The recordings, albums or artists a search (or the writer) offered for an item. */
 export function candidates(item: Pick<ReviewItemView, "payload">): Candidate[] {
   const raw = item.payload?.candidates;
   if (!Array.isArray(raw)) return [];
@@ -437,9 +545,118 @@ export function candidates(item: Pick<ReviewItemView, "payload">): Candidate[] {
     const v = c as Record<string, unknown>;
     const id = text(v.dest_id) ?? text(v.track_id);
     if (!id) return [];
-    return [{ dest_type: text(v.dest_type) ?? "track", dest_id: id, title: text(v.title), artists: Array.isArray(v.artists) ? v.artists.filter((a): a is string => typeof a === "string") : [], album: text(v.album), duration_ms: typeof v.duration_ms === "number" ? v.duration_ms : null }];
+    return [{ dest_type: text(v.dest_type) ?? "track", dest_id: id, title: text(v.title), artists: strings(v.artists), album: text(v.album), duration_ms: typeof v.duration_ms === "number" ? v.duration_ms : null, detail: text(v.detail) }];
   });
 }
+
+/** What a candidate choice sends: a recording by `track_id`, anything else by `dest_type`/`dest_id`. */
+export function candidateData(candidate: Pick<Candidate, "dest_type" | "dest_id">): Record<string, unknown> {
+  return candidate.dest_type === "track" ? { track_id: candidate.dest_id } : { dest_type: candidate.dest_type, dest_id: candidate.dest_id };
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  title: "Title",
+  artists: "Artists",
+  album: "Album",
+  track_number: "Track number",
+  disc_number: "Disc number",
+  year: "Year",
+  isrc: "ISRC",
+  explicit: "Explicit",
+  composer: "Composer",
+};
+
+function shown(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "(empty)";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.map(shown).join(", ");
+  if (typeof value === "object") {
+    const v = value as Record<string, unknown>;
+    return [text(v.title), text(v.album_artist)].filter(Boolean).join(" — ") || "(empty)";
+  }
+  return String(value);
+}
+
+export interface MetadataField {
+  field: string;
+  label: string;
+  source: string;
+  current: string;
+}
+
+/** A metadata conflict's fields: the source's value and Sonara's, as shown to the person. */
+export function metadataFields(item: Pick<ReviewItemView, "payload">): MetadataField[] {
+  const raw = item.payload?.fields;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.entries(raw as Record<string, unknown>).flatMap(([field, value]) => {
+    if (!value || typeof value !== "object") return [];
+    const v = value as Record<string, unknown>;
+    return [{ field, label: FIELD_LABELS[field] ?? field, source: shown(v.source), current: shown(v.current) }];
+  });
+}
+
+export interface ListenPlay {
+  event_id: UUID;
+  started_at: string | null;
+  played_ms: number | null;
+  duration_ms: number | null;
+  /** Where it came from: Sonara itself, or an imported source's name. */
+  source: string | null;
+  native: boolean;
+}
+
+/** The plays an ambiguous imported play could be (the candidates the history writer listed). */
+export function listenPlays(item: Pick<ReviewItemView, "payload">): ListenPlay[] {
+  const raw = item.payload?.candidates;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((c) => {
+    if (!c || typeof c !== "object") return [];
+    const v = c as Record<string, unknown>;
+    const id = text(v.event_id);
+    if (!id) return [];
+    const num = (x: unknown) => (typeof x === "number" ? x : null);
+    return [{ event_id: id, started_at: text(v.started_at), played_ms: num(v.played_ms), duration_ms: num(v.duration_ms), source: text(v.source), native: v.native === true }];
+  });
+}
+
+/** The panel a kind's per-item choice opens (none: its actions are buttons). */
+export type ReviewPanel = "recording" | "album" | "artist" | "metadata" | "smart" | "playlist" | "listen" | "account";
+
+export function reviewPanel(item: Pick<ReviewItemView, "kind" | "actions" | "payload">): ReviewPanel | null {
+  const has = (a: ReviewAction) => item.actions.includes(a);
+  switch (item.kind) {
+    case "unmatched_recording":
+    case "incorrect_version":
+      return has("choose") || has("search") || (has("correct_mapping") && candidates(item).length > 0) ? "recording" : null;
+    case "conflicting_edition":
+      return has("choose") && candidates(item).length > 0 ? "album" : null;
+    case "ambiguous_artist":
+      return has("choose") && candidates(item).length > 0 ? "artist" : null;
+    case "metadata_conflict":
+      return has("choose") && metadataFields(item).length > 0 ? "metadata" : null;
+    case "unsupported_smart_rule":
+      return has("choose") ? "smart" : null;
+    case "playlist_conflict":
+      return has("choose") && item.payload?.smart !== true ? "playlist" : null;
+    case "ambiguous_listen":
+      return has("choose") && listenPlays(item).length > 0 ? "listen" : null;
+    case "user_mapping_conflict":
+      return has("correct_mapping") ? "account" : null;
+    default:
+      return null;
+  }
+}
+
+export const PANEL_LABELS: Record<ReviewPanel, string> = {
+  recording: "Find the recording",
+  album: "Choose the album",
+  artist: "Choose the artist",
+  metadata: "Choose per field",
+  smart: "Write new rules",
+  playlist: "Add to one of your playlists",
+  listen: "Compare the plays",
+  account: "Map the account",
+};
 
 export const USER_ACTION_LABELS: Record<UserMappingAction, string> = {
   existing: "An existing Sonara account",

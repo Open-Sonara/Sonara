@@ -38,6 +38,7 @@ import logging
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -462,7 +463,7 @@ def apply_metadata(ctx: StageContext, items: list[tuple[Any, Any]]) -> BatchResu
                         kind="metadata_conflict", source_key=f"metadata:{resolution.source_key}"[:512],
                         category=ctx.category, mapping_id=resolution.mapping_id,
                         payload={"track_id": str(track.id), "title": track.title, "fields": decision.conflicts},
-                        actions=["choose", "skip", "defer"])  # fmt: skip
+                        actions=["choose", "confirm", "skip", "defer"])  # fmt: skip
             result.review += 1
         if not applied and not decision.conflicts:
             result.skipped += 1
@@ -474,31 +475,48 @@ def apply_metadata(ctx: StageContext, items: list[tuple[Any, Any]]) -> BatchResu
 
 
 def resolve_conflict(
-    db: Session, user: User, track_id: uuid.UUID, field_name: str, value: Any
+    db: Session, user: User, track_id: uuid.UUID, field_name: str, value: Any, *, keep: bool = False
 ) -> MetadataChangeSet:
     """A person's choice on a ``metadata_conflict`` review item (MX calls it): the chosen value is their edit (locked,
-    like any edit in the metadata editor)."""
+    like any edit in the metadata editor); ``keep`` keeps the track's current value as their choice instead."""
+    if keep:
+        return resolve_conflicts(db, user, track_id, {}, keep=[field_name])
+    return resolve_conflicts(db, user, track_id, {field_name: value})
+
+
+def resolve_conflicts(db: Session, user: User, track_id: uuid.UUID, values: dict[str, Any], *,
+                      keep: Iterable[str] = ()) -> MetadataChangeSet:  # fmt: skip
+    """Several choices on one ``metadata_conflict`` item as one change set: ``values`` (field → the value chosen,
+    shown as the review payload shows it) become the person's edits, the fields in ``keep`` keep their current value
+    as the person's choice. Every field is locked either way, so later runs and syncs leave it alone (unless the plan
+    overrides locks)."""
     from sonara.core.errors import NotFound, ValidationFailed
     from sonara.services.library.catalog import CatalogCache
     from sonara.services.metadata import editor, history
 
-    if field_name not in FIELDS or field_name == "genres":
-        raise ValidationFailed({"field": [f"one of {', '.join(f for f in FIELDS if f != 'genres')}"]})
+    kept = list(dict.fromkeys(keep))
+    allowed = [f for f in FIELDS if f != "genres"]
+    unknown = [f for f in [*values, *kept] if f not in allowed]
+    if unknown:
+        raise ValidationFailed({"field": [f"one of {', '.join(allowed)}"]})
+    if not values and not kept:
+        raise ValidationFailed({"field": ["choose at least one field"]})
     track = db.get(Track, track_id)
     if track is None:
         raise NotFound("Track not found.")
-    changes: dict[str, Any]
-    if field_name == "album":
-        album = value if isinstance(value, dict) else {"title": value}
-        changes = {
-            "album": album.get("title"),
-            **({"album_artist": album["album_artist"]} if album.get("album_artist") else {}),
-        }
-    else:
-        changes = {field_name: value}
+    changes: dict[str, Any] = {}
+    for field_name, value in values.items():
+        if field_name == "album":
+            album = value if isinstance(value, dict) else {"title": value}
+            changes["album"] = album.get("title")
+            if album.get("album_artist"):
+                changes["album_artist"] = album["album_artist"]
+        else:
+            changes[field_name] = value
     change_set = history.new_change_set(db, user, action="edit", entity_type="track",
-                                        summary=f"Chose a migrated value for “{track.title}”"[:300])  # fmt: skip
-    editor.edit_track(db, user, track, changes, change_set=change_set, cache=CatalogCache())
+                                        summary=f"Chose between migrated and current values for “{track.title}”"[:300])  # fmt: skip
+    editor.edit_track(db, user, track, changes, lock=[f for f in kept if f not in values], change_set=change_set,
+                      cache=CatalogCache())  # fmt: skip
     return history.finish(db, change_set)
 
 

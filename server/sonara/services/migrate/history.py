@@ -235,6 +235,7 @@ class _Item:
     track_id: uuid.UUID | None = None
     external_recording_id: uuid.UUID | None = None
     resolved: bool = False
+    mapping_id: uuid.UUID | None = None  # the recording's mapping (review decisions go there)
 
     # dedupe.Listen protocol
     @property
@@ -367,6 +368,8 @@ def _match(ctx: StageContext, items: list[_Item], options: HistoryOptions) -> No
     state: dict[str, bool] = {}
     for item in items:
         resolution = by_key.get(item.key)
+        if resolution is not None:
+            item.mapping_id = resolution.mapping_id
         if resolution is not None and resolution.usable():
             item.track_id, item.resolved = resolution.track_id, True
             continue
@@ -521,22 +524,42 @@ def _review_ambiguous(
         return 0
     events = {r[0]: r[1] for r in ctx.db.execute(select(ListeningEvent.client_event_id, ListeningEvent.id).where(
         ListeningEvent.user_id == user_id, in_values(ListeningEvent.client_event_id, [i.cid for i, _ in ambiguous])))}  # fmt: skip
-    times = {r[0]: r[1] for r in ctx.db.execute(select(ListeningEvent.id, ListeningEvent.started_at).where(
+    # what a person needs to tell the plays apart: when, how long, and where each came from (Sonara itself or an
+    # imported source)
+    plays = {r.id: r for r in ctx.db.execute(select(
+        ListeningEvent.id, ListeningEvent.started_at, ListeningEvent.played_ms, ListeningEvent.duration_ms,
+        ListeningEvent.duration_source, ListeningEvent.migration_source_id).where(
         in_values(ListeningEvent.id, list({c for _, cs in ambiguous for c in cs}))))}  # fmt: skip
+    names = {r[0]: r[1] for r in ctx.db.execute(select(MigrationSource.id, MigrationSource.name).where(
+        in_values(MigrationSource.id, list({p.migration_source_id for p in plays.values()
+                                            if p.migration_source_id is not None}))))} if plays else {}  # fmt: skip
+
+    def described(event_id: uuid.UUID) -> dict[str, Any]:
+        play = plays.get(event_id)
+        if play is None:
+            return {"event_id": str(event_id), "started_at": None}
+        return {"event_id": str(event_id), "started_at": play.started_at.isoformat(),
+                "played_ms": play.played_ms if play.duration_source != "unknown" else None,
+                "duration_ms": play.duration_ms,
+                "source": names.get(play.migration_source_id) if play.migration_source_id else None,
+                "native": play.migration_source_id is None}  # fmt: skip
+
     added = 0
     for item, candidates in ambiguous:
         event_id = events.get(item.cid)
         if event_id is None:
             continue
         track = item.record.track
-        reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user_id, kind="ambiguous_listen",
-                    source_key=item.record.source_event_id[:255], category="history",
-                    payload={"event_id": str(event_id), "started_at": item.started_at.isoformat(),
-                             "title": track.title, "artists": list(track.artists or [])[:5],
-                             "candidates": [{"event_id": str(c), "started_at": times[c].isoformat() if c in times
-                                             else None} for c in candidates[:10]]},
-                    actions=["keep_separate", "choose", "dismiss"])  # fmt: skip
-        added += 1
+        made = reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user_id, kind="ambiguous_listen",
+                           source_key=item.record.source_event_id[:255], category="history",
+                           payload={"event_id": str(event_id), "started_at": item.started_at.isoformat(),
+                                    "played_ms": item.record.played_ms, "duration_ms": item.record.duration_ms,
+                                    "source": ctx.source.name, "title": track.title,
+                                    "artists": list(track.artists or [])[:5],
+                                    "source_user_id": ctx.scope.source_user_id,
+                                    "candidates": [described(c) for c in candidates[:10]]},
+                           actions=["keep_separate", "choose", "dismiss"])  # fmt: skip
+        added += int(made is not None)
     return added
 
 
@@ -544,15 +567,21 @@ def _review_unmatched(ctx: StageContext, user_id: uuid.UUID, items: list[_Item])
     """One ``unmatched_recording`` item per recording (an open item is refreshed by later plays, not repeated)."""
     from sonara.services.migrate import reviews
 
-    seen: dict[str, TrackRecord] = {}
+    seen: dict[str, _Item] = {}
     for item in items:
-        seen.setdefault(item.key, item.record.track)
-    for key, track in seen.items():
-        reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user_id, kind="unmatched_recording",
-                    source_key=key, category="history",
-                    payload={"title": track.title, "artists": list(track.artists or [])[:5], "album": track.album},
-                    actions=["search", "skip", "create_wishlist", "dismiss"])  # fmt: skip
-    return len(seen)
+        seen.setdefault(item.key, item)
+    added = 0
+    for key, first in seen.items():
+        track = first.record.track
+        # the recording's own mapping: a recording chosen here re-points its plays (MI's identity.correct)
+        made = reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=user_id, kind="unmatched_recording",
+                           source_key=key, category="history", mapping_id=first.mapping_id,
+                           payload={"title": track.title, "artists": list(track.artists or [])[:5],
+                                    "album": track.album, "entity_type": "track",
+                                    "source_user_id": ctx.scope.source_user_id},
+                           actions=["search", "choose", "skip", "create_wishlist", "dismiss"])  # fmt: skip
+        added += int(made is not None)
+    return added
 
 
 # --- after a pass, rollback, review decisions -------------------------------------------------------------------------
