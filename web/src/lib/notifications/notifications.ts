@@ -21,6 +21,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.category === "watch" || n.data?.kind === "watch") return id("release_group_id") ? `/watch/releases/${id("release_group_id")}` : "/watch";
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
+  // An export's "ready" or "failed" notification (`data.kind: "migration_export"`, no job) opens the Exports page.
+  if (n.data?.kind === "migration_export") return "/migration/exports";
   if (n.category === "migration") return id("job_id") ? `/migration/jobs/${id("job_id")}` : "/migration";
   // Phase 31: a Sonara Storage migration or replication job (category `system`, `data.kind` naming the job's kind) opens
   // that storage job's page.

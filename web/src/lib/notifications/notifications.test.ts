@@ -56,6 +56,8 @@ describe("notifications", () => {
     // Sonara Migration (services/migrate/events.notify): category `migration`, no `data.kind`.
     expect(notificationTarget({ category: "migration", data: { job_id: PID, source_id: PID, event: "completed" } })).toBe(`/migration/jobs/${PID}`);
     expect(notificationTarget({ category: "migration", data: { event: "failed" } })).toBe("/migration");
+    // An export (services/migrate/exports): its own data kind, never a job page.
+    expect(notificationTarget({ category: "migration", data: { kind: "migration_export", event: "export_ready", export_id: PID, format: "bundle" } })).toBe("/migration/exports");
     expect(notificationTarget({ category: "migration", data: { job_id: "../admin" } })).toBe("/migration");
     // Sonara Storage's own jobs (services/storage/jobs/common.notify_admins): category `system`, `data.kind` the job's kind.
     expect(notificationTarget({ category: "system", data: { job_id: PID, kind: "migration" } })).toBe(`/settings/storage/migrations/${PID}`);
