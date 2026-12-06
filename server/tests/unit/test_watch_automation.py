@@ -246,17 +246,14 @@ def _templates_dir() -> Path | None:
     return found / "workflows" if (found / "workflows").is_dir() else None
 
 
-def test_the_eleven_watch_templates_import_on_this_server(monkeypatch: pytest.MonkeyPatch,
-                                                          capsys: pytest.CaptureFixture[str]) -> None:  # fmt: skip
+def test_the_eleven_watch_templates_import_on_this_server(capsys: pytest.CaptureFixture[str]) -> None:
     """The eleven §53.41 workflows (sonara-templates, next to this repository or ``SONARA_TEMPLATES_DIR``) parse,
-    their node types and settings check against this server's catalogue, and the new ones ask for 1.9.0. The
-    version is monkeypatched (WX12) until the release bumps it."""
+    their node types and settings check against this server's catalogue, and the new ones ask for 1.9.0."""
     folder = _templates_dir()
     if folder is None:
         pytest.skip("sonara-templates isn't checked out next to this repository")
     from sonara.services.flow import portable
 
-    monkeypatch.setattr(portable, "__version__", "1.9.0")
     paths = [str(folder / f"{name}.sonara-flow.json") for name in WATCH_TEMPLATES]
     failed = portable.check_files(paths)
     out = capsys.readouterr().out

@@ -103,12 +103,14 @@ def _reset_redis() -> None:
 @pytest.fixture(autouse=True)
 def _forget_flow_listeners() -> None:
     """Sonara Flow caches which event types workflows listen to, and modules' automation (per process): start each
-    test afresh."""
+    test afresh. Checking workflow files the command-line way (``portable.check_files``) turns module nodes off for
+    the process; turn them back on."""
     from sonara.services.flow import intake
     from sonara.services.flow.nodes import modules as flow_modules
 
     intake.invalidate()
     flow_modules.forget()
+    flow_modules.OFFLINE = False
 
 
 @pytest.fixture(autouse=True)

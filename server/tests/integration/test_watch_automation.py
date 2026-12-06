@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -630,7 +630,7 @@ def test_rewind_watch_cards_from_verified_data_only(admin: ApiClient, client: Te
     make_user(admin, client, "sam")
     make_user(admin, client, "lea", ["library_manager"])
     sam_user, lea_user = _user(db, "sam"), _user(db, "lea")
-    today = date.today()
+    today = utcnow().date()  # the windows are UTC days (zone=UTC), whatever the machine's zone
     start, end = today - timedelta(days=30), today
     # nobody used Watch: no section at all
     assert insights.rewind_cards(db, sam_user.id, start, end, zone=UTC) is None
@@ -697,7 +697,7 @@ def test_watch_cards_and_reports_leave_out_what_restrictions_hide(admin: ApiClie
                                                                   db: Session) -> None:  # fmt: skip
     make_user(admin, client, "kid")
     kid = _user(db, "kid")
-    today = date.today()
+    today = utcnow().date()  # the windows are UTC days (zone=UTC), whatever the machine's zone
     start, end = today - timedelta(days=30), today
     released, soon = (today - timedelta(days=5)).isoformat(), (today + timedelta(days=20)).isoformat()
     mbid = uuid.uuid4()  # an artist the library doesn't have: their releases aren't library content
