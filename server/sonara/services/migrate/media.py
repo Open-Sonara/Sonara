@@ -201,13 +201,16 @@ def _queue_scan(state: dict[str, Any], root_id: uuid.UUID, sub_path: str | None)
 
 def _review(ctx: StageContext, state: dict[str, Any], kind: str, key: str, payload: dict[str, Any],
             actions: list[str], mapping_id: uuid.UUID | None = None) -> bool:  # fmt: skip
-    """Add a review item unless the job reached :data:`MAX_REVIEWS` (then it's only counted). True when added."""
+    """Add a review item unless the job reached :data:`MAX_REVIEWS` (then it's only counted) or a person already
+    skipped this file. True when added."""
     if int(state.get("reviews") or 0) >= MAX_REVIEWS:
         state["reviews_over"] = int(state.get("reviews_over") or 0) + 1
         return False
     owner = ctx.job.owner_id or ctx.source.owner_id
-    reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=owner, kind=kind, source_key=key,
-                category=ctx.category, payload=payload, actions=actions, mapping_id=mapping_id)  # fmt: skip
+    made = reviews.add(ctx.db, job=ctx.job, source_id=ctx.source.id, owner_id=owner, kind=kind, source_key=key,
+                       category=ctx.category, payload=payload, actions=actions, mapping_id=mapping_id)  # fmt: skip
+    if made is None:
+        return False
     state["reviews"] = int(state.get("reviews") or 0) + 1
     return True
 
@@ -281,7 +284,7 @@ def _adopt_library(ctx: StageContext, settings: adoption.MediaSettings, state: d
     for raw in unplaced:
         if _review(ctx, state, "unresolved_path", file_key(raw),
                    {"file": tail(raw), "library": entry_base["name"], "reason": "unmapped_folder",
-                    "style": paths.guess_style(raw)}, ["correct_mapping", "retry", "skip", "defer"]):  # fmt: skip
+                    "style": paths.guess_style(raw)}, ["retry", "skip", "defer"]):  # fmt: skip
             result.review += 1
     for item in adopted:
         known = any(e.get("root_id") == str(item.library_root_id) and e.get("sub_path") == item.sub_path
@@ -348,7 +351,7 @@ def _link_tracks(ctx: StageContext, settings: adoption.MediaSettings, state: dic
                     if _review(ctx, state, "unavailable_file", key,
                                {"file": tail(record.path), "reason": "different_file",
                                 "library": _root_name(ctx.db, target.library_root_id)},
-                               ["correct_mapping", "retry", "skip", "defer"]):  # fmt: skip
+                               ["retry", "skip", "defer"]):  # fmt: skip
                         result.review += 1
                     continue
                 writes.append(mappings.MappingWrite(entity_type="file", source_entity_id=key, dest_type="audio_file",
@@ -370,7 +373,7 @@ def _link_tracks(ctx: StageContext, settings: adoption.MediaSettings, state: dic
                                             details={"reason": outcome.state}))  # fmt: skip
         if _review(ctx, state, "unresolved_path", key,
                    {"file": tail(record.path), "reason": outcome.state, "style": paths.guess_style(record.path)},
-                   ["correct_mapping", "retry", "skip", "defer"]):  # fmt: skip
+                   ["retry", "skip", "defer"]):  # fmt: skip
             result.review += 1
     if writes:
         mappings.upsert_many(ctx.db, ctx.source.id, writes, job_id=ctx.job.id)
@@ -526,7 +529,7 @@ def _settle_phase(ctx: StageContext, state: dict[str, Any]) -> StepResult:
         reason = "ambiguous" if found is False else "not_found"
         if _review(ctx, state, "unavailable_file", row.source_entity_id,
                    {"file": tail(str(relative or row.source_entity_id)), "reason": reason,
-                    "library": _root_name(db, root_id)}, ["correct_mapping", "retry", "skip", "defer"],
+                    "library": _root_name(db, root_id)}, ["retry", "skip", "defer"],
                    mapping_id=row.id):  # fmt: skip
             review += 1
     state["settle_after"] = str(rows[-1].id)
@@ -1251,7 +1254,7 @@ def _storage_apply(ctx: StageContext, records: list[Any]) -> BatchResult:
             writes.append(mappings.MappingWrite(entity_type="file", source_entity_id=key, state="review",
                                                 details={"reason": "unmapped"}))  # fmt: skip
             if _review(ctx, state, "unresolved_path", key, {"file": tail(str(record.path)), "reason": "unmapped"},
-                       ["correct_mapping", "retry", "skip", "defer"]):  # fmt: skip
+                       ["retry", "skip", "defer"]):  # fmt: skip
                 result.review += 1
             continue
         else:

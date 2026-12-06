@@ -64,6 +64,7 @@ from sonara.services.migrate.plans import TAGS_PERSONAL_REASON
 from sonara.services.migrate.playlists import Resolver
 
 BATCH_SIZE = 500
+CANDIDATES_MAX = 10
 ESTIMATE_BUDGET_S = 10.0
 ESTIMATE_SAMPLE = 3000
 UNSUPPORTED_RATING = "Sonara rates tracks only: album and artist ratings aren't imported."
@@ -295,7 +296,36 @@ def _artist_for(db: Session, record: rec.FavoriteRecord) -> tuple[uuid.UUID | No
     return (found[0], 1) if len(found) == 1 else (None, len(found))
 
 
+def _artist_candidates(db: Session, record: rec.FavoriteRecord) -> list[uuid.UUID]:
+    """The library artists an artist favorite could mean (for the review item a person decides)."""
+    mbid = _uuid(record.musicbrainz_id)
+    if mbid is not None:
+        found = list(db.scalars(select(Artist.id).where(Artist.musicbrainz_id == mbid).limit(CANDIDATES_MAX)))
+        if found:
+            return found
+    name = record.name or record.artist
+    if not name:
+        return []
+    return list(db.scalars(select(Artist.id).where(Artist.name_normalized == fold(name))
+                           .order_by(Artist.created_at, Artist.id).limit(CANDIDATES_MAX)))  # fmt: skip
+
+
+def _decided_target(db: Session, mapping: MigrationSourceMapping | None, kind: str) -> uuid.UUID | None:
+    """The album or artist a person chose for a favorite in the review queue, while it still exists."""
+    if (
+        mapping is None
+        or mapping.decision != "confirmed"
+        or mapping.dest_type != kind
+        or mapping.dest_id is None
+    ):
+        return None
+    model = Album if kind == "album" else Artist
+    return mapping.dest_id if db.get(model, mapping.dest_id) is not None else None
+
+
 def write_favorites(ctx: StageContext, records: list[Any]) -> BatchResult:
+    from sonara.services.migrate.identity import artist_choices
+
     result = BatchResult()
     owner, problem = _owner(ctx, "library.stream", "like music")
     if owner is None:
@@ -304,6 +334,9 @@ def write_favorites(ctx: StageContext, records: list[Any]) -> BatchResult:
     options = _inner(ctx.options)
     tracks = [r.track for r in records if isinstance(r, rec.FavoriteRecord) and r.kind == "track" and r.track]
     resolver = _resolver(ctx, tracks)
+    decided = mappings.get_many(db, ctx.source.id, "favorite",
+                                [r.source_id for r in records if isinstance(r, rec.FavoriteRecord)],
+                                source_user_id=ctx.scope.source_user_id)  # fmt: skip
     writes: list[mappings.MappingWrite] = []
     wanted: list[tuple[str, uuid.UUID, datetime | None, rec.FavoriteRecord]] = []
     unmatched_tracks: list[tuple[rec.TrackRecord, rec.FavoriteRecord]] = []
@@ -318,6 +351,11 @@ def write_favorites(ctx: StageContext, records: list[Any]) -> BatchResult:
         }
         base: dict[str, Any] = {"entity_type": "favorite", "source_entity_id": record.source_id,
                 "source_user_id": ctx.scope.source_user_id}  # fmt: skip
+        mapping = decided.get(record.source_id)
+        if mappings.skipped(mapping):
+            result.skipped += 1  # a person chose to leave it out: only the mapping is refreshed
+            writes.append(mappings.MappingWrite(**base, state="skipped", details=details))
+            continue
         if record.kind == "track":
             if record.track is None:
                 result.fail(record.source_id, "the favorite names no track", "FavoriteRecord")
@@ -331,21 +369,27 @@ def write_favorites(ctx: StageContext, records: list[Any]) -> BatchResult:
                 continue
             wanted.append(("track", track_id, record.created_at, record))
             continue
-        found, candidates = (_album_for if record.kind == "album" else _artist_for)(db, record)
+        found: uuid.UUID | None = _decided_target(db, mapping, record.kind)
+        candidates = 1  # the album or artist a person chose in the review queue
+        if found is None:
+            found, candidates = (_album_for if record.kind == "album" else _artist_for)(db, record)
         if found is None:
             state = "conflicting" if candidates > 1 else "unmatched"
             writes.append(mappings.MappingWrite(**base, state=state,
                                                 details={**details, "name": record.name, "artist": record.artist}))  # fmt: skip
             if candidates > 1 and record.kind == "artist":
-                mapping = mappings.upsert(db, ctx.source.id, "favorite", record.source_id,
-                                          source_user_id=ctx.scope.source_user_id, state="conflicting",
-                                          job_id=ctx.job.id)  # fmt: skip
-                reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="ambiguous_artist",
-                            source_key=record.source_id, category="favorites", mapping_id=mapping.id,
-                            payload={"name": record.name, "musicbrainz_artist_id": record.musicbrainz_id,
-                                     "candidates": candidates},
-                            actions=["choose", "skip", "defer"])  # fmt: skip
-                result.review += 1
+                review_mapping = mappings.upsert(db, ctx.source.id, "favorite", record.source_id,
+                                                 source_user_id=ctx.scope.source_user_id, state="conflicting",
+                                                 job_id=ctx.job.id)  # fmt: skip
+                ids = _artist_candidates(db, record)
+                views = artist_choices(db, ids)
+                made = reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="ambiguous_artist",
+                                   source_key=record.source_id, category="favorites", mapping_id=review_mapping.id,
+                                   payload={"name": record.name, "musicbrainz_artist_id": record.musicbrainz_id,
+                                            "count": candidates, "candidates": [views[i] for i in ids if i in views],
+                                            "entity_type": "favorite", "source_user_id": ctx.scope.source_user_id},
+                                   actions=["choose", "skip", "defer"])  # fmt: skip
+                result.review += int(made is not None)
             continue
         wanted.append((record.kind, found, record.created_at, record))
     added = _add_favorites(ctx, owner, [(t, i, c) for t, i, c, _ in wanted])
@@ -402,13 +446,25 @@ def write_follows(ctx: StageContext, records: list[Any]) -> BatchResult:
                                  source_user_id=ctx.scope.source_user_id)  # fmt: skip
     todo = [r for r in follows if not mappings.skipped(existing.get(r.source_id))]
     result.skipped += len(follows) - len(todo)
+    writes: list[mappings.MappingWrite] = []
+    # artists a person matched to one of their followed artists in the review queue (same-named ones)
+    chosen: list[tuple[rec.FollowRecord, FollowedArtist]] = []
+    rest: list[rec.FollowRecord] = []
+    for record in todo:
+        picked = _chosen_follow(db, existing.get(record.source_id), owner)
+        if picked is not None:
+            chosen.append((record, picked))
+        else:
+            rest.append(record)
+    todo = rest
+    if chosen:
+        _follow_chosen(ctx, owner, chosen, result, writes)
     items = []
     for record in todo:
         provider, external = next(iter(sorted(record.provider_ids.items())), (None, None))
         items.append(following.BulkFollow(name=record.name, musicbrainz_artist_id=_uuid(record.musicbrainz_artist_id),
                                           provider=provider, external_id=external, followed_at=record.followed_at))  # fmt: skip
     outcome = following.bulk_follow(db, owner, items)
-    writes: list[mappings.MappingWrite] = []
     created_rows: list[str] = []
     for index, record in enumerate(todo):
         details: dict[str, Any] = {"followed_at": _iso(record.followed_at), "user_id": str(owner.id),
@@ -433,22 +489,25 @@ def write_follows(ctx: StageContext, records: list[Any]) -> BatchResult:
             mapping = mappings.upsert(db, ctx.source.id, "follow", record.source_id,
                                       source_user_id=ctx.scope.source_user_id, state="review", job_id=ctx.job.id,
                                       details=details)  # fmt: skip
-            reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="over_limit",
-                        source_key=record.source_id, category="follows", mapping_id=mapping.id,
-                        payload={"name": record.name, "limit": "watch.max_followed_artists_per_user",
-                                 "maximum": outcome.maximum,
-                                 "text": f"Over your follow limit ({outcome.maximum} artists)."},
-                        actions=["retry", "skip", "defer"])  # fmt: skip
-            result.review += 1
+            made = reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="over_limit",
+                               source_key=record.source_id, category="follows", mapping_id=mapping.id,
+                               payload={"name": record.name, "limit": "watch.max_followed_artists_per_user",
+                                        "maximum": outcome.maximum,
+                                        "text": f"Over your follow limit ({outcome.maximum} artists).",
+                                        "source_user_id": ctx.scope.source_user_id},
+                               actions=["retry", "skip", "defer"])  # fmt: skip
+            result.review += int(made is not None)
             continue
         elif index in outcome.ambiguous:
             mapping = mappings.upsert(db, ctx.source.id, "follow", record.source_id,
                                       source_user_id=ctx.scope.source_user_id, state="conflicting",
                                       job_id=ctx.job.id, details=details)  # fmt: skip
-            reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="ambiguous_artist",
-                        source_key=record.source_id, category="follows", mapping_id=mapping.id,
-                        payload={"name": record.name}, actions=["choose", "skip", "defer"])  # fmt: skip
-            result.review += 1
+            made = reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="ambiguous_artist",
+                               source_key=record.source_id, category="follows", mapping_id=mapping.id,
+                               payload={"name": record.name, "candidates": _followed_named(db, owner, record.name),
+                                        "entity_type": "follow", "source_user_id": ctx.scope.source_user_id},
+                               actions=["choose", "skip", "defer"])  # fmt: skip
+            result.review += int(made is not None)
             continue
         else:
             result.fail(record.source_id, "the followed artist has no name", "FollowRecord")
@@ -463,6 +522,74 @@ def write_follows(ctx: StageContext, records: list[Any]) -> BatchResult:
                         mapping_ids={k: v for k, v in by_row.items() if v is not None and k in created_rows},
                         category=ctx.category, stage=ctx.stage.stage)  # fmt: skip
     return result
+
+
+def _chosen_follow(db: Session, mapping: MigrationSourceMapping | None, owner: User) -> FollowedArtist | None:
+    """The followed artist a person chose for a source artist in the review queue, while it's still theirs."""
+    if mapping is None or mapping.decision != "confirmed" or mapping.dest_type != "followed_artist":
+        return None
+    row = db.get(FollowedArtist, mapping.dest_id) if mapping.dest_id is not None else None
+    return row if row is not None and row.user_id == owner.id else None
+
+
+def _follow_chosen(ctx: StageContext, owner: User, chosen: list[tuple[rec.FollowRecord, FollowedArtist]],
+                   result: BatchResult, writes: list[mappings.MappingWrite]) -> None:  # fmt: skip
+    """Source artists matched to one of the person's followed artists by a person: followed (within the follow
+    limit, the source's date kept), never asked about again."""
+    from sonara.core.timeutil import utcnow
+    from sonara.services.watch import usage
+    from sonara.services.watch.base import settings as watch_settings
+
+    db = ctx.db
+    maximum = int(watch_settings(db).max_followed_artists_per_user)
+    room = max(0, maximum - usage.count(db, owner.id, "follow"))
+    now = utcnow()
+    for record, row in chosen:
+        details: dict[str, Any] = {"followed_at": _iso(record.followed_at), "user_id": str(owner.id),
+                                   "musicbrainz_artist_id": record.musicbrainz_artist_id, "chosen": True}  # fmt: skip
+        if row.followed:
+            result.duplicates_prevented += 1
+        elif room <= 0:
+            mapping = mappings.get(db, ctx.source.id, "follow", record.source_id,
+                                   source_user_id=ctx.scope.source_user_id)  # fmt: skip
+            made = reviews.add(db, job=ctx.job, source_id=ctx.source.id, owner_id=owner.id, kind="over_limit",
+                               source_key=record.source_id, category="follows",
+                               mapping_id=mapping.id if mapping is not None else None,
+                               payload={"name": record.name, "limit": "watch.max_followed_artists_per_user",
+                                        "maximum": maximum, "text": f"Over your follow limit ({maximum} artists).",
+                                        "source_user_id": ctx.scope.source_user_id},
+                               actions=["retry", "skip", "defer"])  # fmt: skip
+            result.review += int(made is not None)
+            continue
+        else:
+            room -= 1
+            ctx.journal(
+                "updated", "followed_artists", row.id, before={"followed": False, "followed_at": None}
+            )
+            row.followed = True
+            row.followed_at = (
+                record.followed_at if record.followed_at is not None and record.followed_at <= now else now
+            )
+            result.merged += 1
+        writes.append(mappings.MappingWrite(entity_type="follow", source_entity_id=record.source_id,
+                                            source_user_id=ctx.scope.source_user_id, dest_type="followed_artist",
+                                            dest_id=row.id, state="verified", method="manual", details=details))  # fmt: skip
+    db.flush()
+
+
+def _followed_named(db: Session, owner: User, name: str) -> list[dict[str, Any]]:
+    """The person's followed artists with this name, as review candidates (what tells them apart)."""
+    rows = db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == owner.id,
+                                                   FollowedArtist.name_key == fold(name)[:300])
+                      .order_by(FollowedArtist.created_at).limit(CANDIDATES_MAX))  # fmt: skip
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        hints = ["followed" if row.followed else "monitored, not followed"]
+        if row.musicbrainz_artist_id:
+            hints.append(f"MusicBrainz {str(row.musicbrainz_artist_id)[:8]}")
+        out.append({"dest_type": "followed_artist", "dest_id": str(row.id), "title": row.name, "artists": [],
+                    "album": None, "duration_ms": None, "detail": " · ".join(hints)})  # fmt: skip
+    return out
 
 
 # --- tags -----------------------------------------------------------------------------------------------------------

@@ -841,11 +841,13 @@ def test_a_server_bundle_maps_accounts_and_carries_lyrics_videos_and_settings(
 
 
 @pytest.fixture
-def journaled_playlists() -> Iterator[None]:
+def journaled_playlists(monkeypatch: pytest.MonkeyPatch) -> None:
     """A stand-in ``playlists`` writer for rollback tests: creates one playlist per file, except ``mine.m3u``, which
-    changes the description of the person's existing playlist "Mine" (journaling its ``before`` value)."""
+    changes the description of the person's existing playlist "Mine" (journaling its ``before`` value). The real one
+    comes back through ``monkeypatch`` (last in, first out with a test's own patches of the handler: restoring it by
+    hand while an autouse fixture holds ``monkeypatch`` left the stand-in registered for later test files)."""
     engine.handlers()
-    previous = engine._HANDLERS.get("playlists")
+    monkeypatch.setitem(engine._HANDLERS, "playlists", engine._HANDLERS["playlists"])
 
     def apply(sctx: engine.StageContext, records: list[Any]) -> engine.BatchResult:
         result = engine.BatchResult()
@@ -874,13 +876,6 @@ def journaled_playlists() -> Iterator[None]:
         return result
 
     engine.register_category("playlists", estimate=_estimate, apply=apply, batch_size=1)
-    try:
-        yield
-    finally:
-        if previous is not None:
-            engine._HANDLERS["playlists"] = previous
-        else:
-            engine.unregister_category("playlists")
 
 
 def _named_m3u(name: str) -> bytes:

@@ -445,9 +445,12 @@ def test_artists_same_name_various_and_featured(lib: dict[str, Any], db: Session
     ambiguous = artists["name:nova"]
     assert ambiguous.state == "review" and ambiguous.dest_id is None  # same name, nothing tells them apart
     review = db.scalar(select(MigrationReviewItem).where(MigrationReviewItem.kind == "ambiguous_artist"))
-    assert review is not None and sorted(review.payload["artists"]) == sorted(
+    assert review is not None and sorted(review.payload["artist_ids"]) == sorted(
         [str(nova_a.id), str(nova_b.id)]
     )
+    # what tells them apart, by name (never bare ids)
+    assert {c["dest_id"] for c in review.payload["candidates"]} == {str(nova_a.id), str(nova_b.id)}
+    assert all(c["title"] and c["dest_type"] == "artist" for c in review.payload["candidates"])
     assert not any("various" in k for k in artists)  # Various Artists is no one to map
     assert _count(db, Artist) == 3 and owned.id  # nothing created
 

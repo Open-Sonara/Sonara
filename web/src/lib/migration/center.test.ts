@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { migrationKeys } from "./api";
 import { BUILT, composedPages } from "./built/center";
-import { candidates, centerApi, centerKeys, commonActions, describeReview, durationWords, etaText, isNotSupported, jobTone, PER_ITEM_ACTIONS, plural, speedText, wizardHref } from "./center";
+import { actionLabel, bulkLabel, candidateData, candidates, centerApi, centerKeys, commonActions, describeReview, durationWords, etaText, isNotSupported, jobTone, listenPlays, metadataFields, PER_ITEM_ACTIONS, plural, reviewPanel, speedText, wizardHref } from "./center";
 import { staleKeys } from "./realtime";
-import type { ReviewAction } from "./types";
+import type { ReviewAction, ReviewKind } from "./types";
 
 const { calls, answers } = vi.hoisted(() => ({ calls: [] as { method: string; path: string; body?: unknown; query?: Record<string, unknown> }[], answers: new Map<string, unknown>() }));
 
@@ -64,27 +64,90 @@ describe("time left and speed", () => {
 
 describe("review helpers", () => {
   it("offers for several items only the actions every one has, never per-item choices", () => {
-    const a = { actions: ["confirm", "choose", "skip", "create_wishlist"] as ReviewAction[] };
-    const b = { actions: ["confirm", "search", "skip"] as ReviewAction[] };
+    const a = { kind: "unmatched_recording" as ReviewKind, actions: ["confirm", "choose", "skip", "create_wishlist"] as ReviewAction[] };
+    const b = { kind: "unmatched_recording" as ReviewKind, actions: ["confirm", "search", "skip"] as ReviewAction[] };
     expect(commonActions([])).toEqual([]);
     expect(commonActions([a, b])).toEqual(["confirm", "skip", "defer"]);
     expect(commonActions([a])).toEqual(["confirm", "skip", "defer", "create_wishlist"]);
-    for (const action of PER_ITEM_ACTIONS) expect(commonActions([{ actions: [action] }])).not.toContain(action);
+    for (const action of PER_ITEM_ACTIONS) expect(commonActions([{ kind: "unmatched_recording", actions: [action] }])).not.toContain(action);
+  });
+
+  it("decides one at a time what changes values a person should see (the source's metadata, a smart playlist's rules)", () => {
+    const recording = { kind: "unmatched_recording" as ReviewKind, actions: ["confirm", "skip"] as ReviewAction[] };
+    const metadata = { kind: "metadata_conflict" as ReviewKind, actions: ["choose", "confirm", "skip", "defer"] as ReviewAction[] };
+    const smart = { kind: "unsupported_smart_rule" as ReviewKind, actions: ["confirm", "choose", "skip", "defer"] as ReviewAction[] };
+    expect(commonActions([recording, metadata])).toEqual(["skip", "defer"]);
+    expect(commonActions([smart])).toEqual(["skip", "defer"]);
+    // the kind's own words when the selection is of one kind
+    expect(bulkLabel([metadata, metadata], "skip")).toBe("Keep Sonara’s values");
+    expect(bulkLabel([recording, metadata], "skip")).toBe("Skip");
+  });
+
+  it("names each action in the kind's own words", () => {
+    expect(actionLabel("unsupported_smart_rule", "confirm")).toBe("Keep without these rules");
+    expect(actionLabel("unsupported_smart_rule", "keep_separate")).toBe("Keep as a snapshot");
+    expect(actionLabel("metadata_conflict", "confirm")).toBe("Use the source’s values");
+    expect(actionLabel("playlist_conflict", "keep_separate")).toBe("Create it beside yours");
+    expect(actionLabel("ambiguous_listen", "keep_separate")).toBe("Keep both plays");
+    expect(actionLabel("unsupported_quality_rule", "confirm")).toBe("Acknowledge");
+    expect(actionLabel("rollback_conflict", "skip")).toBe("Keep it as it is");
+    expect(actionLabel("over_limit", "retry")).toBe("Retry once there’s room");
+    expect(actionLabel("unmatched_recording", "create_wishlist")).toBe("Add to wishlist");
+  });
+
+  it("opens the panel each kind's choice needs, only when there is something to choose", () => {
+    const panel = (kind: ReviewKind, actions: ReviewAction[], payload: Record<string, unknown> = {}) => reviewPanel({ kind, actions, payload });
+    const artist = { candidates: [{ dest_type: "artist", dest_id: "a-1", title: "Nova" }] };
+    expect(panel("unmatched_recording", ["search", "choose", "skip"])).toBe("recording");
+    expect(panel("ambiguous_artist", ["choose", "skip"], artist)).toBe("artist");
+    expect(panel("ambiguous_artist", ["choose", "skip"])).toBeNull(); // no candidates: nothing to choose from
+    expect(panel("conflicting_edition", ["confirm", "choose"], { candidates: [{ dest_type: "album", dest_id: "b-1" }] })).toBe("album");
+    expect(panel("metadata_conflict", ["choose", "confirm"], { fields: { title: { source: "A", current: "B" } } })).toBe("metadata");
+    expect(panel("unsupported_smart_rule", ["confirm", "choose", "skip"])).toBe("smart");
+    expect(panel("playlist_conflict", ["keep_separate", "choose", "skip"])).toBe("playlist");
+    expect(panel("playlist_conflict", ["keep_separate", "skip"], { smart: true })).toBeNull();
+    expect(panel("ambiguous_listen", ["keep_separate", "choose"], { candidates: [{ event_id: "e-1" }] })).toBe("listen");
+    expect(panel("user_mapping_conflict", ["correct_mapping", "skip"])).toBe("account");
+    expect(panel("over_limit", ["retry", "skip"])).toBeNull();
+  });
+
+  it("reads a metadata conflict's fields and the plays an ambiguous one could be", () => {
+    const fields = metadataFields({ payload: { fields: { title: { source: "New", current: "Old" }, year: { source: 2001, current: null }, album: { source: { title: "LP", album_artist: "A" }, current: { title: "LP" } }, bad: 3 } } });
+    expect(fields).toEqual([
+      { field: "title", label: "Title", source: "New", current: "Old" },
+      { field: "year", label: "Year", source: "2001", current: "(empty)" },
+      { field: "album", label: "Album", source: "LP — A", current: "LP" },
+    ]);
+    const plays = listenPlays({ payload: { candidates: [{ event_id: "e-1", started_at: "2026-01-01T10:00:00Z", played_ms: 1000, source: null, native: true }, { title: "no id" }] } });
+    expect(plays).toEqual([{ event_id: "e-1", started_at: "2026-01-01T10:00:00Z", played_ms: 1000, duration_ms: null, source: null, native: true }]);
   });
 
   it("describes an item from its payload", () => {
     expect(describeReview({ kind: "unmatched_recording", source_key: "t1", payload: { title: "Song", artists: ["A", "B"], album: "LP" } })).toEqual({ title: "Song", detail: "A, B · LP" });
     expect(describeReview({ kind: "user_mapping_conflict", source_key: "u9", payload: { display_name: "Erin", reason: "Not mapped" } })).toEqual({ title: "Erin", detail: "Not mapped" });
     expect(describeReview({ kind: "unresolved_path", source_key: "k", payload: { artist: "  " } })).toEqual({ title: "k", detail: null });
+    // per kind: names, never bare ids
+    expect(describeReview({ kind: "ambiguous_artist", source_key: "artist:nova", payload: { name: "Nova", artist_ids: ["x", "y"], candidates: [{ dest_id: "x", title: "Nova" }, { dest_id: "y", title: "Nova" }] } })).toEqual({
+      title: "Nova",
+      detail: "2 artists have this name",
+    });
+    expect(describeReview({ kind: "conflicting_edition", source_key: "album:1", payload: { album: "LP", album_ids: ["x"], candidates: [] } }).title).toBe("LP");
+    expect(describeReview({ kind: "metadata_conflict", source_key: "m", payload: { title: "Song", fields: { title: { source: "A", current: "B" }, year: { source: 1, current: 2 } } } })).toEqual({ title: "Song", detail: "Differs: Title, Year" });
+    expect(describeReview({ kind: "unsupported_smart_rule", source_key: "s", payload: { name: "Live", untranslated: ["comment contains live"] } })).toEqual({ title: "Live", detail: "Not expressible in Sonara: comment contains live" });
+    expect(describeReview({ kind: "playlist_conflict", source_key: "p", payload: { name: "Mix", existing_name: "Mix", entries: 2 } })).toEqual({ title: "Mix", detail: "You already have “Mix” · 2 entries in the source" });
+    expect(describeReview({ kind: "unresolved_path", source_key: "f", payload: { file: "a/b.flac", reason: "unmapped_folder" } })).toEqual({ title: "a/b.flac", detail: "No path mapping covers its folder." });
+    expect(describeReview({ kind: "rollback_conflict", source_key: "r", payload: { table: "playlists", target_id: "x" } }).title).toBe("A playlist changed since the migration");
   });
 
   it("reads the candidates offered for an item and ignores malformed ones", () => {
     const item = { payload: { candidates: [{ dest_id: "t-1", title: "One", artists: ["A", 3], duration_ms: 1000 }, { track_id: "t-2" }, { title: "no id" }, null, "x"] } };
     expect(candidates(item)).toEqual([
-      { dest_type: "track", dest_id: "t-1", title: "One", artists: ["A"], album: null, duration_ms: 1000 },
-      { dest_type: "track", dest_id: "t-2", title: null, artists: [], album: null, duration_ms: null },
+      { dest_type: "track", dest_id: "t-1", title: "One", artists: ["A"], album: null, duration_ms: 1000, detail: null },
+      { dest_type: "track", dest_id: "t-2", title: null, artists: [], album: null, duration_ms: null, detail: null },
     ]);
     expect(candidates({ payload: {} })).toEqual([]);
+    expect(candidateData({ dest_type: "track", dest_id: "t-1" })).toEqual({ track_id: "t-1" });
+    expect(candidateData({ dest_type: "followed_artist", dest_id: "f-1" })).toEqual({ dest_type: "followed_artist", dest_id: "f-1" });
   });
 });
 
