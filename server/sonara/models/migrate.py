@@ -294,8 +294,8 @@ class MigrationUserMapping(UUIDPrimaryKey, Timestamps, Base):
 
 
 class MigrationPathMapping(UUIDPrimaryKey, Timestamps, Base):
-    """How a path the source reports maps into an existing library root (§54.10). The first matching prefix in
-    ``position`` order wins; ``dest_prefix`` is relative to the root and validated through ``core.paths``."""
+    """How a path the source reports maps into an existing library root (§54.10). The longest matching prefix wins,
+    then the earliest ``position``; ``dest_prefix`` is relative to the root and validated through ``core.paths``."""
 
     __tablename__ = "migration_path_mappings"
 
@@ -511,6 +511,7 @@ class MigrationJournalEntry(UUIDPrimaryKey, Base):
         CheckConstraint(_null_or_in("revert_state", REVERT_STATES), name="revert_state"),
         Index("ix_migration_journal_job", "job_id", "created_at"),
         Index("ix_migration_journal_target", "target_table", "target_id"),
+        Index("ix_migration_journal_mapping", "mapping_id", postgresql_where=text("mapping_id IS NOT NULL")),
     )
 
 
@@ -544,6 +545,7 @@ class MigrationReviewItem(UUIDPrimaryKey, Timestamps, Base):
               postgresql_where=text("state IN ('open', 'deferred')")),
         Index("ix_migration_review_items_owner", "owner_id", "state", "created_at"),
         Index("ix_migration_review_items_job", "job_id", "state"),
+        Index("ix_migration_review_items_mapping", "mapping_id", postgresql_where=text("mapping_id IS NOT NULL")),
     )  # fmt: skip
 
 
@@ -612,6 +614,7 @@ class ListeningEventSource(UUIDPrimaryKey, CreatedAt, Base):
     __table_args__ = (
         Index("uq_listening_event_sources_key", "source_id", "source_event_id", unique=True),
         Index("ix_listening_event_sources_event", "event_id"),
+        Index("ix_listening_event_sources_job", "job_id", postgresql_where=text("job_id IS NOT NULL")),
     )
 
 

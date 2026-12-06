@@ -11,7 +11,10 @@ userinfo or an absolute path, so a builder's mistake fails loudly in tests inste
 Real-time events go to the job's owner and the people holding ``migration.manage``; progress is a throttled snapshot
 (at most one per job every :data:`PROGRESS_EVERY_S` seconds, MX39); clients that reconnect refetch the REST state.
 Notifications: one per job event (preview ready, completed, partly completed, failed, review needed, quota reached,
-rollback finished), sent at once (``instant``), linking to the job (``data.job_id``).
+rollback finished), sent at once (``instant``), linking to the job (``data.job_id``). Exports (``export_bundle`` jobs)
+import nothing: they send neither ``migration.completed`` nor ``migration.failed`` and have their own wording
+(:func:`notify_export`: "Your export is ready" or "Export failed", ``data.kind`` ``migration_export``, ``data.event``
+``export_ready``/``export_failed`` and ``data.export_id``, no ``job_id``), linking to the Exports page.
 """
 
 from __future__ import annotations
@@ -59,7 +62,7 @@ REALTIME = (
     "migration.source_updated",  # {source_id, state}
 )
 NOTIFICATIONS = ("preview_ready", "completed", "partially_completed", "failed", "review_needed", "quota_reached",
-                 "rollback_completed")  # fmt: skip
+                 "rollback_completed", "export_ready", "export_failed")  # fmt: skip
 _FORBIDDEN_KEYS = ("path", "relative_path", "url", "base_url", "signed_url", "presigned_url", "token", "secret",
                    "password", "credential", "credentials", "api_key", "apikey", "salt", "authorization",
                    "cookie", "key_hint", "ip_address", "user_agent")  # fmt: skip
@@ -76,7 +79,11 @@ _NOTIFY_TEXT = {
     "review_needed": ("Migration needs your review", "{name}: some items wait for your decision in the review queue."),
     "quota_reached": ("Migration waiting for a limit", "{name}: a limit was reached; the rest waits."),
     "rollback_completed": ("Migration rolled back", "{name}: the rollback finished. Source files were not touched."),
+    "export_ready": ("Your export is ready", "{name} is ready to download on the Exports page until it expires."),
+    "export_failed": ("Export failed", "{name} couldn't be written. Try again from the Exports page."),
 }  # fmt: skip
+_EXPORT_FORMATS = {"bundle": "Your Sonara migration bundle", "json": "Your JSON export", "csv": "Your CSV export",
+                   "m3u8": "Your M3U8 playlist export", "xspf": "Your XSPF playlist export"}  # fmt: skip
 
 
 def _check_value(key: str, value: Any, depth: int = 0) -> Any:
@@ -224,6 +231,30 @@ def source_updated(db: Session, source: MigrationSource) -> None:
             user_ids=audience(db, source.owner_id))  # fmt: skip
 
 
+def notify_export(db: Session, job: MigrationJob, state: str) -> None:
+    """An export job finished: "Your export is ready" (``state`` completed) or "Export failed", to its owner, with
+    ``data = {kind: "migration_export", event: export_ready | export_failed, export_id, format}`` and no ``job_id``:
+    it opens the Exports page, not a migration job. Cancelled or paused exports send nothing."""
+    from sonara.models import MigrationExport
+    from sonara.services.notifications import notify as send
+
+    if job.owner_id is None or state not in ("completed", "failed"):
+        return
+    what = "export_ready" if state == "completed" else "export_failed"
+    raw = (job.params or {}).get("export_id")
+    try:
+        export = db.get(MigrationExport, uuid.UUID(str(raw))) if raw else None
+    except ValueError:
+        export = None
+    if export is None or (what == "export_ready" and export.state != "ready"):
+        return
+    title, body = _NOTIFY_TEXT[what]
+    name = _EXPORT_FORMATS.get(export.format, "Your export")
+    data = clean({"kind": "migration_export", "export_id": export.id, "event": what, "format": export.format})
+    send(db, job.owner_id, "migration", title, body.format(name=name), data=data,
+         group_key=f"migration:export:{export.id}:{what}", instant=True)  # fmt: skip
+
+
 def notify(db: Session, job: MigrationJob, what: str, *, name: str | None = None,
            extra: dict[str, Any] | None = None) -> None:  # fmt: skip
     """One notification about a job to its owner (category ``migration``, sent at once). ``name`` is the plan's or
@@ -244,5 +275,5 @@ def notify(db: Session, job: MigrationJob, what: str, *, name: str | None = None
 
 
 __all__ = ["HOOK", "MAX_IDS", "NOTIFICATIONS", "PROGRESS_EVERY_S", "REALTIME", "audience", "clean", "emit",
-           "job_changed", "job_payload", "managers", "notify", "progress", "publish", "review_changed",
-           "source_updated", "stage_changed", "upload_ready"]  # fmt: skip
+           "job_changed", "job_payload", "managers", "notify", "notify_export", "progress", "publish",
+           "review_changed", "source_updated", "stage_changed", "upload_ready"]  # fmt: skip

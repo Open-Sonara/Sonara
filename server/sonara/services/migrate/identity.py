@@ -1121,12 +1121,24 @@ def _apply_library(ctx: Any, pairs: list[Any]) -> Any:
 def _rollback_library(
     db: Session, job: MigrationJob, entries: list[MigrationJournalEntry], dry_run: bool
 ) -> Any:
-    """Undo what the library category wrote: the service ids it linked to recordings (nothing else is created:
-    mappings are the source's record, reference recordings are shared and inert)."""
+    """Undo what the library category wrote: the service ids it linked to recordings, and a Sonara bundle's
+    recording relationships (the generic rules: removed unless changed or used since; compositions made for them stay,
+    like recordings, listed for review). Mappings are the source's record; reference recordings are shared and
+    inert."""
+    from sonara.services.migrate import rollback
     from sonara.services.migrate.engine import RollbackOutcome
 
     outcome = RollbackOutcome()
+    tally = rollback.Tally()
     for entry in entries:
+        if entry.target_table in ("recording_relationships", "compositions"):
+            savepoint = db.begin_nested() if dry_run else None
+            state = rollback.generic_entry(db, job, entry, tally)
+            if savepoint is not None:
+                savepoint.rollback()
+            {"reverted": outcome.reverted, "kept_modified": outcome.kept_modified,
+             "kept_referenced": outcome.kept_referenced, "review": outcome.review}[state].append(entry.id)  # fmt: skip
+            continue
         if entry.target_table != "track_external_ids" or entry.op != "created":
             outcome.notes.append(f"Nothing to undo for {entry.target_table}.")
             outcome.kept_referenced.append(entry.id)
@@ -1142,14 +1154,22 @@ def _rollback_library(
                 db.execute(delete(TrackExternalId).where(TrackExternalId.provider == provider,
                                                          TrackExternalId.external_id == external_id))  # fmt: skip
             outcome.reverted.append(entry.id)
+    outcome.notes.extend(tally.notes)
     return outcome
+
+
+def _finish_library(sctx: Any) -> None:
+    """After the recordings: a Sonara bundle's recording relationships (``bundles.import_relationships``)."""
+    from sonara.services.migrate import bundles
+
+    bundles.import_relationships(sctx)
 
 
 def _register() -> None:
     from sonara.services.migrate.engine import IDENTITY_BATCH_MAX, register_category
 
     register_category("library", estimate=_estimate_library, match=_match_library, apply=_apply_library,
-                      rollback=_rollback_library, batch_size=IDENTITY_BATCH_MAX)  # fmt: skip
+                      finish=_finish_library, rollback=_rollback_library, batch_size=IDENTITY_BATCH_MAX)  # fmt: skip
 
 
 _register()

@@ -240,9 +240,14 @@ def delete(db: Session, user: User, export: MigrationExport) -> None:
 
 
 def download_path(db: Session, user: User, export: MigrationExport) -> Path:
-    """The ready export's file (404 when expired or someone else's; 409 while it's being written)."""
-    if export.owner_id != user.id and not user.has_permission("migration.manage"):
-        raise NotFound("Export not found.")
+    """The ready export's file (404 when expired; 409 while it's being written). A personal export holds its owner's
+    full history and playlists, so only its owner downloads it (administrators may list and delete it, 403); a server
+    export: its owner or ``migration.manage``."""
+    if export.owner_id != user.id:
+        if not user.has_permission("migration.manage"):
+            raise NotFound("Export not found.")
+        if export.scope == "personal":
+            raise Forbidden("Only the person who made a personal export can download it.")
     if export.state in ("queued", "running"):
         raise Conflict("This export isn't ready yet.", details={"reason": "not_ready", "state": export.state})
     if (
@@ -437,17 +442,27 @@ def write_m3u8(db: Session, playlist: Playlist, out_text: IO[str], options: dict
     for entry, track, audio in _entries(db, playlist.id):
         checker.tick()
         artist, title = _label(track, entry)
-        label = _one_line(f"{artist} - {title}" if artist else title)
         location = _location(audio, options)
+        duration = track.duration_ms if track is not None else None
+        out_text.write(m3u8_entry(artist, title, duration, location, in_library=track is not None))
         if location is None:
             missing += 1
-            reason = "not in this library" if track is None else "no audio file"
-            out_text.write(f"# Missing: {label} ({reason})\n")
-            continue
-        seconds = round(track.duration_ms / 1000) if track is not None and track.duration_ms else -1
-        out_text.write(f"#EXTINF:{seconds},{label}\n{_one_line(location)}\n")
-        written += 1
+        else:
+            written += 1
     return {"entries": written, "missing": missing}
+
+
+def m3u8_entry(
+    artist: str, title: str, duration_ms: int | None, location: str | None, *, in_library: bool
+) -> str:
+    """One M3U8 entry: ``#EXTINF`` and its location, or a ``# Missing:`` comment line when there's no file to point
+    at (never dropped, MD41). Shared with the single-playlist download (``playlists.export_playlist``)."""
+    label = _one_line(f"{artist} - {title}" if artist else title)
+    if location is None:
+        reason = "not in this library" if not in_library else "no audio file"
+        return f"# Missing: {label} ({reason})\n"
+    seconds = round(duration_ms / 1000) if duration_ms else -1
+    return f"#EXTINF:{seconds},{label}\n{_one_line(location)}\n"
 
 
 def _uri(location: str, options: dict[str, Any]) -> str:

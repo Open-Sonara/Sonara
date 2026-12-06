@@ -15,12 +15,21 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+# a rating mapping's destination is the rated track; a favorite mapping's is the favorited track, album or artist
+# (``details.kind`` says which), so both follow the surviving row too
+_FAVORITE = (
+    "UPDATE migration_source_mappings SET dest_id = :t, updated_at = now() "
+    "WHERE dest_type = 'favorite' AND dest_id = :s AND details->>'kind' = :k"
+)
 _TRACK = (
     "UPDATE migration_source_mappings SET dest_id = :t, updated_at = now() WHERE dest_type = 'track' AND dest_id = :s",
+    "UPDATE migration_source_mappings SET dest_id = :t, updated_at = now() WHERE dest_type = 'rating' AND dest_id = :s",
+    _FAVORITE,
     "UPDATE imported_play_statistics SET track_id = :t, updated_at = now() WHERE track_id = :s",
 )
 _ENTITY = (
     "UPDATE migration_source_mappings SET dest_id = :t, updated_at = now() WHERE dest_type = :k AND dest_id = :s",
+    _FAVORITE,
 )
 
 

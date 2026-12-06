@@ -437,8 +437,9 @@ def create_job(db: Session, plan: MigrationPlan, by: User, *, kind: str = "impor
         raise Conflict(
             "This source is disconnected. Connect it again first.", details={"reason": "disconnected"}
         )
-    if not sources.can_use(by, source):
-        raise Forbidden("Only an administrator can migrate from this source.")
+    sources.require_use(by, source)
+    if source.scope == "personal" and plan.owner_id != source.owner_id:
+        raise Forbidden("A personal source imports only into the account of the person who connected it.")
     if not plans.enabled_categories(plan):
         raise ValidationFailed({"categories": ["choose at least one kind of data to import"]})
     values = {"id": uuid.uuid4(), "plan_id": plan.id, "source_id": source.id, "owner_id": plan.owner_id,
@@ -487,9 +488,18 @@ def can_control(user: User, job: MigrationJob) -> None:
         raise NotFound("Migration not found.")
 
 
+def _require_runner(db: Session, user: User, job: MigrationJob) -> None:
+    """Making a job read its source (preview, approve, start, resume, retry): :func:`can_control`, and for a personal
+    source only its owner (``sources.can_use``; administrators may pause, cancel and roll it back, never run it)."""
+    can_control(user, job)
+    source = db.get(MigrationSource, job.source_id) if job.source_id else None
+    if source is not None and job.kind in ("import", "sync"):
+        sources.require_use(user, source)
+
+
 def request_preview(db: Session, job: MigrationJob, by: User) -> MigrationJob:
     """Make the preview again (it expired, or the plan changed): back to ``queued`` for a new dry run."""
-    can_control(by, job)
+    _require_runner(db, by, job)
     if job.state != "ready" and not (
         job.state == "queued" and job.step in ("validate", "discover", "preview")
     ):
@@ -518,7 +528,10 @@ def _set_step(db: Session, job: MigrationJob, step: str) -> None:
     events.job_changed(db, job)
 
 
-def _scopes_for_plan(db: Session, plan: MigrationPlan, owner_id: uuid.UUID | None) -> list[UserScope]:
+def _scopes_for_plan(db: Session, plan: MigrationPlan, source: MigrationSource,
+                     owner_id: uuid.UUID | None) -> list[UserScope]:  # fmt: skip
+    if source.scope == "personal":  # its owner's own data, never anyone else's account (decisions §2)
+        return [UserScope("", source.owner_id)]
     rows = [m for m in plans.user_mappings(db, plan) if m.action != "exclude"]
     if not rows:
         return [UserScope("", owner_id)]
@@ -591,7 +604,7 @@ def _preview(db: Session, job: MigrationJob) -> None:
     report = sources.capabilities(db, owner, source)
     _set_step(db, job, "preview")
     cfg = settings(db)
-    users = _scopes_for_plan(db, plan, job.owner_id)
+    users = _scopes_for_plan(db, plan, source, job.owner_id)
     categories: dict[str, Any] = {}
     unsupported: list[dict[str, Any]] = []
     destructive: list[dict[str, Any]] = []
@@ -639,6 +652,12 @@ def _preview(db: Session, job: MigrationJob) -> None:
                  "unmatched": totals.get("unmatched", 0), "conflicts": totals.get("conflicts", 0),
                  "unsupported": len(unsupported), "destructive": len(destructive), "expires_at": expires},
                 source=source)  # fmt: skip
+    if job.kind == "sync" and ((job.params or {}).get("sync") or {}).get("scheduled"):
+        from sonara.services.migrate import sync
+
+        # a scheduled sync's standing approval, wherever its preview ran (a person decides what it can't approve)
+        if sync.auto_approve(db, job) == "started":
+            return
     events.notify(db, job, "preview_ready", name=plan.name)
     events.job_changed(db, job)
 
@@ -686,11 +705,11 @@ def check_fresh(db: Session, job: MigrationJob, plan: MigrationPlan, source: Mig
 
 
 def can_approve(user: User, job: MigrationJob, source: MigrationSource) -> bool:
-    """Personal sources: their owner (``migration.use``); everything else: ``migration.manage``. Flow never approves
-    (there is no Flow action for it, MX57)."""
-    if user.has_permission("migration.manage"):
-        return True
-    return source.scope == "personal" and job.owner_id == user.id and user.has_permission("migration.use")
+    """Personal sources: their owner (``migration.use``), administrators included; everything else:
+    ``migration.manage``. Flow never approves (there is no Flow action for it, MX57)."""
+    if source.scope == "personal":
+        return job.owner_id == user.id == source.owner_id and user.has_permission("migration.use")
+    return user.has_permission("migration.manage")
 
 
 def _policy(db: Session, by: User, plan: MigrationPlan, override: dict[str, Any] | None) -> dict[str, Any]:
@@ -702,7 +721,10 @@ def _policy(db: Session, by: User, plan: MigrationPlan, override: dict[str, Any]
     return policy
 
 
-def _materialize_users(db: Session, plan: MigrationPlan, by: User, job: MigrationJob) -> list[UserScope]:
+def _materialize_users(db: Session, plan: MigrationPlan, source: MigrationSource, by: User,
+                       job: MigrationJob) -> list[UserScope]:  # fmt: skip
+    if source.scope == "personal":
+        return [UserScope("", source.owner_id)]
     mappings = plans.user_mappings(db, plan)
     if not mappings:
         return [UserScope("", job.owner_id)]
@@ -758,7 +780,7 @@ def approve(db: Session, job: MigrationJob, by: User, *, confirm_destructive: bo
             "The migration can't start yet.", details={"reason": "approval_refused", "problems": problems}
         )
     policy = _policy(db, by, plan, automation_policy)
-    scopes = _materialize_users(db, plan, by, job)
+    scopes = _materialize_users(db, plan, source, by, job)
     now = utcnow()
     job.params = {**(job.params or {}),
                   "users": [{"source_user_id": s.source_user_id, "user_id": str(s.user_id) if s.user_id else None}
@@ -783,7 +805,7 @@ def approve(db: Session, job: MigrationJob, by: User, *, confirm_destructive: bo
 
 def start(db: Session, job: MigrationJob, by: User) -> MigrationJob:
     """Start an approved job that waits paused (Flow's "start an approved migration"). Never approves."""
-    can_control(by, job)
+    _require_runner(db, by, job)
     if job.approved_at is None:
         raise Conflict("This migration hasn't been approved by a person.", details={"reason": "not_approved"})
     return resume(db, job, by)
@@ -812,10 +834,11 @@ def pause(db: Session, job: MigrationJob, by: User) -> MigrationJob:
 def resume(db: Session, job: MigrationJob, by: User | None = None) -> MigrationJob:
     """Queue a paused job again; it continues from its last checkpoint."""
     if by is not None:
-        can_control(by, job)
+        _require_runner(db, by, job)
     if job.state != "paused":
         raise Conflict("Only paused migrations can be resumed.", details={"state": job.state})
     job.state, job.worker_id, job.heartbeat_at = "queued", None, None
+    _unpark(job)
     db.flush()
     _enqueue(db, job)
     events.emit(db, "migration.resumed", job)
@@ -841,7 +864,7 @@ def cancel(db: Session, job: MigrationJob, by: User) -> MigrationJob:
 def retry(db: Session, job: MigrationJob, by: User) -> MigrationJob:
     """Run the categories that failed or had item failures again (writers are idempotent: what was imported is
     recognized through mappings). Only for finished import and sync jobs with failures."""
-    can_control(by, job)
+    _require_runner(db, by, job)
     if job.kind not in ("import", "sync") or job.state not in ("completed_with_errors", "failed"):
         raise Conflict(
             "Only migrations that finished with errors can be retried.", details={"state": job.state}
@@ -876,6 +899,7 @@ def wake(db: Session, job: MigrationJob) -> bool:
     if job.state != "waiting":
         return False
     job.state, job.waiting_for, job.next_attempt_at, job.worker_id = "queued", None, None, None
+    _unpark(job)
     db.flush()
     _enqueue(db, job)
     events.emit(db, "migration.resumed", job)
@@ -1351,16 +1375,30 @@ def _too_many_running(db: Session, job: MigrationJob) -> bool:
 
 
 def _park(db: Session, job: MigrationJob, reason: str, retry_at: datetime | None, detail: str | None) -> None:
+    """Park a job ``waiting``. The hook event (and, for a limit, the notification) goes out only when the wait is new:
+    a step polling the same wait again (a storage copy, a scan, a full location) parks silently (``intent.parked``,
+    cleared by :func:`wake` and :func:`resume`)."""
+    text_ = safe_message(detail, 300) if detail else None
+    intent = dict(job.intent or {})
+    same = intent.get("parked") == {"reason": reason, "detail": text_}
     job.state, job.waiting_for, job.next_attempt_at, job.worker_id = "waiting", reason, retry_at, None
-    if detail:
-        job.intent = {**(job.intent or {}), "waiting_detail": safe_message(detail, 300)}
+    intent["parked"] = {"reason": reason, "detail": text_}
+    if text_:
+        intent["waiting_detail"] = text_
+    job.intent = intent
     db.flush()
-    if reason in ("quota", "budget"):
-        events.emit(db, "migration.quota_reached", job, {"quota": reason})
-        events.notify(db, job, "quota_reached")
-    else:
-        events.emit(db, "migration.paused", job, {"reason": reason})
+    if not same:
+        if reason in ("quota", "budget"):
+            events.emit(db, "migration.quota_reached", job, {"quota": reason})
+            events.notify(db, job, "quota_reached")
+        else:
+            events.emit(db, "migration.paused", job, {"reason": reason})
     events.job_changed(db, job)
+
+
+def _unpark(job: MigrationJob) -> None:
+    if (job.intent or {}).get("parked"):
+        job.intent = {k: v for k, v in (job.intent or {}).items() if k != "parked"}
 
 
 def run(job_id: uuid.UUID, *, worker_id: str | None = None) -> str:
@@ -1508,10 +1546,16 @@ def _finalize(db: Session, job: MigrationJob) -> str:
     payload = {"imported": int(totals.get("imported", 0)), "matched": int(totals.get("matched", 0)),
                "skipped": int(totals.get("skipped", 0))}  # fmt: skip
     if job.kind == "sync" and state != "failed":
+        removed = int(
+            (job.counters or {}).get("removed_at_source", 0)
+        )  # reports.build counts them at finalize
         events.emit(db, "migration.sync_completed", job, {"imported": payload["imported"], "updated": 0,
-                                                          "removed_at_source": 0}, source=source)  # fmt: skip
+                                                          "removed_at_source": removed}, source=source)  # fmt: skip
     if job.kind == "rollback":
         pass  # MP's runner sends migration.rollback_completed with its counts
+    elif job.kind == "export_bundle":
+        # an export imports nothing: no migration.completed, and its own wording linking to the Exports page
+        events.notify_export(db, job, state)
     elif state == "completed":
         events.emit(
             db,
@@ -1550,8 +1594,11 @@ def _fail(job_id: uuid.UUID, error: str) -> None:
                    .values(state="failed", error=error, finished_at=utcnow(), worker_id=None))  # fmt: skip
         job = db.get(MigrationJob, job_id)
         if job is not None and job.state == "failed":
-            events.emit(db, "migration.failed", job, {"step": job.step, "error": error})
-            events.notify(db, job, "failed")
+            if job.kind == "export_bundle":
+                events.notify_export(db, job, "failed")
+            else:
+                events.emit(db, "migration.failed", job, {"step": job.step, "error": error})
+                events.notify(db, job, "failed")
             events.job_changed(db, job)
 
 
@@ -1573,8 +1620,11 @@ def reconcile(db: Session) -> int:
         elif job.attempts >= MAX_ATTEMPTS:
             job.state, job.worker_id, job.finished_at = "failed", None, now
             job.error = "The worker stopped too many times."
-            events.emit(db, "migration.failed", job, {"step": job.step, "error": job.error})
-            events.notify(db, job, "failed")
+            if job.kind == "export_bundle":
+                events.notify_export(db, job, "failed")
+            else:
+                events.emit(db, "migration.failed", job, {"step": job.step, "error": job.error})
+                events.notify(db, job, "failed")
         else:
             job.state, job.worker_id, job.heartbeat_at = "queued", None, now
             _enqueue(db, job)

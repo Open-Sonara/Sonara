@@ -6,7 +6,9 @@ A plan belongs to the person who made it and names one source. ``categories`` ho
 ``automation_policy`` (``{mode, workflow_ids}``) and ``sync`` (``{mode: manual|scheduled, interval_hours}``) the
 policies. :func:`validate` normalizes and checks all of it against who the person is: someone with only
 ``migration.use`` plans personal categories from their own personal sources into their own account; media modes,
-library-wide tags, other people's data (user mappings) and server sources need ``migration.manage``.
+library-wide tags, other people's data (user mappings) and server sources need ``migration.manage``. A personal
+source is planned only by its owner, administrators included, and imports only into that account: another person's
+data comes in only through a server source and an explicit user mapping (decisions §2/§17).
 
 The preview fingerprint covers :func:`config_document` (everything that changes what a run would do), so changing a
 plan after its preview makes the preview stale. User mappings are never made automatically from names (MX45): the
@@ -219,12 +221,12 @@ def create(db: Session, user: User, *, source_id: uuid.UUID, name: str | None = 
            playlist_conflict: str = "separate", automation_policy: dict[str, Any] | None = None,
            sync: dict[str, Any] | None = None, template_ref: str | None = None,
            wizard_step: str | None = None) -> MigrationPlan:  # fmt: skip
-    """A new draft plan for a source the person may use."""
+    """A new draft plan for a source the person may use (``sources.can_use``: a personal source only by its owner,
+    administrators included; a server source by ``migration.manage``)."""
+    from sonara.services.migrate import sources
     from sonara.services.migrate.base import settings
 
-    source = _source_for(db, user, source_id)
-    if source.owner_id != user.id and not _manage(user):
-        raise Forbidden("You can only plan migrations from your own sources.")
+    source = sources.require_use(user, _source_for(db, user, source_id))
     plan = MigrationPlan(
         owner_id=user.id, source_id=source.id, name=plain_text(name or source.name, 200) or "Migration"
     )
@@ -248,6 +250,7 @@ def update(db: Session, user: User, plan: MigrationPlan, **fields: Any) -> Migra
     if plan.source_id is None:
         raise Conflict("This plan's source was removed.", details={"reason": "no_source"})
     source = _source_for(db, user, plan.source_id)
+    _require_planner(user, plan, source)
     if "name" in fields and fields["name"] is not None:
         plan.name = plain_text(fields.pop("name"), 200) or plan.name
     fields.pop("name", None)
@@ -260,6 +263,16 @@ def update(db: Session, user: User, plan: MigrationPlan, **fields: Any) -> Migra
     _apply(db, user, plan, source, **{k: v for k, v in fields.items() if v is not None})
     db.flush()
     return plan
+
+
+def _require_planner(user: User, plan: MigrationPlan, source: MigrationSource) -> None:
+    """A plan from a personal source is changed only by that source's owner (whose account it imports into); one from
+    a server source by its owner or a manager (``update`` checked that)."""
+    from sonara.services.migrate import sources
+
+    sources.require_use(user, source)
+    if source.scope == "personal" and plan.owner_id != source.owner_id:
+        raise Forbidden("A personal source imports only into the account of the person who connected it.")
 
 
 def _apply(db: Session, user: User, plan: MigrationPlan, source: MigrationSource, **fields: Any) -> None:
@@ -348,6 +361,10 @@ def set_user_mapping(db: Session, user: User, plan: MigrationPlan, *, source_use
     automatic. Two source accounts onto one Sonara account is a conflict the wizard shows (MX's ``accounts``)."""
     if not _manage(user):
         raise Forbidden("Only an administrator can map other people's accounts.")
+    source = db.get(MigrationSource, plan.source_id) if plan.source_id else None
+    if source is None or source.scope != "server":
+        raise ValidationFailed({"source_user_id": ["only a server source has other people's accounts to map: a "
+                                                   "personal source imports into its owner's account"]})  # fmt: skip
     if action not in USER_MAPPING_ACTIONS:
         raise ValidationFailed({"action": [f"one of {', '.join(USER_MAPPING_ACTIONS)}"]})
     key = plain_text(source_user_id, 255)

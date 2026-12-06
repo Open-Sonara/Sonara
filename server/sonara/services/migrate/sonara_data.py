@@ -26,6 +26,7 @@ from sonara.models import (
     Album,
     Artist,
     Collection,
+    Composition,
     FlowWorkflow,
     ImportedPlayStatistic,
     ListeningEvent,
@@ -155,13 +156,16 @@ class WorkflowRecord:
 
 @dataclass(slots=True)
 class RelationshipRecord:
-    """A confirmed recording relationship (live, remix, cover…) between two recordings."""
+    """A confirmed recording relationship (§48): ``derived_from`` another recording (``related``: remix, nightcore,
+    edit…) or ``recording_of`` a composition (``composition``: its title, original artist, MusicBrainz work id and
+    ISWC, so the importing server finds or creates it)."""
 
     source_id: str
     kind: str
     track: rec.TrackRecord
     related: rec.TrackRecord | None = None
     origin: str = "auto"
+    composition: dict[str, str] | None = None
 
 
 def qualify(instance: str, local_id: Any) -> str:
@@ -370,12 +374,32 @@ class Reader:
         ).all()  # fmt: skip
         origins = self.origins("smart_playlist", [p.id for p, _ in rows])
         for playlist, smart in rows:
-            rules = {"rules": smart.rules, "sort": smart.sort, "sort_direction": smart.sort_direction,
+            rules = {"rules": self._labelled(smart.rules), "sort": smart.sort, "sort_direction": smart.sort_direction,
                      "limit_tracks": smart.limit_tracks, "limit_minutes": smart.limit_minutes,
                      "distinct_recordings": smart.distinct_recordings}  # fmt: skip
             yield rec.SmartPlaylistRecord(source_id=self.sid("smart_playlist", playlist.id, origins),
                                           name=playlist.name, format="sonara", rules=rules,
                                           items=self._items(playlist.id), created_at=playlist.created_at)  # fmt: skip
+
+    def _labelled(self, tree: Any, depth: int = 0) -> Any:
+        """The rule tree with a ``label`` (the genre, tag or mood name, the artist's name, the album's title) on each
+        condition naming a row by id, so the importing server can look the row up by name (``smart._relink``)."""
+        from sonara.services.migrate import smart
+
+        if not isinstance(tree, dict) or depth > 16:
+            return tree
+        if isinstance(tree.get("rules"), list):
+            return {**tree, "rules": [self._labelled(item, depth + 1) for item in tree["rules"]]}
+        name = str(tree.get("field"))
+        if name not in smart._ID_FIELDS:
+            return tree
+        try:
+            ident = uuid.UUID(str(tree.get("value")))
+        except ValueError:
+            return tree
+        row = self.db.get(smart._id_model(name), ident)
+        label = (getattr(row, "name", None) or getattr(row, "title", None)) if row is not None else None
+        return {**tree, "label": label} if isinstance(label, str) and label else tree
 
     def favorites(self, user_id: uuid.UUID) -> Iterator[rec.FavoriteRecord]:
         """Track, album and artist favorites (playlist favorites have no portable form and are left out)."""
@@ -659,13 +683,19 @@ class Reader:
             tracks = self.tracks(
                 [r.track_id for r in chunk] + [r.related_track_id for r in chunk if r.related_track_id]
             )
+            works = {c.id: c for c in self.db.scalars(select(Composition).where(in_values(
+                Composition.id, [r.composition_id for r in chunk if r.composition_id] or [uuid.uuid4()])))}  # fmt: skip
             for row in chunk:
                 track = tracks.get(row.track_id)
                 if track is None:
                     continue
+                work = works.get(row.composition_id) if row.composition_id else None
+                composition = {k: str(v) for k, v in (("title", work.title), ("original_artist", work.original_artist_name),
+                                                       ("musicbrainz_work_id", work.musicbrainz_work_id),
+                                                       ("iswc", work.iswc)) if v} if work is not None else None  # fmt: skip
                 yield RelationshipRecord(source_id=qualify(self.instance, row.id), kind=row.kind, track=track,
                                          related=tracks.get(row.related_track_id) if row.related_track_id else None,
-                                         origin=row.origin)  # fmt: skip
+                                         origin=row.origin, composition=composition)  # fmt: skip
 
     def lyrics(self) -> Iterator[LyricsRecord]:
         """Lyrics people entered or shared through LRCLIB (embedded and sidecar lyrics stay with their files)."""

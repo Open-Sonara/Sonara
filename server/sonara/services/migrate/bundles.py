@@ -15,8 +15,9 @@ handlers, Flow workflows imported turned off).
   records of ``sonara_data``), source ids origin-qualified (``<instance>:<id>``). In server bundles personal
   categories are per account: ``data/<category>/<account id>.jsonl``, with the accounts in ``users.jsonl`` (names
   and email, never passwords).
-- ``data/relationships.jsonl`` (server bundles with the catalog): confirmed recording relationships. They travel
-  but aren't imported yet (nothing writes them on the other side; the preview says so).
+- ``data/relationships.jsonl`` (server bundles with the catalog): confirmed recording relationships (§48), a
+  ``recording_of`` link with its composition's title, original artist, MusicBrainz work id and ISWC. The library
+  step imports them last (:func:`import_relationships`).
 - ``media/<file id>.<ext>`` (server bundles, ``migration.manage``): audio files streamed from Sonara Storage with
   their sha256. Importing them isn't built: copy the folder into a library folder and scan it; recordings then
   match by checksum, MusicBrainz id or ISRC.
@@ -855,6 +856,146 @@ def _apply_settings(sctx: engine.StageContext, records: list[Any]) -> engine.Bat
     return result
 
 
+RELATIONSHIP_PAGE = 500
+
+
+def import_relationships(sctx: engine.StageContext) -> None:
+    """The library step's last part for a Sonara bundle: its confirmed recording relationships (§48) between
+    recordings this server has, written through the versions service (``add_relationship``: confirmed, announced,
+    audited) and journaled, so a rollback removes them. A relationship this server already has (confirmed, suggested
+    or rejected by someone) is left as it is, so importing twice adds nothing. A ``recording_of`` link finds its
+    composition by MusicBrainz work id, ISWC, or title and original artist, and creates it when there's none (a
+    rollback keeps compositions, like recordings, and lists them for review)."""
+    from sonara.services.migrate.adapters.sonara_bundle import _bundle_path
+
+    if sctx.source.adapter != "sonara_bundle":
+        return
+    path = _bundle_path(sctx.adapter_ctx)
+    if path is None:
+        return
+    manifest = read_manifest(
+        path, verify=False
+    )  # validated before the job started; the member is verified below
+    member = manifest.member_for("relationships", "")
+    if member is None:
+        return
+    owner = sctx.db.get(User, sctx.job.owner_id)
+    if owner is None:
+        return
+    result = engine.BatchResult()
+    batch: list[RelationshipRecord] = []
+    for _, raw in member_lines(path, member, manifest.members[member]):
+        record = parse("relationships", raw)
+        if not isinstance(record, RelationshipRecord):
+            result.fail("relationship", str(record) or "not a recording relationship", "RelationshipRecord")
+            continue
+        batch.append(record)
+        if len(batch) >= RELATIONSHIP_PAGE:
+            _relationships(sctx, owner, batch, result)
+            batch = []
+    if batch:
+        _relationships(sctx, owner, batch, result)
+    engine._count(sctx.stage, {"imported": result.imported, "skipped": result.skipped, "failed": result.failed,
+                               "duplicates_prevented": result.duplicates_prevented})  # fmt: skip
+    engine._keep_failures(sctx.stage, result.failures)
+    sctx.db.flush()
+
+
+def _relationships(sctx: engine.StageContext, owner: User, records: list[RelationshipRecord],
+                   result: engine.BatchResult) -> None:  # fmt: skip
+    from sonara.models import RecordingRelationship
+    from sonara.services.versions import service as versions
+
+    db = sctx.db
+    found = _resolve(sctx, [r.track for r in records])
+    others = iter(_resolve(sctx, [r.related for r in records if r.related is not None]))
+    for record, resolution in zip(records, found, strict=True):
+        other = _usable(next(others)) if record.related is not None else None
+        track_id = _usable(resolution)
+        if record.kind not in ("recording_of", "derived_from") or track_id is None:
+            result.skipped += 1  # a recording this server doesn't have (or a kind it doesn't know)
+            continue
+        composition_id: uuid.UUID | None = None
+        query = select(RecordingRelationship.id).where(RecordingRelationship.track_id == track_id,
+                                                       RecordingRelationship.kind == record.kind)  # fmt: skip
+        if record.kind == "derived_from":
+            if other is None or other == track_id:
+                result.skipped += 1
+                continue
+            query = query.where(RecordingRelationship.related_track_id == other)
+        else:
+            composition_id = _composition(sctx, owner, record.composition or {})
+            if composition_id is None:
+                result.skipped += 1
+                continue
+            query = query.where(RecordingRelationship.composition_id == composition_id)
+        if db.scalar(query.limit(1)) is not None:
+            result.duplicates_prevented += 1
+            continue
+        track = db.get(Track, track_id)
+        if track is None:
+            result.skipped += 1
+            continue
+        try:
+            with db.begin_nested():
+                row = versions.add_relationship(db, owner, track, kind=record.kind, composition_id=composition_id,
+                                                related_track_id=other if record.kind == "derived_from" else None)  # fmt: skip
+        except ValidationFailed:
+            result.fail(
+                record.source_id, "the relationship would make a derivation loop here", "RelationshipRecord"
+            )
+            continue
+        row.method = "migration"
+        db.flush()
+        sctx.journal("created", "recording_relationships", row.id)
+        result.imported += 1
+
+
+def _composition(sctx: engine.StageContext, owner: User, info: dict[str, str]) -> uuid.UUID | None:
+    """The composition a ``recording_of`` link names: by MusicBrainz work id, then ISWC, then the same title and
+    original artist (only when exactly one matches); created (and journaled) when this server has none."""
+    from sonara.models import Composition
+    from sonara.services.library.text import fold
+    from sonara.services.versions import detect
+    from sonara.services.versions import service as versions
+
+    db = sctx.db
+    title = (info.get("title") or "").strip()[:500]
+    if not title:
+        return None
+    try:
+        work = uuid.UUID(info["musicbrainz_work_id"]) if info.get("musicbrainz_work_id") else None
+    except ValueError:
+        work = None
+    if work is not None:
+        found: uuid.UUID | None = db.scalar(
+            select(Composition.id).where(Composition.musicbrainz_work_id == work)
+        )
+        if found is not None:
+            return found
+    iswc = (info.get("iswc") or "").strip()[:15] or None
+    if iswc is not None:
+        ids = list(db.scalars(select(Composition.id).where(Composition.iswc == iswc).limit(2)))
+        if len(ids) == 1:
+            return ids[0]
+    artist = (info.get("original_artist") or "").strip()[:500] or None
+    rows = db.execute(select(Composition.id, Composition.original_artist_name)
+                      .where(Composition.title_normalized == detect.title_key(title)).limit(20)).all()  # fmt: skip
+    same: list[uuid.UUID] = [r.id for r in rows if fold(r.original_artist_name or "") == fold(artist or "")]
+    if len(same) == 1:
+        return same[0]
+    if same:
+        return None  # several compositions fit: not guessed
+    with db.begin_nested():
+        row = versions.create_composition(
+            db, owner, title=title, original_artist=artist, musicbrainz_work_id=work
+        )
+    row.iswc = iswc
+    db.flush()
+    sctx.journal("created", "compositions", row.id)
+    return row.id
+
+
 def _rollback_generic(
     db: Session, job: MigrationJob, entries: list[Any], dry_run: bool
 ) -> engine.RollbackOutcome:
@@ -889,5 +1030,5 @@ engine.register_category(
 
 __all__ = ["BUNDLE_FORMAT", "FORMAT_VERSION", "LIMITS", "MANIFEST", "RECORD_TYPES", "SCOPE_CATEGORIES", "SUFFIX",
            "BundleManifest", "LyricsRecord", "MusicVideoRecord", "PreferencesRecord", "SettingsRecord",
-           "WorkflowRecord", "clean_options", "member_lines", "parse", "read_manifest", "request_export",
-           "run_export_job", "write_bundle"]  # fmt: skip
+           "WorkflowRecord", "clean_options", "import_relationships", "member_lines", "parse", "read_manifest",
+           "request_export", "run_export_job", "write_bundle"]  # fmt: skip

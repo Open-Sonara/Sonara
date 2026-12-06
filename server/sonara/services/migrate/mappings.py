@@ -4,7 +4,9 @@ user, with decisions that stick across runs.
 A mapping is keyed by ``(source_id, source_user_id, entity_type, source_entity_id)``: ids are the source's own, scoped
 to the source (two installations never share one; MD8), and ``source_user_id`` is ``''`` for library entities.
 ``dest_type``/``dest_id`` name the Sonara row (no foreign key: many tables, and a mapping must outlive what it points
-to), ``external_recording_id`` the reference-only recording of something without a file.
+to), ``external_recording_id`` the reference-only recording of something without a file. A source id longer than the
+column (512 characters) is stored as ``sha256:<hex>`` of the whole id (:func:`source_key`), on writes and lookups
+alike, so two long ids never collide by truncation.
 
 **Sticky decisions.** Once a person decided (``decision``: ``confirmed``, ``rejected``, ``separate`` or ``skip``),
 automatic matching never changes the mapping's destination or state again: :func:`upsert` and :func:`upsert_many`
@@ -38,6 +40,7 @@ from sonara.models.migrate import MAPPING_DECISIONS, MAPPING_ENTITY_TYPES, MAPPI
 from sonara.services.migrate.journal import jsonable
 
 CHUNK = 1000
+KEY_MAX = 512  # migration_source_mappings.source_entity_id
 # what a decision leaves a mapping's state at
 _DECIDED_STATE = {"confirmed": "verified", "rejected": "rejected", "separate": "unmatched", "skip": "skipped"}
 
@@ -60,6 +63,15 @@ class MappingWrite:
 
     def key(self) -> tuple[str, str, str]:
         return (self.source_user_id, self.entity_type, self.source_entity_id)
+
+
+def source_key(source_entity_id: str) -> str:
+    """A source entity id as mappings store it: as given up to :data:`KEY_MAX` characters, else ``sha256:<hex>`` of
+    the whole id. Used on every write and lookup here; callers keep passing the source's own id."""
+    value = str(source_entity_id)
+    if len(value) <= KEY_MAX:
+        return value
+    return "sha256:" + hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _check(entity_type: str, state: str, method: str | None) -> None:
@@ -103,21 +115,25 @@ def get(db: Session, source_id: uuid.UUID, entity_type: str, source_entity_id: s
     return db.scalar(select(MigrationSourceMapping).where(
         MigrationSourceMapping.source_id == source_id, MigrationSourceMapping.source_user_id == source_user_id,
         MigrationSourceMapping.entity_type == entity_type,
-        MigrationSourceMapping.source_entity_id == source_entity_id))  # fmt: skip
+        MigrationSourceMapping.source_entity_id == source_key(source_entity_id)))  # fmt: skip
 
 
 def get_many(db: Session, source_id: uuid.UUID, entity_type: str, source_entity_ids: Iterable[str], *,
              source_user_id: str = "") -> dict[str, MigrationSourceMapping]:  # fmt: skip
-    """Mappings by source entity id for a batch (one query per 1,000 ids)."""
-    ids = list(dict.fromkeys(source_entity_ids))
+    """Mappings by source entity id (the ids as given) for a batch (one query per 1,000 ids)."""
+    keys: dict[str, list[str]] = {}
+    for given in dict.fromkeys(source_entity_ids):
+        keys.setdefault(source_key(given), []).append(given)
+    stored = list(keys)
     out: dict[str, MigrationSourceMapping] = {}
-    for start in range(0, len(ids), CHUNK):
-        chunk = ids[start : start + CHUNK]
+    for start in range(0, len(stored), CHUNK):
+        chunk = stored[start : start + CHUNK]
         for row in db.scalars(select(MigrationSourceMapping).where(
                 MigrationSourceMapping.source_id == source_id, MigrationSourceMapping.source_user_id == source_user_id,
                 MigrationSourceMapping.entity_type == entity_type,
                 in_values(MigrationSourceMapping.source_entity_id, chunk))):  # fmt: skip
-            out[row.source_entity_id] = row
+            for given in keys.get(row.source_entity_id, ()):
+                out[given] = row
     return out
 
 
@@ -164,11 +180,14 @@ def upsert_many(db: Session, source_id: uuid.UUID, writes: Sequence[MappingWrite
     """Create or refresh mappings in bulk (one statement per 1,000). Undecided mappings take the new destination,
     state, confidence and method; decided ones keep theirs and only refresh ``source_hash``, ``details`` (merged),
     ``last_synced_at`` and ``removed_at``. Returns the mapping id per ``(source_user_id, entity_type,
-    source_entity_id)``."""
+    source_entity_id)`` as given (and as stored, when :func:`source_key` hashed a long id)."""
     unique: dict[tuple[str, str, str], MappingWrite] = {}
+    given: dict[tuple[str, str, str], set[tuple[str, str, str]]] = {}
     for write in writes:
         _check(write.entity_type, write.state, write.method)
-        unique[write.key()] = write  # the last write of a key wins (one statement can't touch a row twice)
+        stored = (write.source_user_id, write.entity_type, source_key(write.source_entity_id))
+        unique[stored] = write  # the last write of a key wins (one statement can't touch a row twice)
+        given.setdefault(stored, set()).add(write.key())
     now = utcnow()
     ids: dict[tuple[str, str, str], uuid.UUID] = {}
     items = list(unique.values())
@@ -176,7 +195,7 @@ def upsert_many(db: Session, source_id: uuid.UUID, writes: Sequence[MappingWrite
     for start in range(0, len(items), CHUNK):
         chunk = items[start : start + CHUNK]
         values = [{"id": uuid.uuid4(), "source_id": source_id, "source_user_id": w.source_user_id,
-                   "entity_type": w.entity_type, "source_entity_id": w.source_entity_id[:512],
+                   "entity_type": w.entity_type, "source_entity_id": source_key(w.source_entity_id),
                    "dest_type": w.dest_type, "dest_id": w.dest_id, "external_recording_id": w.external_recording_id,
                    "state": w.state, "confidence": _confidence(w.confidence), "method": w.method,
                    "source_hash": w.source_hash, "details": jsonable(w.details), "job_id": job_id,
@@ -207,7 +226,10 @@ def upsert_many(db: Session, source_id: uuid.UUID, writes: Sequence[MappingWrite
             },
         ).returning(table.c.id, table.c.source_user_id, table.c.entity_type, table.c.source_entity_id)
         for row in db.execute(upsert):
-            ids[(row.source_user_id, row.entity_type, row.source_entity_id)] = row.id
+            stored = (row.source_user_id, row.entity_type, row.source_entity_id)
+            ids[stored] = row.id
+            for key in given.get(stored, ()):
+                ids[key] = row.id
     return ids
 
 
@@ -258,18 +280,25 @@ def decide(
 
 
 def mark_removed(db: Session, source_id: uuid.UUID, entity_type: str, *, seen_since: datetime,
-                 source_user_id: str | None = None) -> int:  # fmt: skip
+                 source_user_id: str | None = None, category: str | None = None,
+                 untagged: bool = True) -> int:  # fmt: skip
     """After a full reconciliation: mark mappings the source no longer lists (not synced since ``seen_since``) as
-    removed at the source. Nothing in Sonara is deleted (decisions §15). Returns how many were marked."""
+    removed at the source. Nothing in Sonara is deleted (decisions §15). Returns how many were marked.
+
+    ``category``: only mappings that category wrote (``details.category``; two categories share the ``playlist`` and
+    ``monitor`` types), plus those without a category when ``untagged``."""
     query = update(MigrationSourceMapping).where(
         MigrationSourceMapping.source_id == source_id, MigrationSourceMapping.entity_type == entity_type,
         MigrationSourceMapping.removed_at.is_(None),
         (MigrationSourceMapping.last_synced_at.is_(None)) | (MigrationSourceMapping.last_synced_at < seen_since))  # fmt: skip
     if source_user_id is not None:
         query = query.where(MigrationSourceMapping.source_user_id == source_user_id)
+    if category is not None:
+        tag = MigrationSourceMapping.details["category"].astext
+        query = query.where((tag == category) | (tag.is_(None)) if untagged else (tag == category))
     result = db.execute(query.values(removed_at=utcnow()))
     return int(getattr(result, "rowcount", 0) or 0)
 
 
-__all__ = ["MappingWrite", "by_dest", "decide", "get", "get_many", "mark_removed", "settled", "skipped",
-           "source_hash", "upsert", "upsert_many"]  # fmt: skip
+__all__ = ["KEY_MAX", "MappingWrite", "by_dest", "decide", "get", "get_many", "mark_removed", "settled", "skipped",
+           "source_hash", "source_key", "upsert", "upsert_many"]  # fmt: skip

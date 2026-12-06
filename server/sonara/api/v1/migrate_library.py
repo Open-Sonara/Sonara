@@ -21,7 +21,7 @@ router = migration_router()
 def migration_source_columns(source_id: uuid.UUID, db: DB, user: Migrator) -> dict[str, Any]:
     """``{files: [{upload_id, name, delimiter, headers, preset, columns, unused, known_columns, missing_title, sample}
     | {upload_id, name, error}]}`` for the source's CSV/TSV uploads (other adapters: an empty list)."""
-    source = sources.get_for(db, user, source_id)
+    source = sources.require_use(user, sources.get_for(db, user, source_id))  # sample rows: the owner's data
     if source.adapter != "files":
         return {"files": []}
     ctx = sources.context(db, source, user_id=user.id)

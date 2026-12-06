@@ -4,7 +4,8 @@ encrypted credential, its capability report and its path mappings.
 Who may connect what (decisions §2): ``personal`` sources (uploads, a ListenBrainz or Last.fm name, a Spotify or TIDAL
 connection) with ``migration.use``; ``server`` sources (a URL with credentials, folders, storage locations, beets
 exports) with ``migration.manage``. A person sees and uses only their own sources; ``migration.manage`` sees every
-source. The credential goes straight into ``migration_source_credentials`` (encrypted) and never comes back: answers
+source and uses every server source, but a personal source (its credential, uploads and data) is used only by its
+owner, administrators included: they may see, disconnect and roll back, never plan, test or read it. The credential goes straight into ``migration_source_credentials`` (encrypted) and never comes back: answers
 carry only its kind, a hint and dates (:func:`out`).
 
 :func:`test` checks the connection (version, installation id, account), :func:`capabilities` returns the live report
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import uuid
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timedelta
@@ -51,6 +53,7 @@ from sonara.services.migrate.base import NotSupported, SourceUnreachable, safe_m
 
 CAPABILITY_MAX_AGE = timedelta(hours=24)
 MAX_PATH_MAPPINGS = 50
+MAX_SETTINGS = 64 * 1024  # serialized, as plans and templates (the request schema caps the body the same way)
 _SECRET_SETTING = (
     "password",
     "token",
@@ -82,10 +85,21 @@ def can_see(user: User, source: MigrationSource) -> bool:
 
 
 def can_use(user: User, source: MigrationSource) -> bool:
-    """Whether the person may plan migrations from it: their own personal source, or anything for managers."""
-    if user.has_permission("migration.manage"):
-        return True
-    return source.owner_id == user.id and source.scope == "personal" and user.has_permission("migration.use")
+    """Whether the person may plan, preview and run migrations from it, or read its data: a personal source only by
+    its owner (administrators included: another person's data reaches Sonara only through a server source and an
+    explicit user mapping, decisions §2/§17); a server source by ``migration.manage``."""
+    if source.scope == "personal":
+        return source.owner_id == user.id and user.has_permission("migration.use")
+    return user.has_permission("migration.manage")
+
+
+def require_use(user: User, source: MigrationSource) -> MigrationSource:
+    """:func:`can_use` or 403 (the person can see the source, so it isn't hidden)."""
+    if not can_use(user, source):
+        if source.scope == "personal":
+            raise Forbidden("Only the person who connected a personal source can use it.")
+        raise Forbidden("Only an administrator can migrate from this source.")
+    return source
 
 
 def get_for(db: Session, user: User, source_id: uuid.UUID) -> MigrationSource:
@@ -129,6 +143,8 @@ def _clean_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
         out[str(key)[:64]] = value
     if "tls_verify" in out and not isinstance(out["tls_verify"], bool):
         raise ValidationFailed({"settings.tls_verify": ["true or false"]})
+    if len(json.dumps(out, separators=(",", ":"), default=str).encode("utf-8")) > MAX_SETTINGS:
+        raise ValidationFailed({"settings": [f"at most {MAX_SETTINGS // 1024} KB"]})
     return out
 
 
@@ -228,7 +244,10 @@ def _store_credential(db: Session, source: MigrationSource, cred: CredentialInpu
 def update(db: Session, user: User, source: MigrationSource, *, name: str | None = None,
            settings_: dict[str, Any] | None = None, base_url: str | None = None,
            upload_ids: list[uuid.UUID] | None = None, credential: CredentialInput | None = None) -> MigrationSource:  # fmt: skip
-    """Change a source's name, settings, address, uploads or credential (owner or manager)."""
+    """Change a source's name, settings, address, uploads or credential (a personal source: its owner only; a server
+    source: its owner or a manager)."""
+    if source.scope == "personal" and source.owner_id != user.id:
+        raise Forbidden("Only the person who connected a personal source can change it.")
     if source.owner_id != user.id and not user.has_permission("migration.manage"):
         raise Forbidden("Only the source's owner or an administrator can change it.")
     if name is not None:
@@ -275,7 +294,9 @@ def context(db: Session, source: MigrationSource, *, user_id: uuid.UUID | None =
 
 
 def test(db: Session, user: User, source: MigrationSource) -> ConnectionResult:
-    """Check the connection (read-only): version, installation id, account. Records the outcome on the source."""
+    """Check the connection (read-only): version, installation id, account. Records the outcome on the source.
+    Personal sources: their owner only (:func:`require_use`)."""
+    require_use(user, source)
     adapter = adapter_of(db, source)
     ctx = context(db, source, user_id=user.id)
     try:
@@ -300,7 +321,8 @@ def test(db: Session, user: User, source: MigrationSource) -> ConnectionResult:
 def libraries(db: Session, user: User, source: MigrationSource) -> list[dict[str, Any]]:
     """The source's libraries (music sections, folders, buckets) as the adapter reports them, for the wizard's library
     step and path mapping: ``[{source_id, name, kind, paths, item_count}]`` (``LibraryRecord``; ``paths`` are the
-    source's own, as it reports them). Read-only."""
+    source's own, as it reports them). Read-only; personal sources: their owner only."""
+    require_use(user, source)
     adapter = adapter_of(db, source)
     found = adapter.discover_libraries(context(db, source, user_id=user.id))
     return [
@@ -312,7 +334,8 @@ def capabilities(
     db: Session, user: User | None, source: MigrationSource, *, refresh: bool = False
 ) -> CapabilityReport:
     """The source's capability report: the stored one when fresh (under 24 hours) unless ``refresh``, else a live
-    probe (the adapter's declaration narrowed by what the source answers), stored on the source."""
+    probe (the adapter's declaration narrowed by what the source answers), stored on the source. Only someone who
+    may use the source (:func:`can_use`; ``user`` None: the engine) probes it; others see the stored report."""
     stored = CapabilityReport.from_json(source.capabilities)
     fresh = (
         source.capabilities_checked_at is not None
@@ -320,6 +343,10 @@ def capabilities(
     )
     if stored is not None and fresh and not refresh:
         return stored
+    if user is not None and not can_use(user, source):
+        if stored is not None:
+            return stored
+        require_use(user, source)
     adapter = adapter_of(db, source)
     report = adapter.capabilities(context(db, source, user_id=user.id if user else None))
     source.capabilities, source.capabilities_checked_at = report.to_json(), report.checked_at
@@ -427,4 +454,4 @@ def out(db: Session, source: MigrationSource, user: User | None = None) -> dict[
 
 __all__ = ["CAPABILITY_MAX_AGE", "CredentialInput", "adapter_of", "can_see", "can_use", "capabilities", "context",
            "create", "disconnect", "get_for", "installation_key", "libraries", "list_sources", "out", "path_mappings",
-           "set_path_mappings", "test", "update"]  # fmt: skip
+           "require_use", "set_path_mappings", "test", "update"]  # fmt: skip

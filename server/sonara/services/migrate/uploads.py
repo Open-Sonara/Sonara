@@ -2,8 +2,8 @@
 memory), capped at ``migration.max_upload_mb``, hashed (SHA-256) and sniffed for what they are. The original file name
 is kept as plain text for display only; the stored file has no name of its own, so nothing a person sends becomes a
 path. Uploads expire after ``migration.upload_retention_hours`` (``migrate.cleanup`` deletes them) unless a job in
-progress still uses them. An upload belongs to the person who sent it; administrators (``migration.manage``) may use
-anyone's.
+progress still uses them. An upload belongs to the person who sent it, and only they see or use it (administrators
+included: someone's raw export holds their history; decisions §2).
 
 The gateway lets this route take bodies up to 2 GB (the others: 200 MB): ``deploy/gateway/Caddyfile``.
 """
@@ -146,11 +146,9 @@ def receive(db: Session, user: User, filename: str | None, stream: IO[bytes]) ->
 
 
 def get_for(db: Session, user: User, upload_id: uuid.UUID) -> MigrationUpload:
-    """An upload the person may use: their own, or anyone's for ``migration.manage``."""
+    """One of the person's own uploads (404 for anyone else's, administrators included)."""
     upload = db.get(MigrationUpload, upload_id)
-    if upload is None or upload.state in ("deleted",):
-        raise NotFound("Upload not found.")
-    if upload.owner_id != user.id and not user.has_permission("migration.manage"):
+    if upload is None or upload.state in ("deleted",) or upload.owner_id != user.id:
         raise NotFound("Upload not found.")
     return upload
 
@@ -163,7 +161,7 @@ def list_for(db: Session, user: User, *, limit: int = 50) -> list[MigrationUploa
 
 
 def require_ready(db: Session, user: User, upload_ids: list[uuid.UUID]) -> list[MigrationUpload]:
-    """The person's ready uploads, in the order given (refuses expired or someone else's)."""
+    """The person's own ready uploads, in the order given (refuses expired ones; someone else's are 404)."""
     out = []
     for upload_id in upload_ids:
         upload = get_for(db, user, upload_id)

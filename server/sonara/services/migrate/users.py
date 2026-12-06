@@ -36,7 +36,9 @@ def _levels(report: CapabilityReport) -> dict[str, str]:
 
 def discover(db: Session, user: User, source: MigrationSource) -> list[SourceUser]:
     """The source's accounts (plain text names; never matched to Sonara accounts automatically), each with what the
-    source's credentials can read of it (an adapter that knows says per account; otherwise the source's report)."""
+    source's credentials can read of it (an adapter that knows says per account; otherwise the source's report).
+    Reads the source, so only someone who may use it (``sources.require_use``)."""
+    sources.require_use(user, source)
     adapter = sources.adapter_of(db, source)
     ctx = sources.context(db, source, user_id=user.id)
     found = list(adapter.discover_users(ctx))

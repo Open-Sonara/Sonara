@@ -145,29 +145,38 @@ def _arrived(db: Session, recording_ids: list[uuid.UUID]) -> dict[uuid.UUID, uui
 
 
 def _history(db: Session, *, user_id: uuid.UUID | None, limit: int) -> int:
+    """Imported plays and play counts of reference recordings the library has now: plays through MH's
+    ``history.relink`` for each person who has such plays (it links them and rebuilds those tracks' statistics),
+    imported play counts here (statistics rebuilt the same way)."""
+    from sonara.models import Track
     from sonara.services import privacy
+    from sonara.services.migrate import history
 
     filled = 0
+    people = (select(ListeningEvent.user_id)
+              .join(ExternalRecording, ExternalRecording.id == ListeningEvent.external_recording_id)
+              .join(Track, Track.id == ExternalRecording.local_track_id)
+              .where(ListeningEvent.track_id.is_(None)))  # fmt: skip
+    if user_id is not None:
+        people = people.where(ListeningEvent.user_id == user_id)
+    for person in list(db.scalars(people.distinct().limit(limit))):
+        filled += history.relink(db, person, limit=limit)
     touched: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    for model in (ListeningEvent, ImportedPlayStatistic):
-        query = select(model.external_recording_id).where(model.track_id.is_(None),
-                                                          model.external_recording_id.is_not(None))  # fmt: skip
-        if model is ListeningEvent:
-            query = query.where(ListeningEvent.migration_source_id.is_not(None))
+    query = select(ImportedPlayStatistic.external_recording_id).where(
+        ImportedPlayStatistic.track_id.is_(None), ImportedPlayStatistic.external_recording_id.is_not(None))  # fmt: skip
+    if user_id is not None:
+        query = query.where(ImportedPlayStatistic.user_id == user_id)
+    arrived = _arrived(db, [r for r in db.scalars(query.distinct().limit(limit)) if r is not None])
+    for rec_id, track_id in arrived.items():
+        stmt = update(ImportedPlayStatistic).where(ImportedPlayStatistic.external_recording_id == rec_id,
+                                                   ImportedPlayStatistic.track_id.is_(None))  # fmt: skip
         if user_id is not None:
-            query = query.where(model.user_id == user_id)
-        arrived = _arrived(db, [r for r in db.scalars(query.distinct().limit(limit)) if r is not None])
-        for rec_id, track_id in arrived.items():
-            stmt = update(model).where(model.external_recording_id == rec_id, model.track_id.is_(None))
-            if model is ListeningEvent:
-                stmt = stmt.where(ListeningEvent.migration_source_id.is_not(None))
-            if user_id is not None:
-                stmt = stmt.where(model.user_id == user_id)
-            rows = db.execute(stmt.values(track_id=track_id).returning(model.user_id)
-                              .execution_options(synchronize_session=False)).all()  # fmt: skip
-            filled += len(rows)
-            for row in rows:
-                touched[row.user_id].add(track_id)
+            stmt = stmt.where(ImportedPlayStatistic.user_id == user_id)
+        rows = db.execute(stmt.values(track_id=track_id).returning(ImportedPlayStatistic.user_id)
+                          .execution_options(synchronize_session=False)).all()  # fmt: skip
+        filled += len(rows)
+        for row in rows:
+            touched[row.user_id].add(track_id)
     for owner, tracks in touched.items():
         privacy.rebuild_track_statistics(db, owner, sorted(tracks, key=str))
     return filled

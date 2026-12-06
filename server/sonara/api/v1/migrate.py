@@ -1,7 +1,8 @@
 """Sonara Migration (Phase 38): the Migration center's overview, the source types (providers), uploaded export files
 and connected sources. Plans, jobs, reviews, sync and cutover are in ``migrate_jobs.py``; exports, bundles and reports
 in ``migrate_exports.py``. Every route needs ``migration.use`` (``api/migrate_common``), refuses demo guests and is
-out of reach of API keys. Work that isn't built yet answers 501 ``not_supported``.
+out of reach of API keys. Connecting a source type this server hasn't built (``GET /migration/providers`` says
+which) answers 501 ``not_supported``.
 
 Nothing here contacts a source except ``test``, ``capabilities?refresh=true``, ``libraries`` and ``users``, all
 read-only; connecting a source imports nothing.
@@ -182,7 +183,8 @@ def migration_source_path_mappings(source_id: uuid.UUID, db: DB, user: Migration
 @router.put("/sources/{source_id}/path-mappings")
 def migration_source_set_path_mappings(source_id: uuid.UUID, body: MigrationPathMappingsIn, db: DB,
                                        user: MigrationAdmin) -> dict[str, Any]:  # fmt: skip
-    """Replace the source's path mappings (first matching prefix wins; destinations validated inside the root)."""
+    """Replace the source's path mappings (the longest matching prefix wins, then the earliest; destinations
+    validated inside the root)."""
     source = sources.get_for(db, user, source_id)
     rows = sources.set_path_mappings(db, user, source, [item.model_dump() for item in body.items])
     return {"items": [_path_mapping(m) for m in rows]}

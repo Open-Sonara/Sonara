@@ -742,6 +742,12 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
             " WHERE x.album_id IS DISTINCT FROM (SELECT album_id FROM tracks WHERE id = :t)"
             " ON CONFLICT DO NOTHING"), params)  # fmt: skip
         carried["releases_kept"] = int(kept.rowcount or 0)  # type: ignore[attr-defined]
+    # people with imported plays on either recording: their statistics are rebuilt below with the combination rule
+    # (a sum would double-count, and imported plays must never turn into native ones and fire milestones)
+    imported = set(db.scalars(text(
+        "SELECT user_id FROM user_track_statistics WHERE track_id IN (:s, :t)"
+        " AND (imported_play_count > 0 OR imported_listened_ms > 0)"
+        " UNION SELECT user_id FROM imported_play_statistics WHERE track_id IN (:s, :t)"), params))  # fmt: skip
     statements = [
         "UPDATE audio_files SET track_id = :t WHERE track_id = :s",
         "UPDATE playlist_entries SET track_id = :t WHERE track_id = :s",
@@ -756,16 +762,18 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
         "INSERT INTO user_ratings (user_id, track_id, rating, updated_at)"
         " SELECT user_id, :t, rating, updated_at FROM user_ratings WHERE track_id = :s ON CONFLICT DO NOTHING",
         "INSERT INTO user_track_statistics (user_id, track_id, play_count, complete_count, partial_count,"
-        " skip_count, total_listened_ms, last_played_at)"
+        " skip_count, total_listened_ms, last_played_at, imported_play_count, imported_listened_ms)"
         " SELECT user_id, :t, play_count, complete_count, partial_count, skip_count, total_listened_ms,"
-        " last_played_at FROM user_track_statistics WHERE track_id = :s"
+        " last_played_at, imported_play_count, imported_listened_ms FROM user_track_statistics WHERE track_id = :s"
         " ON CONFLICT (user_id, track_id) DO UPDATE SET"
         " play_count = user_track_statistics.play_count + EXCLUDED.play_count,"
         " complete_count = user_track_statistics.complete_count + EXCLUDED.complete_count,"
         " partial_count = user_track_statistics.partial_count + EXCLUDED.partial_count,"
         " skip_count = user_track_statistics.skip_count + EXCLUDED.skip_count,"
         " total_listened_ms = user_track_statistics.total_listened_ms + EXCLUDED.total_listened_ms,"
-        " last_played_at = GREATEST(user_track_statistics.last_played_at, EXCLUDED.last_played_at)",
+        " last_played_at = GREATEST(user_track_statistics.last_played_at, EXCLUDED.last_played_at),"
+        " imported_play_count = user_track_statistics.imported_play_count + EXCLUDED.imported_play_count,"
+        " imported_listened_ms = user_track_statistics.imported_listened_ms + EXCLUDED.imported_listened_ms",
     ]
     for statement in statements:
         db.execute(text(statement), params)
@@ -782,6 +790,11 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     from sonara.services.migrate import merges as migrate_merges
 
     migrate_merges.on_track_merge(db, source_id, target_id)  # Phase 38: source mappings, imported play counts
+    if imported:
+        from sonara.services import privacy
+
+        for person in sorted(imported):
+            privacy.rebuild_track_statistics(db, person, [target_id])
     db.execute(
         delete(MetadataLock).where(MetadataLock.entity_type == "track", MetadataLock.entity_id == source_id)
     )

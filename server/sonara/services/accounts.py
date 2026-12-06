@@ -335,6 +335,11 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
         ip_address=ip_address,
         details={"username": user.username},
     )
+    from sonara.services.migrate import cleanup as migrate_cleanup
+
+    # server sources they connected pass to another administrator (everyone's imported data from them stays); their
+    # own uploads and exports go, files included (Phase 38)
+    migrate_cleanup.on_user_deleted(db, user, actor)
     db.delete(user)
     db.flush()
 
