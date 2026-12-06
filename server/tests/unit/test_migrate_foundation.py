@@ -88,11 +88,12 @@ def test_history_client_event_ids_are_stable_and_scoped() -> None:
 
 
 def test_stubs_raise_not_supported_with_501() -> None:
-    from sonara.services.migrate import reviews
+    from sonara.services.migrate.base import not_built
 
     with pytest.raises(NotSupported) as caught:
-        reviews.list_items(None, None)  # type: ignore[arg-type]
+        not_built("Discovering source accounts")
     assert caught.value.status_code == 501 and caught.value.code == "not_supported"
+    assert caught.value.details == {"feature": "Discovering source accounts"}
 
 
 # --- events -------------------------------------------------------------------------------------------------------

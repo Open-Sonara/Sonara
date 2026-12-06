@@ -330,6 +330,37 @@ def create_invite(
     return CreatedInvite(invite, token)
 
 
+CLAIM_HOURS = 14 * 24  # a claim invitation lasts two weeks unless the administrator chooses otherwise
+
+
+def create_claim_invite(db: Session, *, actor: User, user: User, email: str | None = None,
+                        expires_in_hours: int = CLAIM_HOURS, ip_address: str | None = None) -> CreatedInvite:  # fmt: skip
+    """A claim invitation (Phase 38, Sonara Migration): bound to an inactive account made for someone
+    (``invites.user_id``); registering with it sets that account's username, password and details and activates it
+    instead of creating another account, so the data imported into it stays theirs. Earlier pending claim
+    invitations for the account are revoked (one working link at a time). ``email`` is an address the administrator
+    typed (never one from another app); used with that address, it counts as verified like any invitation's."""
+    if user.kind != "person" or user.is_active or user.password_set:
+        raise ValidationFailed({"user_id": ["only an inactive account that nobody has claimed yet"]})
+    if not 1 <= expires_in_hours <= 720:
+        raise ValidationFailed({"expires_in_hours": ["between 1 and 720"]})
+    now = utcnow()
+    db.execute(update(Invite).where(Invite.user_id == user.id, Invite.used_at.is_(None),
+                                    Invite.revoked_at.is_(None)).values(revoked_at=now))  # fmt: skip
+    role = user.roles[0] if user.roles else accounts.get_roles(db, ["user"])[0]
+    token = new_token()
+    invite = Invite(token_hash=hash_token(token), created_by_id=actor.id, role_id=role.id,
+                    email=accounts.normalize_email(email), expires_at=now + timedelta(hours=expires_in_hours),
+                    user_id=user.id)  # fmt: skip
+    invite.role = role
+    invite.created_by = actor
+    db.add(invite)
+    db.flush()
+    audit.record(db, "invite.create", actor=actor, target_type="invite", target_id=invite.id, ip_address=ip_address,
+                 details={"role": role.code, "expires_in_hours": expires_in_hours, "claims_user_id": str(user.id)})  # fmt: skip
+    return CreatedInvite(invite, token)
+
+
 def list_invites(db: Session) -> list[Invite]:
     return list(db.scalars(select(Invite).order_by(Invite.created_at.desc()).limit(500)))
 
@@ -386,6 +417,9 @@ def register(
     if invite is not None:
         if invite.email and accounts.normalize_email(email) != invite.email:
             raise ValidationFailed({"email": ["must match the address this invitation was sent to"]})
+        if invite.user_id is not None:
+            return _claim(db, invite, username=username, password=password, display_name=display_name,
+                          email=email, ip_address=ip_address)  # fmt: skip
         role_code = invite.role.code
     else:
         account_settings = get_group(db, "accounts", AccountSettings)
@@ -418,4 +452,23 @@ def register(
         ip_address=ip_address,
         details={"via_invite": invite is not None, "role": role_code},
     )
+    return user
+
+
+def _claim(db: Session, invite: Invite, *, username: str, password: str, display_name: str | None,
+           email: str | None, ip_address: str | None) -> User:  # fmt: skip
+    """Registering with a claim invitation: the bound inactive account becomes the person's (Phase 38)."""
+    user = db.get(User, invite.user_id) if invite.user_id else None
+    if user is None:
+        raise Forbidden("This invitation is invalid, expired or already used.")
+    accounts.claim_user(db, user, username=username, password=password, display_name=display_name, email=email,
+                        email_verified=invite.email is not None)  # fmt: skip
+    invite.used_at = utcnow()
+    invite.used_by_id = user.id
+    db.flush()
+    audit.record(db, "auth.register", actor=user, target_type="user", target_id=user.id, ip_address=ip_address,
+                 details={"via_invite": True, "claimed": True, "role": invite.role.code})  # fmt: skip
+    from sonara.services import hooks
+
+    hooks.emit(db, "user.created", {"user_id": str(user.id), "username": user.username})
     return user
