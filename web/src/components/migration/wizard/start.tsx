@@ -137,7 +137,7 @@ export function StartMigration({ planId }: { planId?: UUID } = {}) {
         </Section>
       )}
       {unavailable.length > 0 && (
-        <Section id="wizard-unavailable" title="Not available" description="Sonara can’t read these, or reading them isn’t built on this server yet.">
+        <Section id="wizard-unavailable" title="Not available" description="Sonara can’t read these, or reading them isn’t available on this server.">
           <ul className="grid gap-2 text-sm" data-testid="unavailable-providers">
             {unavailable.map((p) => (
               <li key={p.id} className="grid gap-0.5 rounded-xl border border-dashed p-3">
