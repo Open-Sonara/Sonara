@@ -38,6 +38,7 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_quality",
             "sonara.worker.tasks_watch",
             "sonara.worker.tasks_migrate",
+            "sonara.worker.tasks_migrate_sync",
         ],
     )
     app.conf.update(

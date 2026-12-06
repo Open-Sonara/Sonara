@@ -266,13 +266,13 @@ describe("Settings", () => {
 });
 
 describe("Pages made of other builders' parts", () => {
-  it("say plainly that they aren't available yet instead of showing an empty page", () => {
+  it("are shown once their parts work, never as a \"not available yet\" notice", () => {
     fake.on("GET", "/migration/plans", { items: [] });
     fake.on("GET", "/migration/sources", { items: [] });
     fake.on("GET", "/migration/jobs", { items: [] });
     for (const Page of [SyncPage, ReportsPage, RollbackPage]) {
       const { unmount } = wrap(<Page />);
-      expect(screen.getByTestId("not-built")).toBeInTheDocument();
+      expect(screen.queryByTestId("not-built")).not.toBeInTheDocument();
       unmount();
     }
   });

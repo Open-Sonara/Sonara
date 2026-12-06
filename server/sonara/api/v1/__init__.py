@@ -26,9 +26,12 @@ from sonara.api.v1 import (
     metadata,
     migrate,
     migrate_adopt,
+    migrate_automation,
     migrate_center,
     migrate_exports,
     migrate_jobs,
+    migrate_library,
+    migrate_portable,
     migrate_servers,
     modules,
     notifications,
@@ -155,6 +158,9 @@ for module in (
     migrate_adopt,
     migrate_center,
     migrate_servers,
+    migrate_library,
+    migrate_automation,
+    migrate_portable,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)
