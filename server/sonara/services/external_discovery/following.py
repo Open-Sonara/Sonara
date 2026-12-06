@@ -565,10 +565,16 @@ def _original_rows(db: Session, user: User, result: dict[str, int]) -> list[Disc
 def run_rule(db: Session, rule: DiscoveryAcquisitionRule) -> dict[str, int]:
     """Acquire eligible discoveries for people who allow automatic acquisition (within the weekly limit and the
     storage quota, authorized sources only, never what they already own, wishlisted or dismissed). Originals also
-    follow each person's original preferences and their daily and weekly limits for automatic originals."""
+    follow each person's original preferences and their daily and weekly limits for automatic originals.
+
+    Phase 38 (decisions §9): a person a migration brought favorites, follows, playlists or listening into is left out
+    (counted in ``followup_pending``) until its follow-up automation is reviewed, since their discoveries are seeded
+    from that imported data; a rule never acquires on a migration's behalf. Creator catalogs (explicit, chosen by an
+    administrator) aren't affected."""
     from sonara.services.external_discovery import engine, quota, wishlist
     from sonara.services.external_discovery.policy import policy
     from sonara.services.external_discovery.policy import room as auto_room
+    from sonara.services.migrate import automation
 
     result = {"people": 0, "requested": 0, "skipped": 0}
     if quota.problem(db):
@@ -579,6 +585,9 @@ def run_rule(db: Session, rule: DiscoveryAcquisitionRule) -> dict[str, int]:
         for user in db.scalars(select(User).where(User.is_active.is_(True), User.kind == "person")):
             prefs = engine.preferences(db, user)
             if not prefs.auto_acquire or not user.has_permission("acquisition.request"):
+                continue
+            if automation.followup_pending(db, user.id):
+                result["followup_pending"] = result.get("followup_pending", 0) + 1
                 continue
             result["people"] += 1
             room = rule.config.get("limit_per_week", 10) - _done_this_week(db, rule, user)

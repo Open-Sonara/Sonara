@@ -948,7 +948,11 @@ def request_download(db: Session, user: User, video: MusicVideo, *, automatic: b
 
 def auto_acquire(db: Session, *, limit: int = 20) -> int:
     """Request authorized local copies of confirmed official videos for what users chose (liked songs, playlists,
-    artists). Videos from unauthorized sources are skipped silently."""
+    artists). Videos from unauthorized sources are skipped silently. Liked songs a migration brought in count once
+    its follow-up automation was reviewed (Phase 38, decisions §9): an imported library of likes never starts
+    hundreds of video downloads by itself."""
+    from sonara.services.migrate import automation
+
     if not settings(db).enabled:
         return 0
     requested = 0
@@ -963,6 +967,9 @@ def auto_acquire(db: Session, *, limit: int = 20) -> int:
             scope = select(Favorite.entity_id).where(
                 Favorite.user_id == user.id, Favorite.entity_type == "track"
             )
+            imported = automation.imported_favorite(db, user.id, Favorite)
+            if imported is not None:
+                scope = scope.where(~imported)
         elif prefs.auto_acquire == "playlists":
             scope = select(PlaylistEntry.track_id).where(
                 PlaylistEntry.playlist_id.in_(prefs.playlist_ids or [])

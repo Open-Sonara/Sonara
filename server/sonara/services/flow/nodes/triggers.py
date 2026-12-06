@@ -163,6 +163,18 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
     "monitoring_target": (("id", "text", "id"), ("kind", "text", "kind"), ("name", "text", "name"),
                           ("state", "text", "state"), ("paused", "boolean", "paused"),
                           ("acquisition_mode", "text", "acquisition mode"), ("priority", "number", "priority")),
+    # Phase 38 (Sonara Migration): ``flow/entities.py`` migration (``services/migrate/flow.py``)
+    "migration": (("id", "text", "id"), ("kind", "text", "kind"), ("state", "text", "state"), ("step", "text", "step"),
+                  ("adapter", "text", "source type"), ("source_name", "text", "source"), ("mode", "text", "mode"),
+                  ("media_mode", "text", "media mode"), ("approved", "boolean", "approved"),
+                  ("automation_policy", "text", "automation policy"), ("records", "number", "records found"),
+                  ("imported", "number", "imported"), ("matched", "number", "matched"),
+                  ("skipped", "number", "skipped"), ("failed", "number", "failed"),
+                  ("review_items", "number", "items to review"), ("match_rate", "number", "matched (%)"),
+                  ("rollback_available", "boolean", "can be rolled back"),
+                  ("followup_pending", "boolean", "follow-up automation not reviewed"),
+                  ("storage_permits", "boolean", "storage quota permits it"),
+                  ("finished_at", "date", "finished")),
 }  # fmt: skip
 
 

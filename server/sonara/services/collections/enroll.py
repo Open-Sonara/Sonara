@@ -17,6 +17,11 @@ Phase 37: :func:`preview` shows what a run would do (``GET /watch/enrollment/can
 and a confirmation threshold applies: when a run would enroll more than ``watch.enrollment_confirm_over`` artists
 for a person, it proposes them instead (``enrollment_proposed`` in the activity log, shown in the Discovery Inbox as
 ``artist_proposal``; ``services/watch/schedule.inbox_items``) and the person confirms each one there.
+
+Phase 38 (Sonara Migration, decisions §9): imported listening never enrolls anyone. A person with imported history
+(listening events with an origin, or imported play counts) is judged on their native listening only for the
+listening rules, always; favorites and follows a migration brought in count only once its follow-up automation was
+reviewed (``migration_jobs.followup_reviewed_at``), so a migration never starts monitoring dozens of artists on its own.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from datetime import timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import distinct, func, select
+from sqlalchemy import distinct, func, select, true
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import SonaraError
@@ -39,6 +44,7 @@ from sonara.models import (
     Favorite,
     FollowedArtist,
     Genre,
+    ListeningEvent,
     Playlist,
     PlaylistEntry,
     TrackArtist,
@@ -95,7 +101,25 @@ def reason(rule: str, rules: dict[str, Any]) -> str:
     return "You listen to this artist in a genre you chose."
 
 
+def _listening(db: Session, user: User) -> Any:
+    """Per-track plays and listening time the listening rules read: the person's statistics, or, when they have
+    imported listening (mixed into their statistics, decisions §10), their native listening events alone (counted
+    plays and time played), since imported history never enrolls (decisions §9)."""
+    from sonara.services.migrate import automation
+
+    if not automation.has_imported_listening(db, user.id):
+        return UserTrackStatistics.__table__
+    event = ListeningEvent
+    return (select(event.track_id.label("track_id"),
+                   func.count().filter(event.counted.is_(True)).label("play_count"),
+                   func.coalesce(func.sum(event.played_ms), 0).label("total_listened_ms"))
+            .where(event.user_id == user.id, event.origin.is_(None), event.track_id.isnot(None))
+            .group_by(event.track_id).subquery("native_listening"))  # fmt: skip
+
+
 def _library(db: Session, user: User, rules: dict[str, Any]) -> dict[uuid.UUID, str]:
+    from sonara.services.migrate import automation
+
     found: dict[uuid.UUID, str] = {}
 
     def add(ids: Any, rule: str) -> None:
@@ -104,30 +128,42 @@ def _library(db: Session, user: User, rules: dict[str, Any]) -> dict[uuid.UUID, 
                 found.setdefault(artist_id, rule)
 
     primary = TrackArtist.role == "primary"
-    mine = UserTrackStatistics.user_id == user.id
-    by_stats = TrackArtist.track_id == UserTrackStatistics.track_id
+    stats: Any = _listening(db, user)
+    mine = stats.c.user_id == user.id if "user_id" in stats.c else true()
+    by_stats = TrackArtist.track_id == stats.c.track_id
     if rules.get("favorites"):
-        add(db.scalars(select(Favorite.entity_id).where(Favorite.user_id == user.id, Favorite.entity_type == "artist")
-                       .order_by(Favorite.created_at.desc()).limit(CANDIDATES)), "favorites")  # fmt: skip
+        favorites = select(Favorite.entity_id).where(
+            Favorite.user_id == user.id, Favorite.entity_type == "artist"
+        )
+        imported = automation.imported_favorite(db, user.id, Favorite)
+        if imported is not None:
+            favorites = favorites.where(~imported)
+        add(db.scalars(favorites.order_by(Favorite.created_at.desc()).limit(CANDIDATES)), "favorites")
     if rules.get("top_artists"):
-        plays = func.sum(UserTrackStatistics.play_count)
-        add(db.scalars(select(TrackArtist.artist_id).join(UserTrackStatistics, by_stats).where(mine, primary)
+        plays = func.sum(stats.c.play_count)
+        add(db.scalars(select(TrackArtist.artist_id).join(stats, by_stats).where(mine, primary)
                        .group_by(TrackArtist.artist_id).having(plays > 0).order_by(plays.desc(), TrackArtist.artist_id)
                        .limit(min(int(rules["top_artists"]), CANDIDATES))), "top_artists")  # fmt: skip
     if rules.get("min_minutes"):
-        listened = func.sum(UserTrackStatistics.total_listened_ms)
-        add(db.scalars(select(TrackArtist.artist_id).join(UserTrackStatistics, by_stats).where(mine, primary)
+        listened = func.sum(stats.c.total_listened_ms)
+        add(db.scalars(select(TrackArtist.artist_id).join(stats, by_stats).where(mine, primary)
                        .group_by(TrackArtist.artist_id).having(listened >= int(rules["min_minutes"]) * 60_000)
                        .order_by(listened.desc()).limit(CANDIDATES)), "min_minutes")  # fmt: skip
     if rules.get("min_plays"):
-        plays = func.sum(UserTrackStatistics.play_count)
-        add(db.scalars(select(TrackArtist.artist_id).join(UserTrackStatistics, by_stats).where(mine, primary)
+        plays = func.sum(stats.c.play_count)
+        add(db.scalars(select(TrackArtist.artist_id).join(stats, by_stats).where(mine, primary)
                        .group_by(TrackArtist.artist_id).having(plays >= int(rules["min_plays"]))
                        .order_by(plays.desc()).limit(CANDIDATES)), "min_plays")  # fmt: skip
     if rules.get("followed"):
-        add(db.scalars(select(FollowedArtist.artist_id).where(
-            FollowedArtist.user_id == user.id, FollowedArtist.followed.is_(True), FollowedArtist.artist_id.isnot(None),
-        ).order_by(FollowedArtist.followed_at.desc().nulls_last()).limit(CANDIDATES)), "followed")  # fmt: skip
+        follows = select(FollowedArtist.artist_id).where(
+            FollowedArtist.user_id == user.id, FollowedArtist.followed.is_(True), FollowedArtist.artist_id.isnot(None))  # fmt: skip
+        imported = automation.imported_follow(db, user.id, FollowedArtist)
+        if imported is not None:
+            follows = follows.where(~imported)
+        add(
+            db.scalars(follows.order_by(FollowedArtist.followed_at.desc().nulls_last()).limit(CANDIDATES)),
+            "followed",
+        )
     if rules.get("recommendations"):
         feedback = DiscoveryFeedback
         liked = select(feedback.subject_key).where(feedback.user_id == user.id, feedback.subject == "artist",
@@ -159,6 +195,8 @@ def _library(db: Session, user: User, rules: dict[str, Any]) -> dict[uuid.UUID, 
 def found(db: Session, user: User, rules: dict[str, Any]) -> list[Candidate]:
     """Artists the person's rules point to, most clearly wanted first, with the rule that found each: library
     artists, and (rule ``followed``) artists they follow that are known only by MusicBrainz id."""
+    from sonara.services.migrate import automation
+
     library = _library(db, user, rules)
     out: list[Candidate] = []
     if library:
@@ -168,10 +206,15 @@ def found(db: Session, user: User, rules: dict[str, Any]) -> list[Candidate]:
         out = [Candidate(artist_id=a, follow_id=None, musicbrainz_artist_id=known[a].musicbrainz_id,
                          name=known[a].name, rule=rule) for a, rule in library.items() if a in known]  # fmt: skip
     if rules.get("followed"):
-        for row in db.scalars(select(FollowedArtist).where(
+        follows = select(FollowedArtist).where(
             FollowedArtist.user_id == user.id, FollowedArtist.followed.is_(True), FollowedArtist.artist_id.is_(None),
-            FollowedArtist.musicbrainz_artist_id.isnot(None), FollowedArtist.name_key.not_in(SKIP_NAMES),
-        ).order_by(FollowedArtist.followed_at.desc().nulls_last()).limit(CANDIDATES)):  # fmt: skip
+            FollowedArtist.musicbrainz_artist_id.isnot(None), FollowedArtist.name_key.not_in(SKIP_NAMES))  # fmt: skip
+        imported = automation.imported_follow(db, user.id, FollowedArtist)
+        if imported is not None:
+            follows = follows.where(~imported)
+        for row in db.scalars(
+            follows.order_by(FollowedArtist.followed_at.desc().nulls_last()).limit(CANDIDATES)
+        ):
             out.append(Candidate(artist_id=None, follow_id=row.id, musicbrainz_artist_id=row.musicbrainz_artist_id,
                                  name=row.name, rule="followed"))  # fmt: skip
     return sorted(out, key=lambda c: RULE_ORDER.index(c.rule))

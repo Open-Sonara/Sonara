@@ -88,6 +88,11 @@ kinds and their keys:
 * ``monitoring_target`` (``target_id``): one person's monitoring target, seen only by its owner (and system
   workflows) — id, kind, name, state, paused, monitoring, acquisition_mode, priority, profile_id, artist_id,
   composition_id, last_matched_at.
+* ``migration`` (``migration_job_id``; Sonara Migration, Phase 38): a migration job, seen by its owner, people with
+  ``migration.manage`` and system workflows — id, kind, state, step, waiting_for, adapter, source_id, source_name,
+  plan_id, mode, media_mode, approved, automation_policy, records, imported, matched, merged, skipped, rejected,
+  failed, duplicates_prevented, review_items, match_rate (0-100), rollback_available, followup_pending, created_at,
+  started_at, finished_at; lazily: storage_permits (``services/migrate/flow.py``).
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -1183,3 +1188,12 @@ def _monitoring_target(db: Session, target_id: uuid.UUID, viewer: User | None) -
             "artist_id": str(target.artist_id) if target.artist_id else None,
             "composition_id": str(target.composition_id) if target.composition_id else None,
             "last_matched_at": _iso(target.last_matched_at)}  # fmt: skip
+
+
+@entity("migration", keys=("migration_job_id",), label="Migration")
+def _migration(db: Session, job_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """A migration job (Phase 38): its owner, migration managers and system workflows see it."""
+    from sonara.services.migrate import flow as migrate_flow
+
+    job = migrate_flow.job_for(db, viewer, job_id)
+    return None if job is None else migrate_flow.job_values(db, job)
