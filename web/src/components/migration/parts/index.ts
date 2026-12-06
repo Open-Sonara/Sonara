@@ -22,8 +22,8 @@ export const PLAN_PARTS: readonly MigrationPart<PlanPartProps>[] = [Template, Me
 export const CATEGORY_OPTION_PARTS: readonly CategoryOptionsPart[] = [LibraryOptions, HistoryOptions, MonitoringOptions];
 /** The job page, in this order. */
 export const JOB_PARTS: readonly MigrationPart<JobPartProps>[] = [Report, MediaResult, Followup, MonitoringReview, SmartCompatibility, Rollback];
-/** The wizard's `source` step, beside the plain export upload. */
-export const UPLOAD_PARTS: readonly MigrationPart<UploadPartProps>[] = [BundleUpload];
+/** The wizard's connection step for upload sources: each in place of the plain export upload, for its own source type. */
+export const UPLOAD_PARTS: readonly MigrationPart<UploadPartProps>[] = [{ ...BundleUpload, appliesTo: ({ adapter }) => adapter === "sonara_bundle" }];
 
 type Person = Pick<User, "permissions"> | null | undefined;
 

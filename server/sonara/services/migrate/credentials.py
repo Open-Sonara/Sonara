@@ -90,11 +90,13 @@ def store(
         raise ValidationFailed(
             {"expires_at": ["set a time exactly when the credential is removed at a time"]}
         )
-    if kind != "oauth_ref" and not (secret or "").strip():
+    extra_clean = {str(k)[:64]: str(v) for k, v in (extra or {}).items() if v is not None}
+    # a module's secret settings live in ``extra`` alone, and a Plex source keeps its CA certificate before its sign-in
+    holds_other = kind != "password" and bool(extra_clean or (ca_pem or "").strip())
+    if kind != "oauth_ref" and not (secret or "").strip() and not holds_other:
         raise ValidationFailed({"secret": ["required"]})
     if secret is not None and len(secret) > MAX_SECRET:
         raise ValidationFailed({"secret": ["too long"]})
-    extra_clean = {str(k)[:64]: str(v) for k, v in (extra or {}).items() if v is not None}
     if len(json.dumps(extra_clean)) > MAX_SECRET:
         raise ValidationFailed({"extra": ["too long"]})
     row = db.scalar(select(MigrationSourceCredential).where(MigrationSourceCredential.source_id == source.id))

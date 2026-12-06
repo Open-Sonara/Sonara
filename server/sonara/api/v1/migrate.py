@@ -131,7 +131,9 @@ def migration_source_update(
     source = sources.get_for(db, user, source_id)
     fields = body.model_dump(exclude_unset=True)
     source = sources.update(db, user, source, name=fields.get("name"), settings_=fields.get("settings"),
-                            base_url=fields.get("base_url"), upload_ids=fields.get("upload_ids"),
+                            base_url=fields.get("base_url"), account_ref=fields.get("account_ref"),
+                            upload_ids=fields.get("upload_ids"), storage_location_id=fields.get("storage_location_id"),
+                            library_root_id=fields.get("library_root_id"),
                             credential=_credential(body.credential) if "credential" in fields else None)  # fmt: skip
     return sources.out(db, source, user)
 

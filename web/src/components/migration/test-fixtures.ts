@@ -130,6 +130,7 @@ export function source(over: Partial<SourceView> = {}): SourceView {
     installation_id: null, detected_version: "0.53", provider_account_id: null, storage_location_id: null, library_root_id: null, upload_ids: [], settings: {},
     capabilities: null, capabilities_checked_at: null, state: "active", last_error: null, last_tested_at: AT, created_at: AT, updated_at: AT, disconnected_at: null,
     credential: { kind: "password", key_hint: null, remove_after: "completion", expires_at: null, has_ca: false, has_extra: true, created_at: AT, updated_at: AT, last_used_at: null },
+    credential_missing: false,
     ...over,
   }; // prettier-ignore
 }

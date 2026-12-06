@@ -27,7 +27,7 @@ import { availableParts, categoryOptionsPart, PLAN_PARTS, SOURCE_PARTS } from ".
 import { MediaModes, PathMappings } from "../parts/adopt";
 import { Template } from "../parts/automation";
 import { Matching } from "../parts/identity";
-import { NotBuilt, PartPanel, SupportBadge, useCanManage } from "../shared";
+import { PartPanel, SupportBadge, useCanManage } from "../shared";
 import { UserMappingsEditor } from "../user-mappings";
 
 export interface StepProps {
@@ -91,7 +91,7 @@ export function DiscoveryStep({ source, advance, busy }: StepProps) {
           </div>
         </>
       )}
-      {server && libraries.isError && isNotSupported(libraries.error) && <NotBuilt title="Choosing the source’s libraries isn’t available on this server yet" />}
+      {server && libraries.isError && isNotSupported(libraries.error) && <p className="text-sm text-muted-foreground">This source doesn’t list separate libraries: the migration reads everything its credential can read.</p>}
       {server && items.length > 0 && (
         <fieldset className="grid gap-2">
           <legend className="text-sm font-semibold">Libraries to migrate</legend>
@@ -224,9 +224,7 @@ export function LibrariesStep({ plan, source, advance, busy }: StepProps) {
   const sourceParts = source ? availableParts(SOURCE_PARTS, user).filter((p) => p === PathMappings) : [];
   return (
     <div className="grid gap-4">
-      {planParts.length === 0 && sourceParts.length === 0 && (
-        <NotBuilt title="Choosing what happens to music files isn’t available on this server yet">Migrations on this server import data about your music, never the files themselves.</NotBuilt>
-      )}
+      {planParts.length === 0 && sourceParts.length === 0 && <p className="text-sm text-muted-foreground">There’s nothing to choose here for this migration.</p>}
       {planParts.map((part) => (
         <PartPanel key={part.heading} heading={part.heading}>
           <part.Component plan={plan} source={source} canManage={canManage} onSaved={(next) => queryClient.setQueryData(migrationKeys.plan(plan.id), next)} />

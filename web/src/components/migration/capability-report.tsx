@@ -25,9 +25,10 @@ const AREA_LABELS: Record<CapabilityArea, string> = {
 
 function Lines({ rows, label }: { rows: [string, string, SupportLine][]; label: string }) {
   return (
-    <ul className="grid gap-2" aria-label={label}>
+    // laid out by the list's own width (a side panel can narrow the page), so the reason never collapses to nothing
+    <ul className="@container grid gap-2" aria-label={label}>
       {rows.map(([key, name, line]) => (
-        <li key={key} className="grid min-w-0 gap-1 rounded-xl border p-3 sm:grid-cols-[minmax(0,14rem)_auto_minmax(0,1fr)] sm:items-start sm:gap-3" data-testid="capability-line" data-key={key}>
+        <li key={key} className="grid min-w-0 gap-1 rounded-xl border p-3 @xl:grid-cols-[minmax(0,14rem)_auto_minmax(12rem,1fr)] @xl:items-start @xl:gap-3" data-testid="capability-line" data-key={key}>
           <span className="font-medium">{name}</span>
           <span>
             <SupportBadge level={line.level} />

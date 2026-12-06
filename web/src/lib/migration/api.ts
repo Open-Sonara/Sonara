@@ -23,6 +23,7 @@ import type {
   PlanView,
   ProviderInfo,
   SourceInput,
+  SourcePatch,
   SourceView,
   UploadView,
 } from "./types";
@@ -78,7 +79,8 @@ export const migrationApi = {
   source: (id: UUID) => api.get<SourceView>(`/migration/sources/${enc(id)}`),
   /** Connect a source: nothing is imported. The credential is sent once and never shown again (only its hint). */
   createSource: (input: SourceInput) => api.post<SourceView>("/migration/sources", input),
-  updateSource: (id: UUID, changes: Partial<Omit<SourceInput, "adapter" | "scope">>) => api.patch<SourceView>(`/migration/sources/${enc(id)}`, changes),
+  /** Correct a source or replace its credential (the credential goes straight to the encrypted store). */
+  updateSource: (id: UUID, changes: SourcePatch) => api.patch<SourceView>(`/migration/sources/${enc(id)}`, changes),
   /** Disconnect: the credential is deleted; the source stays with its history and mappings. */
   disconnectSource: (id: UUID) => api.delete<SourceView>(`/migration/sources/${enc(id)}`),
   testSource: (id: UUID) => api.post<ConnectionResult>(`/migration/sources/${enc(id)}/test`),

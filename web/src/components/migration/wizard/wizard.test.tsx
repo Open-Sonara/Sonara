@@ -61,17 +61,20 @@ beforeEach(() => {
 
 describe("choosing the source", () => {
   const providers = [
-    provider(),
-    provider({ id: "plex", name: "Plex", scopes: ["server"], allowed: false, reason: "Only an administrator can connect a whole server." }),
-    provider({ id: "apple_music", name: "Apple Music", available: false, reason: "Apple Music has no export Sonara can read.", alternative: "Export your library as XML from the Music app." }),
-    provider({ id: "files", name: "Playlist files", scopes: ["personal"], auth_methods: [], export_formats: ["m3u8", "xspf"] }),
+    provider({ id: "subsonic", name: "Subsonic and Navidrome", scopes: ["server"], auth_methods: ["api_key", "password"] }),
+    provider({ id: "plex", name: "Plex", scopes: ["server"], allowed: false, auth_methods: ["plex_pin", "token"], reason: "Only an administrator can connect a whole server." }),
+    provider({ id: "apple_music", name: "Apple Music", available: false, auth_methods: [], reason: "Apple Music has no export Sonara can read.", alternative: "Export your library as XML from the Music app." }),
+    provider({ id: "files", name: "Playlist files", scopes: ["personal", "server"], auth_methods: ["upload"], export_formats: ["m3u8", "xspf"] }),
+    provider({ id: "spotify_api", name: "Spotify", scopes: ["personal"], auth_methods: ["oauth"] }),
+    provider({ id: "carrier", name: "Carrier pigeon", scopes: ["personal"], auth_methods: ["pigeon"] }),
   ];
 
   it("sorts source types into usable, needing an administrator and unavailable", () => {
     const sorted = sortProviders(providers);
-    expect(sorted.usable.map((p) => p.id)).toEqual(["navidrome", "files"]);
+    expect(sorted.usable.map((p) => p.id)).toEqual(["files", "spotify_api", "subsonic"]);
     expect(sorted.needsAdmin.map((p) => p.id)).toEqual(["plex"]);
-    expect(sorted.unavailable.map((p) => p.id)).toEqual(["apple_music"]);
+    expect(sorted.unavailable.map((p) => p.id)).toEqual(["apple_music", "carrier"]);
+    expect(sorted.unavailable[1].reason).toBe("This server offers no way to connect it from here.");
     expect(usesUploads(providers[3])).toBe(true);
     expect(usesUploads(providers[0])).toBe(false);
   });
@@ -81,44 +84,50 @@ describe("choosing the source", () => {
     fake.on("GET", "/migration/sources", { items: [] });
     wrap(<StartMigration />);
     const choices = await screen.findAllByTestId("provider-choice");
-    expect(choices.map((c) => c.dataset.provider)).toEqual(["navidrome", "files"]);
+    expect(choices.map((c) => c.dataset.provider)).toEqual(["files", "spotify_api", "subsonic"]);
+    expect(choices[1]).toHaveTextContent("Your account, through your Spotify connection");
     const unavailable = screen.getByTestId("unavailable-providers");
     expect(unavailable).toHaveTextContent("Apple Music has no export Sonara can read.");
     expect(unavailable).toHaveTextContent("Export your library as XML from the Music app.");
     expect(screen.getByText("Only an administrator can connect a whole server.")).toBeInTheDocument();
   });
 
-  it("sends the credential once, keeps it out of the page, corrects a failed source in place and saves the draft", async () => {
+  it("opens each source type's own form", async () => {
     fake.on("GET", "/migration/providers", { items: providers });
     fake.on("GET", "/migration/sources", { items: [] });
-    fake.on("POST", "/migration/sources", source());
-    fake.on("PATCH", `/migration/sources/${IDS.source}`, source());
-    let tests = 0;
-    fake.on("POST", `/migration/sources/${IDS.source}/test`, () => {
-      tests += 1;
-      return tests === 1 ? { ok: false, detail: "Wrong username or password.", version: null, installation_id: null, account_ref: null } : { ok: true, detail: null, version: "0.53", installation_id: null, account_ref: "alice" };
-    });
-    fake.on("POST", "/migration/plans", plan());
-    fake.on("POST", `${PLAN_PATH}/wizard`, plan());
     wrap(<StartMigration />);
+    await userEvent.click((await screen.findAllByTestId("provider-choice"))[2]);
+    expect(screen.getByRole("heading", { name: "Connect Subsonic and Navidrome" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "API key" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "User name and password" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await userEvent.click((await screen.findAllByTestId("provider-choice"))[0]);
-    await userEvent.type(screen.getByRole("textbox", { name: "Address" }), "https://music.example.org");
-    await userEvent.type(screen.getByRole("textbox", { name: "Username" }), "alice");
-    const password = screen.getByLabelText("Password");
-    await userEvent.type(password, "hunter2");
-    await userEvent.click(screen.getByRole("button", { name: "Connect and continue" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Wrong username or password.");
-    expect(fake.sent("POST", "/migration/sources")[0].body).toMatchObject({ adapter: "navidrome", base_url: "https://music.example.org", account_ref: "alice", credential: { kind: "password", secret: "hunter2", extra: { username: "alice" } } });
-    expect(password).toHaveValue("");
-    expect(document.body.innerHTML).not.toContain("hunter2");
+    expect(screen.getByRole("heading", { name: "Upload your Playlist files files" })).toBeInTheDocument();
+  });
 
-    await userEvent.type(password, "correct horse");
-    await userEvent.click(screen.getByRole("button", { name: "Connect and continue" }));
+  it("comes back to the source type a streaming sign-in was started for", async () => {
+    search = new URLSearchParams({ source: "spotify_api", spotify: "connected" });
+    fake.on("GET", "/migration/providers", { items: providers });
+    fake.on("GET", "/migration/sources", { items: [] });
+    fake.on("GET", "/migration/connections", {
+      spotify: { configured: true, connected: true, status: "connected", provider_account_id: "pa-1", display_name: "Ana", library_access: true, missing_scopes: [] },
+      tidal: { configured: false, connected: false, status: null, provider_account_id: null, display_name: null, library_access: false, missing_scopes: [] },
+    }); // prettier-ignore
+    wrap(<StartMigration />);
+    expect(await screen.findByRole("heading", { name: "Connect Spotify" })).toBeInTheDocument();
+    expect(await screen.findByText("Signed in to Spotify.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  it("gives a template's draft its source instead of making another plan", async () => {
+    fake.on("GET", "/migration/providers", { items: providers });
+    fake.on("GET", "/migration/sources", { items: [source({ adapter: "files", name: "My playlists" })] });
+    fake.on("POST", `${PLAN_PATH}/wizard`, plan());
+    wrap(<StartMigration planId={IDS.plan} />);
+    await userEvent.click(await screen.findByRole("button", { name: "My playlists" }));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/migration/new?plan=${IDS.plan}`));
-    expect(fake.sent("POST", "/migration/sources")).toHaveLength(1);
-    expect(fake.sent("PATCH", `/migration/sources/${IDS.source}`)[0].body).toMatchObject({ credential: { kind: "password", secret: "correct horse" } });
     expect(fake.sent("POST", `${PLAN_PATH}/wizard`)[0].body).toEqual({ step: "connection", data: { source_id: IDS.source } });
-    expect(document.body.innerHTML).not.toContain("correct horse");
+    expect(fake.sent("POST", "/migration/plans")).toHaveLength(0);
   });
 });
 
@@ -216,6 +225,29 @@ describe("the draft", () => {
     expect(screen.getByRole("button", { name: "See the results" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(fake.sent("POST", `/migration/jobs/${IDS.job}/pause`)).toHaveLength(1));
+  });
+
+  it("makes a preview again when the plan's own waiting one was made before a change", async () => {
+    serveDraft("categories");
+    fake.on("POST", "/migration/jobs", () => {
+      throw new ApiError({ status: 409, code: "conflict", message: "A migration of this source is already in progress.", details: { reason: "job_active", job_id: IDS.job } });
+    });
+    fake.on("GET", `/migration/jobs/${IDS.job}`, jobView({ state: "ready", waiting_for: "approval", step: "preview", approved_at: null }));
+    fake.on("POST", `/migration/jobs/${IDS.job}/preview`, jobView({ state: "queued", step: "validate", approved_at: null }));
+    wrap(<WizardDraft planId={IDS.plan} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Make the preview/ }));
+    await waitFor(() => expect(fake.sent("POST", `/migration/jobs/${IDS.job}/preview`)).toHaveLength(1));
+  });
+
+  it("finishes without changing the synchronization the step set, and says when the source needs a new credential first", async () => {
+    serveDraft("review");
+    fake.on("GET", `/migration/sources/${IDS.source}`, source({ credential: null, credential_missing: true }));
+    wrap(<WizardDraft planId={IDS.plan} />);
+    const missing = await screen.findByTestId("sync-no-credential");
+    expect(within(missing).getByRole("link", { name: /Give it a new one/ })).toHaveAttribute("href", `/migration/sources/${IDS.source}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Finish" }));
+    await waitFor(() => expect(fake.sent("POST", `${PLAN_PATH}/wizard`)).toHaveLength(1));
+    expect(fake.sent("POST", `${PLAN_PATH}/wizard`)[0].body).toEqual({ step: "sync", data: {} });
   });
 
   it("says when the configuration is archived", async () => {

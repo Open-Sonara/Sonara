@@ -51,6 +51,8 @@ export interface JobPartProps {
 export interface UploadPartProps {
   onUploaded: (upload: UploadView) => void;
   disabled?: boolean;
+  /** The source type being connected (upload parts apply to their own type only, through `appliesTo`). */
+  adapter?: string;
 }
 
 export interface MigrationPart<P> {

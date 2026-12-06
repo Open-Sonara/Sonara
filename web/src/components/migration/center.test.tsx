@@ -13,7 +13,7 @@ import { ReviewQueue } from "./reviews";
 import { invalidNumbers, MigrationSettingsPage } from "./settings";
 import { ReportsPage, RollbackPage, SyncPage } from "./composed";
 import { mappingRows, UserMappingsEditor } from "./user-mappings";
-import { fake, IDS, jobView, metrics, notBuilt, overview, plan, preview, report, review, settings, source, summary } from "./test-fixtures";
+import { fake, IDS, jobView, metrics, notBuilt, overview, plan, preview, provider, report, review, settings, source, summary } from "./test-fixtures";
 
 let permissions: string[] = ["migration.use"];
 let search = new URLSearchParams();
@@ -220,6 +220,39 @@ describe("Source and configuration pages", () => {
     await waitFor(() => expect(fake.sent("POST", `/migration/sources/${IDS.source}/test`)).toHaveLength(1));
   });
 
+  it("replaces a server's credential on its page, sent once and never kept, then tests it", async () => {
+    permissions = ["migration.use", "migration.manage"];
+    const server = source({ adapter: "subsonic", scope: "server", state: "disconnected", credential: null });
+    fake.on("GET", `/migration/sources/${IDS.source}`, server);
+    fake.on("GET", "/migration/plans", { items: [] });
+    fake.on("GET", "/migration/providers", { items: [provider({ id: "subsonic", name: "Subsonic and Navidrome", scopes: ["server"], auth_methods: ["api_key", "password"] }), provider({ id: "files", name: "Playlist files", auth_methods: ["upload"] })] });
+    fake.on("PATCH", `/migration/sources/${IDS.source}`, { ...server, state: "active", credential: { ...source().credential!, kind: "api_key", key_hint: "6789" } });
+    fake.on("POST", `/migration/sources/${IDS.source}/test`, { ok: true, detail: "Connected.", version: "0.53", installation_id: null, account_ref: null });
+    wrap(<SourceDetail id={IDS.source} />);
+    const replace = await screen.findByTestId("replace-credential");
+    expect(screen.getByText("A new credential reconnects this source.")).toBeInTheDocument();
+    const key = within(replace).getByLabelText("API key", { selector: "input[type=password]" });
+    await userEvent.type(key, "new-key-0123456789");
+    await userEvent.click(within(replace).getByRole("button", { name: "Replace the credential" }));
+    await waitFor(() => expect(fake.sent("POST", `/migration/sources/${IDS.source}/test`)).toHaveLength(1));
+    expect(fake.sent("PATCH", `/migration/sources/${IDS.source}`)[0].body).toEqual({ credential: { kind: "api_key", secret: "new-key-0123456789" } });
+    expect(key).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain("new-key-0123456789");
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("Credential replaced. The connection works."));
+  });
+
+  it("offers no credential to replace for sources read from uploads", async () => {
+    fake.on("GET", `/migration/sources/${IDS.source}`, source({ adapter: "files", credential: null }));
+    fake.on("GET", "/migration/plans", { items: [] });
+    fake.on("GET", `/migration/sources/${IDS.source}/capabilities`, report());
+    fake.on("GET", "/migration/providers", { items: [provider({ id: "files", name: "Playlist files", auth_methods: ["upload"] })] });
+    wrap(<SourceDetail id={IDS.source} />);
+    expect(await screen.findByText("Navidrome keeps no listening history.")).toBeInTheDocument();
+    await waitFor(() => expect(fake.sent("GET", "/migration/providers")).toHaveLength(1));
+    expect(screen.queryByTestId("replace-credential")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Replace the credential" })).not.toBeInTheDocument();
+  });
+
   it("runs a configuration again, or opens the migration already in progress", async () => {
     fake.on("GET", `/migration/plans/${IDS.plan}`, plan({ state: "ready", wizard_step: "sync" }));
     fake.on("GET", `/migration/sources/${IDS.source}`, source());
@@ -310,7 +343,8 @@ describe("User mapping", () => {
     fake.on("POST", `/migration/plans/${IDS.plan}/user-mappings/u2/claim-link`, { invite_id: "inv2", user_id: IDS.user, username: "bob", token: "secret-token", path: "/register?invite=secret-token", expires_at: "2026-12-20T10:00:00Z" });
     wrap(<UserMappingsEditor plan={mapped} />);
     expect(await screen.findByRole("list", { name: "Conflicts" })).toHaveTextContent("carol’s data goes to an account that no longer exists.");
-    expect(await screen.findByText("Reading the source’s accounts isn’t available on this server yet")).toBeInTheDocument();
+    expect(await screen.findByText("This source doesn’t list its accounts")).toBeInTheDocument();
+    expect(screen.queryByText(/isn’t available on this server/)).not.toBeInTheDocument();
     const row = screen.getByTestId("user-mapping-row");
     expect(row).toHaveTextContent(/Account bob waits to be claimed/);
     await userEvent.click(within(row).getByRole("button", { name: /Claim link/ }));

@@ -115,19 +115,22 @@ def callback(
     state: Annotated[str | None, Query(max_length=256)] = None,
     error: Annotated[str | None, Query(max_length=256)] = None,
 ) -> Response:
-    """Where Spotify sends the browser back. Completes the connection and returns to the settings page."""
+    """Where Spotify sends the browser back. Completes the connection and returns to the settings page, or to the
+    Migration center page the sign-in was started from (its ``return_to``)."""
     del request
+    back = svc.pending_return_to(state) or "/settings/integrations"
+    joiner = "&" if "?" in back else "?"
     if ctx is None:
-        return RedirectResponse("/login?next=/settings/integrations", status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse(f"/login?next={quote(back)}", status_code=status.HTTP_303_SEE_OTHER)
     try:
         svc.complete_authorization(db, ctx.user, code=code, state=state, error=error, ip=ip)
     except (SonaraError, spotify.SpotifyError) as exc:
         message = getattr(exc, "message", None) or str(exc)
         return RedirectResponse(
-            f"/settings/integrations?spotify=error&message={quote(message[:300])}",
+            f"{back}{joiner}spotify=error&message={quote(message[:300])}",
             status_code=status.HTTP_303_SEE_OTHER,
         )
-    return RedirectResponse("/settings/integrations?spotify=connected", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(f"{back}{joiner}spotify=connected", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/complete", response_model=SpotifyStatusOut, dependencies=[Depends(no_demo("account"))])

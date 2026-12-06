@@ -74,6 +74,7 @@ def request(db: Session, plan: MigrationPlan, by: User, *, scheduled: bool = Fal
     from sonara.services.migrate import engine
 
     source = _source(db, plan)
+    sources.require_credential(db, source)
     params: dict[str, Any] = {"sync": {"checkpointed": _checkpointed(db, source), "scheduled": scheduled,
                                        "requested_by": str(by.id)}}  # fmt: skip
     return engine.create_job(db, plan, by, kind="sync", params=params, preview=preview)
@@ -100,6 +101,7 @@ def schedule(db: Session, plan: MigrationPlan, by: User, sync: dict[str, Any]) -
         if upload_only(db, source):
             raise ValidationFailed({"mode": ["a source made from uploaded files has nothing new until you upload "
                                              "again: synchronize it by hand"]})  # fmt: skip
+        sources.require_credential(db, source)
     plans.update(db, by, plan, sync=wanted)
     row = _task(db, plan.id)
     now = utcnow()
@@ -140,7 +142,7 @@ def run_scheduled(db: Session, plan_id: uuid.UUID) -> str:
     owner = db.get(User, plan.owner_id)
     if source is None or owner is None or not owner.is_active or not owner.has_permission("migration.use"):
         return "skipped"
-    if source.state == "disconnected" or upload_only(db, source):
+    if source.state == "disconnected" or upload_only(db, source) or sources.credential_missing(db, source):
         return "skipped"
     busy = db.scalar(select(MigrationJob.id).where(MigrationJob.source_id == source.id,
                                                    MigrationJob.state.in_(JOB_ACTIVE)).limit(1))  # fmt: skip

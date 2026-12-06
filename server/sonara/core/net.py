@@ -1,4 +1,4 @@
-"""Client address resolution behind trusted reverse proxies."""
+"""Client address resolution behind trusted reverse proxies, and same-site paths to redirect to."""
 
 from __future__ import annotations
 
@@ -58,3 +58,19 @@ def request_is_https(conn: HTTPConnection) -> bool:
         proto = conn.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
         return proto == "https"
     return False
+
+
+def same_site_path(value: object, prefix: str = "/") -> str | None:
+    """``value`` when it's a path on this site under ``prefix`` (``prefix`` itself, ``prefix/…`` or ``prefix?…``) that
+    is safe to redirect to: no scheme or host, no backslash, no control characters, at most 500 characters. Else
+    None (no open redirects)."""
+    if not isinstance(value, str) or not value or len(value) > 500:
+        return None
+    if not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return None
+    if any(ord(ch) < 33 or ord(ch) == 127 for ch in value):
+        return None
+    base = prefix.rstrip("/")
+    if base and not (value == base or value.startswith((f"{base}/", f"{base}?"))):
+        return None
+    return value
