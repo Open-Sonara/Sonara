@@ -793,3 +793,67 @@ def _discovery_confidence(ctx: EvalContext) -> Any:
     ``watch.discovery_matched``)."""
     value = _trigger_value(ctx, "confidence")
     return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+# --- Sonara Migration (Phase 38) ----------------------------------------------------------------------------------
+#
+# A migration job's values (``migration`` entity, ``services/migrate/flow.py``) for runs started by a ``migration.*``
+# event: where it comes from, how far it is, what's left to decide, and whether it can still be undone.
+
+MIGRATION = "Migration"
+
+
+def _migration_options() -> dict[str, tuple[tuple[str, str], ...]]:
+    from sonara.models.migrate import JOB_KINDS, JOB_STATES, JOB_STEPS, MEDIA_MODES, PLAN_MODES
+    from sonara.services.flow.context import MIGRATION_POLICIES
+    from sonara.services.migrate.adapters import registry
+
+    return {
+        "adapter": _labelled(registry.builtin_ids(), {"itunes_xml": "iTunes or Music library (XML)",
+                                                      "spotify_export": "Spotify data export",
+                                                      "apple_export": "Apple Music data export",
+                                                      "takeout_youtube": "YouTube Music (Takeout)",
+                                                      "listenbrainz": "ListenBrainz", "lastfm": "Last.fm",
+                                                      "spotify_api": "Spotify", "tidal_api": "TIDAL",
+                                                      "subsonic": "Subsonic or Navidrome", "s3": "S3 storage",
+                                                      "sonara_bundle": "Sonara bundle"}),
+        "kind": _labelled(JOB_KINDS, {"export_bundle": "Bundle export"}),
+        "state": _labelled(JOB_STATES, {"ready": "Waiting for approval",
+                                        "completed_with_errors": "Completed with errors"}),
+        "step": _labelled(JOB_STEPS, {}),
+        "mode": _labelled(PLAN_MODES, {}),
+        "media_mode": _labelled(MEDIA_MODES, {"zero_copy": "Zero-copy (adopt in place)",
+                                              "read_only": "Read-only adoption",
+                                              "metadata_only": "Metadata only",
+                                              "reference_only": "References only", "cloud": "Cloud storage"}),
+        "automation_policy": _labelled(MIGRATION_POLICIES, {"allow_selected": "Allow selected workflows",
+                                                            "allow_all": "Allow all"}),
+    }  # fmt: skip
+
+
+_MIGRATION_OPTIONS = _migration_options()
+
+for _id, _label, _type, _key, _opts in (
+    ("migration.adapter", "Migration source type", "enum", "adapter", _MIGRATION_OPTIONS["adapter"]),
+    ("migration.kind", "Migration kind", "enum", "kind", _MIGRATION_OPTIONS["kind"]),
+    ("migration.state", "Migration state", "enum", "state", _MIGRATION_OPTIONS["state"]),
+    ("migration.step", "Migration step", "enum", "step", _MIGRATION_OPTIONS["step"]),
+    ("migration.mode", "Migration plan mode", "enum", "mode", _MIGRATION_OPTIONS["mode"]),
+    ("migration.media_mode", "Migration media mode", "enum", "media_mode", _MIGRATION_OPTIONS["media_mode"]),
+    ("migration.automation_policy", "Migration automation policy", "enum", "automation_policy",
+     _MIGRATION_OPTIONS["automation_policy"]),
+    ("migration.approved", "Migration is approved", "boolean", "approved", None),
+    ("migration.records", "Records the migration found", "number", "records", None),
+    ("migration.imported", "Records imported", "number", "imported", None),
+    ("migration.matched", "Records matched to Sonara's", "number", "matched", None),
+    ("migration.failed", "Records that failed", "number", "failed", None),
+    ("migration.review_items", "Items waiting for review (unresolved)", "number", "review_items", None),
+    ("migration.match_rate", "Records matched or imported without review (%)", "number", "match_rate", None),
+    ("migration.rollback_available", "Migration can be rolled back", "boolean", "rollback_available", None),
+    ("migration.followup_pending", "Follow-up automation not reviewed yet", "boolean", "followup_pending", None),
+    ("migration.storage_permits", "Storage space and quotas permit the migration", "boolean", "storage_permits",
+     None),
+):  # fmt: skip
+    field(_id, _label, group=MIGRATION, type=_type, options=_opts, subject="migration")(  # type: ignore[arg-type]
+        _entity_value("migration", _key)
+    )

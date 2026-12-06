@@ -1822,6 +1822,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 | `workflow` | a Sonara Flow workflow file (`format: "sonara-flow"`) | a workflow, switched off and unpublished, with the import review (see Sonara Flow → Import, export and templates) | `flow.use` |
 | `collection_profile` | a portable collection profile (Phase 35) | a personal collection profile, automatic acquisition at most `suggest`, replication off, marked for review (see Sonara Collections) | `collections.use` |
 | `collection` | a portable collection file (Phase 35) | a paused collection with monitoring and acquisition off, marked for review | `collections.use` |
+| `migration_plan` | a migration plan preset (`format: "sonara-migration-plan"`, Phase 38) | a draft migration plan without a source, for the wizard (see Sonara Migration → Plan templates) | `migration.use` |
 
 A template may carry up to 10 `tags` (1–40 characters each); the registry lists them as the entry's `categories`. Workflow template entries may also carry `requires: { permissions, modules }`.
 
@@ -1830,7 +1831,7 @@ A template may carry up to 10 `tags` (1–40 characters each); the registry list
 - `GET /registry/themes/{id}/preview?version=` (`system.manage`) → `{ id, name, version, official, manifest_sha256, components, contrast, requires: [{ id, minimum_version, status, installed_version, in_registry, name, registry_version, official }], suggests }` — the release, downloaded and checked, not installed.
 - `POST /registry/themes/{id}/install { version?, with_requirements? }` (`system.manage`) → `{ action, theme, modules }` — the release manifest is downloaded and checked (checksum; signature for official entries, which must have one), validated and installed (`409` when that version is installed). With `with_requirements`, the modules it requires that aren't here (or are too old) are installed from the registry first: `modules: [{ id, action (installed | updated | already_installed | not_in_registry), status, version?, needs_review? }]`. Their permissions still wait for review, and they still have to be enabled.
 - `GET /registry/templates/{id}?version=` (`library.view`) → the template (`{ id, kind, name, version, content, … }`) plus `{ official, can_apply, manifest_sha256 }` — what applying would create.
-- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template`, `added`, or `workflow_id` with `review`); `403` without the kind's permission. Content is validated with the same rules as Sonara's own forms.
+- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template`, `added`, `workflow_id` with `review`, or `plan_id` with `name`); `403` without the kind's permission. Content is validated with the same rules as Sonara's own forms.
 
 **For everyone:**
 - `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health, runtime }, sidebar, settings_panels, dashboard_cards, context_actions, page_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes, slots, seek_bar_markers, components }] }`.
@@ -3314,7 +3315,7 @@ A plan is the wizard's server-side draft and a reusable configuration. It never 
 - `PATCH /migration/plans/{id}` — any subset (validated like creation; archived plans can't change). `DELETE /migration/plans/{id}` (204) — archive (jobs, reports and mappings stay; 409 while one of its jobs is active).
 - Plans answer `{ id, owner_id, source_id, name, mode, wizard_step, categories, media_mode, matching, metadata_policy, playlist_conflict, automation_policy, sync, state, template_ref, cutover_at, created_at, updated_at, user_mappings: [{ source_user_id, source_user_name, action, user_id, invite_id, confirmed_at }] }`.
 - `POST /migration/plans/{id}/wizard` — `{ step, data }`: complete one wizard step (`source`, `connection`, `discovery`, `categories`, `users`, `libraries`, `matching`, `preview`, `warnings`, `confirm`, `progress`, `results`, `review`, `sync`), validated server-side (builder MX; 501 until built).
-- `POST /migration/plans/{id}/template` — `{ content, ref? }`: apply a `migration_plan` template's preset to a draft (builder MC; 501 until built). Applying a `migration_plan` template from the templates page creates a draft plan without a source.
+- `POST /migration/plans/{id}/template` — `{ content, ref? }`: apply a plan preset (a `migration_plan` template's `content`, or a `.sonara-migration-plan.json` file) to a draft. The preset replaces the draft's mode, categories, media mode, matching, metadata policy, playlist conflict, automation policy and sync. Its categories are checked against the plan's source and what you may import, and the media mode is kept only with `migration.manage`. `ref` (`<template id>@<version>`, at most 200 characters) becomes `template_ref`. Answers the plan. `422` with field paths (`content.plan.…`) for a preset that isn't valid (see [Plan templates](#plan-templates)); `409` (`details.state`) for a plan that isn't a draft; `403` for someone else's plan without `migration.manage`. Applying a `migration_plan` template from the templates page (`POST /registry/templates/{id}/apply`) creates a draft plan without a source (`wizard_step` `source`), answering `{ kind: "migration_plan", plan_id, name }`.
 - `GET /migration/plans/{id}/user-mappings` (`migration.manage`) — `{ items, conflicts }`: where each source account's data goes. `conflicts` is `null` while those checks aren't built (never an empty list that would claim there are none).
 - `PUT /migration/plans/{id}/user-mappings` (`migration.manage`) — `{ source_user_id, action: existing | create | historical | exclude, user_id?, source_user_name? }`: `existing` needs the Sonara account; `create` makes an inactive account with a claim invitation, `historical` an inactive profile holding the imported data. `DELETE /migration/plans/{id}/user-mappings/{source_user_id}` (204).
 - `POST /migration/plans/{id}/sync` (202) — synchronize now (one way, source to Sonara: a `sync` job queued for its preview); `PUT /migration/plans/{id}/sync` — `{ mode: manual | scheduled, interval_hours? }` (builder MP; 501 until built). Sync never writes to the source and never deletes Sonara data when something disappears at the source.
@@ -3335,7 +3336,99 @@ A job is a durable migration run: `import`, `sync`, `rollback` or `export_bundle
 - `GET /migration/jobs/{id}/report` — `{ job, report, journal: { <table>: { <op>: count } } }`: the durable report (the engine keeps a basic one until builder MP's full report is built); `GET …/report.csv` (streamed) and `GET …/diagnostics` (a redacted bundle for support: no credentials, tokens, signed URLs, URL user names or absolute paths) are MP's (501 until built).
 - `GET /migration/jobs/{id}/reviews?state=&limit=&cursor=` — the job's review items (builder MX; 501 until built).
 - `POST /migration/jobs/{id}/rollback-preview` — what a rollback would remove, restore and keep (rows changed since the import or used elsewhere are kept and listed). Writes nothing. `POST /migration/jobs/{id}/rollback` (202) — a `rollback` job; source files are never touched (builder MP; 501 until built).
-- `GET /migration/jobs/{id}/followup` / `POST` — `{ selection }`: the automations held back during the import (`defer`), offered for approval (builder MC; 501 until built).
+- `GET /migration/jobs/{id}/followup` — the follow-up automation preview of an import or sync (409 `no_followup` for other kinds): `{ job_id, state, policy, finished, reviewed_at, can_review, events: { stored, pending, replayed, not_kept, deferred: { <event type>: n }, suppressed: { <event type>: n } }, event_types: [{ event_type, label, pending, people }], workflows: [{ id, name, scope, owner_id, event_types, events, can_approve, acquires, replicates, monitors, notifies, destructive }], monitoring: { artists?, releases?, collections?, targets?, subscriptions?, profiles? }, replay_limit, max_deferred }`. `workflows` lists the enabled workflows whose published triggers listen to the held-back event types, with what they would do (start acquisitions, copy files, start monitoring, notify, replace or delete). `can_approve`: `migration.manage` approves any workflow; anyone else approves only their own. `not_kept`: events deferred past `max_deferred` (50,000 per job), which are counted but not kept. `monitoring`: the imported monitoring still waiting paused.
+- `POST /migration/jobs/{id}/followup` — `{ selection: { workflow_ids?, event_types?, discard? } }`: replay the held-back events to the chosen workflows only, then mark the follow-up reviewed (`followup_reviewed_at`). `workflow_ids` defaults to every listed workflow you may approve; `[]` replays nothing, which is how to mark the follow-up reviewed without running anything. `event_types` defaults to every type the chosen workflows receive. `discard: true` drops the held-back events no chosen type covers. At most `replay_limit` (5,000) events per call; call again while `remaining` is above zero. Replayed events carry `migration: { job_id, replayed: true, workflow_ids }`, so only those workflows run on them. Answers `{ job_id, replayed, remaining, discarded, workflow_ids, event_types, followup_reviewed_at }`. Errors: `409 not_finished` until the job has stopped (`completed`, `completed_with_errors`, `failed`, `cancelled`); `422` for a workflow that doesn't receive this job's events; `403` (`details.workflow_ids`) for other people's or system workflows without `migration.manage`. Audited as `migration.followup_reviewed`.
+- `GET /migration/jobs/{id}/monitoring` — "Review imported monitoring" (409 `no_monitoring` for kinds other than import and sync): `{ job_id, can_activate, monitoring_enabled, unavailable_reason, items: { artists, releases, collections, targets, subscriptions, profiles }, requests: { first_checks, per_week, per_day, daily_budget, used_today, estimate: true }, stagger: { window_hours, per_call, refresh_interval_hours }, limits: [{ user_id, active, waiting, maximum, room, over_limit }], acquisition: { automatic: false, acquiring, note }, profiles: [{ id, name }], monitored_artists }`. `items` counts what the job imported that is still paused. `requests` is an estimate of catalog requests: 2 per artist check, 1 per release or target, then per week at the refresh interval, measured against `collections.catalog_requests_per_day`. `limits` gives each person's monitored-artist cap.
+- `POST /migration/jobs/{id}/monitoring` — `{ kinds? }` (some of `artists`, `releases`, `targets`, `subscriptions`, `collections`; all by default): resume the imported monitoring, **staggered**. First checks are spread evenly over a window that keeps them within half the daily catalog budget, never longer than the refresh interval. The window and its start are kept across calls. Each row resumes as its owner, with the owner's permissions and caps; a row over a cap stays paused (`limited`). Subscriptions are turned on; automatic acquisition stays off. At most 500 rows per call (`remaining`: call again). Answers `{ job_id, activated: { <kind>: n }, limited, failed: [{ kind, id, reason }], remaining, window_hours, first_check_at, last_check_at }`. `409 monitoring_disabled` while collection monitoring is off. Suggested monitoring profiles (`profiles`) aren't resumed here: they are reviewed under Collections. Audited as `migration.monitoring_activated`.
+- `POST /migration/jobs/{id}/quality-analysis` (202; `quality.use`) — `{ batch?: 500 }` (1–1,000 files per Quality analysis job): queue Sonara Quality analysis of the audio the job brought in (files it created, linked or replaced, and files in the library folders it adopted or linked), in bounded batches through Quality's own queue. Files that already have an analysis are skipped. At most 50,000 files per call; asking again continues after the last file queued. Answers `{ job_id, requested, analysis: { requested, files, last_requested_at, after } }` (`files`: the job's present audio files). `409 no_media` for a job that isn't an approved import or sync; `503 ffmpeg_missing` without FFmpeg.
+
+These three routes are in `api/v1/migrate_automation.py`.
+
+### After a migration: automation, monitoring and Quality
+
+**Gates on imported data.** Some automation reads library rows directly instead of receiving events. It skips favorites and follows that a migration imported while any approved import or sync into that person's account still has an unreviewed follow-up (`followup_reviewed_at` null), whatever the automation policy. This covers:
+
+- automatic collection enrollment (`collections.enroll`)
+- the music video "liked" pass (`auto_acquire`)
+- the external discovery rules (`run_rule`, which skip the person meanwhile)
+
+Imported listening history never counts toward enrollment's minimum plays or minutes; only listening recorded in Sonara does. Plans store `allow_all` as asked, but it takes effect only when it is given again at approval.
+
+**Monitoring** (categories `monitoring` and `collections`; `MonitorRecord`s from Lidarr, Sonara bundles and streaming follows) arrives **paused** (pause reason `imported`) with automatic acquisition off, and nothing is checked until someone starts it with `POST /migration/jobs/{id}/monitoring`:
+
+| Record `kind` | Becomes | `options` |
+|---|---|---|
+| `artist` | monitoring on the person's followed artist (matched by library artist, MusicBrainz id or provider id), plus its artist collection (paused, origin `migration`). Not followed unless asked. | `mode` (a Sonara mode) or `monitor_new_items` (`all`, `new`, `none`) and `monitor_existing`; `release_types` (Lidarr album types); `followed` |
+| `release` | a release-group collection (paused, acquisition off). A release missing from Sonara's catalog becomes a review item. | — |
+| `label` | a Watch label target (MusicBrainz label id, or a unique name), paused | — |
+| `collection` | `options.collection`: a portable collection (paused, `needs_review`). `options.profile`: a **suggested** monitoring profile (`needs_review`, acquisition `suggest`). `options.subscription` (`{ url, name?, mode? }`): an external playlist subscription created **turned off**, acquisition `none`, with no first sync. | `collection`, `profile`, `subscription` |
+
+The plan's category option `categories.monitoring.options.follow_artists: true` follows every artist the source lists; their monitoring still starts paused. Monitoring Sonara already has for the same catalog identity is never duplicated or changed (`duplicates_prevented`). Rows over a person's caps (monitored artists and releases, follows, targets) become `over_limit` review items, and rules Sonara can't express become `unsupported_monitoring_rule` items. Completeness is never copied: Collections recalculates it against this library.
+
+**Quality profiles** (category `quality_profiles`) import through the portable importer. The scope is `system` with `migration.manage` or `quality.manage`, personal otherwise. Every migrated profile starts `needs_review`, with:
+
+- upgrade monitoring off
+- approval required for improvements
+- replacement only with a backup
+- backups protected
+
+A Sonara portable profile imports as is, with those defaults. A Lidarr profile is translated into tiers:
+
+- **preferred**: the allowed qualities at or above the cutoff, or everything allowed when upgrades are off
+- **temporary**: the allowed qualities below the cutoff, which Lidarr would upgrade
+- **rejected**: the qualities that aren't allowed
+
+FLAC and ALAC keep their bit depth, and `MP3-320`-style qualities become a bitrate floor per codec. VBR presets, Vorbis quality levels, "Unknown" and custom format scores are never approximated: each becomes an `unsupported_quality_rule` review item quoting the source's rule. Format labels never count as verified quality; Sonara Quality's analysis decides.
+
+**Automation** (category `automation`, Sonara bundles only): workflows arrive turned off and unpublished, without their secrets, for review.
+
+### Plan templates
+
+A plan preset is the `content` of a `migration_plan` registry template, or a `.sonara-migration-plan.json` file (at most 64 KB):
+
+```json
+{ "format": "sonara-migration-plan", "format_version": 1, "name": "Plex to Sonara", "description": "…", "version": "1.0.0", "author": "…", "min_sonara": "1.10.0",
+  "plan": { "adapters": ["plex"], "mode": "simple", "categories": { "playlists": { "enabled": true, "options": {} } }, "media_mode": "zero_copy",
+            "matching": {}, "metadata_policy": { "mode": "preserve" }, "playlist_conflict": "separate", "automation_policy": { "mode": "suppress" }, "sync": { "mode": "manual" } } }
+```
+
+The validator checks the format, version, `min_sonara`, categories, modes and policies. It **refuses** anything that could carry a credential or something specific to one server:
+
+- secret-looking keys (password, token, API key, cookie, …)
+- URLs, with or without user info, and `www.` addresses
+- absolute paths
+- ids: UUIDs, `user_id` and similar keys
+- `enc:` values, JWTs and long token-like strings
+
+A preset's automation policy is `suppress` or `defer`. `allow_selected` would name workflows that exist only on one server, and `allow_all` is only ever chosen by the person approving a migration. The official presets live in Open-Sonara/Sonara-Templates (`plans/`).
+
+### Sonara Flow
+
+**Entity `migration`.** Runs started by a `migration.*` trigger see the job. Condition fields (group "Migration"):
+
+| Field | Type |
+|---|---|
+| `migration.adapter`, `migration.kind`, `migration.state`, `migration.step`, `migration.mode`, `migration.media_mode`, `migration.automation_policy` | enum |
+| `migration.approved`, `migration.rollback_available`, `migration.followup_pending`, `migration.storage_permits` | boolean |
+| `migration.records`, `migration.imported`, `migration.matched`, `migration.failed`, `migration.review_items`, `migration.match_rate` (%) | number |
+
+**Actions** (group "Migration"; each acts as the workflow's person, or in a system workflow the person chosen in "For whom", with the same checks as the routes). They need `migration.use` unless noted:
+
+| Type | Does |
+|---|---|
+| `action.migration.preview` | generates a preview; writes nothing to the library |
+| `action.migration.start` | starts a job a person already approved; `not_approved` otherwise |
+| `action.migration.pause`, `action.migration.resume`, `action.migration.retry` | pause, resume, retry failures |
+| `action.migration.request_review` | notifies the owner that items wait in the review queue; decides nothing |
+| `action.migration.report` | generates the report; `not_finished` before the job ends |
+| `action.migration.sync` | requests a sync |
+| `action.migration.reconcile_collections` (`collections.use`) | rescans the requirements of the collections the job created against this library; monitoring and acquisition stay as they are |
+| `action.migration.quality_analysis` | requests Quality analysis, bounded |
+| `action.migration.suggest_monitoring` | proposes artists in the Discovery Inbox (`enrollment_proposed`), never monitors them; skips Various Artists and anything already monitored, declined or suggested in the last 30 days |
+| `action.migration.replicate` (`storage.manage`, system workflows) | starts a Storage replication of the library folders the job adopted (`nothing_to_replicate` when it adopted none); Storage's limits, allowances and approvals apply |
+| `action.migration.notify` | sends a notification (category `migration`) to the owner, or to the owner and the migration managers |
+
+**Flow can never approve a migration**: there is no approve action. Jobs a step creates keep the step's origin, so the events they cause later stay inside Flow's chain and depth limits. Test runs simulate every action. A part of Migration that isn't on the server makes the step fail with `not_supported`.
 
 ### Review queue
 

@@ -412,12 +412,15 @@ def _sync_priority(db: Session, ref: ExternalCatalogReference) -> None:
     ref.priority = EXPLICIT_PRIORITY + int(top or 0) if top is not None else 0
 
 
-def _reference(db: Session, draft: TargetDraft) -> ExternalCatalogReference:
+def _reference(db: Session, draft: TargetDraft, *, due: bool = True) -> ExternalCatalogReference:
+    """The target's shared reference, created when missing; ``due`` (an active target) schedules a first check now
+    when it was never checked. A paused target's new reference waits unscheduled until the target is resumed."""
     key = draft.reference
     ref = db.get(ExternalCatalogReference, (key.provider, key.kind, key.external_id))
     if ref is None:
         ref = ExternalCatalogReference(provider=key.provider, kind=key.kind, external_id=key.external_id,
-                                       state="pending", next_refresh_at=clock.now(), details={})  # fmt: skip
+                                       state="pending", next_refresh_at=clock.now() if due else None,
+                                       details={})  # fmt: skip
         db.add(ref)
     if draft.reference_name and not ref.name:
         ref.name = plain_text(draft.reference_name, 500)
@@ -431,7 +434,9 @@ def _reference(db: Session, draft: TargetDraft) -> ExternalCatalogReference:
     if draft.min_interval_minutes is not None:
         details["min_interval_minutes"] = int(draft.min_interval_minutes)
     ref.details = details
-    if ref.next_refresh_at is None or (ref.checked_at is None and ref.next_refresh_at > clock.now()):
+    if due and (
+        ref.next_refresh_at is None or (ref.checked_at is None and ref.next_refresh_at > clock.now())
+    ):
         ref.next_refresh_at = clock.now()
     db.flush()
     return ref
@@ -536,12 +541,15 @@ def _version_sources(db: Session) -> bool:
 # --- CRUD ---------------------------------------------------------------------------------------------------------
 
 
-def create(db: Session, user: User, data: dict[str, Any], *, origin: str = "user") -> TargetView:
+def create(db: Session, user: User, data: dict[str, Any], *, origin: str = "user",
+           paused: str | None = None) -> TargetView:  # fmt: skip
     """Create a target from ``TargetIn`` (``kind``, ``subject``, ``filters``, ``name``, ``profile_id``,
     ``overrides``, ``monitoring``, ``acquisition_mode``, ``priority``; ``module_type`` for kind module). Needs
     ``collections.use``; within the caps; idempotent per (person, reference): an archived one is revived (keeping
-    its first origin). ``origin``: who made it (``user``, or ``flow`` for a workflow's action; never from the
-    request body). Records ``target_created``."""
+    its first origin). ``origin``: who made it (``user``, ``flow`` for a workflow's action, ``migration``; never from
+    the request body). ``paused`` (a pause reason: ``imported`` for Sonara Migration) creates it paused, never
+    "active, then paused" (MX4): no check is scheduled for it, and an existing target keeps its state. Records
+    ``target_created``."""
     _need(user)
     kind = str(data.get("kind") or "")
     if kind not in KIND_MODULES:
@@ -579,10 +587,13 @@ def create(db: Session, user: User, data: dict[str, Any], *, origin: str = "user
         acquisition,
     )
     row.priority = int(data.get("priority") or 0)
-    row.state, row.paused_reason, row.paused_at, row.archived_at = "active", None, None, None
+    if paused is not None:
+        row.state, row.paused_reason, row.paused_at, row.archived_at = "paused", paused, clock.now(), None
+    else:
+        row.state, row.paused_reason, row.paused_at, row.archived_at = "active", None, None, None
     row.origin = row.origin or origin
     db.flush()
-    ref = _reference(db, draft)
+    ref = _reference(db, draft, due=paused is None)
     _sync_priority(db, ref)
     history.record(db, "target_created", user_id=user.id, actor_id=user.id,
                    details={"target_id": str(row.id), "kind": kind, "target_kind": kind, "name": name,

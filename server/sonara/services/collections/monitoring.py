@@ -93,6 +93,10 @@ RELEASE_KINDS = ("release_group", "release")
 SOURCES = ("artist", "release", "profile", "library", "server", "mode")
 MAX_DECLINED = 500
 EXPLICIT_PRIORITY = 10  # services/watch/schedule.EXPLICIT: what someone monitors explicitly
+# pauses a monitoring started or changed automatically (enrollment, a workflow, a migration…) keeps: the person's own
+# and a migration's ("imported", until the person activates it: MX4). Only the person monitoring explicitly
+# (``origin`` user) lifts them; a ``cap`` pause is lifted as before (the room is checked again).
+KEPT_PAUSES = ("person", "imported")
 
 Mode = Literal["manual", "selected", "studio", "existing", "future", "full", "completionist", "custom"]
 ReleaseWord = Literal["album", "single", "ep", "broadcast", "other", "live", "compilation", "soundtrack", "remix",
@@ -543,7 +547,7 @@ def link_library_artist(db: Session, artist: Artist) -> int:
         try:
             with db.begin_nested():
                 _sync_collection(db, user, follow, artist, effective_for_follow(db, user, follow, cfg=cfg),
-                                 origin="user")  # fmt: skip
+                                 origin="user", paused=held(follow))  # fmt: skip
         except (
             Conflict,
             ValidationFailed,
@@ -674,10 +678,17 @@ def artist_monitoring(db: Session, user: User, artist_id: uuid.UUID) -> dict[str
     }  # fmt: skip
 
 
+def held(follow: FollowedArtist) -> bool:
+    """Whether a follow's monitoring is paused by the person or waits for a migration's review (its artist
+    collection stays paused too); a ``cap`` pause is the refresh pass's business."""
+    return follow.monitoring_paused_at is not None and follow.monitoring_paused_reason in KEPT_PAUSES
+
+
 def _sync_collection(db: Session, user: User, follow: FollowedArtist, artist: Artist, eff: dict[str, Setting], *,
-                     origin: str) -> Collection | None:  # fmt: skip
+                     origin: str, paused: bool = False) -> Collection | None:  # fmt: skip
     """The artist collection that holds this monitoring's requirements, created, restored or updated to match (none
-    for ``selected``: releases are monitored one by one)."""
+    for ``selected``: releases are monitored one by one). ``paused``: the monitoring is paused, so is its collection
+    (a new one is created paused)."""
     from sonara.services.collections import service
 
     mode = str(eff["mode"].value)
@@ -699,7 +710,7 @@ def _sync_collection(db: Session, user: User, follow: FollowedArtist, artist: Ar
         collection = service.create(db, user, kind="artist", name=artist.name,
                                     definition={"artist_id": str(artist.id), "release_types": types},
                                     profile_id=follow.profile_id, monitoring=mode, acquisition_mode=acquisition,
-                                    origin=origin)  # fmt: skip
+                                    origin=origin, state="paused" if paused else "active")  # fmt: skip
     else:
         if collection.state == "archived":
             service.restore(db, user, collection)
@@ -707,6 +718,8 @@ def _sync_collection(db: Session, user: User, follow: FollowedArtist, artist: Ar
         service.update(db, user, collection, "owner", {"definition": definition, "monitoring": mode,
                                                         "acquisition_mode": acquisition,
                                                         "profile_id": follow.profile_id})  # fmt: skip
+        if paused and collection.state == "active":
+            service.pause(db, user, collection)
     follow.collection_id = collection.id
     return collection
 
@@ -735,12 +748,13 @@ def declined(db: Session, user_id: uuid.UUID) -> set[str]:
 
 def monitor_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict[str, Any], *,
                    origin: str = "user", actor_id: uuid.UUID | bool | None = False,
-                   follow: bool = True) -> dict[str, Any]:  # fmt: skip
+                   follow: bool = True, paused: str | None = None) -> dict[str, Any]:  # fmt: skip
     """``POST /artists/{id}/monitor``: follow (if needed) and monitor with ``settings`` (``mode``, ``profile_id``,
     ``release_types``, ``existing``, ``future``, ``alternatives``, ``videos``, ``acquisition_mode``). Emits
     ``artist.monitoring_enabled``. ``origin`` ``enrollment`` / ``flow`` marks automatic monitoring (``actor_id``
     None: Sonara did it). ``follow`` False (Watch, enrollment) monitors without following: a new row has
-    ``followed`` false, an existing follow stays as it is."""
+    ``followed`` false, an existing follow stays as it is. ``paused`` (a pause reason, ``imported`` for Sonara
+    Migration) creates or keeps the monitoring paused with that reason: nothing is refreshed until it's resumed."""
     from sonara.services.external_discovery import following
 
     cfg = require_enabled(db)
@@ -761,12 +775,13 @@ def monitor_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict
     elif follow and not row.followed:
         row = following.follow(db, user, artist_id=artist.id)
     return _monitor_row(db, user, row, artist, given, profile, profile_given=profile_given, origin=origin,
-                        actor_id=actor_id, cfg=cfg)  # fmt: skip
+                        actor_id=actor_id, cfg=cfg, paused=paused)  # fmt: skip
 
 
 def _monitor_row(db: Session, user: User, follow: FollowedArtist, artist: Artist | None, given: dict[str, Any],
                  profile: CollectionProfile | None, *, profile_given: bool, origin: str,
-                 actor_id: uuid.UUID | bool | None, cfg: CollectionSettings) -> dict[str, Any]:  # fmt: skip
+                 actor_id: uuid.UUID | bool | None, cfg: CollectionSettings,
+                 paused: str | None = None) -> dict[str, Any]:  # fmt: skip
     if artist is not None and follow.artist_id is None:
         follow.artist_id = artist.id
     if artist is not None and follow.musicbrainz_artist_id is None and artist.musicbrainz_id is not None:
@@ -788,12 +803,20 @@ def _monitor_row(db: Session, user: User, follow: FollowedArtist, artist: Artist
     _store(follow, eff)
     if not was:
         follow.monitoring_started_at = utcnow()
-    follow.monitoring_paused_at, follow.monitoring_paused_reason = None, None
+    if paused is not None:  # asked paused (a migration's import): never "create, then pause" (MX4)
+        if follow.monitoring_paused_at is None:
+            follow.monitoring_paused_at = utcnow()
+        follow.monitoring_paused_reason = paused
+    elif origin == "user" or follow.monitoring_paused_reason not in KEPT_PAUSES:
+        follow.monitoring_paused_at, follow.monitoring_paused_reason = None, None
+    is_paused = follow.monitoring_paused_at is not None
     db.flush()
     collection = (
-        _sync_collection(db, user, follow, artist, eff, origin=origin) if artist is not None else None
+        _sync_collection(db, user, follow, artist, eff, origin=origin, paused=is_paused)
+        if artist is not None
+        else None
     )
-    ensure_follow_refs(db, follow)
+    ensure_follow_refs(db, follow, due=not is_paused)
     _decline(db, user.id, follow.artist_id, add=False)
     actor: uuid.UUID | None = user.id if actor_id is False or actor_id is True else actor_id
     name = artist.name if artist is not None else follow.name
@@ -820,7 +843,8 @@ def _monitor_row(db: Session, user: User, follow: FollowedArtist, artist: Artist
 
 
 def monitor_follow(db: Session, user: User, follow: FollowedArtist, settings: dict[str, Any], *,
-                   origin: str = "user", actor_id: uuid.UUID | bool | None = False) -> dict[str, Any]:  # fmt: skip
+                   origin: str = "user", actor_id: uuid.UUID | bool | None = False,
+                   paused: str | None = None) -> dict[str, Any]:  # fmt: skip
     """Monitor (or change the monitoring of) one of the person's rows, library artist or not (Watch's routes and
     enrollment by catalog identity). Same checks and events as :func:`monitor_artist`."""
     cfg = require_enabled(db)
@@ -834,7 +858,7 @@ def monitor_follow(db: Session, user: User, follow: FollowedArtist, settings: di
     profile = usable_profile(db, user, raw_profile) if raw_profile else None
     artist = db.get(Artist, follow.artist_id) if follow.artist_id else None
     return _monitor_row(db, user, follow, artist, given, profile, profile_given=profile_given, origin=origin,
-                        actor_id=actor_id, cfg=cfg)  # fmt: skip
+                        actor_id=actor_id, cfg=cfg, paused=paused)  # fmt: skip
 
 
 def update_artist(db: Session, user: User, artist_id: uuid.UUID, settings: dict[str, Any]) -> dict[str, Any]:
@@ -882,7 +906,9 @@ def update_follow(db: Session, user: User, follow: FollowedArtist, settings: dic
     db.flush()
     artist = db.get(Artist, follow.artist_id) if follow.artist_id else None
     collection = (
-        _sync_collection(db, user, follow, artist, eff, origin="user") if artist is not None else None
+        _sync_collection(db, user, follow, artist, eff, origin="user", paused=held(follow))
+        if artist is not None
+        else None
     )
     ident = str(follow.artist_id) if follow.artist_id else None
     if previous_profile != follow.profile_id:
@@ -1148,11 +1174,19 @@ def group_collection(db: Session, user: User, group_id: uuid.UUID) -> Collection
 
 
 def monitor_release_group(
-    db: Session, user: User, group_id: uuid.UUID, settings: dict[str, Any]
+    db: Session,
+    user: User,
+    group_id: uuid.UUID,
+    settings: dict[str, Any],
+    *,
+    paused: bool = False,
+    origin: str = "user",
 ) -> Collection:
     """Sonara Watch's ``POST /watch/releases/{id}/monitor``: monitor any release group, owned or not, as a
     ``release_group`` collection (``settings``: ``preferred_edition_id`` (one of its editions), ``mode``,
-    ``acquisition_mode``, ``profile_id``). Within ``max_monitored_releases_per_user``."""
+    ``acquisition_mode``, ``profile_id``). Within ``max_monitored_releases_per_user``. ``paused`` (Sonara Migration's
+    imported release monitors) creates the collection paused, or pauses the existing one; ``origin`` marks who
+    made a new one."""
     from sonara.services.collections import service
     from sonara.services.watch import releases
 
@@ -1187,7 +1221,8 @@ def monitor_release_group(
             effective_for_collection(db, draft, cfg=cfg)["acquisition_mode"].value)  # fmt: skip
         collection = service.create(db, user, kind="release_group", name=group.title, definition=definition,
                                     profile_id=fields.get("profile_id"), monitoring=mode,
-                                    acquisition_mode=acquisition)  # fmt: skip
+                                    acquisition_mode=acquisition, origin=origin,
+                                    state="paused" if paused else "active")  # fmt: skip
     else:
         collection = existing
         if collection.state == "archived":
@@ -1195,6 +1230,8 @@ def monitor_release_group(
         if collection.definition != {**collection.definition, **definition}:
             fields["definition"] = {**collection.definition, **definition}
         service.update(db, user, collection, "owner", fields)
+        if paused and collection.state == "active":
+            service.pause(db, user, collection)
     ensure_group_refs(db, group.id)
     events.publish_to(db, [user.id], "collection.monitoring_changed",
                       {"release_group_id": str(group.id), "collection_id": str(collection.id), "monitored": True,

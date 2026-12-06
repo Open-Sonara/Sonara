@@ -200,7 +200,11 @@ def create(
     ip_address: str | None = None,
     folder_id: uuid.UUID | None = None,
     folder_name: str | None = None,
+    enabled: bool = True,
 ) -> SourceSubscription:
+    """Subscribe to a source (a playlist, channel or feed) and sync it into a playlist. ``enabled`` False (Sonara
+    Migration's imported subscriptions, MX32): created disabled, with no scheduled run and without the immediate first
+    sync; the person turns it on after reviewing it."""
     ref = _parse_source(db, user, url)
     if authorize_source and ref.provider in METADATA_SOURCES:
         raise ValidationFailed(
@@ -249,7 +253,7 @@ def create(
         owner_id=user.id, name=display, provider=ref.provider, source_kind=ref.kind, source_id=ref.id,
         source_url=ref.canonical_url, mode=mode, acquisition_mode=acquisition_mode, schedule=schedule, cron=cron,
         playlist_id=playlist.id, removal_policy=removal_policy, min_duration_s=min_duration_s,
-        max_duration_s=max_duration_s, max_entries=max_entries,
+        max_duration_s=max_duration_s, max_entries=max_entries, enabled=enabled,
     )  # fmt: skip
     db.add(sub)
     db.flush()
@@ -269,7 +273,8 @@ def create(
             notes="Authorized when subscribing.", ip=ip_address,
         )  # fmt: skip
     schedule_task(db, sub)
-    request_sync(db, sub, trigger="created")
+    if sub.enabled:
+        request_sync(db, sub, trigger="created")
     return sub
 
 

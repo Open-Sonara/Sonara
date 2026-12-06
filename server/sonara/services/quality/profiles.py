@@ -768,10 +768,20 @@ def parse_portable(content: dict[str, Any]) -> dict[str, Any]:
 
 
 def import_portable(db: Session, user: User, content: dict[str, Any], *, origin: str = "import",
-                    name: str | None = None) -> tuple[QualityProfile, dict[str, Any]]:  # fmt: skip
+                    name: str | None = None, scope: str = "personal") -> tuple[QualityProfile, dict[str, Any]]:  # fmt: skip
     """Create a personal profile from a portable one, ``needs_review`` true; returns (profile, review) like
     ``collections.profiles.import_portable`` (the review says what was stripped or turned off, with
-    ``needs_review``; ``templates.apply`` calls it with origin "template")."""
+    ``needs_review``; ``templates.apply`` calls it with origin "template"). ``scope`` "system" makes a profile
+    everyone shares (Sonara Migration's server-wide profiles, origin "migration": MX30); it needs ``quality.manage``
+    or ``migration.manage`` (an administrator migrating a server's quality settings), never faked as a personal
+    profile."""
+    if scope not in ("personal", "system"):
+        raise ValidationFailed({"scope": ["personal or system"]})
+    if scope == "system" and not (
+        user.has_permission("quality.manage") or user.has_permission("migration.manage")
+    ):
+        raise Forbidden("Only quality managers can make profiles everyone shares.",
+                        details={"missing": ["quality.manage"]})  # fmt: skip
     title, description, data, ignored = _parse(content)
     turned_off: list[dict[str, str]] = []
     if data["monitoring"]["enabled"]:
@@ -783,10 +793,11 @@ def import_portable(db: Session, user: User, content: dict[str, Any], *, origin:
         turned_off.append({"field": "replacement", "message": "Replacing without a backup became replacing with a "
                            "backup; change it after reviewing if the server allows it."})  # fmt: skip
     limited: list[dict[str, str]] = []
-    _room(db, user)
-    profile = QualityProfile(owner_id=user.id, created_by_id=user.id, scope="personal",
+    if scope == "personal":
+        _room(db, user)
+    profile = QualityProfile(owner_id=None if scope == "system" else user.id, created_by_id=user.id, scope=scope,
                              name=((name or "").strip() or title)[:100], description=description, settings=data,
-                             origin=origin if origin in ("import", "template", "registry") else "import",
+                             origin=origin if origin in ("import", "template", "registry", "migration") else "import",
                              needs_review=True, version=1)  # fmt: skip
     db.add(profile)
     db.flush()
