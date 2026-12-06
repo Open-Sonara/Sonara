@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-05
+
 ### Added
 #### Phase 37 — Sonara Watch (§53)
 - **Sonara Watch:** follows the music you care about (artists, releases, labels, songs, credits, discovery searches, announcement feeds, YouTube channels and external playlists) and tells you what's new and what's coming. It's a center over the engines Sonara already has (Collections' monitoring and shared catalog, missing recordings and the shared acquisition limiter, Sonara Quality's watchlist, subscriptions and smart playlists), not a second engine, and it only acquires through Collections' existing path, from authorized sources. The Watch center (`/watch`, from the account menu or pinned to the sidebar) needs `library.stream`; monitoring artists, releases and targets needs `collections.use`, external playlists `imports.create` (like subscriptions), and the `watch` settings group and provider usage `acquisition.manage`. There are no new permissions. Sonara checks catalogs only while Collections' monitoring switch is on (`collections.monitoring_enabled`, off by default); automatic acquisition and automatic monitoring stay off until an administrator turns them on, and Release Radar, the generated playlists and weekly Radar copies stay off until you turn them on. Content restrictions apply throughout Watch: lists, counts, the calendar and its feeds, notifications, the Discovery Inbox, reports and Rewind leave out releases you can't see, and a hidden release answers 404. A release by a library artist is visible when that artist is, a release of an artist the library doesn't have stays visible, and hiding explicit music also hides releases whose every edition is explicit.

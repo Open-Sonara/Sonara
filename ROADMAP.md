@@ -256,7 +256,7 @@ Music and other media can live on more than the server's own disks, while a reco
 - Collections judge quality apart from ownership; Sonara Flow triggers, actions and ten templates, notifications, reports and Rewind's sound quality.
 
 ## Phase 37 — Sonara Watch (§53)
-Following and monitoring music in one center, built on the catalog, Collections, Quality, subscriptions and smart playlists Sonara already has. Delivered in the next release, 1.9.0.
+Following and monitoring music in one center, built on the catalog, Collections, Quality, subscriptions and smart playlists Sonara already has. Released in 1.9.0.
 - Following and monitoring apart, by catalog identity (artists outside the library too), monitored releases, a monitoring pass with adaptive intervals and per-provider budgets, batched detection through ListenBrainz, Provider status, and automatic monitoring rules with previews.
 - Release intelligence: a lifecycle with date precision and confidence, date history and conflicts across catalogs, catalog change events, progressive album completion, release-week retries and regional availability from MusicBrainz release events.
 - Monitoring targets with one shared check for everyone: labels, compositions (covers, nightcore, remixes and other versions), credits and collaborations, discovery searches, announcement feeds and module target types; music videos from YouTube channels; external playlists with change history, the wishlist and limited automatic downloads, and public Deezer and TIDAL playlists.

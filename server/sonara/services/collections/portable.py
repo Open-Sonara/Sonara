@@ -13,7 +13,7 @@ first, then add requirements for the rest; imported automation and acquisition s
      "requirements": [{"kind", "title", "artist", "release", "disc_number", "position", "length_ms", "isrc",
                        "musicbrainz_recording_id", "provider_ids": {"spotify": "..."}, "versions", "state",
                        "exclusion_reason", "source", "version_constraint", "quality_constraint"}],
-     "public": true, "exported_at": "...", "sonara_version": "1.8.0"}
+     "public": true, "exported_at": "...", "sonara_version": "1.9.0"}
 
 **Export** names what the collection is about by public catalog identifiers (MusicBrainz ids, ISRCs, the services'
 own ids) next to names, so another server can find the same things. A public export (the default: community sharing,

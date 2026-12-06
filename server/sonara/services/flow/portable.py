@@ -3,7 +3,7 @@
 **The file** (``<name>.sonara-flow.json``)::
 
     {"format": "sonara-flow", "format_version": 1, "name": "...", "description": "...", "version": "1.0.0",
-     "author": null, "min_sonara": "1.8.0", "scope": "personal" | "system", "graph": {...}, "options": {...},
+     "author": null, "min_sonara": "1.9.0", "scope": "personal" | "system", "graph": {...}, "options": {...},
      "requires": {"permissions": [...], "modules": [{"id": "...", "version": ">=1.0.0"}]},
      "needs_setup": [{"node_id": "n3", "field": "playlist_id"}]}
 
