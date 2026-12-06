@@ -111,9 +111,9 @@ async function mockQueue(page: Page): Promise<Sent[]> {
   return sent;
 }
 
-async function openQueue(page: Page): Promise<boolean> {
+async function openQueue(page: Page): Promise<void> {
   const response = await page.goto("/migration/reviews");
-  return response?.status() !== 404;
+  expect(response?.ok()).toBe(true);
 }
 
 function row(page: Page, kind: string) {
@@ -132,7 +132,7 @@ test.describe("Migration review queue", () => {
 
   test("each kind decides what it should, through its own panel", async ({ page }) => {
     const sent = await mockQueue(page);
-    test.skip(!(await openQueue(page)), "MX's review queue page isn't built in this tree");
+    await openQueue(page);
     await expect(page.getByTestId("review-row")).toHaveCount(6);
     await noSeriousViolations(page, '[data-testid="migration-reviews"]');
 
@@ -191,7 +191,7 @@ test.describe("Migration review queue", () => {
 
   test("bulk actions offer only what every selected kind can do", async ({ page }) => {
     const sent = await mockQueue(page);
-    test.skip(!(await openQueue(page)), "MX's review queue page isn't built in this tree");
+    await openQueue(page);
     await row(page, "metadata_conflict").getByRole("checkbox").check();
     await row(page, "unsupported_smart_rule").getByRole("checkbox").check();
     const bar = page.getByRole("region", { name: "Decide the selected items" });
@@ -206,7 +206,7 @@ test.describe("Migration review queue", () => {
   test("works at phone width", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 760 });
     await mockQueue(page);
-    test.skip(!(await openQueue(page)), "MX's review queue page isn't built in this tree");
+    await openQueue(page);
     await expect(page.getByTestId("review-row")).toHaveCount(6);
     await row(page, "metadata_conflict").getByRole("button", { name: "Choose per field" }).click();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
