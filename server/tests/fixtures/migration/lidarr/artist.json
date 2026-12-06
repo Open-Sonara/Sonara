@@ -1,0 +1,43 @@
+[
+  {
+    "id": 2,
+    "artistName": "Boards of Coast",
+    "foreignArtistId": "69158f97-4c07-4c4e-baf8-4e4ab1ed666e",
+    "monitored": false,
+    "monitorNewItems": "none",
+    "qualityProfileId": 1,
+    "metadataProfileId": 1,
+    "rootFolderPath": "/music/",
+    "path": "/music/Boards of Coast",
+    "tags": [],
+    "added": "2024-02-01T10:00:00Z",
+    "artistType": "Group",
+    "status": "ended",
+    "statistics": {
+      "albumCount": 1,
+      "trackFileCount": 10
+    }
+  },
+  {
+    "id": 1,
+    "artistName": "Aurora Lane",
+    "foreignArtistId": "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5",
+    "monitored": true,
+    "monitorNewItems": "all",
+    "qualityProfileId": 2,
+    "metadataProfileId": 1,
+    "rootFolderPath": "/music",
+    "path": "/music/Aurora Lane",
+    "tags": [
+      1,
+      2
+    ],
+    "added": "2025-01-01T10:00:00Z",
+    "artistType": "Person",
+    "status": "continuing",
+    "statistics": {
+      "albumCount": 2,
+      "trackFileCount": 12
+    }
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "Items": [
+    {
+      "Name": "Road Trip",
+      "Id": "7e7e7e7e1111222233334444aaaabbbb",
+      "Type": "Playlist",
+      "MediaType": "Audio",
+      "DateCreated": "2026-03-01T08:00:00.0000000Z",
+      "Overview": "For the long drive",
+      "ChildCount": 3
+    },
+    {
+      "Name": "Shared Party",
+      "Id": "5a5a5a5a1111222233334444aaaabbbb",
+      "Type": "Playlist",
+      "MediaType": "Audio",
+      "DateCreated": "2026-04-01T08:00:00.0000000Z"
+    }
+  ],
+  "TotalRecordCount": 2,
+  "StartIndex": 0
+}

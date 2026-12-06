@@ -1,0 +1,17 @@
+{
+  "appName": "Lidarr",
+  "instanceName": "Lidarr",
+  "version": "3.1.6.5079",
+  "buildTime": "2026-10-26T00:00:00Z",
+  "isDebug": false,
+  "isProduction": true,
+  "isAdmin": false,
+  "authentication": "forms",
+  "startupPath": "/app/lidarr/bin",
+  "appData": "/config",
+  "osName": "ubuntu",
+  "isDocker": true,
+  "branch": "master",
+  "urlBase": "",
+  "databaseType": "sqLite"
+}

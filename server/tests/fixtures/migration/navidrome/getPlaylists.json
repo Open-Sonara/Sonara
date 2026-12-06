@@ -1,0 +1,33 @@
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "navidrome",
+    "serverVersion": "0.65.0 (a1b2c3d)",
+    "openSubsonic": true,
+    "playlists": {
+      "playlist": [
+        {
+          "id": "pl-9",
+          "name": "Road Trip",
+          "comment": "",
+          "owner": "alice",
+          "public": false,
+          "songCount": 3,
+          "duration": 723,
+          "created": "2026-03-01T08:00:00Z",
+          "changed": "2026-11-02T18:30:00Z"
+        },
+        {
+          "id": "pl-2",
+          "name": "Bob's Mix",
+          "owner": "bob",
+          "public": true,
+          "songCount": 1,
+          "created": "2026-02-01T08:00:00Z",
+          "changed": "2026-02-01T08:00:00Z"
+        }
+      ]
+    }
+  }
+}

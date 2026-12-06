@@ -1,0 +1,47 @@
+{
+  "Name": "First Light",
+  "ServerId": "3f2b",
+  "Id": "9f0e1d2c3b4a59687766554433221100",
+  "DateCreated": "2025-01-04T10:00:00.0000000Z",
+  "Path": "/media/music/Aurora Lane/Dawn/01 - First Light.flac",
+  "ProductionYear": 2021,
+  "IndexNumber": 1,
+  "ParentIndexNumber": 1,
+  "RunTimeTicks": 2410000000,
+  "Genres": [
+    "Ambient"
+  ],
+  "Type": "Audio",
+  "Artists": [
+    "Aurora Lane"
+  ],
+  "AlbumArtist": "Aurora Lane",
+  "Album": "Dawn",
+  "ProviderIds": {
+    "MusicBrainzRecording": "8f3c2a1e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+    "MusicBrainzTrack": "0c3c2a1e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+    "MusicBrainzAlbum": "aa3c2a1e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+    "MusicBrainzArtist": "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5"
+  },
+  "MediaSources": [
+    {
+      "Protocol": "File",
+      "Id": "9f0e",
+      "Path": "/media/music/Aurora Lane/Dawn/01 - First Light.flac",
+      "Container": "flac",
+      "Size": 31457280
+    }
+  ],
+  "UserData": {
+    "PlaybackPositionTicks": 0,
+    "PlayCount": 9,
+    "IsFavorite": true,
+    "Likes": null,
+    "LastPlayedDate": "2026-11-28T20:00:00.1234567Z",
+    "Played": true,
+    "Rating": 7.5,
+    "Key": "9f0e",
+    "ItemId": "9f0e"
+  },
+  "MediaType": "Audio"
+}

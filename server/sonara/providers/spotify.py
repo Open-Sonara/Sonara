@@ -21,6 +21,9 @@ import httpx
 ACCOUNTS = "https://accounts.spotify.com"
 API = "https://api.spotify.com/v1"
 SCOPES = ("playlist-read-private", "playlist-read-collaborative")
+# asked for only when a person starts a Spotify migration (incremental consent; Phase 38): saved tracks and albums,
+# followed artists and the last 50 plays
+LIBRARY_SCOPES = ("user-library-read", "user-follow-read", "user-read-recently-played")
 _PLAYLIST_ID = re.compile(r"^[A-Za-z0-9]{22}$")
 
 # Tests replace this with an httpx.MockTransport.
@@ -108,7 +111,8 @@ def pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def authorize_url(client_id: str, redirect_uri: str, state: str, challenge: str) -> str:
+def authorize_url(client_id: str, redirect_uri: str, state: str, challenge: str,
+                  scopes: tuple[str, ...] = SCOPES) -> str:  # fmt: skip
     query = urlencode(
         {
             "client_id": client_id,
@@ -116,7 +120,7 @@ def authorize_url(client_id: str, redirect_uri: str, state: str, challenge: str)
             "redirect_uri": redirect_uri,
             "code_challenge_method": "S256",
             "code_challenge": challenge,
-            "scope": " ".join(SCOPES),
+            "scope": " ".join(scopes),
             "state": state,
         }
     )

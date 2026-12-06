@@ -1,0 +1,12 @@
+[
+  {
+    "id": 21,
+    "title": "Geogaddi Tides",
+    "foreignAlbumId": "cc3c2a1e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+    "monitored": true,
+    "artistId": 2,
+    "albumType": "Album",
+    "secondaryTypes": [],
+    "releaseDate": "2002-02-18T00:00:00Z"
+  }
+]

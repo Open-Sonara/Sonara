@@ -1,0 +1,12 @@
+[
+  {
+    "id": 501,
+    "albumId": 21,
+    "artistId": 2,
+    "trackId": 0,
+    "sourceTitle": "Boards of Coast - Geogaddi Tides",
+    "eventType": "trackFileImported",
+    "date": "2026-12-05T10:00:00Z",
+    "downloadId": "abc"
+  }
+]

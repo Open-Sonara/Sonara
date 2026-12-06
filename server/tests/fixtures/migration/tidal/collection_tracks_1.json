@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "id": "251380837",
+      "type": "tracks",
+      "meta": {
+        "addedAt": "2026-06-01T12:00:00Z"
+      }
+    },
+    {
+      "id": "251380838",
+      "type": "tracks",
+      "meta": {
+        "addedAt": "2026-05-01T12:00:00Z"
+      }
+    }
+  ],
+  "links": {
+    "self": "/userCollectionTracks/me/relationships/items",
+    "next": "/userCollectionTracks/me/relationships/items?page%5Bcursor%5D=c2Vjb25k",
+    "meta": {
+      "nextCursor": "c2Vjb25k"
+    }
+  }
+}

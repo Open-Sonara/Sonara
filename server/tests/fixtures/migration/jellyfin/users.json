@@ -1,0 +1,35 @@
+[
+  {
+    "Name": "alice",
+    "ServerId": "3f2b",
+    "Id": "a1a1a1a1b2b2c3c3d4d4e5e5f6f6a7a7",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "EnableAutoLogin": false,
+    "LastLoginDate": "2026-12-01T09:00:00.0000000Z",
+    "Policy": {
+      "IsAdministrator": true,
+      "IsHidden": false,
+      "IsDisabled": false
+    }
+  },
+  {
+    "Name": "bob",
+    "ServerId": "3f2b",
+    "Id": "b0b0b0b0c1c1d2d2e3e3f4f4a5a5b6b6",
+    "Policy": {
+      "IsAdministrator": false,
+      "IsHidden": true,
+      "IsDisabled": false
+    }
+  },
+  {
+    "Name": "old account",
+    "ServerId": "3f2b",
+    "Id": "d15ab1edd15ab1edd15ab1edd15ab1ed",
+    "Policy": {
+      "IsAdministrator": false,
+      "IsDisabled": true
+    }
+  }
+]

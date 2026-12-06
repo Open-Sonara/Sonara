@@ -1,0 +1,44 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "totalSize": 2,
+    "offset": 0,
+    "Metadata": [
+      {
+        "ratingKey": "7002",
+        "key": "/playlists/7002/items",
+        "guid": "com.plexapp.agents.none://x",
+        "type": "playlist",
+        "title": "Top Rated",
+        "summary": "",
+        "smart": true,
+        "playlistType": "audio",
+        "leafCount": 2,
+        "content": "library://x/directory/%2Flibrary%2Fsections%2F3%2Fall%3Ftype%3D10%26userRating%3E%3D8",
+        "addedAt": 1700000000,
+        "updatedAt": 1764000000
+      },
+      {
+        "ratingKey": "7001",
+        "key": "/playlists/7001/items",
+        "type": "playlist",
+        "title": "Road Trip",
+        "summary": "For the long drive",
+        "smart": false,
+        "playlistType": "audio",
+        "leafCount": 3,
+        "addedAt": 1700000000,
+        "updatedAt": 1764000000
+      },
+      {
+        "ratingKey": "7003",
+        "key": "/playlists/7003/items",
+        "type": "playlist",
+        "title": "Films",
+        "smart": false,
+        "playlistType": "video",
+        "leafCount": 1
+      }
+    ]
+  }
+}

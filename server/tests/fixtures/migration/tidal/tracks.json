@@ -1,0 +1,77 @@
+{
+  "data": [
+    {
+      "id": "251380837",
+      "type": "tracks",
+      "attributes": {
+        "title": "First Light",
+        "isrc": "GBAYE2100001",
+        "duration": "PT4M1S",
+        "explicit": false
+      },
+      "relationships": {
+        "artists": {
+          "data": [
+            {
+              "id": "7804",
+              "type": "artists"
+            }
+          ]
+        },
+        "albums": {
+          "data": [
+            {
+              "id": "251380836",
+              "type": "albums"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "251380838",
+      "type": "tracks",
+      "attributes": {
+        "title": "Second Wind",
+        "isrc": "GBAYE2100002",
+        "duration": "PT3M30S",
+        "explicit": false
+      },
+      "relationships": {
+        "artists": {
+          "data": [
+            {
+              "id": "7804",
+              "type": "artists"
+            }
+          ]
+        },
+        "albums": {
+          "data": [
+            {
+              "id": "251380836",
+              "type": "albums"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "included": [
+    {
+      "id": "7804",
+      "type": "artists",
+      "attributes": {
+        "name": "Aurora Lane"
+      }
+    },
+    {
+      "id": "251380836",
+      "type": "albums",
+      "attributes": {
+        "title": "Dawn",
+        "releaseDate": "2021-03-05"
+      }
+    }
+  ]
+}

@@ -63,10 +63,21 @@ def test_unavailable_platforms_are_refused_with_a_reason() -> None:
 
 
 def test_unbuilt_adapter_operations_say_so() -> None:
-    adapter = registry.get("plex")
-    assert adapter.built is False
+    from typing import ClassVar
+
+    from sonara.services.migrate.adapters.base import BaseAdapter
+
+    class Unbuilt(BaseAdapter):
+        id: ClassVar[str] = "test_unbuilt"
+        name: ClassVar[str] = "Unbuilt"
+        built: ClassVar[bool] = False
+
+    adapter = Unbuilt()
+    assert registry.info(adapter).available is False
     with pytest.raises(NotSupported):
         adapter.test(None)  # type: ignore[arg-type]
+    with pytest.raises(NotSupported):
+        list(adapter.iter_records(None, "playlists", None))  # type: ignore[arg-type]
 
 
 def test_settings_bounds() -> None:

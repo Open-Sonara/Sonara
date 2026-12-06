@@ -1,0 +1,10 @@
+{
+  "data": {
+    "id": "123456",
+    "type": "users",
+    "attributes": {
+      "username": "listener",
+      "country": "US"
+    }
+  }
+}

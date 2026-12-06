@@ -167,7 +167,27 @@ def _files_job(db: Session, admin: User, contents: list[tuple[str, bytes]], *,
 # --- routes -------------------------------------------------------------------------------------------------------
 
 
-def test_routes_need_migration_use_and_answer_not_supported_until_built(client: TestClient, app: Any) -> None:
+class _Unbuilt(BaseAdapter):
+    """A source type whose builder hasn't implemented it (listed, refused)."""
+
+    id: ClassVar[str] = "test_unbuilt"
+    name: ClassVar[str] = "Unbuilt"
+    scopes: ClassVar[tuple[Scope, ...]] = ("personal",)
+    built: ClassVar[bool] = False
+
+
+@pytest.fixture
+def unbuilt_adapter() -> Iterator[None]:
+    registry.register(_Unbuilt())
+    try:
+        yield
+    finally:
+        registry.unregister("test_unbuilt")
+
+
+def test_routes_need_migration_use_and_answer_not_supported_until_built(
+    client: TestClient, app: Any, unbuilt_adapter: None
+) -> None:
     admin = complete_setup(client)
     _person(admin, "listener", "user")
     _person(admin, "guest", "restricted")
@@ -178,7 +198,7 @@ def test_routes_need_migration_use_and_answer_not_supported_until_built(client: 
     assert providers.status_code == 200, providers.text
     by_id = {p["id"]: p for p in providers.json()["items"]}
     assert by_id["files"]["available"] is True and by_id["files"]["allowed"] is True
-    assert by_id["plex"]["available"] is False  # listed honestly as not built yet
+    assert by_id["test_unbuilt"]["available"] is False  # listed honestly as not built yet
     assert listener.get(f"{API}/migration/sources", params={"everyone": True}).status_code == 403
 
     for method, url, body in (("get", "/migration/overview", None), ("get", "/migration/reviews", None),
@@ -191,6 +211,8 @@ def test_routes_need_migration_use_and_answer_not_supported_until_built(client: 
     # a source type Sonara can't read is refused with the reason, an unbuilt one as not built yet
     r = listener.post(f"{API}/migration/sources", json={"adapter": "plex"})
     assert r.status_code in (403, 501), r.text
+    r = listener.post(f"{API}/migration/sources", json={"adapter": "test_unbuilt"})
+    assert r.status_code == 501 and r.json()["error"]["code"] == "not_supported", r.text
 
 
 def test_uploads_and_sources_are_private_to_their_owner(client: TestClient, app: Any) -> None:

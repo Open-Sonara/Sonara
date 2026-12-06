@@ -1,0 +1,18 @@
+{
+  "artists": {
+    "href": "https://api.spotify.com/v1/me/following?type=artist",
+    "limit": 50,
+    "total": 1,
+    "next": null,
+    "cursors": {
+      "after": null
+    },
+    "items": [
+      {
+        "id": "0OdUWJ0sBjDrqHygGUXeCF",
+        "name": "Aurora Lane",
+        "type": "artist"
+      }
+    ]
+  }
+}

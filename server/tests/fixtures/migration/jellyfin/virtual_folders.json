@@ -1,0 +1,20 @@
+[
+  {
+    "Name": "Music",
+    "Locations": [
+      "/media/music",
+      "/media/more-music"
+    ],
+    "CollectionType": "music",
+    "ItemId": "f137a2dd21bbc1b99aa5c0f6bf02a805",
+    "RefreshStatus": "Idle"
+  },
+  {
+    "Name": "Movies",
+    "Locations": [
+      "/media/movies"
+    ],
+    "CollectionType": "movies",
+    "ItemId": "a656b907eb3a73532e40e44b968d0225"
+  }
+]

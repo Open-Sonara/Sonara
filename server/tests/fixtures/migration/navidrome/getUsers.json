@@ -1,0 +1,25 @@
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "navidrome",
+    "serverVersion": "0.65.0 (a1b2c3d)",
+    "openSubsonic": true,
+    "users": {
+      "user": [
+        {
+          "username": "alice",
+          "email": "alice@example.org",
+          "adminRole": true,
+          "scrobblingEnabled": true
+        },
+        {
+          "username": "bob",
+          "email": "bob@example.org",
+          "adminRole": false,
+          "scrobblingEnabled": true
+        }
+      ]
+    }
+  }
+}

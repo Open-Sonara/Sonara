@@ -1,0 +1,28 @@
+[
+  {
+    "id": 11,
+    "title": "Dawn",
+    "foreignAlbumId": "aa3c2a1e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+    "monitored": true,
+    "anyReleaseOk": true,
+    "artistId": 1,
+    "albumType": "Album",
+    "secondaryTypes": [],
+    "releaseDate": "2021-03-05T00:00:00Z"
+  },
+  {
+    "id": 12,
+    "title": "Dusk (Remixes)",
+    "foreignAlbumId": "bb3c2a1e-4b5d-4c6e-9f70-1a2b3c4d5e6f",
+    "monitored": false,
+    "artistId": 1,
+    "albumType": "EP",
+    "secondaryTypes": [
+      {
+        "id": 4,
+        "name": "Remix"
+      }
+    ],
+    "releaseDate": "2022-07-01T00:00:00Z"
+  }
+]
