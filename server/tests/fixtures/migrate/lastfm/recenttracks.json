@@ -1,0 +1,37 @@
+{
+  "recenttracks": {
+    "track": [
+      {
+        "artist": {"mbid": "", "#text": "Massive Attack"},
+        "streamable": "0",
+        "image": [],
+        "mbid": "",
+        "album": {"mbid": "", "#text": "Mezzanine"},
+        "name": "Teardrop",
+        "@attr": {"nowplaying": "true"},
+        "url": "https://www.last.fm/music/Massive+Attack/_/Teardrop"
+      },
+      {
+        "artist": {"mbid": "10adbe5e-a2c0-4bf3-8249-2b4cbf6e6ca8", "#text": "Massive Attack"},
+        "streamable": "0",
+        "image": [],
+        "mbid": "6b9a509f-6907-4a6e-9345-2f12da09ba4b",
+        "album": {"mbid": "a5f4c9f4-2e8f-3a9c-b2b7-1c7a2b4b5c6d", "#text": "Mezzanine"},
+        "name": "Angel",
+        "url": "https://www.last.fm/music/Massive+Attack/_/Angel",
+        "date": {"uts": "1710000300", "#text": "09 Mar 2024, 16:05"}
+      },
+      {
+        "artist": {"mbid": "", "#text": "Portishead"},
+        "streamable": "0",
+        "image": [],
+        "mbid": "",
+        "album": {"mbid": "", "#text": "Dummy"},
+        "name": "Roads",
+        "url": "https://www.last.fm/music/Portishead/_/Roads",
+        "date": {"uts": "1710000000", "#text": "09 Mar 2024, 16:00"}
+      }
+    ],
+    "@attr": {"user": "bob", "totalPages": "1", "page": "1", "perPage": "200", "total": "2"}
+  }
+}

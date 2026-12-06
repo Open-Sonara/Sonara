@@ -42,6 +42,7 @@ from sonara.models import (
     TrackGenre,
     User,
 )
+from sonara.services import imported_history
 from sonara.services import statistics as stats
 from sonara.services.library.catalog import role_ids
 from sonara.services.library.text import fold
@@ -497,7 +498,7 @@ def _first_plays(pool: _Pool, variant: str) -> dict[str, tuple[str, datetime, st
     track_ids = list({t for item in played.values() for t in item.tracks})
     if not track_ids:
         return out
-    conds = (ListeningEvent.user_id == pool.user.id, ListeningEvent.counted.is_(True))
+    conds = (*stats._ever(pool.user), ListeningEvent.counted.is_(True))
     if variant == "song":
         firsts: dict[uuid.UUID, datetime] = {}
         for start in range(0, len(track_ids), 1000):
@@ -735,6 +736,7 @@ def clips_available() -> bool:
     return transcode.ffmpeg_binary() is not None
 
 
+@imported_history.serving("rewind")
 def generate(db: Session, user: User, p: stats.Period | None, difficulty: str, count: int,
              types: tuple[str, ...], *, seed: int | None = None, clips: bool | None = None) -> list[dict[str, Any]]:  # fmt: skip
     rng = random.Random(seed if seed is not None else secrets.randbits(64))  # noqa: S311 - quiz shuffling, not security

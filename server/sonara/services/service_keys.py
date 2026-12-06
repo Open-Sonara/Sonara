@@ -246,6 +246,16 @@ def configured(service_id: str) -> bool:
 # --- the settings page -----------------------------------------------------------------------------------------
 
 
+def notice(service_id: str) -> str | None:
+    """Something the page should say about a service beyond its keys (Last.fm: error 33, the key's owner needs
+    Last.fm Pro since 1 December 2026); None when there's nothing."""
+    if service_id == "lastfm":
+        from sonara.providers.metadata import lastfm
+
+        return lastfm.status_notice()
+    return None
+
+
 def listing(db: Session) -> dict[str, Any]:
     values, broken = _decode(get_group(db, GROUP, ServiceKeyStore))
     services = []
@@ -266,7 +276,7 @@ def listing(db: Session) -> dict[str, Any]:
         has = {fl["name"] for fl in fields if fl["source"] is not None}
         services.append({
             "id": service.id, "name": service.name, "description": service.description, "url": service.url,
-            "configured": _complete(service, has.__contains__), "fields": fields,
+            "configured": _complete(service, has.__contains__), "fields": fields, "notice": notice(service.id),
         })  # fmt: skip
     return {"services": services}
 

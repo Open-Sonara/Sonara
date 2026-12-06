@@ -109,10 +109,12 @@ def _listening(db: Session, user: User, start: datetime | None, end: datetime) -
                                                                                          dict[str, Any]]:  # fmt: skip
     """(the listening card or None, the listening part's availability)."""
     from sonara.models import ListeningEvent
+    from sonara.services.imported_history import native_only
 
     window = (
         ListeningEvent.user_id == user.id,
         ListeningEvent.counted.is_(True),
+        native_only(),  # delivered quality exists only for plays streamed here (never for imported history)
         *_window(ListeningEvent.started_at, start, end),
     )
     total = int(db.scalar(select(func.count()).select_from(ListeningEvent).where(*window)) or 0)

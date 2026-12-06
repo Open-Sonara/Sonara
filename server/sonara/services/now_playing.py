@@ -25,7 +25,7 @@ from sonara.core.crypto import derive_key
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import Album, Artist, Device, ListeningEvent, PublicProfile, Track, User
-from sonara.services import connect
+from sonara.services import connect, imported_history
 from sonara.services.library.catalog import role_ids
 
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{2,31}$")
@@ -205,6 +205,8 @@ def recently_played(db: Session, user: User, *, public: bool, row: PublicProfile
             ListeningEvent.user_id == user.id,
             ListeningEvent.counted.is_(True),
             ListeningEvent.track_id.is_not(None),
+            # what others see is what was played here: imported history never shows publicly (Phase 38)
+            *([imported_history.native_only()] if public else []),
         )
         .order_by(ListeningEvent.started_at.desc())
         .limit(limit * 3 if public else limit)

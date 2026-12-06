@@ -47,6 +47,7 @@ from sonara.models import (
     WishlistItem,
 )
 from sonara.providers.catalog.base import ExternalTrack
+from sonara.services import imported_history
 from sonara.services.external_discovery import sources as src
 from sonara.services.library.text import fold, search_key
 
@@ -420,7 +421,7 @@ def taste(db: Session, user: User) -> Taste:
                func.count().filter(ListeningEvent.counted.is_(True)))
         .select_from(ListeningEvent)
         .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(ListeningEvent.user_id == user.id, ListeningEvent.started_at >= since)
+        .where(*imported_history.mine(db, user, "recommendations"), ListeningEvent.started_at >= since)
         .group_by(TrackArtist.artist_id)
     ).all()  # fmt: skip
     skipped_ids = {a: (s, p) for a, s, p in skip_rows if s >= 3 and s > p}
@@ -432,7 +433,7 @@ def taste(db: Session, user: User) -> Taste:
         select(TrackArtist.artist_id, func.count())
         .select_from(ListeningEvent)
         .join(TrackArtist, TrackArtist.track_id == ListeningEvent.track_id)
-        .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+        .where(*imported_history.mine(db, user, "recommendations"), ListeningEvent.counted.is_(True))
         .group_by(TrackArtist.artist_id)
         .having(func.min(ListeningEvent.started_at) >= since, func.count() >= 2)
         .order_by(func.count().desc()).limit(5)
@@ -902,7 +903,9 @@ def run_due() -> int:
         from sonara.models import ListeningEvent
 
         users = list(db.scalars(select(User).where(User.is_active.is_(True), User.kind == "person",
-                                                   User.id.in_(select(ListeningEvent.user_id).where(ListeningEvent.started_at >= recent)))))  # fmt: skip
+                                                   User.id.in_(select(ListeningEvent.user_id).where(
+                                                       ListeningEvent.started_at >= recent,
+                                                       ListeningEvent.origin.is_(None))))))  # fmt: skip
         ids = [u.id for u in users]
     for user_id in ids:
         with session_scope() as db:

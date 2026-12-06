@@ -1,4 +1,5 @@
-"""Music-service providers in use: availability, health, universal URL import, recording identity, history import.
+"""Music-service providers in use: availability, health, universal URL import, recording identity, history import
+(a wrapper around Sonara Migration since Phase 38).
 
 Sonara keeps working when any provider is down: provider errors become structured messages, never crashes, and
 the local library is always the source of truth.
@@ -6,24 +7,21 @@ the local library is always the source of truth.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.errors import Conflict, NotFound, SonaraError, ValidationFailed
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.models import AudioFile, ListeningEvent, RecordingFingerprint, Track, TrackExternalId, User
 from sonara.providers.catalog import http, registry
 from sonara.providers.catalog.base import AuthRequired, ExternalCollection, ProviderError, Unsupported
-from sonara.providers.catalog.others import ListenBrainz, Spotify
+from sonara.providers.catalog.others import Spotify
 from sonara.services import matching
 
 logger = logging.getLogger(__name__)
@@ -33,8 +31,6 @@ SOURCE_TYPES = {"spotify": "spotify_api", "youtube": "youtube", "deezer": "deeze
                 "feeds": "feed", "tidal": "tidal", "soundcloud": "soundcloud"}  # fmt: skip
 PROVIDER_OF_SOURCE = {v: k for k, v in SOURCE_TYPES.items()}
 PREVIEW_LIMIT = 500
-HISTORY_MAX = 20000
-_HISTORY_STATUS = "history-import:"
 
 
 class ProviderProblem(Exception):
@@ -288,24 +284,63 @@ def link_import_matches(db: Session, batch: Any) -> int:
 
 
 # --- listening history import -------------------------------------------------------------------------------------
+#
+# ``POST /me/history/import`` is a thin wrapper around Sonara Migration (Phase 38, decisions §10): it finds or makes
+# the person's ListenBrainz source and a plan importing its listening history, creates a job and runs it on their
+# behalf (the request is their approval). The importer behind it keeps every listen (unmatched ones with their names),
+# never fabricates durations, has no cap, checkpoints durably and dedupes against plays from other sources; a later
+# request imports only newer listens (a sync from the stored checkpoint).
+
+HISTORY_WRAPPER = "history_import"  # migration_jobs.params.requested_via of the jobs this endpoint creates
+_WRAPPER_STATES = {"queued": "queued", "ready": "queued", "running": "running", "waiting": "running",
+                   "pausing": "running", "paused": "paused", "cancelling": "running", "completed": "completed",
+                   "completed_with_errors": "completed", "failed": "failed", "cancelled": "failed",
+                   "rolling_back": "running", "rolled_back": "failed"}  # fmt: skip
 
 
-def history_status(user_id: uuid.UUID) -> dict[str, Any] | None:
-    try:
-        raw = get_redis().get(_HISTORY_STATUS + str(user_id))
-    except Exception:
-        return None
-    return json.loads(raw) if raw else None
+def _history_source(db: Session, user: User, username: str) -> Any:
+    from sonara.models import MigrationSource
+    from sonara.services.migrate import sources
+
+    found = db.scalar(select(MigrationSource).where(
+        MigrationSource.owner_id == user.id, MigrationSource.adapter == "listenbrainz",
+        MigrationSource.account_ref == username, MigrationSource.state != "disconnected",
+    ).order_by(MigrationSource.created_at).limit(1))  # fmt: skip
+    if found is not None:
+        return found
+    return sources.create(
+        db, user, adapter="listenbrainz", name=f"ListenBrainz ({username})", account_ref=username
+    )
 
 
-def _set_history_status(user_id: uuid.UUID, status: dict[str, Any]) -> None:
-    try:
-        get_redis().set(_HISTORY_STATUS + str(user_id), json.dumps(status, default=str), ex=30 * 86400)
-    except Exception:
-        logger.debug("could not store history import status", exc_info=True)
+def _history_plan(db: Session, user: User, source: Any) -> Any:
+    from sonara.models import MigrationPlan
+    from sonara.services.migrate import plans
+
+    for plan in db.scalars(select(MigrationPlan).where(MigrationPlan.source_id == source.id,
+                                                       MigrationPlan.owner_id == user.id,
+                                                       MigrationPlan.state != "archived")
+                           .order_by(MigrationPlan.created_at)):  # fmt: skip
+        if plans.enabled_categories(plan) == ["history"]:
+            return plan
+    return plans.create(db, user, source_id=source.id, name="Listening history from ListenBrainz",
+                        categories={"history": {"enabled": True, "options": {}}})  # fmt: skip
+
+
+def _wrapper_jobs(db: Session, user_id: uuid.UUID) -> Any:
+    from sonara.models import MigrationJob
+
+    return (select(MigrationJob).where(MigrationJob.owner_id == user_id,
+                                       MigrationJob.params["requested_via"].astext == HISTORY_WRAPPER)
+            .order_by(MigrationJob.created_at.desc()))  # fmt: skip
 
 
 def start_history_import(db: Session, user: User, provider_id: str, username: str) -> dict[str, Any]:
+    """Start importing someone's public ListenBrainz listens (a personal migration job). An import already under way
+    for them is returned as it is instead of starting another."""
+    from sonara.models import MigrationCheckpoint, MigrationJob
+    from sonara.models.migrate import JOB_ACTIVE
+    from sonara.services.migrate import engine
     from sonara.worker import dispatch
 
     if provider_id != "listenbrainz":
@@ -315,110 +350,86 @@ def start_history_import(db: Session, user: User, provider_id: str, username: st
     _provider_for(db, provider_id, user)
     if not user.history_enabled:
         raise Conflict("Turn on listening history in your privacy settings first.")
-    status = {
-        "state": "queued",
-        "provider": provider_id,
-        "username": username,
-        "started_at": utcnow().isoformat(),
-    }
-    _set_history_status(user.id, status)
+    username = username.strip()
+    if not username:
+        raise ValidationFailed({"username": ["enter a ListenBrainz user name"]})
+    active = db.scalar(_wrapper_jobs(db, user.id).where(MigrationJob.state.in_(JOB_ACTIVE)).limit(1))
+    if active is not None:
+        return _wrapper_status(db, active)
+    source = _history_source(db, user, username)
+    plan = _history_plan(db, user, source)
+    synced = db.scalar(select(MigrationCheckpoint.id).where(MigrationCheckpoint.source_id == source.id,
+                                                           MigrationCheckpoint.category == "history").limit(1))  # fmt: skip
+    job = engine.create_job(db, plan, user, kind="sync" if synced is not None else "import", preview=False,
+                            params={"requested_via": HISTORY_WRAPPER})  # fmt: skip
     dispatch.enqueue_after_commit(db, "history.import", queue="default", user_id=str(user.id), provider=provider_id,
-                                  username=username)  # fmt: skip
-    return status
+                                  username=username, job_id=str(job.id))  # fmt: skip
+    return _wrapper_status(db, job)
 
 
-def run_history_import(
-    user_id: uuid.UUID, provider_id: str, username: str, *, max_listens: int = HISTORY_MAX
-) -> dict[str, Any]:
-    """Fetch public listens newest first, match each to the library and add it as a counted play (once)."""
-    from sonara.db.session import get_sessionmaker
-    from sonara.services import notifications, privacy
-    from sonara.services.imports.service import thresholds
+def run_history_import(user_id: uuid.UUID, provider_id: str, username: str, *,
+                       job_id: uuid.UUID | None = None) -> dict[str, Any] | None:  # fmt: skip
+    """The worker side of :func:`start_history_import`: make the job's preview, approve it for the person who asked
+    and queue the import (the migration worker runs it). Returns the status."""
+    from sonara.db.session import session_scope
+    from sonara.models import MigrationJob
+    from sonara.services.migrate import engine
 
-    provider = ListenBrainz()
-    status: dict[str, Any] = {"state": "running", "provider": provider_id, "username": username,
-                              "fetched": 0, "added": 0, "already_known": 0, "unmatched": 0}  # fmt: skip
-    _set_history_status(user_id, status)
-    cache: dict[str, uuid.UUID | None] = {}
-    affected: set[uuid.UUID] = set()
-    max_ts: int | None = None
-    session_factory = get_sessionmaker()
-    try:
-        with session_factory() as db:
-            limits = thresholds(db)
-            while status["fetched"] < max_listens:
-                listens = provider.listens(username, max_ts=max_ts)
-                if not listens:
-                    break
-                for listen in listens:
-                    status["fetched"] += 1
-                    meta = listen.get("track_metadata") or {}
-                    title, artist = str(meta.get("track_name") or ""), str(meta.get("artist_name") or "")
-                    listened_at = int(listen.get("listened_at") or 0)
-                    if not title or not listened_at:
-                        continue
-                    info = meta.get("additional_info") or {}
-                    mapping = meta.get("mbid_mapping") or {}
-                    key = f"{title.lower()}|{artist.lower()}"
-                    if key not in cache:
-                        cache[key] = _match_listen(
-                            db, title, artist, meta.get("release_name"), info, mapping, limits
-                        )
-                    track_id = cache[key]
-                    if track_id is None:
-                        status["unmatched"] += 1
-                        continue
-                    started = datetime.fromtimestamp(listened_at, UTC)
-                    duration = info.get("duration_ms") or (
-                        int(info["duration"]) * 1000 if info.get("duration") else None
-                    )
-                    digest = hashlib.sha1(key.encode()).hexdigest()[:12]  # noqa: S324 - an id, not security
-                    result = db.execute(insert(ListeningEvent).values(
-                        user_id=user_id, track_id=track_id, client_event_id=f"lb:{listened_at}:{digest}"[:64],
-                        started_at=started, ended_at=None, played_ms=int(duration or 0), duration_ms=duration,
-                        counted=True, completed=True, skipped=False, context_type="import",
-                    ).on_conflict_do_nothing().returning(ListeningEvent.id))  # fmt: skip
-                    if result.first() is not None:
-                        status["added"] += 1
-                        affected.add(track_id)
-                    else:
-                        status["already_known"] += 1
-                max_ts = min(int(item.get("listened_at") or 0) for item in listens)
-                db.commit()
-                _set_history_status(user_id, status)
-                if len(listens) < 100:
-                    break
-            if affected:
-                privacy.rebuild_track_statistics(db, user_id, list(affected))
-            status.update(state="completed", finished_at=utcnow().isoformat())
-            notifications.notify(db, user_id, "imports", "Listening history imported",
-                                 f"{status['added']} plays added from ListenBrainz, {status['unmatched']} not in your library.",
-                                 data={"kind": "history_import"})  # fmt: skip
-            db.commit()
-    except ProviderError as exc:
-        status.update(state="failed", error=str(exc), finished_at=utcnow().isoformat())
-    _set_history_status(user_id, status)
-    return status
+    del provider_id, username
+    with session_scope() as db:
+        job = db.get(MigrationJob, job_id) if job_id is not None else db.scalar(
+            _wrapper_jobs(db, user_id).where(MigrationJob.state == "queued").limit(1))  # fmt: skip
+        if job is None or job.owner_id != user_id:
+            return history_status(db, user_id)
+        target = job.id
+    outcome = engine.run(target, worker_id="history-import")
+    with session_scope() as db:
+        job = db.get(MigrationJob, target)
+        user = db.get(User, user_id)
+        if outcome == "ready" and job is not None and user is not None and job.state == "ready":
+            try:
+                engine.approve(db, job, user, preview_fingerprint=job.preview_fingerprint)
+            except SonaraError as exc:
+                # refused (the source went away, an approval check): say why, don't wait
+                db.rollback()
+                job = db.get(MigrationJob, target)
+                if job is not None and job.state == "ready":
+                    job.state, job.finished_at, job.error = "cancelled", utcnow(), exc.message
+                    db.flush()
+        return history_status(db, user_id)
 
 
-def _match_listen(db: Session, title: str, artist: str, album: Any, info: dict[str, Any], mapping: dict[str, Any],
-                  limits: matching.Thresholds) -> uuid.UUID | None:  # fmt: skip
-    mbid = mapping.get("recording_mbid") or info.get("recording_mbid")
-    if mbid:
-        try:
-            found = db.scalar(
-                select(Track.id).where(Track.musicbrainz_recording_id == uuid.UUID(str(mbid))).limit(1)
-            )
-        except ValueError:
-            found = None
-        if found is not None:
-            return found
-    isrc = info.get("isrc")
-    if isrc:
-        found = db.scalar(select(Track.id).where(Track.isrc == str(isrc).upper()).limit(1))
-        if found is not None:
-            return found
-    duration = info.get("duration_ms") or (int(info["duration"]) * 1000 if info.get("duration") else None)
-    result = matching.match(db, matching.TrackRef(title=title, artists=(artist,), album=str(album) if album else None,
-                                                  duration_ms=duration), limits)  # fmt: skip
-    return result.best[0] if result.decision == "auto" and result.best else None
+def _wrapper_status(db: Session, job: Any) -> dict[str, Any]:
+    from sonara.models import MigrationSource
+
+    counters = job.counters or {}
+    source = db.get(MigrationSource, job.source_id) if job.source_id else None
+    unmatched = int(db.scalar(select(func.count()).select_from(ListeningEvent).where(
+        ListeningEvent.migration_job_id == job.id, ListeningEvent.track_id.is_(None))) or 0)  # fmt: skip
+    error = job.error
+    if error is None and job.state in ("completed_with_errors", "failed"):
+        from sonara.models import MigrationJobStage
+
+        error = db.scalar(select(MigrationJobStage.error).where(MigrationJobStage.job_id == job.id,
+                                                                MigrationJobStage.error.isnot(None)).limit(1))  # fmt: skip
+    return {
+        "state": _WRAPPER_STATES.get(job.state, job.state),
+        "provider": "listenbrainz",
+        "username": source.account_ref if source is not None else None,
+        "fetched": int(counters.get("discovered", 0)),
+        "added": int(counters.get("imported", 0)),
+        "already_known": int(counters.get("skipped", 0)) + int(counters.get("merged", 0)),
+        "merged": int(counters.get("merged", 0)),
+        "unmatched": unmatched,
+        "error": error,
+        "job_id": str(job.id),
+        "source_id": str(job.source_id) if job.source_id else None,
+        "started_at": job.started_at.isoformat() if job.started_at else job.created_at.isoformat(),
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+    }
+
+
+def history_status(db: Session, user_id: uuid.UUID) -> dict[str, Any] | None:
+    """The person's latest history import through this endpoint (None when there is none)."""
+    job = db.scalar(_wrapper_jobs(db, user_id).limit(1))
+    return _wrapper_status(db, job) if job is not None else None

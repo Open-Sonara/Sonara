@@ -1,0 +1,7 @@
+Country,Track Identifier,Media type,Date Played,Hours,Play Duration Milliseconds,Source Type,Play Count,Skip Count,Ignore For Recommendations,Track Reference,Track Description
+SE,1001,AUDIO,20200115,"18, 19",640714,IPHONE,2,0,,1001,Daft Punk - One More Time
+SE,1001,AUDIO,20200116,8,961071,IPHONE,3,1,,1001,Daft Punk - One More Time
+SE,1002,AUDIO,20200116,9,11100,IPHONE,0,1,,1002,Daft Punk - Aerodynamic
+SE,1001,AUDIO,19991231,23,320357,MAC,1,0,,1001,Daft Punk - One More Time
+SE,1003,AUDIO,20200117,10,0,IPHONE,0,0,,1003,Daft Punk - Digital Love
+SE,1004,AUDIO,20200117,10,200000,IPHONE,1,0,,1004,

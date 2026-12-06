@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { TrackRow } from "@/components/library/track-list";
+import { CoverageNote } from "@/components/stats/coverage-note";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
@@ -316,6 +317,7 @@ export function StatsView() {
       ) : (
         <>
           <Overview data={overview.data} />
+          <CoverageNote coverage={overview.data.coverage} />
           <div className="grid min-w-0 gap-4 lg:grid-cols-2">
             <HistoryChart bucket="hour" params={params} keyPart={keyPart} description={`Listening time by hour of the day, in ${tz.replace(/_/g, " ")} time.`} />
             <HistoryChart bucket="weekday" params={params} keyPart={keyPart} description="Listening time by day of the week." />

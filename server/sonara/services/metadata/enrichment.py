@@ -432,6 +432,7 @@ def enrich_lastfm(db: Session, track: Track, cfg: Config) -> TrackEnrichment:
     from sonara.services.metadata import categories, genres
 
     state = _state(db, track.id, LASTFM)
+    previous = (state.attempted_at, state.attempts)
     state.attempted_at = utcnow()
     state.attempts += 1
     artists = list(db.scalars(select(Artist.name).where(Artist.id.in_(role_ids(track, "primary")))))
@@ -442,6 +443,11 @@ def enrich_lastfm(db: Session, track: Track, cfg: Config) -> TrackEnrichment:
         tags, scope = lastfm.top_tags(
             artists[0], matching.core_title(track.title) or track.title, cfg.lastfm_key
         )
+    except lastfm.ProRequired:
+        # Nothing is wrong with this track: the key's owner needs Last.fm Pro (error 33). It stays due, untouched,
+        # for when lookups work again; Settings → Integrations → API keys says why they stopped.
+        state.attempted_at, state.attempts = previous
+        raise
     except lastfm.Unavailable as exc:
         state.status, state.last_error = "error", str(exc)
         state.next_attempt_at = utcnow() + timedelta(hours=min(24, 2 ** min(state.attempts, 5)))
@@ -629,7 +635,11 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 540.0) -> dict[str, 
             if not cfg.musicbrainz and not cfg.lastfm:
                 return {"disabled": 1}
             ids = due_track_ids(db, max_tracks) if cfg.musicbrainz else []
-            lastfm_ids = due_track_ids(db, max_tracks, LASTFM) if cfg.lastfm else []
+            # Error 33 (the key's owner needs Last.fm Pro): no Last.fm lookups for a day
+            paused = cfg.lastfm and lastfm.pro_required()
+            if paused:
+                counts["lastfm_pro_required"] = 1
+            lastfm_ids = due_track_ids(db, max_tracks, LASTFM) if cfg.lastfm and not paused else []
         for track_id in ids:
             if time.monotonic() - started > budget_s:
                 break
@@ -666,6 +676,10 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 540.0) -> dict[str, 
                     db.commit()
                     key = f"lastfm_{state.status}"
                     counts[key] = counts.get(key, 0) + 1
+                except lastfm.ProRequired:
+                    db.rollback()  # the track stays due as it was
+                    counts["lastfm_pro_required"] = 1
+                    break
                 except lastfm.Unavailable:
                     db.commit()
                     counts["lastfm_unavailable"] = counts.get("lastfm_unavailable", 0) + 1

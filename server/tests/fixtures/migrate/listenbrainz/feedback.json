@@ -1,0 +1,23 @@
+{
+  "count": 2,
+  "offset": 0,
+  "total_count": 2,
+  "feedback": [
+    {
+      "created": 1700000000,
+      "recording_mbid": "9f6f8c5e-3d5b-4c8b-9a7e-1f2e3d4c5b6a",
+      "recording_msid": "5a0c6b9f-1b2c-4d3e-8f90-0123456789ab",
+      "score": 1,
+      "user_id": "alice",
+      "track_metadata": {"artist_name": "Daft Punk", "track_name": "One More Time", "release_name": "Discovery"}
+    },
+    {
+      "created": 1690000000,
+      "recording_mbid": null,
+      "recording_msid": "77777777-1b2c-4d3e-8f90-0123456789ab",
+      "score": 1,
+      "user_id": "alice",
+      "track_metadata": {"artist_name": "Air", "track_name": "La femme d'argent", "release_name": "Moon Safari"}
+    }
+  ]
+}

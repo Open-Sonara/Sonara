@@ -314,9 +314,17 @@ function ServiceKeyBlock({ service, linkable, bare }: { service: ServiceKeyServi
     />
   );
 
+  // Said even where the page already names the service (bare): it's about the service, not its description.
+  const notice = service.notice ? (
+    <p className="text-xs text-pretty" data-testid="service-key-notice">
+      <KeyWarning>{service.notice}</KeyWarning>
+    </p>
+  ) : null;
+
   if (bare) {
     return (
       <div className="grid min-w-0 gap-3" data-testid={serviceKeysAnchor(service.id)}>
+        {notice}
         {form}
         {confirm}
       </div>
@@ -349,6 +357,7 @@ function ServiceKeyBlock({ service, linkable, bare }: { service: ServiceKeyServi
         )}
       </div>
       <p className="text-xs text-muted-foreground text-pretty">{service.description}</p>
+      {notice}
       {form}
       {confirm}
     </section>

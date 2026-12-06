@@ -89,6 +89,12 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
           <Big>{card.minutes.toLocaleString("en-US")}</Big>
           <Line>minutes of music{card.hours >= 1 ? `, about ${card.hours.toLocaleString("en-US")} hours` : ""}.</Line>
           {change && <Line muted>{change}.</Line>}
+          {card.unknown_duration_plays ? (
+            <Line muted>
+              {plural(card.unknown_duration_plays, "imported play")} without a duration {card.unknown_duration_plays === 1 ? "isn’t" : "aren’t"} in these minutes
+              {card.estimated_minutes != null ? ` (about ${card.estimated_minutes.toLocaleString("en-US")} minutes with the tracks’ full lengths)` : ""}.
+            </Line>
+          ) : null}
         </>
       );
     }

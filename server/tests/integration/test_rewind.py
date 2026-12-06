@@ -180,7 +180,7 @@ def test_periods_parse_in_the_users_time_zone(history: dict[str, Any], db: Sessi
     assert kind == "week" and p.first_day.isoformat() == "2024-12-30"
     kind, p = report.parse(db, user, "2025-02-10..2025-02-20", tz, now=now)
     assert kind == "custom" and p.days == 11
-    for bad in ("2025-13", "1999", "2025-W60", "2025-03-01..2025-02-01", "yesterday"):
+    for bad in ("2025-13", "1969", "2025-W60", "2025-03-01..2025-02-01", "yesterday"):
         with pytest.raises(ValidationFailed):
             report.parse(db, user, bad, tz, now=now)
     prev = report.previous("quarter", report.parse(db, user, "2025-Q1", tz, now=now)[1])

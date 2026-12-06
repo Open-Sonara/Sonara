@@ -1,0 +1,18 @@
+{
+  "tracks": [
+    {"artist": "ABBA", "album": "Arrival", "track": "Dancing Queen", "uri": "spotify:track:0GjEhVFGZW8afUYGChu3Rr"},
+    {"artist": "Tyler, The Creator", "album": "IGOR", "track": "EARFQUAKE", "uri": "spotify:track:5hVghJ4KaYES3BFUATCYn0"}
+  ],
+  "albums": [
+    {"artist": "ABBA", "album": "Arrival", "uri": "spotify:album:1M4anG49aEs4YimBdj96Oy"}
+  ],
+  "shows": [{"name": "A Podcast", "publisher": "Someone", "uri": "spotify:show:1"}],
+  "episodes": [],
+  "bannedTracks": [],
+  "artists": [
+    {"name": "ABBA", "uri": "spotify:artist:0LcJLqbBmaGUft1e9Mm8HV"},
+    {"name": "Local Hero"}
+  ],
+  "bannedArtists": [],
+  "other": []
+}

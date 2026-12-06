@@ -16,7 +16,8 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { playTracks } from "@/lib/library/play";
-import { formatRelativeTime } from "@/lib/utils/format";
+import { importedTitle } from "@/lib/migration/history";
+import { formatDate, formatRelativeTime } from "@/lib/utils/format";
 
 const PAGE = 100;
 
@@ -76,9 +77,16 @@ export default function RecentlyPlayedPage() {
                 showArtwork
                 onPlay={() => playTracks(tracks, index, { context: { type: "history", id: null } })}
                 trailingMeta={
-                  <span className="hidden w-28 text-right text-xs text-muted-foreground sm:inline" title={item.played_at}>
-                    {formatRelativeTime(item.played_at)}
-                  </span>
+                  <>
+                    {item.imported && (
+                      <span className="hidden rounded-full border px-2 py-0.5 text-[0.7rem] text-muted-foreground md:inline" title={importedTitle(item)} data-testid="history-imported">
+                        Imported
+                      </span>
+                    )}
+                    <span className="hidden w-28 text-right text-xs text-muted-foreground sm:inline" title={item.played_at}>
+                      {item.time_precision === "day" ? formatDate(item.played_at) : formatRelativeTime(item.played_at)}
+                    </span>
+                  </>
                 }
               />
             ))}

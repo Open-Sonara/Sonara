@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.models import ListeningEvent, Playlist, Track, User
+from sonara.services import imported_history
 from sonara.services import statistics as stats
 from sonara.services.rewind.report import NIGHT_HOURS, _counted
 
@@ -46,6 +47,7 @@ def _available(db: Session, ids: list[uuid.UUID]) -> list[uuid.UUID]:
     return [i for i in dict.fromkeys(ids) if i in present]
 
 
+@imported_history.serving("rewind")
 def build(db: Session, user: User, kind: str, p: stats.Period, key: str) -> list[uuid.UUID]:
     """The collection's tracks from the history as it is now, keeping only tracks that can be played."""
     return _available(db, _build_raw(db, user, kind, p, key))
@@ -81,7 +83,7 @@ def _build_raw(db: Session, user: User, kind: str, p: stats.Period, key: str) ->
         ids = _top_ids(db, user, p, extract("hour", stats._local(p)).in_(NIGHT_HOURS), limit=50)
     elif key == "discoveries":
         first = (select(ListeningEvent.track_id.label("track_id"), func.min(ListeningEvent.started_at).label("first_at"))
-                 .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+                 .where(*stats._ever(user), ListeningEvent.counted.is_(True))
                  .group_by(ListeningEvent.track_id).subquery())  # fmt: skip
         new = select(first.c.track_id).where(
             first.c.first_at < p.end, *([first.c.first_at >= p.start] if p.start else [])
@@ -104,7 +106,7 @@ def _discovered_genre(db: Session, user: User, p: stats.Period) -> list[uuid.UUI
     from sonara.models import TrackGenre
 
     first = (select(ListeningEvent.track_id.label("track_id"), func.min(ListeningEvent.started_at).label("first_at"))
-             .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+             .where(*stats._ever(user), ListeningEvent.counted.is_(True))
              .group_by(ListeningEvent.track_id).subquery())  # fmt: skip
     new_ids = select(first.c.track_id).where(
         first.c.first_at < p.end, *([first.c.first_at >= p.start] if p.start else [])
@@ -142,12 +144,14 @@ def _forgotten(db: Session, user: User, p: stats.Period) -> list[uuid.UUID]:
     return [t for t in loved if t not in played_recently][:50]
 
 
+@imported_history.serving("rewind")
 def snapshot(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, list[str]]:
     """Every collection's track ids, frozen with a finalized report (tracks that can't be played right now are
     kept, and left out when the playlist is served)."""
     return {key: [str(i) for i in _build_raw(db, user, kind, p, key)] for key in COLLECTIONS}
 
 
+@imported_history.serving("rewind")
 def track_lists(
     db: Session, user: User, kind: str, p: stats.Period
 ) -> tuple[dict[str, list[uuid.UUID]], bool]:
@@ -181,6 +185,7 @@ def track_lists(
     return out, True
 
 
+@imported_history.serving("rewind")
 def listing(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]:
     lists, frozen = track_lists(db, user, kind, p)
     items = []
@@ -192,6 +197,7 @@ def listing(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, An
     return {"items": items, "frozen": frozen}
 
 
+@imported_history.serving("rewind")
 def save(db: Session, user: User, kind: str, p: stats.Period, key: str, name: str | None) -> Playlist:
     from sonara.services import playlists
 

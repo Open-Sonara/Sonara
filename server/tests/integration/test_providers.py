@@ -14,14 +14,24 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core import outbound
-from sonara.models import LibraryScan, ListeningEvent, TrackExternalId, User, UserTrackStatistics
+from sonara.models import (
+    LibraryScan,
+    ListeningEvent,
+    MigrationJob,
+    MigrationSource,
+    TrackExternalId,
+    User,
+    UserTrackStatistics,
+)
 from sonara.providers.catalog import http, registry
 from sonara.providers.catalog.base import Capability, Unsupported
 from sonara.services import providers
 from sonara.services.imports import service as imports
 from sonara.services.library import scanner
+from sonara.services.migrate import engine
 from tests.audio import make_mp3
 from tests.helpers import ApiClient, complete_setup
+from tests.history_helpers import by_title_and_isrc
 
 pytestmark = pytest.mark.integration
 
@@ -36,6 +46,8 @@ class FakeServices:
     def __init__(self) -> None:
         self.down = False
         self.calls: list[str] = []
+        self.more_listens: list[dict[str, Any]] = []
+        self.listen_queries: list[dict[str, str]] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = request.url
@@ -66,17 +78,25 @@ class FakeServices:
                 "collectionName": "Somewhere", "trackTimeMillis": 200000, "releaseDate": "2024-05-01T07:00:00Z",
                 "previewUrl": "https://audio.example/p.m4a", "artworkUrl100": "https://is1.example/100x100bb.jpg",
                 "trackExplicitness": "notExplicit"}]})  # fmt: skip
-        if url.host == "api.listenbrainz.org":
-            if url.params.get("max_ts"):
-                return httpx.Response(200, json={"payload": {"listens": []}})
+        # outbound requests (Sonara Migration) connect to the address checked and name the host in the header
+        if "api.listenbrainz.org" in (url.host, request.headers.get("host")):
             listens = [
-                {"listened_at": 1764000000, "track_metadata": {"track_name": "Open Road", "artist_name": "Highway Band",
-                                                               "additional_info": {"isrc": "USAAA2600001"}}},
+                {"listened_at": 1764000600, "track_metadata": {"track_name": "Unknown Song", "artist_name": "Nobody"}},
                 {"listened_at": 1764000300, "track_metadata": {"track_name": "Night Drive", "artist_name": "Neon Coast",
                                                                "additional_info": {"duration_ms": 210000}}},
-                {"listened_at": 1764000600, "track_metadata": {"track_name": "Unknown Song", "artist_name": "Nobody"}},
+                {"listened_at": 1764000000, "track_metadata": {"track_name": "Open Road", "artist_name": "Highway Band",
+                                                               "additional_info": {"isrc": "USAAA2600001"}}},
+                *self.more_listens,
             ]  # fmt: skip
-            return httpx.Response(200, json={"payload": {"count": 3, "listens": listens}})
+            listens.sort(key=lambda listen: -int(listen["listened_at"]))
+            if url.path.endswith("/listen-count"):
+                return httpx.Response(200, json={"payload": {"count": len(listens)}})
+            self.listen_queries.append(dict(url.params))
+            if url.params.get("max_ts"):  # newest first, before max_ts (exclusive), as ListenBrainz answers
+                listens = [x for x in listens if int(x["listened_at"]) < int(url.params["max_ts"])]
+            if url.params.get("min_ts"):
+                listens = [x for x in listens if int(x["listened_at"]) > int(url.params["min_ts"])]
+            return httpx.Response(200, json={"payload": {"count": len(listens), "listens": listens}})
         return httpx.Response(404)
 
 
@@ -228,24 +248,83 @@ def test_management_health_and_outages(lib: dict[str, Any], fake: FakeServices) 
     admin.put("/api/v1/integrations/providers/deezer", json={"enabled": True})
 
 
-def test_listening_history_import(lib: dict[str, Any], fake: FakeServices, db: Session) -> None:
+def test_listening_history_import(
+    lib: dict[str, Any],
+    fake: FakeServices,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    dispatched: list[tuple[str, dict[str, Any]]],
+) -> None:
+    """The Phase 15 endpoint is a thin wrapper now (Phase 38): it starts a personal ListenBrainz migration job
+    (history only), the worker makes its preview and approves it, the migration worker imports. Listens whose
+    recording isn't in the library are kept as unmatched plays; a second request only fetches newer listens."""
+    monkeypatch.setattr(outbound, "transport", httpx.MockTransport(fake.handler))
+    by_title_and_isrc(monkeypatch)
     admin: ApiClient = lib["admin"]
-    assert admin.post("/api/v1/me/history/import", json={"username": "someone"}).status_code == 202
-    status = providers.run_history_import(lib["user_id"], "listenbrainz", "someone")
-    assert (status["state"], status["added"], status["unmatched"]) == ("completed", 2, 1)
-    events = db.scalar(
-        select(func.count()).select_from(ListeningEvent).where(ListeningEvent.user_id == lib["user_id"])
+    assert admin.get("/api/v1/me/history/import").json()["status"] is None
+    r = admin.post("/api/v1/me/history/import", json={"username": "someone"})
+    assert r.status_code == 202, r.text
+    assert dispatched[-1][0] == "history.import"
+    job_id = uuid.UUID(dispatched[-1][1]["job_id"])
+    job = db.get(MigrationJob, job_id)
+    assert job is not None and job.kind == "import" and job.params["requested_via"] == "history_import"
+    source = db.get(MigrationSource, job.source_id)
+    assert source is not None and (source.adapter, source.account_ref) == ("listenbrainz", "someone")
+    # asking again while it's under way returns the same import
+    assert admin.post("/api/v1/me/history/import", json={"username": "someone"}).json()["job_id"] == str(
+        job_id
     )
-    assert events == 2
+
+    status = providers.run_history_import(lib["user_id"], "listenbrainz", "someone", job_id=job_id)
+    assert status is not None and status["state"] == "queued"  # approved: the migration worker imports
+    outcome = engine.run(job_id, worker_id="test")
+    db.expire_all()
+    failed = db.get(MigrationJob, job_id)
+    assert outcome == "completed", (failed.error if failed else None, failed.report if failed else None)
+    status = admin.get("/api/v1/me/history/import").json()["status"]
+    assert (status["state"], status["fetched"], status["added"], status["unmatched"]) == (
+        "completed",
+        3,
+        3,
+        1,
+    )
+    events = db.scalars(select(ListeningEvent).where(ListeningEvent.user_id == lib["user_id"])
+                        .order_by(ListeningEvent.started_at)).all()  # fmt: skip
+    assert [(e.origin, e.migration_source_id, e.started_at.timestamp()) for e in events] == [
+        ("migration", source.id, 1764000000),
+        ("migration", source.id, 1764000300),
+        ("migration", source.id, 1764000600),
+    ]
+    assert events[2].track_id is None and events[2].title_snapshot == "Unknown Song"
+    # the track's length isn't a play time
+    assert events[1].duration_source == "unknown" and events[1].played_ms == 0
     stats = db.scalar(
         select(UserTrackStatistics).where(
             UserTrackStatistics.track_id == uuid.UUID(lib["tracks"]["Night Drive"])
         )
     )
-    assert stats is not None and stats.play_count == 1
-    again = providers.run_history_import(lib["user_id"], "listenbrainz", "someone")
-    assert (again["added"], again["already_known"]) == (0, 2)  # imported once
-    assert admin.get("/api/v1/me/history/import").json()["status"]["state"] == "completed"
+    assert stats is not None and (stats.play_count, stats.imported_play_count) == (1, 1)
+
+    # again: a sync job that asks only for listens after the newest one imported
+    fake.more_listens = [{"listened_at": 1764090000, "track_metadata": {"track_name": "Open Road",
+                                                                         "artist_name": "Highway Band"}}]  # fmt: skip
+    asked = len(fake.listen_queries)
+    assert admin.post("/api/v1/me/history/import", json={"username": "someone"}).status_code == 202
+    again_id = uuid.UUID(dispatched[-1][1]["job_id"])
+    again = db.get(MigrationJob, again_id)
+    assert again is not None and again.kind == "sync" and again_id != job_id
+    providers.run_history_import(lib["user_id"], "listenbrainz", "someone", job_id=again_id)
+    assert engine.run(again_id, worker_id="test") == "completed"
+    # incremental: after the newest listen imported
+    queries = fake.listen_queries[asked:]
+    assert any(q.get("min_ts") == "1764000600" for q in queries), queries
+    status = admin.get("/api/v1/me/history/import").json()["status"]
+    assert (status["job_id"], status["added"], status["unmatched"]) == (str(again_id), 1, 0)
+    total = db.scalar(
+        select(func.count()).select_from(ListeningEvent).where(ListeningEvent.user_id == lib["user_id"])
+    )
+    assert total == 4  # nothing imported twice
+
     assert (
         admin.post("/api/v1/me/history/import", json={"provider": "lastfm", "username": "x"}).status_code
         == 422

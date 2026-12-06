@@ -46,6 +46,7 @@ from sonara.models import (
     User,
     UserTrackStatistics,
 )
+from sonara.services import imported_history
 from sonara.services.library.text import fold
 from sonara.services.watch import clock, preferences
 from sonara.services.watch.types import InboxItem, InboxReason
@@ -201,7 +202,7 @@ def _load(db: Session, user: User, items: list[InboxItem], w: dict[str, float], 
         ctx.recent_plays = {a: int(n or 0) for a, n in db.execute(
             select(TrackArtist.artist_id, func.count(ListeningEvent.id))
             .join(ListeningEvent, ListeningEvent.track_id == TrackArtist.track_id)
-            .where(ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True),
+            .where(*imported_history.mine(db, user, "recommendations"), ListeningEvent.counted.is_(True),
                    ListeningEvent.started_at >= since, TrackArtist.artist_id.in_(artist_ids))
             .group_by(TrackArtist.artist_id))}  # fmt: skip
     if w["favourites"] > 0:
