@@ -4,7 +4,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-## [1.9.0] - 2026-12-05
+## [1.9.0] - 2026-12-06
 
 ### Added
 #### Phase 37 — Sonara Watch (§53)
