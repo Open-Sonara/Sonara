@@ -201,12 +201,6 @@ def test_routes_need_migration_use_and_answer_not_supported_until_built(
     assert by_id["test_unbuilt"]["available"] is False  # listed honestly as not built yet
     assert listener.get(f"{API}/migration/sources", params={"everyone": True}).status_code == 403
 
-    for method, url, body in (("post", "/migration/exports", {"format": "json", "categories": ["playlists"]}),
-                              ("post", "/migration/bundles", {"categories": ["playlists"]})):  # fmt: skip
-        r = getattr(listener, method)(f"{API}{url}", **({"json": body} if body is not None else {}))
-        assert r.status_code == 501, (url, r.text)
-        assert r.json()["error"]["code"] == "not_supported"
-
     # a source type Sonara can't read is refused with the reason, an unbuilt one as not built yet
     r = listener.post(f"{API}/migration/sources", json={"adapter": "plex"})
     assert r.status_code in (403, 501), r.text
@@ -552,8 +546,8 @@ def test_cleanup_expires_uploads_and_drops_old_previews(client: TestClient, db: 
     assert (result["uploads_expired"], result["previews_dropped"], result["exports_expired"]) == (
         1,
         1,
-        "not_built",
-    )
+        0,
+    )  # exports are built (MP): none was due
     assert result["temp_removed"] == 0 and leftover.is_dir()  # younger than the retention
     db.commit()
     db.expire_all()

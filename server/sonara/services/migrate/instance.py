@@ -45,4 +45,19 @@ def instance_id(db: Session) -> str:
     return str(value)
 
 
-__all__ = ["KEY", "instance_id"]
+def describe(db: Session) -> dict[str, object]:
+    """What administrators see about this installation for moving data between servers (MP): its id, the Sonara
+    version and the bundle format it writes."""
+    from sonara import __version__
+    from sonara.services.migrate.bundles import BUNDLE_FORMAT, FORMAT_VERSION, SUFFIX
+
+    return {"instance_id": instance_id(db), "sonara_version": __version__, "bundle_format": BUNDLE_FORMAT,
+            "bundle_format_version": FORMAT_VERSION, "bundle_suffix": SUFFIX}  # fmt: skip
+
+
+def is_local(db: Session, origin: str | None) -> bool:
+    """Whether an origin instance id (from a bundle) is this installation's (echo prevention, MX49)."""
+    return bool(origin) and origin == instance_id(db)
+
+
+__all__ = ["KEY", "describe", "instance_id", "is_local"]
