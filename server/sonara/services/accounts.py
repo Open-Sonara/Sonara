@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import secrets
+import unicodedata
 import uuid
 from collections.abc import Sequence
 
@@ -157,6 +159,85 @@ def create_user(
     from sonara.services import hooks
 
     hooks.emit(db, "user.created", {"user_id": str(user.id), "username": user.username})
+    return user
+
+
+def free_username(db: Session, hint: str | None) -> str:
+    """A username nobody has, derived from ``hint`` (a name another app used): lower-case letters, digits, ``_``,
+    ``.`` and ``-``, a number appended when taken, ``migrated-…`` when nothing usable is left."""
+    folded = (
+        unicodedata.normalize("NFKD", (hint or "").strip().lower()).encode("ascii", "ignore").decode("ascii")
+    )
+    base = re.sub(r"[^a-z0-9_.-]+", ".", folded).strip("._-")[:24].strip("._-")
+    if not USERNAME_RE.fullmatch(base):
+        base = ""
+    candidates = [base, *(f"{base}-{n}" for n in range(2, 51))] if base else []
+    for candidate in candidates:
+        taken = db.scalar(select(User.id).where(func.lower(User.username) == candidate).limit(1))
+        if taken is None:
+            return candidate
+    while True:
+        candidate = f"migrated-{secrets.token_hex(4)}"
+        if db.scalar(select(User.id).where(func.lower(User.username) == candidate).limit(1)) is None:
+            return candidate
+
+
+def create_inactive_user(db: Session, *, username_hint: str | None, display_name: str | None,
+                         role_codes: Sequence[str], actor: User) -> User:  # fmt: skip
+    """An account that can't sign in yet (Sonara Migration, Phase 38): disabled, with no usable password
+    (``password_set`` false) and no e-mail address, holding data imported for a person until they claim it through a
+    claim invitation (``invites.user_id``; :func:`claim_user`). Nothing is copied from the other app but a name:
+    never a password, a token or an address that would count as verified."""
+    username = free_username(db, username_hint)
+    roles = get_roles(db, role_codes)
+    name = " ".join((display_name or "").split())[:64] or username
+    user = User(username=username, display_name=name, email=None, email_verified=False,
+                password_hash=hash_password(secrets.token_urlsafe(32)), password_set=False, is_active=False,
+                roles=roles, preferences=UserPreferences())  # fmt: skip
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:  # the request's transaction is rolled back by the caller
+        raise _uniqueness_conflict(exc) from exc
+    audit.record(db, "user.create", actor=actor, target_type="user", target_id=user.id,
+                 details={"username": username, "roles": [r.code for r in roles], "inactive": True,
+                          "origin": "migration"})  # fmt: skip
+    return user
+
+
+def claim_user(db: Session, user: User, *, username: str, password: str, display_name: str | None,
+               email: str | None, email_verified: bool) -> User:  # fmt: skip
+    """A person takes over an inactive account made for them (a claim invitation, Phase 38): they choose its
+    username (kept when unchanged), password, display name and address; the account becomes active. Refused for an
+    account that is already in use."""
+    if user.kind != "person" or user.is_active or user.password_set:
+        raise Forbidden("This invitation is invalid, expired or already used.")
+    username = validate_username(username)
+    validate_password(password, username)
+    if username != user.username.lower():
+        taken = db.scalar(select(User.id).where(func.lower(User.username) == username, User.id != user.id))
+        if taken is not None:
+            raise Conflict(
+                "That username is already taken.", details={"fields": {"username": ["already taken"]}}
+            )
+        user.username = username
+    name = (display_name or "").strip()
+    if name:
+        if len(name) > 64:
+            raise ValidationFailed({"display_name": ["must be 1-64 characters"]})
+        user.display_name = name
+    address = normalize_email(email)
+    if address is not None:
+        user.email = address
+    user.email_verified = bool(email_verified and user.email is not None)
+    user.password_hash = hash_password(password)
+    user.password_changed_at = utcnow()
+    user.password_set = True
+    user.is_active = True
+    try:
+        db.flush()
+    except IntegrityError as exc:  # the request's transaction is rolled back by the caller
+        raise _uniqueness_conflict(exc) from exc
     return user
 
 

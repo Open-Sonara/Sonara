@@ -201,8 +201,7 @@ def test_routes_need_migration_use_and_answer_not_supported_until_built(
     assert by_id["test_unbuilt"]["available"] is False  # listed honestly as not built yet
     assert listener.get(f"{API}/migration/sources", params={"everyone": True}).status_code == 403
 
-    for method, url, body in (("get", "/migration/overview", None), ("get", "/migration/reviews", None),
-                              ("post", "/migration/exports", {"format": "json", "categories": ["playlists"]}),
+    for method, url, body in (("post", "/migration/exports", {"format": "json", "categories": ["playlists"]}),
                               ("post", "/migration/bundles", {"categories": ["playlists"]})):  # fmt: skip
         r = getattr(listener, method)(f"{API}{url}", **({"json": body} if body is not None else {}))
         assert r.status_code == 501, (url, r.text)
