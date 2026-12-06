@@ -1,0 +1,23 @@
+{
+  "limit": 50,
+  "offset": 0,
+  "total": 1,
+  "next": null,
+  "items": [
+    {
+      "added_at": "2026-04-01T12:00:00Z",
+      "album": {
+        "id": "6akEvsycLGftJxYudPjmqK",
+        "name": "Dawn",
+        "artists": [
+          {
+            "name": "Aurora Lane"
+          }
+        ],
+        "external_ids": {
+          "upc": "0123456789012"
+        }
+      }
+    }
+  ]
+}

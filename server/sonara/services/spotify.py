@@ -72,14 +72,31 @@ def account(db: Session, user: User) -> ProviderAccount | None:
 # --- OAuth -----------------------------------------------------------------------------------------------------
 
 
-def start_authorization(db: Session, user: User) -> str:
+def requested_scopes(existing: ProviderAccount | None, *, library: bool = False) -> tuple[str, ...]:
+    """What a sign-in asks for: the playlist scopes, plus the library scopes when a migration asks for them
+    (``library``) or the connection already has them (reconnecting never drops what a person allowed)."""
+    granted = set(existing.scopes or []) if existing is not None else set()
+    if library or any(s in granted for s in spotify.LIBRARY_SCOPES):
+        return (*spotify.SCOPES, *spotify.LIBRARY_SCOPES)
+    return spotify.SCOPES
+
+
+def missing_library_scopes(existing: ProviderAccount | None) -> list[str]:
+    """The library scopes a connection hasn't been given yet (all of them without a connection)."""
+    granted = set(existing.scopes or []) if existing is not None else set()
+    return [s for s in spotify.LIBRARY_SCOPES if s not in granted]
+
+
+def start_authorization(db: Session, user: User, *, library: bool = False) -> str:
+    """The Spotify sign-in address. ``library`` also asks to read saved tracks and albums, followed artists and recent
+    plays (Sonara Migration's incremental consent; a regular connection asks for playlists only)."""
     cfg = require_config(db)
     verifier, challenge = spotify.pkce_pair()
     state = secrets.token_urlsafe(24)
-    get_redis().set(
-        _STATE_PREFIX + state, json.dumps({"user_id": str(user.id), "verifier": verifier}), ex=_STATE_TTL_S
-    )
-    return spotify.authorize_url(cfg.client_id, cfg.redirect_uri, state, challenge)
+    scopes = requested_scopes(account(db, user), library=library)
+    get_redis().set(_STATE_PREFIX + state, json.dumps({"user_id": str(user.id), "verifier": verifier,
+                                                       "scopes": list(scopes)}), ex=_STATE_TTL_S)  # fmt: skip
+    return spotify.authorize_url(cfg.client_id, cfg.redirect_uri, state, challenge, scopes)
 
 
 def complete_authorization(
@@ -111,7 +128,8 @@ def complete_authorization(
     existing.external_user_id = str(me.get("id", ""))[:200]
     existing.display_name = str(me.get("display_name") or me.get("id") or "")[:200]
     existing.credentials_encrypted = _encrypt(tokens)
-    existing.scopes = tokens.scope.split() if tokens.scope else list(spotify.SCOPES)
+    asked = [str(s) for s in data.get("scopes") or spotify.SCOPES]
+    existing.scopes = tokens.scope.split() if tokens.scope else asked
     existing.status, existing.last_error = "connected", None
     db.flush()
     audit.record(db, "integration.spotify_connect", actor=user, target_type="provider_account", target_id=existing.id,

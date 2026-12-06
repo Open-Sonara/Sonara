@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
+from urllib.parse import urlencode
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -30,6 +31,9 @@ PROVIDER = "tidal"
 CALLBACK_PATH = "/api/v1/integrations/tidal/callback"
 _STATE_PREFIX = "sonara:tidal:oauth:"
 _STATE_TTL_S = 600
+COLLECTION_SCOPE = (
+    "collection.read"  # favorites; asked for only when a person starts a TIDAL migration (Phase 38)
+)
 
 
 def configured() -> bool:
@@ -63,14 +67,41 @@ def _require_configured() -> None:
         )
 
 
-def start_authorization(db: Session, user: User) -> str:
+def requested_scopes(existing: ProviderAccount | None, *, collection: bool = False) -> tuple[str, ...]:
+    """What a sign-in asks for: playlists and the profile, plus ``collection.read`` (favorites) when a migration asks
+    for it or the connection already has it (reconnecting never drops what a person allowed)."""
+    granted = set(existing.scopes or []) if existing is not None else set()
+    if collection or COLLECTION_SCOPE in granted:
+        return (*tidal.USER_SCOPES, COLLECTION_SCOPE)
+    return tidal.USER_SCOPES
+
+
+def has_collection_scope(existing: ProviderAccount | None) -> bool:
+    return existing is not None and COLLECTION_SCOPE in set(existing.scopes or [])
+
+
+def _authorize_url(uri: str, state: str, challenge: str, scopes: tuple[str, ...]) -> str:
+    if scopes == tidal.USER_SCOPES:
+        return tidal.authorize_url(uri, state, challenge)
+    pair = tidal.credentials()
+    if pair is None:  # pragma: no cover - _require_configured ran first
+        raise AuthRequired("TIDAL needs app credentials (Settings → Integrations → API keys).")
+    query = urlencode({"response_type": "code", "client_id": pair[0], "redirect_uri": uri, "scope": " ".join(scopes),
+                       "code_challenge_method": "S256", "code_challenge": challenge, "state": state})  # fmt: skip
+    return f"{tidal.LOGIN}?{query}"
+
+
+def start_authorization(db: Session, user: User, *, collection: bool = False) -> str:
+    """The TIDAL sign-in address. ``collection`` also asks to read favorites (``collection.read``: Sonara Migration's
+    incremental consent; a regular connection asks for playlists and the profile only)."""
     _require_configured()
     verifier, challenge = tidal.pkce_pair()
     state = secrets.token_urlsafe(24)
     uri = redirect_uri(db)
-    get_redis().set(_STATE_PREFIX + state, json.dumps({"user_id": str(user.id), "verifier": verifier, "redirect": uri}),
-                    ex=_STATE_TTL_S)  # fmt: skip
-    return tidal.authorize_url(uri, state, challenge)
+    scopes = requested_scopes(account(db, user), collection=collection)
+    get_redis().set(_STATE_PREFIX + state, json.dumps({"user_id": str(user.id), "verifier": verifier, "redirect": uri,
+                                                       "scopes": list(scopes)}), ex=_STATE_TTL_S)  # fmt: skip
+    return _authorize_url(uri, state, challenge, scopes)
 
 
 def _encrypt(tokens: tidal.UserTokens) -> bytes:
@@ -109,7 +140,8 @@ def complete_authorization(db: Session, user: User, *, code: str | None, state: 
     row.external_user_id = me["id"][:200]
     row.display_name = (me["name"] or me["id"])[:200]
     row.credentials_encrypted = _encrypt(tokens)
-    row.scopes = tokens.scope.split() if tokens.scope else list(tidal.USER_SCOPES)
+    asked = [str(s) for s in data.get("scopes") or tidal.USER_SCOPES]
+    row.scopes = tokens.scope.split() if tokens.scope else asked
     row.status, row.last_error = "connected", None
     db.flush()
     audit.record(db, "integration.tidal_connect", actor=user, target_type="provider_account", target_id=row.id,

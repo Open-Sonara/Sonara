@@ -1,0 +1,44 @@
+{
+  "data": [
+    {
+      "id": "251380837",
+      "type": "tracks",
+      "meta": {
+        "itemId": "a1",
+        "addedAt": "2026-03-01T08:00:00Z"
+      }
+    },
+    {
+      "id": "251380838",
+      "type": "tracks",
+      "meta": {
+        "itemId": "a2",
+        "addedAt": "2026-03-01T08:01:00Z"
+      }
+    },
+    {
+      "id": "1111",
+      "type": "videos",
+      "meta": {
+        "itemId": "a3"
+      }
+    },
+    {
+      "id": "251380837",
+      "type": "tracks",
+      "meta": {
+        "itemId": "a4",
+        "addedAt": "2026-03-01T08:02:00Z"
+      }
+    },
+    {
+      "id": "424242",
+      "type": "tracks",
+      "meta": {
+        "itemId": "a5",
+        "addedAt": "2026-03-01T08:03:00Z"
+      }
+    }
+  ],
+  "links": {}
+}

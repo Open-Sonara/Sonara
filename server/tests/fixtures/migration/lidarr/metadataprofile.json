@@ -1,0 +1,54 @@
+[
+  {
+    "id": 1,
+    "name": "Standard",
+    "primaryAlbumTypes": [
+      {
+        "albumType": {
+          "id": 0,
+          "name": "Album"
+        },
+        "allowed": true
+      },
+      {
+        "albumType": {
+          "id": 1,
+          "name": "EP"
+        },
+        "allowed": true
+      },
+      {
+        "albumType": {
+          "id": 2,
+          "name": "Single"
+        },
+        "allowed": false
+      }
+    ],
+    "secondaryAlbumTypes": [
+      {
+        "albumType": {
+          "id": 0,
+          "name": "Studio"
+        },
+        "allowed": true
+      },
+      {
+        "albumType": {
+          "id": 4,
+          "name": "Remix"
+        },
+        "allowed": false
+      }
+    ],
+    "releaseStatuses": [
+      {
+        "releaseStatus": {
+          "id": 0,
+          "name": "Official"
+        },
+        "allowed": true
+      }
+    ]
+  }
+]

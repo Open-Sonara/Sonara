@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1,
+    "name": "Music",
+    "path": "/music",
+    "defaultMetadataProfileId": 1,
+    "defaultQualityProfileId": 2,
+    "defaultMonitorOption": "all",
+    "defaultNewItemMonitorOption": "all",
+    "defaultTags": [
+      2
+    ],
+    "accessible": true,
+    "freeSpace": 1000000000,
+    "totalSpace": 2000000000
+  }
+]

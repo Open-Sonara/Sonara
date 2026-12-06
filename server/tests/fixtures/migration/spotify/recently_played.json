@@ -1,0 +1,82 @@
+{
+  "items": [
+    {
+      "track": {
+        "id": "4uLU6hMCjMI75M1A2tKUQC",
+        "name": "First Light",
+        "type": "track",
+        "uri": "spotify:track:4uLU",
+        "duration_ms": 241000,
+        "explicit": false,
+        "track_number": 1,
+        "disc_number": 1,
+        "is_local": false,
+        "external_ids": {
+          "isrc": "GBAYE2100001"
+        },
+        "artists": [
+          {
+            "id": "0OdUWJ0sBjDrqHygGUXeCF",
+            "name": "Aurora Lane",
+            "type": "artist"
+          }
+        ],
+        "album": {
+          "id": "6akEvsycLGftJxYudPjmqK",
+          "name": "Dawn",
+          "type": "album",
+          "artists": [
+            {
+              "id": "0OdUWJ0sBjDrqHygGUXeCF",
+              "name": "Aurora Lane"
+            }
+          ]
+        }
+      },
+      "played_at": "2026-12-05T21:00:00.123Z",
+      "context": null
+    },
+    {
+      "track": {
+        "id": "2takcwOaAZWiXQijPHIx7B",
+        "name": "Second Wind",
+        "type": "track",
+        "uri": "spotify:track:4uLU",
+        "duration_ms": 241000,
+        "explicit": false,
+        "track_number": 2,
+        "disc_number": 1,
+        "is_local": false,
+        "external_ids": {
+          "isrc": "GBAYE2100002"
+        },
+        "artists": [
+          {
+            "id": "0OdUWJ0sBjDrqHygGUXeCF",
+            "name": "Aurora Lane",
+            "type": "artist"
+          }
+        ],
+        "album": {
+          "id": "6akEvsycLGftJxYudPjmqK",
+          "name": "Dawn",
+          "type": "album",
+          "artists": [
+            {
+              "id": "0OdUWJ0sBjDrqHygGUXeCF",
+              "name": "Aurora Lane"
+            }
+          ]
+        }
+      },
+      "played_at": "2026-12-05T20:55:00Z",
+      "context": null
+    }
+  ],
+  "next": null,
+  "cursors": {
+    "after": "1764968400123",
+    "before": "1764968100000"
+  },
+  "limit": 50
+}

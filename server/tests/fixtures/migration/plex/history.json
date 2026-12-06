@@ -1,0 +1,46 @@
+{
+  "MediaContainer": {
+    "size": 3,
+    "totalSize": 3,
+    "offset": 0,
+    "Metadata": [
+      {
+        "historyKey": "/status/sessions/history/301",
+        "key": "/library/metadata/1001",
+        "ratingKey": "1001",
+        "librarySectionID": "3",
+        "parentKey": "/library/metadata/900",
+        "grandparentKey": "/library/metadata/800",
+        "title": "First Light",
+        "grandparentTitle": "Aurora Lane",
+        "parentTitle": "Dawn",
+        "type": "track",
+        "viewedAt": 1764300000,
+        "accountID": 1,
+        "deviceID": 12
+      },
+      {
+        "historyKey": "/status/sessions/history/302",
+        "ratingKey": "1002",
+        "librarySectionID": "3",
+        "title": "Second Wind",
+        "grandparentTitle": "Aurora Lane",
+        "parentTitle": "Dawn",
+        "type": "track",
+        "viewedAt": 1764300300,
+        "accountID": 1,
+        "deviceID": 12
+      },
+      {
+        "historyKey": "/status/sessions/history/303",
+        "ratingKey": "55",
+        "librarySectionID": "1",
+        "title": "A Film",
+        "type": "movie",
+        "viewedAt": 1764300600,
+        "accountID": 1,
+        "deviceID": 12
+      }
+    ]
+  }
+}

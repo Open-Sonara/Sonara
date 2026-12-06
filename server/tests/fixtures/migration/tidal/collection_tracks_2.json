@@ -1,0 +1,14 @@
+{
+  "data": [
+    {
+      "id": "99999999",
+      "type": "tracks",
+      "meta": {
+        "addedAt": "2026-04-01T12:00:00Z"
+      }
+    }
+  ],
+  "links": {
+    "self": "/userCollectionTracks/me/relationships/items?page%5Bcursor%5D=c2Vjb25k"
+  }
+}

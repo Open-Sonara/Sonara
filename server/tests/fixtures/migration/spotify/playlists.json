@@ -1,0 +1,58 @@
+{
+  "limit": 50,
+  "offset": 0,
+  "total": 3,
+  "next": null,
+  "items": [
+    {
+      "id": "37i9dQZF1DXcBWIGoYBM5M",
+      "name": "Today's Top Hits",
+      "collaborative": false,
+      "public": true,
+      "description": "The hottest tracks",
+      "owner": {
+        "id": "spotify",
+        "display_name": "Spotify"
+      },
+      "images": [
+        {
+          "url": "https://i.scdn.co/image/ab67706f0000",
+          "width": 640
+        }
+      ],
+      "items": {
+        "total": 50
+      }
+    },
+    {
+      "id": "5RoadTripPlaylistAAAAAA",
+      "name": "Road Trip",
+      "collaborative": false,
+      "public": false,
+      "description": "For the long drive",
+      "owner": {
+        "id": "listener42",
+        "display_name": "Listener"
+      },
+      "images": [],
+      "items": {
+        "total": 4
+      }
+    },
+    {
+      "id": "7SharedWithFriendsBBBBB",
+      "name": "Shared",
+      "collaborative": true,
+      "public": false,
+      "description": "",
+      "owner": {
+        "id": "friend",
+        "display_name": "Friend"
+      },
+      "images": [],
+      "items": {
+        "total": 1
+      }
+    }
+  ]
+}

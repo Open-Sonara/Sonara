@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "type": "playlists",
+      "attributes": {
+        "name": "Road Trip",
+        "description": "For the long drive",
+        "accessType": "UNLISTED",
+        "createdAt": "2026-03-01T08:00:00Z",
+        "lastModifiedAt": "2026-11-02T18:30:00Z",
+        "numberOfItems": 3
+      }
+    }
+  ],
+  "links": {}
+}

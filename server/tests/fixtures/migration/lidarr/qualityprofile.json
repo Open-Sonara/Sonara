@@ -1,0 +1,43 @@
+[
+  {
+    "id": 2,
+    "name": "Lossless",
+    "upgradeAllowed": true,
+    "cutoff": 6,
+    "minFormatScore": 0,
+    "cutoffFormatScore": 0,
+    "formatItems": [],
+    "items": [
+      {
+        "quality": {
+          "id": 6,
+          "name": "FLAC"
+        },
+        "items": [],
+        "allowed": true
+      },
+      {
+        "name": "High Quality Lossy",
+        "id": 1001,
+        "allowed": false,
+        "items": [
+          {
+            "quality": {
+              "id": 4,
+              "name": "MP3-320"
+            },
+            "items": [],
+            "allowed": false
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "name": "Any",
+    "upgradeAllowed": false,
+    "cutoff": 4,
+    "items": []
+  }
+]
