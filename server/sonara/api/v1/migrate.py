@@ -1,8 +1,9 @@
 """Sonara Migration (Phase 38): the Migration center's overview, the source types (providers), uploaded export files
 and connected sources. Plans, jobs, reviews, sync and cutover are in ``migrate_jobs.py``; exports, bundles and reports
 in ``migrate_exports.py``. Every route needs ``migration.use`` (``api/migrate_common``), refuses demo guests and is
-out of reach of API keys. Connecting a source type this server hasn't built (``GET /migration/providers`` says
-which) answers 501 ``not_supported``.
+out of reach of API keys. Connecting a source type this server can't use (a platform Sonara can't read, or a module
+source type whose module is off or no longer offers it; ``GET /migration/providers`` says which) answers 501
+``not_supported``.
 
 Nothing here contacts a source except ``test``, ``capabilities?refresh=true``, ``libraries`` and ``users``, all
 read-only; connecting a source imports nothing.
@@ -52,8 +53,8 @@ def migration_overview(db: DB, user: Migrator, everyone: bool = False) -> dict[s
 
 @router.get("/providers")
 def migration_providers(db: DB, user: Migrator) -> dict[str, Any]:
-    """Every source type: built in (available, or not built yet with the reason), from modules, and the platforms
-    Sonara can't read (with the reason and an alternative). ``allowed``: whether you may connect it."""
+    """Every source type: built in, from modules, and the platforms Sonara can't read (with the reason and an
+    alternative); ``available`` false comes with the reason. ``allowed``: whether you may connect it."""
     return {"items": out(registry.listing(db, user))}
 
 

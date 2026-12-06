@@ -654,8 +654,8 @@ for _event, _label, _group, _payload, _description in (
     # are about the person who owns the migration. A workflow can react to a migration but never approve one.
     ("migration.created", "Migration created", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "plan_id": T, "adapter": T, "kind": T},
-     "A migration job was created from a plan (kind import, sync, rollback or export_bundle; adapter is the source "
-     "type, such as subsonic, plex or spotify_export)."),
+     "A migration job was created from a plan (kind import or sync; adapter is the source type, such as subsonic, "
+     "plex or spotify_export). Rollbacks send migration.rollback_started instead, and exports no migration event."),
     ("migration.preview_completed", "Migration preview ready", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T, "records": N, "matched": N, "unmatched": N,
       "conflicts": N, "unsupported": N, "destructive": N, "expires_at": D},
@@ -663,8 +663,9 @@ for _event, _label, _group, _payload, _description in (
      "proposed operations that replace or remove something; the preview expires at expires_at."),
     ("migration.approved", "Migration approved", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T, "approved_by_id": T, "automation_policy": T},
-     "A person approved a migration's preview (automation_policy says how automations treat its imported data: "
-     "suppress, defer, allow_selected or allow_all)."),
+     "A migration's preview was approved, by a person or, for a scheduled sync or a sync the owner's own workflow "
+     "asked for, as its owner under that standing approval (automation_policy says how automations treat its "
+     "imported data: suppress, defer, allow_selected or allow_all)."),
     ("migration.started", "Migration started", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T, "kind": T},
      "An approved migration began writing to Sonara."),
@@ -678,20 +679,24 @@ for _event, _label, _group, _payload, _description in (
       "imported": N, "matched": N, "skipped": N, "failed": N},
      "A batch of records was handled (at most one event per batch of up to 1,000 records, never one per record)."),
     ("migration.match_required", "Migration needs review", MIGRATION,
-     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "category": T, "review_items": N, "kinds": L},
-     "A migration left items for a person to decide (unmatched or ambiguous recordings, conflicts, unsupported "
-     "rules…) in the review queue."),
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "review_items": N, "categories": L, "kinds": L},
+     "A migration finished and left items for a person to decide in the review queue: review_items counts them, "
+     "categories lists their categories (playlists, history…) and kinds what they are (unmatched_recording, "
+     "ambiguous_listen, playlist_conflict, unsupported_smart_rule…)."),
     ("migration.paused", "Migration paused", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T, "reason": T},
-     "A migration paused (reason person, storage, window, budget, quota, source or resources); it resumes from its "
-     "last checkpoint."),
+     "A migration paused or started waiting (reason person: someone paused it; storage: Sonara Storage is copying "
+     "or its job is paused; window: outside the transfer window; source: the source asked to wait, didn't answer or "
+     "is being read by another migration; resources: other migrations or a library scan are running). It resumes "
+     "from its last checkpoint. Limits send migration.quota_reached instead."),
     ("migration.resumed", "Migration resumed", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T},
      "A paused or waiting migration runs again from its last checkpoint."),
     ("migration.quota_reached", "Migration quota reached", MIGRATION,
-     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "quota": T, "limit": N, "used": N},
-     "A migration stopped at a limit (a storage quota, a transfer budget, a source's rate limit, a follow limit); "
-     "the rest waits."),
+     {"migration_job_id": T, "migration_source_id": T, "adapter": T, "quota": T},
+     "A migration's file copies wait at a limit: quota is quota when the storage destination is full, budget when "
+     "Sonara Storage's budget or a restriction on background work there holds them back. The rest waits and goes on "
+     "by itself once the limit allows."),
     ("migration.completed", "Migration completed", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T, "kind": T, "imported": N, "matched": N,
       "skipped": N, "duplicates_prevented": N},
@@ -715,8 +720,8 @@ for _event, _label, _group, _payload, _description in (
     ("migration.sync_completed", "Migration sync completed", MIGRATION,
      {"migration_job_id": T, "migration_source_id": T, "adapter": T, "imported": N, "updated": N,
       "removed_at_source": N},
-     "An incremental sync from a source finished (removed_at_source counts what disappeared at the source; Sonara "
-     "keeps it)."),
+     "An incremental sync from a source finished: imported counts what's new, updated what already existed in "
+     "Sonara and took the source's changes, removed_at_source what disappeared at the source (Sonara keeps it)."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
 

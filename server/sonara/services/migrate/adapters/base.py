@@ -238,8 +238,8 @@ class Adapter(Protocol):
 
 
 class BaseAdapter:
-    """Defaults for built-in adapters: override what the source supports. ``built = False`` marks an adapter whose
-    builder hasn't implemented it yet: the registry lists it as unavailable and every operation raises
+    """Defaults for built-in adapters: override what the source supports. ``built = False`` marks an adapter this
+    server can't use (an unfinished one): the registry lists it as unavailable and every operation raises
     :class:`NotSupported`."""
 
     id: ClassVar[str] = ""
@@ -258,7 +258,8 @@ class BaseAdapter:
     def _require_built(self) -> None:
         if not self.built:
             raise NotSupported(
-                f"The {self.name} source isn't built yet.", details={"feature": f"adapter:{self.id}"}
+                f"The {self.name} source isn't available on this server.",
+                details={"feature": f"adapter:{self.id}"},
             )
 
     def test(self, ctx: AdapterContext) -> ConnectionResult:

@@ -98,13 +98,14 @@ def test_history_client_event_ids_are_stable_and_scoped() -> None:
     assert first != history.client_event_id(uuid.uuid4(), "scrobble-1")
 
 
-def test_stubs_raise_not_supported_with_501() -> None:
-    from sonara.services.migrate.base import not_built
+def test_unavailable_parts_raise_not_supported_with_501() -> None:
+    from sonara.services.migrate.base import unavailable
 
     with pytest.raises(NotSupported) as caught:
-        not_built("Discovering source accounts")
+        unavailable("Discovering source accounts")
     assert caught.value.status_code == 501 and caught.value.code == "not_supported"
     assert caught.value.details == {"feature": "Discovering source accounts"}
+    assert caught.value.message == "Discovering source accounts isn't available on this server."
 
 
 # --- events -------------------------------------------------------------------------------------------------------

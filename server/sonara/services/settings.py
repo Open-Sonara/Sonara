@@ -1488,8 +1488,11 @@ class MigrationSettings(_Group):
     ``default_automation_policy`` is what a new plan starts with (``suppress``: no automation reacts to imported data;
     ``defer``: Flow-bound events are kept for a follow-up preview). Imported listening events from different sources
     within ``history_dedupe_seconds`` of each other are probable duplicates (plans may override). Records are handled in
-    batches of ``batch_size``, each its own transaction and checkpoint. ``keep_credentials_default`` pre-ticks "keep
-    for later syncs" on new server sources. Bandwidth, transfer windows and budgets are Sonara Storage's settings."""
+    batches of ``batch_size``, each its own transaction and checkpoint. ``keep_credentials_default`` decides for a
+    credential whose keeping the person connecting left at "As this server does by default" (``remove_after``
+    unset): off, a password is deleted when the source's next migration finishes, while API keys and tokens are kept
+    until the source is disconnected; on, passwords are kept too. Bandwidth, transfer windows and budgets are Sonara
+    Storage's settings."""
 
     allow_private_networks: bool = True
     allow_loopback: bool = False

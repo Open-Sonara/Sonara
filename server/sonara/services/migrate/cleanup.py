@@ -264,7 +264,7 @@ def run(db: Session, now: datetime | None = None) -> dict[str, Any]:
         with db.begin_nested():
             result["exports_expired"] = exports.expire_due(db)
     except NotSupported:
-        result["exports_expired"] = "not_built"
+        result["exports_expired"] = "unavailable"
     return result
 
 

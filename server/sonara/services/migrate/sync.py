@@ -16,6 +16,13 @@ refuses (storage, reachability…), waits for a person, who gets the usual "prev
 ticks answer ``busy``, and an unapproved preview is cancelled after a week (``engine.reconcile``). Sources made from
 uploaded files have nothing new until someone uploads again, so they sync by hand only.
 
+**A workflow's sync** (Flow's "Request a migration sync") is the same standing approval when the workflow's owner owns
+the plan and the step acts as them: :func:`request` marks it ``params.sync.workflow_id`` and :func:`auto_approve`
+treats it like a scheduled one (approved as the owner only when its preview holds nothing destructive). A system
+workflow, or one acting for someone else's plan, gets a sync that waits for a person, as one started by hand does.
+While a migration of the source is waiting or running (:func:`active_job`), neither a scheduled tick nor a workflow
+starts another.
+
 Echo prevention (MX49): Sonara bundles carry their origin installation in every source id, and the bundle adapter
 skips what originally came from this server. Sonara → external destinations and two-way sync are **not built**: no
 adapter has reliable loop prevention, so nothing is ever written back to a source.
@@ -70,17 +77,27 @@ def _checkpointed(db: Session, source: MigrationSource) -> list[str]:
     )
 
 
-def request(db: Session, plan: MigrationPlan, by: User, *, scheduled: bool = False,
-            preview: bool = True) -> MigrationJob:  # fmt: skip
+def request(db: Session, plan: MigrationPlan, by: User, *, scheduled: bool = False, preview: bool = True,
+            workflow_id: uuid.UUID | None = None) -> MigrationJob:  # fmt: skip
     """Synchronize now: a ``sync`` job queued for its preview (``engine.create_job``). 409 ``job_active`` when the
-    source already has a sync in progress."""
+    source already has a sync in progress. ``scheduled`` (the plan's schedule) and ``workflow_id`` (a workflow its
+    owner set up, asking as the plan's owner) make it a standing approval (:func:`auto_approve`)."""
     from sonara.services.migrate import engine
 
     source = _source(db, plan)
     sources.require_credential(db, source)
     params: dict[str, Any] = {"sync": {"checkpointed": _checkpointed(db, source), "scheduled": scheduled,
                                        "requested_by": str(by.id)}}  # fmt: skip
+    if workflow_id is not None:
+        params["sync"]["workflow_id"] = str(workflow_id)
     return engine.create_job(db, plan, by, kind="sync", params=params, preview=preview)
+
+
+def active_job(db: Session, source_id: uuid.UUID) -> MigrationJob | None:
+    """The source's migration that is waiting or running (any kind), if any."""
+    return db.scalar(select(MigrationJob).where(MigrationJob.source_id == source_id,
+                                                MigrationJob.state.in_(JOB_ACTIVE))
+                     .order_by(MigrationJob.created_at.desc()).limit(1))  # fmt: skip
 
 
 def _task(db: Session, plan_id: uuid.UUID) -> ScheduledTask | None:
@@ -131,24 +148,32 @@ def unschedule(db: Session, plan_id: uuid.UUID) -> None:
         db.flush()
 
 
-def _scheduled(job: MigrationJob) -> bool:
-    return job.kind == "sync" and bool(((job.params or {}).get("sync") or {}).get("scheduled"))
+def standing(job: MigrationJob) -> bool:
+    """A sync under the plan owner's standing approval: a scheduled run, or one a workflow its owner set up asked for
+    as that owner (:func:`request`)."""
+    params = (job.params or {}).get("sync") or {}
+    return job.kind == "sync" and bool(params.get("scheduled") or params.get("workflow_id"))
 
 
 def auto_approve(db: Session, job: MigrationJob) -> str:
-    """A scheduled sync's standing approval (the engine calls it when the preview is ready): approve it as the plan's
-    owner when nothing in it is destructive, the plan is still scheduled and the owner may still migrate. Returns
-    ``started``, ``waiting_for_approval`` (a person decides) or ``skipped`` (not a scheduled sync waiting for
-    approval)."""
+    """A standing sync's approval (the engine calls it when the preview is ready): approve it as the plan's owner
+    when nothing in it is destructive, the owner may still migrate and the standing instruction still holds (a
+    scheduled run: the plan is still scheduled; a workflow's: it asked as the plan's owner). Returns ``started``,
+    ``waiting_for_approval`` (a person decides) or ``skipped`` (not a standing sync waiting for approval)."""
     from sonara.services.migrate import engine
 
-    if not _scheduled(job) or job.state != "ready" or job.approved_at is not None:
+    if not standing(job) or job.state != "ready" or job.approved_at is not None:
         return "skipped"
+    params = (job.params or {}).get("sync") or {}
     plan = db.get(MigrationPlan, job.plan_id) if job.plan_id else None
     owner = db.get(User, plan.owner_id) if plan is not None else None
-    if (plan is None or plan.state == "archived" or (plan.sync or {}).get("mode") != "scheduled" or owner is None
-            or not owner.is_active or not owner.has_permission("migration.use")):  # fmt: skip
+    if (plan is None or plan.state == "archived" or owner is None or not owner.is_active
+            or not owner.has_permission("migration.use")):  # fmt: skip
         return "waiting_for_approval"
+    if params.get("scheduled") and (plan.sync or {}).get("mode") != "scheduled":
+        return "waiting_for_approval"  # the schedule was withdrawn since
+    if not params.get("scheduled") and params.get("requested_by") != str(plan.owner_id):
+        return "waiting_for_approval"  # a workflow acting for someone other than the plan's owner
     if (job.preview or {}).get("destructive"):
         return "waiting_for_approval"
     try:
@@ -176,9 +201,7 @@ def run_scheduled(db: Session, plan_id: uuid.UUID) -> str:
         return "skipped"
     if source.state == "disconnected" or upload_only(db, source) or sources.credential_missing(db, source):
         return "skipped"
-    busy = db.scalar(select(MigrationJob.id).where(MigrationJob.source_id == source.id,
-                                                   MigrationJob.state.in_(JOB_ACTIVE)).limit(1))  # fmt: skip
-    if busy is not None:
+    if active_job(db, source.id) is not None:
         return "busy"
     job = request(db, plan, owner, scheduled=True, preview=False)
     job_id = job.id
@@ -193,4 +216,14 @@ def run_scheduled(db: Session, plan_id: uuid.UUID) -> str:
     return "waiting_for_approval"
 
 
-__all__ = ["TASK", "auto_approve", "request", "run_scheduled", "schedule", "unschedule", "upload_only"]
+__all__ = [
+    "TASK",
+    "active_job",
+    "auto_approve",
+    "request",
+    "run_scheduled",
+    "schedule",
+    "standing",
+    "unschedule",
+    "upload_only",
+]

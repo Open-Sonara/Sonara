@@ -2,8 +2,9 @@
 each with its reason.
 
 Built-in adapters live one module per source type and are imported on first use (``_BUILTIN``); each module exposes
-``ADAPTERS``. An adapter whose builder hasn't implemented it yet has ``built = False``: it is listed as unavailable
-("not built yet"), never offered as if it worked. ``NOT_AVAILABLE`` lists platforms Sonara deliberately doesn't read
+``ADAPTERS``. An adapter with ``built = False`` is listed as unavailable ("Not available on this server."), never
+offered as if it worked (every built-in adapter is available today; the switch keeps an unfinished one from ever being
+offered). ``NOT_AVAILABLE`` lists platforms Sonara deliberately doesn't read
 and why (no public API, a closed API, undocumented formats): the Migration center shows them so nobody wonders.
 Module adapters (``module:<module id>:<key>``) come from enabled modules' manifests (``adapters/module.py``).
 """
@@ -196,7 +197,7 @@ def allowed(user: User, adapter: Adapter) -> bool:
 
 
 def info(adapter: Adapter, user: User | None = None) -> AdapterInfo:
-    reason = None if adapter.built else "Not built yet on this server."
+    reason = None if adapter.built else "Not available on this server."
     return AdapterInfo(id=adapter.id, name=adapter.name, scopes=tuple(adapter.scopes), available=adapter.built,
                        reason=reason, allowed=allowed(user, adapter) if user is not None else True,
                        auth_methods=tuple(adapter.auth_methods), supported_versions=adapter.supported_versions,
@@ -210,7 +211,7 @@ def info(adapter: Adapter, user: User | None = None) -> AdapterInfo:
 
 
 def listing(db: Session, user: User) -> list[AdapterInfo]:
-    """Every source type: built-in (available or not built yet), module adapters, then what Sonara can't read."""
+    """Every source type: built-in (available or not), module adapters, then what Sonara can't read."""
     out: list[AdapterInfo] = []
     seen: set[str] = set()
     for adapter_id in _BUILTIN:

@@ -444,7 +444,9 @@ def test_a_scheduled_sync_previewed_on_a_worker_is_approved_and_reports_removals
 ) -> None:
     complete_setup(client)
     admin = _user(db)
-    source = sources.create(db, admin, adapter=_SyncServer.id)
+    # a server source read with a key (a sync needs its credential)
+    source = sources.create(db, admin, adapter=_SyncServer.id,
+                            credential=sources.CredentialInput(kind="api_key", secret="sync-server-key-0123"))  # fmt: skip
     plan = plans.create(db, admin, source_id=source.id, categories={"playlists": {"enabled": True}})
     plan.sync = {"mode": "scheduled", "interval_hours": 6}
     db.commit()
