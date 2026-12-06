@@ -514,7 +514,9 @@ def _create(ctx: StageContext, write: _Write, part: Part, owner: User, opts: Opt
 
 def _map_playlist(ctx: StageContext, write: _Write, part: Part, *, state: str, playlist: Playlist | None,
                   digest: str, extra: dict[str, Any] | None = None) -> None:  # fmt: skip
-    details: dict[str, Any] = {"entries": len(part.items), "part": part.number}
+    # the category that wrote it: smart-playlist snapshots share the ``playlist`` type, and removal marking at
+    # finalize must never flag another category's playlists (``reports._mark_removals``)
+    details: dict[str, Any] = {"entries": len(part.items), "part": part.number, "category": ctx.category}
     if playlist is not None:
         details.update(playlist_id=str(playlist.id), name=playlist.name)
     if part.record.created_at is not None:

@@ -42,7 +42,6 @@ from sonara.services.migrate.adapters.base import (
     Scope,
     Support,
     full,
-    partial,
     unsupported,
 )
 from sonara.services.migrate.base import UnreadableFile
@@ -51,8 +50,6 @@ PAGE = 500
 _NOT_IN_BUNDLE = "Not in this bundle."
 _MEDIA = ("Copying audio files out of a bundle isn't built yet: copy its media folder into a library folder and scan "
           "it; recordings then match by checksum, MusicBrainz id or ISRC.")  # fmt: skip
-_LIBRARY = ("Recordings are matched to the ones Sonara has by their identifiers; the bundle's recording relationships "
-            "aren't imported yet.")  # fmt: skip
 
 
 def _bundle_path(ctx: AdapterContext) -> Path | None:
@@ -70,7 +67,7 @@ class SonaraBundleAdapter(BaseAdapter):
     supported_versions: ClassVar[str | None] = "Bundles from Sonara 1.10.0 and later (format version 1)"
     categories: ClassVar[dict[str, Support]] = {
         "users": full(),
-        "library": partial(_LIBRARY),
+        "library": full(),
         "tags": full(),
         "playlists": full(),
         "smart_playlists": full(),
@@ -93,7 +90,7 @@ class SonaraBundleAdapter(BaseAdapter):
     limitations: ClassVar[tuple[str, ...]] = (
         "Bundles aren't encrypted: keep the file safe.",
         "Audio files inside a bundle aren't copied into the library yet.",
-        "Recording relationships travel in the bundle but aren't imported yet.",
+        "Recording relationships are imported only between recordings this server has.",
     )
     requirements: ClassVar[tuple[str, ...]] = (
         "Upload the .sonara-migration.zip file a Sonara server exported.",
@@ -187,8 +184,8 @@ class SonaraBundleAdapter(BaseAdapter):
             relations = sum(int(i.get("records") or 0) for i in manifest.member_info.values()
                             if i.get("category") == "relationships")  # fmt: skip
             if relations:
-                estimate.warnings.append(
-                    f"{relations:,} recording relationships in the bundle aren't imported yet."
+                estimate.details["relationships"] = (
+                    relations  # imported after the recordings, for those Sonara has
                 )
         return estimate
 

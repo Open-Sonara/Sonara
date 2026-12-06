@@ -4,17 +4,36 @@ service's ``out`` and ``docs/API.md``. Names follow ``Migration<Thing>In``.
 
 Credentials arrive here once (``MigrationCredentialIn``), are stored encrypted by ``services/migrate/credentials.py``
 and never come back: no response model has a secret field.
+
+Every free-form JSON object in a body (source settings, plan policies, wizard step data, review data, follow-up
+selections, export options) is capped at :data:`MAX_JSON` (64 KB serialized, as plans and templates are), and
+credential ``extra`` values at 4,096 characters: bodies are untrusted input.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from sonara.schemas.common import Schema
+
+MAX_JSON = 64 * 1024
+EXTRA_VALUE_MAX = 4096
+
+
+def _capped(value: dict[str, Any]) -> dict[str, Any]:
+    if len(json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")) > MAX_JSON:
+        raise ValueError(f"at most {MAX_JSON // 1024} KB")
+    return value
+
+
+JsonObject = Annotated[dict[str, Any], AfterValidator(_capped)]
+ExtraKey = Annotated[str, Field(max_length=255)]
+ExtraValue = Annotated[str, Field(max_length=EXTRA_VALUE_MAX)]
 
 CredentialKind = Literal["api_key", "token", "password", "oauth_ref"]
 CredentialRemoval = Literal["never", "completion", "timestamp"]
@@ -42,7 +61,7 @@ class MigrationCredentialIn(Schema):
 
     kind: CredentialKind
     secret: str | None = Field(default=None, max_length=8192)
-    extra: dict[str, str] | None = Field(default=None, max_length=20)
+    extra: dict[ExtraKey, ExtraValue] | None = Field(default=None, max_length=20)
     ca_pem: str | None = Field(default=None, max_length=20_000)
     remove_after: CredentialRemoval | None = None
     expires_at: datetime | None = None
@@ -57,7 +76,7 @@ class MigrationSourceIn(Schema):
     scope: SourceScope | None = None
     base_url: str | None = Field(default=None, max_length=2000)
     account_ref: str | None = Field(default=None, max_length=255)
-    settings: dict[str, Any] | None = None
+    settings: JsonObject | None = None
     upload_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
     provider_account_id: uuid.UUID | None = None
     storage_location_id: uuid.UUID | None = None
@@ -71,7 +90,7 @@ class MigrationSourcePatch(Schema):
     replaces the old one)."""
 
     name: str | None = Field(default=None, max_length=200)
-    settings: dict[str, Any] | None = None
+    settings: JsonObject | None = None
     base_url: str | None = Field(default=None, max_length=2000)
     account_ref: str | None = Field(default=None, max_length=255)
     upload_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
@@ -97,7 +116,8 @@ class MigrationPathMappingIn(Schema):
 
 
 class MigrationPathMappingsIn(Schema):
-    """``PUT /migration/sources/{id}/path-mappings``: the whole list, first matching prefix wins."""
+    """``PUT /migration/sources/{id}/path-mappings``: the whole list (the longest matching prefix wins, then the
+    earliest)."""
 
     items: list[MigrationPathMappingIn] = Field(max_length=50)
 
@@ -108,13 +128,13 @@ class MigrationPlanIn(Schema):
     source_id: uuid.UUID
     name: str | None = Field(default=None, max_length=200)
     mode: PlanMode = "simple"
-    categories: dict[str, Any] | None = None
+    categories: JsonObject | None = None
     media_mode: MediaMode | None = None
-    matching: dict[str, Any] | None = None
-    metadata_policy: dict[str, Any] | None = None
+    matching: JsonObject | None = None
+    metadata_policy: JsonObject | None = None
     playlist_conflict: PlaylistConflict = "separate"
-    automation_policy: dict[str, Any] | None = None
-    sync: dict[str, Any] | None = None
+    automation_policy: JsonObject | None = None
+    sync: JsonObject | None = None
     template_ref: str | None = Field(default=None, max_length=200)
     wizard_step: str | None = Field(default=None, max_length=32)
 
@@ -124,13 +144,13 @@ class MigrationPlanPatch(Schema):
 
     name: str | None = Field(default=None, max_length=200)
     mode: PlanMode | None = None
-    categories: dict[str, Any] | None = None
+    categories: JsonObject | None = None
     media_mode: MediaMode | None = None
-    matching: dict[str, Any] | None = None
-    metadata_policy: dict[str, Any] | None = None
+    matching: JsonObject | None = None
+    metadata_policy: JsonObject | None = None
     playlist_conflict: PlaylistConflict | None = None
-    automation_policy: dict[str, Any] | None = None
-    sync: dict[str, Any] | None = None
+    automation_policy: JsonObject | None = None
+    sync: JsonObject | None = None
     template_ref: str | None = Field(default=None, max_length=200)
     wizard_step: str | None = Field(default=None, max_length=32)
 
@@ -139,7 +159,7 @@ class MigrationWizardStepIn(Schema):
     """``POST /migration/plans/{id}/wizard``: complete one wizard step (validated server-side)."""
 
     step: str = Field(min_length=1, max_length=32)
-    data: dict[str, Any] = Field(default_factory=dict)
+    data: JsonObject = Field(default_factory=dict)
 
 
 class MigrationUserMappingIn(Schema):
@@ -155,7 +175,7 @@ class MigrationUserMappingIn(Schema):
 class MigrationTemplateApplyIn(Schema):
     """``POST /migration/plans/{id}/template``: apply a plan preset (a ``migration_plan`` template's content)."""
 
-    content: dict[str, Any]
+    content: JsonObject
     ref: str | None = Field(default=None, max_length=200)
 
 
@@ -173,19 +193,19 @@ class MigrationApproveIn(Schema):
 
     preview_fingerprint: str = Field(min_length=64, max_length=64)
     confirm_destructive: bool = False
-    automation_policy: dict[str, Any] | None = None
+    automation_policy: JsonObject | None = None
     start: bool = True
 
 
 class MigrationFollowupIn(Schema):
     """``POST /migration/jobs/{id}/followup``: which held-back automations to run after the import."""
 
-    selection: dict[str, Any] = Field(default_factory=dict)
+    selection: JsonObject = Field(default_factory=dict)
 
 
 class MigrationReviewResolveIn(Schema):
     action: ReviewAction
-    data: dict[str, Any] | None = None
+    data: JsonObject | None = None
 
 
 class MigrationReviewBulkIn(Schema):
@@ -193,7 +213,7 @@ class MigrationReviewBulkIn(Schema):
 
     ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
     action: ReviewAction
-    data: dict[str, Any] | None = None
+    data: JsonObject | None = None
 
 
 class MigrationSyncIn(Schema):
@@ -209,7 +229,7 @@ class MigrationExportIn(Schema):
     scope: ExportScope = "personal"
     format: ExportFormat
     categories: list[str] = Field(min_length=1, max_length=30)
-    options: dict[str, Any] | None = None
+    options: JsonObject | None = None
 
 
 class MigrationBundleIn(Schema):
@@ -217,7 +237,7 @@ class MigrationBundleIn(Schema):
 
     categories: list[str] = Field(min_length=1, max_length=30)
     scope: ExportScope = "personal"
-    options: dict[str, Any] | None = None
+    options: JsonObject | None = None
 
 
 __all__ = ["CredentialKind", "CredentialRemoval", "ExportFormat", "ExportScope", "JobKindIn", "JobStateIn",

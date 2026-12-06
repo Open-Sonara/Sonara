@@ -492,6 +492,7 @@ def apply(
             added_by_id=user.id,
             title_snapshot=entry.title,
             artist_snapshot=", ".join(entry.artists or [])[:500] or None,
+            external_recording_id=_reference(db, batch, user, entry) if linked is None else None,
         )
         db.add(pe)
         db.flush()
@@ -503,6 +504,33 @@ def apply(
 
     providers.link_import_matches(db, batch)
     return playlist
+
+
+def _reference(db: Session, batch: ImportBatch, user: User, entry: ImportEntry) -> uuid.UUID | None:
+    """The reference recording (``external_recordings``, version-aware) an unmatched slot waits for, so it fills by
+    itself once the recording arrives (``references.reconcile``; Sonara Migration's playlists do the same). None for
+    skipped entries, entries without a title and demo guests (reference recordings are shared catalog rows)."""
+    from sonara.services import providers
+    from sonara.services.migrate import references
+    from sonara.services.migrate.records import TrackRecord
+
+    if entry.status == "skipped" or not (entry.title or "").strip() or user.kind == "demo":
+        return None
+    provider_ids: dict[str, str] = {}
+    provider = providers.PROVIDER_OF_SOURCE.get(batch.source_type)
+    raw = (entry.source_id or "").strip()
+    if provider in references.GLOBAL_PROVIDERS and raw:
+        raw = raw.removeprefix(f"{provider}:track:")
+        if raw and ":" not in raw and "/" not in raw:
+            provider_ids[provider] = raw
+    record = TrackRecord(source_id=raw or str(entry.id), title=entry.title, artists=list(entry.artists or []),
+                         album=entry.album, duration_ms=entry.duration_ms, isrc=entry.isrc, explicit=entry.explicit,
+                         provider_ids=provider_ids)  # fmt: skip
+    try:
+        with db.begin_nested():
+            return references.reference_recording(db, record)
+    except ValueError:
+        return None
 
 
 def _sync_playlist(db: Session, batch: ImportBatch) -> None:

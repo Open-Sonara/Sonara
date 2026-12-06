@@ -29,9 +29,11 @@ with the entries still pending (MX63) and never undoes anything twice.
 - entries naming a storage job (``storage_job_id``): that storage migration is rolled back once, through
   ``services/storage/jobs/migration.rollback`` (it puts files back only where the original copy still exists).
 
-After the journal: the job's listening events (``history.remove_job_events``, MH), aggregate counts it created, and
-the mappings of what was removed (undecided ones are forgotten so a later run imports the items again; a person's
-decisions stay). Source files and the source itself are never touched.
+After the journal, whether or not the job journaled anything: the job's listening events
+(``history.remove_job_events``, by ``migration_job_id``), the aggregate counts it created (the ``play_counts``
+handler, by ``job_id``; both rebuild the statistics they raised), and the mappings of what was removed (undecided
+ones are forgotten so a later run imports the items again; a person's decisions stay). Source files and the source
+itself are never touched.
 """
 
 from __future__ import annotations
@@ -86,6 +88,8 @@ OWNED_CHILDREN: dict[str, frozenset[str]] = {
     "flow_workflows": frozenset({"flow_workflow_shares", "flow_workflow_versions", "flow_triggers"}),
     "listening_events": frozenset({"listening_event_sources"}),
     "tags": frozenset(),
+    # the versions service's audit rows outlive what they describe (their links are set to null)
+    "recording_relationships": frozenset({"recording_relationship_reviews"}),
 }  # fmt: skip
 # polymorphic references (no foreign key): (table, type column, id column, type value)
 POLYMORPHIC: dict[str, tuple[str, str, str, str]] = {
@@ -170,8 +174,8 @@ def _check(db: Session, job: MigrationJob, by: User) -> str | None:
         raise Forbidden("Only an administrator can roll this migration back.")
     if job.state not in ROLLBACKABLE_STATES:
         return "running"
-    if not journal.has_entries(db, job.id):
-        return "nothing_left"
+    if not journal.has_entries(db, job.id) and not _event_count(db, job) and not _aggregate_rows(db, job):
+        return "nothing_left"  # plays and play counts aren't journaled: a history-only job still rolls back
     active = db.scalar(select(MigrationJob.id).where(
         MigrationJob.state.in_(JOB_ACTIVE), MigrationJob.id != job.id,
         ((MigrationJob.source_id == job.source_id) & MigrationJob.kind.in_(ROLLBACKABLE_KINDS))
@@ -458,6 +462,11 @@ def _event_count(db: Session, original: MigrationJob) -> int:
                          .where(ListeningEvent.migration_job_id == original.id)) or 0)  # fmt: skip
 
 
+def _aggregate_rows(db: Session, original: MigrationJob) -> int:
+    return int(db.scalar(select(func.count()).select_from(ImportedPlayStatistic)
+                         .where(ImportedPlayStatistic.job_id == original.id)) or 0)  # fmt: skip
+
+
 def _aggregate_query(original: MigrationJob) -> Any:
     query = select(ImportedPlayStatistic.id).where(ImportedPlayStatistic.job_id == original.id)
     if original.started_at is not None:
@@ -492,27 +501,18 @@ def rollback_preview(db: Session, job: MigrationJob, by: User) -> dict[str, Any]
                    "per table (the rollback checks each of them the same way).")  # fmt: skip
     events_count = _event_count(db, job)
     aggregates = len(list(db.scalars(_aggregate_query(job).limit(100_000))))
-    history_built = _history_removal_built()
-    if events_count and not history_built:
-        tally.note("Imported plays can't be removed yet: rolling back listening history isn't built on this server. "
-                   "They stay, marked as imported.")  # fmt: skip
+    if aggregates:
+        tally.note("Play counts this import added are removed, and the play statistics they raised are counted "
+                   "again without them.")  # fmt: skip
     return {
         "job_id": job.id, "rollbackable": blocked is None, "blocked": blocked,
         "blocked_reason": _BLOCKED.get(blocked) if blocked else None,
         "entries": pending, "classified": classified, "complete": classified >= pending,
         **tally.counts(), "by_table": tally.by_table, "unclassified_by_table": rest,
-        "events": {"count": events_count, "removable": history_built},
+        "events": {"count": events_count, "removable": True},
         "aggregates": aggregates, "storage_jobs": len(tally.storage_jobs), "examples": tally.examples,
         "notes": [*tally.notes, "Source files and the source itself are never touched."],
     }  # fmt: skip
-
-
-def _history_removal_built() -> bool:
-    """Whether MH's ``history.remove_job_events`` is built (its stub only raises ``not_built``)."""
-    from sonara.services.migrate import history
-
-    code = getattr(history.remove_job_events, "__code__", None)
-    return not (code is not None and "not_built" in code.co_names)
 
 
 # --- the rollback job -------------------------------------------------------------------------------------------
@@ -612,33 +612,33 @@ def run_job(db: Session, job: MigrationJob) -> str:
     if intent.get("phase") == "events":
         from sonara.services.migrate import history
 
+        # imported plays aren't journaled row by row: they go by ``migration_job_id`` whether or not the job has
+        # journal entries (statistics, stale Rewind marks and smart playlists follow; idempotent)
         notes = list(intent.get("notes", []))
-        try:
-            removed = history.remove_job_events(db, original)
-            counters = dict(job.counters or {})
-            counters["events_removed"] = int(counters.get("events_removed", 0)) + int(removed or 0)
-            job.counters = counters
-        except NotSupported:
-            left = _event_count(db, original)
-            if left:
-                counters = dict(job.counters or {})
-                counters["events_kept"] = left
-                job.counters = counters
-                notes.append("Imported plays weren't removed: rolling back listening history isn't built on this "
-                             "server yet. They stay, marked as imported.")  # fmt: skip
+        removed = history.remove_job_events(db, original)
+        counters = dict(job.counters or {})
+        counters["events_removed"] = int(counters.get("events_removed", 0)) + int(removed or 0)
+        job.counters = counters
         intent = {**dict(job.intent or {}), "phase": "aggregates", "notes": notes[:50]}
         job.intent = intent
         db.flush()
         if not engine.keep_going(db, job):
             return "stopped"
     if intent.get("phase") == "aggregates":
-        ids = list(db.scalars(_aggregate_query(original)))
-        if ids:
-            db.execute(delete(ImportedPlayStatistic).where(ImportedPlayStatistic.id.in_(ids)))
+        # play counts the job created aren't journaled either: the play_counts handler removes them by ``job_id`` and
+        # rebuilds the statistics they raised, whether or not the job has journal entries
+        before = _aggregate_rows(db, original)
+        notes = list(intent.get("notes", []))
+        handler = engine.handler_for("play_counts")
+        if before and handler is not None and handler.rollback is not None:
+            outcome = handler.rollback(db, original, [], False)
+            notes.extend(outcome.notes)
         counters = dict(job.counters or {})
-        counters["aggregates_removed"] = int(counters.get("aggregates_removed", 0)) + len(ids)
+        counters["aggregates_removed"] = int(counters.get("aggregates_removed", 0)) + max(
+            0, before - _aggregate_rows(db, original)
+        )
         job.counters = counters
-        intent = {**dict(job.intent or {}), "phase": "storage"}
+        intent = {**dict(job.intent or {}), "phase": "storage", "notes": list(dict.fromkeys(notes))[:50]}
         job.intent = intent
         db.flush()
         if not engine.keep_going(db, job):

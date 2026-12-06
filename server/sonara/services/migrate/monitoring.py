@@ -205,7 +205,8 @@ def _map(ctx: StageContext, record: Any, dest_type: str, dest_id: uuid.UUID | No
     mapping = mappings.upsert(ctx.db, ctx.source.id, "monitor", _key(record),
                               source_user_id=ctx.scope.source_user_id, dest_type=dest_type, dest_id=dest_id,
                               state=state, method=method, source_hash=mappings.source_hash(record),
-                              details={"kind": record.kind, "name": record.name[:200], **details},
+                              details={"kind": record.kind, "name": record.name[:200], "category": ctx.category,
+                                       **details},
                               job_id=ctx.job.id)  # fmt: skip
     return mapping.id
 
@@ -512,6 +513,9 @@ def _subscription(ctx: StageContext, user: User, record: Any, raw: dict[str, Any
         if existing and not mapped:
             _map(ctx, record, "subscription", _mbid(existing), method="provider_id", existing=True)
         return
+    if sub.playlist_id is not None:
+        # its managed playlist goes with it on rollback, unless someone used or changed it since (the generic rules)
+        ctx.journal("created", "playlists", sub.playlist_id)
     ctx.journal("created", "source_subscriptions", sub.id)
     if not mapped:
         _map(ctx, record, "subscription", sub.id, method="provider_id")

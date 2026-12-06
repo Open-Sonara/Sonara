@@ -14,7 +14,7 @@ Nothing existing is rewritten; the downgrade drops the three columns.
 
 Revision ID: 0080
 Revises: 0079
-Create Date: 2026-12-27 00:00:00.000000+00:00
+Create Date: 2026-12-27 02:00:00.000000+00:00
 """
 
 from __future__ import annotations

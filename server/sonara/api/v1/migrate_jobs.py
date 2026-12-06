@@ -55,7 +55,6 @@ from sonara.services.migrate import (
     views,
     wizard,
 )
-from sonara.services.migrate.base import NotSupported
 
 router = migration_router()
 
@@ -133,14 +132,13 @@ def migration_plan_template(
 
 @router.get("/plans/{plan_id}/user-mappings")
 def migration_plan_user_mappings(plan_id: uuid.UUID, db: DB, user: MigrationAdmin) -> dict[str, Any]:
-    """Where each source user's data goes, with the conflicts to resolve before a migration (MX). ``conflicts`` is
-    null while those checks aren't built (never an empty list that would claim there are none)."""
+    """Where each source user's data goes, with the conflicts to resolve before a migration (MX): two source accounts
+    onto one, an account mapped elsewhere, excluded accounts with data."""
     plan = plans.get_for(db, user, plan_id)
-    try:
-        conflicts: Any = out(accounts.conflicts(db, plan))
-    except NotSupported:
-        conflicts = None
-    return {"items": out(plans.out(db, plan)["user_mappings"]), "conflicts": conflicts}
+    return {
+        "items": out(plans.out(db, plan)["user_mappings"]),
+        "conflicts": out(accounts.conflicts(db, plan)),
+    }
 
 
 @router.put("/plans/{plan_id}/user-mappings")

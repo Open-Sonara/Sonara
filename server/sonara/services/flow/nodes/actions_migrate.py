@@ -16,7 +16,7 @@ system workflow the person chosen in "For whom"), with the same checks: a person
   ``migration.*`` events they cause later stay inside Flow's chain and depth limits.
 * **Test runs simulate** every action; nothing is created, started, paused or requested.
 
-Parts of Sonara Migration that aren't on the server make the step fail with ``not_supported`` and say which part.
+A step that needs a source type this server hasn't built fails with ``not_supported`` and says which.
 The triggers (``migration.*``) are in ``triggers.py``; the ``migration`` entity and its condition fields in
 ``flow/entities.py`` and ``flow/fields.py`` (``services/migrate/flow.py``).
 """

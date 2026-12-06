@@ -676,6 +676,9 @@ def downgrade() -> None:
                                _null_or_in("monitoring_paused_reason", OLD_PAUSE_REASONS))  # fmt: skip
 
     op.drop_column("library_scans", "migration_job_id")
+    # without user_id a pending claim link would register a new, empty account: revoke unused ones first
+    op.execute("UPDATE invites SET revoked_at = now() WHERE user_id IS NOT NULL AND used_at IS NULL "
+               "AND revoked_at IS NULL")  # fmt: skip
     op.drop_column("invites", "user_id")
 
     # totals past the integer range are capped rather than failing the downgrade

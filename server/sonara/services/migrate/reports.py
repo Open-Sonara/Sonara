@@ -51,8 +51,12 @@ COUNTERS = ("discovered", "imported", "matched", "merged", "skipped", "rejected"
 # category → mapping entity type marked when the source no longer lists it (history is never "removed")
 REMOVAL_TYPES = {"playlists": "playlist", "smart_playlists": "smart_playlist", "favorites": "favorite",
                  "ratings": "rating", "follows": "follow", "play_counts": "aggregate", "tags": "tag",
-                 "collections": "collection", "monitoring": "monitor", "quality_profiles": "quality_profile",
+                 "collections": "monitor", "monitoring": "monitor", "quality_profiles": "quality_profile",
                  "library": "track"}  # fmt: skip
+# types two categories write: each category marks only the mappings it wrote (``details.category``); mappings
+# without one belong to the category named here (smart-playlist snapshots are ``playlist`` mappings written by
+# ``smart_playlists``; Collections and monitoring both write ``monitor`` mappings)
+SHARED_TYPES = {"playlist": "playlists", "monitor": "monitoring"}
 _SECRET_KEYS = re.compile(r"(path|url|uri|token|secret|password|passwd|credential|api_?key|salt|authorization|"
                           r"cookie|key_hint|ip_address|user_agent|email|signature|session)", re.IGNORECASE)  # fmt: skip
 _ALLOWED_KEYS = frozenset({"source_user_id", "upload_count"})
@@ -222,16 +226,26 @@ def _mark_removals(db: Session, job: MigrationJob, rows: list[MigrationJobStage]
         incremental = bool((levels.get(category) or {}).get("incremental"))
         if job.kind == "sync" and incremental and category in checkpointed:
             continue  # only changes were read: what wasn't seen wasn't removed
-        touched = db.scalar(select(MigrationSourceMapping.id).where(
+        shared = entity_type in SHARED_TYPES
+        untagged = (
+            SHARED_TYPES.get(entity_type) == category
+        )  # mappings written before the category was recorded
+        tag = MigrationSourceMapping.details["category"].astext
+        touched_query = select(MigrationSourceMapping.id).where(
             MigrationSourceMapping.source_id == job.source_id, MigrationSourceMapping.entity_type == entity_type,
-            MigrationSourceMapping.last_synced_at >= job.started_at).limit(1))  # fmt: skip
-        if touched is None:
+            MigrationSourceMapping.last_synced_at >= job.started_at)  # fmt: skip
+        if shared:
+            touched_query = touched_query.where(
+                (tag == category) | tag.is_(None) if untagged else tag == category
+            )
+        if db.scalar(touched_query.limit(1)) is None:
             continue  # the writer didn't refresh its mappings: nothing can be told apart
         scopes = users if INFO.get(category) is None or INFO[category].personal else [""]
         count = 0
         for scope in scopes:
             count += mappings.mark_removed(db, job.source_id, entity_type, seen_since=job.started_at,
-                                           source_user_id=scope)  # fmt: skip
+                                           source_user_id=scope, category=category if shared else None,
+                                           untagged=untagged)  # fmt: skip
         if count:
             out[category] = count
     return out

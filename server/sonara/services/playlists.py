@@ -9,7 +9,6 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import PurePosixPath
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
@@ -1182,7 +1181,10 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
     safe_name = (
         "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in playlist.name).strip() or "playlist"
     )
+    from sonara.services.migrate import exports as migrate_exports
+
     rows = []
+    in_library: list[bool] = []
     for entry in entries:
         track = entry.track
         artists = ", ".join(a.name for a in track.display_artists) if track else (entry.artist_snapshot or "")
@@ -1191,18 +1193,14 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
         )
         location = None
         if audio is not None:
-            if paths == "relative":
-                location = audio.relative_path
-            elif paths == "url":
+            if paths == "url":
                 location = f"/api/v1/tracks/{track.id}/stream" if track else None
-            elif audio.library_root.path.startswith("storage://"):
-                # Phase 31: a file in a remote library has no path on this server; its storage key is exported
-                # (storage://<location id>/<key>), which an M3U import into this server matches again
-                location = f"{audio.library_root.path}/{audio.relative_path}"
             else:
-                location = str(
-                    PurePosixPath(audio.library_root.path.replace("\\", "/")) / audio.relative_path
-                )
+                # Sonara Migration's export rules (Phase 38): only a file that's present; a file in a remote
+                # library (Phase 31) exports its storage key (storage://<location id>/<key>), which an M3U import
+                # into this server matches again
+                mode = "relative" if paths == "relative" else "absolute"
+                location = migrate_exports._location(audio, {"paths": mode})
         rows.append(
             {
                 "title": track.title if track else entry.title_snapshot,
@@ -1217,6 +1215,7 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
                 "location": location,
             }
         )
+        in_library.append(track is not None)
     if fmt == "json":
         body = json.dumps(
             {"name": playlist.name, "description": playlist.description, "tracks": rows},
@@ -1234,15 +1233,16 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
                 {k: (f"'{v}" if isinstance(v, str) and v[:1] in "=+-@\t\r" else v) for k, v in row.items()}
             )
         return ExportFile(buffer.getvalue(), "text/csv", f"{safe_name}.csv")
-    lines = ["#EXTM3U", f"#PLAYLIST:{_one_line(playlist.name)}"]
-    for row in rows:
-        if not row["location"]:
-            continue
+    # an entry without a file becomes a "# Missing:" comment line, never dropped (MD41)
+    body = f"#EXTM3U\n#PLAYLIST:{_one_line(playlist.name)}\n"
+    for row, known in zip(rows, in_library, strict=True):
         duration_ms = row["duration_ms"]
-        seconds = round(duration_ms / 1000) if isinstance(duration_ms, int) and duration_ms else -1
-        lines.append(_one_line(f"#EXTINF:{seconds},{row['artists']} - {row['title']}"))
-        lines.append(_one_line(str(row["location"])))
-    return ExportFile("\n".join(lines) + "\n", "audio/x-mpegurl", f"{safe_name}.m3u8")
+        body += migrate_exports.m3u8_entry(
+            str(row["artists"] or ""), str(row["title"] or "Unknown recording"),
+            duration_ms if isinstance(duration_ms, int) else None,
+            str(row["location"]) if row["location"] else None, in_library=known,
+        )  # fmt: skip
+    return ExportFile(body, "audio/x-mpegurl", f"{safe_name}.m3u8")
 
 
 # --- folders ---------------------------------------------------------------------------------------------------

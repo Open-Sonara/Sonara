@@ -632,8 +632,9 @@ def finish(db: Session, job: JobModel) -> None:
     name = job.name or ("Migration" if kind.name == "migration" else "Replication")
     _tell_sonara_migration(db, job, kind.name)
     if job.state == "rolled_back":
-        notify_admins(db, "Migration rolled back", f"“{name}”: files were put back where they were.",
-                      data={"job_id": str(job.id), "kind": kind.name}, group_key=f"storage-job:{job.id}")  # fmt: skip
+        if not _for_sonara_migration(job, kind.name):  # that migration's own notification covers it
+            notify_admins(db, "Migration rolled back", f"“{name}”: files were put back where they were.",
+                          data={"job_id": str(job.id), "kind": kind.name}, group_key=f"storage-job:{job.id}")  # fmt: skip
         return
     counts = {"items_done": job.items_done, "items_failed": job.items_failed, "bytes": job.bytes_done}
     where = location_brief(destination)
@@ -644,11 +645,18 @@ def finish(db: Session, job: JobModel) -> None:
     _next_batch(db, job)
 
 
+def _for_sonara_migration(job: JobModel, kind: str) -> bool:
+    """A storage migration a Sonara Migration job started (``origin.migration_job_id``, Phase 38). Its hook events
+    stay; Storage's own "Migration finished"/"rolled back" notifications don't: the migration's own notification
+    covers the whole job (one per storage job would repeat it)."""
+    origin = getattr(job, "origin", None)
+    return kind == "migration" and isinstance(origin, dict) and bool(origin.get("migration_job_id"))
+
+
 def _tell_sonara_migration(db: Session, job: JobModel, kind: str) -> None:
     """A storage migration a Sonara Migration job started (``origin.migration_job_id``) finished: wake that job, and
     after a rollback let it remove the libraries it created (in a savepoint: it never fails this job)."""
-    origin = getattr(job, "origin", None)
-    if kind != "migration" or not isinstance(origin, dict) or not origin.get("migration_job_id"):
+    if not _for_sonara_migration(job, kind):
         return
     from sonara.services.migrate import media as migration_media
 
@@ -699,6 +707,8 @@ def _announce(db: Session, job: JobModel, kind: str, name: str, where: dict[str,
     if kind == "migration":
         hooks.emit(db, "storage.migration_completed", {"job": {"id": str(job.id), "name": job.name},
                                                        "destination": where, "state": job.state, **counts})  # fmt: skip
+        if _for_sonara_migration(job, kind):
+            return  # the Sonara Migration job notifies (its hook event above still goes out)
         title = {"completed": "Migration finished", "completed_with_errors": "Migration finished with errors",
                  "failed": "Migration failed"}[job.state]  # fmt: skip
         notify_admins(db, title, f"“{name}”: {job.items_done} moved, {job.items_failed} failed, "

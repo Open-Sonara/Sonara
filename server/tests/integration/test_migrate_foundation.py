@@ -528,7 +528,10 @@ def test_merges_re_key_mappings_and_imported_statistics(client: TestClient, db: 
 def test_cleanup_expires_uploads_and_drops_old_previews(client: TestClient, db: Session) -> None:
     from sonara.worker import tasks_migrate
 
-    shutil.rmtree(cleanup.temp_dir(), ignore_errors=True)
+    # nothing migrated yet: no temporary folder, and no files earlier tests left in the uploads and exports folders
+    # (the cleanup also sweeps those, so their presence alone is work to do)
+    for folder in (cleanup.temp_dir(), uploads.uploads_dir(), cleanup._exports_dir()):
+        shutil.rmtree(folder, ignore_errors=True)
     assert tasks_migrate.cleanup.run() == {
         "skipped": "nothing_to_do"
     }  # one lookup while nothing was migrated

@@ -7,11 +7,14 @@ plan; no new scheduler).
 what they imported through mappings, so nothing is imported twice). Items the source no longer lists are marked
 removed at the source when a full reconciliation finishes cleanly (``reports``), never deleted in Sonara.
 
-**Scheduled sync** is a standing approval the plan's owner gives: at each interval :func:`run_scheduled` makes the
-preview and, when it holds nothing destructive, approves it as the owner (the plan's automation policy applies, never
-``allow_all``: that needs a person at approval time). A preview with destructive steps waits for a person, who gets
-the usual "preview ready" notification. Sources made from uploaded files have nothing new until someone uploads again,
-so they sync by hand only.
+**Scheduled sync** is a standing approval the plan's owner gives: at each interval :func:`run_scheduled` queues a
+``sync`` job marked ``params.sync.scheduled`` and makes its preview; whenever that preview becomes ready (inline, or
+later on a worker after a restart), the engine calls :func:`auto_approve`, which approves it as the plan's owner when
+it holds nothing destructive and the plan is still scheduled (the plan's automation policy applies, never
+``allow_all``: that needs a person at approval time). A preview with destructive steps, or one an approval check
+refuses (storage, reachability…), waits for a person, who gets the usual "preview ready" notification; until then later
+ticks answer ``busy``, and an unapproved preview is cancelled after a week (``engine.reconcile``). Sources made from
+uploaded files have nothing new until someone uploads again, so they sync by hand only.
 
 Echo prevention (MX49): Sonara bundles carry their origin installation in every source id, and the bundle adapter
 skips what originally came from this server. Sonara → external destinations and two-way sync are **not built**: no
@@ -128,10 +131,39 @@ def unschedule(db: Session, plan_id: uuid.UUID) -> None:
         db.flush()
 
 
+def _scheduled(job: MigrationJob) -> bool:
+    return job.kind == "sync" and bool(((job.params or {}).get("sync") or {}).get("scheduled"))
+
+
+def auto_approve(db: Session, job: MigrationJob) -> str:
+    """A scheduled sync's standing approval (the engine calls it when the preview is ready): approve it as the plan's
+    owner when nothing in it is destructive, the plan is still scheduled and the owner may still migrate. Returns
+    ``started``, ``waiting_for_approval`` (a person decides) or ``skipped`` (not a scheduled sync waiting for
+    approval)."""
+    from sonara.services.migrate import engine
+
+    if not _scheduled(job) or job.state != "ready" or job.approved_at is not None:
+        return "skipped"
+    plan = db.get(MigrationPlan, job.plan_id) if job.plan_id else None
+    owner = db.get(User, plan.owner_id) if plan is not None else None
+    if (plan is None or plan.state == "archived" or (plan.sync or {}).get("mode") != "scheduled" or owner is None
+            or not owner.is_active or not owner.has_permission("migration.use")):  # fmt: skip
+        return "waiting_for_approval"
+    if (job.preview or {}).get("destructive"):
+        return "waiting_for_approval"
+    try:
+        with db.begin_nested():
+            engine.approve(db, job, owner, preview_fingerprint=job.preview_fingerprint)
+    except SonaraError:  # a check refused it (storage, reachability…): a person decides
+        db.refresh(job)
+        return "waiting_for_approval"
+    return "started"
+
+
 def run_scheduled(db: Session, plan_id: uuid.UUID) -> str:
-    """``migrate.sync`` (the scheduler, once per interval): preview a sync of the plan and approve it as its owner
-    when nothing in it is destructive. Returns what happened: ``started``, ``waiting_for_approval``, ``busy``,
-    ``failed`` or ``skipped``."""
+    """``migrate.sync`` (the scheduler, once per interval): preview a sync of the plan; the engine approves it as its
+    owner when nothing in it is destructive (:func:`auto_approve`). Returns what happened: ``started``,
+    ``waiting_for_approval``, ``busy``, ``failed`` or ``skipped``."""
     from sonara.services.migrate import engine
 
     plan = db.get(MigrationPlan, plan_id)
@@ -151,20 +183,14 @@ def run_scheduled(db: Session, plan_id: uuid.UUID) -> str:
     job = request(db, plan, owner, scheduled=True, preview=False)
     job_id = job.id
     db.commit()
-    engine.run(job_id, worker_id="scheduled-sync")
+    engine.run(job_id, worker_id="scheduled-sync")  # the preview; auto_approve runs when it's ready
     db.expire_all()
-    ready = db.get(MigrationJob, job_id)
-    if ready is None or ready.state != "ready":
+    done = db.get(MigrationJob, job_id)
+    if done is None or done.state in ("failed", "cancelled"):
         return "failed"
-    job = ready
-    if (job.preview or {}).get("destructive"):
-        return "waiting_for_approval"
-    try:
-        engine.approve(db, job, owner, preview_fingerprint=job.preview_fingerprint)
-    except SonaraError:  # a check refused it (storage, reachability…): a person decides
-        db.rollback()
-        return "waiting_for_approval"
-    return "started"
+    if done.approved_at is not None:
+        return "started"
+    return "waiting_for_approval"
 
 
-__all__ = ["TASK", "request", "run_scheduled", "schedule", "unschedule", "upload_only"]
+__all__ = ["TASK", "auto_approve", "request", "run_scheduled", "schedule", "unschedule", "upload_only"]
