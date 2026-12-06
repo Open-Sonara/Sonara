@@ -170,7 +170,7 @@ def match(monkeypatch: pytest.MonkeyPatch) -> dict[str, uuid.UUID]:
     table: dict[str, uuid.UUID] = {}
 
     def resolve(db: Session, source: Any, records: Any, *, source_user_id: str = "", job: Any = None,
-                write_mappings: bool = True) -> list[Resolution]:  # fmt: skip
+                write_mappings: bool = True, **_: Any) -> list[Resolution]:  # fmt: skip
         out = []
         for record in records:
             found = table.get((record.title or "").lower())

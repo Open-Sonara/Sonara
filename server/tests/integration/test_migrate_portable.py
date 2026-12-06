@@ -936,9 +936,7 @@ def test_rollback_keeps_what_changed_or_is_used_and_resumes_after_an_interruptio
     assert preview["rollbackable"] and preview["complete"] and preview["entries"] == 4
     assert (preview["removed"], preview["restored"], preview["kept_modified"], preview["kept_referenced"]) == (
         1, 1, 1, 1)  # fmt: skip
-    assert (
-        preview["events"]["count"] == 1 and preview["events"]["removable"] is False
-    )  # MH's removal not built yet
+    assert preview["events"]["count"] == 1 and preview["events"]["removable"] is True
     assert preview["aggregates"] == 1
     assert "Source files and the source itself are never touched." in preview["notes"]
     db.expire_all()
@@ -946,14 +944,6 @@ def test_rollback_keeps_what_changed_or_is_used_and_resumes_after_an_interruptio
     assert db.scalar(select(func.count()).select_from(MigrationJournalEntry).where(
         MigrationJournalEntry.revert_state.isnot(None))) == 0  # fmt: skip
 
-    # MH's history.remove_job_events (merged later), standing in
-    def remove_job_events(db_: Session, original: MigrationJob) -> int:
-        result = db_.execute(
-            ListeningEvent.__table__.delete().where(ListeningEvent.migration_job_id == original.id)
-        )
-        return int(result.rowcount or 0)
-
-    monkeypatch.setattr(history, "remove_job_events", remove_job_events)
     # interrupted after the first page of one entry
     monkeypatch.setattr(rollback, "PAGE", 1)
     real_keep_going = engine.keep_going
