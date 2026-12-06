@@ -115,7 +115,8 @@ def get_activity(db: DB, user: CurrentUser) -> ActivityOut:
 
 # Preference keys other endpoints own; PUT /me/preferences keeps what's stored for them (a stale copy can't clobber
 # them): PUT /me/module-sharing, search history, PUT /me/collection-preferences and digest frequencies (Phase 35),
-# Quality's personal profile and notification choices (Phase 36, WX14), PUT /watch/preferences (Phase 37).
+# Quality's personal profile and notification choices (Phase 36, WX14), PUT /watch/preferences (Phase 37),
+# PUT /me/history/imported (Phase 38: what imported listening history counts for).
 SERVER_MANAGED = (
     "modules",
     "recent_searches",
@@ -124,6 +125,7 @@ SERVER_MANAGED = (
     "quality",
     "quality_notifications",
     "watch",
+    "history",
 )
 
 

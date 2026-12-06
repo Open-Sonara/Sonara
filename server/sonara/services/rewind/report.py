@@ -3,6 +3,13 @@
 Everything comes from the user's own listening history on this server. Cards appear only when there is enough
 data for them; nothing is estimated, and nobody is compared with anyone. Reports of periods that are over are
 stored the first time they are built and stay the same until the user regenerates them.
+
+Imported listening history (Phase 38) counts unless the person's ``history.imported`` preference leaves it out of
+Rewind (every reader here runs with the ``rewind`` scope of :mod:`sonara.services.imported_history`). A report's
+``coverage`` says what its numbers are made of and whether the period is incomplete; importing history that overlaps
+a stored report marks it ``stale`` (:func:`mark_stale`) instead of rewriting it: regenerating it ("Update with
+imported history") rebuilds it and clears the mark. Years from 1970 are accepted (imported history is older than
+Sonara).
 """
 
 from __future__ import annotations
@@ -10,16 +17,18 @@ from __future__ import annotations
 import re
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, cast, distinct, extract, func, or_, select
+from sqlalchemy import Date, and_, cast, distinct, extract, func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import Album, Artist, ListeningEvent, RewindReport, Track, User
+from sonara.services import imported_history
 from sonara.services import statistics as stats
 from sonara.services.library.catalog import role_ids
 
@@ -63,7 +72,7 @@ def parse(
     today = now.astimezone(tz).date()
 
     def year_ok(year: int) -> int:
-        if not 2000 <= year <= 2100:
+        if not stats.MIN_YEAR <= year <= stats.MAX_YEAR:
             raise ValidationFailed({"period": ["year out of range"]})
         return year
 
@@ -199,9 +208,7 @@ def _albums_discovered(db: Session, user: User, p: stats.Period) -> int:
     first = (
         select(func.min(ListeningEvent.started_at).label("first_at"))
         .join(Track, Track.id == ListeningEvent.track_id)
-        .where(
-            ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True), Track.album_id.is_not(None)
-        )
+        .where(*stats._ever(user), ListeningEvent.counted.is_(True), Track.album_id.is_not(None))
         .group_by(Track.album_id)
         .subquery()
     )
@@ -417,10 +424,13 @@ def _present(user: User, data: dict[str, Any]) -> dict[str, Any]:
 # --- the report ---------------------------------------------------------------------------------------------------
 
 
+@imported_history.serving("rewind")
 def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]:
     t = stats.totals(db, user, p)
+    cov = stats.coverage(db, user, p, listening_ms=t["listening_ms"])
     base: dict[str, Any] = {"version": REPORT_VERSION, "kind": kind, "period": _period_json(p), "totals": t,
-                            "available": t["plays"] >= MIN_PLAYS, "cards": [], "personality": None}  # fmt: skip
+                            "available": t["plays"] >= MIN_PLAYS, "cards": [], "personality": None,
+                            "coverage": _coverage_json(cov)}  # fmt: skip
     if not base["available"]:
         return base
     cards: list[dict[str, Any]] = base["cards"]
@@ -429,7 +439,11 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
     has_prev = prev_totals is not None and prev_totals["plays"] >= MIN_PLAYS
     cards.append({"type": "listening_time", "minutes": t["listening_ms"] // 60_000,
                   "hours": round(t["listening_ms"] / 3_600_000, 1),
-                  "previous_minutes": prev_totals["listening_ms"] // 60_000 if has_prev and prev_totals else None})  # fmt: skip
+                  "previous_minutes": prev_totals["listening_ms"] // 60_000 if has_prev and prev_totals else None,
+                  # plays imported without a duration count as plays but add no minutes (said on the card)
+                  "unknown_duration_plays": cov["unknown_duration_plays"],
+                  "estimated_minutes": cov["estimated_listening_ms"] // 60_000
+                  if cov["estimated_listening_ms"] is not None else None})  # fmt: skip
     cards.append({"type": "variety", "tracks": t["tracks"], "artists": t["artists"], "albums": t["albums"]})
     if kind != "lifetime" and (discovered := _albums_discovered(db, user, p)):
         cards.append({"type": "albums_discovered", "count": discovered})
@@ -715,6 +729,11 @@ def _metrics(db: Session, user: User, p: stats.Period, t: dict[str, int], top: l
     }
 
 
+def _coverage_json(cov: dict[str, Any]) -> dict[str, Any]:
+    starts = cov.get("history_starts_at")
+    return {**cov, "history_starts_at": starts.isoformat() if isinstance(starts, datetime) else starts}
+
+
 def _period_json(p: stats.Period) -> dict[str, Any]:
     out = p.out()
     return {**out, "start": out["start"].isoformat() if out["start"] else None, "end": out["end"].isoformat()}
@@ -723,6 +742,7 @@ def _period_json(p: stats.Period) -> dict[str, Any]:
 # --- archive ------------------------------------------------------------------------------------------------------
 
 
+@imported_history.serving("rewind")
 def get(
     db: Session, user: User, key: str, *, tz: str | None = None, regenerate: bool = False
 ) -> dict[str, Any]:
@@ -739,12 +759,17 @@ def get(
         )
         if stored is not None and not regenerate:
             return _present(user, {**stored.data, "finalized": True, "generated_at": stored.generated_at.isoformat(),
-                                   "stored": True})  # fmt: skip
+                                   "stored": True, **_stale(stored)})  # fmt: skip
         data = build(db, user, kind, p)
         if not data["available"]:
+            if stored is not None:
+                # regenerated after its history went away: the stored report stays as it was
+                stored.stale_at = None
+                db.flush()
             return _present(
-                user, {**data, "finalized": True, "generated_at": utcnow().isoformat(), "stored": False}
-            )
+                user, {**data, "finalized": True, "generated_at": utcnow().isoformat(), "stored": False,
+                       "stale": False, "stale_at": None}
+            )  # fmt: skip
         frozen = collections.snapshot(db, user, kind, p)
         if stored is None:
             stored = RewindReport(user_id=user.id, period_key=key, kind=kind, tz=zone_info.key, first_day=p.first_day,
@@ -754,11 +779,32 @@ def get(
         else:
             stored.data, stored.tz, stored.generated_at = data, zone_info.key, utcnow()
             stored.collections = frozen
+            stored.stale_at = None  # "Update with imported history" done
         db.flush()
         return _present(user, {**data, "finalized": True, "generated_at": stored.generated_at.isoformat(),
-                               "stored": True})  # fmt: skip
+                               "stored": True, **_stale(stored)})  # fmt: skip
     data = build(db, user, kind, p)
-    return _present(user, {**data, "finalized": False, "generated_at": utcnow().isoformat(), "stored": False})
+    return _present(user, {**data, "finalized": False, "generated_at": utcnow().isoformat(), "stored": False,
+                           "stale": False, "stale_at": None})  # fmt: skip
+
+
+def _stale(report: RewindReport) -> dict[str, Any]:
+    return {"stale": report.stale_at is not None,
+            "stale_at": report.stale_at.isoformat() if report.stale_at is not None else None}  # fmt: skip
+
+
+def mark_stale(db: Session, user_id: uuid.UUID, spans: Sequence[tuple[date, date]]) -> int:
+    """Imported history was added to (or removed from) these days (``[(first, last)]``, UTC dates): mark the
+    person's stored reports whose period overlaps one as stale (kept as generated until regenerated). A day of
+    slack each side covers the report's own time zone. Returns how many reports were marked."""
+    if not spans:
+        return 0
+    overlaps = [and_(RewindReport.first_day <= last + timedelta(days=1),
+                     RewindReport.last_day >= first - timedelta(days=1)) for first, last in spans]  # fmt: skip
+    result = db.execute(update(RewindReport)
+                        .where(RewindReport.user_id == user_id, RewindReport.stale_at.is_(None), or_(*overlaps))
+                        .values(stale_at=utcnow()).execution_options(synchronize_session=False))  # fmt: skip
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 def stored_report(db: Session, user: User, kind: str, p: stats.Period) -> RewindReport | None:
@@ -786,15 +832,16 @@ def archive(db: Session, user: User) -> list[dict[str, Any]]:
                     "artists": int(totals.get("artists", 0)),
                     "top_track": (top_track or {}).get("track"), "top_artist": (top_artist or {}).get("artist"),
                     "personality": (r.data.get("personality") or {}).get("name") if show else None,
-                    "generated_at": r.generated_at.isoformat()})  # fmt: skip
+                    "generated_at": r.generated_at.isoformat(), **_stale(r)})  # fmt: skip
     return out
 
 
+@imported_history.serving("rewind")
 def periods(db: Session, user: User, tz: str | None = None) -> dict[str, Any]:
     """Which periods have listening: years with their quarters and months, and ISO weeks (for choosing a Rewind)."""
     zone_info = user_zone(user, tz)
     local = func.timezone(zone_info.key, ListeningEvent.started_at)
-    counted = (ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True))
+    counted = (*stats._ever(user), ListeningEvent.counted.is_(True))
     rows = db.execute(
         select(extract("year", local), extract("month", local), func.count())
         .where(*counted)

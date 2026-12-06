@@ -31,6 +31,9 @@ class RewindReport(UUIDPrimaryKey, Timestamps, Base):
     generated_at: Mapped[datetime] = mapped_column(nullable=False)
     # The Rewind playlists' track ids ({key: [id, ...]}), frozen with the report; None until captured.
     collections: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB)
+    # When imported history first overlapped this report's period (migration 0081); the report is kept as generated
+    # until the person updates it ("Update with imported history"), which clears this.
+    stale_at: Mapped[datetime | None]
 
     __table_args__ = (
         Index("uq_rewind_reports_user_period", "user_id", "period_key", unique=True),

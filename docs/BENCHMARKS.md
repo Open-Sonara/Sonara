@@ -69,3 +69,26 @@ The first run at 100 000 and 300 000 tracks found real problems, fixed before th
 - **Statistics for all time and Wrapped** take about a second for 100 000 plays.
 
 Everything people do constantly (browsing, paging, search, playlists, Liked Songs, the cached home page) stays within about 100 ms at 300 000 tracks on this machine. Expect roughly 2–5 times these numbers on typical NAS hardware.
+
+## Importing listening history (Sonara Migration, Phase 38)
+
+One import of a long listening history through the migration engine: the history category of one personal source, from fetching through matching, deduplication, inserting and the after-pass that rebuilds per-track statistics. Measured with `test_a_large_import_stays_within_memory_bounds` in `server/tests/integration/test_migrate_history.py`, on the machine above, with a test database (not the benchmark seed).
+
+- **Data:** a source that yields N plays four minutes apart, starting in 1990, cycling through 24 recordings: 4 in the library, 20 that aren't (imported as unmatched plays with their snapshots). A third of the plays have no duration. Recordings are matched by a stand-in for the identity resolver (ISRC, then exact title), so the numbers are the importer's own, without MusicBrainz lookups.
+- **What's timed:** the whole job, from `engine.run` to the job's end, with records arriving page by page as they would from ListenBrainz, Last.fm or an export file.
+
+| Plays | Time | Rate | Peak process memory (before → after) |
+|------:|-----:|-----:|-------------------------------------:|
+| 10 000 | 1.8 s | 5 524/s | — |
+| 100 000 | 17.6 s | 5 672/s | 270 MiB → 276 MiB |
+| 1 000 000 | 190.2 s | 5 258/s | 270 MiB → 278 MiB |
+
+A second run of 1 000 000 plays took 184.0 s (5 433/s). The import's memory doesn't grow with the history: with memory tracing on, 3 000 plays peaked at 3.9 MiB traced and 12 000 plays at 2.4 MiB (the test asserts that four times the plays stay under twice the memory, that a batch of 1 000 plays sends one `migration.records_imported` event, and that each distinct recording is looked up once per batch).
+
+Reproduce (from `server/`, against a test database you can throw away):
+
+```bash
+SONARA_HISTORY_BENCHMARK=1000000 SONARA_TEST_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_test uv run pytest -q -s tests/integration/test_migrate_history.py -k large
+```
+
+**What the first run found.** The first version inserted each batch of plays as one multi-row `INSERT … VALUES` statement with a parameter per value and ran at about 110 plays a second, so a million plays would have taken two and a half hours. Plays and their provenance are now inserted as one statement per batch of 1 000 that passes each column as an array (`INSERT … SELECT … FROM unnest(…) ON CONFLICT DO NOTHING`), about 50 times faster. Merging two duplicate plays also lost the second play's provenance (it was copied, then deleted with the play); it's now moved to the kept play.

@@ -158,4 +158,4 @@ export function providerName(id: string): string {
   return NAMES[id] ?? id.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
 
-export const HISTORY_STATES: Record<string, string> = { queued: "Queued", running: "Importing…", completed: "Finished", failed: "Failed" };
+export const HISTORY_STATES: Record<string, string> = { queued: "Queued", running: "Importing…", paused: "Paused", completed: "Finished", failed: "Failed" };

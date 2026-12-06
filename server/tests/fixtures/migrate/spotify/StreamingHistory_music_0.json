@@ -1,0 +1,5 @@
+[
+  {"endTime": "2021-02-27 21:15", "artistName": "ABBA", "trackName": "Dancing Queen", "msPlayed": 185000},
+  {"endTime": "2021-02-27 21:16", "artistName": "ABBA", "trackName": "Waterloo", "msPlayed": 0},
+  {"endTime": "2021-02-28 08:00", "artistName": "Unknown Artist", "trackName": "", "msPlayed": 1000}
+]

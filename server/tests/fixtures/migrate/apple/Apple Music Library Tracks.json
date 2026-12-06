@@ -1,0 +1,6 @@
+[
+  {"Content Type": "Song", "Track Identifier": 1001, "Title": "One More Time", "Artist": "Daft Punk", "Album": "Discovery", "Track Duration": 320357, "Date Added To Library": "2019-05-01T10:00:00Z", "Track Like Rating": "LIKE", "Track Play Count": 40},
+  {"Content Type": "Song", "Track Identifier": 1002, "Title": "Aerodynamic", "Artist": "Daft Punk", "Album": "Discovery", "Track Duration": 212000, "Date Added To Library": "2019-05-01T10:00:00Z"},
+  {"Content Type": "Song", "Track Identifier": 1005, "Title": "Around the World", "Artist": "Daft Punk", "Album": "Homework", "Loved": true, "Date Added To Library": "2018-02-01T10:00:00Z"},
+  {"Content Type": "Song", "Track Identifier": 1006, "Title": "Disliked Song", "Artist": "Someone", "Track Like Rating": "DISLIKE"}
+]

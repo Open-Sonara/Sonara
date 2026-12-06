@@ -1,0 +1,7 @@
+[
+  {"header": "YouTube Music", "title": "Watched One More Time", "titleUrl": "https://music.youtube.com/watch?v=FGBhQbmPwH8", "subtitles": [{"name": "Daft Punk - Topic", "url": "https://www.youtube.com/channel/UC_kRDKYrUlrbtrSiyu5Tflg"}], "time": "2022-06-01T08:15:30.123Z", "products": ["YouTube"], "activityControls": ["YouTube watch history"]},
+  {"header": "YouTube", "title": "Watched How to fix a bike", "titleUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "subtitles": [{"name": "Bike Channel"}], "time": "2022-06-01T09:00:00Z", "products": ["YouTube"], "activityControls": ["YouTube watch history"]},
+  {"header": "YouTube Music", "title": "Watched An Advert", "titleUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "time": "2022-06-01T09:30:00Z", "details": [{"name": "From Google Ads"}], "products": ["YouTube"]},
+  {"header": "YouTube Music", "title": "Watched a video that has been removed", "time": "2022-06-01T10:00:00Z", "products": ["YouTube"]},
+  {"header": "YouTube Music", "title": "Watched https://music.youtube.com/watch?v=bbbbbbbbbbb", "titleUrl": "https://music.youtube.com/watch?v=bbbbbbbbbbb", "time": "2022-06-01T11:00:00Z", "products": ["YouTube"]}
+]

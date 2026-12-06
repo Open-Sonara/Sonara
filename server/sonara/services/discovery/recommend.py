@@ -33,6 +33,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
+from sonara.services import imported_history
 from sonara.services.discovery import library_index
 from sonara.services.discovery import profile as profiles
 from sonara.services.discovery.library_index import LibraryIndex, TrackInfo, similarity
@@ -252,7 +253,7 @@ def on_repeat(db: Session, index: LibraryIndex, profile: profiles.Profile, user:
     rows = db.execute(
         select(ListeningEvent.track_id, func.count())
         .where(
-            ListeningEvent.user_id == user.id,
+            *imported_history.mine(db, user, "recommendations"),
             ListeningEvent.counted.is_(True),
             ListeningEvent.started_at >= since,
         )
@@ -269,11 +270,11 @@ def on_repeat(db: Session, index: LibraryIndex, profile: profiles.Profile, user:
 def repeat_rewind(db: Session, index: LibraryIndex, profile: profiles.Profile, user: User) -> Mix:
     now = utcnow()
     recent = set(db.scalars(select(ListeningEvent.track_id).where(
-        ListeningEvent.user_id == user.id, ListeningEvent.started_at >= now - timedelta(days=60))))  # fmt: skip
+        *imported_history.mine(db, user, "recommendations"), ListeningEvent.started_at >= now - timedelta(days=60))))  # fmt: skip
     rows = db.execute(
         select(ListeningEvent.track_id, func.count())
         .where(
-            ListeningEvent.user_id == user.id,
+            *imported_history.mine(db, user, "recommendations"),
             ListeningEvent.counted.is_(True),
             ListeningEvent.started_at < now - timedelta(days=90),
             ListeningEvent.started_at >= now - timedelta(days=730),

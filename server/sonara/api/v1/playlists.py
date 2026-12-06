@@ -518,7 +518,8 @@ def listening_history(
 ) -> Page[HistoryItem]:
     rows, next_cursor = playback.history(db, user, limit=limit, cursor=cursor)
     outs = track_outs(db, user, [t for _, t in rows])
-    return Page(items=[HistoryItem.from_event(e, o) for (e, _), o in zip(rows, outs, strict=True)],
+    sources = playback.history_source_names(db, [e for e, _ in rows])
+    return Page(items=[HistoryItem.from_event(e, o, sources) for (e, _), o in zip(rows, outs, strict=True)],
                 next_cursor=next_cursor)  # fmt: skip
 
 

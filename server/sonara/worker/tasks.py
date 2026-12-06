@@ -192,10 +192,15 @@ def videos_match(track_ids: list[str]) -> int:
 
 
 @celery_app.task(name="history.import", queue="default")
-def history_import(user_id: str, provider: str, username: str) -> dict[str, Any]:
+def history_import(
+    user_id: str, provider: str, username: str, job_id: str | None = None
+) -> dict[str, Any] | None:
+    """``POST /me/history/import``: preview and approve the person's ListenBrainz migration job (Phase 38); the
+    migration worker runs it. Messages queued before 1.10.0 have no job id: the person's queued job is used."""
     from sonara.services import providers
 
-    return providers.run_history_import(uuid.UUID(user_id), provider, username)
+    return providers.run_history_import(uuid.UUID(user_id), provider, username,
+                                        job_id=uuid.UUID(job_id) if job_id else None)  # fmt: skip
 
 
 @celery_app.task(name="rewind.finalize", queue="default")

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, delete, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import and_, delete, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from sonara.core.errors import ValidationFailed
@@ -237,6 +236,16 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
                 "played_ms": ev.played_ms, "counted": ev.counted, "completed": ev.completed, "skipped": ev.skipped,
                 "context": ev.context_type,
             }  # fmt: skip
+            if ev.origin is not None:
+                # imported history (Phase 38): say so, and keep an unmatched play's names
+                event["imported"] = True
+                event["time_precision"] = ev.time_precision or "second"
+                event["duration_known"] = ev.duration_source != "unknown"
+                if ev.device_label:
+                    event["device"] = ev.device_label
+                if event.get("title") is None:
+                    event.update({"title": ev.title_snapshot, "artists": ev.artist_snapshot,
+                                  "album": ev.album_snapshot})  # fmt: skip
             yield ("" if first else ",") + json.dumps(event, ensure_ascii=False)
             first = False
         cursor = (batch[-1].started_at, batch[-1].id)
@@ -248,15 +257,21 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
     """Delete all listening history, or only events that started at or after ``since``.
 
     Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
-    consistent with the history.
+    consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
+    deleting recent history keeps them (they're totals as of a date, not plays in a period). Stored Rewind reports
+    are kept as generated.
     """
     from sonara.services.discovery.smart import mark_dirty
 
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=UTC)
     if since is None:
+        from sonara.models import ImportedPlayStatistic
+
         result = db.execute(delete(ListeningEvent).where(ListeningEvent.user_id == user.id))
         db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user.id))
+        # imported play counts are listening history too ("delete all" leaves nothing to count)
+        db.execute(delete(ImportedPlayStatistic).where(ImportedPlayStatistic.user_id == user.id))
         mark_dirty(db, owner_id=user.id)
         return int(getattr(result, "rowcount", 0) or 0)
     affected = set(
@@ -287,31 +302,95 @@ def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dic
     return watch_privacy.delete(db, user.id, scope="all" if scope == "all" else "history")
 
 
-def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: list[uuid.UUID]) -> None:
-    """Recompute per-track play statistics from the listening history (after deleting or importing plays)."""
-    db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user_id,
-                                                 UserTrackStatistics.track_id.in_(track_ids)))  # fmt: skip
-    counted = ListeningEvent.counted.is_(True)
-    rebuilt = (
-        select(
-            ListeningEvent.user_id,
-            ListeningEvent.track_id,
-            func.count().filter(counted),
-            func.count().filter(ListeningEvent.completed.is_(True)),
-            func.count().filter(
-                counted, ListeningEvent.ended_at.isnot(None), ListeningEvent.completed.is_(False)
-            ),
-            func.count().filter(ListeningEvent.skipped.is_(True)),
-            func.coalesce(func.sum(ListeningEvent.played_ms), 0),
-            func.max(ListeningEvent.started_at).filter(counted),
-        )
-        .where(ListeningEvent.user_id == user_id, ListeningEvent.track_id.in_(track_ids))
-        .group_by(ListeningEvent.user_id, ListeningEvent.track_id)
+# Per user and track: plays = max(event count, max over imported aggregates s of (s.play_count + counted events
+# after s.as_of)), the same for skips and listening time, last played = the latest of all (decisions §10: never a sum
+# of sources; "150 plays stay 150 plays"). complete/partial counts come from events only. imported_* keep the share
+# imported history adds, so milestones and live counters can use native plays only.
+_REBUILD = text("""
+WITH ids AS (SELECT DISTINCT unnest(CAST(:ids AS uuid[])) AS track_id),
+ev AS (
+    SELECT e.track_id,
+           count(*) FILTER (WHERE e.counted) AS plays,
+           count(*) FILTER (WHERE e.completed) AS complete,
+           count(*) FILTER (WHERE e.counted AND e.ended_at IS NOT NULL AND NOT e.completed) AS partial,
+           count(*) FILTER (WHERE e.skipped) AS skips,
+           coalesce(sum(e.played_ms), 0) AS ms,
+           max(e.started_at) FILTER (WHERE e.counted) AS last_played,
+           count(*) FILTER (WHERE e.counted AND e.origin IS NULL) AS native_plays,
+           coalesce(sum(e.played_ms) FILTER (WHERE e.origin IS NULL), 0) AS native_ms
+    FROM listening_events e JOIN ids ON ids.track_id = e.track_id
+    WHERE e.user_id = :user_id
+    GROUP BY e.track_id
+),
+agg AS (
+    SELECT a.track_id,
+           max(a.play_count + after.plays) AS plays,
+           max(a.skip_count + after.skips) AS skips,
+           max(coalesce(a.listened_ms, 0) + after.ms) AS ms,
+           max(a.last_played_at) AS last_played
+    FROM imported_play_statistics a
+    JOIN ids ON ids.track_id = a.track_id
+    CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE e.counted) AS plays, count(*) FILTER (WHERE e.skipped) AS skips,
+               coalesce(sum(e.played_ms), 0) AS ms
+        FROM listening_events e
+        WHERE e.user_id = a.user_id AND e.track_id = a.track_id AND e.started_at > a.as_of
+    ) after
+    WHERE a.user_id = :user_id
+    GROUP BY a.track_id
+),
+combined AS (
+    SELECT coalesce(ev.track_id, agg.track_id) AS track_id,
+           greatest(coalesce(ev.plays, 0), coalesce(agg.plays, 0)) AS play_count,
+           coalesce(ev.complete, 0) AS complete_count,
+           coalesce(ev.partial, 0) AS partial_count,
+           greatest(coalesce(ev.skips, 0), coalesce(agg.skips, 0)) AS skip_count,
+           greatest(coalesce(ev.ms, 0), coalesce(agg.ms, 0)) AS total_listened_ms,
+           greatest(ev.last_played, agg.last_played) AS last_played_at,
+           coalesce(ev.native_plays, 0) AS native_plays,
+           coalesce(ev.native_ms, 0) AS native_ms
+    FROM ev FULL OUTER JOIN agg ON agg.track_id = ev.track_id
+)
+INSERT INTO user_track_statistics (user_id, track_id, play_count, complete_count, partial_count, skip_count,
+                                   total_listened_ms, last_played_at, imported_play_count, imported_listened_ms)
+SELECT :user_id, track_id, play_count, complete_count, partial_count, skip_count, total_listened_ms, last_played_at,
+       play_count - native_plays, total_listened_ms - native_ms
+FROM combined
+""")
+REBUILD_CHUNK = 1000
+
+
+def _user_track_ids(db: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """Every track a person has statistics, events or imported play counts for."""
+    from sonara.models import ImportedPlayStatistic
+
+    ids: set[uuid.UUID] = set(
+        db.scalars(select(UserTrackStatistics.track_id).where(UserTrackStatistics.user_id == user_id))
     )
-    db.execute(
-        insert(UserTrackStatistics).from_select(
-            ["user_id", "track_id", "play_count", "complete_count", "partial_count", "skip_count",
-             "total_listened_ms", "last_played_at"],
-            rebuilt,
-        )
-    )  # fmt: skip
+    ids.update(db.scalars(select(ListeningEvent.track_id).where(ListeningEvent.user_id == user_id,
+                                                                ListeningEvent.track_id.isnot(None))
+                          .distinct()))  # fmt: skip
+    ids.update(db.scalars(select(ImportedPlayStatistic.track_id).where(ImportedPlayStatistic.user_id == user_id,
+                                                                       ImportedPlayStatistic.track_id.isnot(None))
+                          .distinct()))  # fmt: skip
+    return sorted(ids)
+
+
+def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: Iterable[uuid.UUID] | None = None, *,
+                             commit: bool = False) -> int:  # fmt: skip
+    """Recompute per-track play statistics from the listening history and imported play counts (after deleting or
+    importing plays), with the combination rule above. ``track_ids`` None: every track of the person. Works in
+    chunks of :data:`REBUILD_CHUNK` tracks (one array parameter each, whatever the count); ``commit`` commits after
+    each chunk (a large import's final rebuild keeps its transactions short). Returns how many tracks were rebuilt."""
+    db.flush()  # plays added through the session count (sessions here don't autoflush)
+    ids = (
+        _user_track_ids(db, user_id) if track_ids is None else sorted({t for t in track_ids if t is not None})
+    )
+    for start in range(0, len(ids), REBUILD_CHUNK):
+        chunk = ids[start : start + REBUILD_CHUNK]
+        db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user_id,
+                                                     in_values(UserTrackStatistics.track_id, chunk)))  # fmt: skip
+        db.execute(_REBUILD, {"user_id": user_id, "ids": chunk})
+        if commit:
+            db.commit()
+    return len(ids)

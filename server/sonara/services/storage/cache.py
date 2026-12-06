@@ -1579,6 +1579,7 @@ def policy_track_ids(db: Session, policy: CachePolicy) -> list[uuid.UUID]:
         stmt = (select(ListeningEvent.track_id, plays)
                 .where(ListeningEvent.counted.is_(True), ListeningEvent.started_at >= since,
                        ListeningEvent.track_id.is_not(None),
+                       ListeningEvent.origin.is_(None),  # plays here, never imported history (Phase 38)
                        *([ListeningEvent.user_id == user_id] if user_id else []))
                 .group_by(ListeningEvent.track_id)
                 .having(func.count() >= (_param(policy, "min_plays", DEFAULT_PARAMS["min_plays"]) or 1))

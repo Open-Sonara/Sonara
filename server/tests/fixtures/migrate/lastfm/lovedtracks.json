@@ -1,0 +1,14 @@
+{
+  "lovedtracks": {
+    "track": {
+      "artist": {"url": "https://www.last.fm/music/Portishead", "name": "Portishead", "mbid": "8f6bd1e4-fbe1-4f50-aa9b-94c450ec0f11"},
+      "date": {"uts": "1600000000", "#text": "13 Sep 2020, 12:26"},
+      "mbid": "",
+      "url": "https://www.last.fm/music/Portishead/_/Roads",
+      "name": "Roads",
+      "image": [],
+      "streamable": {"fulltrack": "0", "#text": "0"}
+    },
+    "@attr": {"user": "bob", "totalPages": "1", "page": "1", "perPage": "200", "total": "1"}
+  }
+}

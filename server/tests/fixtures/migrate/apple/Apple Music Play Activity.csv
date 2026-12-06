@@ -1,0 +1,7 @@
+Apple Id Number,Apple Music Subscription,Artist Name,Build Version,City,Client IP Address,Song Name,Album Name,Device Identifier,End Reason Type,Event End Timestamp,Event Start Timestamp,Event Type,Genre,Media Duration In Milliseconds,Play Duration Milliseconds,Store Country Name,Some Future Column
+1234567,true,Daft Punk,Music/1.1 iOS/14.4,Stockholm,198.51.100.4,One More Time,Discovery,ABCDEF-123,,,2020-01-15T18:20:00.000Z,PLAY_START,Electronic,320357,0,Sweden,x
+1234567,true,Daft Punk,Music/1.1 iOS/14.4,Stockholm,198.51.100.4,One More Time,Discovery,ABCDEF-123,NATURAL_END_OF_TRACK,2020-01-15T18:25:20.357Z,2020-01-15T18:20:00.000Z,PLAY_END,Electronic,320357,320357,Sweden,x
+1234567,true,Daft Punk,Music/1.1 iOS/14.4,Stockholm,198.51.100.4,Aerodynamic,Discovery,ABCDEF-123,TRACK_SKIPPED_FORWARDS,2020-01-15T18:25:32.100Z,2020-01-15T18:25:21.000Z,PLAY_END,Electronic,212000,11100,Sweden,x
+1234567,true,Daft Punk,Music/1.1 iOS/14.4,Stockholm,198.51.100.4,Aerodynamic,Discovery,ABCDEF-123,,,2020-01-15T18:25:22.000Z,LYRIC_DISPLAY,Electronic,212000,0,Sweden,x
+1234567,true,,Music/1.1 iOS/14.4,Stockholm,198.51.100.4,,,ABCDEF-123,NATURAL_END_OF_TRACK,2020-01-15T19:00:00.000Z,2020-01-15T18:57:00.000Z,PLAY_END,,180000,180000,Sweden,x
+1234567,true,Daft Punk,Music/1.1 iOS/14.4,Stockholm,198.51.100.4,Digital Love,Discovery,ABCDEF-123,NATURAL_END_OF_TRACK,2020-01-15T19:10:00.000Z,,PLAY_END,Electronic,301000,60000,Sweden,x

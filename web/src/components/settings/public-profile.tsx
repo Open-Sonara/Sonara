@@ -298,7 +298,10 @@ export function HistoryImportSection() {
   const s = status.data?.status;
   const running = Boolean(s && ["queued", "running"].includes(s.state));
   return (
-    <SettingsSection title="Import listening history" description="Bring in your public listens from ListenBrainz as plays of matching tracks in this library. Each listen is added once.">
+    <SettingsSection
+      title="Import listening history"
+      description="Bring in your public listens from ListenBrainz. Listens of recordings that aren’t in this library are kept too and count once the track arrives. Each listen is added once: a listen Sonara already has is linked, not added again, and importing again brings in only newer listens."
+    >
       <form
         noValidate
         className="flex max-w-md flex-wrap items-end gap-2"
@@ -327,8 +330,8 @@ export function HistoryImportSection() {
             <span className="font-medium">{HISTORY_STATES[s.state] ?? s.state}</span> · {s.username}
           </p>
           <p className="text-muted-foreground">
-            {s.fetched.toLocaleString("en-US")} fetched · {s.added.toLocaleString("en-US")} added · {s.already_known.toLocaleString("en-US")} already known ·{" "}
-            {s.unmatched.toLocaleString("en-US")} not in your library
+            {s.fetched.toLocaleString("en-US")} fetched · {s.added.toLocaleString("en-US")} added ({s.unmatched.toLocaleString("en-US")} of recordings not in your library) ·{" "}
+            {s.already_known.toLocaleString("en-US")} already in Sonara
           </p>
           {s.error && <p className="text-destructive">{s.error}</p>}
         </div>

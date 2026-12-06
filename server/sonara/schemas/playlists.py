@@ -321,9 +321,20 @@ class HistoryItem(Schema):
     played_ms: int
     completed: bool
     track: TrackOut
+    # Phase 38: imported history is labelled (the source's name), with what the source couldn't say
+    imported: bool = False
+    imported_from: str | None = None
+    duration_known: bool = True
+    time_precision: str = "second"
 
     @classmethod
-    def from_event(cls, event: ListeningEvent, track: TrackOut) -> HistoryItem:
+    def from_event(
+        cls, event: ListeningEvent, track: TrackOut, sources: dict[Any, str] | None = None
+    ) -> HistoryItem:
+        imported = event.origin is not None
         return cls(
-            played_at=event.started_at, played_ms=event.played_ms, completed=event.completed, track=track
-        )
+            played_at=event.started_at, played_ms=event.played_ms, completed=event.completed, track=track,
+            imported=imported,
+            imported_from=(sources or {}).get(event.migration_source_id) if imported else None,
+            duration_known=event.duration_source != "unknown", time_precision=event.time_precision or "second",
+        )  # fmt: skip

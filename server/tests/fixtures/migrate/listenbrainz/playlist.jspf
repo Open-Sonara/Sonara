@@ -1,0 +1,39 @@
+{
+  "playlist": {
+    "title": "Late night",
+    "creator": "alice",
+    "annotation": "<p>For <b>quiet</b> evenings</p>",
+    "date": "2024-02-01T20:00:00.000000+00:00",
+    "identifier": "https://listenbrainz.org/playlist/2a2a2a2a-0000-4000-8000-000000000001",
+    "extension": {
+      "https://musicbrainz.org/doc/jspf#playlist": {
+        "creator": "alice",
+        "collaborators": [],
+        "public": false,
+        "last_modified_at": "2024-02-03T10:00:00.000000+00:00"
+      }
+    },
+    "track": [
+      {
+        "title": "One More Time",
+        "creator": "Daft Punk",
+        "album": "Discovery",
+        "duration": 320357,
+        "identifier": ["https://musicbrainz.org/recording/9f6f8c5e-3d5b-4c8b-9a7e-1f2e3d4c5b6a"],
+        "extension": {
+          "https://musicbrainz.org/doc/jspf#track": {
+            "added_at": "2024-02-01T20:05:00.000000+00:00",
+            "artist_identifiers": ["https://musicbrainz.org/artist/056e4f3e-d505-4dad-8ec1-d04f521cbb56"],
+            "release_identifier": "https://musicbrainz.org/release/48140466-cff6-3222-bd55-63c27e43190d"
+          }
+        }
+      },
+      {
+        "title": "One More Time",
+        "creator": "Daft Punk",
+        "identifier": "https://musicbrainz.org/recording/9f6f8c5e-3d5b-4c8b-9a7e-1f2e3d4c5b6a"
+      },
+      {"title": "", "identifier": []}
+    ]
+  }
+}

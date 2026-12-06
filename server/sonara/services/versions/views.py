@@ -161,8 +161,10 @@ def composition_plays(db: Session, user: User, composition_id: uuid.UUID) -> dic
         RecordingRelationship.composition_id == composition_id, RecordingRelationship.status != "rejected")))  # fmt: skip
     if not members:
         return {}
+    from sonara.services import imported_history
+
     rows = db.execute(select(ListeningEvent.track_id, func.count()).where(
-        ListeningEvent.user_id == user.id, ListeningEvent.counted.is_(True), ListeningEvent.track_id.in_(members))
+        *imported_history.mine(db, user), ListeningEvent.counted.is_(True), ListeningEvent.track_id.in_(members))
         .group_by(ListeningEvent.track_id)).all()  # fmt: skip
     return {track_id: int(count) for track_id, count in rows if track_id is not None}
 

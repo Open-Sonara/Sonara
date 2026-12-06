@@ -392,7 +392,7 @@ One queue per user (optionally per device). `playback_queues`: `id`, `user_id` u
 Play-counting rules: an event counts as a **play** when `played_ms ≥ min(30 s, 50 % of duration)`; a **skip** when the track is abandoned before 30 s; repeated submissions of the same `client_event_id` are ignored; overlapping events for the same user/track within the play window are merged.
 
 ### `user_track_statistics` — Phase 3
-`user_id`, `track_id`, `play_count`, `complete_count`, `partial_count`, `skip_count`, `total_listened_ms`, `last_played_at`. PK (user_id, track_id). Updated transactionally with event ingestion.
+`user_id`, `track_id`, `play_count`, `complete_count`, `partial_count`, `skip_count`, `total_listened_ms` (bigint from migration 0077), `last_played_at`, `imported_play_count`, `imported_listened_ms` (migration 0081: the part imported history adds). PK (user_id, track_id). Updated transactionally with event ingestion; rebuilt from events and imported play counts (`privacy.rebuild_track_statistics`, see Sonara Migration), so imported play counts survive a rebuild.
 
 ### `favorites` / `user_ratings` — Phase 3
 `favorites`: `user_id`, `entity_type` (`track`/`album`/`artist`/`playlist`), `entity_id`, `created_at`. `user_ratings`: `user_id`, `track_id`, `rating` smallint 1–5, `updated_at`.
@@ -1190,3 +1190,17 @@ Moving a library, a person's history and a server's configuration into Sonara fr
 Existing data: nothing is rewritten or deleted. Every new column is null (or, for `total_listened_ms`, the same value in a wider type); the widened checks accept everything they accepted before.
 
 Downgrading to 0076 deletes `migration` notifications and removes `migration` from webhook categories and muted notification categories; values the old checks refuse fall back to the closest old meaning (`trigger` `migration` → `manual`, origins and sources `migration` → `import`, paused reason `imported` → `person`, so imported monitoring stays paused); `total_listened_ms` past the integer range is capped; the new `listening_events` columns go and imported events stay as plain listening events (roll the migration back first if they shouldn't stay); `invites.user_id` and `library_scans.migration_job_id` go; the new tables and both permissions are dropped. The `instance` setting is kept.
+
+### Imported listening history and play counts (migration 0081, builder MH)
+
+Migration 0081 (`down_revision` 0077) records which part of a person's track statistics came from imported history, and which stored Rewind reports imported history made out of date.
+
+- **`user_track_statistics.imported_play_count`** (integer, not null, default 0) and **`imported_listened_ms`** (bigint, not null, default 0): how much of `play_count` and `total_listened_ms` imported history adds. `privacy.rebuild_track_statistics` combines a track's numbers: `play_count = max(plays, max over sources(counted + plays after its as_of))`, where plays are the listening events (native and imported) and a source's counted plays are its `imported_play_statistics` total (the same for skips and listening time). Overlapping sources are never summed; an older `as_of` never replaces a newer count. Milestones and live listening counters subtract the imported share, so imported history never earns a milestone or a "first play".
+- **`rewind_reports.stale_at`** (timestamptz, null): when imported history first overlapped a stored report's period. The stored report is kept as generated; regenerating it ("Update with imported history") clears the mark.
+- **`user_preferences.preferences.history.imported`** (a server-managed key, changed only through `PUT /me/history/imported`, never by `PUT /me/preferences`): `{ statistics, rewind, recommendations, excluded_source_ids }`, all counting by default. Imported events are the ones with `listening_events.origin` set; native events always count. Public recently-played, milestones, live counters and the cache's "frequently played" use native events only, whatever the preference.
+- Imported events follow the columns of migration 0077: `time_precision` `day` events are left out of hour-of-day numbers, `duration_source` `unknown` events count as plays with no listening time, unmatched events (no `track_id`; kept with their snapshots and, when known, `external_recording_id`) count in totals but not in top lists. Years 1970–2100 are valid for statistics and Rewind; events before 1970 are refused by the importer.
+- Rolling a history job back deletes the events whose `migration_job_id` is the job (with their `listening_event_sources` rows) unless another source's provenance also points at them, in which case the event is handed over to that source; play counts are restored from the job's journal (`before`).
+
+Existing data: nothing is rewritten. Every existing statistics row gets 0 imported plays and 0 imported milliseconds (nothing was imported before this phase), and every stored Rewind report gets a null `stale_at` (not stale).
+
+Downgrading to 0077 drops the three columns; the combined `play_count` and `total_listened_ms` stay as they are (roll history jobs back first if imported plays shouldn't stay counted).

@@ -19,7 +19,7 @@ router = APIRouter(prefix="/statistics", tags=["statistics"])
 Listener = Annotated[User, Depends(require("library.stream"))]
 Range = Literal["7d", "30d", "90d", "365d", "all"]
 RangeQ = Annotated[Range, Query(alias="range")]
-Year = Annotated[int | None, Query(ge=2000, le=2100)]
+Year = Annotated[int | None, Query(ge=1970, le=2100)]
 Month = Annotated[int | None, Query(ge=1, le=12)]
 Tz = Annotated[str | None, Query(max_length=64)]
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -41,6 +41,34 @@ class StreakOut(Schema):
     end: str | None
 
 
+class ImportedAggregatesOut(Schema):
+    plays: int
+    tracks: int
+    sources: int
+    counted: bool
+
+
+class CoverageOut(Schema):
+    """What a period's numbers are made of (Phase 38): native and imported plays, what the ``history.imported``
+    preference leaves out, plays without a known duration (no listening time; ``estimated_listening_ms`` adds the
+    tracks' lengths, labelled as an estimate), plays known only to the day, unmatched plays, imported play counts
+    (no dates: never in a period's numbers) and whether the period is incomplete, with reasons."""
+
+    native_events: int
+    imported_events: int
+    excluded_events: int
+    unknown_duration_events: int
+    unknown_duration_plays: int
+    day_precision_events: int
+    unmatched_events: int
+    estimated_listening_ms: int | None
+    imported_aggregates: ImportedAggregatesOut | None
+    history_starts_at: UTCDateTime | None
+    imported_included: bool
+    incomplete: bool
+    notes: list[str]
+
+
 class OverviewOut(Schema):
     period: PeriodOut
     listening_ms: int
@@ -60,6 +88,7 @@ class OverviewOut(Schema):
     new_artists: int
     first_played_at: UTCDateTime | None
     history_enabled: bool
+    coverage: CoverageOut
 
 
 class TrackStatOut(Schema):
@@ -169,6 +198,7 @@ class WrappedOut(Schema):
     first_play: FirstPlayOut | None
     months: list[BucketOut]
     previous_listening_ms: int | None
+    coverage: CoverageOut
 
 
 class MonthPlays(Schema):
@@ -287,7 +317,7 @@ def discoveries(db: DB, user: Listener, range_: RangeQ = "30d", year: Year = Non
 
 
 @router.get("/wrapped", response_model=WrappedOut)
-def wrapped(db: DB, user: Listener, year: Annotated[int, Query(ge=2000, le=2100)], month: Month = None,
+def wrapped(db: DB, user: Listener, year: Annotated[int, Query(ge=1970, le=2100)], month: Month = None,
             tz: Tz = None) -> WrappedOut:  # fmt: skip
     """A year (or month) in review. Everything comes from your own listening history on this server."""
     p = stats.period(db, user, year=year, month=month, tz=tz)
@@ -312,6 +342,7 @@ def wrapped(db: DB, user: Listener, year: Annotated[int, Query(ge=2000, le=2100)
         longest_streak=StreakOut.model_validate(w["longest_streak"]),
         first_play=FirstPlayOut(track=first_track, played_at=first["played_at"]) if first else None,
         months=[BucketOut.model_validate(b) for b in w["months"]],
+        coverage=CoverageOut.model_validate(w["coverage"]),
     )  # fmt: skip
 
 

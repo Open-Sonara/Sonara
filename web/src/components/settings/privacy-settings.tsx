@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { ImportedHistorySection } from "./imported-history";
 import { HistoryImportSection, PublicProfileSection } from "./public-profile";
 import { PageIntro, SettingsSection } from "./settings-section";
 
@@ -162,7 +163,8 @@ export function PrivacySettingsPage() {
       <PageIntro title="Privacy" description="What Sonara records about your listening, and how to remove it or take it with you." />
       {canStream && <HistoryCollection />}
       {canStream && <DeleteHistory />}
-      {canStream && <HistoryImportSection />}
+      {canStream && hasPermission(user, "migration.use") && <HistoryImportSection />}
+      {canStream && <ImportedHistorySection />}
       <PublicProfileSection />
       <ModuleSharing />
       <DownloadData />

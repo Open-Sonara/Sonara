@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Brain, ListMusic, Play, Plus, RefreshCw, Rewind } from "lucide-react";
+import { ArrowLeft, Brain, History, ListMusic, Play, Plus, RefreshCw, Rewind } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -26,6 +26,7 @@ import { formatDay } from "@/lib/stats/stats";
 import { RewindCollectionInsights } from "@/components/collections/rewind-insights";
 import { RewindQualityInsights } from "@/components/quality/automation/rewind-quality";
 import { RewindWatchInsights } from "@/components/watch/automation/rewind-watch";
+import { CoverageNote } from "@/components/stats/coverage-note";
 import { SharePanel } from "./share-panel";
 import { Story } from "./story";
 
@@ -191,6 +192,18 @@ export function RewindPeriodView({ period }: { period: string }) {
     <div className="grid min-w-0 gap-6 pt-4" data-testid="rewind-period">
       {back}
       <ReportHeader report={r} title={title} onRegenerate={() => setConfirm(true)} regenerating={regenerate.isPending} />
+      {r.stale && r.stored && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" role="status" data-testid="rewind-stale">
+          <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <p className="min-w-0 flex-1 text-muted-foreground">
+            <span className="font-medium text-foreground">Imported listening history now covers part of this period.</span> This Rewind was saved before it, so those plays aren’t in it yet.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => setConfirm(true)} disabled={regenerate.isPending} data-testid="rewind-update-imported">
+            <RefreshCw aria-hidden /> Update with imported history
+          </Button>
+        </div>
+      )}
+      <CoverageNote coverage={r.coverage} />
       {!r.available || slides.length === 0 ? (
         <EmptyState
           icon={ListMusic}

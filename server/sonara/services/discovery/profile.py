@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import Favorite, ListeningEvent, RecommendationHide, User, UserPreferences, UserRating
+from sonara.services import imported_history
 from sonara.services.discovery.library_index import LibraryIndex
 from sonara.services.versions.prefs import Prefs
 from sonara.services.versions.prefs import load as load_version_prefs
@@ -92,7 +93,7 @@ def build(db: Session, user: User, index: LibraryIndex) -> Profile:
             ListeningEvent.completed,
             ListeningEvent.skipped,
         ).where(
-            ListeningEvent.user_id == user.id,
+            *imported_history.mine(db, user, "recommendations"),
             ListeningEvent.track_id.isnot(None),
             ListeningEvent.started_at >= now - timedelta(days=HISTORY_DAYS),
         )

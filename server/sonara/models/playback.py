@@ -120,5 +120,9 @@ class UserTrackStatistics(Base):
     # bigint since migration 0077 (a long imported history passes 2^31 ms, about 24.8 days)
     total_listened_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     last_played_at: Mapped[datetime | None]
+    # How much of play_count / total_listened_ms imported history and imported play counts add (migration 0081;
+    # privacy.rebuild_track_statistics): milestones and live counters subtract them (native plays only).
+    imported_play_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    imported_listened_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
 
     __table_args__ = (Index("ix_user_track_statistics_last_played", "user_id", "last_played_at"),)

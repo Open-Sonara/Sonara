@@ -474,8 +474,8 @@ def record_event(
                 "total_listened_ms": UserTrackStatistics.total_listened_ms + excluded.total_listened_ms,
                 "last_played_at": _greatest(UserTrackStatistics.last_played_at, excluded.last_played_at),
             },
-        ).returning(UserTrackStatistics.play_count)
-    ).scalar()
+        ).returning(UserTrackStatistics.play_count - UserTrackStatistics.imported_play_count)
+    ).scalar()  # native plays only: imported history never earns a milestone (Phase 38)
     db.flush()
     if (newly_counted or delta) and hooks.wanted(db, "listening.milestone"):
         _milestones(db, user, track_id, play_count if newly_counted else None, delta)
@@ -495,7 +495,10 @@ def _milestones(db: Session, user: User, track_id: uuid.UUID, play_count: int | 
 
     Crossing is exact: a track's count goes up by one per counted play (under the statistics row's lock), and
     the person's total is summed under a per-person advisory lock after this report's own update, so two devices
-    reporting at once split the range between them instead of both (or neither) seeing a milestone."""
+    reporting at once split the range between them instead of both (or neither) seeing a milestone.
+
+    Both count native listening only (``play_count`` is the native count here, and the total subtracts
+    ``imported_listened_ms``): imported history never triggers live rewards (decisions §9, MX38)."""
     import zlib
 
     from sqlalchemy import text
@@ -509,7 +512,8 @@ def _milestones(db: Session, user: User, track_id: uuid.UUID, play_count: int | 
         return
     db.execute(text("SELECT pg_advisory_xact_lock(:ns, :key)"),
                {"ns": _MILESTONE_LOCK, "key": zlib.crc32(user.id.bytes) & 0x7FFFFFFF})  # fmt: skip
-    total = int(db.scalar(select(func.coalesce(func.sum(UserTrackStatistics.total_listened_ms), 0))
+    native_ms = UserTrackStatistics.total_listened_ms - UserTrackStatistics.imported_listened_ms
+    total = int(db.scalar(select(func.coalesce(func.sum(native_ms), 0))
                           .where(UserTrackStatistics.user_id == user.id)) or 0)  # fmt: skip
     before, after = (total - delta_ms) / 3_600_000, total / 3_600_000
     for hours in LISTENING_HOUR_MILESTONES:
@@ -564,9 +568,24 @@ def _greatest(a: object, b: object) -> object:
     return func.greatest(a, b)
 
 
+def history_source_names(db: Session, events: Sequence[ListeningEvent]) -> dict[uuid.UUID, str]:
+    """The migration sources' names of imported events (``/me/history`` labels them)."""
+    from sonara.models import MigrationSource
+
+    ids = {
+        e.migration_source_id for e in events if e.origin is not None and e.migration_source_id is not None
+    }
+    if not ids:
+        return {}
+    return {row[0]: row[1] for row in db.execute(select(MigrationSource.id, MigrationSource.name)
+                                                 .where(MigrationSource.id.in_(ids)))}  # fmt: skip
+
+
 def history(
     db: Session, user: User, *, limit: int, cursor: str | None
 ) -> tuple[list[tuple[ListeningEvent, Track]], str | None]:
+    """The person's listening history, newest first: native plays and imported history (labelled by the caller;
+    imported plays whose recording isn't in the library aren't listed: there's no track to show)."""
     stmt = (
         select(ListeningEvent, Track)
         .join(Track, Track.id == ListeningEvent.track_id)

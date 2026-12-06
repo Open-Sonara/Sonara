@@ -1,0 +1,4 @@
+[
+  {"ts": "2021-04-01T10:00:00Z", "platform": "web_player", "ms_played": 120000, "conn_country": "SE", "ip_addr_decrypted": "203.0.113.7", "master_metadata_track_name": null, "master_metadata_album_artist_name": null, "master_metadata_album_album_name": null, "spotify_track_uri": null, "episode_name": "Video episode", "episode_show_name": "A Video Show", "spotify_episode_uri": "spotify:episode:1Xt5DXGzch68nYYamXrNxZ", "skipped": null},
+  {"ts": "2021-04-01T11:00:00Z", "platform": "web_player", "ms_played": 200000, "conn_country": "SE", "ip_addr_decrypted": "203.0.113.7", "master_metadata_track_name": "A Music Video", "master_metadata_album_artist_name": "Someone", "master_metadata_album_album_name": "Single", "spotify_track_uri": "spotify:track:1GjEhVFGZW8afUYGChu3Rr", "episode_name": null, "episode_show_name": null, "spotify_episode_uri": null, "skipped": null}
+]

@@ -140,7 +140,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
-from sonara.services import restrictions
+from sonara.services import imported_history, restrictions
 
 Loader = Callable[[Session, uuid.UUID, User | None], dict[str, Any] | None]
 
@@ -791,8 +791,10 @@ def top_artists(db: Session, viewer: User | None) -> set[uuid.UUID]:
         query = (select(TrackArtist.artist_id).join(ListeningEvent, ListeningEvent.track_id == TrackArtist.track_id)
                  .where(TrackArtist.role == "primary", ListeningEvent.counted.is_(True), ListeningEvent.started_at >= since)
                  .group_by(TrackArtist.artist_id).order_by(func.count().desc(), TrackArtist.artist_id).limit(TOP_ARTISTS))  # fmt: skip
-        if viewer is not None:
-            query = query.where(ListeningEvent.user_id == viewer.id)
+        if viewer is not None:  # the owner's preference for imported history applies
+            query = query.where(*imported_history.mine(db, viewer, "recommendations"))
+        else:  # server-wide: imported history never drives automation
+            query = query.where(imported_history.native_only())
         return set(db.scalars(query))
 
     return set(_memo(db, ("top_artists", viewer.id if viewer is not None else None), compute))

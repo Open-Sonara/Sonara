@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import Field
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.core.errors import IntegrationError, NotFound
 from sonara.models import User
 from sonara.schemas.common import Schema
@@ -22,6 +22,8 @@ Admin = Annotated[User, Depends(require("system.manage"))]
 Viewer = Annotated[User, Depends(require("library.view"))]
 Importer = Annotated[User, Depends(require("imports.create"))]
 Listener = Annotated[User, Depends(require("library.stream"))]
+# Phase 38: the history import is a migration job (and demo guests can't start one)
+Migrator = Annotated[User, Depends(require("migration.use"))]
 # A service failing is 424, not 502: proxies such as Cloudflare replace 502 and 504 answers with their own
 # page, and the reason ("Sign in to confirm you're not a bot", "playlist is private") would never arrive.
 STATUS = {"unsupported": 422, "unrecognized": 422, "auth_required": 409, "disabled": 409, "unavailable": 503,
@@ -139,11 +141,39 @@ def identifiers(track_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
     return providers.identifiers(db, track_id)
 
 
-@router.post("/me/history/import", status_code=status.HTTP_202_ACCEPTED)
-def import_history(body: HistoryImportIn, db: DB, user: Listener) -> dict[str, Any]:
+@router.post("/me/history/import", status_code=status.HTTP_202_ACCEPTED,
+             dependencies=[Depends(no_demo("migration"))])  # fmt: skip
+def import_history(body: HistoryImportIn, db: DB, user: Migrator) -> dict[str, Any]:
+    """Import your public ListenBrainz listens: a personal Sonara Migration job, approved by this request (Phase 38).
+    An import already under way is returned instead of starting another."""
     return _run(providers.start_history_import, db, user, body.provider, body.username)
 
 
 @router.get("/me/history/import")
-def history_import_status(user: Listener) -> dict[str, Any]:
-    return {"status": providers.history_status(user.id)}
+def history_import_status(db: DB, user: Listener) -> dict[str, Any]:
+    return {"status": providers.history_status(db, user.id)}
+
+
+class ImportedHistoryIn(Schema):
+    statistics: bool | None = None
+    rewind: bool | None = None
+    recommendations: bool | None = None
+    excluded_source_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
+
+
+@router.get("/me/history/imported")
+def imported_history_preferences(db: DB, user: Listener) -> dict[str, Any]:
+    """What imported listening history counts for (statistics, Rewind, recommendations, sources left out), with the
+    sources you imported history from."""
+    from sonara.services import imported_history
+
+    return imported_history.overview(db, user)
+
+
+@router.put("/me/history/imported")
+def imported_history_update(body: ImportedHistoryIn, db: DB, user: Listener) -> dict[str, Any]:
+    """Change what imported listening history counts for (fields left out keep their value)."""
+    from sonara.services import imported_history
+
+    imported_history.save(db, user, body.model_dump(exclude_none=True, mode="json"))
+    return imported_history.overview(db, user)

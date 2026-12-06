@@ -1,0 +1,14 @@
+{
+  "playlists": [
+    {"name": "Road trip", "lastModifiedDate": "2021-05-01", "collaborators": [], "description": "Songs for the car", "numberOfFollowers": 3,
+     "items": [
+       {"track": {"trackName": "Dancing Queen", "artistName": "ABBA", "albumName": "Arrival", "trackUri": "spotify:track:0GjEhVFGZW8afUYGChu3Rr"}, "episode": null, "audiobook": null, "localTrack": null, "addedDate": "2021-04-30"},
+       {"track": null, "episode": {"episodeName": "Episode 12", "showName": "A Podcast", "episodeUri": "spotify:episode:5Xt5DXGzch68nYYamXrNxZ"}, "audiobook": null, "localTrack": null, "addedDate": "2021-04-30"},
+       {"track": null, "episode": null, "audiobook": null, "localTrack": {"uri": "spotify:local:Local+Band:Demo+Tape:First+Song:215"}, "addedDate": "2021-04-30"},
+       {"track": {"trackName": "Dancing Queen", "artistName": "ABBA", "albumName": "Arrival", "trackUri": "spotify:track:0GjEhVFGZW8afUYGChu3Rr"}, "episode": null, "audiobook": null, "localTrack": null, "addedDate": "2021-05-01"}
+     ]},
+    {"name": "Road trip", "lastModifiedDate": "2021-06-01", "items": [
+       {"track": {"trackName": "Waterloo", "artistName": "ABBA", "albumName": "Waterloo", "trackUri": "spotify:track:3Dy4REq8O09IlgiwuHQ3sk"}, "addedDate": "2021-06-01"}
+    ]}
+  ]
+}

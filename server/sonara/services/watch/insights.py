@@ -53,6 +53,7 @@ from sonara.models import (
     User,
 )
 from sonara.models.watch import LIFECYCLES_UPCOMING
+from sonara.services import imported_history
 from sonara.services.watch import clock
 from sonara.services.watch import history as watch_history
 
@@ -289,7 +290,7 @@ def _playback_cards(db: Session, user_id: uuid.UUID, low: datetime, high: dateti
                       "tracks": [snaps[t] for t in examples if t in snaps]})  # fmt: skip
     first = dict(db.execute(select(Track.album_id, func.min(ListeningEvent.started_at))
                             .join(Track, Track.id == ListeningEvent.track_id)
-                            .where(ListeningEvent.user_id == user_id, in_values(Track.album_id, set(albums)),
+                            .where(*imported_history.mine(db, user_id), in_values(Track.album_id, set(albums)),
                                    ListeningEvent.started_at < high)
                             .group_by(Track.album_id)).all())  # fmt: skip
     waits: list[tuple[int, ReleaseGroup]] = []

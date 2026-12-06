@@ -923,6 +923,12 @@ export interface HistoryItem {
   played_ms: number;
   completed: boolean;
   track: ApiTrack;
+  /** Phase 38: imported from another service (`imported_from` is the source's name). */
+  imported?: boolean;
+  imported_from?: string | null;
+  /** False when the source didn't say how long it played (no listening time). */
+  duration_known?: boolean;
+  time_precision?: "second" | "minute" | "day";
 }
 
 // ---------------------------------------------------------------------------
@@ -1435,6 +1441,8 @@ export interface ServiceKeyService {
   /** Every required key has a value (a service with none required: any of its keys). */
   configured: boolean;
   fields: ServiceKeyField[];
+  /** What's wrong beyond the keys (Last.fm: the key's owner needs Last.fm Pro since 1 December 2026), or null. */
+  notice?: string | null;
 }
 
 /** API keys of other services, set in Settings → Integrations → API keys instead of the server's environment. */
@@ -2594,6 +2602,39 @@ export interface StatsOverview {
   new_artists: number;
   first_played_at: ISODateTime | null;
   history_enabled: boolean;
+  /** Phase 38: what the numbers are made of (native and imported plays, what's missing). */
+  coverage?: StatsCoverage;
+}
+
+/** Phase 38: imported play counts (totals without dates): in tracks' play counts, never in a period's numbers. */
+export interface StatsImportedAggregates {
+  plays: number;
+  tracks: number;
+  sources: number;
+  /** False when the imported-history preference leaves them out here. */
+  counted: boolean;
+}
+
+/** Phase 38: what a period's statistics or Rewind are made of. */
+export interface StatsCoverage {
+  native_events: number;
+  imported_events: number;
+  /** Imported plays the preference leaves out (excluded sources). */
+  excluded_events: number;
+  /** Plays imported without a played duration: they count as plays, with no listening time. */
+  unknown_duration_events: number;
+  unknown_duration_plays: number;
+  /** Plays known only to the day (left out of the hours of the day). */
+  day_precision_events: number;
+  /** Imported plays of recordings not in the library (in totals, not in top lists). */
+  unmatched_events: number;
+  /** Listening time with the tracks' lengths for plays without a duration (an estimate, labelled as one). */
+  estimated_listening_ms: number | null;
+  imported_aggregates: StatsImportedAggregates | null;
+  history_starts_at: ISODateTime | null;
+  imported_included: boolean;
+  incomplete: boolean;
+  notes: ("starts_mid_period" | "unknown_durations" | "undated_plays" | "day_precision" | "imported_excluded" | string)[];
 }
 
 export interface StatsArtistCard {
@@ -3091,7 +3132,8 @@ export interface RewindAlbumSnap {
 }
 
 export type RewindCard =
-  | { type: "listening_time"; minutes: number; hours: number; previous_minutes: number | null }
+  /** Phase 38: `unknown_duration_plays` imported without a duration add no minutes; `estimated_minutes` counts their tracks' lengths. */
+  | { type: "listening_time"; minutes: number; hours: number; previous_minutes: number | null; unknown_duration_plays?: number; estimated_minutes?: number | null }
   | { type: "variety"; tracks: number; artists: number; albums: number }
   | { type: "albums_discovered"; count: number }
   | { type: "top_track"; track: RewindTrackSnap | null; plays: number; runners_up: { track: RewindTrackSnap | null; plays: number }[] }
@@ -3153,6 +3195,10 @@ export interface RewindReport {
   finalized: boolean;
   stored: boolean;
   generated_at: string;
+  /** Phase 38: imported listening history now covers part of this stored report's period (regenerate to include it). */
+  stale?: boolean;
+  stale_at?: string | null;
+  coverage?: StatsCoverage;
 }
 
 export interface RewindPeriods {
@@ -3418,14 +3464,23 @@ export interface TrackIdentifiers {
 }
 
 export interface HistoryImportStatus {
-  state: "queued" | "running" | "completed" | "failed";
+  state: "queued" | "running" | "paused" | "completed" | "failed";
   provider: string;
-  username: string;
+  username: string | null;
   fetched: number;
   added: number;
+  /** Listens already in Sonara (imported before, or the same play from another source or this server). */
   already_known: number;
+  /** Phase 38: listens matched to a play already in Sonara (part of `already_known`). */
+  merged?: number;
+  /** Imported plays of recordings not in the library (kept, linked when the recording arrives). */
   unmatched: number;
   error?: string | null;
+  /** Phase 38: the personal Sonara Migration job doing the import. */
+  job_id?: UUID;
+  source_id?: UUID | null;
+  started_at?: ISODateTime;
+  finished_at?: ISODateTime | null;
 }
 
 // ---------------------------------------------------------------------------

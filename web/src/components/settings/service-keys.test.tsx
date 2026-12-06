@@ -183,6 +183,26 @@ describe("ServiceKeys", () => {
     expect(within(block).getByText("SONARA_MUSICBRAINZ_CONTACT")).toBeInTheDocument();
   });
 
+  it("says what the server reports about a service beyond its keys (Last.fm Pro), and nothing when all is well", async () => {
+    const notice = "Last.fm now requires the API key’s owner to have Last.fm Pro for tag lookups (since 1 December 2026).";
+    const lastfm: ServiceKeyService = {
+      id: "lastfm",
+      name: "Last.fm",
+      description: "Last.fm tags fill in genres.",
+      url: "https://www.last.fm/api/account/create",
+      configured: true,
+      fields: [field({ name: "lastfm_api_key", label: "API key", secret: true, source: "settings" })],
+      notice,
+    };
+    api.get.mockResolvedValue({ services: [lastfm, ...services()] } satisfies ServiceKeysData);
+    renderKeys(["lastfm", "audd"]);
+    const block = await screen.findByTestId("service-keys-lastfm");
+    expect(within(block).getByTestId("service-key-notice")).toHaveTextContent(notice);
+    // The key itself is fine: still saved, with Replace and Remove.
+    expect(within(block).getByTestId("service-key-saved")).toHaveTextContent("Saved");
+    expect(within(screen.getByTestId("service-keys-audd")).queryByTestId("service-key-notice")).toBeNull();
+  });
+
   it("renders nothing, and asks for nothing, without system.manage", () => {
     auth.permissions = ["metadata.edit"];
     const { container } = renderKeys();
