@@ -566,6 +566,8 @@ export interface Scan {
   files_updated: number;
   files_unchanged: number;
   files_missing: number;
+  /** Phase 38: files found at a new path and kept with their history (move and rename detection). */
+  files_moved?: number;
   errors: number;
   error_samples: { path: string; error: string }[];
   message: string | null;

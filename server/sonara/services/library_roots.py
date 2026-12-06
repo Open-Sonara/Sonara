@@ -48,6 +48,44 @@ def get_root(db: Session, root_id: uuid.UUID) -> LibraryRoot:
     return root
 
 
+def covering_root(db: Session, folder: Path) -> tuple[LibraryRoot, str | None] | None:
+    """Phase 38 (Sonara Migration, MD22): the folder library that holds ``folder`` (a resolved path) and the folder's
+    path inside it (``None`` when it's the library's own folder). Remote libraries have no folder and never cover
+    one. Compared without touching the disk (the library's stored path is already resolved)."""
+    from sonara.services.storage import media
+
+    for root in list_roots(db):
+        if media.is_remote_root(root):
+            continue
+        base = Path(root.path)
+        if is_within(folder, base):
+            relative = folder.relative_to(base).as_posix()
+            return root, (None if relative in ("", ".") else relative)
+    return None
+
+
+def roots_inside(db: Session, folder: Path) -> list[LibraryRoot]:
+    """Phase 38: folder libraries strictly inside ``folder`` (a resolved path): adopting ``folder`` as one library
+    would overlap them (MD22)."""
+    from sonara.services.storage import media
+
+    return [r for r in list_roots(db) if not media.is_remote_root(r) and Path(r.path) != folder
+            and is_within(Path(r.path), folder)]  # fmt: skip
+
+
+def unique_name(db: Session, wanted: str) -> str:
+    """Phase 38: ``wanted`` (trimmed to the 100-character limit), or ``wanted (2)``, ``(3)``… when a library already
+    has that name (names aren't unique in the database, but two libraries called the same confuse everyone)."""
+    base = " ".join((wanted or "").split())[:90] or "Library"
+    taken = {r.name.casefold() for r in list_roots(db)}
+    if base.casefold() not in taken:
+        return base
+    number = 2
+    while f"{base} ({number})".casefold() in taken:
+        number += 1
+    return f"{base} ({number})"
+
+
 def health(root: LibraryRoot) -> DirectoryHealth:
     """A folder library's folder health. For a remote library (no folder): it exists while its location is enabled,
     it's readable and writable while the location isn't unavailable (like a folder's permissions, this says nothing

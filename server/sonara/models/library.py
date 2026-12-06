@@ -443,6 +443,9 @@ class LibraryScan(UUIDPrimaryKey, Base):
     files_updated: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     files_unchanged: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     files_missing: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Phase 38 (migration 0078): files found at a new path and paired with the row of the file that disappeared
+    # (move and rename detection), so their tracks kept favorites, history and playlists
+    files_moved: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     errors: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_samples: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
