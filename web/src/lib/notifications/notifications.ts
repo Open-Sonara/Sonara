@@ -19,8 +19,15 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.category === "quality" || n.data?.kind === "quality") return id("track_id") ? `/tracks/${id("track_id")}` : "/quality";
   // Phase 37: Sonara Watch notifications open the release (WX's release page), else the Watch center.
   if (n.category === "watch" || n.data?.kind === "watch") return id("release_group_id") ? `/watch/releases/${id("release_group_id")}` : "/watch";
-  // Phase 38: Sonara Migration notifications open the job (its preview, progress or report), else the Migration center.
-  if (n.category === "migration" || n.data?.kind === "migration") return id("job_id") ? `/migration/jobs/${id("job_id")}` : "/migration";
+  // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
+  // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
+  if (n.category === "migration") return id("job_id") ? `/migration/jobs/${id("job_id")}` : "/migration";
+  // Phase 31: a Sonara Storage migration or replication job (category `system`, `data.kind` naming the job's kind) opens
+  // that storage job's page.
+  if (n.data?.kind === "migration" || n.data?.kind === "replication") {
+    const job = id("job_id");
+    return job ? `/settings/storage/${n.data.kind === "migration" ? "migrations" : "replications"}/${job}` : "/settings/storage";
+  }
   // Compilation imports (a split that is done, or waits for review) open the import, not the playlist imports.
   if (n.data?.kind === "compilation") return id("import_id") ? `/compilations/${id("import_id")}` : "/compilations";
   if (id("playlist_id")) return `/playlists/${id("playlist_id")}`;

@@ -263,11 +263,21 @@ export interface UpdateMeRequest {
   history_enabled?: boolean;
 }
 
+/** The account a claim invitation (Phase 38) takes over: an inactive account an administrator set up for someone. */
+export interface InviteClaim {
+  username: string;
+  display_name: string;
+  /** A migration set the account up with data imported from another app. */
+  imported: boolean;
+}
+
 export interface InviteCheck {
   valid: boolean;
   role: string | null;
   email: string | null;
   expires_at: ISODateTime | null;
+  /** Set for a valid claim invitation only (absent from servers before Phase 38). */
+  claim?: InviteClaim | null;
 }
 
 // ---------------------------------------------------------------------------

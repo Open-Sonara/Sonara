@@ -10,6 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, FileJson, LifeBuoy, RefreshCw, RotateCcw, Upload } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ import {
   type MigrationReport,
   type RollbackPreview,
 } from "@/lib/migration/portable";
-import type { UploadView } from "@/lib/migration/types";
+import { JOB_ACTIVE, type JobView, type UploadView } from "@/lib/migration/types";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
 import type { JobPartProps, MigrationPart, PlanPartProps, UploadPartProps } from "./types";
 
@@ -63,12 +64,43 @@ function n(value: number | undefined | null): string {
   return (value ?? 0).toLocaleString();
 }
 
+/** The job already in progress that a 409 `job_active` names, if any. */
+function runningJobId(error: unknown): string | null {
+  const id = isApiError(error) ? error.details?.job_id : null;
+  return typeof id === "string" ? id : null;
+}
+
+/**
+ * Starting a job from a part (synchronize now, final sync, roll back) opens that job's page, where its preview, progress
+ * and report: `started` for the job made; `failed` opens the job already in progress when a 409 names it, and otherwise
+ * only says what went wrong.
+ */
+function useOpenJob() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  return {
+    started(job: Pick<JobView, "id">, message: string) {
+      toast.success(message);
+      void queryClient.invalidateQueries({ queryKey: migrationKeys.all });
+      router.push(`/migration/jobs/${job.id}`);
+    },
+    failed(error: unknown, running: string, fallback: string) {
+      const id = runningJobId(error);
+      if (id) {
+        toast.error(running);
+        router.push(`/migration/jobs/${id}`);
+        return;
+      }
+      toast.error(errorMessage(error, fallback));
+    },
+  };
+}
+
 // --- Sonara bundle upload ------------------------------------------------------------------------------------------
 
 interface CheckedBundle {
   upload: UploadView;
-  /** Null when the server couldn't describe it (it is checked again when the source is connected). */
-  summary: BundleSummary | null;
+  summary: BundleSummary;
 }
 
 function BundleUploadPart({ onUploaded, disabled }: UploadPartProps) {
@@ -82,7 +114,6 @@ function BundleUploadPart({ onUploaded, disabled }: UploadPartProps) {
       try {
         return { upload: uploaded, summary: await portableApi.bundleSummary(uploaded.id) };
       } catch (error) {
-        if (isApiError(error) && error.status === 404) return { upload: uploaded, summary: null };
         // not a bundle Sonara can read: the uploaded copy is of no use, so it goes
         if (isApiError(error) && error.status === 422) await migrationApi.deleteUpload(uploaded.id).catch(() => undefined);
         throw error;
@@ -100,13 +131,7 @@ function BundleUploadPart({ onUploaded, disabled }: UploadPartProps) {
       </p>
       {checked ? (
         <div className="grid gap-3">
-          {checked.summary ? (
-            <BundleSummaryView summary={checked.summary} />
-          ) : (
-            <p className={muted} role="status">
-              Uploaded {checked.upload.filename}. What it holds is checked when you connect it as a source.
-            </p>
-          )}
+          <BundleSummaryView summary={checked.summary} />
           <div className="flex flex-wrap gap-2">
             <Button
               disabled={disabled || used}
@@ -162,7 +187,7 @@ function BundleUploadPart({ onUploaded, disabled }: UploadPartProps) {
       {upload.isError && (
         <ErrorState
           error={upload.error}
-          title={unreadable ? "Sonara can’t read this file as a migration bundle" : "Couldn’t upload the bundle"}
+          title={unreadable ? "Sonara can’t read this file as a migration bundle" : "Couldn’t upload and check the bundle"}
         />
       )}
     </div>
@@ -221,17 +246,16 @@ function BundleSummaryView({ summary }: { summary: BundleSummary }) {
 
 function RollbackPart({ job, canManage }: JobPartProps) {
   const user = useCurrentUser();
-  const queryClient = useQueryClient();
+  const open = useOpenJob();
   const [confirming, setConfirming] = useState(false);
   const preview = useMutation({ mutationFn: () => portableApi.rollbackPreview(job.id) });
   const rollback = useMutation({
     mutationFn: () => portableApi.rollback(job.id),
-    onSuccess: () => {
-      toast.success("Rollback started. Its progress shows with the migration’s jobs.");
+    onSuccess: (started) => {
       preview.reset();
-      void queryClient.invalidateQueries({ queryKey: migrationKeys.all });
+      open.started(started, "Rollback started.");
     },
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t start the rollback.")),
+    onError: (error) => open.failed(error, "A rollback of this migration is already in progress.", "Couldn’t start the rollback."),
   });
 
   if (!isRollbackable(job)) {
@@ -612,13 +636,11 @@ function CutoverPart({ plan, source, canManage, disabled, onSaved }: PlanPartPro
   const [confirming, setConfirming] = useState(false);
   const checklist = useQuery({ queryKey: portableKeys.cutover(plan.id), queryFn: () => portableApi.cutover(plan.id) });
   const refresh = () => void queryClient.invalidateQueries({ queryKey: migrationKeys.all });
+  const open = useOpenJob();
   const finalSync = useMutation({
     mutationFn: () => portableApi.syncNow(plan.id),
-    onSuccess: () => {
-      toast.success("Final sync started. Approve its preview from its job to apply it.");
-      refresh();
-    },
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t start the final sync.")),
+    onSuccess: (job) => open.started(job, "Final sync started. Approve its preview to apply it."),
+    onError: (error) => open.failed(error, "A synchronization from this source is already in progress.", "Couldn’t start the final sync."),
   });
   const mark = useMutation({
     mutationFn: () => portableApi.markCutOver(plan.id),
@@ -710,13 +732,11 @@ function SyncPart({ plan, source, canManage, disabled, onSaved }: PlanPartProps)
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t save the synchronization.")),
   });
+  const open = useOpenJob();
   const now = useMutation({
     mutationFn: () => portableApi.syncNow(plan.id),
-    onSuccess: () => {
-      toast.success("Sync started. Only changes since the last run are previewed; approve the preview to apply them.");
-      refresh();
-    },
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t start the sync.")),
+    onSuccess: (job) => open.started(job, "Sync started. Only changes since the last run are previewed; approve the preview to apply them."),
+    onError: (error) => open.failed(error, "A synchronization from this source is already in progress.", "Couldn’t start the sync."),
   });
 
   const mayChange = (canManage || plan.owner_id === user.id) && !disabled;
@@ -795,11 +815,23 @@ function SyncPart({ plan, source, canManage, disabled, onSaved }: PlanPartProps)
 /** Wizard step `source`: upload a Sonara migration bundle. */
 export const BundleUpload: MigrationPart<UploadPartProps> = { available: true, owner: "MP", heading: "Sonara bundle", Component: BundleUploadPart };
 
-/** Job page and Rollback page: what rolling back would revert or keep. */
-export const Rollback: MigrationPart<JobPartProps> = { available: true, owner: "MP", heading: "Roll back", Component: RollbackPart };
+/** Job page and Rollback page: what rolling back would revert or keep (on the job page: imports and syncs once approved). */
+export const Rollback: MigrationPart<JobPartProps> = {
+  available: true,
+  owner: "MP",
+  heading: "Roll back",
+  appliesTo: ({ job }) => isRollbackable(job) && job.approved_at !== null,
+  Component: RollbackPart,
+};
 
-/** Job page and Reports page: the durable report with downloads. */
-export const Report: MigrationPart<JobPartProps> = { available: true, owner: "MP", heading: "Report", Component: ReportPart };
+/** Job page and Reports page: the durable report with downloads (on the job page: not while a preview waits). */
+export const Report: MigrationPart<JobPartProps> = {
+  available: true,
+  owner: "MP",
+  heading: "Report",
+  appliesTo: ({ job }) => job.approved_at !== null || !JOB_ACTIVE.includes(job.state),
+  Component: ReportPart,
+};
 
 /** Plan page and Synchronization page: the cutover checklist. */
 export const Cutover: MigrationPart<PlanPartProps> = { available: true, owner: "MP", heading: "Cutover", Component: CutoverPart };

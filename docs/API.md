@@ -269,7 +269,9 @@ Revoke one of your own sessions. → `204`.
 Body `{ "current_password": "…", "new_password": "…" }` → `204`. Revokes all other sessions.
 
 ### `GET /auth/invites/{token}` ✅ (public)
-→ `{ "valid": true, "role": "user", "email": null, "expires_at": "…" }` (`valid: false` with other fields null for unknown/expired/used tokens).
+→ `{ "valid": true, "role": "user", "email": null, "expires_at": "…", "claim": null }` (`valid: false` with other fields null for unknown, expired, revoked or used tokens).
+
+`claim` is set only for a valid claim invitation (one bound to an account, as Sonara Migration's account mappings make them): `{ "username": "bob", "display_name": "Bob", "imported": true }`, the account the person is about to claim, so the register page can say so and suggest its name. `imported`: a migration made the account and it holds imported data. A claim invitation whose account can no longer be claimed (signed in, has a password, or isn't a person's account) answers `valid: false`, like a used one, and says nothing about the account.
 
 ### `POST /auth/register` ✅ (public)
 Body `{ "username", "password", "display_name": null, "email": null, "invite_token": null }`. Allowed when public registration is enabled (`accounts.public_registration`) or a valid invite is supplied; in demo mode only with an invite. → `201` session response. Errors: `403 registration_closed`, `409 conflict`, `422`, `429`.

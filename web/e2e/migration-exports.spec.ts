@@ -47,8 +47,9 @@ test.describe("Sonara Migration: exports", () => {
 
   test("an export of your playlists becomes downloadable", async ({ page }) => {
     await page.goto("/migration/exports");
-    await expect(page.getByRole("heading", { name: "Exports", level: 2 })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Exports" })).toHaveAttribute("aria-current", "page");
+    // exact: the page also has the h2 "Your exports" (its list), and other links may mention exports
+    await expect(page.getByRole("heading", { name: "Exports", level: 2, exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Migration center" }).getByRole("link", { name: "Exports", exact: true })).toHaveAttribute("aria-current", "page");
     await noSeriousViolations(page, "[data-testid=migration-exports]");
 
     await expect(page.getByTestId("migration-instance-id")).not.toBeEmpty();
@@ -61,9 +62,10 @@ test.describe("Sonara Migration: exports", () => {
     expect(response.status()).toBe(202);
     const { id } = (await response.json()) as { id: string };
 
-    const row = page.getByTestId("migration-export").filter({ hasText: "JSON" }).first();
+    // this export's row by its download link, whatever exports earlier runs left
+    const row = page.getByTestId("migration-export").filter({ has: page.locator(`a[href="/api/v1/migration/exports/${id}/download"]`) });
     await expect(row.getByRole("link", { name: /Download/ })).toBeVisible({ timeout: 90_000 });
-    await expect(row.getByRole("link", { name: /Download/ })).toHaveAttribute("href", `/api/v1/migration/exports/${id}/download`);
+    await expect(row).toContainText("JSON");
     const file = await page.request.get(`/api/v1/migration/exports/${id}/download`);
     expect(file.status()).toBe(200);
     const document = (await file.json()) as { format: string; scope: string; categories: Record<string, unknown[]> };
@@ -74,7 +76,7 @@ test.describe("Sonara Migration: exports", () => {
 
     await row.getByRole("button", { name: /Delete/ }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
-    await expect(page.getByTestId("migration-export").filter({ has: page.locator(`a[href$="${id}/download"]`) })).toHaveCount(0);
+    await expect(row).toHaveCount(0);
   });
 
   test("failed exports say why and can't be downloaded", async ({ page }) => {

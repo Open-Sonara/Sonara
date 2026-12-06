@@ -27,7 +27,7 @@ from sonara.core.security import (
     verify_password,
 )
 from sonara.core.timeutil import utcnow
-from sonara.models import AuthSession, Invite, User
+from sonara.models import AuthSession, Invite, MigrationSourceMapping, User
 from sonara.services import accounts, audit
 from sonara.services.permissions import SELF_REGISTRATION_ROLES
 from sonara.services.settings import AccountSettings, SetupState, get_group
@@ -386,6 +386,55 @@ def find_valid_invite(db: Session, token: str | None) -> Invite | None:
     if invite is None or invite_status(invite) != "pending":
         return None
     return invite
+
+
+@dataclass(frozen=True, slots=True)
+class InviteClaim:
+    """The account a claim invitation (Phase 38) takes over, as the register page shows it."""
+
+    username: str
+    display_name: str
+    # a migration made the account for someone's account in another app, to hold what it imported from there
+    imported: bool
+
+
+@dataclass(frozen=True, slots=True)
+class InviteCheck:
+    valid: bool
+    role: str | None = None
+    email: str | None = None
+    expires_at: datetime | None = None
+    claim: InviteClaim | None = None
+
+
+def _claimable(user: User | None) -> bool:
+    """Whether a claim invitation's account can still be taken over (the same rule as ``accounts.claim_user``)."""
+    return user is not None and user.kind == "person" and not user.is_active and not user.password_set
+
+
+def check_invite(db: Session, token: str) -> InviteCheck:
+    """``GET /auth/invites/{token}``: whether the invitation can be used, with its role, address and expiry. A claim
+    invitation (Phase 38) also says whose account registering takes over: its username and display name, and whether
+    a migration set it up with imported data. Nothing is said about an invitation that can't be used (unknown,
+    expired, revoked or used), and a claim invitation whose account is in use by now is not valid either."""
+    invite = find_valid_invite(db, token)
+    if invite is None:
+        return InviteCheck(valid=False)
+    claim: InviteClaim | None = None
+    if invite.user_id is not None:
+        account = db.get(User, invite.user_id)
+        if account is None or not _claimable(account):
+            return InviteCheck(valid=False)
+        made_by_migration = db.scalar(
+            select(MigrationSourceMapping.id)
+            .where(MigrationSourceMapping.entity_type == "user", MigrationSourceMapping.dest_type == "user",
+                   MigrationSourceMapping.dest_id == account.id)
+            .limit(1)
+        )  # fmt: skip
+        claim = InviteClaim(username=account.username, display_name=account.display_name,
+                            imported=made_by_migration is not None)  # fmt: skip
+    return InviteCheck(valid=True, role=invite.role.code, email=invite.email, expires_at=invite.expires_at,
+                       claim=claim)  # fmt: skip
 
 
 def registration_open(db: Session) -> bool:

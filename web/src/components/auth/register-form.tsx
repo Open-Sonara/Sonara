@@ -13,10 +13,26 @@ import { hasErrors, validateAccountForm, type FieldErrors } from "@/lib/utils/va
 import { FormAlert } from "./form-alert";
 import { useRetryCountdown } from "./use-retry-countdown";
 
-export function RegisterForm({ inviteToken, presetEmail }: { inviteToken: string | null; presetEmail: string | null }) {
+/**
+ * Creating an account, or (`claiming`, Phase 38) taking over the inactive account a claim invitation is bound to: its
+ * username and display name come pre-filled and can be changed.
+ */
+export function RegisterForm({
+  inviteToken,
+  presetEmail,
+  presetUsername = null,
+  presetDisplayName = null,
+  claiming = false,
+}: {
+  inviteToken: string | null;
+  presetEmail: string | null;
+  presetUsername?: string | null;
+  presetDisplayName?: string | null;
+  claiming?: boolean;
+}) {
   const { applySession } = useAuth();
-  const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState(presetUsername ?? "");
+  const [displayName, setDisplayName] = useState(presetDisplayName ?? "");
   const [email, setEmail] = useState(presetEmail ?? "");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -72,7 +88,7 @@ export function RegisterForm({ inviteToken, presetEmail }: { inviteToken: string
   const locked = secondsLeft > 0;
 
   return (
-    <form onSubmit={submit} noValidate className="grid gap-4" aria-label="Create account">
+    <form onSubmit={submit} noValidate className="grid gap-4" aria-label={claiming ? "Claim account" : "Create account"}>
       <FormAlert>{formError}</FormAlert>
       <FormField label="Username" error={errors.username} hint="3–32 characters: letters, numbers, . _ -">
         {(control) => (
@@ -90,7 +106,7 @@ export function RegisterForm({ inviteToken, presetEmail }: { inviteToken: string
         {(control) => <PasswordInput {...control} value={confirm} onChange={setConfirm} autoComplete="new-password" />}
       </FormField>
       <Button type="submit" size="lg" className="w-full" disabled={register.isPending || locked}>
-        {register.isPending ? "Creating account…" : locked ? `Try again in ${secondsLeft}s` : "Create account"}
+        {register.isPending ? (claiming ? "Claiming account…" : "Creating account…") : locked ? `Try again in ${secondsLeft}s` : claiming ? "Claim account" : "Create account"}
       </Button>
     </form>
   );

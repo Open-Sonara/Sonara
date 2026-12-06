@@ -5,63 +5,14 @@ import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Suspense } from "react";
 import { AuthCard } from "@/components/auth/auth-card";
+import { InviteRegistration, signInLink } from "@/components/auth/invite-registration";
 import { RegisterForm } from "@/components/auth/register-form";
 import { Gate } from "@/components/layout/gate";
 import { CenteredCardSkeleton } from "@/components/layout/skeletons";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/states";
-import { authApi, systemApi } from "@/lib/api/endpoints";
+import { systemApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
-import { roleLabel } from "@/lib/auth/permissions";
-import { formatDateTime } from "@/lib/utils/format";
-
-const signInLink = (
-  <>
-    Already have an account?{" "}
-    <Link href="/login" className="font-medium text-foreground underline-offset-4 hover:underline">
-      Sign in
-    </Link>
-  </>
-);
-
-function InviteRegistration({ token }: { token: string }) {
-  const invite = useQuery({ queryKey: queryKeys.invite(token), queryFn: () => authApi.checkInvite(token), staleTime: Infinity });
-  if (invite.isPending) return <CenteredCardSkeleton />;
-  if (invite.isError) {
-    return (
-      <AuthCard title="Couldn’t check this invite" footer={signInLink}>
-        <ErrorState error={invite.error} onRetry={() => void invite.refetch()} />
-      </AuthCard>
-    );
-  }
-  if (!invite.data.valid) {
-    return (
-      <AuthCard
-        title="This invite isn’t valid"
-        description="The link may have expired, been revoked or already been used. Ask the person who invited you for a new link."
-        footer={signInLink}
-      >
-        <Button asChild variant="outline" className="w-full">
-          <Link href="/login">Go to sign in</Link>
-        </Button>
-      </AuthCard>
-    );
-  }
-  return (
-    <AuthCard
-      title="You’re invited to Sonara"
-      description={
-        <>
-          Create your account to join as <span className="font-medium text-foreground">{roleLabel(invite.data.role ?? "user")}</span>.
-          {invite.data.expires_at && <> This invite expires {formatDateTime(invite.data.expires_at)}.</>}
-        </>
-      }
-      footer={signInLink}
-    >
-      <RegisterForm inviteToken={token} presetEmail={invite.data.email} />
-    </AuthCard>
-  );
-}
 
 function OpenRegistration() {
   const info = useQuery({ queryKey: queryKeys.systemInfo, queryFn: systemApi.info, staleTime: 60_000 });

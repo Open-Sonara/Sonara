@@ -293,6 +293,7 @@ def test_registration_closed_by_default_and_invites(app: Any) -> None:
             "role": None,
             "email": None,
             "expires_at": None,
+            "claim": None,
         }
 
     with new_client(app) as again:

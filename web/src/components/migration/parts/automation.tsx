@@ -416,11 +416,17 @@ function TemplatePart({ plan, disabled, onSaved }: PlanPartProps) {
 
 // --- the parts ------------------------------------------------------------------------------------------------------
 
-/** Job page: automation held back during the migration, previewed and approved explicitly. */
-export const Followup: MigrationPart<JobPartProps> = { available: true, owner: "MC", heading: "Follow-up automation", Component: FollowupPart };
+/** Job page: automation held back during the migration, previewed and approved explicitly (approved imports and syncs). */
+export const Followup: MigrationPart<JobPartProps> = { available: true, owner: "MC", heading: "Follow-up automation", appliesTo: ({ job }) => hasFollowup(job), Component: FollowupPart };
 
-/** Job page: imported monitoring stays paused until reviewed, with request usage estimates. */
-export const MonitoringReview: MigrationPart<JobPartProps> = { available: true, owner: "MC", heading: "Imported monitoring", Component: MonitoringReviewPart };
+/** Job page: imported monitoring stays paused until reviewed, with request usage estimates (once the job stopped writing). */
+export const MonitoringReview: MigrationPart<JobPartProps> = {
+  available: true,
+  owner: "MC",
+  heading: "Imported monitoring",
+  appliesTo: ({ job }) => monitoringReviewable(job),
+  Component: MonitoringReviewPart,
+};
 
 /** Wizard steps `categories`/`matching`: collections, monitoring, quality profile and automation options. */
 export const MonitoringOptions: CategoryOptionsPart = {

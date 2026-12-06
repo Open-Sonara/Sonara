@@ -128,15 +128,20 @@ export function NotBuilt({ title, children, icon: Icon = Hammer }: { title: Reac
   );
 }
 
-/** A composition slot's panel (another builder's part), headed by the part's heading. */
+/**
+ * A composition slot's panel (another builder's part), headed by the part's heading. A part with nothing to say for
+ * what it's given renders nothing, and then the whole panel is hidden (no heading over an empty box).
+ */
 export function PartPanel({ heading, children }: { heading: string; children: ReactNode }) {
   const id = `part-${heading.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
-    <section aria-labelledby={id} className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4">
-      <h3 id={id} className="font-semibold">
+    <section aria-labelledby={id} className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4 has-[>[data-part-body]:empty]:hidden">
+      <h3 id={id} className="scroll-mt-6 font-semibold">
         {heading}
       </h3>
-      {children}
+      <div data-part-body className="grid min-w-0 gap-3">
+        {children}
+      </div>
     </section>
   );
 }
