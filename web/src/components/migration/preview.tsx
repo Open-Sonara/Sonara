@@ -14,8 +14,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { migrationApi, migrationKeys } from "@/lib/migration/api";
-import { CATEGORY_LABELS, type CategoryEstimate, type JobPreview, type JobView, type MigrationCategory } from "@/lib/migration/types";
+import { policyBody, startingPolicy } from "@/lib/migration/automation-choice";
+import { type AutomationPolicy, CATEGORY_LABELS, type CategoryEstimate, type JobPreview, type JobView, type MigrationCategory } from "@/lib/migration/types";
 import { formatBytes, formatRelativeTime } from "@/lib/utils/format";
+import { AutomationChoice } from "./automation-choice";
 import { SupportBadge } from "./shared";
 
 function count(value: number | null | undefined): string {
@@ -124,11 +126,17 @@ export function PreviewView({ preview }: { preview: JobPreview }) {
   );
 }
 
-/** Approve what the person saw; destructive steps need an administrator and an explicit confirmation. */
+/**
+ * Approve what the person saw, with what automations may do with the imported data (only what they may choose is
+ * offered; letting every automation react needs `migration.manage` and is only ever chosen here). Destructive steps
+ * need `migration.manage` and an explicit confirmation.
+ */
 export function ApprovalPanel({ job, preview, canManage, onApproved }: { job: JobView; preview: JobPreview; canManage: boolean; onApproved?: (job: JobView) => void }) {
   const queryClient = useQueryClient();
   const destructive = preview.preview.destructive.length > 0;
   const [confirmed, setConfirmed] = useState(false);
+  const [automation, setAutomation] = useState<AutomationPolicy>(() => startingPolicy(job.automation_policy, canManage ? ["suppress", "defer", "allow_selected", "allow_all"] : ["suppress", "defer", "allow_selected"]));
+  const policy = policyBody(automation);
   const [problems, setProblems] = useState<string[]>([]);
   const [stale, setStale] = useState(false);
   const refresh = () => {
@@ -136,7 +144,7 @@ export function ApprovalPanel({ job, preview, canManage, onApproved }: { job: Jo
     void queryClient.invalidateQueries({ queryKey: migrationKeys.overview });
   };
   const approve = useMutation({
-    mutationFn: () => migrationApi.approve(job.id, { preview_fingerprint: preview.fingerprint, confirm_destructive: destructive ? confirmed : undefined }),
+    mutationFn: () => migrationApi.approve(job.id, { preview_fingerprint: preview.fingerprint, confirm_destructive: destructive ? confirmed : undefined, automation_policy: policy ?? undefined }),
     onSuccess: (next) => {
       toast.success("Approved. The migration is starting.");
       setProblems([]);
@@ -166,7 +174,11 @@ export function ApprovalPanel({ job, preview, canManage, onApproved }: { job: Jo
     onError: (error) => toast.error(errorMessage(error)),
   });
   if (destructive && !canManage) {
-    return <p className="text-sm">This migration replaces or removes something, so an administrator must approve it.</p>;
+    return (
+      <p className="text-sm" data-testid="approval-needs-manage">
+        This preview replaces or removes something, and approving that needs the migration.manage permission. Change the plan so nothing is replaced (for playlists: merge, append or keep separate), then make the preview again.
+      </p>
+    );
   }
   return (
     <div className="grid gap-3" data-testid="approval-panel">
@@ -190,6 +202,7 @@ export function ApprovalPanel({ job, preview, canManage, onApproved }: { job: Jo
           </ul>
         </div>
       )}
+      <AutomationChoice value={automation} onChange={setAutomation} atApproval />
       {destructive && (
         <label className="flex items-start gap-2 text-sm">
           <Checkbox checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} className="mt-0.5" />
@@ -197,7 +210,7 @@ export function ApprovalPanel({ job, preview, canManage, onApproved }: { job: Jo
         </label>
       )}
       <div>
-        <Button onClick={() => approve.mutate()} disabled={approve.isPending || stale || (destructive && !confirmed)}>
+        <Button onClick={() => approve.mutate()} disabled={approve.isPending || stale || policy === null || (destructive && !confirmed)}>
           <Check aria-hidden /> Approve and start
         </Button>
       </div>

@@ -3,7 +3,8 @@ views with their allowed actions. The capability report and category estimates l
 (``adapters/base.py``: :class:`~sonara.services.migrate.adapters.base.CapabilityReport`,
 :class:`~sonara.services.migrate.adapters.base.CategoryEstimate`).
 
-Services return these; routers turn them into the Pydantic answers of ``schemas/migrate.py`` (same field names).
+Services return these; routers answer their ``to_json()`` as plain JSON (``schemas/migrate.py`` holds only the request
+bodies).
 """
 
 from __future__ import annotations
@@ -113,6 +114,13 @@ def stage_view(stage: MigrationJobStage) -> StageView:
 def open_reviews(db: Session, job_id: uuid.UUID) -> int:
     return int(db.scalar(select(func.count()).select_from(MigrationReviewItem).where(
         MigrationReviewItem.job_id == job_id, MigrationReviewItem.state.in_(REVIEW_OPEN))) or 0)  # fmt: skip
+
+
+def open_review_groups(db: Session, job_id: uuid.UUID) -> tuple[list[str], list[str]]:
+    """The categories and the kinds of a job's open review items (sorted, each once)."""
+    rows = db.execute(select(MigrationReviewItem.category, MigrationReviewItem.kind).where(
+        MigrationReviewItem.job_id == job_id, MigrationReviewItem.state.in_(REVIEW_OPEN)).distinct()).all()  # fmt: skip
+    return sorted({str(c) for c, _ in rows if c}), sorted({str(k) for _, k in rows if k})
 
 
 def job_view(db: Session, job: MigrationJob, *, with_stages: bool = True) -> JobView:

@@ -235,7 +235,7 @@ class MigrationUpload(UUIDPrimaryKey, CreatedAt, Base):
 class MigrationPlan(UUIDPrimaryKey, Timestamps, Base):
     """The wizard's server-side draft and the reusable configuration (§54.5, decisions §6). ``categories``:
     ``{category: {enabled, media_mode?, conflict?, options}}``; ``matching``: policies and thresholds;
-    ``metadata_policy``: ``{default, fields}``; ``automation_policy``: ``{mode, workflow_ids}`` (decisions §9);
+    ``metadata_policy``: ``{mode, fields, override_locks?}``; ``automation_policy``: ``{mode, workflow_ids}`` (decisions §9);
     ``sync``: ``{mode: manual|scheduled, interval_hours}`` (one-way, source to Sonara). ``wizard_step`` is the last
     completed wizard stage so a draft resumes. ``cutover_at`` records "Mark as cut over" (§54.34); it never touches the
     source. Validated by ``services/migrate/plans.py``; never holds credentials."""

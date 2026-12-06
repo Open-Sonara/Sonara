@@ -75,7 +75,7 @@ function Form({ initial }: { initial: MigrationSettings }) {
         </div>
       </Section>
       <Section id="migration-defaults" title="Defaults">
-        <FormField label="Automations while importing" hint="What new migration plans start with. Each plan can change it, and allowing every automation is only ever chosen at approval.">
+        <FormField label="Automations while importing" hint="What new migration plans start with. Each plan can change it or choose its owner’s workflows; letting every automation react is chosen only when approving, by someone with the migration.manage permission.">
           {(control) => (
             <SelectField
               {...control}
@@ -89,7 +89,7 @@ function Form({ initial }: { initial: MigrationSettings }) {
           )}
         </FormField>
         <div className="divide-y rounded-xl border px-4">
-          <SwitchRow title="Keep server credentials for later synchronizations" description="Pre-selects keeping the credential when an administrator connects a server source. Otherwise it’s deleted when the migration finishes." control={(c) => <Switch {...c} checked={values.keep_credentials_default} onCheckedChange={(v) => set("keep_credentials_default", v)} />} />
+          <SwitchRow title="Keep passwords for later synchronizations" description="Used when whoever connects a source leaves “Keep the credential” at “As this server does by default”. Off, a password is deleted when the migration finishes. API keys and tokens are kept either way, until the source is disconnected." control={(c) => <Switch {...c} checked={values.keep_credentials_default} onCheckedChange={(v) => set("keep_credentials_default", v)} />} />
         </div>
       </Section>
       <div>

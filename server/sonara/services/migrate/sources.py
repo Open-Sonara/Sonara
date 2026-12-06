@@ -139,7 +139,7 @@ def list_sources(db: Session, user: User, *, everyone: bool = False, include_dis
 
 
 def adapter_of(db: Session, source: MigrationSource) -> Adapter:
-    """The source's adapter (``NotSupported`` when its module adapter went away or it isn't built)."""
+    """The source's adapter (``NotSupported`` when its module adapter went away or it isn't available)."""
     return registry.get(source.adapter, db)
 
 
@@ -265,7 +265,7 @@ def create(
     rows' ownership; stores the credential encrypted. Doesn't contact the source (``test`` does)."""
     found = registry.get(adapter, db)
     if not found.built:
-        raise NotSupported(f"The {found.name} source isn't built yet on this server.",
+        raise NotSupported(f"The {found.name} source isn't available on this server.",
                            details={"feature": f"adapter:{found.id}"})  # fmt: skip
     if not registry.allowed(user, found):
         raise Forbidden("Only an administrator can connect this kind of source.")

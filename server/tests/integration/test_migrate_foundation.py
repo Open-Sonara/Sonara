@@ -198,14 +198,16 @@ def test_routes_need_migration_use_and_answer_not_supported_until_built(
     assert providers.status_code == 200, providers.text
     by_id = {p["id"]: p for p in providers.json()["items"]}
     assert by_id["files"]["available"] is True and by_id["files"]["allowed"] is True
-    assert by_id["test_unbuilt"]["available"] is False  # listed honestly as not built yet
+    assert by_id["test_unbuilt"]["available"] is False  # listed honestly as unavailable
+    assert by_id["test_unbuilt"]["reason"] == "Not available on this server."
     assert listener.get(f"{API}/migration/sources", params={"everyone": True}).status_code == 403
 
-    # a source type Sonara can't read is refused with the reason, an unbuilt one as not built yet
+    # a source type Sonara can't read is refused with the reason, an unfinished one as unavailable here
     r = listener.post(f"{API}/migration/sources", json={"adapter": "plex"})
     assert r.status_code in (403, 501), r.text
     r = listener.post(f"{API}/migration/sources", json={"adapter": "test_unbuilt"})
     assert r.status_code == 501 and r.json()["error"]["code"] == "not_supported", r.text
+    assert r.json()["error"]["message"].endswith("source isn't available on this server."), r.text
 
 
 def test_uploads_and_sources_are_private_to_their_owner(client: TestClient, app: Any) -> None:

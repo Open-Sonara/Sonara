@@ -15,14 +15,15 @@ from sonara.services.settings import MigrationSettings, get_group
 
 
 class NotSupported(CollectionsNotSupported):
-    """A part of Sonara Migration that isn't built on this server yet (API code ``not_supported``, HTTP 501). A
-    subclass of Collections' error, like Watch's and Quality's. Callers of another builder's function handle it
-    honestly: the route, step or page says the part is unavailable, never fakes it."""
+    """Something Sonara Migration can't do on this server (API code ``not_supported``, HTTP 501): a platform Sonara
+    can't read, a module source type whose module is off or no longer offers it, or a source type or category marked
+    unavailable. A subclass of Collections' error, like Watch's and Quality's. Callers handle it honestly: the route,
+    step or page says what is unavailable, never fakes it."""
 
 
-def not_built(feature: str) -> NoReturn:
-    """Raise :class:`NotSupported` for a part of Migration that isn't built yet (``details.feature`` names it)."""
-    raise NotSupported(f"{feature} isn't built yet.", details={"feature": feature})
+def unavailable(feature: str) -> NoReturn:
+    """Raise :class:`NotSupported` for something Migration can't do on this server (``details.feature`` names it)."""
+    raise NotSupported(f"{feature} isn't available on this server.", details={"feature": feature})
 
 
 class PreviewStale(SonaraError):
@@ -89,6 +90,6 @@ __all__ = [
     "PreviewStale",
     "SourceUnreachable",
     "UnreadableFile",
-    "not_built",
     "settings",
+    "unavailable",
 ]

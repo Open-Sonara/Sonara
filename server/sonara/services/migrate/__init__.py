@@ -9,7 +9,7 @@ monitoring and quality, and the existing jobs, events, Flow, notifications, temp
 
 Modules (``contracts.md`` in the phase folder lists every signature and who builds what):
 
-* ``base``: the "not built yet" error, settings, a page of results.
+* ``base``: the "not available on this server" error, the other shared errors, settings, a page of results.
 * ``categories``: the shared vocabulary (data categories, capability levels, report areas).
 * ``records``: normalized records every adapter yields.
 * ``adapters/``: the adapter protocol and registry, one module per source type.

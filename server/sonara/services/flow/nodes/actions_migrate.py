@@ -8,7 +8,10 @@ system workflow the person chosen in "For whom"), with the same checks: a person
 ``migration.manage`` every migration. Rules on top of the routes':
 
 * **Flow can never approve a migration** (MX57): there is no approve action, and "Start an approved migration" fails
-  with ``not_approved`` for a migration no person approved. Generating a preview writes nothing to the library.
+  with ``not_approved`` for a migration no person approved. Generating a preview writes nothing to the library. The
+  one standing approval is a sync a workflow requests for its owner's own plan: like a scheduled sync, the owner set
+  it up, so it is approved as them when its preview replaces or removes nothing (``sync.auto_approve``); anything
+  else waits for a person.
 * Nothing bypasses backups, limits or permissions: quality analysis goes through Quality's queue in bounded batches,
   replication through Storage's jobs (system workflows only, ``storage.manage``), suggestions land in the Discovery
   Inbox for the person to confirm.
@@ -16,7 +19,8 @@ system workflow the person chosen in "For whom"), with the same checks: a person
   ``migration.*`` events they cause later stay inside Flow's chain and depth limits.
 * **Test runs simulate** every action; nothing is created, started, paused or requested.
 
-A step that needs a source type this server hasn't built fails with ``not_supported`` and says which.
+A step whose source type this server can't use (a module source type whose module is off or no longer offers it)
+fails with ``not_supported`` and says which.
 The triggers (``migration.*``) are in ``triggers.py``; the ``migration`` entity and its condition fields in
 ``flow/entities.py`` and ``flow/fields.py`` (``services/migrate/flow.py``).
 """
@@ -327,10 +331,17 @@ class RequestSync(_PlanAction):
     label = "Request a migration sync"
     description = "Starts an incremental sync of a plan now: only what changed at the source since the last run is " \
                   "imported, and removals there never delete anything in Sonara. Scheduled workflows use it for " \
-                  "parallel migrations until cutover."  # fmt: skip
+                  "parallel migrations until cutover. For your own plan it runs like a scheduled sync: it starts " \
+                  "by itself when its preview replaces or removes nothing, otherwise it waits for your approval. " \
+                  "In a system workflow, or for someone else's plan, it always waits for a person. When a " \
+                  "migration of the source is already waiting or running, the step starts nothing and says so " \
+                  "(already_running)."  # fmt: skip
     icon = "refresh-cw"
     fields = (PLAN_JOB, SOURCE, AS_USER)
-    produces = JOB_OUT
+    produces = (
+        *JOB_OUT,
+        Produced("already_running", "boolean", "A migration of the source was already in progress"),
+    )
     emits = ("migration.created", "migration.sync_completed", *RUNS)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
@@ -339,12 +350,25 @@ class RequestSync(_PlanAction):
         )
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
+        from sonara.core.errors import Conflict
         from sonara.services.migrate import sync
 
         user = self.acting(ctx, config)
         plan = _plan(ctx, config, user)
+        busy = sync.active_job(ctx.db, plan.source_id) if plan.source_id else None
+        if busy is not None:
+            return _job_out(busy, already_running=True)
+        # a standing instruction only when the workflow's owner set it up for their own plan (never a system workflow)
+        mine = not ctx.is_system and ctx.owner is not None and ctx.owner.id == plan.owner_id == user.id
         with service_errors():
-            return _job_out(sync.request(ctx.db, plan, user))
+            try:
+                job = sync.request(ctx.db, plan, user, workflow_id=ctx.workflow.id if mine else None)
+            except Conflict as exc:
+                busy = sync.active_job(ctx.db, plan.source_id) if plan.source_id else None
+                if (exc.details or {}).get("reason") != "job_active" or busy is None:
+                    raise
+                return _job_out(busy, already_running=True)
+        return _job_out(job, already_running=False)
 
 
 @node

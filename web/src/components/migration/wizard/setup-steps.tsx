@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { AutomationChoice } from "@/components/migration/automation-choice";
 import { CapabilityReportView } from "@/components/migration/capability-report";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -21,8 +22,9 @@ import { api } from "@/lib/api/client";
 import { errorMessage } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { migrationApi, migrationKeys } from "@/lib/migration/api";
+import { policyBody, startingPolicy } from "@/lib/migration/automation-choice";
 import { type CategoryInfo, centerApi, centerKeys, isNotSupported } from "@/lib/migration/center";
-import { type CapabilityReport, CATEGORY_LABELS, type MigrationCategory, MIGRATION_CATEGORIES, type PlanView, PLAYLIST_CONFLICTS, type PlaylistConflict, type SourceView, type SupportLine } from "@/lib/migration/types";
+import { type AutomationPolicy, type CapabilityReport, CATEGORY_LABELS, type MigrationCategory, MIGRATION_CATEGORIES, type PlanView, PLAYLIST_CONFLICTS, type PlaylistConflict, type SourceView, type SupportLine } from "@/lib/migration/types";
 import { availableParts, categoryOptionsPart, PLAN_PARTS, SOURCE_PARTS } from "../parts";
 import { MediaModes, PathMappings } from "../parts/adopt";
 import { Template } from "../parts/automation";
@@ -254,10 +256,13 @@ export function MatchingStep({ plan, source, advance, busy }: StepProps) {
   const user = useCurrentUser();
   const canManage = useCanManage();
   const queryClient = useQueryClient();
-  const [conflict, setConflict] = useState<PlaylistConflict>(plan.playlist_conflict);
-  const [automation, setAutomation] = useState<"suppress" | "defer">(plan.automation_policy?.mode === "defer" ? "defer" : "suppress");
+  // replacing is destructive: only someone who can approve it (`migration.manage`) is offered it, as the server checks
+  const conflicts = PLAYLIST_CONFLICTS.filter((c) => c !== "replace" || canManage);
+  const [conflict, setConflict] = useState<PlaylistConflict>(conflicts.includes(plan.playlist_conflict) ? plan.playlist_conflict : "separate");
+  const [automation, setAutomation] = useState<AutomationPolicy>(() => startingPolicy(plan.automation_policy, ["suppress", "defer", "allow_selected"]));
   const parts = availableParts(PLAN_PARTS, user).filter((p) => p === Matching);
   const playlists = plan.categories.playlists?.enabled !== undefined && plan.categories.playlists.enabled !== false;
+  const policy = policyBody(automation);
   return (
     <div className="grid gap-4">
       {parts.map((part) => (
@@ -266,24 +271,12 @@ export function MatchingStep({ plan, source, advance, busy }: StepProps) {
         </PartPanel>
       ))}
       {playlists && (
-        <FormField label="When a playlist with the same name already exists" hint="Replacing needs an administrator’s approval and is listed in the preview.">
-          {(control) => <SelectField {...control} value={conflict} onValueChange={setConflict} options={PLAYLIST_CONFLICTS.map((c) => ({ value: c, label: CONFLICT_LABELS[c] }))} />}
+        <FormField label="When a playlist with the same name already exists" hint={canManage ? "Replacing is listed in the preview, and you confirm it when approving." : undefined}>
+          {(control) => <SelectField {...control} value={conflict} onValueChange={setConflict} options={conflicts.map((c) => ({ value: c, label: CONFLICT_LABELS[c] }))} />}
         </FormField>
       )}
-      <FormField label="Automations while importing" hint="Imported playlists, likes and plays could otherwise start workflows, notifications and downloads. Allowing every automation can only be chosen when approving.">
-        {(control) => (
-          <SelectField
-            {...control}
-            value={automation}
-            onValueChange={setAutomation}
-            options={[
-              { value: "suppress", label: "Hold them back: nothing reacts to imported data" },
-              { value: "defer", label: "Hold them back and offer them for approval afterwards" },
-            ]}
-          />
-        )}
-      </FormField>
-      <Continue busy={busy} onClick={() => advance({ ...(playlists ? { playlist_conflict: conflict } : {}), automation_policy: { mode: automation } })} />
+      <AutomationChoice value={automation} onChange={setAutomation} atApproval={false} />
+      <Continue busy={busy} disabled={policy === null} onClick={() => policy && advance({ ...(playlists ? { playlist_conflict: conflict } : {}), automation_policy: policy })} />
     </div>
   );
 }

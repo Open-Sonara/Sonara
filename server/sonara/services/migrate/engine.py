@@ -17,7 +17,8 @@ review: a job with a failed or review item never ends ``completed``, MX62) or ``
 ``apply`` (writes one batch), optional ``fetch`` (default: the adapter's ``iter_records``, or ``changes_since`` for a
 sync with a checkpoint), ``match`` (default: none), ``media``/``verify`` (extra steps after the records), ``finish``
 (once per user at the end) and ``rollback`` (MP's rollback calls it with the category's journal entries). A category
-without a handler is "not built yet": its preview line says so and its stage is skipped, never faked.
+without a registered handler isn't available on this server: its preview line says so and its stage is skipped, never
+faked.
 
 **Stages and checkpoints.** Each category has the stages ``fetch``, ``match`` and ``apply`` (advanced together, batch by
 batch) plus ``media``/``verify`` when it has them. Records are handled in batches of at most ``migration.batch_size``
@@ -86,7 +87,7 @@ from sonara.services.migrate.adapters.base import (
 from sonara.services.migrate.base import NotSupported, PreviewStale, SourceUnreachable, safe_message, settings
 from sonara.services.migrate.categories import CATEGORIES, INFO, position
 from sonara.services.migrate.records import record_key
-from sonara.services.migrate.views import STAGE_COUNTERS, PreviewSection, open_reviews
+from sonara.services.migrate.views import STAGE_COUNTERS, PreviewSection, open_review_groups, open_reviews
 from sonara.services.settings import MigrationSettings
 from sonara.worker import dispatch
 
@@ -109,8 +110,7 @@ FAILURES_KEPT = 500
 PREVIEW_VERSION = 1
 PIPELINE = ("fetch", "match", "apply")
 STAGE_DONE = ("completed", "completed_with_errors", "failed", "skipped", "cancelled")
-# builder modules that register category handlers and approval checks when imported (the stubs register nothing
-# until built)
+# the modules that register category handlers and approval checks when they're imported
 HANDLER_MODULES = ("accounts", "adoption", "media", "estimates", "identity", "metadata", "references", "playlists",
                    "smart", "personal", "history", "aggregates", "monitoring", "quality", "automation", "bundles",
                    "users")  # fmt: skip
@@ -329,7 +329,7 @@ def _load_handlers() -> None:
 
 
 def handler_for(category: str) -> CategoryHandler | None:
-    """The registered handler of a category (None: not built yet)."""
+    """The registered handler of a category (None: this server can't import it)."""
     _load_handlers()
     return _HANDLERS.get(category)
 
@@ -341,7 +341,7 @@ def handlers() -> dict[str, CategoryHandler]:
 
 def approval_check(fn: ApprovalCheck) -> ApprovalCheck:
     """Register a re-validation run at approval: returns plain problems (empty: fine). MA registers storage space and
-    quotas, MS source reachability; a check that isn't built (``NotSupported``) is skipped. Register at import of a
+    quotas, MS source reachability; a check that raises ``NotSupported`` (its part unavailable here) is skipped. Register at import of a
     module listed in :data:`HANDLER_MODULES` (they're imported before approval runs the checks)."""
     _APPROVAL_CHECKS.append(fn)
     return fn
@@ -564,7 +564,7 @@ def _estimate(db: Session, job: MigrationJob, plan: MigrationPlan, source: Migra
         )
     handler = handler_for(category)
     if handler is None:
-        return CategoryEstimate(category=category, unavailable=f"Importing {label.lower()} isn't built yet on this "
+        return CategoryEstimate(category=category, unavailable=f"Importing {label.lower()} isn't available on this "
                                                                "server.")  # fmt: skip
     pctx = PreviewContext(db=db, job=job, plan=plan, source=source, adapter=adapter, adapter_ctx=actx,
                           category=category, options=plans.options(plan, category), users=users, capability=support,
@@ -596,7 +596,8 @@ def _preview(db: Session, job: MigrationJob) -> None:
     adapter = sources.adapter_of(db, source)
     if not adapter.built:
         raise NotSupported(
-            f"The {adapter.name} source isn't built yet.", details={"feature": f"adapter:{adapter.id}"}
+            f"The {adapter.name} source isn't available on this server.",
+            details={"feature": f"adapter:{adapter.id}"},
         )
     owner = db.get(User, job.owner_id) if job.owner_id else None
     actx = sources.context(db, source, user_id=job.owner_id)
@@ -652,11 +653,12 @@ def _preview(db: Session, job: MigrationJob) -> None:
                  "unmatched": totals.get("unmatched", 0), "conflicts": totals.get("conflicts", 0),
                  "unsupported": len(unsupported), "destructive": len(destructive), "expires_at": expires},
                 source=source)  # fmt: skip
-    if job.kind == "sync" and ((job.params or {}).get("sync") or {}).get("scheduled"):
+    if job.kind == "sync":
         from sonara.services.migrate import sync
 
-        # a scheduled sync's standing approval, wherever its preview ran (a person decides what it can't approve)
-        if sync.auto_approve(db, job) == "started":
+        # a scheduled or workflow sync's standing approval, wherever its preview ran (a person decides what it can't
+        # approve)
+        if sync.standing(job) and sync.auto_approve(db, job) == "started":
             return
     events.notify(db, job, "preview_ready", name=plan.name)
     events.job_changed(db, job)
@@ -706,7 +708,8 @@ def check_fresh(db: Session, job: MigrationJob, plan: MigrationPlan, source: Mig
 
 def can_approve(user: User, job: MigrationJob, source: MigrationSource) -> bool:
     """Personal sources: their owner (``migration.use``), administrators included; everything else:
-    ``migration.manage``. Flow never approves (there is no Flow action for it, MX57)."""
+    ``migration.manage``. No workflow approves (there is no Flow action for it, MX57); a sync a workflow requests for
+    its owner's own plan is approved as that owner under the scheduled-sync rules (``sync.auto_approve``)."""
     if source.scope == "personal":
         return job.owner_id == user.id == source.owner_id and user.has_permission("migration.use")
     return user.has_permission("migration.manage")
@@ -762,6 +765,12 @@ def approve(db: Session, job: MigrationJob, by: User, *, confirm_destructive: bo
     destructive = list((job.preview or {}).get("destructive") or [])
     if destructive:
         if not by.has_permission("migration.manage"):
+            if (
+                source.scope == "personal"
+            ):  # its owner is the only approver (plans refuse such choices: legacy plans)
+                raise Forbidden("This migration replaces or removes something, which needs an administrator, and only "
+                                "you can approve migrations from your own accounts: change the plan so nothing is "
+                                "replaced and preview it again.")  # fmt: skip
             raise Forbidden("This migration replaces or removes something: an administrator must approve it.")
         if not confirm_destructive:
             raise ValidationFailed({"confirm_destructive": ["confirm the operations that replace or remove "
@@ -1333,7 +1342,7 @@ def _run_categories(db: Session, job: MigrationJob) -> str:
         handler = handler_for(category)
         label = INFO[category].label if category in INFO else category
         if handler is None:
-            _skip(db, job, list(mine.values()), f"Importing {label.lower()} isn't built yet on this server.")
+            _skip(db, job, list(mine.values()), f"Importing {label.lower()} isn't available on this server.")
             db.commit()
             continue
         support = report.get(category) if report is not None else Support("unknown", "Not checked.")
@@ -1376,11 +1385,11 @@ def _too_many_running(db: Session, job: MigrationJob) -> bool:
 
 def _park(db: Session, job: MigrationJob, reason: str, retry_at: datetime | None, detail: str | None) -> None:
     """Park a job ``waiting``. The hook event (and, for a limit, the notification) goes out only when the wait is new:
-    a step polling the same wait again (a storage copy, a scan, a full location) parks silently (``intent.parked``,
-    cleared by :func:`wake` and :func:`resume`)."""
+    a step polling the same wait again (a storage copy whose progress moved on, a scan, a full location) parks
+    silently, whatever its detail says now (``intent.parked``, cleared by :func:`wake` and :func:`resume`)."""
     text_ = safe_message(detail, 300) if detail else None
     intent = dict(job.intent or {})
-    same = intent.get("parked") == {"reason": reason, "detail": text_}
+    same = (intent.get("parked") or {}).get("reason") == reason
     job.state, job.waiting_for, job.next_attempt_at, job.worker_id = "waiting", reason, retry_at, None
     intent["parked"] = {"reason": reason, "detail": text_}
     if text_:
@@ -1549,8 +1558,10 @@ def _finalize(db: Session, job: MigrationJob) -> str:
         removed = int(
             (job.counters or {}).get("removed_at_source", 0)
         )  # reports.build counts them at finalize
-        events.emit(db, "migration.sync_completed", job, {"imported": payload["imported"], "updated": 0,
-                                                          "removed_at_source": removed}, source=source)  # fmt: skip
+        # updated: what already existed in Sonara and took the source's changes (the stages' "merged" counter)
+        events.emit(db, "migration.sync_completed", job,
+                    {"imported": payload["imported"], "updated": int(totals.get("merged", 0)),
+                     "removed_at_source": removed}, source=source)  # fmt: skip
     if job.kind == "rollback":
         pass  # MP's runner sends migration.rollback_completed with its counts
     elif job.kind == "export_bundle":
@@ -1579,7 +1590,9 @@ def _finalize(db: Session, job: MigrationJob) -> str:
                     source=source)  # fmt: skip
         events.notify(db, job, "failed")
     if reviews and state != "failed":
-        events.emit(db, "migration.match_required", job, {"review_items": reviews}, source=source)
+        categories, kinds = open_review_groups(db, job.id)
+        events.emit(db, "migration.match_required", job,
+                    {"review_items": reviews, "categories": categories, "kinds": kinds}, source=source)  # fmt: skip
     events.job_changed(db, job)
     events.progress(db, job, final=True)
     return state

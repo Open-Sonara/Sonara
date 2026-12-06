@@ -19,7 +19,9 @@ workflows of one server and ``allow_all`` is only ever chosen by the person appr
 Applying one (:func:`create_draft`, from the templates page) makes a **draft plan without a source** (``wizard_step``
 ``source``; the person picks or connects the source in the wizard, which keeps ``template_ref``); applying one to an
 existing draft (:func:`apply_template`, ``POST /migration/plans/{id}/template``) replaces its configuration with the
-preset's, checked against the plan's source and what the person may do (``plans.validate_categories``).
+preset's, checked against the plan's source and what the person may do (``plans.validate_categories``). Someone
+without ``migration.manage`` gets ``separate`` for a preset's ``replace`` playlist conflict: only an administrator
+could approve replacing playlists (``plans.may_replace``).
 """
 
 from __future__ import annotations
@@ -294,8 +296,9 @@ def _personal_categories(
     user: User, categories: dict[str, Any], *, personal_source: bool = False
 ) -> dict[str, Any]:
     """The preset's categories the person may plan: everything for ``migration.manage`` (with a server source or no
-    source yet); else personal categories only (the others are kept off, so the plan stays valid)."""
-    from sonara.services.migrate.plans import MANAGE_ONLY
+    source yet); else personal categories only (the others are kept off, so the plan stays valid). Without
+    ``migration.manage`` a category's ``replace`` conflict is dropped too (approving it needs an administrator)."""
+    from sonara.services.migrate.plans import MANAGE_ONLY, may_replace
 
     if user.has_permission("migration.manage") and not personal_source:
         return categories
@@ -303,10 +306,20 @@ def _personal_categories(
     for category, item in categories.items():
         allowed = category in PERSONAL_CATEGORIES and category not in MANAGE_ONLY
         entry = {k: v for k, v in item.items() if k != "media_mode"}
+        if entry.get("conflict") == "replace" and not may_replace(user):
+            entry.pop("conflict")
         if not allowed:
             entry["enabled"] = False
         out[category] = entry
     return out
+
+
+def _playlist_conflict(user: User, value: str) -> str:
+    """The preset's playlist conflict, or ``separate`` instead of ``replace`` for someone who couldn't have it
+    approved (``plans.may_replace``), so the plan stays valid."""
+    from sonara.services.migrate.plans import may_replace
+
+    return "separate" if value == "replace" and not may_replace(user) else value
 
 
 def create_draft(db: Session, user: User, data: dict[str, Any], *, name: str, ref: str | None = None
@@ -326,7 +339,7 @@ def create_draft(db: Session, user: User, data: dict[str, Any], *, name: str, re
                          categories=_personal_categories(user, settings["categories"]),
                          media_mode=settings["media_mode"] if manage else None,
                          matching=dict(settings["matching"]), metadata_policy=settings["metadata_policy"],
-                         playlist_conflict=settings["playlist_conflict"],
+                         playlist_conflict=_playlist_conflict(user, settings["playlist_conflict"]),
                          automation_policy=plans.validate_automation(db, user, settings["automation_policy"]),
                          sync=settings["sync"], state="draft",
                          template_ref=plain_text(ref, 200) if ref else None)  # fmt: skip
@@ -353,7 +366,7 @@ def apply_template(db: Session, user: User, plan: MigrationPlan, data: dict[str,
         plan.media_mode = settings["media_mode"] if manage else None
         plan.matching = dict(settings["matching"])
         plan.metadata_policy = settings["metadata_policy"]
-        plan.playlist_conflict = settings["playlist_conflict"]
+        plan.playlist_conflict = _playlist_conflict(user, settings["playlist_conflict"])
         plan.automation_policy = plans.validate_automation(db, user, settings["automation_policy"])
         plan.sync = settings["sync"]
         plan.template_ref = plain_text(ref, 200) if ref else plan.template_ref
@@ -367,7 +380,7 @@ def apply_template(db: Session, user: User, plan: MigrationPlan, data: dict[str,
     media_mode = settings["media_mode"] if user.has_permission("migration.manage") else None
     return plans.update(db, user, plan, mode=settings["mode"], categories=categories, media_mode=media_mode,
                         matching=dict(settings["matching"]), metadata_policy=settings["metadata_policy"],
-                        playlist_conflict=settings["playlist_conflict"],
+                        playlist_conflict=_playlist_conflict(user, settings["playlist_conflict"]),
                         automation_policy=settings["automation_policy"], sync=settings["sync"],
                         template_ref=ref)  # fmt: skip
 

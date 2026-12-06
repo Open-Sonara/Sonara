@@ -10,6 +10,12 @@ library-wide tags, other people's data (user mappings) and server sources need `
 source is planned only by its owner, administrators included, and imports only into that account: another person's
 data comes in only through a server source and an explicit user mapping (decisions §2/§17).
 
+Only what can be approved is offered. Replacing existing playlists (``playlist_conflict`` or a category's
+``conflict`` ``replace``) is destructive, so approving it needs ``migration.manage``; a personal source's migration
+is approved only by its owner, so someone without ``migration.manage`` can't choose it (422 on the field). Letting
+every automation react (``automation_policy`` ``allow_all``) reaches other people's and system workflows, modules
+and webhooks, so it needs ``migration.manage`` too, as replaying deferred events into those workflows does.
+
 The preview fingerprint covers :func:`config_document` (everything that changes what a run would do), so changing a
 plan after its preview makes the preview stale. User mappings are never made automatically from names (MX45): the
 wizard may suggest, an administrator confirms; the logic for creating accounts and claim invitations is MX's
@@ -62,6 +68,11 @@ MAX_WORKFLOWS = 50
 MANAGE_ONLY = ("users", "media", "storage", "library", "metadata", "artwork", "tags", "quality_profiles", "automation",
                "settings", "music_videos", "lyrics")  # fmt: skip
 TAGS_PERSONAL_REASON = "Tags are shared by everyone on this server, so only an administrator can import them."
+REPLACE_REASON = ("Replacing needs an administrator, and only you can approve migrations from your own accounts: "
+                  "choose merge, append or keep separate.")  # fmt: skip
+ALLOW_ALL_REASON = ("Letting every automation react to imported data reaches other people's and the server's "
+                    "workflows, modules and webhooks, so only an administrator can choose it: choose your own "
+                    "workflows, or hold them back.")  # fmt: skip
 
 
 def can_see(user: User, plan: MigrationPlan) -> bool:
@@ -100,10 +111,18 @@ def _manage(user: User) -> bool:
     return user.has_permission("migration.manage")
 
 
+def may_replace(user: User) -> bool:
+    """Whether the person may choose an operation that replaces something (playlist conflicts ``replace``). Approving
+    a destructive step needs ``migration.manage`` (``engine.approve``) and a personal source's migration is approved
+    only by its owner (``engine.can_approve``), so the person planning it needs ``migration.manage``; server sources
+    are planned by managers only. Offering it to anyone else would make a migration nobody can approve."""
+    return _manage(user)
+
+
 def validate_categories(user: User, source: MigrationSource, raw: dict[str, Any] | None) -> dict[str, Any]:
     """``categories`` normalized: known categories only, each ``{enabled, media_mode?, conflict?, options}``; refuses
     what the person may not import (personal sources and people without ``migration.manage``: personal categories
-    only; media modes need ``migration.manage``)."""
+    only; media modes and the ``replace`` conflict need ``migration.manage``)."""
     out: dict[str, Any] = {}
     errors: dict[str, list[str]] = {}
     personal_only = source.scope == "personal" or not _manage(user)
@@ -132,6 +151,9 @@ def validate_categories(user: User, source: MigrationSource, raw: dict[str, Any]
             if item["conflict"] not in PLAYLIST_CONFLICTS:
                 errors[f"categories.{category}.conflict"] = [f"one of {', '.join(PLAYLIST_CONFLICTS)}"]
                 continue
+            if item["conflict"] == "replace" and not may_replace(user):
+                errors[f"categories.{category}.conflict"] = [REPLACE_REASON]
+                continue
             entry["conflict"] = item["conflict"]
         _json_size(f"categories.{category}.options", entry["options"])
         out[category] = entry
@@ -142,11 +164,14 @@ def validate_categories(user: User, source: MigrationSource, raw: dict[str, Any]
 
 def validate_automation(db: Session, user: User, raw: dict[str, Any] | None) -> dict[str, Any]:
     """``{mode, workflow_ids}``: a policy of decisions §9; ``allow_selected`` lists workflows the person owns (or,
-    for managers, any). ``approved`` is never taken from a plan: only the approval sets it."""
+    for managers, any); ``allow_all`` needs ``migration.manage`` (it reaches every workflow, module and webhook).
+    ``approved`` is never taken from a plan: only the approval sets it."""
     raw = dict(raw or {})
     mode = raw.get("mode") or "suppress"
     if mode not in MIGRATION_POLICIES:
         raise ValidationFailed({"automation_policy.mode": [f"one of {', '.join(MIGRATION_POLICIES)}"]})
+    if mode == "allow_all" and not _manage(user):
+        raise ValidationFailed({"automation_policy.mode": [ALLOW_ALL_REASON]})
     workflow_ids: list[str] = []
     if mode == "allow_selected":
         ids = raw.get("workflow_ids") or []
@@ -299,6 +324,8 @@ def _apply(db: Session, user: User, plan: MigrationPlan, source: MigrationSource
     if "playlist_conflict" in fields:
         if fields["playlist_conflict"] not in PLAYLIST_CONFLICTS:
             raise ValidationFailed({"playlist_conflict": [f"one of {', '.join(PLAYLIST_CONFLICTS)}"]})
+        if fields["playlist_conflict"] == "replace" and not may_replace(user):
+            raise ValidationFailed({"playlist_conflict": [REPLACE_REASON]})
         plan.playlist_conflict = fields["playlist_conflict"]
     if "automation_policy" in fields:
         plan.automation_policy = validate_automation(db, user, fields["automation_policy"])
@@ -452,7 +479,8 @@ def touch(plan: MigrationPlan, when: datetime | None = None) -> None:
     plan.updated_at = when or utcnow()
 
 
-__all__ = ["MANAGE_ONLY", "METADATA_POLICIES", "PLAN_STATES", "SYNC_MODES", "WIZARD_STEPS", "archive", "can_see",
-           "config_document", "create", "delete_user_mapping", "enabled_categories", "fingerprint", "get_for",
-           "list_plans", "options", "out", "set_user_mapping", "update", "user_mappings", "validate_automation",
-           "validate_categories", "validate_metadata_policy", "validate_sync"]  # fmt: skip
+__all__ = ["ALLOW_ALL_REASON", "MANAGE_ONLY", "METADATA_POLICIES", "PLAN_STATES", "REPLACE_REASON", "SYNC_MODES",
+           "WIZARD_STEPS", "archive", "can_see", "config_document", "create", "delete_user_mapping",
+           "enabled_categories", "fingerprint", "get_for", "list_plans", "may_replace", "options", "out",
+           "set_user_mapping", "update", "user_mappings", "validate_automation", "validate_categories",
+           "validate_metadata_policy", "validate_sync"]  # fmt: skip

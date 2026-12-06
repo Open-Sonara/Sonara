@@ -184,7 +184,8 @@ def _step_source(db: Session, user: User, plan: MigrationPlan, data: dict[str, A
     adapter = registry.get(adapter_id, db)  # NotSupported (with the reason) for sources Sonara can't read
     if not adapter.built:
         raise NotSupported(
-            f"The {adapter.name} source isn't built yet.", details={"feature": f"adapter:{adapter.id}"}
+            f"The {adapter.name} source isn't available on this server.",
+            details={"feature": f"adapter:{adapter.id}"},
         )
     if not registry.allowed(user, adapter):
         raise Forbidden("Only an administrator can migrate from this kind of source.")
@@ -248,7 +249,8 @@ def _require_source(db: Session, plan: MigrationPlan) -> MigrationSource:
 
 
 def category_problems(db: Session, plan: MigrationPlan, wanted: list[str]) -> dict[str, list[str]]:
-    """Why enabled categories can't run: not offered by the source (with its reason), or not built on this server."""
+    """Why enabled categories can't run: not offered by the source (with its reason), or not available on this
+    server."""
     from sonara.services.migrate import engine
 
     report = _report(_source(db, plan))
@@ -262,7 +264,7 @@ def category_problems(db: Session, plan: MigrationPlan, wanted: list[str]) -> di
             ]
         elif engine.handler_for(category) is None:
             problems[f"categories.{category}"] = [
-                f"Importing {label.lower()} isn't built yet on this server."
+                f"Importing {label.lower()} isn't available on this server."
             ]
     return problems
 
