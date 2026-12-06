@@ -688,8 +688,11 @@ export const MediaModes: MigrationPart<PlanPartProps> = { available: true, owner
 /** Source page and wizard step `libraries`: where the source's paths are in Sonara (administrators). */
 export const PathMappings: MigrationPart<SourcePartProps> = { available: true, owner: "MA", heading: "Path mappings", permission: "migration.manage", Component: PathMappingsPart };
 
-/**
- * Job page: the media side of a job (libraries adopted, scans, copies, replication held back). Not in `JOB_PARTS` yet:
- * MX composes it (it renders nothing for a job without audio files).
- */
-export const MediaResult: MigrationPart<JobPartProps> = { available: true, owner: "MA", heading: "Audio files", Component: MediaResultPart };
+/** Job page: the media side of a job (libraries adopted, scans, copies, replication held back), on jobs with audio files. */
+export const MediaResult: MigrationPart<JobPartProps> = {
+  available: true,
+  owner: "MA",
+  heading: "Audio files",
+  appliesTo: ({ job }) => job.stages.some((s) => s.stage === "media"),
+  Component: MediaResultPart,
+};

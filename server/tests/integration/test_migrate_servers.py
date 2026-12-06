@@ -77,14 +77,6 @@ def _person(admin: ApiClient, name: str, role: str = "user") -> None:
 
 
 @pytest.fixture
-def server_routes(app: Any) -> None:
-    """The MS router (the lead registers it in ``api/v1/__init__.py`` at merge)."""
-    from sonara.api.v1 import migrate_servers
-
-    app.include_router(migrate_servers.router, prefix=API)
-
-
-@pytest.fixture
 def writers() -> Iterator[dict[str, list[tuple[str, Any, Any]]]]:
     """Stand-ins for the other builders' category handlers (ML, MH, MC): they record what reached them
     ``(source user, Sonara user, record)`` and count it imported. ``writers["pause"]`` pauses the job once."""
@@ -310,7 +302,7 @@ def test_jellyfin_accounts_go_to_the_mapped_sonara_accounts_with_one_key(
 
 
 def test_plex_sign_in_stores_the_token_without_showing_it(
-    client: TestClient, app: Any, db: Session, server_routes: None, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, app: Any, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin_api = complete_setup(client)
     fake = plex_server(monkeypatch)
@@ -421,7 +413,7 @@ def _spotify_account(db: Session, user: User, scopes: tuple[str, ...]) -> Provid
 
 
 def test_spotify_asks_for_library_access_only_for_a_migration_and_reads_what_spotify_serves(
-    client: TestClient, db: Session, server_routes: None, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin_api = complete_setup(client)
     assert (
@@ -540,7 +532,7 @@ class FakeTidal:
 
 
 def test_tidal_favorites_need_collection_access_and_follow_cursor_pages(
-    client: TestClient, db: Session, server_routes: None, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin_api = complete_setup(client)
     cfg = get_settings()

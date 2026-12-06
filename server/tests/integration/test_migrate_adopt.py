@@ -61,19 +61,6 @@ SONGS = (("Artist A/Album/01 One.mp3", "One", "Artist A"), ("Artist A/Album/02 T
 
 
 @pytest.fixture
-def app(db_clean: None) -> Any:
-    """The app with MA's router mounted (the lead registers it in ``api/v1/__init__.py`` at the merge)."""
-    from sonara.api.v1 import migrate_adopt
-    from sonara.main import create_app
-
-    application = create_app()
-    paths_now = {getattr(r, "path", "") for r in application.routes}
-    if f"{API}/migration/jobs/{{job_id}}/media" not in paths_now:
-        application.include_router(migrate_adopt.router, prefix=API)
-    return application
-
-
-@pytest.fixture
 def admin(client: TestClient) -> ApiClient:
     return complete_setup(client)
 
@@ -487,6 +474,7 @@ def test_copy_goes_through_a_verified_storage_job_and_rolls_back_without_touchin
 
     # rollback: the preview says what happens; then the copies go, the files come back, the library is removed
     entries = journal.entries(db, job.id)
+    adopted_id = adopted.id
     dry = media._rollback(db, job, entries, True)
     assert entry.id in dry.reverted and any("go back where they were" in n for n in dry.notes)
     assert (
@@ -501,10 +489,9 @@ def test_copy_goes_through_a_verified_storage_job_and_rolls_back_without_touchin
     assert storage_migration.run_rollback(sjob.id) == "rolled_back"
     db.expire_all()
     rolled = db.get(StorageMigrationJob, sjob.id)
-    assert rolled is not None
-    media.on_storage_job_finished(db, rolled)  # what storage.jobs.common.finish calls once wired (merge seam)
-    db.commit()
-    assert db.get(LibraryRoot, adopted.id) is None
+    assert rolled is not None and rolled.state == "rolled_back"
+    # Storage's finish told the migration, which removed the library it had created
+    assert db.get(LibraryRoot, adopted_id) is None
     db.expire_all()
     assert db.get(MigrationJournalEntry, root_entry.id).revert_state == "reverted"  # type: ignore[union-attr]
     assert not list(disk["path"].rglob("*.mp3"))  # the copies Sonara made are gone

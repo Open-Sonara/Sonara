@@ -630,6 +630,7 @@ def finish(db: Session, job: JobModel) -> None:
         db.get(StorageLocation, job.destination_location_id) if job.destination_location_id else None
     )
     name = job.name or ("Migration" if kind.name == "migration" else "Replication")
+    _tell_sonara_migration(db, job, kind.name)
     if job.state == "rolled_back":
         notify_admins(db, "Migration rolled back", f"“{name}”: files were put back where they were.",
                       data={"job_id": str(job.id), "kind": kind.name}, group_key=f"storage-job:{job.id}")  # fmt: skip
@@ -641,6 +642,18 @@ def finish(db: Session, job: JobModel) -> None:
         _collections_after(db, job, kind.name)
     _wake_waiting(db, kind, exclude=job.id)
     _next_batch(db, job)
+
+
+def _tell_sonara_migration(db: Session, job: JobModel, kind: str) -> None:
+    """A storage migration a Sonara Migration job started (``origin.migration_job_id``) finished: wake that job, and
+    after a rollback let it remove the libraries it created (in a savepoint: it never fails this job)."""
+    origin = getattr(job, "origin", None)
+    if kind != "migration" or not isinstance(origin, dict) or not origin.get("migration_job_id"):
+        return
+    from sonara.services.migrate import media as migration_media
+
+    with db.begin_nested():
+        migration_media.on_storage_job_finished(db, job)  # type: ignore[arg-type]
 
 
 def _wake_waiting(db: Session, kind: JobKind, *, exclude: uuid.UUID | None = None) -> None:

@@ -278,7 +278,9 @@ def _apply(db: Session, user: User, plan: MigrationPlan, source: MigrationSource
         plan.media_mode = value
     if "matching" in fields:
         _json_size("matching", fields["matching"])
-        plan.matching = dict(fields["matching"] or {})
+        from sonara.services.migrate.identity import validate_matching
+
+        plan.matching = validate_matching(fields["matching"])
     if "metadata_policy" in fields:
         plan.metadata_policy = validate_metadata_policy(fields["metadata_policy"])
     if "playlist_conflict" in fields:

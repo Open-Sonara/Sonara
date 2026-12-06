@@ -69,16 +69,6 @@ SOURCE_USERS = [
 ]
 
 
-@pytest.fixture
-def app(app: Any) -> Any:
-    """The application with the center's router (``api/v1/migrate_center``) mounted, as the merge registers it."""
-    from sonara.api.v1 import migrate_center
-
-    if not any(getattr(route, "path", None) == f"{API}/migration/categories" for route in app.routes):
-        app.include_router(migrate_center.router, prefix=API)
-    return app
-
-
 class _Server(BaseAdapter):
     """A server source with four accounts that never contacts anything."""
 

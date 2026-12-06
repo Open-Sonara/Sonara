@@ -61,6 +61,8 @@ export interface MigrationPart<P> {
   heading: string;
   /** Shown only to people with this permission (besides `migration.use`). */
   permission?: Permission;
+  /** Shown only where this holds (e.g. a job part about audio files on jobs that have a media stage). */
+  appliesTo?: (props: P) => boolean;
   Component: ComponentType<P>;
 }
 

@@ -6,7 +6,7 @@
 import type { User } from "@/lib/api/types";
 import { hasPermission } from "@/lib/auth/permissions";
 import type { MigrationCategory } from "@/lib/migration/types";
-import { MediaModes, PathMappings } from "./adopt";
+import { MediaModes, MediaResult, PathMappings } from "./adopt";
 import { Followup, MonitoringOptions, MonitoringReview, Template } from "./automation";
 import { HistoryOptions } from "./history";
 import { Matching } from "./identity";
@@ -21,7 +21,7 @@ export const PLAN_PARTS: readonly MigrationPart<PlanPartProps>[] = [Template, Me
 /** Options per category (wizard `categories` and `matching` steps). */
 export const CATEGORY_OPTION_PARTS: readonly CategoryOptionsPart[] = [LibraryOptions, HistoryOptions, MonitoringOptions];
 /** The job page, in this order. */
-export const JOB_PARTS: readonly MigrationPart<JobPartProps>[] = [Report, Followup, MonitoringReview, SmartCompatibility, Rollback];
+export const JOB_PARTS: readonly MigrationPart<JobPartProps>[] = [Report, MediaResult, Followup, MonitoringReview, SmartCompatibility, Rollback];
 /** The wizard's `source` step, beside the plain export upload. */
 export const UPLOAD_PARTS: readonly MigrationPart<UploadPartProps>[] = [BundleUpload];
 

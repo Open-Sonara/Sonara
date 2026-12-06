@@ -702,18 +702,14 @@ def _policy(db: Session, by: User, plan: MigrationPlan, override: dict[str, Any]
     return policy
 
 
-def _materialize_users(
-    db: Session, plan: MigrationPlan, by: User, owner_id: uuid.UUID | None
-) -> list[UserScope]:
+def _materialize_users(db: Session, plan: MigrationPlan, by: User, job: MigrationJob) -> list[UserScope]:
     mappings = plans.user_mappings(db, plan)
     if not mappings:
-        return [UserScope("", owner_id)]
+        return [UserScope("", job.owner_id)]
     if any(m.action in ("create", "historical") and m.user_id is None for m in mappings):
         from sonara.services.migrate import accounts
 
-        accounts.materialize(
-            db, plan, by
-        )  # MX: inactive accounts and claim invitations (NotSupported until built)
+        accounts.materialize(db, plan, by, job=job)  # inactive accounts with claim invitations
         db.flush()
         mappings = plans.user_mappings(db, plan)
     return [UserScope(m.source_user_id, m.user_id) for m in mappings if m.action != "exclude" and m.user_id]
@@ -762,7 +758,7 @@ def approve(db: Session, job: MigrationJob, by: User, *, confirm_destructive: bo
             "The migration can't start yet.", details={"reason": "approval_refused", "problems": problems}
         )
     policy = _policy(db, by, plan, automation_policy)
-    scopes = _materialize_users(db, plan, by, job.owner_id)
+    scopes = _materialize_users(db, plan, by, job)
     now = utcnow()
     job.params = {**(job.params or {}),
                   "users": [{"source_user_id": s.source_user_id, "user_id": str(s.user_id) if s.user_id else None}
@@ -1175,6 +1171,7 @@ def _pipeline(db: Session, job: MigrationJob, plan: MigrationPlan | None, source
                         _flush_context(job)
                         db.flush()
                         _totals(job)
+                        _sample(job)
                         decision = _decide(db, job)
                         events.progress(db, job, apply_row)
                         if decision != "go":
@@ -1278,6 +1275,16 @@ def _totals(job: MigrationJob) -> None:
             if isinstance(value, int | float):
                 totals[key] += int(value)
     job.counters = {**(job.counters or {}), **totals}
+
+
+def _sample(job: MigrationJob) -> None:
+    """A speed measurement after each batch, so the time left builds up whether or not anyone has the job open."""
+    from sonara.services.migrate import overview
+
+    counters = job.counters or {}
+    processed, moved = counters.get("discovered"), counters.get("bytes")
+    overview.record_sample(job.id, int(processed) if isinstance(processed, int | float) else 0,
+                           int(moved) if isinstance(moved, int | float) else 0)  # fmt: skip
 
 
 def _run_categories(db: Session, job: MigrationJob) -> str:

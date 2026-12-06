@@ -223,10 +223,10 @@ def test_exact_matches_by_path_and_checksum(
                _rec("2", "Second", checksum="sha256:" + hashlib.sha256(b"second-audio").hexdigest()),
                _rec("3", "Nowhere", artists=["Nobody"], path="/elsewhere/x.flac")]  # fmt: skip
 
-    # until MA's path mappings merge, paths can't be used: honestly unmatched, never guessed
+    # without a path mapping for the source, its paths can't be used: honestly unmatched, never guessed
     found = identity.resolve(db, source, records)
     assert [r.state for r in found] == ["unmatched", "exact", "unmatched"]
-    assert found[0].reason == "Path mapping isn't built yet."
+    assert found[0].track_id is None
 
     def map_many(db_: Session, source_: MigrationSource, items: Any) -> dict[str, Any]:
         out: dict[str, Any] = {}

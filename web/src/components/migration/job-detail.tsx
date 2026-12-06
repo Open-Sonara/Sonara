@@ -119,7 +119,7 @@ export function JobDetail({ id }: { id: string }) {
         </Section>
       )}
 
-      {parts.map((part) => (
+      {parts.filter((part) => !part.appliesTo || part.appliesTo({ job: j, canManage })).map((part) => (
         <PartPanel key={part.heading} heading={part.heading}>
           <part.Component job={j} canManage={canManage} />
         </PartPanel>

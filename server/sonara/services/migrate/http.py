@@ -140,6 +140,26 @@ def _check_scheme(scheme: str, address: IPAddress) -> None:
         raise _refused("Use https:// for servers on the internet (plain http only reaches your own network).")
 
 
+_CREDENTIAL_WORDS = ("auth", "token", "key", "secret", "password", "cookie", "session")
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    return (
+        parts.scheme,
+        (parts.hostname or "").lower(),
+        parts.port or (443 if parts.scheme == "https" else 80),
+    )
+
+
+def _cross_origin_headers(headers: dict[str, str], source_defaults: Iterable[str]) -> dict[str, str]:
+    """What may follow a redirect to another origin: never the source's own headers (they carry its API key or
+    token) or anything that looks like a credential."""
+    defaults = {name.lower() for name in source_defaults}
+    return {name: value for name, value in headers.items()
+            if name.lower() not in defaults and not any(word in name.lower() for word in _CREDENTIAL_WORDS)}  # fmt: skip
+
+
 class MigrationHttp:
     """HTTP to one source under a network policy. ``secrets`` are values to remove from any error text."""
 
@@ -221,6 +241,11 @@ class MigrationHttp:
                             following = urljoin(url, str(location).strip())
                             if urlsplit(url).scheme == "https" and urlsplit(following).scheme != "https":
                                 raise _refused("The source redirected from https to plain http.")
+                            if _origin(following) != _origin(url):
+                                # another host never receives the source's credentials or a request body
+                                if body is not None or method.upper() not in ("GET", "HEAD"):
+                                    raise _refused("The source redirected a request to another server.")
+                                extra = _cross_origin_headers(extra, self._headers)
                             url = following
                             continue
                         data = bytearray()
