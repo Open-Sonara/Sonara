@@ -71,6 +71,7 @@ function ScanRow({ scan }: { scan: Scan }) {
       <p className="text-xs tabular-nums text-muted-foreground" aria-live={active ? "polite" : undefined}>
         {scan.files_seen.toLocaleString()} seen · {scan.files_added.toLocaleString()} added · {scan.files_updated.toLocaleString()} updated ·{" "}
         {scan.files_missing.toLocaleString()} missing
+        {(scan.files_moved ?? 0) > 0 && <> · {(scan.files_moved ?? 0).toLocaleString()} moved</>}
         {scan.errors > 0 && <span className="text-destructive"> · {scan.errors.toLocaleString()} error{scan.errors === 1 ? "" : "s"}</span>}
         {scan.finished_at && scan.started_at && (
           <> · took {Math.max(1, Math.round((Date.parse(scan.finished_at) - Date.parse(scan.started_at)) / 1000))} s</>

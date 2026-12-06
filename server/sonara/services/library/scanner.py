@@ -10,10 +10,21 @@
   libraries" below): tags come from a few ranged reads, unchanged objects (size, ETag, modification time) aren't read
   at all, and a listing that fails or comes back empty never marks anything missing. :func:`scan_object` updates one
   object (provider event notifications).
+* Phase 38: files that moved or were renamed (by another app sharing the library, or by hand) keep their catalogue
+  row: within one scan, a file that disappeared and a new file with the same size, the same duration and the same
+  tags (or the same SHA-256 when it's known) are paired when the pair is unique, and the row follows the file to its
+  new path, so the track keeps its favorites, history, playlists and mappings (``files_moved``). Anything ambiguous
+  stays as before (missing + new).
+* Phase 38: a scan requested for a migration job (``migration_job_id``, trigger ``migration``) runs inside the job's
+  migration context (its events follow the job's automation policy): no on-import replication or variants, no
+  "Library scan finished" notification (the migration sends its own), duplicate detection, wishlist and Collections
+  reconciliation left to the job's end, and the job is woken when the scan ends. It never joins an unrelated scan
+  (``ScanBusy``) and waits for another scan of the same library instead of skipping it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import os
@@ -35,7 +46,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import PathNotAllowed
+from sonara.core.errors import Conflict, PathNotAllowed
 from sonara.core.ids import uuid7
 from sonara.core.paths import is_within, safe_join
 from sonara.core.sql import in_values
@@ -53,7 +64,16 @@ from sonara.models import (
 )
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library import lyrics as lyrics_service
-from sonara.services.library.catalog import CatalogCache, apply_metadata, prune_orphans, refresh_availability
+from sonara.services.library.catalog import (
+    Arrival,
+    CatalogCache,
+    MoveFacts,
+    apply_metadata,
+    move_facts,
+    pair_moves,
+    prune_orphans,
+    refresh_availability,
+)
 from sonara.services.library.tags import (
     SUPPORTED_EXTENSIONS,
     UNSUPPORTED_AUDIO_EXTENSIONS,
@@ -213,6 +233,11 @@ def normalize_sub_path(db: Session, root_id: uuid.UUID | None, sub_path: str | N
     return clean
 
 
+class ScanBusy(Conflict):
+    """Phase 38: a migration asked to scan a library while an unrelated scan of it (or of every library) is active.
+    A migration scan never joins another scan (MX31): the caller asks again once that one has finished."""
+
+
 def request_scan(
     db: Session,
     *,
@@ -222,12 +247,31 @@ def request_scan(
     requested_by: User | None = None,
     enqueue: bool = True,
     sub_path: str | None = None,
+    migration_job_id: uuid.UUID | None = None,
 ) -> tuple[LibraryScan, bool]:
     """Create a queued scan (or return the active one). Returns ``(scan, created)``.
 
     ``sub_path`` limits the scan to one folder of the root ``root_id`` (validated by :func:`normalize_sub_path`).
-    One scan per root runs at a time: while any scan of the root is active, that scan is returned."""
+    One scan per root runs at a time: while any scan of the root is active, that scan is returned.
+
+    Phase 38: ``migration_job_id`` asks for a migration scan (trigger ``migration``) of one root. It returns the job's
+    own active scan of the root, and raises :class:`ScanBusy` while any other scan of the root, or a scan of every
+    library, is active (never merged: MX31)."""
     sub_path = normalize_sub_path(db, root_id, sub_path)
+    if migration_job_id is not None:
+        if root_id is None:
+            raise ValueError("a migration scan covers one library")
+        trigger = "migration"
+        for busy in (active_scan(db, root_id), active_scan(db, None)):
+            if (
+                busy is not None
+                and busy.migration_job_id == migration_job_id
+                and busy.library_root_id == root_id
+            ):
+                return busy, False
+            if busy is not None:
+                raise ScanBusy("Another scan of this library is running; the migration scans it afterwards.",
+                               details={"reason": "scan_busy", "scan_id": str(busy.id)})  # fmt: skip
     existing = active_scan(db, root_id)
     if existing is not None:
         return existing, False
@@ -241,6 +285,7 @@ def request_scan(
             requested_by_id=requested_by.id if requested_by else None,
             heartbeat_at=utcnow(),
             sub_path=sub_path,
+            migration_job_id=migration_job_id,
         )
         .on_conflict_do_nothing()
         .returning(LibraryScan.id)
@@ -249,6 +294,9 @@ def request_scan(
     if new_id is None:  # lost a race with another request
         scan = active_scan(db, root_id)
         assert scan is not None
+        if migration_job_id is not None and scan.migration_job_id != migration_job_id:
+            raise ScanBusy("Another scan of this library is running; the migration scans it afterwards.",
+                           details={"reason": "scan_busy", "scan_id": str(scan.id)})  # fmt: skip
         return scan, False
     scan = db.get(LibraryScan, new_id)
     assert scan is not None
@@ -276,6 +324,10 @@ class _ScanCancelled(Exception):
     pass
 
 
+class _RootBusy(Exception):
+    """A migration scan found another scan holding the library's lock: it goes back to the queue (never skipped)."""
+
+
 @dataclass(slots=True)
 class _Counters:
     seen: int = 0
@@ -284,12 +336,25 @@ class _Counters:
     unchanged: int = 0
     missing: int = 0
     errors: int = 0
+    moved: int = 0
+
+
+@dataclass(slots=True)
+class _Move:
+    """A unique pair found by move detection: the row of the file that disappeared and whether the bytes are known to
+    be the same (same SHA-256, or same size and modification time), so the content isn't treated as new."""
+
+    audio_file_id: uuid.UUID
+    same_bytes: bool
 
 
 class ScanRunner:
     def __init__(self, scan_id: uuid.UUID, worker_id: str | None = None) -> None:
         self.scan_id = scan_id
         self.worker_id = worker_id or socket.gethostname()
+        self.migration_job_id: uuid.UUID | None = (
+            None  # Phase 38: a migration's scan (see the module docstring)
+        )
         self.counters = _Counters()
         # audio files in formats Sonara doesn't catalogue, per library and extension (whole-library scans only)
         self.skipped: dict[str, Counter[str]] = {}
@@ -307,6 +372,7 @@ class ScanRunner:
             "files_updated": self.counters.updated,
             "files_unchanged": self.counters.unchanged,
             "files_missing": self.counters.missing,
+            "files_moved": self.counters.moved,
             "errors": self.counters.errors,
             "error_samples": self.error_samples,
             "skipped_formats": {root: dict(counts) for root, counts in self.skipped.items()},
@@ -323,10 +389,13 @@ class ScanRunner:
 
     def _after_import(self, db: Session) -> None:
         """Files this scan added follow ``on_import`` replication rules, like imports do (Phase 34). Batched per
-        checkpoint; one cached check while no such rule exists; never stops the scan."""
+        checkpoint; one cached check while no such rule exists; never stops the scan. Phase 38: never for a migration's
+        scan (replication of adopted files waits for an administrator's approval after the job, MD25/MX15)."""
         if not self._new_audio:
             return
         ids, self._new_audio = self._new_audio, []
+        if self.migration_job_id is not None:
+            return
         from sonara.services.storage import routing as storage_routing
 
         try:
@@ -356,86 +425,154 @@ class ScanRunner:
                     worker_id=self.worker_id[:128],
                     attempts=LibraryScan.attempts + 1,
                 )
-                .returning(LibraryScan.kind, LibraryScan.library_root_id, LibraryScan.sub_path)
+                .returning(
+                    LibraryScan.kind,
+                    LibraryScan.library_root_id,
+                    LibraryScan.sub_path,
+                    LibraryScan.migration_job_id,
+                )
             ).first()
             db.commit()
             if claimed is None:
                 return "skipped"
-            kind, root_id, sub_path = claimed
-            try:
-                roots = self._roots(db, root_id)
-                for root in roots:
-                    try:
-                        self._scan_root(db, root, full=kind == "full", sub_path=sub_path if root_id else None)
-                    except RemoteScanFailed as exc:
-                        if root_id is not None:
-                            raise
-                        # one unreachable remote library doesn't stop the scan of the others
-                        db.rollback()
-                        self._record_error(root.name, str(exc))
-                        self._checkpoint(db)
-                prune_orphans(db)
-                db.execute(
-                    update(LibraryScan)
-                    .where(LibraryScan.id == self.scan_id, LibraryScan.state == "running")
-                    .values(state="completed", finished_at=utcnow())
-                )
-                if self.counters.added or self.counters.updated or self.counters.missing:
-                    from sonara.services.discovery.smart import mark_dirty
+            kind, root_id, sub_path, migration_job_id = claimed
+            self.migration_job_id = migration_job_id
+            with self._migration_context(db) as job:
+                outcome = self._run_claimed(db, kind, root_id, sub_path)
+                if job is not None and outcome != "queued":
+                    self._after_migration_scan(db, job)
+            return outcome
 
-                    mark_dirty(db)
-                if self.counters.added or self.counters.updated:
-                    dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
-                if self.counters.added:  # wishlist entries and playlist slots waiting for new music
-                    dispatch.enqueue_after_commit(db, "wishlist.reconcile", queue="default")
-                    from sonara.services.collections.base import any_collections
+    def _run_claimed(self, db: Session, kind: str, root_id: uuid.UUID | None, sub_path: str | None) -> str:
+        try:
+            roots = self._roots(db, root_id)
+            for root in roots:
+                try:
+                    self._scan_root(db, root, full=kind == "full", sub_path=sub_path if root_id else None)
+                except RemoteScanFailed as exc:
+                    if root_id is not None:
+                        raise
+                    # one unreachable remote library doesn't stop the scan of the others
+                    db.rollback()
+                    self._record_error(root.name, str(exc))
+                    self._checkpoint(db)
+            prune_orphans(db)
+            db.execute(
+                update(LibraryScan)
+                .where(LibraryScan.id == self.scan_id, LibraryScan.state == "running")
+                .values(state="completed", finished_at=utcnow())
+            )
+            if self.counters.added or self.counters.updated or self.counters.missing:
+                from sonara.services.discovery.smart import mark_dirty
 
-                    if any_collections(db):  # Sonara Collections: the new tracks against missing recordings
-                        dispatch.enqueue_after_commit(db, "collections.reconcile", queue="default")
-                if self.counters.added or self.counters.missing or self.counters.errors:
-                    self._notify("Library scan finished", self._summary())
-                if self.counters.added or self.counters.missing:
-                    from sonara.services import events
+                mark_dirty(db)
+            migration = self.migration_job_id is not None
+            # Phase 38: a migration's scan leaves duplicate detection, the wishlist and Collections to the job's end
+            # (once for every library it adopts) and sends no notification of its own (the migration's says it all)
+            if (self.counters.added or self.counters.updated) and not migration:
+                dispatch.enqueue_after_commit(db, "library.duplicates", queue="default")
+            if (
+                self.counters.added and not migration
+            ):  # wishlist entries and playlist slots waiting for new music
+                dispatch.enqueue_after_commit(db, "wishlist.reconcile", queue="default")
+                from sonara.services.collections.base import any_collections
 
-                    users = events.library_users(db)
-                    if self.counters.added:
-                        events.after_commit(db, users, "library.track_added",
-                                            {"count": self.counters.added, "scan_id": str(self.scan_id)})  # fmt: skip
-                    if self.counters.missing:
-                        events.after_commit(db, users, "library.track_removed",
-                                            {"count": self.counters.missing, "scan_id": str(self.scan_id)})  # fmt: skip
-                from sonara.services import hooks
+                if any_collections(db):  # Sonara Collections: the new tracks against missing recordings
+                    dispatch.enqueue_after_commit(db, "collections.reconcile", queue="default")
+            if (self.counters.added or self.counters.missing or self.counters.errors) and not migration:
+                self._notify("Library scan finished", self._summary())
+            if self.counters.added or self.counters.missing:
+                from sonara.services import events
 
-                hooks.emit(db, "library.scan_completed", {"scan_id": str(self.scan_id), "added": self.counters.added,
-                                                           "missing": self.counters.missing})  # fmt: skip
-                self._checkpoint(db, self._summary())
-                return "completed"
-            except _ScanCancelled:
-                db.rollback()
-                return "cancelled"
-            except RemoteScanFailed as exc:
-                db.rollback()
-                db.execute(
-                    update(LibraryScan)
-                    .where(LibraryScan.id == self.scan_id)
-                    .values(state="failed", finished_at=utcnow(), message=str(exc)[:2000])
-                )
+                users = events.library_users(db)
+                if self.counters.added:
+                    events.after_commit(db, users, "library.track_added",
+                                        {"count": self.counters.added, "scan_id": str(self.scan_id)})  # fmt: skip
+                if self.counters.missing:
+                    events.after_commit(db, users, "library.track_removed",
+                                        {"count": self.counters.missing, "scan_id": str(self.scan_id)})  # fmt: skip
+            from sonara.services import hooks
+
+            hooks.emit(db, "library.scan_completed", {"scan_id": str(self.scan_id), "added": self.counters.added,
+                                                       "missing": self.counters.missing})  # fmt: skip
+            self._checkpoint(db, self._summary())
+            return "completed"
+        except _ScanCancelled:
+            db.rollback()
+            return "cancelled"
+        except _RootBusy:
+            # Phase 38: a migration's scan never skips its library: back to the queue (``reconcile_scans`` sends it
+            # again in a few minutes), keeping what it did so far
+            db.rollback()
+            db.execute(update(LibraryScan).where(LibraryScan.id == self.scan_id).values(
+                state="queued", worker_id=None, heartbeat_at=utcnow(),
+                message="Waiting for another scan of this library to finish."))  # fmt: skip
+            db.commit()
+            return "queued"
+        except RemoteScanFailed as exc:
+            db.rollback()
+            db.execute(
+                update(LibraryScan)
+                .where(LibraryScan.id == self.scan_id)
+                .values(state="failed", finished_at=utcnow(), message=str(exc)[:2000])
+            )
+            if self.migration_job_id is None:  # a migration reports its scans' failures itself
                 self._notify("Library scan failed", str(exc)[:500], db=db)
-                db.commit()
-                return "failed"
-            except Exception as exc:
-                logger.exception("library scan failed", extra={"scan_id": str(self.scan_id)})
-                db.rollback()
-                db.execute(
-                    update(LibraryScan)
-                    .where(LibraryScan.id == self.scan_id)
-                    .values(
-                        state="failed", finished_at=utcnow(), message=f"{type(exc).__name__}: {exc}"[:2000]
-                    )
-                )
+            db.commit()
+            return "failed"
+        except Exception as exc:
+            logger.exception("library scan failed", extra={"scan_id": str(self.scan_id)})
+            db.rollback()
+            db.execute(
+                update(LibraryScan)
+                .where(LibraryScan.id == self.scan_id)
+                .values(state="failed", finished_at=utcnow(), message=f"{type(exc).__name__}: {exc}"[:2000])
+            )
+            if self.migration_job_id is None:
                 self._notify("Library scan failed", f"{type(exc).__name__}: {exc}"[:500], db=db)
-                db.commit()
-                return "failed"
+            db.commit()
+            return "failed"
+
+    @contextlib.contextmanager
+    def _migration_context(self, db: Session) -> Iterator[Any]:
+        """Phase 38: run a migration's scan inside the job's migration context (decisions §9: hook deliveries such as
+        ``track.discovered``, ``artist.added`` and ``album.added`` follow the job's automation policy). Yields the job
+        (None for every other scan, or when the job was deleted)."""
+        if self.migration_job_id is None:
+            yield None
+            return
+        from sonara.models import MigrationJob
+        from sonara.services.migrate import context as migration_context
+
+        job = db.get(MigrationJob, self.migration_job_id)
+        if job is None:
+            yield None
+            return
+        with migration_context.inside(job):
+            yield job
+
+    def _after_migration_scan(self, db: Session, job: Any) -> None:
+        """Phase 38: what the scan held back goes into the job's counters, and a job waiting for its scans is woken
+        (never fails the scan)."""
+        from sonara.models import MigrationJob
+        from sonara.services.migrate import context as migration_context
+        from sonara.services.migrate import engine
+
+        try:
+            locked = db.scalar(select(MigrationJob).where(MigrationJob.id == job.id).with_for_update())
+            if locked is None:
+                db.rollback()
+                return
+            ctx = migration_context.active()
+            if ctx is not None and ctx.job_id == locked.id:
+                migration_context.flush(locked, ctx)
+            if locked.state == "waiting" and locked.waiting_for == "resources":
+                engine.wake(db, locked)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.warning("could not wake the migration after its scan", extra={"scan_id": str(self.scan_id)},
+                           exc_info=True)  # fmt: skip
 
     def _notify(self, title: str, body: str, *, db: Session | None = None) -> None:
         """Tell everyone who can scan (in its own transaction unless ``db`` is given)."""
@@ -455,8 +592,9 @@ class ScanRunner:
 
     def _summary(self) -> str:
         c = self.counters
+        moved = f"{c.moved} moved, " if c.moved else ""
         return (
-            f"{c.seen} files: {c.added} added, {c.updated} updated, {c.unchanged} unchanged, "
+            f"{c.seen} files: {c.added} added, {c.updated} updated, {moved}{c.unchanged} unchanged, "
             f"{c.missing} missing, {c.errors} errors"
         )
 
@@ -505,6 +643,8 @@ class ScanRunner:
         lock_key = zlib.crc32(root.id.bytes) & 0x7FFFFFFF
         with get_engine().connect() as lock_conn:
             if not lock_conn.execute(text("SELECT pg_try_advisory_lock(42, :k)"), {"k": lock_key}).scalar():
+                if self.migration_job_id is not None:
+                    raise _RootBusy
                 self._record_error(root.path, "another scan of this library is already running")
                 return
             try:
@@ -554,6 +694,7 @@ class ScanRunner:
                     AudioFile.mtime,
                     AudioFile.object_etag,
                     AudioFile.status,
+                    AudioFile.track_id,
                     has_source.label("has_source"),
                     AudioFile.has_embedded_lyrics,
                     lyrics_known.label("lyrics_known"),
@@ -580,12 +721,19 @@ class ScanRunner:
         since_commit = 0
         folder = safe_join(root_path, sub_path) if sub_path else None
         skipped = self.skipped.setdefault(str(root_id), Counter()) if folder is None else None
+        movable = self._movable_sizes(db, root_id, existing, sub_path)
+        arrivals: list[
+            FoundFile
+        ] = []  # new files that might be moved ones (Phase 38), settled after the walk
         for found in walk_root(root_path, exclusions, folder, skipped=skipped):
             if found.relative in known_copies and found.relative not in existing:
                 continue
             seen.add(found.relative)
             self.counters.seen += 1
             prior: Any = existing.get(found.relative)
+            if prior is None and found.size in movable:
+                arrivals.append(found)
+                continue
             if prior is not None and prior.status == "retired":
                 # Phase 36: an asset Sonara Quality replaced is never catalogued again (neither as present nor as
                 # a new file) while its row holds the path
@@ -608,8 +756,95 @@ class ScanRunner:
                 self._checkpoint(db)
                 since_commit = 0
 
+        self._settle_arrivals(db, root, existing, seen, arrivals, sub_path)
         self._finish(db, root, existing, seen, sub_path,
                      empty="library folder is empty; not marking files missing (is it mounted?)")  # fmt: skip
+
+    def _movable_sizes(self, db: Session, root_id: uuid.UUID, existing: dict[str, Any],
+                       sub_path: str | None) -> set[int]:  # fmt: skip
+        """Phase 38: sizes of catalogued files of the root that could turn out to have moved (with a track, present or
+        missing; for a folder's scan, missing files elsewhere in the root too). A new file of another size is new."""
+        sizes = {int(row.size_bytes) for row in existing.values()
+                 if row.track_id is not None and row.status in ("present", "missing")}  # fmt: skip
+        if sub_path:
+            sizes.update(int(size) for size in db.scalars(select(AudioFile.size_bytes).distinct().where(
+                AudioFile.library_root_id == root_id, AudioFile.status == "missing", AudioFile.track_id.isnot(None),
+                ~AudioFile.relative_path.startswith(f"{sub_path}/", autoescape=True))))  # fmt: skip
+        return sizes
+
+    def _settle_arrivals(self, db: Session, root: LibraryRoot, existing: dict[str, Any], seen: set[str],
+                         arrivals: list[Any], sub_path: str | None) -> None:  # fmt: skip
+        """Phase 38 (MD7): new files whose size matches a file that disappeared in this walk (or was missing already)
+        are paired with it when the pair is unique and certain (``catalog.pair_moves``): the old row follows the file
+        to its new path. Every other new file is catalogued as new, as before."""
+        if not arrivals:
+            return
+        sizes = {item.size for item in arrivals}
+        gone_ids = [row.id for rel, row in existing.items()
+                    if rel not in seen and row.track_id is not None and row.status in ("present", "missing")
+                    and int(row.size_bytes) in sizes]  # fmt: skip
+        if sub_path:
+            gone_ids += list(db.scalars(select(AudioFile.id).where(
+                AudioFile.library_root_id == root.id, AudioFile.status == "missing", AudioFile.track_id.isnot(None),
+                AudioFile.size_bytes.in_(sorted(sizes)),
+                ~AudioFile.relative_path.startswith(f"{sub_path}/", autoescape=True))))  # fmt: skip
+        facts = move_facts(db, gone_ids) if gone_ids else []
+        candidate_sizes = {f.size_bytes for f in facts}
+        metas: dict[str, AudioMetadata | None] = {}
+        candidates: list[Arrival] = []
+        for item in arrivals:
+            if item.size not in candidate_sizes:
+                continue
+            metas[item.relative] = self._read_for_move(item)
+            checksum = None
+            if isinstance(item, FoundFile):
+                from sonara.services.analysis.fingerprint import file_checksum
+
+                checksum = lambda path=item.path: file_checksum(path)  # noqa: E731
+            candidates.append(
+                Arrival(key=item.relative, size=item.size, meta=metas[item.relative], checksum=checksum)
+            )
+        pairs = pair_moves(facts, candidates) if candidates else {}
+        digests = {a.key: a.known_digest for a in candidates}
+        since_commit = 0
+        for item in arrivals:
+            old: MoveFacts | None = pairs.get(item.relative)
+            move = None
+            if old is not None and metas.get(item.relative) is None:
+                old = None  # recognized by its checksum but unreadable now: catalogued as new, as before
+            if old is not None:
+                same = (old.content_hash is not None and digests.get(item.relative) == old.content_hash) or (
+                    old.mtime == item.mtime
+                )
+                move = _Move(old.audio_file_id, same)
+                seen.add(old.relative_path)
+            meta = metas.get(item.relative)
+            if isinstance(item, RemoteObject):
+                from sonara.services.storage import background
+
+                with background.transfer("metadata"):
+                    self._process(db, root.id, item, old.audio_file_id if old else None, meta=meta, move=move)
+            else:
+                self._process(db, root.id, item, old.audio_file_id if old else None, meta=meta, move=move)
+            since_commit += 1
+            if since_commit >= COMMIT_EVERY:
+                self._checkpoint(db)
+                since_commit = 0
+
+    def _read_for_move(self, item: Any) -> AudioMetadata | None:
+        """Tags of a possibly moved file (None when it can't be read now: then it's catalogued as new, and the read
+        error is recorded as usual)."""
+        from sonara.services.storage.base import StorageError as _StorageError
+
+        try:
+            if isinstance(item, RemoteObject):
+                from sonara.services.storage import background
+
+                with background.transfer("metadata"):
+                    return self._read_remote(item)
+            return read_metadata(item.path)
+        except (AudioUnavailable, UnreadableAudio, _StorageError, OSError):
+            return None
 
     def _finish(self, db: Session, root: LibraryRoot, existing: dict[str, Any], seen: set[str],
                 sub_path: str | None, *, empty: str) -> None:  # fmt: skip
@@ -654,10 +889,15 @@ class ScanRunner:
         try:
             seen: set[str] = set()
             since_commit = 0
+            movable = self._movable_sizes(db, root.id, existing, sub_path)
+            arrivals: list[RemoteObject] = []  # new objects that might be moved ones (Phase 38)
             for obj in listing.audio:
                 seen.add(obj.relative)
                 self.counters.seen += 1
                 prior: Any = existing.get(obj.relative)
+                if prior is None and obj.size in movable and not obj.archived:
+                    arrivals.append(obj)
+                    continue
                 if prior is not None and prior.status == "retired":
                     self.counters.unchanged += 1  # Phase 36: a replaced asset is never catalogued again
                 elif (
@@ -686,6 +926,7 @@ class ScanRunner:
                     since_commit = 0
             if listing.known_copies:
                 _touch_copies(db, location.id, listing.known_copies)
+            self._settle_arrivals(db, root, existing, seen, arrivals, sub_path)
             self._finish(db, root, existing, seen, sub_path,
                          empty="the library's storage listing is empty; not marking files missing")  # fmt: skip
         finally:
@@ -798,19 +1039,27 @@ class ScanRunner:
         root_id: uuid.UUID,
         found: FoundFile | RemoteObject,
         audio_file_id: uuid.UUID | None,
+        *,
+        meta: AudioMetadata | None = None,
+        move: _Move | None = None,
     ) -> None:
+        """Catalogue one new or changed file (``meta``: its tags when already read). Phase 38: ``move`` re-points the
+        row of a file that moved (``audio_file_id``) to ``found``'s path, keeping its track and everything on it."""
         from sonara.services.storage.base import ObjectNotFound, ProviderUnavailable
 
         remote = isinstance(found, RemoteObject)
         try:
-            meta = self._read_remote(found) if isinstance(found, RemoteObject) else read_metadata(found.path)
+            if meta is None:
+                meta = (
+                    self._read_remote(found) if isinstance(found, RemoteObject) else read_metadata(found.path)
+                )
         except AudioUnavailable as exc:
             # the storage didn't answer (QM6): not the file's fault, so the row stays as it was
             self._record_error(found.relative, f"the file couldn't be read right now ({exc.strerror or exc})")
             return
         except UnreadableAudio as exc:
             self._record_error(found.relative, str(exc))
-            self._upsert_unreadable(db, root_id, found, audio_file_id, str(exc))
+            self._upsert_unreadable(db, root_id, found, None if move is not None else audio_file_id, str(exc))
             return
         except ObjectNotFound:
             self._record_error(found.relative, "the object disappeared while the library was scanned")
@@ -849,6 +1098,14 @@ class ScanRunner:
                 if audio is None:
                     audio = AudioFile(library_root_id=root_id, relative_path=found.relative)
                     db.add(audio)
+                elif move is not None:  # Phase 38: the same file at its new path
+                    audio.relative_path = found.relative
+                    if move.same_bytes:
+                        audio.mtime = found.mtime
+                    if remote:
+                        from sonara.services.storage import cache
+
+                        cache.invalidate(db, "audio", audio.id)
                 changed = created or _content_changed(audio, found)
                 if not created and (audio.size_bytes != found.size or audio.mtime != found.mtime):
                     audio.content_hash = None  # recomputed with the next fingerprint
@@ -891,6 +1148,9 @@ class ScanRunner:
         if created:
             self.counters.added += 1
             self._new_audio.append(audio.id)
+        elif move is not None:
+            self.counters.moved += 1
+            logger.info("file moved", extra={"audio_file_id": str(audio.id), "file": found.relative[:300]})
         else:
             self.counters.updated += 1
 

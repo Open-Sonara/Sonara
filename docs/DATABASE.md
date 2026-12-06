@@ -1191,6 +1191,14 @@ Existing data: nothing is rewritten or deleted. Every new column is null (or, fo
 
 Downgrading to 0076 deletes `migration` notifications and removes `migration` from webhook categories and muted notification categories; values the old checks refuse fall back to the closest old meaning (`trigger` `migration` → `manual`, origins and sources `migration` → `import`, paused reason `imported` → `person`, so imported monitoring stays paused); `total_listened_ms` past the integer range is capped; the new `listening_events` columns go and imported events stay as plain listening events (roll the migration back first if they shouldn't stay); `invites.user_id` and `library_scans.migration_job_id` go; the new tables and both permissions are dropped. The `instance` setting is kept.
 
+### Media adoption (migration 0078)
+
+- **`library_scans.files_moved`** (integer, not null, default 0): files a scan found at a new path inside the library and recognized as a file that disappeared from its old path, so the existing `audio_files` row was pointed at the new path (its track keeps favorites, ratings, history, playlist entries and migration mappings) instead of one file going missing and a new one being added. Paired only when certain and unique: the same size, and the same SHA-256 when the old file's is known, otherwise the same identifying tags (title, artists, a duration within one second; untagged files only by checksum); when two old files could answer one new file, or the other way round, nothing is paired. Counted apart from `files_added` and `files_missing`.
+
+Media adoption needs no other schema: adopted libraries are ordinary `library_roots` (read-only by default), a job's media progress lives in its `media` stage's `cursor`, copies are Sonara Storage migration jobs (`storage_migration_jobs.origin` `{migration_job_id, migration_source_id}`), linked files are `migration_source_mappings` rows of `entity_type` `file` (`source_entity_id`: the source's path, or `sha256:` + its hash past 500 characters), and the journal records the libraries a job created (`library_roots` `created`) or reused (`linked`) and the storage jobs it started (`storage_migration_jobs` `created`, with `storage_job_id`).
+
+Existing data: every existing scan gets `files_moved = 0`. Downgrading to 0077 drops the column; moves already made stay made (the rows point at the new paths).
+
 ### Identity and the wishlist resolver (migration 0079)
 
 - **`discovery_wishlist.title_key`** (varchar 500, null): the normalized title (`services/external_discovery/wishlist._title_key`: the matching title key, else the search key) of a wanted recording, so a library arrival finds the wishlist entries it fulfils with an index lookup instead of comparing every open entry. Set when an entry is added; entries from before 0079 are keyed a few thousand at a time by the resolver (`_fill_title_keys`) until none is left.
@@ -1200,4 +1208,4 @@ Downgrading to 0076 deletes `migration` notifications and removes `migration` fr
 
 Existing data: nothing is rewritten. `title_key` starts null for every existing entry and is filled by the resolver in batches; existing artwork keeps its source.
 
-Downgrading to 0077 turns `migration` artwork into `user` artwork (the image stays), restores the old check, and drops the four indexes and `title_key`. The `wishlist_resolver` setting is left in place (harmless: an older version doesn't read it).
+Downgrading to 0078 turns `migration` artwork into `user` artwork (the image stays), restores the old check, and drops the four indexes and `title_key`. The `wishlist_resolver` setting is left in place (harmless: an older version doesn't read it).

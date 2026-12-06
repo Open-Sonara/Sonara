@@ -661,12 +661,24 @@ def ensure_root(db: Session, location: StorageLocation, *, actor: User | None = 
     return root
 
 
+def in_migration() -> bool:
+    """Phase 38 (Sonara Migration, MD25/MX15): whether a migration's work is running (``migrate.context.active``):
+    files it adopts or imports follow no ``on_import`` rule and get no variants until an administrator approves
+    replication for them after the job (``migrate.media.replicate_adopted``)."""
+    from sonara.services.migrate import context as migration_context
+
+    return migration_context.active() is not None
+
+
 def after_import(db: Session, audio: AudioFile) -> None:
     """Run ``on_import`` replication rules for a file that just entered the library: each matching rule gets the file
     added to its open on-import replication job (one per rule, so imports in a row are copied together). Phase 34:
-    its stored streaming variants are queued too when ``storage_streaming.variants_on_import`` is on."""
+    its stored streaming variants are queued too when ``storage_streaming.variants_on_import`` is on. Nothing during
+    a migration (:func:`in_migration`)."""
     from sonara.services.storage import variants
 
+    if in_migration():
+        return
     variants.after_import(db, audio)
     if not _any_rules(db, "replicate", on_import=True):
         return
@@ -693,8 +705,8 @@ def after_import(db: Session, audio: AudioFile) -> None:
 def after_import_many(db: Session, audio_ids: Collection[uuid.UUID]) -> int:
     """:func:`after_import` for many files at once (files a library scan found): the rules are read once and the
     contexts are built in batches. Returns how many files were added to on-import jobs. One cached check while no
-    ``on_import`` rule exists."""
-    if not audio_ids or not _any_rules(db, "replicate", on_import=True):
+    ``on_import`` rule exists. Nothing during a migration (:func:`in_migration`)."""
+    if not audio_ids or in_migration() or not _any_rules(db, "replicate", on_import=True):
         return 0
     from sonara.services.storage.jobs import replication
 
@@ -729,8 +741,8 @@ def after_import_many(db: Session, audio_ids: Collection[uuid.UUID]) -> int:
 
 def after_import_video(db: Session, video: Any) -> int:
     """``on_import`` replication rules for a music video file that just arrived (an upload, a download or a file the
-    videos folder scan found). Returns how many rules took it."""
-    if not _any_rules(db, "replicate", on_import=True):
+    videos folder scan found). Returns how many rules took it. Nothing during a migration (:func:`in_migration`)."""
+    if in_migration() or not _any_rules(db, "replicate", on_import=True):
         return 0
     found = rules(db, "replicate", ("video",), schedule="on_import")
     if not found:

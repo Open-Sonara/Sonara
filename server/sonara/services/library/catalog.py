@@ -594,3 +594,110 @@ def prune_entities(db: Session, *, album_ids: list[uuid.UUID], artist_ids: list[
             ),
             {"ids": list(artist_ids)},
         )
+
+
+# --- move and rename detection (Phase 38, MD7) ------------------------------------------------------------------
+#
+# Another app sharing the library (Lidarr, beets, Plex's organizer) or a person renames or moves files. Without this a
+# moved file became a new track and the old one went missing with its favorites, history and playlists. The scanner
+# pairs, within one scan, a file that disappeared with a new file when they're the same recording for certain: the same
+# size, and the same SHA-256 when the old file's is known (otherwise the same duration and the same identifying tags:
+# title, artists, album, ISRC, MusicBrainz recording and release). Only unique pairs count: a file that could be two
+# of the disappeared ones, or one of them that could be two new files, is left alone (missing + new, as before).
+
+MOVE_DURATION_TOLERANCE_MS = 1000
+
+
+@dataclass(slots=True)
+class MoveFacts:
+    """What's known about a file that disappeared, to recognize it at its new path."""
+
+    audio_file_id: uuid.UUID
+    relative_path: str
+    size_bytes: int
+    duration_ms: int | None
+    content_hash: bytes | None
+    mtime: Any
+    identity: tuple[object, ...] | None  # the embedded tags that decide the recording (None: never recorded)
+
+
+@dataclass(slots=True)
+class Arrival:
+    """A new file that might be a moved one: its key (relative path), size, tags (None when unreadable) and, for a
+    file on this server, how to compute its SHA-256 (only done when a candidate's is known)."""
+
+    key: str
+    size: int
+    meta: AudioMetadata | None
+    checksum: Any = None  # Callable[[], bytes | None] | None
+    _digest: bytes | None = field(default=None, init=False, repr=False)
+    _digested: bool = field(default=False, init=False, repr=False)
+
+    @property
+    def known_digest(self) -> bytes | None:
+        """The SHA-256 if it was computed (never computes it)."""
+        return self._digest if self._digested else None
+
+    def digest(self) -> bytes | None:
+        if not self._digested:
+            self._digested = True
+            try:
+                self._digest = self.checksum() if self.checksum is not None else None
+            except OSError:
+                self._digest = None
+        return self._digest
+
+
+def move_facts(db: Session, audio_file_ids: list[uuid.UUID]) -> list[MoveFacts]:
+    """The facts of disappeared files (with a track, present or missing) in one query per 1,000 ids."""
+    out: list[MoveFacts] = []
+    ids = list(dict.fromkeys(audio_file_ids))
+    for start in range(0, len(ids), 1000):
+        rows = db.execute(
+            select(AudioFile.id, AudioFile.relative_path, AudioFile.size_bytes, AudioFile.duration_ms,
+                   AudioFile.content_hash, AudioFile.mtime, TrackSource.values)
+            .outerjoin(TrackSource, (TrackSource.track_id == AudioFile.track_id) & (TrackSource.source == "embedded"))
+            .where(AudioFile.id.in_(ids[start : start + 1000]), AudioFile.track_id.isnot(None),
+                   AudioFile.status.in_(("present", "missing")))
+        )  # fmt: skip
+        for file_id, rel, size, duration, digest, mtime, values in rows:
+            out.append(MoveFacts(audio_file_id=file_id, relative_path=rel, size_bytes=int(size), duration_ms=duration,
+                                 content_hash=bytes(digest) if digest is not None else None, mtime=mtime,
+                                 identity=_identity(values) if values else None))  # fmt: skip
+    return out
+
+
+def same_recording(old: MoveFacts, arrival: Arrival) -> bool:
+    """Whether ``arrival`` is ``old`` at a new path, for certain (see the section comment)."""
+    if old.size_bytes != arrival.size:
+        return False
+    if old.content_hash is not None and arrival.checksum is not None:
+        digest = arrival.digest()
+        if digest is not None:
+            return digest == old.content_hash
+    meta = arrival.meta
+    if meta is None or old.identity is None or old.duration_ms is None or meta.duration_ms is None:
+        return False
+    if abs(old.duration_ms - meta.duration_ms) > MOVE_DURATION_TOLERANCE_MS:
+        return False
+    new = _identity(sources.embedded_values(meta))
+    if not new[0] or not new[1]:  # an untagged file (no title or no artists) is never recognized by its tags
+        return False
+    return new == old.identity
+
+
+def pair_moves(gone: list[MoveFacts], arrivals: list[Arrival]) -> dict[str, MoveFacts]:
+    """Unique pairs only: ``{arrival key: the disappeared file it is}``."""
+    by_size: dict[int, list[MoveFacts]] = {}
+    for old in gone:
+        by_size.setdefault(old.size_bytes, []).append(old)
+    matches: dict[str, list[MoveFacts]] = {}
+    claims: dict[uuid.UUID, int] = {}
+    for arrival in arrivals:
+        found = [old for old in by_size.get(arrival.size, []) if same_recording(old, arrival)]
+        if found:
+            matches[arrival.key] = found
+            for old in found:
+                claims[old.audio_file_id] = claims.get(old.audio_file_id, 0) + 1
+    return {key: found[0] for key, found in matches.items()
+            if len(found) == 1 and claims[found[0].audio_file_id] == 1}  # fmt: skip

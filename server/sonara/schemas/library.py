@@ -308,6 +308,7 @@ class ScanOut(Schema):
     files_updated: int
     files_unchanged: int
     files_missing: int
+    files_moved: int = 0  # Phase 38: found at a new path and kept (move and rename detection)
     errors: int
     error_samples: list[dict[str, str]]
     message: str | None
@@ -329,6 +330,7 @@ class ScanOut(Schema):
             files_updated=scan.files_updated,
             files_unchanged=scan.files_unchanged,
             files_missing=scan.files_missing,
+            files_moved=scan.files_moved,
             errors=scan.errors,
             error_samples=list(scan.error_samples or []),
             message=scan.message,
