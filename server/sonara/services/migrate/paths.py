@@ -25,7 +25,9 @@ for on disk in that form; ``case_insensitive`` compares names case-folded. The c
 in-memory index of the root (one query per root, cached in the session while the root doesn't change): exact first,
 then canonical, then case-folded; two different files answering one case-folded name are ambiguous (not mapped).
 Nothing resolves symbolic links on the source's input: only a path already inside the root is checked on disk
-(``core.paths.safe_join``), and only when :func:`validate` asks whether a file exists.
+(``core.paths.safe_join``): when :func:`validate` asks whether a file exists, and, for a case-insensitive or canonical
+mapping of a folder library, to find how the folders spell a file that isn't catalogued yet (a case-sensitive
+filesystem keeps "Artist B" apart from the source's "ARTIST B"; each folder's entries are read once per mapper).
 """
 
 from __future__ import annotations
@@ -351,6 +353,10 @@ class Mapper:
         self.roots = roots
         self._index_for = index_for
         self._indexes: dict[uuid.UUID, RootIndex] = {}
+        # a folder's entries (exact names, and by the mapping's comparison), read once per folder and comparison
+        self._listings: dict[
+            tuple[uuid.UUID, str, str, bool], tuple[frozenset[str], dict[str, list[str]]] | None
+        ] = {}
 
     def index(self, root_id: uuid.UUID) -> RootIndex:
         index = self._indexes.get(root_id)
@@ -397,6 +403,48 @@ class Mapper:
             return root.id, "/".join(names) or None
         return None
 
+    def _on_disk(self, root: RootInfo, names: list[str], rule: Rule) -> str | bool | None:
+        """How a folder library really spells a path that a case-insensitive or canonical mapping found nothing
+        catalogued at: each name is looked up in its folder's entries, exactly and then as the mapping compares names.
+        None when a part isn't there, False when two entries answer one name. Only folders inside the root are read
+        (``safe_join`` refuses an escape through links), each once."""
+        found: list[str] = []
+        for name in names:
+            listing = self._listing(root, "/".join(found), rule)
+            if listing is None:
+                return None
+            exact, by_key = listing
+            if name in exact:
+                found.append(name)
+                continue
+            candidates = by_key.get(_key(name, rule.unicode_form, rule.case_insensitive))
+            if not candidates:
+                return None
+            if len(candidates) > 1:
+                return False
+            found.append(candidates[0])
+        return "/".join(found)
+
+    def _listing(self, root: RootInfo, folder: str,
+                 rule: Rule) -> tuple[frozenset[str], dict[str, list[str]]] | None:  # fmt: skip
+        key = (root.id, folder, rule.unicode_form, rule.case_insensitive)
+        if key in self._listings:
+            return self._listings[key]
+        listing: tuple[frozenset[str], dict[str, list[str]]] | None = None
+        try:
+            directory = safe_join(Path(root.path), folder) if folder else Path(os.path.realpath(root.path))
+            with os.scandir(directory) as entries:
+                names = [entry.name for entry in entries]
+        except (PathNotAllowed, OSError):
+            pass
+        else:
+            by_key: dict[str, list[str]] = {}
+            for name in names:
+                by_key.setdefault(_key(name, rule.unicode_form, rule.case_insensitive), []).append(name)
+            listing = (frozenset(names), by_key)
+        self._listings[key] = listing
+        return listing
+
     @staticmethod
     def _parse(path: str, style: str, relative_to: str | None) -> Parsed:
         parsed = parse(path, style)
@@ -420,6 +468,13 @@ class Mapper:
         file_id = None
         if isinstance(found, tuple):
             relative, file_id = found
+        elif not root.remote and (rule.case_insensitive or rule.unicode_form != "none"):
+            # not catalogued yet: on a case-sensitive filesystem the folder may spell it differently
+            real = self._on_disk(root, names, rule)
+            if real is False:
+                return Outcome("ambiguous")
+            if isinstance(real, str) and real:
+                relative = real
         absolute = Path(relative) if root.remote else Path(root.path, *relative.split("/"))
         return Outcome("mapped", MappedPath(library_root_id=root.id, relative_path=relative, absolute=absolute,
                                             mapping_id=rule.mapping_id, audio_file_id=file_id))  # fmt: skip

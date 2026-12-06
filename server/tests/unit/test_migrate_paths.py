@@ -149,6 +149,49 @@ def test_two_files_answering_one_case_folded_name_are_ambiguous() -> None:
     assert mapper.resolve("/m/A/x.mp3").state == "mapped"  # the exact spelling still wins
 
 
+def _on_disk(folder: Path, rule: Rule) -> Mapper:
+    """A mapper over a real folder whose catalogue is still empty (the files are on disk, not scanned yet)."""
+    roots = {ROOT: RootInfo(ROOT, str(folder), False, "Music")}
+    return Mapper([rule], roots, lambda _root_id: RootIndex([]))
+
+
+def test_an_uncatalogued_file_is_looked_for_as_its_folders_spell_it(tmp_path: Path) -> None:
+    # a case-sensitive filesystem keeps "Artist B" apart from the source's "ARTIST B": the scan has to look in the
+    # folder that's really there, so the spelling comes from the folders' entries (on any filesystem)
+    nfc = unicodedata.normalize("NFC", "Beyoncé")
+    (tmp_path / "Artist B").mkdir()
+    (tmp_path / "Artist B" / "Single.mp3").write_bytes(b"x")
+    (tmp_path / nfc).mkdir()
+    (tmp_path / nfc / "Halo.m4a").write_bytes(b"x")
+    mapper = _on_disk(
+        tmp_path, _rule("D:\\Media\\Music", "windows", case_insensitive=True, unicode_form="nfc")
+    )
+    outcome = mapper.resolve("d:\\media\\music\\ARTIST B\\single.mp3")
+    assert outcome.state == "mapped" and outcome.mapped is not None and outcome.mapped.audio_file_id is None
+    assert outcome.mapped.relative_path == "Artist B/Single.mp3"
+    assert outcome.mapped.absolute == Path(tmp_path, "Artist B", "Single.mp3")
+    nfd = unicodedata.normalize("NFD", "BEYONCÉ")
+    assert mapper.resolve(f"D:\\Media\\Music\\{nfd}\\halo.M4A").mapped.relative_path == f"{nfc}/Halo.m4a"  # type: ignore[union-attr]
+    # what isn't there keeps the source's spelling (the scan reports it missing)
+    gone = mapper.resolve("D:\\Media\\Music\\Nobody\\x.mp3")
+    assert gone.mapped is not None and gone.mapped.relative_path == "Nobody/x.mp3"
+    # a mapping that compares names exactly never reads the folders
+    exact = _on_disk(tmp_path, _rule("/music", "posix"))
+    assert exact.resolve("/music/artist b/single.mp3").mapped.relative_path == "artist b/single.mp3"  # type: ignore[union-attr]
+
+
+def test_two_folders_answering_one_case_folded_name_are_ambiguous_on_disk(tmp_path: Path) -> None:
+    (tmp_path / "Artist").mkdir()
+    (tmp_path / "artist").mkdir(exist_ok=True)
+    if len(list(tmp_path.iterdir())) < 2:
+        pytest.skip("this filesystem doesn't tell names apart by case")
+    for folder in ("Artist", "artist"):
+        (tmp_path / folder / "a.mp3").write_bytes(b"x")
+    mapper = _on_disk(tmp_path, _rule("/m", "posix", case_insensitive=True))
+    assert mapper.resolve("/m/ARTIST/a.mp3").state == "ambiguous"
+    assert mapper.resolve("/m/Artist/a.mp3").mapped.relative_path == "Artist/a.mp3"  # type: ignore[union-attr]
+
+
 def test_playlist_relative_paths_resolve_against_the_playlist_folder() -> None:
     mapper = _mapper([_rule("/music", "posix")], files=["Album/c.mp3"])
     outcome = mapper.resolve("../Album/c.mp3", relative_to="/music/Playlists")

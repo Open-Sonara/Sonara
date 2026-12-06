@@ -732,6 +732,10 @@ def test_a_media_servers_paths_are_mapped_linked_and_reviewed(
     checked = admin.post(f"{API}/migration/sources/{source.id}/path-mappings/validate").json()
     assert (checked["sampled"], checked["unmapped"], checked["refused"]) == (4, 2, 1)
     assert checked["missing"] == 0 and checked["mapped"] == 2  # on disk, not catalogued yet
+    examples = {e["path"]: e for e in checked["examples"]}
+    assert (
+        examples[media_server.files[1]]["relative_path"] == "Artist B/Single.mp3"
+    )  # as the folders spell it
     job = _approved(db, user, source)
     paths_line = job.preview["categories"]["media"]["details"]["paths"]
     assert paths_line["sampled"] == 4
