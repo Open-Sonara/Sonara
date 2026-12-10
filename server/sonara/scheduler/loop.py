@@ -14,6 +14,7 @@ from sonara.core.redis import get_redis
 from sonara.db.session import session_scope
 from sonara.services import acquisition, scheduling, subscriptions
 from sonara.services.collections import jobs as collection_jobs
+from sonara.services.compilations import service as compilations
 from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
 from sonara.services.imports import service as import_service
 from sonara.services.library import scanner
@@ -59,6 +60,7 @@ class Scheduler:
             collection_jobs.reconcile(db)  # Phase 35: Sonara Collections jobs (cheap when there are none)
             quality_jobs.reconcile(db)  # Phase 36: Sonara Quality jobs (cheap when there are none)
             migrate_engine.reconcile(db)  # Phase 38: Sonara Migration jobs (cheap when there are none)
+            compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when there are none)
         # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
         for task in due:
             try:

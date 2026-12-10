@@ -30,11 +30,13 @@ import re
 import shutil
 import subprocess
 import uuid
+import zlib
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
@@ -69,6 +71,11 @@ LOSSLESS = {"flac", "alac", "wav", "aiff", "pcm_s16le", "pcm_s24le", "ape", "wav
 EXTENSIONS = {"mp3": ".mp3", "aac": ".m4a", "alac": ".m4a", "opus": ".opus", "vorbis": ".ogg", "flac": ".flac",
               "wav": ".wav"}  # fmt: skip
 MAX_CHAPTERS = 500
+# An import whose worker stopped (or whose task was lost) is sent again by the scheduler: after this long without a
+# change and with no worker holding it, at most MAX_RESENDS times before it is marked failed.
+RESEND_AFTER = timedelta(minutes=10)
+MAX_RESENDS = 3
+_LOCK_CLASS = 43  # advisory lock class held by the worker making an import's tracks (the scanner uses 42)
 UNKNOWN_ARTIST = "Unknown Artist"
 VARIOUS_ARTISTS = "Various Artists"
 
@@ -688,6 +695,8 @@ def cancel(db: Session, imp: CompilationImport) -> CompilationImport:
     db.refresh(imp, attribute_names=["status"], with_for_update=True)
     if imp.status == "processing":
         imp.status, imp.finished_at, imp.error = "cancelled", utcnow(), "Cancelled."
+        # a running worker says so again when it stops; one that was lost never would
+        downloads.sync(db, imp, "cancelled", "The split was cancelled; it stays one track.")
     elif imp.status == "draft":
         imp.status = "cancelled"
         downloads.sync(db, imp, "cancelled", "The split was cancelled; it stays one track.")
@@ -729,41 +738,111 @@ def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks:
     db.flush()
 
 
+def _lock(db: Session, import_id: uuid.UUID) -> bool:
+    """Take the import's advisory lock for this transaction; False when another transaction holds it (a worker is
+    making its tracks, or the scheduler is sending it again)."""
+    key = zlib.crc32(import_id.bytes) & 0x7FFFFFFF
+    return bool(db.scalar(select(func.pg_try_advisory_xact_lock(_LOCK_CLASS, key))))
+
+
 def run(import_id: uuid.UUID) -> str:
-    """Worker: process an import (split or virtual). Returns the final status."""
+    """Worker: process an import (split or virtual). Returns the final status.
+
+    The worker holds the import's lock until it commits, so the scheduler (:func:`reconcile`) can tell a running
+    import from one whose worker stopped. Whatever goes wrong ends as ``failed`` with the reason, never as an import
+    left ``processing``: a playlist that can't take the parts, or a notification that can't be sent, is reported
+    without undoing the tracks."""
     from sonara.db.session import session_scope
-    from sonara.services.compilations import downloads
 
     with session_scope() as db:
+        if not _lock(db, import_id):
+            return "skipped"  # another worker has it
         imp = db.get(CompilationImport, import_id)
         if imp is None or imp.status != "processing":
             return "skipped"
         try:
-            report = _split(db, imp) if imp.mode == "split" else _virtual(db, imp)
+            outcome = _finish(db, imp)
+            db.commit()
+            return outcome
         except Exception as exc:
             logger.exception("compilation import failed", extra={"import_id": str(import_id)})
             db.rollback()
-            imp = db.get(CompilationImport, import_id)
-            assert imp is not None
-            imp.status, imp.error, imp.finished_at = "failed", str(exc)[:1000], utcnow()
-            downloads.sync(
-                db, imp, "failed", "Making the tracks failed; it stays one track until it's processed again."
+            return _failed(db, import_id, exc)
+
+
+def _finish(db: Session, imp: CompilationImport) -> str:
+    from sonara.services.compilations import downloads
+
+    report = _split(db, imp) if imp.mode == "split" else _virtual(db, imp)
+    db.flush()
+    # Locked from here to the commit, so a cancel can't arrive after the parts went into playlists.
+    db.refresh(imp, attribute_names=["status"], with_for_update=True)
+    if imp.status == "cancelled":
+        imp.report = {**report, "cancelled": True}
+        downloads.sync(
+            db, imp, "cancelled", "The split was cancelled; the playlist keeps the whole recording."
+        )
+        return "cancelled"
+    report = {**report, **_place(db, imp, report)}
+    imp.report, imp.status, imp.finished_at = report, "completed", utcnow()
+    _notify(db, imp)
+    downloads.sync(db, imp, "done")
+    db.flush()
+    return "completed"
+
+
+def _failed(db: Session, import_id: uuid.UUID, exc: BaseException) -> str:
+    """Record a failed run (after the rollback, holding the import's lock again until this commits)."""
+    from sonara.services.compilations import downloads
+
+    _lock(db, import_id)
+    imp = db.get(CompilationImport, import_id)
+    if imp is None or imp.status != "processing":
+        return "skipped"  # cancelled or deleted meanwhile
+    imp.status, imp.error, imp.finished_at = "failed", (str(exc) or type(exc).__name__)[:1000], utcnow()
+    downloads.sync(
+        db, imp, "failed", "Making the tracks failed; it stays one track until it's processed again."
+    )
+    return "failed"
+
+
+def reconcile(db: Session) -> int:
+    """Send again the imports left ``processing`` by a worker that stopped or a task that was lost (the scheduler,
+    every tick). One that nothing changed for :data:`RESEND_AFTER` and that no worker holds is sent again, at most
+    :data:`MAX_RESENDS` times; then it's marked failed so it can be processed again by hand. A copy of a task that
+    was only waiting in the queue does nothing when it arrives (the lock and the status decide)."""
+    from sonara.services.compilations import downloads
+
+    stale = list(
+        db.scalars(
+            select(CompilationImport)
+            .where(
+                CompilationImport.status == "processing",
+                CompilationImport.updated_at < utcnow() - RESEND_AFTER,
             )
-            return "failed"
-        db.flush()
-        # Locked from here to the commit, so a cancel can't arrive after the parts went into playlists.
-        db.refresh(imp, attribute_names=["status"], with_for_update=True)
-        if imp.status == "cancelled":
-            imp.report = {**report, "cancelled": True}
-            downloads.sync(
-                db, imp, "cancelled", "The split was cancelled; the playlist keeps the whole recording."
+            .order_by(CompilationImport.updated_at)
+            .limit(20)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    sent = 0
+    for imp in stale:
+        if not _lock(db, imp.id):
+            continue  # a worker is making its tracks
+        resends = int((imp.options or {}).get("resends") or 0)
+        if resends >= MAX_RESENDS:
+            imp.status, imp.finished_at = "failed", utcnow()
+            imp.error = (
+                "Making the tracks stopped without finishing several times. Process it again to retry."
             )
-            return "cancelled"
-        report = {**report, **_place(db, imp, report)}
-        imp.report, imp.status, imp.finished_at = report, "completed", utcnow()
-        _notify(db, imp)
-        downloads.sync(db, imp, "done")
-        return "completed"
+            downloads.sync(
+                db, imp, "failed", "Making the tracks stopped; it stays one track until it's processed again."
+            )
+            continue
+        imp.options = {**(imp.options or {}), "resends": resends + 1}  # also marks it changed now
+        dispatch.enqueue_after_commit(db, "compilations.process", queue="default", import_id=str(imp.id))
+        sent += 1
+    return sent
 
 
 def _place(db: Session, imp: CompilationImport, report: dict[str, Any]) -> dict[str, Any]:
@@ -792,16 +871,32 @@ def _place(db: Session, imp: CompilationImport, report: dict[str, Any]) -> dict[
         return {"playlists": [{"playlist_id": str(p), "name": names.get(p), "replaced": False, "added": 0,
                                "reason": "Not every chapter was made, so the playlist keeps the whole recording."}
                               for p in chosen]}  # fmt: skip
-    return {"playlists": placement.replace(db, user, source.track_id, parts, chosen)}
+    try:
+        with db.begin_nested():
+            return {"playlists": placement.replace(db, user, source.track_id, parts, chosen)}
+    except Exception:
+        logger.exception("placing the parts in playlists failed", extra={"import_id": str(imp.id)})
+        names = {
+            row.id: row.name
+            for row in db.execute(select(Playlist.id, Playlist.name).where(Playlist.id.in_(chosen)))
+        }
+        return {"playlists": [{"playlist_id": str(p), "name": names.get(p), "replaced": False, "added": 0,
+                               "reason": "It couldn't be changed, so it keeps the whole recording."}
+                              for p in chosen]}  # fmt: skip
 
 
 def _notify(db: Session, imp: CompilationImport) -> None:
+    """Tell the person the tracks are made (a notification that can't be sent doesn't undo them)."""
     from sonara.services import notifications
 
     made = imp.report.get("created", 0)
-    notifications.notify(db, imp.user_id, "imports", f"“{imp.name}” is split into {made} tracks",
-                         f"{imp.report.get('duplicates', 0)} were already in your library." if imp.report.get("duplicates")
-                         else "", data={"kind": "compilation", "import_id": str(imp.id)})  # fmt: skip
+    try:
+        with db.begin_nested():
+            notifications.notify(db, imp.user_id, "imports", f"“{imp.name}” is split into {made} tracks",
+                                 f"{imp.report.get('duplicates', 0)} were already in your library." if imp.report.get("duplicates")
+                                 else "", data={"kind": "compilation", "import_id": str(imp.id)})  # fmt: skip
+    except Exception:
+        logger.exception("the compilation notification failed", extra={"import_id": str(imp.id)})
 
 
 def artist_of(imp: CompilationImport, chapter: CompilationChapter) -> tuple[str, bool]:

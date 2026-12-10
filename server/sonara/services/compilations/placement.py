@@ -11,6 +11,7 @@ goes, not only the first. Whether the recording stays in the library is the impo
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, SonaraError
 from sonara.models import Playlist, PlaylistEntry, Track, User
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +127,13 @@ def replace(
         except SonaraError as exc:
             outcome.append({"playlist_id": str(playlist_id), "name": name, "replaced": False, "added": 0,
                             "reason": exc.message})  # fmt: skip
+            continue
+        except Exception:  # left as it was, and the others are still done
+            logger.exception(
+                "replacing a recording in a playlist failed", extra={"playlist_id": str(playlist_id)}
+            )
+            outcome.append({"playlist_id": str(playlist_id), "name": name, "replaced": False, "added": 0,
+                            "reason": "It couldn't be changed, so it keeps the whole recording."})  # fmt: skip
             continue
         if added is None:
             outcome.append({"playlist_id": str(playlist_id), "name": name, "replaced": False, "added": 0,

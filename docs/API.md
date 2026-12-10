@@ -1944,7 +1944,7 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 | `POST /compilations/{id}/process { mode: virtual \| split, root_id?, original: keep \| archive \| remove, create_playlist, accurate, skip_duplicates, replace_in_playlists? }` | → 202, status `processing`. Errors: 409 while the link is still downloading; 503 for `split` without FFmpeg; 422 for a playlist in `replace_in_playlists` you can't change or that doesn't hold the recording. |
 | `GET /compilations/{id}/playlists` | Playlists holding the recording where the tracks can take its place (Phase 35, see above) |
 | `POST /compilations/{id}/materialize { root_id? }` | Turn a finished virtual import's remaining parts into files (a new split import; 202). 409 while one is running or when every part is already a file. Not for demo guests. |
-| `POST /compilations/{id}/cancel` | Cancel processing |
+| `POST /compilations/{id}/cancel` | Cancel processing (a download split into this import shows `split.state: cancelled`) |
 | `DELETE /compilations/{id}?remove_virtual_tracks=` | Delete the import record. Files and playlists stay; with `remove_virtual_tracks` its virtual tracks (which own no file) go too, with the album and artists made for them once nothing else uses them. |
 
 #### Split a download into tracks (Phase 35)
@@ -1969,6 +1969,7 @@ Phase 20. Turns long recordings into tracks: album compilations, continuous DJ m
 
 `GET /compilations/{id}` returns:
 - `{ id, name, album, album_artist, chapter_origin, mode, status (draft | processing | completed | failed | cancelled), options, playlist_id, report, error, source, chapters, … }`.
+- An import left `processing` for over 10 minutes with no worker making its tracks (the task was lost or the worker stopped) is sent again by the scheduler, at most three times (`options.resends`, cleared when it's processed again); after that it's `failed` with an `error` saying so. A failure while putting the tracks in a playlist's place or notifying doesn't undo them: the playlist keeps the recording (`report.playlists[].replaced: false` with a `reason`). Any other failure ends the import `failed` with its reason.
 - `chapter_origin` says where the current chapters came from: `chapters` (embedded or video chapters), `cue`, `description`, `tracklist` (pasted timestamps), `json`, `album` (an album's track lengths), `durations` (pasted lengths), `silence`, `transitions`, `provider` (a tracklist module), or `manual` (saved from the editor).
 - `same_artist`: chapters without an artist are by the album artist.
 - `source` is `{ kind, track_id, url, provider, download_job_id, title, duration_ms, status (downloading | ready | failed), error, stream_url, has: { chapters, cue, description }, description, removable }`. `removable`: the file was downloaded by this import itself.

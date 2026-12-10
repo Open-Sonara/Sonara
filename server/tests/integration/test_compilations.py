@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import shutil
 import uuid
+import zlib
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from sonara.core.timeutil import utcnow
+from sonara.db.session import session_scope
 from sonara.models import (
     Album,
     AudioFile,
@@ -24,6 +28,8 @@ from sonara.models import (
     TrackRecognition,
     VirtualTrack,
 )
+from sonara.services import notifications
+from sonara.services.compilations import placement
 from sonara.services.compilations import service as compilations
 from sonara.services.library import catalog, scanner
 from tests.audio import make_mp3
@@ -580,3 +586,95 @@ def test_link_sources(lib: dict[str, Any], db: Session, fake: FakeProvider, disp
     )
     assert compilations.run(uuid.UUID(comp["id"])) == "completed"
     assert db.get(CompilationImport, uuid.UUID(comp["id"])).report["created"] == 3  # type: ignore[union-attr]
+
+
+def _processing(admin: ApiClient, track_id: str, name: str, **body: Any) -> uuid.UUID:
+    """A virtual import of three chapters, started (its task captured, not run)."""
+    comp = admin.post("/api/v1/compilations", json={"track_id": track_id, "name": name}).json()
+    admin.post(f"/api/v1/compilations/{comp['id']}/parse", json={"text": TRACKLIST})
+    started = admin.post(f"/api/v1/compilations/{comp['id']}/process", json={"mode": "virtual", **body})
+    assert started.status_code == 202, started.text
+    return uuid.UUID(comp["id"])
+
+
+def _reconcile() -> int:
+    with session_scope() as s:
+        return compilations.reconcile(s)
+
+
+def _age(db: Session, import_id: uuid.UUID, **values: Any) -> None:
+    db.execute(update(CompilationImport).where(CompilationImport.id == import_id)
+               .values(updated_at=utcnow() - compilations.RESEND_AFTER - timedelta(minutes=1), **values))  # fmt: skip
+    db.commit()
+
+
+def test_a_split_whose_worker_stopped_is_sent_again(
+    lib: dict[str, Any], db: Session, dispatched: list[Any]
+) -> None:
+    admin: ApiClient = lib["admin"]
+    import_id = _processing(admin, lib["tracks"]["Night Drive Mix"]["id"], "Night Drive")
+    dispatched.clear()
+    assert _reconcile() == 0  # just started: its task is on its way
+    _age(db, import_id)  # the task was lost (a worker stopped): nothing happened for a while
+    key = zlib.crc32(import_id.bytes) & 0x7FFFFFFF
+    with session_scope() as worker:  # a worker that is making its tracks holds it
+        assert worker.scalar(select(func.pg_try_advisory_xact_lock(43, key)))
+        assert _reconcile() == 0
+        assert compilations.run(import_id) == "skipped"  # and a second copy of the task does nothing
+    assert dispatched == []
+    assert _reconcile() == 1
+    assert dispatched == [("compilations.process", {"import_id": str(import_id)})]
+    db.expire_all()
+    imp = db.get(CompilationImport, import_id)
+    assert imp is not None and imp.status == "processing" and imp.options["resends"] == 1
+    assert _reconcile() == 0  # sent again just now: not before another wait
+    assert compilations.run(import_id) == "completed"
+    assert compilations.run(import_id) == "skipped"  # a copy that was still queued
+    assert _reconcile() == 0
+    db.expire_all()
+    assert db.get(CompilationImport, import_id).report["created"] == 3  # type: ignore[union-attr]
+
+    # One that keeps stopping is failed after a few tries, so it can be processed again by hand.
+    other = _processing(admin, lib["tracks"]["Live Concert"]["id"], "Concert")
+    _age(db, other, options={"resends": compilations.MAX_RESENDS})
+    dispatched.clear()
+    assert _reconcile() == 0 and dispatched == []
+    failed = admin.get(f"/api/v1/compilations/{other}").json()
+    assert failed["status"] == "failed" and "stopped without finishing" in failed["error"]
+    again = admin.post(f"/api/v1/compilations/{other}/process", json={"mode": "virtual"})
+    assert again.status_code == 202 and "resends" not in again.json()["options"]
+
+
+def test_a_split_never_stays_processing(
+    lib: dict[str, Any], db: Session, dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin: ApiClient = lib["admin"]
+    mix, concert = lib["tracks"]["Night Drive Mix"], lib["tracks"]["Live Concert"]
+    playlist = admin.post("/api/v1/playlists", json={"name": "Drive"}).json()
+    admin.post(f"/api/v1/playlists/{playlist['id']}/tracks", json={"track_ids": [mix["id"]]})
+
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    # A playlist that can't take the parts, and a notification that can't be sent, don't undo the tracks.
+    import_id = _processing(admin, mix["id"], "Night Drive", create_playlist=False,
+                            replace_in_playlists=[playlist["id"]])  # fmt: skip
+    monkeypatch.setattr(placement, "_replace_one", boom)
+    monkeypatch.setattr(notifications, "notify", boom)
+    assert compilations.run(import_id) == "completed"
+    done = admin.get(f"/api/v1/compilations/{import_id}").json()
+    assert done["status"] == "completed" and done["report"]["created"] == 3
+    assert done["report"]["playlists"] == [{"playlist_id": playlist["id"], "name": "Drive", "replaced": False,
+                                            "added": 0, "reason": "It couldn't be changed, so it keeps the whole recording."}]  # fmt: skip
+    entries = admin.get(f"/api/v1/playlists/{playlist['id']}/entries").json()["items"]
+    assert [e["track"]["title"] for e in entries] == ["Night Drive Mix"]
+
+    # Anything else that goes wrong ends as failed, with the reason, never as an import left processing.
+    other = _processing(admin, concert["id"], "Concert")
+    monkeypatch.setattr(compilations, "_place", boom)
+    assert compilations.run(other) == "failed"
+    failed = admin.get(f"/api/v1/compilations/{other}").json()
+    assert failed["status"] == "failed" and failed["error"] == "boom"
+    assert (
+        db.scalar(select(func.count()).select_from(VirtualTrack).where(VirtualTrack.import_id == other)) == 0
+    )

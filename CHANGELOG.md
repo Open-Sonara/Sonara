@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+- **Split into tracks no longer gets stuck on "Processing":** an import whose task was lost (the worker restarted or stopped, or the message never reached it) stayed "Processing" with every chapter "Waiting" forever, because the task was sent only once. The scheduler now sends it again after 10 minutes, at most three times, and then marks it failed with a reason, so you can process it again. An import that was already stuck recovers on its own after updating. A failure after the tracks were made (putting them in a playlist's place, the notification) also no longer undoes them: the playlist keeps the whole recording and the report says so. Any other failure ends the import as failed with its reason, and two workers can't make the same import's tracks at once.
+
 ## [1.10.0] - 2026-12-06
 
 ### Added
