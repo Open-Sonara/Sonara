@@ -1002,11 +1002,6 @@ def test_migration_numbers_folders_in_creation_order_both_ways(at_0081: None) ->
 # --- merge check ----------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="The builders' methods arrive at the merge: the integrator removes this mark once every advertised "
-    "extension's methods are registered (strict, so it fails as soon as they all are).",
-)
 def test_every_advertised_extension_has_its_methods() -> None:
     from sonara.api.subsonic import registry
     from sonara.services.subsonic import extensions
