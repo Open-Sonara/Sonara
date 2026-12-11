@@ -587,8 +587,9 @@ def redirect(
     cfg = config_of(location)
     if cfg is None:
         raise GatewayUnavailable("This location has no cloud gateway.", location_id=location.id)
-    purpose = request.query_params.get("purpose") or "stream"
-    purpose = purpose if purpose in PURPOSES else "stream"
+    from sonara.services.storage.enforce import purpose_of
+
+    purpose = purpose_of(request)  # the query's purpose, or what a route without one set (Phase 39, /rest)
     device_id = _uuid(request.query_params.get("device_id"))
     budget = initial_budget(size, _range_start(request))
     decision = _decide(db, user=user, device_id=device_id, location=location, purpose=purpose,

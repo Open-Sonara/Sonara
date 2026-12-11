@@ -105,22 +105,31 @@ def invalidate() -> None:
 
 
 def purpose_of(request: Any) -> str:
-    """``purpose`` from the query (``stream``, ``prefetch``, ``offline``, ``sync``; the routers validate it)."""
-    value = request.query_params.get("purpose") if request is not None else None
+    """``purpose`` from the query (``stream``, ``prefetch``, ``offline``, ``sync``; the routers validate it). Phase 39:
+    a request whose URL can't carry it (``/rest``, Subsonic apps) sets ``request.state.stream_purpose`` instead,
+    which comes first."""
+    if request is None:
+        return "stream"
+    value = getattr(getattr(request, "state", None), "stream_purpose", None)
+    if value not in PURPOSES:
+        value = request.query_params.get("purpose")
     return value if value in PURPOSES else "stream"
 
 
 def session_key(request: Any, device_id: uuid.UUID | None) -> str | None:
-    """What identifies one playing device: the Connect device id, else the sign-in, else the API key."""
+    """What identifies one playing device: the Connect device id, else the sign-in, else the API key, else (Phase 39,
+    ``/rest``, which has neither) what the route set on ``request.state.stream_session`` (one app's credential)."""
     if device_id is not None:
         return f"device:{device_id}"
-    auth = getattr(getattr(request, "state", None), "auth", None)
+    state = getattr(request, "state", None)
+    auth = getattr(state, "auth", None)
     if auth is not None:
         if getattr(auth, "session", None) is not None:
             return f"session:{auth.session.id}"
         if getattr(auth, "api_key", None) is not None:
             return f"key:{auth.api_key.id}"
-    return None
+    stream_session = getattr(state, "stream_session", None)
+    return stream_session if isinstance(stream_session, str) and stream_session else None
 
 
 def network_of(request: Any) -> str:
@@ -609,7 +618,9 @@ class GuardedResponse(Response):
         self.stream_budget = stream_budget
         self.status_code = inner.status_code
         self.background = None
-        self.raw_headers = list(inner.raw_headers)
+        # The inner response sends the headers: share its list, so headers set on this one (the media key's ETag,
+        # Phase 39's CORS headers and download names) are sent too.
+        self.raw_headers = inner.raw_headers
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         sb = self.stream_budget

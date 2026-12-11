@@ -64,6 +64,17 @@ def _transcode_slots() -> threading.BoundedSemaphore:
         return _slots
 
 
+def acquire_slot(timeout: float = SLOT_WAIT_S) -> bool:
+    """Take one of the ``SONARA_MAX_TRANSCODES`` FFmpeg slots for a run that outlives the call (Phase 39: a live
+    transcode from an offset holds it while it streams). False when none came free within ``timeout`` seconds; give
+    it back with :func:`release_slot`."""
+    return _transcode_slots().acquire(timeout=timeout)
+
+
+def release_slot() -> None:
+    _transcode_slots().release()
+
+
 def snap_bitrate(value: int) -> int:
     return min(CUSTOM_STEPS, key=lambda step: (abs(step - value), step))
 
@@ -311,6 +322,26 @@ def encoding_key(p: Plan) -> str:
 def command(binary: str, source: Path, target: Path, p: Plan) -> list[str]:
     return [binary, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), *encoder_args(p),
             str(target)]  # fmt: skip
+
+
+# Phase 39: containers FFmpeg can write as it goes (to a pipe): AAC as ADTS, not MP4.
+_LIVE_FORMAT = {"opus": "ogg", "aac": "adts", "mp3": "mp3", "flac": "flac"}
+LIVE_MEDIA_TYPES = {"opus": "audio/ogg", "aac": "audio/aac", "mp3": "audio/mpeg", "flac": "audio/flac"}
+
+
+def live_command(binary: str, source: Path, p: Plan, *, offset_s: float) -> list[str]:
+    """FFmpeg reading ``source`` from ``offset_s`` seconds (input seeking: ``-ss`` before ``-i``) and writing the
+    plan's encoding to its standard output in a container made for that (Phase 39, Subsonic's ``timeOffset``). A
+    fixed argument list for ``subprocess`` (never a shell); ``offset_s`` is a non-negative number."""
+    args = encoder_args(p)[:-2]  # without "-f <container>"
+    if "-movflags" in args:  # MP4's faststart needs a seekable output
+        at = args.index("-movflags")
+        del args[at : at + 2]
+    if p.codec == "mp3":  # no header that would have to be rewritten at the end (a pipe can't seek back)
+        args += ["-write_xing", "0", "-id3v2_version", "0"]
+    offset = f"{max(0.0, float(offset_s)):.3f}"
+    return [binary, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", offset, "-i", str(source), *args,
+            "-f", _LIVE_FORMAT[p.codec], "pipe:1"]  # fmt: skip
 
 
 def _wait_for_lock(lock: Path) -> bool:

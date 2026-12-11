@@ -267,6 +267,84 @@ def _serve_variant(db: Session, audio: AudioFile, choice: Any, request: Any, *, 
     return None
 
 
+@dataclass
+class Authorized:
+    """What a stream request may send, decided before anything is: the asset the playback selection chose and its
+    copies (``chosen``: ``quality.playback.Pick``; ``found`` as the guard planned them), the meter (None on a server
+    that meters nothing), the guard (None when nothing is enforced), the transcode plan (``choice``), the accepted
+    codecs and where the client is. :func:`respond` answers from it; Phase 39's live transcodes from an offset
+    (``services.subsonic.media``) use it so they choose, meter and guard exactly like a stream request."""
+
+    chosen: Any
+    audio: AudioFile
+    found: list[media.Copy]
+    meter: Any
+    guard: Any
+    choice: Any
+    accept: set[str] | None
+    network: media.Network | None
+
+    @property
+    def local_only(self) -> bool:
+        return _local_only(self.audio, self.found)
+
+    def transcode_source(self) -> tuple[media.Copy | None, uuid.UUID | None]:
+        """The copy a transcode is made from, and the storage location its bytes are metered against (as
+        :func:`respond` counts an on-demand transcode)."""
+        if self.local_only:
+            return self.found[0], self.found[0].location.id
+        return next((c for c in self.found if c.readable), None), self.audio.library_root.storage_location_id
+
+    def guard_transcode(self, response: Any) -> Any:
+        """A transcode Sonara sends, counted by the guard when there is one (like :func:`respond`'s)."""
+        return _guarded(self.guard, response, self.transcode_source()[0], "transcoded")
+
+
+def authorize(
+    db: Session,
+    track: Track,
+    request: Any,
+    *,
+    user: User,
+    quality: str | None = None,
+    bitrate: int | None = None,
+    formats: str | None = None,
+    device_id: uuid.UUID | None = None,
+    proxy: bool = False,
+    purpose: str = "stream",
+    network: media.Network | None = None,
+    codec: str | None = None,
+    audio_file_id: uuid.UUID | None = None,
+    metered: bool = False,
+) -> Authorized:
+    """The first steps of a stream request (see :func:`respond`): pick the asset, meter it, authorize it (Phase 34's
+    guard may refuse here, or lower the quality) and plan what is sent."""
+    from sonara.services.library import transcode
+    from sonara.services.quality import playback
+    from sonara.services.storage import enforce, metering
+
+    net = network if network is not None else request_network(request)
+    accept = _accept(formats)
+    chosen = playback.pick(db, user, track, network=net, audio_file_id=audio_file_id, metered=metered)
+    audio, found = chosen.audio, chosen.found
+    meter = (
+        metering.meter_for(request, user=user, purpose=purpose, device_id=device_id, media_type="audio",
+                           duration_s=(audio.duration_ms or 0) / 1000 or None, bitrate_kbps=audio.bitrate_kbps)
+        if media.remote_enabled(db)
+        else None
+    )  # fmt: skip
+    # Phase 34: the stream authorization step (None on a local-only server without allowances, protective actions,
+    # rate limits or detection: everything below is then exactly as before).
+    guard = enforce.guard_for(db, request, user=user, device_id=device_id, asset=audio, track_id=track.id)
+    if guard is not None:
+        found = guard.plan(found, lambda c: _delivery_of(db, c, audio, accept, proxy=proxy, request=request))
+        quality = lower_quality(quality, guard.quality)
+    choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id,
+                            network=net, codec=codec, metered=metered)  # fmt: skip
+    return Authorized(chosen=chosen, audio=audio, found=found, meter=meter, guard=guard, choice=choice,
+                      accept=accept, network=net)  # fmt: skip
+
+
 def respond(
     db: Session,
     track: Track,
@@ -294,26 +372,14 @@ def respond(
     /audio-files/{id}/stream``); ``metered`` is the client's hint for the "automatic" playback mode."""
     from sonara.services.library import transcode
     from sonara.services.quality import playback
-    from sonara.services.storage import enforce, metering, variants
+    from sonara.services.storage import metering, variants
 
-    net = network if network is not None else request_network(request)
-    accept = _accept(formats)
-    chosen = playback.pick(db, user, track, network=net, audio_file_id=audio_file_id, metered=metered)
-    audio, found = chosen.audio, chosen.found
-    meter = (
-        metering.meter_for(request, user=user, purpose=purpose, device_id=device_id, media_type="audio",
-                           duration_s=(audio.duration_ms or 0) / 1000 or None, bitrate_kbps=audio.bitrate_kbps)
-        if media.remote_enabled(db)
-        else None
-    )  # fmt: skip
-    # Phase 34: the stream authorization step (None on a local-only server without allowances, protective actions,
-    # rate limits or detection: everything below is then exactly as before).
-    guard = enforce.guard_for(db, request, user=user, device_id=device_id, asset=audio, track_id=track.id)
-    if guard is not None:
-        found = guard.plan(found, lambda c: _delivery_of(db, c, audio, accept, proxy=proxy, request=request))
-        quality = lower_quality(quality, guard.quality)
-    choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id,
-                            network=net, codec=codec, metered=metered)  # fmt: skip
+    authorized = authorize(db, track, request, user=user, quality=quality, bitrate=bitrate, formats=formats,
+                           device_id=device_id, proxy=proxy, purpose=purpose, network=network, codec=codec,
+                           audio_file_id=audio_file_id, metered=metered)  # fmt: skip
+    net, accept, chosen = authorized.network, authorized.accept, authorized.chosen
+    audio, found, meter, guard = authorized.audio, authorized.found, authorized.meter, authorized.guard
+    choice = authorized.choice
     key = keys.media_key(audio, choice.encoding)
     headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
     if request is not None and keys.not_modified(request.headers.get("if-none-match"), key):
@@ -537,8 +603,10 @@ def delivery(
 __all__ = [
     "BROWSER_PLAYABLE",
     "PARTIALLY_PLAYABLE",
+    "Authorized",
     "DeliveryInfo",
     "StreamTarget",
+    "authorize",
     "delivery",
     "local_target",
     "media_type",
