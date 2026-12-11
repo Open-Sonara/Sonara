@@ -33,6 +33,7 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | PyYAML | Reading LRCLIB's Lyricsfile (word-timed lyrics) with a restricted safe loader; already installed through `uvicorn[standard]` | MIT | 28 |
 | boto3 (+ botocore, s3transfer) | Sonara Storage: Amazon S3 and S3-compatible providers (R2, B2, Wasabi, MinIO, Garage, Google Cloud Storage's XML API) | Apache-2.0 | 31 |
 | ijson | Sonara Migration: streaming large JSON exports (Spotify, Apple, Google Takeout, ListenBrainz) item by item instead of loading them whole | BSD-3-Clause | 38 |
+| pyrage (bundles the Rust `age` crate, MIT / Apache-2.0) | Sonara Vault: age encryption of backups (X25519 recipients, scrypt recovery passphrases), streamed; the files it writes are readable by the reference `age` tool | MIT | 40 |
 
 Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0), moto[server] (Apache-2.0; a local S3 server for the storage tests, nothing contacts AWS).
 

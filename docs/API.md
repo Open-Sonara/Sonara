@@ -3822,6 +3822,69 @@ Credential: `{ id, kind: "password" | "api_key", name, hint, created_at, last_us
 
 ---
 
+## Vault ✅ (vault.use / vault.restore / vault.manage)
+
+Sonara Vault (Phase 40) backs up, versions and recovers the instance: recovery points on this server and on storage locations, encrypted with age keys, verified, test-restored, kept by retention policies and restored whole or in part; a recycle bin and revision history; protection for destructive operations. Routes are under `/vault`. Phase 40 is being built in parts (docs/PROGRESS.md): the foundation (jobs, settings, events) is in place; the subsections below are filled as each part lands.
+
+**Concepts.** A *destination* holds a *repository* (the built-in one in `<SONARA_BACKUP_DIR>/vault/repo/`, others on storage locations). A *recovery point* is one backup: a manifest naming its *objects* (content-addressed, written once, encrypted when the destination is) and its *copies* on destinations. A *policy* says what is backed up, where, when and how long it is kept. *Jobs* do the work in the background (Celery queue `vault`). A *key* encrypts repositories; its *recovery kit* (shown once) restores them without this server.
+
+**Who may do what.** `vault.use` (users, library managers, administrators): your own recycle bin, revision history and restores of your own playlists, preferences and workflows, the jobs you started. `vault.restore` (library managers, administrators): restoring library items (recordings, albums, artists, audio files, metadata). `vault.manage` (administrators): policies, destinations, keys, recovery points, retention, verification, restore tests, instance restores, protection rules, everyone's jobs. Sonara API keys never reach `/vault` (403 whatever their scopes), nor the realtime channel `vault`; demo guests are refused (403 `demo_restricted`).
+
+| Code | Status | When |
+|------|--------|------|
+| `forbidden` | 403 | Missing a permission (`details.missing`), an API key, or a demo guest (`demo_restricted`). |
+| `not_found` | 404 | Doesn't exist, or a job, restore or bin entry that isn't yours (without `vault.manage`). |
+| `conflict` | 409 | The state doesn't allow it; `details.reason` says why (for example `key_not_exported`: a remote destination can't be encrypted with a key that has no recovery kit, passphrase or offline key; `key_retired`; `key_in_use`). |
+| `protection_blocked` | 409 | A destructive operation didn't run because the protection its kind requires couldn't be established (`details.operation_id`, `details.reason`). |
+| `protection_pending` | 409 | The protection is being established by a job (`details.operation_id`, `details.job_id`); retry when it finishes. |
+| `validation_failed` | 422 | Invalid input. |
+
+**Jobs.** Work that runs in the background answers **202** with `{ "job": VaultJob }` (an existing active job with the same purpose is returned instead of a second one). Lists answer `{ items, next_cursor }`, newest first; cursors are opaque, `limit` 1–200 (default 50). Times are ISO 8601 UTC. Nothing Vault returns carries a password, a credential, a key, a passphrase, a presigned URL or an object name.
+
+**Events.** Realtime channel `vault` (signed-in sessions with `vault.use`): `vault.job` (`job_id`, `kind`, `status`, `step`, `waiting_for`, `progress`, …; progress at most every 2 s per job), `vault.point`, `vault.alert`, `vault.restore`, `vault.bin` — hints to refetch. Hook events (modules with `events:subscribe`, event webhooks, Sonara Flow triggers), payloads without paths, addresses, object names or keys: `vault.backup_started`, `vault.backup_completed`, `vault.backup_failed`, `vault.backup_overdue`, `vault.verification_completed`, `vault.verification_failed`, `vault.restore_test_completed`, `vault.restore_test_failed`, `vault.recovery_point_created`, `vault.recovery_point_expiring`, `vault.retention_threshold_reached`, `vault.backup_quota_reached`, `vault.recovery_objective_violated`, `vault.restore_completed`, `vault.restore_failed`, `vault.protection_blocked` (payload keys in `docs/module-protocol-v1.json`). Notifications use the category `vault`.
+
+**Settings.** `GET` / `PUT /settings/vault` (`vault.manage`): `{ "timezone": "UTC", "max_concurrent_jobs": 1, "operation_destination_id": null, "operation_points_days": 30, "operation_point_max_age_min": 60, "protection": {}, "recycle_bin_days": 30, "recycle_bin_purge_files": false, "revision_days": 365, "revision_max_per_entity": 100, "revision_window_min": 10, "metadata_history_days": 0 }`. `max_concurrent_jobs` 1–4; `protection` maps an operation kind (`library_root.remove`, `tracks.purge`, `audio_file.purge`, `duplicates.merge`, `inbox.rollback`, `inbox.delete_file`, `compilations.remove_original`, `quality.replace`, `storage.delete_source`, `library.rewrite_tags`, `library.organize`, `metadata.merge`, `metadata.bulk_edit`, `playlist.replace`, `migration.import`, `user.delete`, `flow.replace`, `settings.change`, `db.upgrade`, `collections.cleanup`, `privacy.delete`) to `required`, `best_effort` or `off` (unlisted kinds keep their default); `recycle_bin_purge_files: false` means an expiring bin entry never deletes its audio. Unknown kinds, time zones or out-of-range values answer 422.
+
+### Jobs
+
+- `GET /vault/jobs?kind=&status=&active=&policy_id=&point_id=&limit=&cursor=` (`vault.use`) — durable jobs, newest first: everyone's with `vault.manage`, else the ones you started. `kind`: `backup`, `verify`, `restore`, `restore_test`, `retention`, `gc`, `protect`, `purge`, `trash`, `reindex`, `sync`, `rotate_key`, `report`; `status`: `queued`, `running`, `waiting`, `paused`, `completed`, `failed`, `cancelled`; `active=true`: queued, running, waiting or paused. An unknown kind or status answers 400 with the allowed values.
+- `GET /vault/jobs/{id}` — VaultJob: `{ id, kind, status, step, waiting_for, origin, priority, policy_id, point_id, destination_id, restore_id, test_id, operation_id, progress, params, result, error, attempts, next_attempt_at, cancel_requested, pause_requested, created_by_id, created_at, started_at, finished_at }`. `waiting_for`: why a job waits (`slot`: another Vault job is running; `transfer`: outside the transfer window or paused; `quota`; `retry`: after an error, at `next_attempt_at`; `approval`; …).
+- `POST /vault/jobs/{id}/cancel` — at once when the job isn't running, else at its next checkpoint (`cancel_requested`). Audited (`vault.job.cancel`).
+- `POST /vault/jobs/{id}/pause` — at once when queued or waiting, else at its next checkpoint; its progress is kept. Audited.
+- `POST /vault/jobs/{id}/resume` — queues a paused job again; it continues from its progress. Audited.
+
+Failed attempts are retried after 1, 2, 4, 8 minutes (at most 5 attempts); a job that runs longer than 30 minutes hands itself on to a new worker task; a job whose worker stopped is picked up again within about 10 minutes.
+
+### Backups and recovery points
+
+⬜ Phase 40, engine (40be).
+
+### Policies, destinations and retention
+
+⬜ Phase 40, policies (40bp).
+
+### Recovery readiness, keys and recovery mode
+
+⬜ Phase 40, recovery (40br).
+
+### Recycle bin
+
+⬜ Phase 40, recycle bin (40bd).
+
+### Revisions
+
+⬜ Phase 40, revisions (40bv).
+
+### Restores and the explorer
+
+⬜ Phase 40, restore (40bs).
+
+### Protected operations and reports
+
+⬜ Phase 40, automation (40ba).
+
+---
+
 ## Planned endpoints
 
 | Area | Endpoints | Phase |

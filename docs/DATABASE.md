@@ -1265,3 +1265,71 @@ The OpenSubsonic API at `/rest` (see API.md, "Subsonic apps"). Models in `models
 - **`system_settings`** row `subsonic` (the settings group: `enabled`, `token_auth`), created on first save.
 
 Existing data: nothing is rewritten or deleted apart from numbering the existing library folders. The downgrade drops the two tables, the two columns and the permission (with its role grants).
+
+## Sonara Vault — Phase 40 (migration 0083)
+
+Backup, versioning and recovery (see API.md, "Vault"). Models in `models/vault.py`, services in `services/vault/`. Migration 0083 (`down_revision` 0082) keeps frozen copies of the permissions and vocabularies. Hashes are SHA-256 digests stored as 32 bytes. Every check constraint below lists the values of the matching tuple in `models/vault.py`. Nothing in these tables holds a credential, a passphrase or a key in plaintext: identities and naming keys are encrypted with the instance secret (Fernet, `core/crypto`), passphrases are never stored.
+
+**Repositories and keys**
+
+**`vault_destinations`**: where recovery points are stored. `name` (unique), `kind` (`builtin`: `<SONARA_BACKUP_DIR>/vault/repo/`, at most one, partial unique index `uq_vault_destinations_builtin`; `location`: a Sonara Storage location, `storage_location_id` FK restrict, under `prefix`), `enabled`, `repository_id` (uuid written in the repository header; a reinstall adopts the one on disk), `encryption` (`none`, `age`), `key_id` (FK vault_keys, set null), `naming_key_encrypted` (the repository's HMAC naming key), `role_declared` (`auto`, `local_rollback`, `independent`), `failure_domain` and `capabilities` (jsonb), `immutable_days`, `quota_bytes`, `health` (`ok`, `degraded`, `unavailable`, `unknown`), `last_check_at`, `last_error`, `stored_bytes`, `object_count`, `created_by_id`, timestamps.
+
+**`vault_keys`**: age encryption keys. `key_id` (public id `vk_` + 10 hex, unique), `label`, `recipient` (`age1…`), `identity_encrypted` (the secret identity), `status` (`active`, `retired`), `offline_recipients` (jsonb list of `{label, recipient, added_at}`), `kit_exported_at`, `passphrase_set_at`, `passphrase_wrapped` (the key file encrypted with the recovery passphrase, age scrypt, also written to destinations), `created_by_id`, `created_at`, `retired_at`. A key without an exported kit, a passphrase or an offline recipient keeps the `key_not_exported` alert open and can't encrypt a remote destination.
+
+**`vault_objects`**: content objects stored on a destination (written once, named by the plaintext SHA-256, or its HMAC with the naming key in encrypted repositories). `destination_id` (FK restrict), `name` (unique per destination, `uq_vault_objects_name`), `kind` (`audio`, `video`, `artwork`, `file`, `database`, `manifest`, `catalog`, `config`, `snapshot`, `key`, …), `plaintext_sha256`, `plaintext_size`, `stored_sha256`, `stored_size`, `key_id` (the public key id, text), `version_id`, `retain_until`, `state` (`present`, `missing`, `damaged`, `deleted`), `verified_at`, `verify_ok`, `created_at`, `last_seen_at`. Indexes on (`destination_id`, `plaintext_sha256`) and (`destination_id`, `verified_at`).
+
+**Policies and points**
+
+**`vault_policies`**: what is backed up, where, when and for how long. `name` (unique), `description`, `profile_key`, `origin` (`user`, `official`, `template`, `legacy`), `needs_review`, `enabled`, `backup_type` (`full`, `incremental`, `differential`, `metadata`, `media`, `configuration`), `categories`, `library_root_ids`, `destination_ids`, `schedule`, `full_every`, `encryption_required`, `compression` (`auto`, `none`, `gzip`), `retention`, `verification`, `restore_test`, `limits`, `priority` (`essential`, `normal`, `low`), `failure`, `notify` (jsonb), `rpo_minutes`, `rto_minutes`, `state`, `created_by_id`, timestamps.
+
+**`vault_policy_assignments`**: `policy_id` (FK cascade), `target_kind` (`global`, `library`, `collection`, `operation`), `target_id`, `required`; unique (`policy_id`, `target_kind`, `target_id`).
+
+**`vault_recovery_points`**: `policy_id` (FK set null), `kind` (`full`, `incremental`, `differential`, `metadata`, `media`, `configuration`, `operation`, `upgrade`, `legacy`), `parent_id`, `base_id` (FK restrict: a point another one builds on can't be deleted first), `status` (`creating`, `complete`, `partial`, `failed`, `expired`, `deleted`), `categories`, `coverage`, `instance_complete`, `boundary`, `counts`, `pinned`, `protected_until`, `operation_id`, `verification` (`none`, `uploaded`, `integrity_verified`, `sample_restore_passed`, `full_restore_tested`, …), `verified_at`, `restore_tested_at`, `legacy_backup_id` (FK backup_records set null, unique when set), `note`, `error`, `created_by_id`, `created_at`, `completed_at`, `expires_at`.
+
+**`vault_point_copies`**: a point stored on a destination. `point_id` (FK cascade), `destination_id` (FK restrict), unique together; `state` (`uploading`, `stored`, `verified`, `failed`, `missing`, `deleted`), `manifest_name`, `manifest_sha256`, `bytes_new`, `objects_new`, `verified_at`, `verify_level`, `retain_until`, `error`, `created_at`.
+
+**`vault_protected_assets`**: which stored object protects a media file. `asset_type` (`audio`, `video`, `artwork`, `file`), `asset_id`, `path_key`, `destination_id`, `object_id` (FK cascade), `plaintext_sha256`, `size`, `point_id`, `backed_up_at`; unique (`asset_type`, `asset_id`, `path_key`, `destination_id`).
+
+**`vault_usage_records`**: per month, policy and destination: bytes uploaded and downloaded, requests, stored bytes, `estimated_cost`, `currency`. `policy_id` has no foreign key (usage outlives a deleted policy); unique (`month`, `policy_id`, `destination_id`).
+
+**Jobs and checks**
+
+**`vault_jobs`**: durable jobs; Celery carries only the id. `kind` (`backup`, `verify`, `restore`, `restore_test`, `retention`, `gc`, `protect`, `purge`, `trash`, `reindex`, `sync`, `rotate_key`, `report`), `status` (`queued`, `running`, `waiting`, `paused`, `completed`, `failed`, `cancelled`), `job_key` (at most one active job per key: partial unique index `uq_vault_jobs_active_key`), `policy_id`, `point_id`, `destination_id`, `restore_id`, `test_id`, `operation_id` (all FK set null), `origin` (`manual`, `schedule`, `flow`, `operation`, `cli`, `system`), `priority` (-100…100), `step`, `progress`, `params`, `result` (jsonb), `waiting_for`, `next_attempt_at`, `attempts`, `error`, `worker_id`, `heartbeat_at`, `cancel_requested`, `pause_requested`, `created_by_id`, `created_at`, `started_at`, `finished_at`.
+
+**`vault_verifications`**: one check of a point. `point_id` (FK cascade), `destination_id`, `level` (`manifest`, `existence`, `size`, `checksum`, `decrypt`, `database`, `chain`, `sample_restore`, …), `status` (`running`, `passed`, `failed`, `error`), `checked`, `failed`, `details`, `job_id`, `started_at`, `finished_at`.
+
+**`vault_restore_tests`**: a restore into a temporary database (`database_name`, `sonara_vault_test_<8 hex>`). `point_id`, `policy_id`, `scope` (`metadata`, `sample_media`, `full`), `status` (`queued`, `running`, `passed`, `failed`, `not_available`, `cancelled`), `checks`, `media_sampled`, `media_ok`, `duration_s`, `report`, `job_id`, `requested_by_id`, `created_at`, `finished_at`.
+
+**`vault_restores`**: `kind` (`selective`, `instance`), `state` (`preview`, `ready`, `running`, `completed`, `partial`, `failed`, `cancelled`, `expired`), `point_id`, `source` (`point`, `revision`, `recycle_bin`), `selection`, `conflict_policy` (`missing_only`, `merge`, `keep_current`, `use_backup`, `copy`, `ask`), `decisions`, `target`, `preview`, `results`, `estimate` (jsonb), `requested_by_id`, `job_id`, `created_at`, `expires_at`, `started_at`, `finished_at`, `duration_s`.
+
+**Versioning and protection**
+
+**`vault_snapshots`**: rowgraph snapshots (an entity's rows and everything that depends on it, gzip JSON). `owner_kind` (`operation`, `recycle_bin`, `revision`, `restore_safety`), `owner_id`, `entity_type`, `entity_id`, `format`, `rows`, `size`, `sha256` (checked on load), `data` (bytea), `alembic_revision`, `created_at`.
+
+**`vault_recycle_bin`**: `entity_type` (`track`, `album`, `artist`, `audio_file`, `playlist`, `playlist_folder`, `collection`, profiles, `flow_workflow`, `tag`, `genre`, `followed_artist`, `source_subscription`), `entity_id`, `label`, `owner_id`, `deleted_by_id`, `reason`, `operation_id`, `snapshot_id` (FK set null), `relationships`, `media` (jsonb), `group_id` (entries deleted together), `state` (`trashed`, `restored`, `purged`, `expired`), `restorable`, `blocker`, `expires_at`, `restored_at`, `purged_at`, `created_at`.
+
+**`vault_deletion_records`**: permanent deletions a restore must not bring back. `kind` (`user`, `listening_history`, `watch_data`, `entity_purge`, `track_purge`, `file_purge`), `subject` (jsonb: ids, never personal data), `actor_id`, `reason`, `mirrored_at` (written to the destinations as `deletions/<id>.json`), `created_at`.
+
+**`vault_revisions`**: versions of configuration-like entities. `entity_type` (`playlist`, `smart_playlist`, `playlist_folder`, `flow_workflow`, `settings`, `collection_profile`, `quality_profile`, `storage_rule`, `module_config`, `theme`, `collection`), `entity_id`, `owner_id`, `number` (unique per entity), `state` (jsonb), `summary`, `source` (`user`, `system`, `flow`, `migration`, `restore`, `import`), `actor_id`, `operation_id`, `significant`, `created_at`.
+
+**`vault_operations`**: protected destructive operations. `kind` (`library_root.remove`, `tracks.purge`, `audio_file.purge`, `duplicates.merge`, … see `OPERATION_KINDS`), `status` (`protecting`, `protected`, `blocked`, `overridden`, `running`, `completed`, `failed`, …), `requirement` (`required`, `best_effort`, `off`), `actor_id`, `origin` (`request`, `task`, `flow`, `migration`, `cli`, `system`), `summary`, `affected`, `point_id`, `snapshot_ids`, `protected_objects`, `override`, `error`, `created_at`, `finished_at`.
+
+**Health**
+
+**`vault_alerts`**: `kind` (`backup_failed`, `backup_overdue`, `verification_failed`, … see `ALERT_KINDS`), `severity` (`info`, `warning`, `critical`), `subject_type` and `subject_id` (empty strings for instance-wide alerts), `message`, `details`, `opened_at`, `last_seen_at`, `resolved_at`. At most one open alert per kind and subject (partial unique index `uq_vault_alerts_open`); a repeat refreshes it and never lowers its severity.
+
+**`vault_reports`**: `kind` (`backup_summary`, `protection`, `restore_test`, `usage`), `period_start`, `period_end`, `data`, `created_by_id`, `origin`, `created_at`.
+
+Three pairs refer to each other (jobs and restores, jobs and restore tests, operations and recovery points): those foreign keys are added after both tables exist and are deferred by rowgraph when it restores.
+
+### Columns on existing tables
+
+- **`tracks.deleted_at`**, **`deleted_by_id`** (FK users, set null), **`deleted_reason`**: a recording in the recycle bin (null for every existing track); partial index `ix_tracks_deleted` `WHERE deleted_at IS NOT NULL`.
+- **`audio_files.status`** also allows `trashed`.
+- **`metadata_change_sets.operation_id`** (no foreign key) and **`restored_from_id`** (FK metadata_change_sets, set null).
+- **`audio_backups.vault_object_id`** and **`migration_journal.vault_object_id`** (FK vault_objects, set null): bytes the Vault stores for Quality backups and Migration's moves.
+- **`permissions`**: `vault.use` (admin, library manager, user), `vault.restore` (admin, library manager), `vault.manage` (admin).
+- **`system_settings`** rows `vault` (the settings group: time zone, job concurrency, protection requirements, recycle bin and revision retention) and `vault_recovery` (internal: recovery mode after an instance restore), created on first save.
+- The notification category `vault` and the background transfer kind `restores` (`storage_background`) are new values in existing columns.
+
+Existing data: nothing is rewritten. The downgrade drops the twenty tables, the columns and the permissions (with their role grants), turns `trashed` audio files back into `missing`, and removes the `vault` notifications, the `vault` category from webhooks and muted categories, and the `restores` transfer kind from the background transfer settings.
