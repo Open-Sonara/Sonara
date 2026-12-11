@@ -162,72 +162,71 @@ def check_update_now(db: DB, admin: Manager) -> UpdateStatusOut:
                            checked_at=s.checked_at, error=s.error, enabled=True)  # fmt: skip
 
 
-def _backup_out(record: Any) -> BackupOut:
-    from sonara.services import backup
-
-    try:
-        present = backup.has_file(record)
-    except Exception:
-        present = False
-    location = None
-    if record.storage_location_id is not None:
-        from sqlalchemy.orm import object_session
-
-        from sonara.models import StorageLocation
-
-        session = object_session(record)
-        found = session.get(StorageLocation, record.storage_location_id) if session is not None else None
-        location = {"id": record.storage_location_id, "name": found.name if found else ""}
-    return BackupOut(id=record.id, kind=record.kind, status=record.status, filename=record.filename,
-                     size_bytes=record.size_bytes, details=record.details, error=record.error,
-                     created_at=record.created_at, started_at=record.started_at, finished_at=record.finished_at,
-                     file_present=present, storage_location=location)  # fmt: skip
+def _backup_out(row: Any) -> BackupOut:
+    return BackupOut(id=row.id, kind=row.kind, status=row.status, filename=row.filename, size_bytes=row.size_bytes,
+                     details=row.details, error=row.error, created_at=row.created_at, started_at=row.started_at,
+                     finished_at=row.finished_at, file_present=row.file_present,
+                     storage_location=row.storage_location)  # fmt: skip
 
 
-@router.get("/admin/backups", response_model=Items[BackupOut])
-def list_backups(db: DB, _: Manager) -> Items[BackupOut]:
-    from sqlalchemy import select
+@router.get("/admin/backups", response_model=Page[BackupOut])
+def list_backups(
+    db: DB,
+    _: Manager,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    cursor: Annotated[str | None, Query(max_length=500)] = None,
+) -> Page[BackupOut]:
+    """Kept from 1.11 (Phase 40): the Sonara Vault recovery points that hold the database, newest first (backups
+    still starting come first on the first page), and the backups of earlier versions."""
+    from datetime import datetime
 
-    from sonara.models import BackupRecord
+    from sonara.core.errors import BadRequest
+    from sonara.core.pagination import decode_cursor, encode_cursor
+    from sonara.services.vault import engine_legacy
 
-    rows = db.scalars(select(BackupRecord).order_by(BackupRecord.created_at.desc()).limit(200))
-    return Items(items=[_backup_out(r) for r in rows])
+    after = None
+    if cursor:
+        created, row_id = decode_cursor(cursor, 2)
+        try:
+            after = (datetime.fromisoformat(str(created)), uuid.UUID(str(row_id)))
+        except ValueError as exc:
+            raise BadRequest("Invalid cursor.") from exc
+    rows, more = engine_legacy.list_backups(db, limit=limit, after=after)
+    following = None
+    if more and rows:
+        following = encode_cursor([rows[-1].created_at.isoformat(), str(rows[-1].id)])
+    return Page(items=[_backup_out(r) for r in rows], next_cursor=following)
 
 
 @router.post("/admin/backups", response_model=BackupOut, status_code=202)
 def create_backup(db: DB, admin: Manager, ip: ClientIP) -> BackupOut:
-    """Start a backup now (in the background)."""
-    from sonara.services import backup
-    from sonara.worker import dispatch
+    """Back up now (in the background): runs Essential Protection, or a one-off backup of the database and the
+    configuration to this server's folder when it's gone or turned off. A run already going is answered instead."""
+    from sonara.services.vault import engine_legacy
 
-    record = backup.queue(db, kind="manual", actor_id=admin.id)
-    audit.record(db, "backup.create", actor=admin, target_type="backup", target_id=record.id, ip_address=ip)
-    dispatch.enqueue_after_commit(db, "maintenance.backup", queue="default", record_id=str(record.id))
-    return _backup_out(record)
+    job, _ = engine_legacy.start_backup(db, actor_id=admin.id, origin="manual")
+    audit.record(db, "backup.create", actor=admin, target_type="backup", target_id=job.id, ip_address=ip)
+    return _backup_out(engine_legacy.legacy_job(db, job))
 
 
 @router.get("/admin/backups/{backup_id}/download", response_model=None)
 def download_backup(
     backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP
 ) -> FileResponse | StreamingResponse:
-    """The backup file (from its storage location when it's only there). It can contain the secret key that decrypts
-    stored credentials: keep it safe."""
-    from sonara.core.errors import NotFound
-    from sonara.services import backup
+    """A backup of an earlier version, or the database archive of an unencrypted recovery point (409 ``encrypted``
+    when every copy is encrypted: restore it in Sonara Vault). It can contain the secret key that decrypts stored
+    credentials: keep it safe."""
+    from sonara.services.vault import engine_legacy
 
-    record = backup.get(db, backup_id)
-    try:
-        path = backup.file_for(record)
-    except NotFound:
-        if not backup.is_remote(record):
-            raise
-        chunks, size, close = backup.open_remote(db, record)
-        audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=record.id, ip_address=ip,
+    found = engine_legacy.download(db, backup_id)
+    if found.path is None:
+        audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=backup_id, ip_address=ip,
                      details={"from_storage": True})  # fmt: skip
         headers = {"Cache-Control": "no-store",
-                   "Content-Disposition": f'attachment; filename="{record.filename}"'}  # fmt: skip
-        if size is not None:
-            headers["Content-Length"] = str(size)
+                   "Content-Disposition": f'attachment; filename="{found.filename}"'}  # fmt: skip
+        if found.size is not None:
+            headers["Content-Length"] = str(found.size)
+        chunks, close = found.chunks, found.close
 
         def body() -> Any:
             try:
@@ -236,20 +235,20 @@ def download_backup(
                 close()
 
         return StreamingResponse(body(), media_type="application/gzip", headers=headers)
-    audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=record.id, ip_address=ip)
-    return FileResponse(path, media_type="application/gzip", filename=path.name,
-                        headers={"Cache-Control": "no-store"})  # fmt: skip
+    audit.record(db, "backup.download", actor=admin, target_type="backup", target_id=backup_id, ip_address=ip)
+    from starlette.background import BackgroundTask
+
+    return FileResponse(found.path, media_type="application/gzip", filename=found.filename,
+                        headers={"Cache-Control": "no-store"},
+                        background=BackgroundTask(found.cleanup) if found.cleanup else None)  # fmt: skip
 
 
 @router.delete("/admin/backups/{backup_id}", status_code=204)
 def delete_backup(backup_id: uuid.UUID, db: DB, admin: Manager, ip: ClientIP) -> Response:
-    from sonara.services import backup
+    """Deletes a backup of an earlier version. Recovery points answer 409 ``vault_point``: their policy's retention
+    or Sonara Vault removes them."""
+    from sonara.services.vault import engine_legacy
 
-    record = backup.get(db, backup_id)
-    if record.status in ("queued", "running"):
-        from sonara.core.errors import Conflict
-
-        raise Conflict("This backup is still running.")
-    backup.remove(db, record, actor=admin)
+    engine_legacy.delete(db, backup_id, actor=admin)
     audit.record(db, "backup.delete", actor=admin, target_type="backup", target_id=backup_id, ip_address=ip)
     return Response(status_code=204)

@@ -351,8 +351,8 @@ class VerifyIntegrity(NodeType):
 
 
 RETENTION = (
-    Option("rotate", "Rotate with the scheduled backups"),
-    Option("keep", "Keep until deleted"),
+    Option("rotate", "Run Essential Protection"),
+    Option("keep", "One-off backup of the database and configuration"),
 )
 
 
@@ -362,48 +362,38 @@ class TriggerBackup(NodeType):
     category = "action"
     group = "System"
     label = "Trigger backup"
-    description = "Starts a backup of the database, secret key and artwork, as the Backups page does. Music isn't " \
-                  "included. Only one backup runs at a time."  # fmt: skip
+    description = "Starts a Sonara Vault backup: a run of Essential Protection (the database, settings and " \
+                  "configuration, plus what it was set to keep), or a one-off backup of the database and " \
+                  "configuration to this server's folder. A run already going is answered instead."  # fmt: skip
     icon = "archive"
     fields = (
         Field("retention", "Keep", "select", default="rotate", options=RETENTION, expressions=False,
-              help="Rotated backups count as scheduled ones and are pruned with them (Settings → Backups → keep)."),
+              help="Essential Protection's points are kept by its retention; a one-off backup is kept until it's "
+                   "deleted in Sonara Vault. Without Essential Protection (or with it off) a one-off backup runs."),
     )  # fmt: skip
     produces = (Produced("backup_id", "text", "Backup"), Produced("status", "text", "Status"),
                 Produced("already_running", "boolean", "One was already running"))  # fmt: skip
     permission = "system.manage"
     scopes = ("system",)
-    idempotent = (
-        True  # the backup record is written in the step's own transaction; the work starts after commit
-    )
+    idempotent = True  # the Vault job is written in the step's own transaction; the work starts after commit
     emits = ("backup.completed",)
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
-        keep = (
-            "kept until deleted"
-            if config.get("retention") == "keep"
-            else "rotated with the scheduled backups"
-        )
-        return f"Start a backup ({keep})"
+        if config.get("retention") == "keep":
+            return "Start a one-off backup of the database and configuration"
+        return "Run Essential Protection now"
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
-        from sonara.models import BackupRecord
-        from sonara.services import audit, backup
-        from sonara.worker import dispatch
+        from sonara.services import audit
+        from sonara.services.vault import engine_legacy
 
-        running = ctx.db.scalar(select(BackupRecord).where(BackupRecord.status.in_(("queued", "running")))
-                                .order_by(BackupRecord.created_at.desc()).limit(1))  # fmt: skip
-        if running is not None:
-            return NodeResult(output={"backup_id": str(running.id), "status": running.status,
-                                      "already_running": True})  # fmt: skip
-        kind = "manual" if config.get("retention") == "keep" else "scheduled"
-        record = backup.queue(ctx.db, kind=kind, actor_id=None)
-        audit.record(ctx.db, "backup.create", target_type="backup", target_id=record.id,
-                     details={"workflow_id": str(ctx.workflow.id), "execution_id": str(ctx.execution.id)})  # fmt: skip
-        dispatch.enqueue_after_commit(ctx.db, "maintenance.backup", queue="default", record_id=str(record.id))
-        return NodeResult(
-            output={"backup_id": str(record.id), "status": record.status, "already_running": False}
-        )
+        job, created = engine_legacy.start_backup(ctx.db, actor_id=None, origin="flow",
+                                                  essential=config.get("retention") != "keep")  # fmt: skip
+        status = "queued" if job.status in ("queued", "waiting", "paused") else "running"
+        if created:
+            audit.record(ctx.db, "backup.create", target_type="backup", target_id=job.id,
+                         details={"workflow_id": str(ctx.workflow.id), "execution_id": str(ctx.execution.id)})  # fmt: skip
+        return NodeResult(output={"backup_id": str(job.id), "status": status, "already_running": not created})
 
 
 @node

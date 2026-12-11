@@ -16,11 +16,11 @@ import sonara.services.flow.nodes.actions_system  # noqa: F401  (registers the n
 from sonara.models import (
     AudioFeatures,
     AudioFile,
-    BackupRecord,
     DiscoveryFeedback,
     Notification,
     RecommendationHide,
     Track,
+    VaultJob,
 )
 from tests.helpers import ApiClient, complete_setup
 from tests.integration.flow_action_helpers import (
@@ -125,20 +125,21 @@ def test_library_report_and_integrity(admin: ApiClient, client: TestClient, db: 
 
 def test_backup_integration_and_feedback(admin: ApiClient, client: TestClient, db: Session, music_dir: Path,
                                          dispatched: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    # backups: system workflows only, one at a time, the work starts after commit
+    # backups: system workflows only, one at a time, the work starts after commit (Sonara Vault jobs since Phase 40)
+    from sonara.services.vault import jobs as vault_jobs
+
     assert _publish_status(admin, action_graph("action.system.backup")) == 422
     test = dry_run(admin, dispatched, "action.system.backup", scope="system")
-    assert (
-        test["simulated"] and test["output"]["would"] == "Start a backup (rotated with the scheduled backups)"
-    )
-    assert db.scalar(select(BackupRecord.id)) is None
+    assert test["simulated"] and test["output"]["would"] == "Run Essential Protection now"
+    assert db.scalar(select(VaultJob.id)) is None
     first = one_action(admin, dispatched, "action.system.backup", scope="system")
     assert first["state"] == "completed" and first["output"]["already_running"] is False, first
-    record = db.get(BackupRecord, uuid.UUID(first["output"]["backup_id"]))
-    assert record is not None and record.kind == "scheduled" and record.status == "queued"
-    assert ("maintenance.backup", {"record_id": str(record.id)}) in dispatched
+    job = db.get(VaultJob, uuid.UUID(first["output"]["backup_id"]))
+    assert job is not None and job.kind == "backup" and job.status == "queued" and job.origin == "flow"
+    assert "database" in job.params["categories"]
+    assert (vault_jobs.TASK, {"job_id": str(job.id)}) in dispatched
     again = one_action(admin, dispatched, "action.system.backup", scope="system", retention="keep")
-    assert again["output"] == {"backup_id": str(record.id), "status": "queued", "already_running": True}
+    assert again["output"] == {"backup_id": str(job.id), "status": "queued", "already_running": True}
 
     # integration checks
     unknown = one_action(admin, dispatched, "action.system.refresh_integration", provider="nope")

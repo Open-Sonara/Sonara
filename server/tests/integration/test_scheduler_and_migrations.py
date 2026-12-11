@@ -58,7 +58,6 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "inbox.run",
         "library.scan_scheduled",
         "lyrics.fetch",
-        "maintenance.backup",
         "maintenance.disk_check",
         "maintenance.notifications",
         "maintenance.purge_sessions",

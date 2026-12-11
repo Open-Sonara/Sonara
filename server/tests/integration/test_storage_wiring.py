@@ -15,14 +15,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
 from sonara.models import (
     Artwork,
-    AuditLog,
-    BackupRecord,
     DuplicateBackup,
     DuplicateGroup,
     StorageReplicationJob,
@@ -101,67 +98,78 @@ def _members(data: bytes) -> list[str]:
         return archive_file.getnames()
 
 
-def test_backups_upload_without_the_secret_key_and_come_back(admin: Any, moto_s3: str, db: Session) -> None:
+def test_backups_upload_without_the_secret_key_and_come_back(
+    admin: Any, moto_s3: str, db: Session, vault_dir: Path, dispatched: list[tuple[str, dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """Since Phase 40 a ``backups`` routing rule gives Essential Protection a Sonara Vault destination on the
+    location (``sonara-vault/`` under its prefix); the secret key stays off an unencrypted remote destination unless
+    the Storage setting allows it."""
+    from sonara.models import VaultDestination, VaultRecoveryPoint
+    from sonara.services.vault import bootstrap, engine_legacy
+    from tests.vault_helpers import run_jobs_inline
+
     made = s3_location(admin, moto_s3, prefix="backups-here")
     _place(admin, "backups", made["location"]["id"])
-    record = backup.queue(db, kind="scheduled", actor_id=None)
-    db.commit()
-    backup.run(db, record, backup.Options())
-    db.expire_all()
-    record = db.get(BackupRecord, record.id)
-    assert record is not None and record.status == "completed"
-    assert (
-        str(record.storage_location_id) == made["location"]["id"]
-        and record.object_key == f"backups/{record.filename}"
-    )
-    assert record.details["storage"] == {"location": made["location"]["name"], "uploaded": True, "local_copy": False,
-                                         "secret_key_left_out": True}  # fmt: skip
-    assert not (backup.backup_dir() / str(record.filename)).exists()  # deleted once the upload verified
-    data = _objects(moto_s3, made["bucket"])[f"backups-here/backups/{record.filename}"]
-    assert "config/secret.key" not in _members(data) and "manifest.json" in _members(data)
-
-    listed = admin.get("/api/v1/admin/backups").json()["items"]
-    assert (
-        listed[0]["file_present"] is True
-        and listed[0]["storage_location"]["name"] == made["location"]["name"]
-    )
-    download = admin.get(f"/api/v1/admin/backups/{record.id}/download")
-    assert download.status_code == 200 and download.content == data
-    path = backup.fetch_remote(db, record)  # what `sonara restore --backup-id` reads
-    assert path.read_bytes() == data and backup.inspect(path).manifest["format"] == "sonara-backup"
-    path.unlink()
-
-    # with the setting on, the key goes too; prune deletes remote objects (audited)
-    settings = admin.get("/api/v1/settings/storage").json()
-    r = admin.put("/api/v1/settings/storage", json={**settings, "remote_backups_include_secret_key": True})
-    assert r.status_code == 200, r.text
-    from sonara.services.storage import config
-
-    config.invalidate()
-    key_file = get_settings().resolved_config_dir / "secret.key"
+    settings = get_settings()
+    monkeypatch.setattr(settings, "secret_key", None)  # a key file (the environment's key is never stored)
+    key_file = settings.resolved_config_dir / "secret.key"
     key_file.parent.mkdir(parents=True, exist_ok=True)
     existed = key_file.exists()
     if not existed:
-        key_file.write_text("test-key-material", encoding="utf-8")
-    second = backup.queue(db, kind="scheduled", actor_id=None)
-    db.commit()
+        key_file.write_text("test-key-material-for-storage-wiring", encoding="utf-8")
+    key_bytes = key_file.read_bytes()
     try:
-        backup.run(db, second, backup.Options())
+        bootstrap.ensure(db)
+        db.commit()
+        policy = engine_legacy.essential_policy(db)
+        assert policy is not None and "secret_key" in policy.categories
+        [destination] = [db.get(VaultDestination, d) for d in policy.destination_ids]
+        assert destination is not None and destination.kind == "location"
+        assert str(destination.storage_location_id) == made["location"]["id"]
+
+        job, _ = engine_legacy.start_backup(db, actor_id=None)
+        db.commit()
+        assert run_jobs_inline(dispatched)[-1] == "completed"
+        db.expire_all()
+        point = db.get(VaultRecoveryPoint, job.id)
+        assert point is not None and point.status == "complete", point.error
+        assert point.coverage["categories"]["secret_key"] == {
+            "state": "excluded", "reason": "remote_unencrypted",
+            "note": "Not stored on an unencrypted remote destination (Storage settings don't allow it).",
+        }  # fmt: skip
+        stored = _objects(moto_s3, made["bucket"])
+        assert stored and all(k.startswith("backups-here/sonara-vault/") for k in stored)
+        assert not any(key_bytes in data for data in stored.values())
+
+        listed = admin.get("/api/v1/admin/backups").json()["items"]
+        assert listed[0]["id"] == str(point.id) and listed[0]["file_present"] is True
+        download = admin.get(f"/api/v1/admin/backups/{point.id}/download")
+        assert download.status_code == 200 and download.content in stored.values()
+        assert "config/secret.key" not in _members(download.content)
+        assert _members(download.content)[0] == "manifest.json"
+        path = engine_legacy.fetch_database(db, point.id)  # what `sonara restore --backup-id` reads
+        assert path.read_bytes() == download.content and backup.inspect(path).manifest["format_version"] == 2
+        path.unlink()
+
+        # with the setting on, the key goes too, as an object of its own
+        current = admin.get("/api/v1/settings/storage").json()
+        r = admin.put("/api/v1/settings/storage", json={**current, "remote_backups_include_secret_key": True})
+        assert r.status_code == 200, r.text
+        from sonara.services.storage import config
+
+        config.invalidate()
+        second, _ = engine_legacy.start_backup(db, actor_id=None)
+        db.commit()
+        assert run_jobs_inline(dispatched)[-1] == "completed"
+        db.expire_all()
+        point = db.get(VaultRecoveryPoint, second.id)
+        assert point is not None and point.coverage["categories"]["secret_key"]["state"] == "complete"
+        assert any(data == key_bytes for data in _objects(moto_s3, made["bucket"]).values())
     finally:
         if not existed:
             key_file.unlink()
-    db.expire_all()
-    second = db.get(BackupRecord, second.id)
-    assert second is not None and second.details["storage"]["secret_key_left_out"] is False
-    assert "config/secret.key" in _members(
-        _objects(moto_s3, made["bucket"])[f"backups-here/{second.object_key}"]
-    )
-    assert backup.prune(db, keep=1) == 1
-    db.commit()
-    assert list(_objects(moto_s3, made["bucket"])) == [f"backups-here/{second.object_key}"]
-    entry = db.scalar(select(AuditLog).where(AuditLog.action == "storage.object.delete"))
-    assert entry is not None and entry.details["reason"] == "Backup retention"
-    assert gzip.decompress(data)  # a real archive
+    assert gzip.decompress(download.content)  # a real archive
 
 
 def test_archived_duplicates_go_to_the_location_and_come_back(

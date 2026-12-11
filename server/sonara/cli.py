@@ -5,9 +5,10 @@ sonara worker               run a Celery worker
 sonara scheduler            run the scheduler
 sonara migrate              apply database migrations
 sonara reset-password USER  set a new password for USER (prompted)
-sonara backup [--no-secret-key] [--no-artwork] [--output FILE]   write a backup now
+sonara backup [--no-secret-key] [--no-artwork]   write a Sonara Vault recovery point to this server's backup folder
+sonara backup --output FILE [--no-secret-key] [--no-artwork]   write a plain backup archive file instead
 sonara restore FILE [--yes]  replace this installation's data with a backup (stop Sonara first)
-sonara restore --backup-id ID [--yes]  the same with a backup listed in Sonara (read from its storage location)
+sonara restore --backup-id ID [--yes]  the same with a recovery point or backup listed in Sonara (needs the database)
 sonara library relocate --from /music --to /data/music   point library folders at a new mount path
 """
 
@@ -48,10 +49,23 @@ def _prepare_vault() -> None:
     bootstrap.ensure_quietly()
 
 
+def _backup_before_upgrade() -> None:
+    """Sonara Vault's pre-upgrade recovery point when migrations are pending; a failure stops the start."""
+    from sonara.services.vault import engine_upgrade
+
+    try:
+        engine_upgrade.run_if_needed()
+    except engine_upgrade.PreUpgradeFailed as exc:
+        logger.critical("not updating the database: %s. Fix the backup folder (SONARA_BACKUP_DIR) or set "
+                        "SONARA_VAULT_PREUPGRADE_BACKUP=off to update without this backup.", exc)  # fmt: skip
+        raise SystemExit(f"Sonara didn't start: {exc}.") from None
+
+
 def cmd_migrate(_: argparse.Namespace) -> int:
     from sonara.db.migrations import upgrade_to_head, wait_for_database
 
     wait_for_database()
+    _backup_before_upgrade()
     upgrade_to_head()
     logger.info("database schema is up to date")
     _prepare_vault()
@@ -67,6 +81,7 @@ def cmd_api(args: argparse.Namespace) -> int:
     _prepare_storage()
     wait_for_database()
     if settings.auto_migrate:
+        _backup_before_upgrade()
         upgrade_to_head()
     else:
         wait_for_migrations()
@@ -153,14 +168,50 @@ def cmd_backup(args: argparse.Namespace) -> int:
     from sonara.services import backup
 
     wait_for_database()
-    options = backup.Options(include_secret_key=not args.no_secret_key, include_artwork=not args.no_artwork)
-    path, manifest = backup.create(options, path=Path(args.output) if args.output else None)
-    rows = sum(t["rows"] for t in manifest["tables"].values())
-    print(f"Backup written to {path} ({path.stat().st_size / 1024 / 1024:.1f} MB, {rows} rows, "
-          f"includes: {', '.join(manifest['includes']) or 'database only'}).")  # fmt: skip
-    if "secret_key" in manifest["includes"]:
-        print("It contains the secret key that decrypts stored credentials. Keep it somewhere safe.")
-    return 0
+    if args.output:
+        options = backup.Options(
+            include_secret_key=not args.no_secret_key, include_artwork=not args.no_artwork
+        )
+        path, manifest = backup.create(options, path=Path(args.output))
+        rows = sum(t["rows"] for t in manifest["tables"].values())
+        print(f"Backup written to {path} ({path.stat().st_size / 1024 / 1024:.1f} MB, {rows} rows, "
+              f"includes: {', '.join(manifest['includes']) or 'database only'}).")  # fmt: skip
+        if "secret_key" in manifest["includes"]:
+            print("It contains the secret key that decrypts stored credentials. Keep it somewhere safe.")
+        return 0
+    from sonara.core.errors import SonaraError
+    from sonara.db.session import session_scope
+    from sonara.services.vault import bootstrap, engine
+
+    categories = ["database", "configuration"]
+    if not args.no_secret_key:
+        categories.append("secret_key")
+    if not args.no_artwork:
+        categories.append("artwork")
+    try:
+        with session_scope() as db:
+            bootstrap.ensure(db)
+            db.commit()
+            builtin = bootstrap.builtin_destination(db)
+            point = engine.create_point_sync(db, kind="full" if not args.no_artwork else "metadata",
+                                             categories=categories,
+                                             destination_ids=[builtin.id] if builtin is not None else [],
+                                             origin="cli", actor_id=None)  # fmt: skip
+            counts, status, point_id = dict(point.counts or {}), point.status, point.id
+            coverage = dict(point.coverage or {})
+    except SonaraError as exc:
+        print(f"Backup failed: {exc.message}", file=sys.stderr)
+        return 1
+    print(f"Recovery point {point_id} written to this server's backup folder ({status}; "
+          f"{counts.get('rows', 0)} rows, {counts.get('assets', 0)} files). Sonara Vault lists it.")  # fmt: skip
+    secret = (coverage.get("categories") or {}).get("secret_key") or {}
+    if secret.get("state") == "complete":
+        print(
+            "It contains the secret key that decrypts stored credentials. Copy the backup folder somewhere safe."
+        )
+    elif secret.get("reason") == "from_environment":
+        print("The secret key comes from SONARA_SECRET_KEY: keep that value safe yourself.")
+    return 0 if status == "complete" else 2
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
@@ -173,15 +224,16 @@ def cmd_restore(args: argparse.Namespace) -> int:
         import uuid
 
         from sonara.db.session import session_scope
+        from sonara.services.vault import engine_legacy
 
         wait_for_database()
         try:
             with session_scope() as db:
-                path = backup.fetch_remote(db, backup.get(db, uuid.UUID(args.backup_id)))
+                path = engine_legacy.fetch_database(db, uuid.UUID(args.backup_id))
         except Exception as exc:
             print(f"Can't get that backup: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
             return 1
-        print(f"Downloaded the backup to {path}.")
+        print(f"Fetched the backup's database to {path}.")
     elif args.file:
         path = Path(args.file)
     else:
@@ -300,8 +352,12 @@ def main(argv: list[str] | None = None) -> int:
     reset.add_argument("username")
     reset.set_defaults(func=cmd_reset_password)
 
-    make_backup = sub.add_parser("backup", help="write a backup of the database, secret key and artwork")
-    make_backup.add_argument("--output", help="file to write (default: a new file in SONARA_BACKUP_DIR)")
+    make_backup = sub.add_parser(
+        "backup", help="write a recovery point of the database, configuration, secret key and artwork"
+    )
+    make_backup.add_argument(
+        "--output", help="write a plain backup archive to this file instead of a recovery point"
+    )
     make_backup.add_argument("--no-secret-key", action="store_true", help="leave the secret key out")
     make_backup.add_argument("--no-artwork", action="store_true", help="leave artwork out")
     make_backup.set_defaults(func=cmd_backup)
@@ -311,7 +367,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     restore.add_argument("file", nargs="?")
     restore.add_argument(
-        "--backup-id", help="restore a backup listed in Sonara (downloaded from its storage location)"
+        "--backup-id",
+        help="restore a recovery point or backup listed in Sonara (fetched from where it is stored)",
     )
     restore.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     restore.set_defaults(func=cmd_restore)
