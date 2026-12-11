@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-11
+
 ### Added
 #### Phase 39 — Subsonic apps (OpenSubsonic API)
 - **Subsonic apps:** apps made for Subsonic, Airsonic and Navidrome (Symfonium, Amperfy, Feishin, Supersonic, DSub, play:Sub and many more) can sign in to Sonara and play the library through an OpenSubsonic-compatible API at `/rest` (protocol 1.16.1), with or without `.view`, by GET or by POST form, in XML, JSON or JSONP. Browser-based apps can call it from any origin (it never uses cookies). Advertised OpenSubsonic extensions: API keys, form POST, song lyrics (1 and 2), transcode offsets, the index-based queue, playback reports and top songs by artist id.
