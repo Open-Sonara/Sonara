@@ -64,15 +64,35 @@ def _transcode_slots() -> threading.BoundedSemaphore:
         return _slots
 
 
-def acquire_slot(timeout: float = SLOT_WAIT_S) -> bool:
-    """Take one of the ``SONARA_MAX_TRANSCODES`` FFmpeg slots for a run that outlives the call (Phase 39: a live
-    transcode from an offset holds it while it streams). False when none came free within ``timeout`` seconds; give
-    it back with :func:`release_slot`."""
-    return _transcode_slots().acquire(timeout=timeout)
+# Phase 39: live transcodes from an offset (Subsonic's ``timeOffset``) have a pool of their own, so a pipe held open
+# by an app that stopped reading (a paused player) never holds up the website's transcodes. FFmpeg blocked on a full
+# pipe costs no CPU; this bounds how many run at once per process.
+LIVE_SLOT_WAIT_S = 2.0
+_live_slots: threading.BoundedSemaphore | None = None
+
+
+def live_slot_count() -> int:
+    """Twice ``SONARA_MAX_TRANSCODES``, at least 4."""
+    return max(4, 2 * get_settings().max_transcodes)
+
+
+def _live_transcode_slots() -> threading.BoundedSemaphore:
+    global _live_slots
+    with _slots_lock:
+        if _live_slots is None:
+            _live_slots = threading.BoundedSemaphore(live_slot_count())
+        return _live_slots
+
+
+def acquire_slot(timeout: float = LIVE_SLOT_WAIT_S) -> bool:
+    """Take a slot of the live transcodes' own pool (:func:`live_slot_count`) for a run that outlives the call (a
+    live transcode from an offset holds it while it streams). False when none came free within ``timeout`` seconds
+    (short, so a request never holds a worker thread for long); give it back with :func:`release_slot`."""
+    return _live_transcode_slots().acquire(timeout=timeout)
 
 
 def release_slot() -> None:
-    _transcode_slots().release()
+    _live_transcode_slots().release()
 
 
 def snap_bitrate(value: int) -> int:

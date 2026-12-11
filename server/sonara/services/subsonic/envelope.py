@@ -11,6 +11,11 @@ Handlers return a payload such as ``{"album": {...}}``; this module adds the env
 - A scalar is a JSON value and an XML attribute. Booleans are ``true``/``false``.
 - The key ``value`` is the element's **text content** in XML for the elements ``lyrics``, ``line``, ``cue`` and
   ``genre`` (and an attribute elsewhere); in JSON it is a field like any other.
+- In ``artistInfo``, ``artistInfo2`` and ``albumInfo`` the text fields (:data:`TEXT_FIELDS`: ``biography``,
+  ``notes``, ``musicBrainzId``, ``lastFmUrl`` and the image links) are XML child elements with text, as Subsonic
+  writes them (``<biography>…</biography>``), not attributes.
+- Legacy clients (:func:`is_legacy_client`, DSub) don't get the OpenSubsonic fields that break their XML parsers
+  (:data:`LEGACY_LEFT_OUT`: ``contributors``, whose nested ``<artist>`` elements DSub takes for the directory itself).
 - An empty dict is an empty XML element (``<replayGain/>``); an empty list writes nothing in XML and ``[]`` in JSON.
 - Datetimes become ISO 8601 UTC with ``Z``; UUIDs become strings.
 """
@@ -37,6 +42,15 @@ SERVER_TYPE = "sonara"
 NAMESPACE = "http://subsonic.org/restapi"
 FORMATS = ("xml", "json", "jsonp")
 TEXT_ELEMENTS = frozenset({"lyrics", "line", "cue", "genre"})
+_INFO_TEXT = frozenset({"musicBrainzId", "lastFmUrl", "smallImageUrl", "mediumImageUrl", "largeImageUrl"})
+TEXT_FIELDS: dict[str, frozenset[str]] = {
+    "artistInfo": _INFO_TEXT | {"biography"},
+    "artistInfo2": _INFO_TEXT | {"biography"},
+    "albumInfo": _INFO_TEXT | {"notes"},
+}
+# Apps (``c``, compared without case) whose parsers predate OpenSubsonic, as Navidrome's ``LegacyClients`` default.
+LEGACY_CLIENTS = frozenset({"dsub"})
+LEGACY_LEFT_OUT = frozenset({"contributors"})
 CALLBACK = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$.]{0,63}$")
 CONTENT_TYPES = {"xml": "text/xml; charset=utf-8", "json": "application/json", "jsonp": "text/javascript"}
 
@@ -76,10 +90,23 @@ def _normalize(value: Any) -> Any:
     return str(value)
 
 
+def is_legacy_client(client: str | None) -> bool:
+    return (client or "").strip().lower() in LEGACY_CLIENTS
+
+
+def _without(value: Any, keys: frozenset[str]) -> Any:
+    if isinstance(value, dict):
+        return {k: _without(v, keys) for k, v in value.items() if k not in keys}
+    if isinstance(value, list):
+        return [_without(item, keys) for item in value]
+    return value
+
+
 def document(
-    payload: Mapping[str, Any] | None = None, *, error: SubsonicError | None = None
+    payload: Mapping[str, Any] | None = None, *, error: SubsonicError | None = None, legacy: bool = False
 ) -> dict[str, Any]:
-    """The ``subsonic-response`` object (normalized): the envelope, then the payload or the error."""
+    """The ``subsonic-response`` object (normalized): the envelope, then the payload or the error. ``legacy``: leave
+    out :data:`LEGACY_LEFT_OUT`."""
     doc: dict[str, Any] = {
         "status": "failed" if error is not None else "ok",
         "version": PROTOCOL_VERSION,
@@ -93,7 +120,7 @@ def document(
         normalized = _normalize(payload)
         for key in ("status", "version", "type", "serverVersion", "openSubsonic", "error"):
             normalized.pop(key, None)  # a payload never overrides the envelope
-        doc.update(normalized)
+        doc.update(_without(normalized, LEGACY_LEFT_OUT) if legacy else normalized)
     return doc
 
 
@@ -122,6 +149,8 @@ def _fill(element: Element, tag: str, mapping: Mapping[str, Any]) -> None:
                     child.text = _text(item)
         elif key == "value" and tag in TEXT_ELEMENTS:
             element.text = _text(value)
+        elif key in TEXT_FIELDS.get(tag, ()):
+            SubElement(element, key).text = _text(value)
         else:
             element.set(key, _text(value))
 
@@ -156,10 +185,11 @@ def render(
     error: SubsonicError | None = None,
     callback: str | None = None,
     status_code: int = 200,
+    legacy: bool = False,
 ) -> Response:
     """The response for ``fmt`` (``xml``, ``json``, ``jsonp`` with a checked ``callback``). Errors carry their
-    ``headers`` (``Retry-After``)."""
-    doc = document(payload, error=error)
+    ``headers`` (``Retry-After``). ``legacy``: for a legacy client (:func:`is_legacy_client`)."""
+    doc = document(payload, error=error, legacy=legacy)
     if fmt == "json" or (fmt == "jsonp" and not callback):
         body, media = to_json(doc), CONTENT_TYPES["json"]
     elif fmt == "jsonp":

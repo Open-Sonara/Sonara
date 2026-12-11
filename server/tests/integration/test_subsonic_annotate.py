@@ -270,11 +270,13 @@ def test_scrobble_restrictions_and_permission(
     clean = make_account(db, "clean", restrictions_={"hide_explicit": True})
     s = Subsonic(client, clean)
     assert s.error("scrobble", {"id": str(lib.tracks["Bravo"])}) == (70, "Song not found.")
-    assert s.error("scrobble", {"id": [str(lib.tracks["Alpha"]), str(lib.tracks["Bravo"])]})[0] == 70
     assert s.error("scrobble", {"id": str(lib.tracks["Bravo"]), "submission": False})[0] == 70
     assert s.error("reportPlayback", {"mediaId": str(lib.tracks["Bravo"]), "mediaType": "song",
                                       "positionMs": 0, "state": "playing"})[0] == 70  # fmt: skip
     assert _events(db, clean) == []
+    # a batch (plays kept offline) skips what can't be used: the hidden song and an unknown id, not the rest
+    s.ok("scrobble", {"id": [str(lib.tracks["Alpha"]), str(lib.tracks["Bravo"]), str(uuid.uuid4()), "nope"]})
+    assert len(_events(db, clean)) == 1
     browser = make_account(db, "browser")
     _without_stream(db, browser)
     b = Subsonic(client, browser)

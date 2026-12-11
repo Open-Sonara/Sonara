@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from sonara.services.subsonic.errors import invalid, missing
 
 _INT = re.compile(r"^[+-]?\d{1,18}$")
+MAX_VALUES = 5000  # values of one repeatable parameter (the play queue keeps 2000; this bounds a call's work)
 _TRUE = frozenset({"true", "1"})
 _FALSE = frozenset({"false", "0"})
 
@@ -98,8 +99,12 @@ class Params:
         raise invalid(name, "must be true or false")
 
     def list(self, name: builtins.str) -> builtins.list[builtins.str]:
-        """Every value of a repeatable parameter, in order, without empty values."""
-        return [v for v in self._values.get(name, ()) if v != ""]
+        """Every value of a repeatable parameter, in order, without empty values; more than :data:`MAX_VALUES` →
+        code 10."""
+        values = [v for v in self._values.get(name, ()) if v != ""]
+        if len(values) > MAX_VALUES:
+            raise invalid(name, f"can be sent at most {MAX_VALUES} times")
+        return values
 
     def int_list(self, name: builtins.str) -> builtins.list[builtins.int]:
         """Every value of a repeatable whole-number parameter (``songIndexToRemove``); a malformed one → code 10."""

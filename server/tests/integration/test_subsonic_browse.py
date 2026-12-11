@@ -352,6 +352,12 @@ def test_artist_info(
     assert image.status_code == 200 and image.headers["content-type"].startswith("image/")
     assert [a.get("name") for a in find_all(find(root, "artistInfo2"), "similarArtist")] == [  # type: ignore[arg-type]
         "Guest", "Artist C", "Artist B"]  # fmt: skip
+    # XML: the text fields are elements, as Subsonic writes them (DSub reads <biography> and <largeImageUrl>)
+    xml_info = find(root, "artistInfo2")
+    assert xml_info is not None and "biography" not in xml_info.attrib
+    biography, large = find(xml_info, "biography"), find(xml_info, "largeImageUrl")
+    assert biography is not None and biography.text == "From the north."
+    assert large is not None and large.text == info["largeImageUrl"]
     assert "artistInfo" in fan.ok("getArtistInfo", {"id": str(lib.artists["Artist A"])})
     assert names(fan.ok("getArtistInfo2", {"id": str(lib.artists["Artist A"]), "count": 2})["artistInfo2"][
         "similarArtist"]) == ["Guest", "Artist C"]  # fmt: skip
@@ -383,7 +389,8 @@ def test_album_info(client: TestClient, subsonic_library: Library, db: Session) 
     info = doc["albumInfo"]
     assert info["notes"] == "" and info["musicBrainzId"] == ""
     assert info["smallImageUrl"].endswith("&size=64") and "/api/v1/public/artwork/" in info["largeImageUrl"]
-    assert find(root, "albumInfo") is not None
+    xml_info = find(root, "albumInfo")
+    assert xml_info is not None and xml_info.attrib == {} and find(xml_info, "notes") is not None
     assert fan.ok("getAlbumInfo", {"id": str(lib.tracks["Alpha"])})["albumInfo"] == info
     assert set(fan.ok("getAlbumInfo2", {"id": str(lib.albums["Second"])})["albumInfo"]) == {
         "notes",
@@ -508,3 +515,16 @@ def test_browsing_needs_library_view_and_similar_songs_library_stream(
     ]  # fmt: skip
     for method, params in calls:
         assert nobody.error(method, params)[0] == 50, method
+
+
+def test_legacy_clients_get_no_contributors(
+    client: TestClient, subsonic_library: Library, db: Session
+) -> None:
+    """DSub's XML parsers take any nested <artist> for the directory itself: the OpenSubsonic ``contributors`` are
+    left out for it, as Navidrome's LegacyClients do."""
+    lib = subsonic_library
+    people = accounts(db, lib)
+    alpha = str(lib.tracks["Alpha"])
+    assert "contributors" in Subsonic(client, people["fan"]).ok("getSong", {"id": alpha})["song"]
+    dsub = Subsonic(client, people["fan"], client_name="DSub").ok("getSong", {"id": alpha})["song"]
+    assert "contributors" not in dsub and dsub["title"] == "Alpha" and dsub["artists"]

@@ -216,3 +216,30 @@ def test_credentials_in_urls_are_redacted_from_logs() -> None:
     for secret in ("enc:6869", "26719a1196d2a940705a59634eb18eab", "c19b2d", "sns_abc"):
         assert secret not in redacted
     assert "id=1" in redacted and "u=me" in redacted
+
+
+def test_info_text_fields_are_elements_in_xml() -> None:
+    doc, root = _both({"artistInfo2": {"biography": "Bio <b>", "musicBrainzId": "", "largeImageUrl": "https://x/y?a=1&b=2",
+                                       "similarArtist": [{"id": "ar1", "name": "Other"}]},
+                       "albumInfo": {"notes": "Notes", "musicBrainzId": "mb"}})  # fmt: skip
+    info = find(root, "artistInfo2")
+    assert info is not None and info.attrib == {}
+    assert [(e.tag.split("}")[1], e.text or "") for e in info] == [
+        ("biography", "Bio <b>"),
+        ("musicBrainzId", ""),
+        ("largeImageUrl", "https://x/y?a=1&b=2"),
+        ("similarArtist", ""),
+    ]
+    album = find(root, "albumInfo")
+    assert album is not None and [e.text for e in album] == ["Notes", "mb"]
+    assert doc["artistInfo2"]["biography"] == "Bio <b>"  # JSON: fields like any other
+
+
+def test_legacy_clients_leave_out_contributors() -> None:
+    assert envelope.is_legacy_client("DSub") and envelope.is_legacy_client(" dsub ")
+    assert not envelope.is_legacy_client("Symfonium") and not envelope.is_legacy_client(None)
+    payload = {"song": [{"id": "1", "contributors": [{"role": "composer", "artist": {"id": "a", "name": "C"}}],
+                         "artists": [{"id": "a2", "name": "A"}]}]}  # fmt: skip
+    legacy = envelope.document(payload, legacy=True)["song"][0]
+    assert "contributors" not in legacy and legacy["artists"] == [{"id": "a2", "name": "A"}]
+    assert "contributors" in envelope.document(payload)["song"][0]

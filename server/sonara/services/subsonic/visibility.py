@@ -147,6 +147,23 @@ def get_visible_tracks(ctx: Ctx, values: Iterable[str]) -> list[Track]:
     return [found[t] for t in track_ids]
 
 
+def visible_tracks_by_position(ctx: Ctx, values: Iterable[str]) -> list[Track | None]:
+    """The track for each id, in the order given (repeats kept), None for an id that is malformed, unknown, hidden or
+    unavailable: for calls that skip what they can't use (a scrobble batch, a play queue saved from an app's cache)
+    instead of failing on one stale id."""
+    parsed: list[uuid.UUID | None] = []
+    for value in values:
+        try:
+            parsed.append(uuid.UUID(value.strip()))
+        except (ValueError, AttributeError):
+            parsed.append(None)
+    wanted = {t for t in parsed if t is not None}
+    if not wanted:
+        return [None] * len(parsed)
+    found = {t.id: t for t in ctx.db.scalars(visible_tracks_query(ctx).where(in_values(Track.id, wanted)))}
+    return [found.get(t) if t is not None else None for t in parsed]
+
+
 def get_visible_album(ctx: Ctx, value: str | None) -> Album:
     album_id = ids.parse(value, "Album")
     album = ctx.db.scalar(select(Album).where(Album.id == album_id, album_visible()))

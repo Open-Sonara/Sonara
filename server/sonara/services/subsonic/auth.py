@@ -3,7 +3,8 @@
 Checks, in order (each failure is a Subsonic error with HTTP 200):
 
 1. Subsonic apps turned off → 0.
-2. ``apiKey`` with any of ``u``/``p``/``t``/``s``, or ``p`` with ``t``/``s`` → 43; no credentials → 10.
+2. ``apiKey`` with any of ``u``/``p``/``t``/``s``, or ``p`` with ``t``/``s`` → 43; no credentials, or one longer
+   than :data:`MAX_CREDENTIAL_LENGTH` → 10. Any non-empty salt is accepted (apps that send short ones work).
 3. Token sign-in while ``token_auth`` is off → 41.
 4. Too many failed sign-ins (per username and address, and per address) → 0 with ``Retry-After``.
 5. The credential: an API key that is unknown, revoked or a Sonara key (``snr_``) → 44; a username with no live app
@@ -18,6 +19,7 @@ costs one rate-limit check and no writes, except the credential's last use at mo
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
@@ -45,10 +47,16 @@ from sonara.services.subsonic.errors import (
 from sonara.services.subsonic.params import Params
 
 TURNED_OFF = "Subsonic apps are turned off on this server."
-WRONG = "Wrong username or password."
+WRONG = (
+    "Wrong username or password. Subsonic apps sign in with an app password from Settings → Subsonic apps, "
+    "not your Sonara password."
+)
 BAD_KEY = "This API key isn't valid. Create a Subsonic API key in Settings → Subsonic apps."
 SONARA_KEY = "Sonara API keys don't work in Subsonic apps. Create a Subsonic API key in Settings → Subsonic apps instead."
-MIN_SALT = 6
+MAX_CREDENTIAL_LENGTH = (
+    256  # u, p, t, s and apiKey: real ones are far shorter (and md5 of a huge salt costs CPU)
+)
+_NO_ONE = uuid.UUID(int=0)
 
 
 @dataclass(slots=True)
@@ -98,6 +106,9 @@ def authenticate(db: Session, params: Params, request: Request, *, client: str, 
     check_enabled(db)
     username, password, token, salt = (_value(params, n) for n in ("u", "p", "t", "s"))
     api_key = _value(params, "apiKey")
+    for name, value in (("u", username), ("p", password), ("t", token), ("s", salt), ("apiKey", api_key)):
+        if value is not None and len(value) > MAX_CREDENTIAL_LENGTH:
+            raise invalid(name, f"is longer than {MAX_CREDENTIAL_LENGTH} characters")
     if api_key is not None and any(v is not None for v in (username, password, token, salt)):
         raise SubsonicError(CONFLICTING_AUTH, "Send an API key on its own, without u, p, t or s.")
     if password is not None and (token is not None or salt is not None):
@@ -121,8 +132,6 @@ def authenticate(db: Session, params: Params, request: Request, *, client: str, 
                 "Token sign-in is turned off on this server. Use an app password (p) or a Subsonic API key.",
             )
         assert salt is not None
-        if len(salt) < MIN_SALT:
-            raise invalid("s", f"must be at least {MIN_SALT} characters")
 
     limiter = RateLimiter(get_redis())
     limits = _limits(None if method == "api_key" else username, ip)
@@ -148,7 +157,8 @@ def authenticate(db: Session, params: Params, request: Request, *, client: str, 
     else:
         assert username is not None
         user = db.scalar(select(User).where(func.lower(User.username) == username.strip().lower()))
-        candidates = credentials.password_credentials(db, user.id) if user is not None else []
+        # the same query for an unknown username, so its answer doesn't come back sooner
+        candidates = credentials.password_credentials(db, user.id if user is not None else _NO_ONE)
         if method == "password":
             assert password is not None
             plain = _decode_password(password)

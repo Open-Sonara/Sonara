@@ -17,7 +17,8 @@ MANAGE_USERS = "users.manage"
 
 @method("getUser")
 def get_user(ctx: Ctx) -> Payload:
-    username = ctx.params.required("username")
+    """``username``; without it, the person signed in (as Navidrome answers, so apps that leave it out work)."""
+    username = ctx.params.str("username") or ctx.user.username
     if username.strip().lower() == ctx.user.username.lower():
         return {"user": accounts.user_payloads(ctx, [ctx.user])[0]}
     if not ctx.can(MANAGE_USERS):

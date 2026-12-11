@@ -134,16 +134,26 @@ def test_save_play_queue_parameters_and_restrictions(
         10, "Parameter current must be one of the ids.")  # fmt: skip
     assert s.error("savePlayQueue", {"id": [alpha], "current": "nope"})[0] == 10
     assert s.error("savePlayQueue", {"id": [alpha], "current": alpha, "position": "end"})[0] == 10
-    assert s.error("savePlayQueue", {"id": [alpha, bravo], "current": alpha}) == (
-        70,
-        "Song not found.",
-    )  # hidden
-    assert s.error("savePlayQueue", {"id": [str(uuid.uuid4())], "current": alpha})[0] == 70
+    # what can't be played is left out (an app's cached queue), and the current song moves to the next one kept
+    unknown = str(uuid.uuid4())
+    s.ok("savePlayQueue", {"id": [unknown, bravo, alpha, "nope"], "current": bravo})  # bravo is hidden
+    queue = s.ok("getPlayQueue")["playQueue"]
+    assert [e["id"] for e in queue["entry"]] == [alpha] and queue["current"] == alpha
+    s.ok("savePlayQueue", {"id": [unknown], "current": unknown})  # nothing playable: cleared
+    assert "playQueue" not in s.ok("getPlayQueue")
     db.execute(update(Track).where(Track.id == lib.tracks["Charlie"]).values(available=False))
     db.commit()
     charlie = str(lib.tracks["Charlie"])
-    assert s.error("savePlayQueue", {"id": [charlie], "current": charlie})[0] == 70  # unavailable
-    assert s.error("savePlayQueue", {"id": [alpha] * 2001, "current": alpha}, form=True)[0] == 0
+    s.ok(
+        "savePlayQueue", {"id": [alpha, charlie], "current": charlie}
+    )  # unavailable: the last one kept plays
+    queue = s.ok("getPlayQueue")["playQueue"]
+    assert [e["id"] for e in queue["entry"]] == [alpha] and queue["current"] == alpha
+    # longer than Sonara's queue: 2000 songs around the current one
+    long = [alpha] * 2500
+    s.ok("savePlayQueueByIndex", {"id": long, "currentIndex": 2400}, form=True)
+    queue = s.ok("getPlayQueueByIndex")["playQueueByIndex"]
+    assert len(queue["entry"]) == 2000 and queue["currentIndex"] == 1900
     # permission: library.stream, like /playback/queue
     browser = make_account(db, "browser")
     _without_stream(db, browser)
@@ -184,7 +194,9 @@ def test_play_queue_by_index(client: TestClient, subsonic_library: Library, db: 
     )
     assert s.error("savePlayQueueByIndex", {"currentIndex": 0})[0] == 10
     assert s.error("savePlayQueueByIndex", {"id": [alpha], "currentIndex": "first"})[0] == 10
-    assert s.error("savePlayQueueByIndex", {"id": [alpha, "nope"], "currentIndex": 0})[0] == 70
+    s.ok("savePlayQueueByIndex", {"id": [alpha, "nope", charlie], "currentIndex": 1})  # "nope" is left out
+    queue = s.ok("getPlayQueueByIndex")["playQueueByIndex"]
+    assert ([e["id"] for e in queue["entry"]], queue["currentIndex"]) == ([alpha, charlie], 1)
     # no parameters: cleared
     s.ok("savePlayQueueByIndex")
     assert "playQueueByIndex" not in s.ok("getPlayQueueByIndex")

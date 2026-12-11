@@ -5,6 +5,10 @@ The play queue is Sonara's own remembered queue (``playback_queues``), the one S
 from an app replaces what the website and the desktop app continue from, and the other way round (cross-device
 resume). Shuffle and repeat stay as Sonara's players set them; ``changedBy`` is the app that saved it last, or
 "Sonara". Everything here needs ``library.stream``, like ``/playback/queue``.
+
+An app saves the queue it has, often from its own cache: ids that are unknown, hidden or unavailable are left out
+instead of failing the save (the current song moves to the next one kept), and a queue longer than Sonara's
+(``playback.MAX_QUEUE``) is kept as that many songs around the current one.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from sonara.services import playback
 from sonara.services.subsonic import bookmarks, mappers, visibility
 from sonara.services.subsonic.context import Ctx
 from sonara.services.subsonic.envelope import iso
-from sonara.services.subsonic.errors import generic, invalid, missing
+from sonara.services.subsonic.errors import invalid, missing
 from sonara.services.subsonic.visibility import get_visible_track
 
 PERMISSION = "library.stream"
@@ -29,11 +33,25 @@ SONARA_PLAYERS = "Sonara"
 # --- play queue ---------------------------------------------------------------------------------------------------
 
 
-def _tracks(ctx: Ctx, values: list[str]) -> list[Track]:
-    """The songs to queue, in order (repeats allowed); any unknown, hidden or unavailable one → 70."""
-    if len(values) > playback.MAX_QUEUE:
-        raise generic(f"The play queue can hold at most {playback.MAX_QUEUE} songs.")
-    return visibility.get_visible_tracks(ctx, values)
+def _kept(ctx: Ctx, values: list[str], current: int) -> tuple[list[Track], int]:
+    """The songs to queue from ``values`` (repeats allowed) and the index of the current one among them, given the
+    current one's position in ``values``: what the person can't play is left out (the current song becomes the next
+    one kept, else the last), and at most ``playback.MAX_QUEUE`` songs around the current one are kept."""
+    tracks: list[Track] = []
+    index = None
+    for position, track in enumerate(visibility.visible_tracks_by_position(ctx, values)):
+        if track is None:
+            continue
+        if index is None and position >= current:
+            index = len(tracks)
+        tracks.append(track)
+    if not tracks:
+        return [], 0
+    index = len(tracks) - 1 if index is None else index
+    if len(tracks) > playback.MAX_QUEUE:
+        start = max(0, min(index - playback.MAX_QUEUE // 2, len(tracks) - playback.MAX_QUEUE))
+        tracks, index = tracks[start : start + playback.MAX_QUEUE], index - start
+    return tracks, index
 
 
 def _save(ctx: Ctx, tracks: list[Track], current_index: int) -> None:
@@ -77,18 +95,24 @@ def _load(ctx: Ctx) -> tuple[int, dict[str, Any]] | None:
 def save_play_queue(ctx: Ctx) -> Payload:
     """``id`` (repeatable), ``current`` (required with ids, one of them: its first occurrence), ``position`` (ms)."""
     ctx.require(PERMISSION)
-    tracks = _tracks(ctx, ctx.params.list("id"))
-    index = 0
-    if tracks:
+    values = ctx.params.list("id")
+    position = 0
+    if values:
         current = ctx.params.required("current")
         try:
-            wanted = uuid.UUID(current.strip())
+            wanted = str(uuid.UUID(current.strip()))
         except ValueError:
             wanted = None
-        given = [t.id for t in tracks]
-        if wanted not in given:
+        given: list[str | None] = []
+        for value in values:
+            try:
+                given.append(str(uuid.UUID(value.strip())))
+            except ValueError:
+                given.append(None)
+        if wanted is None or wanted not in given:
             raise invalid("current", "must be one of the ids")
-        index = given.index(wanted)
+        position = given.index(wanted)
+    tracks, index = _kept(ctx, values, position)
     _save(ctx, tracks, index)
     return {}
 
@@ -110,13 +134,14 @@ def save_play_queue_by_index(ctx: Ctx) -> Payload:
     """``id`` (repeatable; repeats allowed), ``currentIndex`` (0-based; required with ids; out of range → 10),
     ``position`` (ms). No ids clears the queue."""
     ctx.require(PERMISSION)
-    tracks = _tracks(ctx, ctx.params.list("id"))
+    values = ctx.params.list("id")
     index = ctx.params.int("currentIndex")
-    if tracks and index is None:
+    if values and index is None:
         raise missing("currentIndex")
-    if index is not None and not 0 <= index < len(tracks):
+    if index is not None and not 0 <= index < len(values):
         raise invalid("currentIndex", "is out of range")
-    _save(ctx, tracks, index or 0)
+    tracks, kept_index = _kept(ctx, values, index or 0)
+    _save(ctx, tracks, kept_index)
     return {}
 
 

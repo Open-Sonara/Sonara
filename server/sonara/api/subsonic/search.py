@@ -12,23 +12,30 @@ from sonara.services.subsonic.context import Ctx
 from sonara.services.subsonic.errors import generic
 
 VIEW = "library.view"
+# Pages of the empty query (an app syncing the whole library): apps ask for 1000 or more at a time and may take a
+# shorter page for the end, so these pages go far beyond the 500 of a search with words.
+SYNC_MAX_SIZE = 10_000
 
 
-def _page(ctx: Ctx, kind: str) -> listing.Page:
+def _page(ctx: Ctx, kind: str, everything: bool) -> listing.Page:
+    limit = SYNC_MAX_SIZE if everything else listing.MAX_SIZE
     return listing.Page(
-        count=ctx.params.int(f"{kind}Count", 20, min=0, max=listing.MAX_SIZE) or 0,
+        count=ctx.params.int(f"{kind}Count", 20, min=0, max=limit) or 0,
         offset=ctx.params.int(f"{kind}Offset", 0, min=0) or 0,
     )
 
 
 @method("search2", "search3")
 def search3(ctx: Ctx) -> Payload:
-    """``query``; ``artistCount``/``albumCount``/``songCount`` 20 (at most 500; 0 leaves that kind out),
-    ``artistOffset``/``albumOffset``/``songOffset``, ``musicFolderId``."""
+    """``query``; ``artistCount``/``albumCount``/``songCount`` 20 (at most 500 with words, :data:`SYNC_MAX_SIZE` for
+    the empty query; 0 leaves that kind out), ``artistOffset``/``albumOffset``/``songOffset``, ``musicFolderId``."""
     ctx.require(VIEW)
     root = visibility.folder_param(ctx)
-    found = listing.search(ctx, ctx.params.str("query"), artists=_page(ctx, "artist"), albums=_page(ctx, "album"),
-                           songs=_page(ctx, "song"), root_id=root.id if root is not None else None)  # fmt: skip
+    query = ctx.params.str("query")
+    everything = listing.is_everything(query)
+    found = listing.search(ctx, query, artists=_page(ctx, "artist", everything),
+                           albums=_page(ctx, "album", everything), songs=_page(ctx, "song", everything),
+                           root_id=root.id if root is not None else None)  # fmt: skip
     artists = mappers.artists(ctx, found.artists)
     songs = mappers.songs(ctx, found.songs)
     if ctx.method == "search2":

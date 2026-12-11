@@ -46,7 +46,7 @@ from sonara.services import accounts, restrictions
 from sonara.services.library import scanner
 from sonara.services.subsonic import credentials
 from sonara.services.subsonic.context import Ctx
-from sonara.services.subsonic.envelope import TEXT_ELEMENTS
+from sonara.services.subsonic.envelope import TEXT_ELEMENTS, TEXT_FIELDS
 from sonara.services.subsonic.params import Params
 from tests.audio import make_mp3, png_bytes
 from tests.helpers import ApiClient, complete_setup
@@ -243,7 +243,8 @@ def _xml_scalar(value: Any) -> str:
 def assert_xml_matches(obj: Mapping[str, Any], element: ET.Element, tag: str) -> None:
     """``element`` says exactly what the JSON object ``obj`` says: scalars as attributes (``value`` as text in
     ``lyrics``, ``line``, ``cue``, ``genre``), dicts as one child, lists of dicts as repeated children in order, lists
-    of scalars as repeated children with text; no other attributes or children."""
+    of scalars as repeated children with text, the text fields of ``artistInfo``/``artistInfo2``/``albumInfo``
+    (``envelope.TEXT_FIELDS``) as children with text; no other attributes or children."""
     expected_attrs: dict[str, str] = {}
     expected_children: list[tuple[str, Any]] = []
     for key, value in obj.items():
@@ -253,6 +254,8 @@ def assert_xml_matches(obj: Mapping[str, Any], element: ET.Element, tag: str) ->
             expected_children.extend((key, item) for item in value)
         elif key == "value" and tag in TEXT_ELEMENTS:
             assert (element.text or "") == _xml_scalar(value), (tag, element.text, value)
+        elif key in TEXT_FIELDS.get(tag, ()):
+            expected_children.append((key, value))
         else:
             expected_attrs[key] = _xml_scalar(value)
     attrs = {k: v for k, v in element.attrib.items() if k != "xmlns"}

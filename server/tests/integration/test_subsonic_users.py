@@ -44,7 +44,7 @@ def test_get_user_and_get_users(client: TestClient, subsonic_library: Library, d
     assert fan.ok("getUser", {"username": "FAN"})["user"] == user_doc()  # any case
     assert fan.error("getUser", {"username": "boss"}) == (50, "You can only see your own account.")
     assert fan.error("getUser", {"username": "nobody"})[0] == 50  # doesn't tell who exists
-    assert fan.error("getUser") == (10, "Required parameter is missing: username")
+    assert fan.ok("getUser")["user"] == user_doc()  # without username: the person signed in
 
     doc, _ = boss.both("getUser", {"username": "fan"})
     assert doc["user"] == user_doc()

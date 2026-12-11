@@ -104,7 +104,8 @@ def set_rating(ctx: Ctx) -> Payload:
 def scrobble(ctx: Ctx) -> Payload:
     """``submission=true`` (the default): each ``id`` was played in full (at ``time``, milliseconds, one per id when
     sent). ``submission=false``: the app plays it now (``getNowPlaying``). With listening history turned off nothing
-    is recorded and the answer is still ``ok``."""
+    is recorded and the answer is still ``ok``. In a batch (an app sending plays it kept offline), songs that are
+    unknown, hidden or unavailable are skipped; when none of the ids can be used → 70."""
     ctx.require(PERMISSION)
     values = ctx.params.list("id")
     if not values:
@@ -113,12 +114,17 @@ def scrobble(ctx: Ctx) -> Payload:
     if times and len(times) != len(values):
         raise invalid("time", "must be sent once for each id")
     submission = ctx.params.bool("submission", True)
-    tracks = visibility.get_visible_tracks(ctx, values)
+    found = visibility.visible_tracks_by_position(ctx, values)
+    plays = [
+        (track, times[index] if times else None) for index, track in enumerate(found) if track is not None
+    ]
+    if not plays:
+        raise not_found("Song")
     if not submission:
-        nowplaying.announce(ctx, tracks[-1])
+        nowplaying.announce(ctx, plays[-1][0])
         return {}
-    for index, track in enumerate(tracks):
-        nowplaying.scrobble(ctx, track, times[index] if times else None)
+    for track, when in plays:
+        nowplaying.scrobble(ctx, track, when)
     return {}
 
 

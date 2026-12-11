@@ -317,7 +317,7 @@ def test_time_offset_streams_the_rest_of_the_song(
     rest: Subsonic, subsonic_library: Library, db: Session
 ) -> None:
     alpha = str(subsonic_library.tracks["Alpha"])  # 3 s of MP3 at 128 kbps
-    slots = transcode._transcode_slots()
+    slots = transcode._live_transcode_slots()
     free = slots._value  # type: ignore[attr-defined]
     before = plays(db)
     r = binary(rest, "stream", {"id": alpha, "timeOffset": 1})
@@ -377,7 +377,7 @@ def test_a_live_stream_that_produces_nothing_answers_an_error(
 
     monkeypatch.setattr(transcode, "ffmpeg_binary", lambda: sys.executable)
     monkeypatch.setattr(transcode, "live_command", lambda binary, source, p, offset_s: [binary, "-c", "pass"])
-    slots = transcode._transcode_slots()
+    slots = transcode._live_transcode_slots()
     free = slots._value  # type: ignore[attr-defined]
     r = rest.request("stream", {"id": str(subsonic_library.tracks["Alpha"]), "timeOffset": 1}, fmt="json")
     assert error_of(r) == (0, "This song couldn't be played from that point.")
@@ -577,9 +577,13 @@ def test_cover_art_for_every_id_kind_and_size(rest: Subsonic, fan: Account, subs
     assert album.status_code == 200 and album.headers["content-type"] == "image/png"
     assert album.content.startswith(b"\x89PNG") and album.headers["cache-control"] == "private, max-age=86400"
     small = binary(rest, "getCoverArt", {"id": f"al-{lib.albums['First']}", "size": 64})
-    assert small.headers["content-type"] == "image/webp" and len(small.content) < len(album.content)
+    # a thumbnail as JPEG (not every renderer reads WebP); larger than every thumbnail: the original
+    assert small.headers["content-type"] == "image/jpeg" and small.content.startswith(b"\xff\xd8")
+    assert len(small.content) < len(album.content)
     clamped = binary(rest, "getCoverArt", {"id": f"al-{lib.albums['First']}", "size": 1})  # 16 at least
-    assert clamped.headers["content-type"] == "image/webp"
+    assert clamped.headers["content-type"] == "image/jpeg"
+    huge = binary(rest, "getCoverArt", {"id": f"al-{lib.albums['First']}", "size": 4096})
+    assert huge.headers["content-type"] == "image/png" and huge.content == album.content
     for value in (f"tr-{lib.tracks['Alpha']}", f"ar-{lib.artists['Artist A']}", f"pl-{playlist.id}",
                   str(lib.albums["First"]), str(lib.tracks["Bravo"]), str(lib.artists["Artist A"]), str(playlist.id)):  # fmt: skip
         r = binary(rest, "getCoverArt", {"id": value})

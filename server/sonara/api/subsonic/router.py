@@ -121,7 +121,9 @@ def _run(
                           ip=ip, user=signed_in.user, credential=signed_in.credential)  # fmt: skip
             result = found.handler(ctx)
             response = (
-                result if isinstance(result, Response) else envelope.render(fmt, result, callback=callback)
+                result
+                if isinstance(result, Response)
+                else envelope.render(fmt, result, callback=callback, legacy=envelope.is_legacy_client(client))
             )
             session.commit()
             return response

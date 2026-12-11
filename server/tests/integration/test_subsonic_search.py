@@ -145,3 +145,25 @@ def test_an_empty_library_answers_empty_lists(client: TestClient, db: Session) -
     assert found(s, query="anything") == {"artist": [], "album": [], "song": []}
     assert s.both("getScanStatus")[0]["scanStatus"] == {"scanning": False, "count": 0}
     assert s.error("getAlbum", {"id": "al-unknown"})[0] == 70
+
+
+def test_empty_query_pages_go_beyond_500(
+    client: TestClient, subsonic_library: Library, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Apps syncing the whole library ask for 1000 songs or more per page (Symfonium): the empty query allows up to
+    10,000 per kind, a search with words 500."""
+    from sonara.services.subsonic import listing
+
+    seen: dict[str, tuple[int, int, int]] = {}
+    real = listing.search
+
+    def spy(ctx: Any, query: str | None, **pages: Any) -> Any:
+        seen[query or ""] = (pages["artists"].count, pages["albums"].count, pages["songs"].count)
+        return real(ctx, query, **pages)
+
+    monkeypatch.setattr(listing, "search", spy)
+    fan = Subsonic(client, make_account(db, "fan"))
+    everything = fan.ok("search3", {"query": '""', "songCount": 1000, "albumCount": 20000, "artistCount": 0})
+    assert seen['""'] == (0, 10_000, 1000) and len(everything["searchResult3"]["song"]) > 0
+    fan.ok("search3", {"query": "alpha", "songCount": 1000})
+    assert seen["alpha"][2] == 500

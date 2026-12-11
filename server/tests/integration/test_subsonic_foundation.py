@@ -139,12 +139,16 @@ def test_sign_in_refusals(client: TestClient, admin: ApiClient, listener: Accoun
         bare.error("ping", {"u": listener.username, "p": listener.app_password, "t": "a", "s": "abcdef"})[0]
         == 43
     )
-    # a short salt is a malformed parameter
-    short = token_params(listener.username, listener.app_password, salt="abc")
-    assert bare.error("ping", short)[0] == 10
+    # a short salt works (some apps send them); an overlong credential is a malformed parameter
+    assert Subsonic(client, extra=token_params(listener.username, listener.app_password, salt="abc")).ok(
+        "ping"
+    )
+    assert bare.error("ping", token_params(listener.username, listener.app_password, salt="s" * 257)) == (
+        10, "Parameter s is longer than 256 characters.")  # fmt: skip
     # wrong credentials: 40 for passwords and tokens, 44 for keys
     wrong = Subsonic(client, extra={"u": listener.username, "p": "nope-nope-nope"})
-    assert wrong.error("ping") == (40, "Wrong username or password.")
+    code, message = wrong.error("ping")
+    assert code == 40 and message.startswith("Wrong username or password.") and "app password" in message
     assert bare.error("ping", {"u": "nobody", "p": listener.app_password})[0] == 40
     assert (
         bare.error("ping", {"u": listener.username, "p": ACCOUNT_PASSWORD})[0] == 40

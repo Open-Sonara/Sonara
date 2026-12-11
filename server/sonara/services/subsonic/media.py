@@ -19,7 +19,10 @@ app's credential and name, its "device" for stream leases).
 
 ``timeOffset`` (OpenSubsonic ``transcodeOffset``) is a live FFmpeg pipe from the resolved local source (the file, a
 cached or staged copy of a remote one, or a virtual track's cut), started with ``-ss`` before ``-i`` and holding one of
-the transcode slots while it runs; it is metered and guarded as an on-demand transcode. Nothing here counts a play.
+the live transcodes' slots (their own pool, ``transcode.acquire_slot``) while it runs; it is metered and guarded as an
+on-demand transcode. A person has at most :data:`LIVE_PER_PERSON` live pipes in a process: a newer one ends their
+oldest (an app seeking again, or a paused device), and a pipe whose app read nothing for :data:`LIVE_STALL_S` ends.
+Nothing here counts a play.
 """
 
 from __future__ import annotations
@@ -72,6 +75,8 @@ FORMAT_CODECS = {"mp3": "mp3", "opus": "opus", "aac": "aac", "m4a": "aac"}
 MIN_KBPS, MAX_KBPS = 32, 512
 LIVE_KBPS = 320  # a live pipe's bitrate when neither the plan nor maxBitRate gives one
 CHUNK = 64 * 1024
+LIVE_PER_PERSON = 2  # live pipes a person may hold at once (per process); a newer one ends their oldest
+LIVE_STALL_S = 15 * 60  # a live pipe whose app read nothing for this long ends
 STREAM_HEADERS = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
 # getCoverArt's ids name albums, artists, tracks and playlists, whose art can change: cached for a day, not forever
 # like the website's content-addressed /artwork/{id}.
@@ -281,8 +286,33 @@ def _live(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options: StreamO
         raise ServiceUnavailable(
             "Playing from a point in a song needs FFmpeg, which isn't installed on the server."
         )
+    cleanup = _Cleanup(None, ctx.user.id)
+    if not head:  # before anything is authorized or staged
+        _claim(cleanup)
+    try:
+        return _live_response(ctx, track, virtual, options, head=head, binary=binary, cleanup=cleanup)
+    except BaseException:
+        cleanup()
+        raise
+
+
+def _claim(cleanup: _Cleanup) -> None:
+    """A live slot for a new pipe of ``cleanup.user_id``: their oldest pipes beyond :data:`LIVE_PER_PERSON` end first
+    (giving their slots back), then one comes from the pool or the request is refused at once."""
+    with _pipes_lock:
+        mine = list(_pipes.get(cleanup.user_id, ()))
+    for old in mine[: max(0, len(mine) - LIVE_PER_PERSON + 1)]:
+        old.stop()
+    if not transcode.acquire_slot():
+        raise ServiceUnavailable("The server is busy transcoding other tracks; try again shortly.")
+    cleanup.slot = True
+    with _pipes_lock:
+        _pipes.setdefault(cleanup.user_id, []).append(cleanup)
+
+
+def _live_response(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options: StreamOptions, *, head: bool,
+                   binary: str, cleanup: _Cleanup) -> Response:  # fmt: skip
     authorized: streaming.Authorized | None = None
-    temp: Path | None = None
     source: Path | None = None
     if virtual is not None:
         from sonara.services.compilations import service as compilations
@@ -309,7 +339,7 @@ def _live(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options: StreamO
             ).path
         elif not head:  # a remote file: a cached copy, or a staged download kept for the pipe
             with streaming.local_target(ctx.db, track, purpose="transcode", audio=authorized.audio) as target:
-                source, temp = _kept(target.path)
+                source, cleanup.temp = _kept(target.path)
     length = None
     if options.estimate_length and plan.bitrate_kbps and duration_ms:
         length = int(max(0.0, duration_ms / 1000 - options.offset_s) * plan.bitrate_kbps * 1000 / 8)
@@ -318,22 +348,13 @@ def _live(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options: StreamO
     on_done = None
     if authorized is not None and authorized.meter is not None and not head:
         on_done = authorized.meter.served(authorized.transcode_source()[1], "transcoded")
-    cleanup = _Cleanup(temp)
-    try:
-        command = transcode.live_command(binary, source, plan, offset_s=options.offset_s) if source else None
-        response: Response = LiveTranscode(
-            command, media_type=transcode.LIVE_MEDIA_TYPES[plan.codec], headers=headers, length=length,
-            on_done=on_done, cleanup=cleanup, failed=_error_document(ctx),
-        )  # fmt: skip
-        if authorized is not None:
-            response = authorized.guard_transcode(response)
-        if command is not None:
-            if not transcode.acquire_slot():
-                raise ServiceUnavailable("The server is busy transcoding other tracks; try again shortly.")
-            cleanup.slot = True
-    except BaseException:
-        cleanup()
-        raise
+    command = transcode.live_command(binary, source, plan, offset_s=options.offset_s) if source else None
+    response: Response = LiveTranscode(
+        command, media_type=transcode.LIVE_MEDIA_TYPES[plan.codec], headers=headers, length=length,
+        on_done=on_done, cleanup=cleanup, failed=_error_document(ctx),
+    )  # fmt: skip
+    if authorized is not None:
+        response = authorized.guard_transcode(response)
     if authorized is not None and not head:
         _remember(ctx, track, authorized, plan)
     return response
@@ -359,21 +380,46 @@ def _error_document(ctx: Ctx) -> Callable[[str], Response]:
     return document
 
 
-class _Cleanup:
-    """What a live pipe gives back when it ends, exactly once: its transcode slot and its kept copy of the source.
-    Also run if the response is dropped without being sent."""
+_pipes_lock = threading.Lock()
+_pipes: dict[uuid.UUID, list[_Cleanup]] = {}  # each person's live pipes in this process, oldest first
 
-    def __init__(self, temp: Path | None) -> None:
+
+class _Cleanup:
+    """What a live pipe gives back when it ends, exactly once: its live slot, its place among the person's pipes and
+    its kept copy of the source. Also run if the response is dropped without being sent."""
+
+    def __init__(self, temp: Path | None, user_id: uuid.UUID) -> None:
         self.temp = temp
+        self.user_id = user_id
         self.slot = False
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.stopped = False
         self._done = False
         self._lock = threading.Lock()
+
+    def stop(self) -> None:
+        """End this pipe for a newer one of the same person: FFmpeg stops and the slot comes back now, even while
+        the response still waits on an app that stopped reading."""
+        self.stopped = True
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                logger.debug("a replaced live pipe's FFmpeg had already stopped")
+        self()
 
     def __call__(self) -> None:
         with self._lock:
             if self._done:
                 return
             self._done = True
+        with _pipes_lock:
+            mine = _pipes.get(self.user_id)
+            if mine is not None and self in mine:
+                mine.remove(self)
+                if not mine:
+                    del _pipes[self.user_id]
         if self.slot:
             transcode.release_slot()
         if self.temp is not None:
@@ -415,6 +461,14 @@ class LiveTranscode(Response):
             creationflags=flags,
         )  # fmt: skip
 
+    def _error(self, message: str) -> Response:
+        """An error document in place of the song, with this response's CORS headers."""
+        error = self.failed(message)
+        for name, value in self.raw_headers:
+            if name.startswith(b"access-control-"):
+                error.raw_headers.append((name, value))
+        return error
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         sent = 0
         proc: subprocess.Popen[bytes] | None = None
@@ -428,19 +482,30 @@ class LiveTranscode(Response):
                 await send(start)
                 await send({"type": "http.response.body", "body": b"", "more_body": False})
                 return
+            if self.cleanup.stopped:  # replaced by a newer pipe of the same person before it started
+                await self._error("This stream was replaced by a newer one.")(scope, receive, send)
+                return
             proc = await anyio.to_thread.run_sync(self._start)
+            self.cleanup.proc = proc
+            if self.cleanup.stopped:
+                proc.kill()
             assert proc.stdout is not None
             read = cast(io.BufferedReader, proc.stdout).read1
             first = await anyio.to_thread.run_sync(read, CHUNK)
             if not first:
                 await anyio.to_thread.run_sync(proc.wait)
-                error = self.failed("This song couldn't be played from that point.")
-                for name, value in self.raw_headers:
-                    if name.startswith(b"access-control-"):
-                        error.raw_headers.append((name, value))
-                await error(scope, receive, send)
+                await self._error("This song couldn't be played from that point.")(scope, receive, send)
                 return
             await send(start)
+
+            async def body(chunk: bytes, more: bool = True) -> bool:
+                """Send a part; False when the app read nothing for LIVE_STALL_S (the pipe ends)."""
+                with anyio.move_on_after(LIVE_STALL_S) as waited:
+                    await send({"type": "http.response.body", "body": chunk, "more_body": more})
+                if waited.cancelled_caught:
+                    logger.info("live stream ended: the app stopped reading")
+                    return False
+                return True
 
             async def pump(cancel: anyio.CancelScope) -> None:
                 nonlocal sent
@@ -449,16 +514,23 @@ class LiveTranscode(Response):
                     if self.length is not None:
                         chunk = chunk[: max(0, self.length - sent)]
                     if chunk:
-                        await send({"type": "http.response.body", "body": chunk, "more_body": True})
+                        if not await body(chunk):
+                            cancel.cancel()
+                            return
                         sent += len(chunk)
                     if self.length is not None and sent >= self.length:
                         break
                     chunk = await anyio.to_thread.run_sync(read, CHUNK, abandon_on_cancel=True)
+                if self.cleanup.stopped:  # replaced: no padding, no end (the app has moved on)
+                    cancel.cancel()
+                    return
                 while self.length is not None and sent < self.length:
                     pad = min(CHUNK, self.length - sent)
-                    await send({"type": "http.response.body", "body": bytes(pad), "more_body": True})
+                    if not await body(bytes(pad)):
+                        cancel.cancel()
+                        return
                     sent += pad
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                await body(b"", more=False)
                 cancel.cancel()
 
             async def watch(cancel: anyio.CancelScope) -> None:
@@ -519,10 +591,33 @@ def _artwork_id(ctx: Ctx, kind: str, value: str) -> uuid.UUID | None:
     return covers[0] if covers else None
 
 
+def _as_jpeg(path: Path) -> bytes | None:
+    """A WebP thumbnail as JPEG (not every renderer an app hands cover links to reads WebP); None if it can't be
+    read."""
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(path) as image:
+            image.load()
+            if image.mode in ("RGBA", "LA", "P"):
+                rgba = image.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                flat.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                flat = image.convert("RGB")
+        out = io.BytesIO()
+        flat.save(out, format="JPEG", quality=88)
+        return out.getvalue()
+    except (OSError, UnidentifiedImageError, ValueError):
+        logger.debug("a cover thumbnail couldn't be converted to JPEG", exc_info=True)
+        return None
+
+
 def cover_art(ctx: Ctx) -> Response:
     """``getCoverArt`` (``library.view``): ``al-``, ``ar-``, ``tr-``, ``pl-`` ids or a bare UUID (a track, album,
-    artist, then playlist), at ``size`` pixels (16-4096: the smallest stored size at least that big, else the
-    largest). Code 70 when the item isn't visible or has no art."""
+    artist, then playlist), at ``size`` pixels (16-4096: the smallest stored thumbnail at least that big, as JPEG;
+    bigger than every thumbnail, or no size: the original image). Code 70 when the item isn't visible or has no
+    art."""
     ctx.require("library.view")
     value = ctx.params.required("id")
     size = ctx.params.int("size", min=16, max=4096)
@@ -539,9 +634,15 @@ def cover_art(ctx: Ctx) -> Response:
     artwork = ctx.db.get(Artwork, artwork_id) if artwork_id is not None else None
     if artwork is None:
         raise not_found("Cover art")
+    if size is not None and artwork.thumbnail_sizes and size > max(artwork.thumbnail_sizes):
+        size = None  # larger than every thumbnail: the original, not an upscaled small one
     path, media_type = artwork_service.resolve_file(artwork, size, db=ctx.db)
     if not path.is_file():
         raise not_found("Cover art")
+    if media_type == "image/webp" and size is not None:
+        jpeg = _as_jpeg(path)
+        if jpeg is not None:
+            return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": COVER_CACHE})
     return FileResponse(path, media_type=media_type, headers={"Cache-Control": COVER_CACHE})
 
 
