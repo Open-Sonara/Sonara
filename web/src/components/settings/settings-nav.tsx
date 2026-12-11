@@ -38,6 +38,7 @@ import {
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Tags,
   UserRound,
   Users,
@@ -46,9 +47,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Permission } from "@/lib/api/types";
+import type { Permission, User } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasAnyPermission, hasPermission } from "@/lib/auth/permissions";
+import { useGuestDemo } from "@/lib/auth/use-demo";
 import { migrationSettingsAvailable } from "@/lib/migration/nav";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/states";
@@ -63,6 +65,16 @@ export interface SettingsSection {
   anyPermission?: Permission[];
   /** False: the page isn't built on this server yet, so it isn't listed (no placeholder). */
   available?: boolean;
+  /** Not listed for demo guests (the server refuses them everything on the page). */
+  hiddenForDemoGuests?: boolean;
+}
+
+/** Whether `section` is listed for `user` (its permissions, its availability, and demo guests). */
+export function sectionVisible(section: SettingsSection, user: Pick<User, "permissions"> | null | undefined, demoGuest: boolean): boolean {
+  if (section.available === false) return false;
+  if (section.permission && !hasPermission(user, section.permission)) return false;
+  if (section.anyPermission && !hasAnyPermission(user, section.anyPermission)) return false;
+  return !(demoGuest && section.hiddenForDemoGuests);
 }
 
 export const ACCOUNT_SECTIONS: SettingsSection[] = [
@@ -72,6 +84,8 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/workspace", label: "Sidebar and layout", icon: LayoutDashboard },
   { href: "/settings/playback", label: "Playback", icon: SlidersHorizontal },
   { href: "/settings/devices", label: "Devices", icon: MonitorSpeaker, permission: "library.stream" },
+  // Phase 39: app passwords and API keys for Subsonic and OpenSubsonic apps
+  { href: "/settings/subsonic", label: "Subsonic apps", icon: Smartphone, permission: "subsonic.use", hiddenForDemoGuests: true },
   { href: "/settings/recommendations", label: "Recommendations", icon: Compass },
   { href: "/settings/discovery", label: "Discovery", icon: Radar },
   { href: "/settings/notifications", label: "Notifications", icon: Bell },
@@ -136,9 +150,11 @@ function NavLink({ section, active }: { section: SettingsSection; active: boolea
 export function SettingsNav() {
   const pathname = usePathname();
   const user = useCurrentUser();
-  const admin = ADMIN_SECTIONS.filter((s) => s.available !== false && (!s.permission || hasPermission(user, s.permission)) && (!s.anyPermission || hasAnyPermission(user, s.anyPermission)));
+  const demoGuest = useGuestDemo() !== null;
+  const admin = ADMIN_SECTIONS.filter((s) => sectionVisible(s, user, demoGuest));
   const modulePanels = useModuleItems("settings_panels").length > 0;
-  const account = modulePanels ? [...ACCOUNT_SECTIONS, MODULE_SETTINGS_SECTION] : ACCOUNT_SECTIONS;
+  const accountSections = ACCOUNT_SECTIONS.filter((s) => sectionVisible(s, user, demoGuest));
+  const account = modulePanels ? [...accountSections, MODULE_SETTINGS_SECTION] : accountSections;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (

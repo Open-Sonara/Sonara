@@ -38,6 +38,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   storage_protection: "Usage protection settings",
   storage_background: "Background transfer settings",
   storage_streaming: "Streaming settings",
+  subsonic: "Subsonic app settings",
 };
 
 /**
