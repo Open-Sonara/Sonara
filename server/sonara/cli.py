@@ -324,6 +324,10 @@ def main(argv: list[str] | None = None) -> int:
     relocate.add_argument("--dry-run", action="store_true", help="show what would change")
     relocate.set_defaults(func=cmd_relocate)
 
+    from sonara.cli_vault import register as register_vault
+
+    register_vault(sub)  # sonara vault points|verify|restore (Phase 40; sonara/cli_vault.py)
+
     health = sub.add_parser("healthcheck", help="container healthcheck")
     health.add_argument("role", choices=["api", "worker", "scheduler"])
     health.set_defaults(func=cmd_healthcheck)

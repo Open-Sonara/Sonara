@@ -302,6 +302,14 @@ def deliver(delivery_id: uuid.UUID) -> str:
         delivery = db.get(WebhookDelivery, delivery_id)
         if delivery is None or delivery.status not in ("pending", "retrying"):
             return "skipped"
+        from sonara.services.vault import recovery_mode
+
+        if recovery_mode.is_active(db):
+            # Vault recovery mode: nothing goes out until production activation is approved (which releases it);
+            # the attempt isn't counted.
+            delivery.status, delivery.error = "retrying", recovery_mode.HELD_DELIVERY
+            delivery.next_attempt_at = utcnow() + recovery_mode.HELD_RETRY
+            return "retrying"
         started = time.monotonic()
         delivery.attempts += 1
         status_code: int | None

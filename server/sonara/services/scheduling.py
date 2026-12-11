@@ -203,16 +203,16 @@ class DueTask:
 
 
 def claim_due(db: Session, *, limit: int = 50, now: datetime | None = None) -> list[DueTask]:
-    """Lock and advance due tasks; the caller enqueues them after commit."""
+    """Lock and advance due tasks; the caller enqueues them after commit. In Vault recovery mode only the essential
+    tasks are claimed; the others stay due until an administrator approves production activation."""
+    from sonara.services.vault import recovery_mode
+
     now = now or utcnow()
+    query = select(ScheduledTask).where(ScheduledTask.enabled.is_(True), ScheduledTask.next_run_at <= now)
+    if recovery_mode.is_active(db):
+        query = query.where(ScheduledTask.task_name.in_(sorted(recovery_mode.ESSENTIAL_TASKS)))
     rows = list(
-        db.scalars(
-            select(ScheduledTask)
-            .where(ScheduledTask.enabled.is_(True), ScheduledTask.next_run_at <= now)
-            .order_by(ScheduledTask.next_run_at)
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
+        db.scalars(query.order_by(ScheduledTask.next_run_at).limit(limit).with_for_update(skip_locked=True))
     )
     due = []
     for row in rows:

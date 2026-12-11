@@ -22,6 +22,7 @@ from sonara.services.migrate import engine as migrate_engine
 from sonara.services.quality import jobs as quality_jobs
 from sonara.services.storage.jobs import common as storage_jobs
 from sonara.services.vault import jobs as vault_jobs
+from sonara.services.vault import recovery_mode
 
 logger = logging.getLogger("sonara.scheduler")
 
@@ -51,18 +52,24 @@ class Scheduler:
 
         with session_scope() as db:
             due = scheduling.claim_due(db)
+            recovering = recovery_mode.is_active(db)
         with session_scope() as db:
-            # Requeue durable jobs whose worker died or whose broker message was lost.
-            scanner.reconcile_scans(db)
-            import_service.reconcile(db)
-            acquisition.reconcile(db)
-            subscriptions.reconcile(db)
-            storage_jobs.reconcile(db)
-            collection_jobs.reconcile(db)  # Phase 35: Sonara Collections jobs (cheap when there are none)
-            quality_jobs.reconcile(db)  # Phase 36: Sonara Quality jobs (cheap when there are none)
-            migrate_engine.reconcile(db)  # Phase 38: Sonara Migration jobs (cheap when there are none)
-            vault_jobs.reconcile(db)  # Phase 40: Sonara Vault jobs (cheap when there are none)
-            compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when there are none)
+            if recovering:
+                # Vault recovery mode: only Vault jobs carry on; the other jobs restored from the backup wait until
+                # an administrator approves production activation.
+                vault_jobs.reconcile(db)
+            else:
+                # Requeue durable jobs whose worker died or whose broker message was lost.
+                scanner.reconcile_scans(db)
+                import_service.reconcile(db)
+                acquisition.reconcile(db)
+                subscriptions.reconcile(db)
+                storage_jobs.reconcile(db)
+                collection_jobs.reconcile(db)  # Phase 35: Sonara Collections jobs (cheap when there are none)
+                quality_jobs.reconcile(db)  # Phase 36: Sonara Quality jobs (cheap when there are none)
+                migrate_engine.reconcile(db)  # Phase 38: Sonara Migration jobs (cheap when there are none)
+                vault_jobs.reconcile(db)  # Phase 40: Sonara Vault jobs (cheap when there are none)
+                compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when none)
         # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
         for task in due:
             try:

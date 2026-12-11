@@ -259,6 +259,10 @@ def hooks_for(category: str) -> ModuleType | None:
 
 
 def _deferred(hooks: ModuleType | None, db: Session, user_id: uuid.UUID, data: dict[str, Any] | None) -> bool:
+    from sonara.services.vault import recovery_mode
+
+    if recovery_mode.is_active(db):  # Vault recovery mode: outbound waits for production activation
+        return True
     defer = getattr(hooks, "defer_outbound", None) if hooks is not None else None
     return bool(defer is not None and defer(db, user_id, data))
 
