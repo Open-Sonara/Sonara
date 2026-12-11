@@ -294,7 +294,7 @@ def delete_preview(run_id: uuid.UUID, db: DB, _: Manager) -> None:
 
 @router.post("/runs/{run_id}/rollback")
 def rollback(run_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> dict[str, int]:
-    result = service.rollback(db, service.get_run(db, run_id))
+    result = service.rollback(db, service.get_run(db, run_id), actor_id=user.id)
     audit.record(db, "inbox.rollback", actor=user, target_type="inbox_run", target_id=run_id, ip_address=ip,
                  details=result)  # fmt: skip
     return result
@@ -327,7 +327,7 @@ def restore(item_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> ItemOut:
 
 @router.delete("/items/{item_id}/file", response_model=ItemOut)
 def delete_file(item_id: uuid.UUID, db: DB, user: Manager, ip: ClientIP) -> ItemOut:
-    item = service.delete_file(db, service.get_item(db, item_id))
+    item = service.delete_file(db, service.get_item(db, item_id), actor_id=user.id)
     audit.record(db, "inbox.delete_file", actor=user, target_type="inbox_item", target_id=item.id, ip_address=ip,
                  details={"path": item.source_path})  # fmt: skip
     return _item(item)

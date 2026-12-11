@@ -1554,7 +1554,10 @@ class VaultSettings(_Group):
     ``VAULT_PROTECTION_DEFAULTS``. The recycle bin keeps entries ``recycle_bin_days`` and deletes held files on expiry
     only when ``recycle_bin_purge_files`` (off: Sonara never deletes audio by default). Revisions are kept
     ``revision_days``, at most ``revision_max_per_entity`` per entity, one per ``revision_window_min`` unless a change
-    is significant; metadata history is trimmed after ``metadata_history_days`` (0: kept)."""
+    is significant; metadata history is trimmed after ``metadata_history_days`` (0: kept). Vault notifications below
+    ``notification_min_severity`` aren't sent unless a person chose otherwise (critical ones always are); with
+    ``digest_frequency`` "daily" or "weekly" people get the routine ones as a digest by default ("off": at once); a
+    backup summary report is made every week unless ``weekly_report`` is off."""
 
     timezone: str = Field(default="UTC", max_length=64)
     max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
@@ -1568,6 +1571,9 @@ class VaultSettings(_Group):
     revision_max_per_entity: int = Field(default=100, ge=1, le=10_000)
     revision_window_min: int = Field(default=10, ge=0, le=24 * 60)
     metadata_history_days: int = Field(default=0, ge=0, le=36500)
+    notification_min_severity: Literal["info", "warning", "critical"] = "info"
+    digest_frequency: Literal["off", "daily", "weekly"] = "off"
+    weekly_report: bool = True
 
     @field_validator("timezone")
     @classmethod

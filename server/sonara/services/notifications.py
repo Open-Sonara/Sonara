@@ -128,8 +128,8 @@ CATEGORIES: dict[str, Category] = {
         ),
         # Phase 40: Sonara Vault (services/vault/events.py). Administrators (vault.manage): failed and overdue
         # backups, verification and restore test results, destinations and limits, recovery objectives, protection
-        # blocks; everyone: their own restores and recycle bin entries about to expire. Sent at once for now (the
-        # automation builder adds the severity rules and a digest).
+        # blocks; everyone: their own restores and recycle bin entries about to expire. A severity threshold and a
+        # digest of the routine ones (services/vault/notify.py); critical items are always sent at once.
         Category(
             "vault",
             "Backups and recovery",
@@ -137,6 +137,7 @@ CATEGORIES: dict[str, Category] = {
             "limits that need attention, operations stopped by protection rules, your restores and items in your "
             "recycle bin that will be deleted soon.",
             "vault.use",
+            digest=True,
         ),
         Category(
             "account",
@@ -180,7 +181,7 @@ FREQUENCIES = ("instant", "daily", "weekly")
 
 
 # digest category → the settings group whose ``digest_frequency`` ("off", "daily" or "weekly") is its server default
-DIGEST_DEFAULTS = {"collections": "collections", "quality": "quality", "watch": "watch"}
+DIGEST_DEFAULTS = {"collections": "collections", "quality": "quality", "watch": "watch", "vault": "vault"}
 
 
 def default_frequency(db: Session, category: str) -> str:
@@ -246,6 +247,7 @@ CATEGORY_HOOKS: dict[str, str] = {
     "collections": "sonara.services.collections.digest",
     "quality": "sonara.services.quality.digest",
     "watch": "sonara.services.watch.notify",
+    "vault": "sonara.services.vault.notify",
 }
 # ``data[OUTBOUND]`` is "deferred" while a notification's webhooks and module delivery wait
 OUTBOUND = "outbound"

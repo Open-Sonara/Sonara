@@ -323,9 +323,25 @@ def update_root(
     return root
 
 
-def delete_root(db: Session, root: LibraryRoot, *, actor: User, ip_address: str | None) -> None:
+def delete_root(
+    db: Session, root: LibraryRoot, *, actor: User, ip_address: str | None, protect: bool = True
+) -> None:
     """Remove the root from Sonara. Files on disk are never touched, and neither are a remote library's objects (its
-    location stays, as a general location)."""
+    location stays, as a general location). Sonara Vault protects it first (``library_root.remove``: a recent
+    database point); ``protect=False`` only for a migration's rollback removing a library the migration itself
+    added (its journal is the protection)."""
+    from sonara.services.vault import protection
+
+    operation = None
+    if protect:
+        operation = protection.guard(
+            db,
+            "library_root.remove",
+            actor_id=actor.id,
+            origin=protection.current_origin(),
+            entities=[("library_root", str(root.id))],
+            summary=f"Removing the library “{root.name}”",
+        )
     audit.record(
         db,
         "library_root.delete",
@@ -352,6 +368,8 @@ def delete_root(db: Session, root: LibraryRoot, *, actor: User, ip_address: str 
         storage_locations.release_root_location(db, location)
     refresh_availability(db, track_ids)
     prune_orphans(db)
+    if operation is not None:
+        protection.finish(db, operation.id, status="completed")
 
 
 @dataclass(frozen=True, slots=True)

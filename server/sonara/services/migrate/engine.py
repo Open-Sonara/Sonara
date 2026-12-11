@@ -1455,6 +1455,7 @@ def _execute(db: Session, job: MigrationJob) -> str:
                         "Another migration of this source is running.",
                     )
                     return "waiting"
+                _protect_import(db, job)
                 with mctx.inside(job):
                     outcome = _run_kind(db, job)
                     _flush_context(job)
@@ -1485,6 +1486,30 @@ def _execute(db: Session, job: MigrationJob) -> str:
         _RUN.reset(token)
 
 
+def _protect_import(db: Session, job: MigrationJob) -> None:
+    """Sonara Vault: an import's first run starts from a recent database point (``migration.import``, best effort by
+    default; required: the import doesn't start without one)."""
+    if job.kind != "import" or (job.intent or {}).get("vault_operation_id"):
+        return
+    from sonara.services.vault import protection
+
+    source = db.get(MigrationSource, job.source_id) if job.source_id else None
+    operation = protection.guard(db, "migration.import", actor_id=job.approved_by_id or job.owner_id,
+                                 origin="migration", entities=[("migration_job", str(job.id))],
+                                 summary=f"Importing from “{source.name}”" if source is not None
+                                 else "Importing from another music app")  # fmt: skip
+    job.intent = {**(job.intent or {}), "vault_operation_id": str(operation.id)}
+    db.flush()
+
+
+def _finish_protection(db: Session, job: MigrationJob, status: str, error: str | None = None) -> None:
+    operation_id = (job.intent or {}).get("vault_operation_id")
+    if operation_id:
+        from sonara.services.vault import protection
+
+        protection.finish(db, uuid.UUID(str(operation_id)), status=status, error=error)
+
+
 def _settle(db: Session, job: MigrationJob, outcome: str) -> str:
     if outcome == "paused":
         job.state, job.worker_id = "paused", None
@@ -1495,6 +1520,7 @@ def _settle(db: Session, job: MigrationJob, outcome: str) -> str:
     if outcome == "cancelled":
         job.state, job.finished_at, job.worker_id = "cancelled", utcnow(), None
         _totals(job)
+        _finish_protection(db, job, "failed", "The import was cancelled.")
         db.flush()
         events.job_changed(db, job)
         return "cancelled"
@@ -1538,6 +1564,9 @@ def _finalize(db: Session, job: MigrationJob) -> str:
     else:
         state = "completed"
     job.state, job.step, job.finished_at, job.worker_id = state, "finalize", utcnow(), None
+    _finish_protection(
+        db, job, "failed" if state == "failed" else "completed", job.error if state == "failed" else None
+    )
     job.report = _basic_report(db, job, rows, reviews)
     try:
         from sonara.services.migrate import reports
@@ -1607,6 +1636,7 @@ def _fail(job_id: uuid.UUID, error: str) -> None:
                    .values(state="failed", error=error, finished_at=utcnow(), worker_id=None))  # fmt: skip
         job = db.get(MigrationJob, job_id)
         if job is not None and job.state == "failed":
+            _finish_protection(db, job, "failed", error)
             if job.kind == "export_bundle":
                 events.notify_export(db, job, "failed")
             else:

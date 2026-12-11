@@ -37,6 +37,7 @@ from sonara.services.library import duplicates, scanner
 from sonara.services.versions import service as versions
 from tests.audio import make_flac, make_mp3
 from tests.helpers import ApiClient, complete_setup, login
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 
@@ -384,6 +385,7 @@ def test_reviewed_links_survive_the_reviewers_account(lib: dict[str, Any], db: S
         assert (
             curator.patch(f"/api/v1/relationships/{link.id}", json={"status": "confirmed"}).status_code == 200
         )
+    recent_database_point()  # Sonara Vault: deleting an account needs a recent database point
     assert admin.delete(f"/api/v1/users/{curator_id}").status_code == 204
     db.expire_all()
     row = db.get(RecordingRelationship, link.id)

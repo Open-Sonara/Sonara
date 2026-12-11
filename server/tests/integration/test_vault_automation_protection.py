@@ -38,8 +38,9 @@ from sonara.models import (
     VaultSnapshot,
 )
 from sonara.services.settings import VaultSettings, get_group, put_group
-from sonara.services.vault import config, engine, jobs, protection
+from sonara.services.vault import config, protection
 from tests.helpers import complete_setup
+from tests.vault_automation_helpers import fake_engine
 from tests.vault_helpers import builtin_destination, make_point, run_jobs_inline
 
 pytestmark = pytest.mark.integration
@@ -309,34 +310,10 @@ def test_a_large_request_set_is_protected_by_a_job_first(
 # --- database points ----------------------------------------------------------------------------------------------
 
 
-def _fake_engine(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    calls: list[dict[str, Any]] = []
-
-    def create_point_sync(db: Session, **kwargs: Any) -> VaultRecoveryPoint:
-        calls.append(kwargs)
-        destination = db.get(VaultDestination, kwargs["destination_ids"][0])
-        assert destination is not None
-        point = make_point(
-            db, destination, database=False, kind=kwargs["kind"], categories=kwargs["categories"]
-        )
-        point.operation_id = kwargs.get("operation_id")
-        db.flush()
-        return point
-
-    def create_point(db: Session, **kwargs: Any) -> VaultJob:
-        calls.append(kwargs)
-        return jobs.create(db, "backup", origin=kwargs["origin"], operation_id=kwargs.get("operation_id"),
-                           enqueue=False)  # fmt: skip
-
-    monkeypatch.setattr(engine, "create_point_sync", create_point_sync)
-    monkeypatch.setattr(engine, "create_point", create_point)
-    return calls
-
-
 def test_database_operations_reuse_a_recent_point_or_make_one(
     db: Session, vault_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls = _fake_engine(monkeypatch)
+    calls = fake_engine(monkeypatch)
     destination = builtin_destination(db)
     root_id = uuid.uuid4()
     op = protection.guard(db, "library_root.remove", actor_id=None, origin="task",

@@ -124,6 +124,7 @@ AREAS = ("data", "quarantine", "inbox", "backups", "downloads", "artwork", "vide
 __all__ = [
     "REQUEST_MAX_BYTES",
     "REQUEST_MAX_FILES",
+    "Unavailable",
     "audio_media",
     "current_origin",
     "file_media",
@@ -131,11 +132,13 @@ __all__ = [
     "grant_override",
     "guard",
     "location_media",
+    "operation_destination",
     "requirement",
     "requirements",
     "rollback",
     "rollback_preview",
     "set_requirements",
+    "track_entities",
     "video_media",
 ]
 
@@ -422,6 +425,27 @@ def location_media(location_id: uuid.UUID | str, key: str, *, type: str = "audio
             "journal": journal}  # fmt: skip
 
 
+def track_entities(db: Session, track_ids: list[Any], *, files: bool = True) -> list[tuple[str, str]]:
+    """The entities to capture before recordings go: the tracks, their audio files (``files``), and the albums and
+    artists that are removed after them when nothing else uses them."""
+    from sonara.models import AudioFile, Track, TrackArtist
+
+    ids = list(dict.fromkeys(uuid.UUID(str(t)) for t in track_ids if t))
+    if not ids:
+        return []
+    out: list[tuple[str, str]] = [("track", str(t)) for t in ids]
+    if files:
+        out += [
+            ("audio_file", str(a))
+            for a in db.scalars(select(AudioFile.id).where(AudioFile.track_id.in_(ids)))
+        ]
+    out += [("album", str(a)) for a in db.scalars(select(Track.album_id).where(Track.id.in_(ids),
+                                                                             Track.album_id.is_not(None)).distinct())]  # fmt: skip
+    out += [("artist", str(a)) for a in db.scalars(select(TrackArtist.artist_id)
+                                                    .where(TrackArtist.track_id.in_(ids)).distinct())]  # fmt: skip
+    return out
+
+
 def _entities(raw: list[tuple[str, Any]] | None) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for entity_type, entity_id in raw or []:
@@ -501,6 +525,9 @@ class _Unavailable(Exception):
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
         self.reason, self.message = reason, message
+
+
+Unavailable = _Unavailable  # what operation_destination() raises (``reason``, ``message``)
 
 
 def operation_destination(db: Session) -> VaultDestination:
@@ -774,8 +801,9 @@ def _protect_media(pdb: Session, op: VaultOperation, items: list[_Media], *, bes
     ``_Unavailable`` on the first failure unless ``best_effort`` (then failures are counted and listed)."""
     from sonara.services.vault import paths
 
-    destination = operation_destination(pdb)
-    store, encryption = _open(pdb, destination)
+    covered_only = all(i.covered is not None and i.covered.get("verified") for i in items)
+    destination = operation_destination(pdb) if not covered_only else None
+    store, encryption = _open(pdb, destination) if destination is not None else (None, None)
     protected: dict[str, str] = {}
     stamps: dict[str, list[int]] = {}
     entries: list[dict[str, Any]] = []
@@ -790,6 +818,7 @@ def _protect_media(pdb: Session, op: VaultOperation, items: list[_Media], *, bes
                 if item.covered.get("object_id"):
                     protected[item.asset_key] = str(item.covered["object_id"])
                 continue
+            assert destination is not None
             try:
                 _resolve(pdb, item)
                 stamp = _local_stamp(item)
@@ -813,7 +842,7 @@ def _protect_media(pdb: Session, op: VaultOperation, items: list[_Media], *, bes
             sent += uploaded
             if item.journal:
                 _journal(pdb, item, obj)
-        if entries:
+        if entries and destination is not None:
             point = _write_point(pdb, op, destination, store, encryption, entries, actor_id=actor_id, work=work,
                                  uploaded=sent, new=new, reused=reused)  # fmt: skip
     op.protected_objects = {**(op.protected_objects or {}), **protected}
@@ -825,20 +854,27 @@ def _protect_media(pdb: Session, op: VaultOperation, items: list[_Media], *, bes
 
 
 def _journal(pdb: Session, item: _Media, obj: VaultObject) -> None:
-    """A migration's move: the source's Vault object goes into its journal (rollback brings the file back)."""
+    """A Sonara Migration's move: the original's Vault object goes into the migration's journal (``deleted_by_move``
+    with ``vault_object_id``, in the category and stage of the storage job's own entry), so its rollback can bring the
+    file back."""
     from sonara.models import MigrationJob, MigrationJournalEntry
 
     job_id = item.journal.get("migration_job_id") if item.journal else None
     if not job_id or pdb.get(MigrationJob, uuid.UUID(str(job_id))) is None:
         return
     storage_job = item.journal.get("storage_job_id") if item.journal else None
+    storage_id = uuid.UUID(str(storage_job)) if storage_job else None
+    where = pdb.execute(select(MigrationJournalEntry.category, MigrationJournalEntry.stage).where(
+        MigrationJournalEntry.job_id == uuid.UUID(str(job_id)),
+        MigrationJournalEntry.target_table == "storage_migration_jobs",
+        MigrationJournalEntry.storage_job_id == storage_id).limit(1)).first()  # fmt: skip
     pdb.add(MigrationJournalEntry(
-        job_id=uuid.UUID(str(job_id)), op="deleted_by_move", target_table="audio_files",
-        target_id=str(item.asset_id or item.audio_file_id or item.key),
-        storage_job_id=uuid.UUID(str(storage_job)) if storage_job else None, vault_object_id=obj.id,
-        before={"location_id": item.location_id, "key": item.key, "root_id": item.root_id,
-                "relative_path": item.relative_path, "size": obj.plaintext_size,
-                "sha256": obj.plaintext_sha256.hex()}))  # fmt: skip
+        job_id=uuid.UUID(str(job_id)), category=where[0] if where else "media", stage=where[1] if where else None,
+        op="deleted_by_move", target_table="video_files" if item.type == "video" else "audio_files",
+        target_id=str(item.asset_id or item.audio_file_id or item.video_file_id or item.key)[:200],
+        storage_job_id=storage_id, vault_object_id=obj.id,
+        before={"location_id": item.location_id, "key": item.key or item.relative_path, "root_id": item.root_id,
+                "size": obj.plaintext_size, "sha256": obj.plaintext_sha256.hex()}))  # fmt: skip
     pdb.flush()
 
 
@@ -1073,7 +1109,14 @@ def guard(
                     pending = _start_database_point(pdb, op, destination, actor_id)
                 else:
                     op.point_id = _make_database_point(pdb, op, destination, actor_id).id
-            if items and pending is None:
+            if items and pending is None and in_request and not small and best_effort:
+                # best effort doesn't hold a request up: what fits the request's limits is protected now
+                fits, rest = _fit(items)
+                result = _protect_media(pdb, op, fits, best_effort=True, actor_id=actor_id)
+                result["failed"] += len(rest)
+                result["failures"] = (result["failures"] + [{"asset": m.asset_key, "reason": "request_limit"}
+                                                            for m in rest])[:MAX_FAILURES]  # fmt: skip
+            elif items and pending is None:
                 if in_request and not small:
                     pending = jobs.create(pdb, "protect", origin="operation", actor_id=_visible_user(pdb, actor_id),
                                           operation_id=op.id, job_key=f"protect:{op.id}",
@@ -1126,6 +1169,18 @@ def guard(
     if snapshot is not None:
         _attach_rows(db, found, snapshot)
     return found
+
+
+def _fit(items: list[_Media]) -> tuple[list[_Media], list[_Media]]:
+    """The items that fit a request's limits (in order), and the rest."""
+    fits: list[_Media] = []
+    total = 0
+    for n, item in enumerate(items):
+        if len(fits) >= REQUEST_MAX_FILES or total + (item.size or 0) > REQUEST_MAX_BYTES:
+            return fits, items[n:]
+        fits.append(item)
+        total += item.size or 0
+    return fits, []
 
 
 def _take_rows(db: Session, owner_id: uuid.UUID, entities: list[tuple[str, str]]) -> VaultSnapshot:

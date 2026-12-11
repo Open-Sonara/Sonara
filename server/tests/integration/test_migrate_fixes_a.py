@@ -91,6 +91,7 @@ from tests.integration.test_migrate_portable import (  # noqa: F401  (fixtures u
     journaled_playlists,
     sync_server,
 )
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 API = "/api/v1"
@@ -248,6 +249,7 @@ def test_deleting_an_account_removes_its_files_and_keeps_its_server_sources(
     upload_id, export_id = upload.id, export.id
     assert upload_path.is_file() and export_path.is_file()
 
+    recent_database_point()  # Sonara Vault: deleting an account needs a recent database point
     r = admin_api.delete(f"{API}/users/{listener.id}")
     assert r.status_code == 204, r.text
     db.expire_all()

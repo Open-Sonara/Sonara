@@ -51,7 +51,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ValidationFailed
+from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ProtectionBlocked, ValidationFailed
 from sonara.core.paths import paths_overlap, resolve_within_bases, safe_join, sanitize_component
 from sonara.core.timeutil import utcnow
 from sonara.models import (
@@ -569,7 +569,7 @@ def auto_resolve(db: Session, cfg: DuplicateSettings) -> int:
                         str(summary["backup_problem"]) if summary.get("backup_problem") else None
                     )
             done += 1
-        except Conflict:
+        except (Conflict, ProtectionBlocked):  # blocked: Sonara Vault couldn't protect it, so it stays open
             continue
     if done:
         audit.record(
@@ -666,7 +666,7 @@ def resolve_many(db: Session, user: User, group_ids: list[uuid.UUID], *, action:
                         str(summary["backup_problem"]) if summary.get("backup_problem") else None
                     )
             resolved += 1
-        except Conflict:
+        except (Conflict, ProtectionBlocked):
             skipped += 1
     return {"resolved": resolved, "skipped": skipped, "merged": merged, "files_moved_to_trash": moved,
             "files_left_in_place": left, "backup_problem": problem}  # fmt: skip
@@ -1064,8 +1064,18 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
     keep = keep_track_id or best_track(db, ids)
     if keep not in ids:
         raise ValidationFailed({"keep_track_id": ["choose one of the group's tracks"]})
+    from sonara.services.vault import protection
     from sonara.services.versions import merging
 
+    entities: list[tuple[str, str]] = [("track", str(t)) for t in ids]
+    if remove_files:
+        entities += [
+            ("audio_file", str(a))
+            for a in db.scalars(select(AudioFile.id).where(AudioFile.track_id.in_(ids)))
+        ]
+    operation = protection.guard(db, "duplicates.merge", actor_id=user.id if user else None,
+                                 origin=protection.current_origin(), entities=entities,
+                                 summary=f"Merging {len(ids)} duplicate recordings")  # fmt: skip
     warnings = merging.conflicts(db, ids)  # a person chose to merge anyway; said again in the result
     dropped: list[object] = []
     for track_id in ids:
@@ -1109,6 +1119,7 @@ def merge(db: Session, user: User | None, group: DuplicateGroup, *, keep_track_i
 
     mark_dirty(db)
     db.flush()
+    protection.finish(db, operation.id, status="completed")
     return {"kept_track_id": keep, "merged": len(ids) - 1, "files_moved_to_trash": removed,
             "files_left_in_place": skipped, "backup_problem": problem, "warnings": warnings,
             "dropped_links": len(dropped)}  # fmt: skip

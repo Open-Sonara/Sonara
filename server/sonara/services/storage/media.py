@@ -927,8 +927,15 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
     * Remote library (managed and writable only): the object is downloaded to staging and edited there; the result is
       uploaded under a temporary key and verified, then copied over the original (an atomic replace on S3), so a
       failed upload never damages the original. Size, modification time and ETag are updated and the cached copy
-      dropped."""
+      dropped.
+
+    Sonara Vault keeps the current bytes first (``library.rewrite_tags``, best effort by default)."""
+    from sonara.services.vault import protection
+
     root = audio.library_root
+    operation = protection.guard(db, "library.rewrite_tags", actor_id=None, origin=protection.current_origin(),
+                                 media=[protection.audio_media(db, audio)],
+                                 summary="Writing tags into an audio file")  # fmt: skip
     if not is_remote_root(root):
         path = safe_join(Path(root.path), audio.relative_path)
         out = edit(path)
@@ -939,6 +946,7 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
         audio.size_bytes, audio.mtime = st.st_size, _utc(st.st_mtime)
         if changed:
             audio.media_version = media_key.computed_version(audio)  # new bytes: a new media key (Phase 36)
+        protection.finish(db, operation.id, status="completed")
         return out
     if root.read_only or not root.managed:
         raise ReadOnlyLocation(f"The library “{root.name}” isn't a managed, writable library: Sonara doesn't change "
@@ -978,6 +986,7 @@ def rewrite_file[T](db: Session, audio: AudioFile, edit: Callable[[Path], T]) ->
         audio.media_version = media_key.computed_version(audio)  # new bytes: a new media key (Phase 36)
         db.flush()
         cache.invalidate(db, "audio", audio.id)
+        protection.finish(db, operation.id, status="completed")
         return out
     finally:
         shutil.rmtree(workdir, ignore_errors=True)

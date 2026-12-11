@@ -2041,11 +2041,19 @@ def quarantine_later(db: Session, item: InboxItem) -> InboxItem:
     return item
 
 
-def delete_file(db: Session, item: InboxItem) -> InboxItem:
-    """Permanently delete a quarantined file (an explicit decision by a person)."""
-    _quarantined_file(item).unlink()
+def delete_file(db: Session, item: InboxItem, *, actor_id: uuid.UUID | None = None) -> InboxItem:
+    """Permanently delete a quarantined file (an explicit decision by a person). Sonara Vault keeps its bytes first
+    (``inbox.delete_file``)."""
+    from sonara.services.vault import protection
+
+    path = _quarantined_file(item)
+    operation = protection.guard(db, "inbox.delete_file", actor_id=actor_id, origin=protection.current_origin(),
+                                 media=[protection.file_media(path)],
+                                 summary=f"Deleting the quarantined file “{path.name}”")  # fmt: skip
+    path.unlink()
     item.status, item.quarantine_path = "deleted", None
     db.flush()
+    protection.finish(db, operation.id, status="completed")
     return item
 
 
@@ -2182,7 +2190,7 @@ def _undo_quarantine(item: InboxItem) -> None:
     item.status, item.quarantine_path = "rolled_back", None
 
 
-def rollback(db: Session, run: InboxRun) -> dict[str, int]:
+def rollback(db: Session, run: InboxRun, *, actor_id: uuid.UUID | None = None) -> dict[str, int]:
     """Undo a run from its journal: imported files go back to the inbox (or Sonara's copies are removed) and
     leave the library; quarantined files return too. Rolled-back files aren't processed again until they change."""
     if run.dry_run:
@@ -2190,9 +2198,21 @@ def rollback(db: Session, run: InboxRun) -> dict[str, int]:
     if run.status in ("queued", "running"):
         raise Conflict("Wait until the run has finished.")
     undone = kept = 0
-    items = db.scalars(select(InboxItem).where(InboxItem.run_id == run.id, InboxItem.status.in_(("imported", "quarantined")))
-                       .order_by(InboxItem.created_at.desc()))  # fmt: skip
-    for item in list(items):
+    items = list(db.scalars(select(InboxItem).where(InboxItem.run_id == run.id,
+                                                    InboxItem.status.in_(("imported", "quarantined")))
+                            .order_by(InboxItem.created_at.desc())))  # fmt: skip
+    from sonara.services.vault import protection
+
+    imported = [i for i in items if i.status == "imported"]
+    track_ids = list(db.scalars(select(AudioFile.track_id).where(
+        AudioFile.id.in_([i.audio_file_id for i in imported if i.audio_file_id]))))  # fmt: skip
+    entities = protection.track_entities(db, track_ids)
+    entities += [
+        ("video_file", str(i.video_file_id)) for i in imported if i.kind == "video" and i.video_file_id
+    ]
+    operation = protection.guard(db, "inbox.rollback", actor_id=actor_id, origin=protection.current_origin(),
+                                 entities=entities, summary=f"Rolling back an inbox run ({len(imported)} imported)")  # fmt: skip
+    for item in items:
         try:
             with db.begin_nested():
                 if item.status == "imported":
@@ -2209,6 +2229,7 @@ def rollback(db: Session, run: InboxRun) -> dict[str, int]:
 
     mark_dirty(db)
     db.flush()
+    protection.finish(db, operation.id, status="completed")
     return {"rolled_back": undone, "kept": kept}
 
 

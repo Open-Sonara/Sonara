@@ -29,6 +29,7 @@ from tests.storage_helpers import (
     s3_location,
     static_credential,
 )
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 API = "/api/v1/storage"
@@ -439,6 +440,7 @@ def test_library_roots_have_locations(admin: Any, music_dir: Path, db: Session) 
     second = admin.post("/api/v1/library/roots", json={"name": "Music", "path": str(other)}).json()
     assert second["storage"]["location_name"] == "Music (2)"
     # deleting the root drops its local location
+    recent_database_point()  # Sonara Vault: removing a library root needs a recent database point
     assert admin.delete(f"/api/v1/library/roots/{root['id']}").status_code == 204
     assert db.get(StorageLocation, uuid.UUID(storage["location_id"])) is None
 

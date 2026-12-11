@@ -18,6 +18,7 @@ from sonara.models import AudioFile, LibraryScan, Track
 from sonara.services.library import scanner
 from tests.audio import make_flac, make_mp3, make_wav, png_bytes
 from tests.helpers import ApiClient, complete_setup, login
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 
@@ -264,6 +265,7 @@ def test_reconciler_requeues_stale_scans(client: TestClient, music_dir: Path, db
 def test_deleting_root_removes_catalog_entries(client: TestClient, music_dir: Path, db: Session) -> None:
     admin, root_id = setup_library(client, music_dir)
     run_pending_scans(db)
+    recent_database_point()  # Sonara Vault: removing a library root needs a recent database point
     assert admin.delete(f"/api/v1/library/roots/{root_id}").status_code == 204
     assert admin.get("/api/v1/library/stats").json()["tracks"] == 0
     assert admin.get("/api/v1/artists").json()["items"] == []

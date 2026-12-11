@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from sonara.models import EqPreset, Track, TrackEq
 from sonara.services import sound
 from tests.helpers import ApiClient, complete_setup, login
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 
@@ -170,6 +171,7 @@ def test_deleting_a_song_or_a_person_removes_their_eq(
     assert set(db.scalars(select(TrackEq.track_id))) == {two.id}
 
     admin_id = uuid.UUID(admin.get("/api/v1/auth/me").json()["user"]["id"])
+    recent_database_point()  # Sonara Vault: deleting an account needs a recent database point
     assert admin.delete(f"/api/v1/users/{other_id}").status_code == 204
     db.expire_all()
     assert list(db.scalars(select(TrackEq.user_id))) == [admin_id]

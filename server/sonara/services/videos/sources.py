@@ -344,6 +344,7 @@ def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -
     title = edit.track_title()
     if (title, artist) == (track.title, job.artist):
         return False
+    from sonara.core.errors import ProtectionBlocked
     from sonara.services.library.tags import AudioMetadata
     from sonara.services.storage import media as storage_media
     from sonara.services.storage.base import StorageError
@@ -355,7 +356,8 @@ def reattribute(db: Session, audio: AudioFile, track: Track, job: DownloadJob) -
     try:
         # Phase 31: a file in a remote library (managed, writable) is staged, edited, uploaded and verified
         meta = storage_media.rewrite_file(db, audio, rewrite)
-    except (UnreadableAudio, mutagen.MutagenError, OSError, ValueError, KeyError, TypeError, StorageError):
+    except (UnreadableAudio, mutagen.MutagenError, OSError, ValueError, KeyError, TypeError, StorageError,
+            ProtectionBlocked):  # fmt: skip
         logger.info(
             "could not rewrite the tags of an edit download", extra={"track_id": str(track.id)}, exc_info=True
         )

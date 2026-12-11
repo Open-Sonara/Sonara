@@ -953,8 +953,12 @@ def _rollback(
             out.kept_modified.append(entry.id)
             sjob = db.get(StorageMigrationJob, entry.storage_job_id) if entry.storage_job_id else None
             where = f" in “{sjob.name}”" if sjob is not None and sjob.name else ""
-            out.notes.append(f"Originals moved{where} were deleted after their copies were verified: they can't be "
-                             "put back, and the copies stay.")  # fmt: skip
+            note = (f"Originals moved{where} were deleted after their copies were verified: they can't be put back, "
+                    "and the copies stay.")  # fmt: skip
+            if (
+                note not in out.notes
+            ):  # one per storage job (Sonara Vault journals each protected original too)
+                out.notes.append(note)
     for entry in entries:
         if entry.target_table != "storage_migration_jobs" or entry.op != "created":
             continue
@@ -1016,7 +1020,7 @@ def _rollback(
                 out.review.append(entry.id)
                 out.notes.append(f"The library “{root.name}” stays: nobody who could remove it is left.")
                 continue
-            library_roots.delete_root(db, root, actor=actor, ip_address=None)
+            library_roots.delete_root(db, root, actor=actor, ip_address=None, protect=False)
         out.reverted.append(entry.id)
         out.notes.append(f"The library “{root.name}” is removed from Sonara; its folder and files are left exactly as "
                          "they were.")  # fmt: skip
@@ -1057,7 +1061,7 @@ def finish_root_removals(db: Session, job: MigrationJob) -> int:
         root = db.get(LibraryRoot, _uuid(entry.target_id))
         gone = root is None
         if root is not None and actor is not None and root_references(db, job, root) is None:
-            library_roots.delete_root(db, root, actor=actor, ip_address=None)
+            library_roots.delete_root(db, root, actor=actor, ip_address=None, protect=False)
             removed += 1
             gone = True
         if gone:

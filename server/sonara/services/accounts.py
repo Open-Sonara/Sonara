@@ -326,6 +326,16 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
         raise Forbidden("You cannot delete your own account.")
     if ADMIN_ROLE in user.role_codes and _active_admin_count(db, excluding=user.id) == 0:
         raise Conflict("At least one active administrator must remain.")
+    from sonara.services.vault import protection
+
+    operation = protection.guard(
+        db,
+        "user.delete",
+        actor_id=actor.id,
+        origin=protection.current_origin(),
+        entities=[("user", str(user.id))],
+        summary=f"Deleting the account “{user.username}”",
+    )
     audit.record(
         db,
         "user.delete",
@@ -342,6 +352,7 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
     migrate_cleanup.on_user_deleted(db, user, actor)
     db.delete(user)
     db.flush()
+    protection.finish(db, operation.id, status="completed")
 
 
 def list_users(

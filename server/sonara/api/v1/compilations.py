@@ -354,5 +354,7 @@ def cancel(import_id: uuid.UUID, db: DB, user: Importer) -> ImportOut:
 def delete(import_id: uuid.UUID, db: DB, user: Importer, remove_virtual_tracks: bool = False) -> Response:
     """Delete the import record. Files and the playlist it made stay; with ``remove_virtual_tracks`` its virtual
     tracks (which own no file) go too."""
-    svc.delete_import(db, svc.get_import(db, user, import_id), remove_virtual_tracks=remove_virtual_tracks)
+    svc.delete_import(
+        db, svc.get_import(db, user, import_id), remove_virtual_tracks=remove_virtual_tracks, actor_id=user.id
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

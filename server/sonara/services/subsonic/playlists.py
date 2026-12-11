@@ -72,10 +72,18 @@ def replace_entries(ctx: Ctx, playlist: Playlist, tracks: Sequence[Track], *, na
     if name:
         _rename(ctx, locked, name)
     current = [entry_id for entry_id, _ in visible_entries(ctx, locked)]
-    if current:
+    operation = None
+    if current:  # Sonara Vault keeps a revision of the songs first (playlist.replace)
+        from sonara.services.vault import protection
+
+        operation = protection.guard(ctx.db, "playlist.replace", actor_id=ctx.user.id, origin=protection.current_origin(),
+                                     entities=[("playlist", str(locked.id))],
+                                     summary="Replacing a playlist's songs from a Subsonic app")  # fmt: skip
         playlist_service.remove_entries(ctx.db, locked, current, actor=ctx.user, rights=rights)
     if tracks:
         playlist_service.add_tracks(ctx.db, locked, ctx.user, track_ids=[t.id for t in tracks])
+    if operation is not None:
+        protection.finish(ctx.db, operation.id, status="completed")
     return locked
 
 

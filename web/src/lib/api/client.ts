@@ -17,6 +17,13 @@ export interface RequestOptions {
   keepalive?: boolean;
   /** Multipart body (file uploads); the browser sets the Content-Type boundary. */
   formData?: FormData;
+  /**
+   * Sonara Vault (Phase 40): a change that must be protected first can answer `409 protection_pending` while a job
+   * makes that protection; the request is then sent again (every few seconds, for about three minutes) until it
+   * goes through or fails another way. Sending it again is safe: the server recognizes the same request and reuses
+   * the protection it made. `false` answers the 409 at once (uploads and `keepalive` requests never wait).
+   */
+  waitForProtection?: boolean;
 }
 
 const UNSAFE_METHODS = new Set<HttpMethod>(["POST", "PUT", "PATCH", "DELETE"]);
@@ -31,6 +38,27 @@ const AUTH_REDIRECT_EXEMPT_PATHS = new Set(["/auth/me"]);
 const AUTH_REDIRECT_EXEMPT_CODES = new Set(["invalid_credentials", "two_factor_required", "invalid_code", "challenge_expired"]);
 
 export type UnauthorizedHandler = (error: ApiError, path: string) => void;
+
+/** The pauses between sending a request again while its protection is being made (about three minutes in all). */
+export const PROTECTION_RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 3000, 5000, 5000, 10_000, 10_000, 15_000, 15_000, 30_000, 30_000, 30_000, 30_000];
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /** True for the answer every non-admin request gets while maintenance mode is on. */
 export function isMaintenanceError(status: number, code: string | undefined): boolean {
@@ -143,6 +171,18 @@ async function refreshCsrfToken(): Promise<boolean> {
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
+  const retries = UNSAFE_METHODS.has(method) && options.waitForProtection !== false && !options.formData && !options.keepalive ? PROTECTION_RETRY_DELAYS_MS : [];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestOnce<T>(path, options, method);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409 || error.code !== "protection_pending" || attempt >= retries.length) throw error;
+      await pause(retries[attempt] ?? 0, options.signal);
+    }
+  }
+}
+
+async function requestOnce<T>(path: string, options: RequestOptions, method: HttpMethod): Promise<T> {
   let response = await send(path, options);
 
   // A stale in-memory token (e.g. the session was rotated in another tab):
