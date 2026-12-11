@@ -311,8 +311,8 @@ def detail(db: Session, user: User, point_id: uuid.UUID, kind: str, entity_id: s
         params: list[Any] = [kind, entity_id]
         cond = _visible(who, kind, "r", "main", params)
         row = conn.execute(
-            f"SELECT * FROM records r WHERE r.kind = ? AND r.id = ? AND {cond}",
-            params,  # noqa: S608
+            f"SELECT * FROM records r WHERE r.kind = ? AND r.id = ? AND {cond}",  # noqa: S608
+            params,
         ).fetchone()
         if row is None:
             raise NotFound("Not found in this recovery point.")

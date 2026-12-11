@@ -120,7 +120,7 @@ def catalog_point(
 
 
 def _indexed(db: Session, point: VaultRecoveryPoint, dispatched: list[Any]) -> Path:
-    path, job = restore_index.ensure(db, point)
+    path, _job = restore_index.ensure(db, point)
     if path is None:
         db.commit()
         assert run_jobs_inline(dispatched) == ["completed"]
@@ -175,7 +175,10 @@ def test_explorer_pages_a_large_catalog_with_bounded_memory(client: TestClient, 
     one = by_artist["items"][0]
     detail = admin.get(f"{API}/vault/recovery-points/{point.id}/contents/tracks/{one['id']}").json()
     assert detail["name"] == "Song 00000" and detail["data"]["album_id"] == album and detail["media"] == []
-    assert admin.get(f"{API}/vault/recovery-points/{point.id}/contents", params={"kind": "bogus"}).status_code == 400
+    assert (
+        admin.get(f"{API}/vault/recovery-points/{point.id}/contents", params={"kind": "bogus"}).status_code
+        == 400
+    )
 
 
 def test_explorer_applies_current_permissions(client: TestClient, app: Any, db: Session, vault_dir: Path,
@@ -208,10 +211,15 @@ def test_explorer_applies_current_permissions(client: TestClient, app: Any, db: 
 
     mine = listener.get(url, params={"kind": "playlists"}).json()
     assert [i["name"] for i in mine["items"]] == ["Mine"]
-    assert "users" not in mine["counts"] and "settings" not in mine["counts"] and "media" not in mine["counts"]
+    assert (
+        "users" not in mine["counts"] and "settings" not in mine["counts"] and "media" not in mine["counts"]
+    )
     assert listener.get(url, params={"kind": "users"}).status_code == 403
     theirs = admin.get(url, params={"kind": "playlists"}).json()
-    assert sorted(i["name"] for i in theirs["items"]) == ["Mine", "Theirs"]  # the deleted user's is never shown
+    assert sorted(i["name"] for i in theirs["items"]) == [
+        "Mine",
+        "Theirs",
+    ]  # the deleted user's is never shown
     assert [i["name"] for i in admin.get(url, params={"kind": "users"}).json()["items"]] == ["listener"]
     others = next(i for i in theirs["items"] if i["name"] == "Theirs")
     assert listener.get(f"{url}/playlists/{others['id']}").status_code == 404
@@ -220,7 +228,10 @@ def test_explorer_applies_current_permissions(client: TestClient, app: Any, db: 
     assert [i["name"] for i in careful.get(url, params={"kind": "tracks"}).json()["items"]] == ["Clean"]
     assert len(listener.get(url, params={"kind": "tracks"}).json()["items"]) == 3
     other_builders["track"] = {rude}
-    assert sorted(i["name"] for i in admin.get(url, params={"kind": "tracks"}).json()["items"]) == ["Clean", "Unknown"]
+    assert sorted(i["name"] for i in admin.get(url, params={"kind": "tracks"}).json()["items"]) == [
+        "Clean",
+        "Unknown",
+    ]
     # sections
     assert listener.get(url, params={"section": "configuration"}).status_code == 403
     bin_entry = VaultRecycleBin(entity_type="playlist", entity_id=str(uuid.uuid4()), label="Old list",
@@ -269,7 +280,9 @@ def test_compare_across_an_incremental_chain_and_changes_between_dates(
             "change": change}).json()  # fmt: skip
         assert [i["name"] for i in page["items"]] == [name]
     # the incremental point's media resolve through its chain: two and four (one was deleted)
-    media = admin.get(f"{API}/vault/recovery-points/{incremental.id}/contents", params={"kind": "media"}).json()
+    media = admin.get(
+        f"{API}/vault/recovery-points/{incremental.id}/contents", params={"kind": "media"}
+    ).json()
     assert sorted(m["file_name"] for m in media["items"]) == ["four.flac", "two.flac"]
     assert all("obj" not in m and "object" not in m for m in media["items"])
 

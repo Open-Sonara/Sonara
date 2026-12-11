@@ -364,7 +364,8 @@ def _reindex(ctx: jobs.JobContext) -> dict[str, Any]:
     destination = db.get(VaultDestination, uuid.UUID(params["destination_id"]))
     if point is None or destination is None or point.status not in restore_points.READABLE_POINTS:
         ctx.fail("The recovery point or its destination is gone.")
-    ctx.step("indexing")
+    ctx.job.step = "indexing"
+    db.commit()
     path = build(db, point, destination)
     with opened(path) as conn:
         info = meta(conn)

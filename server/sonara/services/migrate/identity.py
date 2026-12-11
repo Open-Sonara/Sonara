@@ -10,6 +10,11 @@ ISRC: ``conflicting``). Never original↔cover/remix/nightcore/live by title. Wr
 source user) unless ``write_mappings`` is false; global ids go to ``track_external_ids`` only for exact/verified
 matches.
 
+**Without a source** (``source=None``; Sonara Vault matching a recovery point's recordings against the live library,
+VG30): no mappings are read or written, no paths are mapped, nothing goes to ``track_external_ids`` and no reference
+recordings are kept; checksums also match the SHA-256 Vault recorded for live files (``vault_protected_assets``), since
+``audio_files.content_hash`` isn't always filled. The same code then scores identifiers and candidates.
+
 **States** (decisions §7, §54.13): ``exact`` the same file (a mapped path or the file's checksum); ``verified`` an
 identifier with no version conflict, a verified fingerprint of the same file, or a person's confirmation; ``high`` the
 scoring's automatic band with corroboration (the length); ``review`` the automatic band without corroboration or two
@@ -286,7 +291,11 @@ def _by_path(db: Session, source: MigrationSource, records: dict[str, TrackRecor
     return out, None
 
 
-def _by_checksum(db: Session, records: dict[str, TrackRecord]) -> dict[str, uuid.UUID]:
+def _by_checksum(
+    db: Session, records: dict[str, TrackRecord], *, vault: bool = False
+) -> dict[str, uuid.UUID]:
+    """Exact matches by the file's SHA-256 → ``audio_files.content_hash``; with ``vault`` also the SHA-256 Sonara
+    Vault recorded when it backed the live file up (``vault_protected_assets``)."""
     wanted: dict[bytes, list[str]] = defaultdict(list)
     for key, record in records.items():
         digest = _checksum(record.checksum)
@@ -302,6 +311,21 @@ def _by_checksum(db: Session, records: dict[str, TrackRecord]) -> dict[str, uuid
             for key in wanted.get(bytes(digest or b""), ()):
                 if track_id is not None:
                     out.setdefault(key, track_id)
+    if vault:
+        from sonara.models import VaultProtectedAsset
+
+        rest = [d for d in digests if any(k not in out for k in wanted[d])]
+        for start in range(0, len(rest), 1000):
+            rows = db.execute(select(VaultProtectedAsset.plaintext_sha256, AudioFile.track_id)
+                              .join(AudioFile, AudioFile.id == VaultProtectedAsset.asset_id)
+                              .where(VaultProtectedAsset.asset_type == "audio",
+                                     in_values(VaultProtectedAsset.plaintext_sha256, rest[start : start + 1000]),
+                                     AudioFile.track_id.is_not(None))
+                              .order_by(AudioFile.track_id))  # fmt: skip
+            for digest, track_id in rows:
+                for key in wanted.get(bytes(digest or b""), ()):
+                    if track_id is not None:
+                        out.setdefault(key, track_id)
     return out
 
 
@@ -420,13 +444,16 @@ def _from_matcher(found: list[Any], record: TrackRecord, tracks: dict[uuid.UUID,
     return "unmatched", None, None, None, None
 
 
-def resolve(db: Session, source: MigrationSource, records: Sequence[TrackRecord], *, source_user_id: str = "",
-            job: MigrationJob | None = None, write_mappings: bool = True, references: bool = False,
-            options: MatchOptions | None = None) -> list[Resolution]:  # fmt: skip
+def resolve(db: Session, source: MigrationSource | None, records: Sequence[TrackRecord], *,
+            source_user_id: str = "", job: MigrationJob | None = None, write_mappings: bool = True,
+            references: bool = False, options: MatchOptions | None = None) -> list[Resolution]:  # fmt: skip
     """Resolve track records (see the module docstring); one :class:`Resolution` per record, in order. Records are
     matched in batches of :data:`BATCH` so nothing goes unscored. ``references`` keeps what isn't in the library as
     a reference recording (version-aware ``external_recordings``) in the mapping and the result; ``options`` default
-    to the job's plan."""
+    to the job's plan. ``source=None`` matches without a Migration source: nothing is read from or written to
+    mappings, paths aren't mapped, no references are kept (``write_mappings`` and ``references`` are ignored)."""
+    if source is None:
+        write_mappings = references = False
     if options is None:
         plan = db.get(MigrationPlan, job.plan_id) if job is not None and job.plan_id else None
         options = match_options(db, plan)
@@ -438,7 +465,7 @@ def resolve(db: Session, source: MigrationSource, records: Sequence[TrackRecord]
     return out
 
 
-def _resolve_batch(db: Session, source: MigrationSource, records: list[TrackRecord], *, source_user_id: str,
+def _resolve_batch(db: Session, source: MigrationSource | None, records: list[TrackRecord], *, source_user_id: str,
                    job: MigrationJob | None, write_mappings: bool, references: bool,
                    opts: MatchOptions) -> list[Resolution]:  # fmt: skip
     from sonara.services.collections import matching as cmatch
@@ -455,7 +482,7 @@ def _resolve_batch(db: Session, source: MigrationSource, records: list[TrackReco
         if key and key not in unique:
             unique[key] = record
     results: dict[str, Resolution] = {}
-    existing = _existing(db, source, list(unique), source_user_id) if unique else {}
+    existing = _existing(db, source, list(unique), source_user_id) if unique and source is not None else {}
     hashes = {key: mappings.source_hash(record) for key, record in unique.items()}
     dest_tracks = _tracks_exist(
         db, [m.dest_id for m in existing.values() if m.dest_type == "track" and m.dest_id]
@@ -473,13 +500,13 @@ def _resolve_batch(db: Session, source: MigrationSource, records: list[TrackReco
             continue
         pending[key] = record
     note: str | None = None
-    if pending and opts.on("path"):
+    if pending and opts.on("path") and source is not None:
         by_path, note = _by_path(db, source, pending)
         for key, track_id in by_path.items():
             results[key] = Resolution(key, "exact", track_id, confidence=1.0, method="path")
             pending.pop(key)
     if pending and opts.on("checksum"):
-        for key, track_id in _by_checksum(db, pending).items():
+        for key, track_id in _by_checksum(db, pending, vault=source is None).items():
             results[key] = Resolution(key, "exact", track_id, confidence=1.0, method="checksum")
             pending.pop(key)
     if pending:
@@ -515,7 +542,7 @@ def _resolve_batch(db: Session, source: MigrationSource, records: list[TrackReco
             resolution.mapping_id = m.id
     if references:
         _keep_references(db, unique, results)
-    if write_mappings and results:
+    if write_mappings and results and source is not None:
         _write(db, source, unique, results, hashes, existing, source_user_id=source_user_id, job=job)
     out: list[Resolution] = []
     for key in keys:
