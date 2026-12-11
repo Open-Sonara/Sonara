@@ -17,6 +17,7 @@ from sonara.services.library import scanner
 from tests.audio import make_mp3
 from tests.helpers import complete_setup
 from tests.integration.fakes import FakeProvider
+from tests.integration.subsonic_helpers import subsonic_library  # noqa: F401 - Phase 39 (Subsonic apps)
 
 
 @pytest.fixture
