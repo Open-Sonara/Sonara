@@ -44,10 +44,12 @@ from sonara.models import (
     User,
 )
 from sonara.services.library.text import fold
+from sonara.services.vault import revisions_metadata
 from sonara.services.versions import detect
 from sonara.services.versions import events as version_events
 
 logger = logging.getLogger(__name__)
+_LINK_FIELDS = ("relationships", "credits")  # confirming a derivation may add performance credits
 
 CREDIT_ROLES = ("original_artist", "performer", "cover_artist", "remixer", "editor", "producer", "featured",
                 "composer", "songwriter", "arranger", "uploader", "source_channel")  # fmt: skip
@@ -1516,6 +1518,8 @@ def _touch(db: Session, *track_ids: uuid.UUID | None) -> None:
         mark_dirty(db)
 
 
+@revisions_metadata.recorded(("version_types",), action="version_types", summary="Version types changed",
+                             tracks=lambda a: [a["track"].id])  # fmt: skip
 def set_types(db: Session, user: User, track: Track, slugs: list[str]) -> list[str]:
     """Make the confirmed version types of a recording exactly ``slugs``; the rest are rejected."""
     known = types_map(db)
@@ -1553,6 +1557,9 @@ def set_types(db: Session, user: User, track: Track, slugs: list[str]) -> list[s
     return list(dict.fromkeys(slugs))
 
 
+@revisions_metadata.recorded(
+    ("credits",), action="credits", summary="Credits changed", tracks=lambda a: [a["track"].id]
+)
 def set_credits(db: Session, user: User, track: Track, credits: list[dict[str, Any]]) -> None:
     """Replace the credits of a recording; automatic credits stop until the lock is removed."""
     seen: set[tuple[str, str]] = set()
@@ -1603,6 +1610,8 @@ def get_relationship(db: Session, relationship_id: uuid.UUID) -> RecordingRelati
     return row
 
 
+@revisions_metadata.recorded(_LINK_FIELDS, action="relationships", summary="Recording linked",
+                             tracks=lambda a: [a["track"].id])  # fmt: skip
 def add_relationship(db: Session, user: User, track: Track, *, kind: str, composition_id: uuid.UUID | None = None,
                      related_track_id: uuid.UUID | None = None, new_composition: dict[str, Any] | None = None) -> RecordingRelationship:  # fmt: skip
     """Link a recording by hand (confirmed). Mashups and medleys may perform several compositions."""
@@ -1642,6 +1651,8 @@ def add_relationship(db: Session, user: User, track: Track, *, kind: str, compos
     return row
 
 
+@revisions_metadata.recorded(_LINK_FIELDS, action="relationships", summary="Recording link reviewed",
+                             tracks=lambda a: [a["row"].track_id])  # fmt: skip
 def review_relationship(
     db: Session, user: User, row: RecordingRelationship, status: str
 ) -> RecordingRelationship:
@@ -1670,6 +1681,8 @@ def review_relationship(
     return row
 
 
+@revisions_metadata.recorded(_LINK_FIELDS, action="relationships", summary="Recording link removed",
+                             tracks=lambda a: [a["row"].track_id])  # fmt: skip
 def delete_relationship(db: Session, user: User, row: RecordingRelationship, *, forget: bool = False) -> None:
     """Hand-made links are deleted; automatic ones are rejected so detection doesn't suggest them again, unless
     ``forget`` is set: then the automatic link is deleted too and a later detection pass may suggest it again."""
@@ -1743,6 +1756,8 @@ def suggested_types(db: Session, *, limit: int) -> list[RecordingVersionAssignme
                            .order_by(RecordingVersionAssignment.confidence.desc()).limit(limit)))  # fmt: skip
 
 
+@revisions_metadata.recorded(("version_types",), action="version_types", summary="Version type reviewed",
+                             tracks=lambda a: [a["track_id"]])  # fmt: skip
 def review_type(db: Session, user: User, track_id: uuid.UUID, slug: str, status: str) -> None:
     row = db.get(RecordingVersionAssignment, (track_id, slug))
     if row is None:

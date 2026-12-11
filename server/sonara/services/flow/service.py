@@ -212,8 +212,18 @@ def create(db: Session, user: User, *, name: str, description: str | None, scope
     return workflow
 
 
+def _revision(
+    db: Session, workflow: FlowWorkflow, user: User, summary: str, *, significant: bool = False
+) -> None:
+    """Keep the workflow's details before a change (Phase 40: Sonara Vault revisions; graphs are versions)."""
+    from sonara.services.vault import revisions_flow
+
+    revisions_flow.capture_workflow(db, workflow, user, summary, significant=significant)
+
+
 def update(db: Session, user: User, workflow: FlowWorkflow, fields: dict[str, Any]) -> FlowWorkflow:
     settings = engine.flow_settings(db)
+    _revision(db, workflow, user, "Before its settings changed")
     if "name" in fields and fields["name"] is not None:
         workflow.name = str(fields["name"]).strip()[:200] or workflow.name
     if "description" in fields:
@@ -265,6 +275,7 @@ def publish(
     problems = graphs.validate(locked.draft, scope=locked.scope, publish=True, db=db)
     if problems["errors"]:
         raise GraphInvalid("The workflow has problems to fix before it can be published.", details=problems)
+    _revision(db, locked, user, "Before it was published", significant=True)
     number = (db.scalar(select(func.max(FlowWorkflowVersion.number))
                         .where(FlowWorkflowVersion.workflow_id == locked.id)) or 0) + 1  # fmt: skip
     graph = json.loads(json.dumps(locked.draft))
@@ -388,6 +399,7 @@ def delete(db: Session, user: User, workflow: FlowWorkflow, ip: str | None = Non
 def set_shares(db: Session, user: User, workflow: FlowWorkflow, shares: list[dict[str, Any]]) -> None:
     if workflow.scope == "system":
         raise Conflict("System workflows can't be shared; people with flow.manage manage them.")
+    _revision(db, workflow, user, "Before its sharing changed")
     rows: list[FlowWorkflowShare] = []
     seen: set[str] = set()
     for share in shares[:100]:

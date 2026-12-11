@@ -3,16 +3,14 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from sonara.api.deps import DB, ClientIP, get_current_user, require
 from sonara.core.config import get_settings
-from sonara.core.errors import Forbidden, NotFound, ValidationFailed
+from sonara.core.errors import Forbidden, NotFound
 from sonara.models import User
-from sonara.services import audit, scheduling, service_keys
-from sonara.services import setup as setup_service
-from sonara.services.settings import GROUPS, all_public_groups, put_group
-from sonara.worker import dispatch
+from sonara.services import audit, service_keys, settings_changes
+from sonara.services.settings import GROUPS, all_public_groups
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 SystemAdmin = Annotated[User, Depends(require("system.manage"))]
@@ -56,17 +54,6 @@ def _authorize_group(user: User, group: str) -> None:
     needed = _GROUP_PERMISSIONS.get(group)
     if needed is None or not user.has_permission(needed):
         raise Forbidden("You do not have permission to do that.", details={"missing": ["system.manage"]})
-
-
-_SETUP_STEP_FOR_GROUP = {"audio": "audio", "library": "audio", "background": "background"}
-
-
-def _validation_failed(exc: ValidationError) -> ValidationFailed:
-    fields: dict[str, list[str]] = {}
-    for err in exc.errors():
-        name = ".".join(str(p) for p in err.get("loc", ())) or "value"
-        fields.setdefault(name, []).append(str(err.get("msg", "invalid value")).removeprefix("Value error, "))
-    return ValidationFailed(fields)
 
 
 @router.get("")
@@ -118,83 +105,8 @@ def put_one(
     group: str, db: DB, admin: SettingsUser, ip: ClientIP, body: Annotated[dict[str, Any], Body()]
 ) -> dict[str, Any]:
     _authorize_group(admin, group)
-    schema = GROUPS.get(group)
-    if schema is None:
-        raise NotFound(f"Unknown settings group '{group}'.")
-    try:
-        validated = schema.model_validate(body)
-    except ValidationError as exc:
-        raise _validation_failed(exc) from exc
-    if group == "duplicates":
-        from sonara.services.library.duplicates import backup_folder_problem
-
-        problem = backup_folder_problem(db, getattr(validated, "backup_folder", None))
-        if problem:
-            raise ValidationFailed({"backup_folder": [problem]})
-    previous = all_public_groups(db).get(group)
-    put_group(db, group, validated, actor=admin)
-    if group == "metadata" and previous is not None and previous != validated:
-        dispatch.enqueue_after_commit(db, "metadata.reresolve", queue="default")
-    if group in (
-        "background",
-        "library",
-        "analysis",
-        "lyrics",
-        "backups",
-        "maintenance",
-        "recognition",
-        "inbox",
-        "storage_cache",
-        "storage_streaming",
-        "collections",
-        "quality",
-        "watch",
-    ):
-        scheduling.ensure_system_schedules(db)
-    if group == "maintenance":
-        from sonara.services import maintenance
-
-        maintenance.invalidate()
-    if group == "subsonic":
-        from sonara.services.subsonic import config as subsonic_config
-
-        subsonic_config.invalidate()
-        dispatch.after_commit(db, subsonic_config.invalidate)
-    if group == "vault":
-        from sonara.services.vault import config as vault_config
-
-        vault_config.invalidate()
-        dispatch.after_commit(db, vault_config.invalidate)
-    if group == "flow":
-        from sonara.services.flow import intake
-
-        intake.settings_changed(db)
-    if group == "storage":
-        from sonara.services.storage import config as storage_config
-
-        storage_config.invalidate()
-    if group == "storage_cache":
-        from sonara.services.storage import cache as storage_cache
-
-        storage_cache.invalidate_settings()
-    if group == "storage_protection":
-        from sonara.services.storage import enforce
-
-        enforce.invalidate()
-    if group == "storage_background":
-        from sonara.services.storage import background as storage_background
-
-        storage_background.invalidate()
-    if group == "storage_streaming":
-        from sonara.core import network
-        from sonara.services.storage import variants
-
-        network.invalidate()
-        variants.invalidate()
-        dispatch.after_commit(db, network.invalidate)
-        dispatch.after_commit(db, variants.invalidate)
-    if group in _SETUP_STEP_FOR_GROUP:
-        setup_service.mark_step(db, _SETUP_STEP_FOR_GROUP[group])
+    # validated, saved and applied the same way a restored settings revision is (Phase 40)
+    validated = settings_changes.save_group(db, group, body, actor=admin)
     audit.record(
         db,
         "settings.update",

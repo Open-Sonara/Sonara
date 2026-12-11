@@ -425,6 +425,10 @@ def install(db: Session, user: User | None, data: Any, *, source: str, official:
         and mf.parse_version(manifest.version) == mf.parse_version(theme.version)
     ):
         raise Conflict(f"Version {theme.version} is already installed.")
+    if theme is not None:
+        from sonara.services.vault import revisions_config
+
+        revisions_config.capture_theme(db, theme, user)
     preview = _image(db, manifest.images.preview)
     backgrounds: dict[str, Any] = {}
     for area, field in (("main", "background"), ("sidebar", "sidebar"), ("player", "player"), ("panel", "panel"),

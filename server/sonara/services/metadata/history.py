@@ -79,7 +79,14 @@ def new_change_set(
     source: str = "user",
     undoable: bool = True,
     reverts_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
 ) -> MetadataChangeSet:
+    """A change set. ``operation_id`` defaults to the protected operation, Flow run or migration job doing the work
+    (Phase 40), so a bulk automated change shares one id."""
+    if operation_id is None:
+        from sonara.services.vault import revisions_metadata
+
+        operation_id = revisions_metadata.current_operation()
     change_set = MetadataChangeSet(
         actor_id=user.id if user else None,
         source=source,
@@ -88,6 +95,7 @@ def new_change_set(
         summary=summary[:300],
         undoable=undoable,
         reverts_id=reverts_id,
+        operation_id=operation_id,
     )
     db.add(change_set)
     db.flush()
@@ -166,8 +174,11 @@ def list_change_sets(
     cursor: str | None,
     entity_type: str | None = None,
     entity_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
 ) -> tuple[list[MetadataChangeSet], str | None]:
     stmt = select(MetadataChangeSet)
+    if operation_id is not None:
+        stmt = stmt.where(MetadataChangeSet.operation_id == operation_id)
     if entity_id is not None:
         stmt = stmt.where(
             MetadataChangeSet.id.in_(

@@ -380,6 +380,9 @@ def configure(
     db: Session, user: User, module: Module, values: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None]:
     schema: dict[str, Any] = module.manifest.get("config_schema") or {}
+    from sonara.services.vault import revisions_config
+
+    revisions_config.capture_module_config(db, module, user)
     current = config_values(db, module, reveal=True)
     clean: dict[str, Any] = {}
     hidden: dict[str, Any] = {}

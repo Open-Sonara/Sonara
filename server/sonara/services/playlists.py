@@ -234,6 +234,15 @@ def _recount(db: Session, playlist: Playlist) -> None:
                          "entry_count": playlist.entry_count})  # fmt: skip
 
 
+def _revision(
+    db: Session, playlist: Playlist, actor: User | None, summary: str, *, significant: bool = False
+) -> None:
+    """Keep the playlist's state before a change (Phase 40: Sonara Vault revisions)."""
+    from sonara.services.vault import revisions_playlists
+
+    revisions_playlists.capture_playlist(db, playlist, actor, summary, significant=significant)
+
+
 def _touch(db: Session, playlist: Playlist) -> None:
     """Recompute denormalized counters and bump the version (optimistic concurrency)."""
     _recount(db, playlist)
@@ -382,6 +391,7 @@ def update_playlist(
     *,
     fields: dict[str, object],
 ) -> Playlist:
+    _revision(db, playlist, user, "Before its details changed")
     if "name" in fields:
         name = _validate_name(str(fields["name"]))
         if name != playlist.name:
@@ -555,6 +565,7 @@ def add_tracks(
         raise ValidationFailed({"track_ids": [f"a playlist can hold at most {MAX_ENTRIES} tracks"]})
     entry_ids: list[uuid.UUID] = []
     if ids:
+        _revision(db, playlist, user, "Before tracks were added")
         low, high = _neighbors(db, playlist, before=before_entry_id, after=after_entry_id)
         positions = keys_after(low, len(ids), before=high)
         # Snapshots let a slot keep showing "Title — Artist" if the track later disappears.
@@ -612,6 +623,7 @@ def remove_entries(
         raise Forbidden("You can only remove tracks you added to this playlist.")
     if not rows:
         return 0
+    _revision(db, playlist, actor, "Before tracks were removed")
     db.execute(delete(PlaylistEntry).where(PlaylistEntry.id.in_([r.id for r in rows])))
     _touch(db, playlist)
     if actor is not None:
@@ -648,6 +660,7 @@ def move_entries(
     }
     if len(entries) != len(entry_ids):
         raise ValidationFailed({"entry_ids": ["one or more entries are not in this playlist"]})
+    _revision(db, playlist, actor, "Before tracks were reordered")
     # Park moved entries on temporary keys outside the normal range so neighbor lookup ignores them.
     for index, entry_id in enumerate(entry_ids):
         entries[entry_id].position = f"{_PARKED}{index:06d}"
@@ -811,6 +824,7 @@ def set_cover(db: Session, playlist: Playlist, user: User, data: bytes) -> Playl
         art = artwork_service.store_image(db, data, source="user")
     except artwork_service.InvalidImage as exc:
         raise ValidationFailed({"file": [str(exc)]}) from exc
+    _revision(db, playlist, user, "Before its cover changed")
     playlist.artwork_id = art.id
     playlist.version += 1
     db.flush()
@@ -820,6 +834,7 @@ def set_cover(db: Session, playlist: Playlist, user: User, data: bytes) -> Playl
 
 def reset_cover(db: Session, playlist: Playlist, user: User) -> Playlist:
     if playlist.artwork_id is not None:
+        _revision(db, playlist, user, "Before its cover changed")
         playlist.artwork_id = None
         playlist.version += 1
         db.flush()
@@ -895,6 +910,7 @@ def merge(
     if target.entry_count + len(rows) > MAX_ENTRIES:
         raise ValidationFailed({"playlist_ids": [f"a playlist can hold at most {MAX_ENTRIES} tracks"]})
     if rows:
+        _revision(db, target, user, "Before playlists were merged into it", significant=True)
         low, _ = _neighbors(db, target, before=None, after=None)
         for row, position in zip(rows, keys_after(low, len(rows)), strict=True):
             db.add(PlaylistEntry(playlist_id=target.id, track_id=row.track_id, position=position, added_by_id=user.id,
@@ -989,6 +1005,8 @@ def set_member(
         can_remove,
         can_reorder,
     )
+    if changed:
+        _revision(db, playlist, owner, "Before its sharing changed")
     if member is None:
         member = PlaylistMember(playlist_id=playlist.id, user_id=user_id, added_by_id=owner.id)
         member.user = target
@@ -1023,6 +1041,7 @@ def remove_member(db: Session, playlist: Playlist, actor: User, user_id: uuid.UU
     if member is None:
         raise NotFound("That person isn't a member of this playlist.")
     details = _member_details(member)
+    _revision(db, playlist, actor, "Before its sharing changed")
     db.delete(member)
     db.flush()
     _sync_collaborative(db, playlist)
@@ -1284,6 +1303,9 @@ def rename_folder(db: Session, user: User, folder_id: uuid.UUID, name: str) -> P
     value = name.strip()
     if not value or len(value) > 100:
         raise ValidationFailed({"name": ["must be 1-100 characters"]})
+    from sonara.services.vault import revisions_playlists
+
+    revisions_playlists.capture_folder(db, folder, user, "Before it was renamed")
     folder.name = value
     db.flush()
     return folder

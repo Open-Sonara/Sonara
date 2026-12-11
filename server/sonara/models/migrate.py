@@ -514,6 +514,11 @@ class MigrationJournalEntry(UUIDPrimaryKey, Base):
         Index("ix_migration_journal_job", "job_id", "created_at"),
         Index("ix_migration_journal_target", "target_table", "target_id"),
         Index("ix_migration_journal_mapping", "mapping_id", postgresql_where=text("mapping_id IS NOT NULL")),
+        Index(
+            "ix_migration_journal_change_set",
+            "change_set_id",
+            postgresql_where=text("change_set_id IS NOT NULL"),
+        ),
     )
 
 

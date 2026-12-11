@@ -639,6 +639,9 @@ def update(db: Session, user: User, profile: QualityProfile, *, name: str | None
     from sonara.services.quality import status
 
     _changeable(user, profile)
+    from sonara.services.vault import revisions_config
+
+    revisions_config.capture_quality_profile(db, profile, user)
     changed: list[str] = []
     if name is not None and _name(name) != profile.name:
         profile.name = _name(name)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import AbstractContextManager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -15,11 +16,18 @@ from sonara.schemas.common import Schema, UTCDateTime
 from sonara.services import audit
 from sonara.services.library import browse, lyrics_candidates, lyrics_sharing
 from sonara.services.library import lyrics as service
+from sonara.services.vault import revisions_metadata
 
 router = APIRouter(tags=["lyrics"])
 Viewer = Annotated[User, Depends(require("library.view"))]
 Editor = Annotated[User, Depends(require("metadata.edit"))]
 Sharer = Annotated[User, Depends(require("lyrics.share"))]
+
+
+def _recording(db: DB, user: User, track: Track, summary: str) -> AbstractContextManager[None]:
+    """People's lyrics edits are recorded in the metadata history (Phase 40), so they can be undone and restored."""
+    return revisions_metadata.recording(db, user, [track.id], ("lyrics", "lyrics_offset"), action="lyrics",
+                                        summary=summary)  # fmt: skip
 
 
 class LyricWord(Schema):
@@ -227,8 +235,9 @@ def fetch_lyrics(
 @router.put("/tracks/{track_id}/lyrics", response_model=LyricsOut)
 def put_lyrics(track_id: uuid.UUID, body: LyricsIn, db: DB, user: Editor, ip: ClientIP) -> LyricsOut:
     track = browse.get_track(db, track_id)
-    row = service.save_user(db, track, lrc=body.lrc, plain=body.plain, instrumental=body.instrumental,
-                            language=body.language)  # fmt: skip
+    with _recording(db, user, track, "Lyrics edited"):
+        row = service.save_user(db, track, lrc=body.lrc, plain=body.plain, instrumental=body.instrumental,
+                                language=body.language)  # fmt: skip
     audit.record(db, "lyrics.update", actor=user, target_type="track", target_id=track.id, ip_address=ip,
                  details={"instrumental": body.instrumental, "synced": bool(row.synced_lrc)})  # fmt: skip
     db.flush()
@@ -259,9 +268,10 @@ def list_candidates(
 def choose_lyrics(track_id: uuid.UUID, body: ChooseIn, db: DB, user: Editor, ip: ClientIP) -> LyricsOut:
     """Make one of the candidates the track's lyrics (possibly retimed), with a timing offset, locked."""
     track = browse.get_track(db, track_id)
-    choice = lyrics_candidates.choose(db, track, candidate_id=body.candidate, lrc=body.lrc, plain=body.plain,
-                                      instrumental=body.instrumental, offset_ms=body.offset_ms,
-                                      language=body.language)  # fmt: skip
+    with _recording(db, user, track, "Lyrics chosen"):
+        choice = lyrics_candidates.choose(db, track, candidate_id=body.candidate, lrc=body.lrc, plain=body.plain,
+                                          instrumental=body.instrumental, offset_ms=body.offset_ms,
+                                          language=body.language)  # fmt: skip
     audit.record(db, "lyrics.choose", actor=user, target_type="track", target_id=track.id, ip_address=ip,
                  details={**lyrics_candidates.describe(choice.candidate), "retimed": choice.retimed,
                           "stored_source": choice.row.source, "offset_ms": choice.row.offset_ms,
@@ -274,7 +284,8 @@ def choose_lyrics(track_id: uuid.UUID, body: ChooseIn, db: DB, user: Editor, ip:
 def reset_lyrics(track_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> LyricsOut:
     """Remove the stored lyrics (and any hand edit), then read them again from the file."""
     track = browse.get_track(db, track_id)
-    row = service.reset(db, track)
+    with _recording(db, user, track, "Lyrics reset"):
+        row = service.reset(db, track)
     audit.record(db, "lyrics.reset", actor=user, target_type="track", target_id=track.id, ip_address=ip)
     db.flush()
     return LyricsOut.build(db, track, row, user)
@@ -284,7 +295,8 @@ def reset_lyrics(track_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> Lyr
 def put_offset(track_id: uuid.UUID, body: OffsetIn, db: DB, user: Editor) -> LyricsOut:
     """Shift synced lyrics for everyone: a positive offset shows each line later."""
     track = browse.get_track(db, track_id)
-    row = service.set_offset(db, track, body.offset_ms)
+    with _recording(db, user, track, "Lyrics timing changed"):
+        row = service.set_offset(db, track, body.offset_ms)
     db.flush()
     return LyricsOut.build(db, track, row, user)
 

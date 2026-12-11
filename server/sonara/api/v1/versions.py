@@ -48,6 +48,7 @@ from sonara.schemas.versions import (
     VersionTypeOut,
     VersionTypeUpdate,
 )
+from sonara.services.vault import revisions_metadata
 from sonara.services.versions import module_types, views
 from sonara.services.versions import prefs as prefs_svc
 from sonara.services.versions import service as svc
@@ -273,7 +274,9 @@ def set_credits(track_id: uuid.UUID, body: CreditsIn, db: DB, user: Editor) -> T
 @router.delete("/tracks/{track_id}/credits/lock", response_model=TrackVersionsOut)
 def unlock_credits(track_id: uuid.UUID, db: DB, user: Editor) -> TrackVersionsOut:
     track = _track(db, track_id)
-    svc.unlock_credits(db, track)
+    with revisions_metadata.recording(db, user, [track.id], ("credits",), action="credits",
+                                      summary="Credits unlocked"):  # fmt: skip
+        svc.unlock_credits(db, track)
     return _track_versions(db, user, track)
 
 

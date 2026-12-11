@@ -141,6 +141,9 @@ def preview_rule(db: Session, data: dict[str, Any]) -> StorageRoutingRule:
 
 def update_rule(db: Session, rule: StorageRoutingRule, changes: dict[str, Any], *, actor: User,
                 ip: str | None = None) -> StorageRoutingRule:  # fmt: skip
+    from sonara.services.vault import revisions_config
+
+    revisions_config.capture_storage_rule(db, rule, actor)
     changed = []
     for key in FIELDS:
         if key in changes:
