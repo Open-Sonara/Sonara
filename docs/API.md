@@ -3695,6 +3695,41 @@ Failed sign-ins are audited as `subsonic.auth_failed` (`details`: `method` `pass
 
 ### Browsing, lists and search
 
+Everything here needs `library.view`; lists made from the person's own listening (favorites, plays, ratings) and similar songs also need `library.stream`, like the website's favorites, statistics and radio. Songs, albums and artists are OpenSubsonic's `Child`, `AlbumID3` and `ArtistID3` objects (`getAlbumList`, `search2` and `getStarred` send albums as directories: `Child` with `isDir: true`). Restricted items are left out of every list, index, count, search, starred, similar and top result. Nothing is looked up outside Sonara (no Last.fm, MusicBrainz or lyrics services). Sizes and counts above a method's maximum get the maximum.
+
+**Browsing**
+
+- `getMusicFolders` → `{ "musicFolders": { "musicFolder": [{ "id", "name" }] } }`: the enabled library folders the person may see, by number.
+- `getIndexes` (`musicFolderId`, `ifModifiedSince` in ms) → `{ "indexes": { "ignoredArticles": "The El La Los Las Le Les", "lastModified", "shortcut": [], "index": [{ "name", "artist": [ArtistID3] }], "child": [] } }`. The artists are album artists (those with an album the person can see), grouped by the first letter of their sort name after a leading article: accents are folded (É → E), other alphabets keep their own letter (Д), digits and symbols go under `#`; A–Z first, then other letters, then `#`. `lastModified` is the latest change (ms) to a song, album or artist the person can see in that folder (0 for an empty library); when `ifModifiedSince` is at least that, only `ignoredArticles` and `lastModified` are sent.
+- `getArtists` (`musicFolderId`) → `{ "artists": { "ignoredArticles", "index": [...] } }`, the same grouping.
+- `getMusicDirectory` (`id`: an artist or an album) → `{ "directory": { "id", "name", "parent"?, "starred"?, "playCount"?, "child": [...] } }`: an artist's albums as directories, or an album's songs (`parent` is the album artist). Directories follow artists and albums, not the folders on disk. Another id answers 70 "Directory not found.".
+- `getArtist` (`id`) → `{ "artist": ArtistID3 + { "album": [AlbumID3] } }`: the albums they're the album artist of, by year (unknown last) and title; an artist who is only credited on songs (a guest) gets the albums of those songs. `albumCount` is the number listed.
+- `getAlbum` (`id`) → `{ "album": AlbumID3 + { "song": [Child] } }`: the album's own songs by disc and track. `getSong` (`id`) → `{ "song": Child }`.
+- `getGenres` → `{ "genres": { "genre": [{ "songCount", "albumCount", "value" }] } }` by name: genres with at least one song the person can see. A song counts for its own genres (a person's choice replaces the automatic ones), not for their parents.
+- `getArtistInfo`, `getArtistInfo2` (`id`: an artist, or an album or song for its artist; `count` of similar artists 20, at most 100) → `{ "artistInfo" | "artistInfo2": { "biography", "musicBrainzId", "smallImageUrl", "mediumImageUrl", "largeImageUrl", "similarArtist": [ArtistID3] } }`. `biography` and `musicBrainzId` are `""` when unknown. The image links are signed public artwork links (64, 256 and 512 px; an artist without art of their own uses an album cover), absolute from `SONARA_PUBLIC_URL` or else the request's address, and left out without art. Similar artists come from Sonara's discovery (related artists), only those the person can see.
+- `getAlbumInfo`, `getAlbumInfo2` (`id`: an album, or a song for its album) → `{ "albumInfo": { "notes": "", "musicBrainzId", the three image links } }`.
+- `getSimilarSongs`, `getSimilarSongs2` (`library.stream`; `id`: a song, an album (like its first song) or an artist; `count` 50, at most 500) → `{ "similarSongs" | "similarSongs2": { "song": [Child] } }`: Sonara's song or artist radio, never the song itself, only songs the person can see; an empty list when discovery has nothing yet.
+- `getTopSongs` (`artist`: a name, any case; or `id` (OpenSubsonic `topSongsByArtistId`), which wins over `artist`; `count` 50, at most 500) → `{ "topSongs": { "song": [Child] } }`: songs the artist is a primary or featured artist on, by plays on this server (everyone's), then the person's own plays, year, track and title. An unknown name gives an empty list, an unknown or hidden `id` 70, neither 10.
+
+**Lists** (`size`/`count` 10, at most 500; `offset`; `musicFolderId`)
+
+- `getAlbumList` (albums as directories), `getAlbumList2` (`AlbumID3`) → `{ "albumList" | "albumList2": { "album": [...] } }`. `type` (required; another value answers 10): `random`; `newest` (the latest added song); `alphabeticalByName` (title); `alphabeticalByArtist` (album artist's sort name, year, title); `byYear` (`fromYear`, `toYear` required; newest first when `fromYear` is later than `toYear`; albums without a year are left out); `byGenre` (`genre` by name, any case, sub-genres included; an unknown genre gives an empty list); and, also needing `library.stream`, from the person's own rows only: `highest` (average of their ratings), `frequent` (their plays), `recent` (their last play), `starred` (their favorites, newest first). Those four list only rated, played or starred albums. Ties are broken by title, and pages are stable.
+- `getRandomSongs` (`size`; `genre`, `fromYear`, `toYear`) → `{ "randomSongs": { "song": [...] } }`.
+- `getSongsByGenre` (`genre` required, sub-genres included; `count`, `offset`) → `{ "songsByGenre": { "song": [...] } }` in album, disc and track order.
+- `getStarred`, `getStarred2` (`library.stream`) → `{ "starred" | "starred2": { "artist": [...], "album": [...], "song": [...] } }`: the person's favorites they can see, most recently starred first.
+
+**Search**
+
+- `search2`, `search3` (`query`; `artistCount`, `albumCount`, `songCount` 20, at most 500, 0 leaves that kind out; `artistOffset`, `albumOffset`, `songOffset`; `musicFolderId`) → `{ "searchResult2" | "searchResult3": { "artist": [...], "album": [...], "song": [...] } }`. With words: Sonara's own search (the website's: prefix matching with typo tolerance, best matches first, what the person plays rises), pages out of its first 500 results per kind; queries are cut at 200 characters. An empty query (also `""` or no `query` at all) lists everything the person can see, for apps that sync whole libraries: artists by sort name (every visible artist, guests included), albums by title, songs in album, disc and track order.
+- `search` (the old method) → code 0 "Use search3.".
+
+**People and scans**
+
+- `getUser` (`username`, any case) → `{ "user": { "username", "email"?, "scrobblingEnabled" (listening history on), "maxBitRate": 0, "adminRole" (`users.manage` or `system.manage`), "settingsRole": true, "downloadRole" (`library.stream` while offline downloads are allowed in the audio settings; never demo guests), "uploadRole" (`inbox.upload`), "playlistRole" (`playlists.create`), "coverArtRole" (`metadata.edit`), "streamRole" (`library.stream`), "commentRole", "podcastRole", "jukeboxRole", "shareRole", "videoConversionRole": false, "folder": [numbers of the music folders they may see] } }`. One's own account, or anyone's with `users.manage`; without it any other name answers 50 "You can only see your own account." (also names that don't exist); with it an unknown name answers 70. Accounts are managed on the website only.
+- `getUsers` (`users.manage`) → `{ "users": { "user": [...] } }`: every person (not modules or demo guests), by username.
+- `getScanStatus` → `{ "scanStatus": { "scanning", "count" } }`: while a scan is queued or running, `count` is the number of files the running scans have looked at (scans of the person's folders only); otherwise the number of songs the person can see.
+- `startScan` (`library.scan`, like the website's scan button) → `scanStatus`: starts an incremental scan of every enabled library folder (a scan already queued or running for a folder is reused; while a scan of every folder is active, nothing new starts). Each new scan is audited as `library.scan` with `details.via: "subsonic"`.
+
 ### Media and lyrics
 
 ### Favorites, ratings, plays and now playing
