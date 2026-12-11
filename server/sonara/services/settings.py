@@ -866,6 +866,15 @@ class MaintenanceSettings(_Group):
     check_for_updates: bool = False
 
 
+class SubsonicSettings(_Group):
+    """Subsonic apps (Phase 39): ``enabled`` answers the OpenSubsonic API at ``/rest``; ``token_auth`` accepts the
+    Subsonic token sign-in (``t`` = md5(app password + salt) with ``s``), which older apps need but which sends a weak
+    proof of the password. App passwords (``p``) and Subsonic API keys work either way."""
+
+    enabled: bool = True
+    token_auth: bool = True
+
+
 class UpdateState(_Group):
     """Result of the last update check (internal)."""
 
@@ -1564,6 +1573,7 @@ GROUPS: dict[str, type[_Group]] = {
     "oidc": OidcSettings,
     "backups": BackupSettings,
     "maintenance": MaintenanceSettings,
+    "subsonic": SubsonicSettings,
     "recognition": RecognitionSettings,
     "duplicates": DuplicateSettings,
     "inbox": InboxSettings,

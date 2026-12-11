@@ -27,6 +27,8 @@ class PlaybackQueue(Base):
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    # Phase 39: the Subsonic app that last saved the queue (its ``c`` parameter); null means Sonara's own players.
+    changed_by: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
         CheckConstraint("repeat_mode IN ('off', 'all', 'one')", name="repeat_mode"),

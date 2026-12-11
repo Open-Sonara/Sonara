@@ -193,6 +193,7 @@ from sonara.models.storage_enforcement import (
     TransferAllowanceCounter,
 )
 from sonara.models.subscriptions import SourceSubscription, SourceSyncRun, SubscriptionEntry
+from sonara.models.subsonic import SubsonicBookmark, SubsonicCredential
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 from sonara.models.themes import Theme
 from sonara.models.versions import (
@@ -393,6 +394,8 @@ __all__ = [
     "StorageRoutingRule",
     "StorageUsageRecord",
     "SubscriptionEntry",
+    "SubsonicBookmark",
+    "SubsonicCredential",
     "SystemSetting",
     "Tag",
     "Theme",

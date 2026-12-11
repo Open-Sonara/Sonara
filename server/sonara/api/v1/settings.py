@@ -153,6 +153,11 @@ def put_one(
         from sonara.services import maintenance
 
         maintenance.invalidate()
+    if group == "subsonic":
+        from sonara.services.subsonic import config as subsonic_config
+
+        subsonic_config.invalidate()
+        dispatch.after_commit(db, subsonic_config.invalidate)
     if group == "flow":
         from sonara.services.flow import intake
 

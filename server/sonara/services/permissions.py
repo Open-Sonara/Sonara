@@ -41,6 +41,8 @@ PERMISSIONS: Final[dict[str, str]] = {
     "migration.manage": "Connect servers, folders and storage as migration sources, adopt or copy media, import other "
     "people's data through user mappings, approve destructive migration steps, roll back any migration and change "
     "migration settings.",
+    "subsonic.use": "Use Subsonic apps: create app passwords and Subsonic API keys and play the library in apps that "
+    "speak the OpenSubsonic API.",
 }
 
 _ALL = tuple(PERMISSIONS)
@@ -63,6 +65,7 @@ _LIBRARY_MANAGER = (
     "quality.use",
     "quality.manage",
     "migration.use",
+    "subsonic.use",
 )
 _USER = (
     "library.view",
@@ -73,6 +76,7 @@ _USER = (
     "collections.use",
     "quality.use",
     "migration.use",
+    "subsonic.use",
 )
 _RESTRICTED = ("library.view", "library.stream")
 

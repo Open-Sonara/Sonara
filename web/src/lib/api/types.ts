@@ -65,6 +65,8 @@ export const PERMISSIONS = [
   // destructive steps, rollback of any migration and the migration settings.
   "migration.use",
   "migration.manage",
+  // Phase 39 (Subsonic apps): app passwords and Subsonic API keys for apps that speak the OpenSubsonic API (/rest).
+  "subsonic.use",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

@@ -138,6 +138,14 @@ def _forget_service_keys() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_subsonic_settings() -> None:
+    """The subsonic settings group is cached per process for a few seconds: each test reads its own."""
+    from sonara.services.subsonic import config
+
+    config.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _forget_module_directories() -> None:
     """Module directories set on the page are cached per process: each test reads its own."""
     from sonara.services.modules import directory_settings
