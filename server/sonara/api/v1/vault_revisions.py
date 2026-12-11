@@ -44,8 +44,8 @@ def list_revisions(db: DB, user: VaultUser, entity_type: str | None = Query(defa
     """Revisions newest first (states left out: ``GET /vault/revisions/{id}``)."""
     rows = revisions.list_revisions(db, user, entity_type=entity_type, entity_id=entity_id, mine=mine,
                                     after=time_cursor(cursor), limit=limit)  # fmt: skip
-    return RevisionPage(items=[RevisionOut.model_validate(revisions.describe(r)) for r in rows],
-                        next_cursor=next_time_cursor(rows, limit))  # fmt: skip
+    return RevisionPage(items=[RevisionOut.model_validate(revisions.describe(r, state)) for r, state in rows],
+                        next_cursor=next_time_cursor([r for r, _ in rows], limit))  # fmt: skip
 
 
 @router.get("/revisions/compare")

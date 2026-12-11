@@ -36,9 +36,9 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, false, func, or_, select, text, true, tuple_
+from sqlalchemy import ColumnElement, and_, case, false, func, or_, select, text, true, tuple_
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.ids import uuid7
@@ -218,8 +218,9 @@ def _created_now(db: Session, entity: Any) -> bool:
 
 
 def _newest(db: Session, entity_type: str, entity_id: str) -> VaultRevision | None:
-    return db.scalar(select(VaultRevision).where(VaultRevision.entity_type == entity_type,
-                                                 VaultRevision.entity_id == entity_id)
+    """The newest revision; its state (a playlist's can hold 10,000 entries) loads only when compared."""
+    return db.scalar(select(VaultRevision).options(defer(VaultRevision.state))
+                     .where(VaultRevision.entity_type == entity_type, VaultRevision.entity_id == entity_id)
                      .order_by(VaultRevision.number.desc()).limit(1))  # fmt: skip
 
 
@@ -353,9 +354,13 @@ def get_visible(db: Session, user: User, revision_id: uuid.UUID) -> VaultRevisio
 
 def list_revisions(db: Session, user: User, *, entity_type: str | None = None, entity_id: str | None = None,
                    mine: bool = False, after: tuple[datetime, uuid.UUID] | None = None,
-                   limit: int = 50) -> list[VaultRevision]:  # fmt: skip
-    """Revisions newest first (``after``: the keyset of the previous page's last row)."""
-    query = select(VaultRevision).where(scope_clause(user))
+                   limit: int = 50) -> list[tuple[VaultRevision, dict[str, Any]]]:  # fmt: skip
+    """Revisions newest first (``after``: the keyset of the previous page's last row), each with a light copy of
+    its state for :func:`describe`: a playlist's entries are left out (``_entry_count`` says how many)."""
+    light = VaultRevision.state.op("-")("entries")
+    count = case((VaultRevision.state.has_key("entries"),
+                  func.jsonb_array_length(VaultRevision.state["entries"])), else_=None)  # fmt: skip
+    query = select(VaultRevision, light, count).options(defer(VaultRevision.state)).where(scope_clause(user))
     if entity_type is not None:
         kind_of(entity_type)
         query = query.where(VaultRevision.entity_type == entity_type)
@@ -365,15 +370,21 @@ def list_revisions(db: Session, user: User, *, entity_type: str | None = None, e
         query = query.where(owned(user))
     if after is not None:
         query = query.where(tuple_(VaultRevision.created_at, VaultRevision.id) < tuple_(*after))
-    return list(
-        db.scalars(query.order_by(VaultRevision.created_at.desc(), VaultRevision.id.desc()).limit(limit))
-    )
+    rows = db.execute(query.order_by(VaultRevision.created_at.desc(), VaultRevision.id.desc()).limit(limit))
+    out = []
+    for revision, state, entries in rows:
+        summary = dict(state or {})
+        if entries is not None:
+            summary["_entry_count"] = entries
+        out.append((revision, summary))
+    return out
 
 
-def describe(revision: VaultRevision) -> dict[str, Any]:
-    """A revision for lists (its state stays out: a playlist's can hold 10,000 entries)."""
+def describe(revision: VaultRevision, state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A revision for lists (its state stays out: a playlist's can hold 10,000 entries). ``state``: the light copy
+    :func:`list_revisions` gives, else the revision's own."""
     kind = kind_of(revision.entity_type)
-    state = revision.state or {}
+    state = state if state is not None else (revision.state or {})
     return {"id": revision.id, "entity_type": revision.entity_type, "entity_id": revision.entity_id,
             "number": revision.number, "name": kind.name_of(state), "summary": revision.summary,
             "source": revision.source, "actor_id": revision.actor_id, "owner_id": revision.owner_id,

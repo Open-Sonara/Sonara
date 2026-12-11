@@ -117,7 +117,10 @@ def _usable_shares(
 
 def _restore(db: Session, user: User, workflow: FlowWorkflow | None, revision: VaultRevision,
              request: revisions.RestoreRequest) -> dict[str, Any]:  # fmt: skip
+    from pydantic import ValidationError as PydanticValidationError
+
     from sonara.schemas.flow import FlowOptionsIn
+    from sonara.services import settings_changes
     from sonara.services.flow import service
 
     del request
@@ -125,9 +128,12 @@ def _restore(db: Session, user: User, workflow: FlowWorkflow | None, revision: V
     workflow, _level = service.get_workflow(db, user, workflow.id, "admin")
     state = revision.state or {}
     notes: list[str] = []
-    options = FlowOptionsIn.model_validate(state.get("options") or {}).model_dump(
-        exclude_none=True, mode="json"
-    )
+    try:
+        options = FlowOptionsIn.model_validate(state.get("options") or {}).model_dump(
+            exclude_none=True, mode="json"
+        )
+    except PydanticValidationError as exc:
+        raise settings_changes.validation_failed(exc) from exc
     fields: dict[str, Any] = {"name": state.get("name") or workflow.name, "description": state.get("description"),
                               "options": options}  # fmt: skip
     if workflow.enabled and not state.get("enabled"):

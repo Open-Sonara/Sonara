@@ -223,9 +223,14 @@ def recording(db: Session, actor: User | None, track_ids: Sequence[uuid.UUID], f
                if before[track_id].get(name) != after[track_id].get(name)]  # fmt: skip
     if not changed:
         return
+    from sonara.services.flow.context import current_migration
     from sonara.services.metadata import history
 
-    change_set = history.new_change_set(db, actor, action=action, entity_type="track", summary=summary)
+    # a migration's writes are the migration's (they never count as someone's later change), like its own edits
+    source = "migration" if current_migration.get() is not None else "user"
+    change_set = history.new_change_set(
+        db, actor, action=action, entity_type="track", summary=summary, source=source
+    )
     for track_id, name in changed:
         (old, old_locked), (new, new_locked) = before[track_id][name], after[track_id][name]
         history.record(db, change_set, "track", track_id, name, old, new, old_locked=old_locked,

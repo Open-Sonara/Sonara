@@ -179,7 +179,9 @@ def _own(user: User) -> ColumnElement[bool]:
 
 def _details(state: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"visibility": state.get("visibility")}
-    if "entries" in state:
+    if "_entry_count" in state:  # a list's light copy (revisions.list_revisions)
+        out["entries"] = state["_entry_count"]
+    elif "entries" in state:
         out["entries"] = len(state.get("entries") or [])
     return out
 
@@ -256,7 +258,7 @@ def _insert_rows(db: Session, playlist: Playlist, placed: Sequence[tuple[dict[st
     if not placed:
         return [], []
     rows = [row for row, _ in placed]
-    tracks = _existing(db, "SELECT id, available FROM tracks WHERE id = ANY(:ids)",
+    tracks = _existing(db, "SELECT id, available AND deleted_at IS NULL FROM tracks WHERE id = ANY(:ids)",
                        [t for r in rows if (t := _uuid(r.get("track_id"))) is not None])  # fmt: skip
     recordings = _existing(db, "SELECT id, true FROM external_recordings WHERE id = ANY(:ids)",
                            [x for r in rows if (x := _uuid(r.get("external_recording_id"))) is not None])  # fmt: skip
@@ -381,7 +383,9 @@ def replace_entries(db: Session, playlist: Playlist, rows: Sequence[dict[str, An
 
 def _unplayable_kept(db: Session, rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     track_ids = [t for r in rows if (t := _uuid(r.get("track_id"))) is not None]
-    available = _existing(db, "SELECT id, available FROM tracks WHERE id = ANY(:ids)", track_ids)
+    available = _existing(
+        db, "SELECT id, available AND deleted_at IS NULL FROM tracks WHERE id = ANY(:ids)", track_ids
+    )
     out = []
     for row in rows:
         track_id = _uuid(row.get("track_id"))
