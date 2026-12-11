@@ -31,6 +31,9 @@ const ENTITY_TYPES = new Set([
   "monitoring_target",
   "migration_source",
   "migration_job",
+  "vault_policy",
+  "vault_destination",
+  "vault_recovery_point",
   "users",
 ]);
 

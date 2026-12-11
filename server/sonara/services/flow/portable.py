@@ -12,7 +12,8 @@ for it again:
 
 * secrets (``secret: true`` fields) and anything stored encrypted;
 * stored things picked by id: fields of the types in :data:`STORED_FIELDS` (webhooks, devices, playlists, playlist
-  folders, people and lists of people, library roots, workflows, subscriptions) and the settings in
+  folders, people and lists of people, library roots, workflows, subscriptions, Vault policies, destinations and
+  recovery points) and the settings in
   :data:`STORED_KEYS` (``as_user``, whom a system workflow's action acts for; ``subscription_id``) unless they hold
   an expression (in a list, the entries that are expressions stay), and any other literal id (a UUID, or a list of
   them, anywhere in a node's settings or a workflow variable, such as a condition on one playlist);
@@ -60,7 +61,8 @@ MAX_FILE = 2 * 1024 * 1024
 STORED_FIELDS = frozenset({"notification_webhook", "device", "playlist", "playlist_folder", "user", "users",
                            "library_root", "workflow", "subscription", "storage_location", "collection",
                            "collection_profile", "quality_profile", "release_group", "monitoring_target",
-                           "migration_source", "migration_job"})  # fmt: skip
+                           "migration_source", "migration_job", "vault_policy", "vault_destination",
+                           "vault_recovery_point"})  # fmt: skip
 # settings that hold such an id whatever their field type: whom a system workflow's action acts for, a subscription
 STORED_KEYS = frozenset({"as_user", "subscription_id"})
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")

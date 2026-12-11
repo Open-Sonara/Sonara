@@ -235,6 +235,13 @@ strips both. Its events (``migration.*``) live in ``nodes/triggers.py`` and its 
 intake applies the job's automation policy (suppress, defer, allow selected, allow all) before matching, so an
 import never fires a library's worth of workflows; ``event["migration"]`` tells workflows the event came from one.
 
+Sonara Vault (Phase 40) adds three picker types, ``vault_policy``, ``vault_destination`` and ``vault_recovery_point``
+(``GET /vault/choices/{policy|destination|recovery_point}``, ``vault.manage``); export strips all three. Its events
+(``vault.*``) live in ``nodes/triggers.py``; its ten conditions (category ``condition``: "true"/"false", read-only)
+and twelve actions in ``nodes/actions_vault.py``. Restoring takes two steps: a preview, then "Request authorized
+restoration", which runs only after an Approval step on its path was approved by a ``vault.restore`` holder. Flow
+can't override a protected operation's requirement (``vault.protection.guard`` refuses overrides from workflows).
+
 
 8. Portable files and templates
 ===============================
