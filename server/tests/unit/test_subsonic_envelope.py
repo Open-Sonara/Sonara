@@ -53,7 +53,8 @@ def test_envelope_and_payload_rules() -> None:
     xml_album = find(root, "album")
     assert xml_album is not None
     assert xml_album.get("isCompilation") == "false" and xml_album.get("name") == "Ünïcode & <tags>"
-    assert find(xml_album, "replayGain") is not None and list(find(xml_album, "replayGain") or []) == []
+    replay_gain = find(xml_album, "replayGain")
+    assert replay_gain is not None and len(replay_gain) == 0 and not replay_gain.attrib
     assert find(xml_album, "moods") is None
     assert [e.text for e in find_all(xml_album, "isrc")] == ["X1", "X2"]
     assert [e.get("title") for e in find_all(xml_album, "song")] == ["A", "B"]
