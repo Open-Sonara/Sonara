@@ -549,3 +549,32 @@ def test_now_playing_sessions_expire(client: TestClient, subsonic_library: Libra
     session = _session(fan)
     assert session is not None and session.kind == "scrobble"
     assert db.scalar(select(func.count()).select_from(ListeningEvent)) == 1
+
+
+def test_playback_reports_keep_and_end_stream_leases(
+    client: TestClient, subsonic_library: Library, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Like Sonara's own players' reports, an app's reports keep the stream lease of what it plays alive and end it
+    with the play (Phase 34 allowances)."""
+    from sonara.services.storage import enforce
+
+    calls: list[tuple[uuid.UUID, bool]] = []
+    monkeypatch.setattr(enforce, "heartbeat_playback",
+                        lambda db, user, track_id, *, final: calls.append((track_id, final)))  # fmt: skip
+    lib = subsonic_library
+    fan = make_account(db, "fan")
+    s = Subsonic(client, fan)
+    alpha, charlie = lib.tracks["Alpha"], lib.tracks["Charlie"]
+    _report(s, alpha, "starting")
+    _report(s, alpha, "playing")
+    assert calls == [(alpha, False), (alpha, False)]
+    calls.clear()
+    _age(db, fan, 2)
+    _report(s, charlie, "playing")  # another song: Alpha's play ends (recorded), Charlie's lease goes on
+    assert (alpha, True) in calls and calls[-1] == (charlie, False)
+    calls.clear()
+    _report(s, charlie, "stopped", 0, ignoreScrobble=True)  # nothing recorded, the lease still ends
+    assert calls == [(charlie, True)]
+    calls.clear()
+    _report(s, alpha, "stopped")  # no session: the lease of that song ends anyway
+    assert calls == [(alpha, True)]

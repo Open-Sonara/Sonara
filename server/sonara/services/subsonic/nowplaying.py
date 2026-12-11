@@ -183,11 +183,20 @@ def _overlaps_counted(ctx: Ctx, track: Track, started: datetime) -> bool:
     return found is not None
 
 
+def _heartbeat(ctx: Ctx, track_id: uuid.UUID, *, final: bool) -> None:
+    """Keep the stream lease of what the app plays alive, or end it with the play, as Sonara's own players' reports
+    do (Phase 34 allowances; cheap, never raises)."""
+    from sonara.services.storage import enforce
+
+    enforce.heartbeat_playback(ctx.db, ctx.user, track_id, final=final)
+
+
 def _record(ctx: Ctx, track: Track, *, event_id: str, started: datetime, played_ms: int) -> None:
-    if not ctx.user.history_enabled:
-        return  # history off: nothing recorded (record_event says the same)
+    """A finished play through ``record_event`` (which records nothing when history is off), unless a counted play
+    of the same song overlaps it."""
     started = max(started, utcnow() - ACCEPTED_PAST)
-    if _overlaps_counted(ctx, track, started):
+    if ctx.user.history_enabled and _overlaps_counted(ctx, track, started):
+        _heartbeat(ctx, track.id, final=True)
         return
     playback.record_event(ctx.db, ctx.user, client_event_id=event_id, track_id=track.id, started_at=started,
                           played_ms=played_ms, final=True, device_label=ctx.client)  # fmt: skip
@@ -195,14 +204,15 @@ def _record(ctx: Ctx, track: Track, *, event_id: str, started: datetime, played_
 
 def _close(ctx: Ctx, session: Session, *, ignore: bool) -> None:
     """End a session's play: a report session that played records its playing time (unless ignored)."""
-    if session.kind != "report" or ignore or session.played_ms <= 0:
+    if session.kind != "report":
         return
     try:
         track_id = uuid.UUID(session.track_id)
     except ValueError:
         return
     track = ctx.db.scalar(select(Track).where(Track.id == track_id))  # restrictions apply: hidden → None
-    if track is None:
+    if track is None or ignore or session.played_ms <= 0:
+        _heartbeat(ctx, track_id, final=True)
         return
     event_id = _event_id("rp", str(ctx.user.id), session.track_id, str(session.started_ms), session.client)
     _record(ctx, track, event_id=event_id, started=_at(session.started_ms), played_ms=session.played_ms)
@@ -266,6 +276,8 @@ def report(
         if state == "stopped":
             if previous is not None:
                 _close(ctx, previous, ignore=ignore_scrobble)
+            else:
+                _heartbeat(ctx, track.id, final=True)
             _drop(key)
             return
         if previous is None or previous.kind != "report":
@@ -280,6 +292,7 @@ def report(
         session.ignore_scrobble = ignore_scrobble
         remaining_ms = max(0, (track.duration_ms or 0) - position_ms)
         _save(session, math.ceil(remaining_ms / rate / 1000) + REPORT_GRACE_S)
+        _heartbeat(ctx, track.id, final=False)
     except redis.RedisError as exc:
         raise _unavailable() from exc
 
