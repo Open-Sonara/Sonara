@@ -3865,7 +3865,203 @@ Failed attempts are retried after 1, 2, 4, 8 minutes (at most 5 attempts); a job
 
 ### Recovery readiness, keys and recovery mode
 
-⬜ Phase 40, recovery (40br).
+Everything here needs `vault.manage`, except `GET /vault/recovery-mode`, which anyone with `vault.use` may call (they learn only `{ "active": bool }`).
+
+**Overview and health**
+
+- `GET /vault/overview`: the Vault dashboard's figures, worked out on every call. Fields:
+  - `last_successful_backup`, `last_verified_point` and `last_restore_test`. Each is a point summary `{ id, kind, status, policy_id, created_at, completed_at, verification, verified_at }`, or `{ id, point_id, scope, finished_at, duration_s }` for the restore test, or null.
+  - `protected_recordings`: `{ total, protected, protected_independent }`, where `protected_independent` counts recordings with a copy on a destination that would survive losing this server.
+  - `unprotected_assets` and `recoverable_deleted_items` (recycle bin entries that can still be restored).
+  - `storage_usage`: `{ stored_bytes, object_count, destinations: [{ id, name, stored_bytes, quota_bytes }] }`.
+  - `dedup_savings`: `{ identical_content_bytes, reused_bytes, bytes }`.
+  - `recovery_points`: `{ total, by_status }`.
+  - `destination_health`: `{ by_health, independent, total }`.
+  - `encryption`: keys and their recovery paths, encrypted destinations, and keys that have no recovery path.
+  - `retention`: points expiring within 7 days, pinned points, held points and the last retention job.
+  - `objectives`: `{ by_status: { met, at_risk, missed, unknown }, policies: [{ policy_id, name, status, rpo, rto }] }`.
+  - `estimated_costs`: this month's usage record with `estimate: true`, or null.
+  - `warnings`: `{ by_severity, alerts }` (the 10 newest open alerts).
+  - `three_two_one`: the destinations' 3-2-1 assessment, or null until the policies part provides one.
+- `GET /vault/health`: protection health. Fields:
+  - `policies`: `[{ id, name, enabled, categories, destination_ids, objectives }]`. `objectives` is described under the recovery objectives below.
+  - `destinations`: `[{ id, name, kind, enabled, role, health, last_error, copies_by_state, objects_by_state, damaged, missing, … }]`. `role` is `independent`, `local_rollback` or `unknown`.
+  - `alerts` and `alert_counts`.
+  - `categories`: `[{ category, label, status, policies, opt_in, protected }]`. `status` is `complete`, `partial`, `excluded`, `not_applicable` or `missing` (included in a policy, but no usable point holds it), or `not_configured` (no enabled policy includes it).
+  - `unprotected_categories`: the categories without protection that aren't opt-in.
+  - `unprotected_assets`: `{ audio, video, artwork: { total, unprotected, no_copy }, total_unprotected, independent_destinations }`.
+  - `pitr`: `{ status, message, archive_mode, archive_target_set, archiver, sonara_feature: false }`. `status` is one of:
+    - `configured_outside`: PostgreSQL archives WAL on its own. Sonara doesn't verify it.
+    - `not_configured`
+    - `unknown`: the settings can't be read by this role.
+
+    The `archive_command` itself is never returned, because it may hold credentials. Only whether one is set is reported.
+
+**Recovery objectives.** A policy's `rpo_minutes` and `rto_minutes` are checked against real data, and each policy's state appears in `GET /vault/health` as `objectives`. Fields:
+- `status`: `met`, `at_risk`, `missed` or `unknown`.
+- `reasons`: a list of plain explanations.
+- About the newest usable point (complete or partial, not failed verification, with a stored copy): `newest_point_id`, `newest_point_at` and `point_age_minutes`.
+- `rpo`: `met`, `violated` or `not_set`.
+- `independent_copy`: whether the newest point has a copy that would survive losing this server.
+- `verified`, `latest_verified_at` and `minutes_since_verified`.
+- `restore_tested`, `last_restore_test_at` and `restore_test_overdue`.
+- `rto`: `met`, `violated`, `at_risk`, `unknown` or `not_set`.
+- `restore_minutes`: `{ measured, estimated }`.
+  - `measured` is `{ seconds, source: restore_test|restore, measured_at }` and comes from the latest passed full restore test or instance restore.
+  - `estimated` is `{ seconds, bytes, throughput_bps }` and comes from the point's size and the throughput recent restore tests measured.
+  - A measured time wins over an estimate. Without either, `rto` is `unknown`.
+- `coverage`: category → state.
+
+The daily maintenance pass (step `objectives.evaluate`) records the alerts `rpo_violated` and `rto_violated`. `rto_violated` is critical when measured and a warning when estimated. Each alert emits `vault.recovery_objective_violated` once, when it opens, and closes when the objective is met again.
+
+**Verification**
+
+- `POST /vault/recovery-points/{id}/verify` → **202** `{ "job": VaultJob }`. Body: `{ "level": "checksum", "destination_id": null }`. Audited (`vault.point.verify`).
+  - Levels are cumulative:
+    - `manifest`: the manifest decrypts and names only the repository's own objects. Every entry of the files list is valid.
+    - `existence`
+    - `size`
+    - `checksum`: the stored bytes' SHA-256.
+    - `decrypt`: every object decrypts and its plaintext SHA-256 and size match.
+    - `database`: the archive's members, revision and row counts.
+    - `chain`: every point an incremental depends on.
+    - `sample_restore`: 5 files restored into a drill folder and checked.
+  - `full_restore` comes only from full restore tests (400).
+  - An active verification of the same point and level is returned instead of a second one.
+  - Without `destination_id`, every stored copy is checked.
+  - When a verification finds a missing or damaged object:
+    - every point naming it becomes `partial`
+    - the alert `verification_failed` opens
+    - `vault.verification_failed` is emitted
+  - A pass emits `vault.verification_completed`. The point's `verification` is the strongest level passed since the last failure.
+  - The maintenance pass also verifies on its own (step `verification.schedule`). Each policy's `verification.every_days` gets a sampled check of each destination (`sample_percent` of objects, least recently verified first). Every `full_every_days` the newest point gets a `sample_restore` check.
+- `GET /vault/verifications?point_id=&destination_id=&status=&limit=&cursor=`: runs, newest first.
+  - Each item is `{ id, point_id, destination_id, level, status, checked, failed, details, job_id, started_at, finished_at }`.
+  - `status` is `running`, `passed`, `failed` or `partial`. An unknown status answers 400.
+
+**Restore tests.** A restore test restores a point into a temporary database (`sonara_vault_test_<8 hex>`) and checks it. Media go into a drill folder. Both are always dropped afterwards, even when a check fails. Nothing else connects to the copy, and nothing is promoted to production.
+
+- `POST /vault/restore-tests` → **202** `{ "test": RestoreTest, "job_id" }`. Body: `{ "point_id", "scope": "metadata", "destination_id": null }`.
+  - `scope` is one of:
+    - `metadata`: the database only.
+    - `sample_media`: also restores 5 files, checks their SHA-256 and decodes them with FFmpeg.
+    - `full`: also checks every file and decodes 5. It measures the restore time for the RTO.
+  - Errors:
+    - 409 `no_database`: the point holds no database.
+    - 404: unknown point.
+    - 422: invalid scope.
+  - Audited (`vault.restore_test.start`).
+- `GET /vault/restore-tests?point_id=&policy_id=&status=&limit=&cursor=` and `GET /vault/restore-tests/{id}`.
+  - RestoreTest is `{ id, point_id, policy_id, scope, status, checks, media_sampled, media_ok, duration_s, report, job_id, requested_by_id, created_at, finished_at }`.
+  - `status` is `queued`, `running`, `passed`, `failed` or `not_available`. `not_available` means the database role may not create databases; `report.reason` says so.
+  - `checks` holds, each as `{ status: passed|failed|skipped|not_available, message }`:
+    - `restore`
+    - `row_counts`
+    - `schema_at_head`
+    - `foreign_keys`
+    - `users_and_roles`
+    - `catalog`
+    - `playlist_references`
+    - `relationships`
+    - `configuration`
+    - `amcheck`
+    - `key_available`
+    - `configuration_snapshot`
+    - `media`
+  - `report` holds `duration_s` and `throughput_bps`, and for media `files`, `restored`, `missing`, `mismatched`, `decoded`, `decode_failed`, `decode` and `problems`.
+  - A test passes or fails with:
+    - the event `vault.restore_test_completed` or `vault.restore_test_failed`
+    - a full-scope test records a `full_restore` verification; other scopes record `sample_restore`
+    - a failure opens the alert `restore_test_failed`
+  - Each policy's tests run every `restore_test.every_days` (maintenance step `restore_tests.schedule`). The pass also drops leftover test databases and drill folders from interrupted tests.
+
+**Keys.** Keys are age X25519 identities, stored encrypted with the instance secret. They are never returned except in the recovery kit.
+
+Keep a recovery path for every key: the recovery kit, a recovery passphrase or an offline key. Without one you can't read your encrypted backups if this server is lost. A key without a path keeps the alert `key_not_exported` open, and destinations off this server refuse it (409 `key_not_exported`). If every path to a key is lost and the server is gone too, the backups that key encrypted can't be read by anyone, Sonara included. There is no back door.
+
+- `GET /vault/keys`: `{ items: [Key], offline_key_hint }`.
+  - Key is `{ key_id, label, recipient, status: active|retired, created_at, retired_at, kit_exported_at, passphrase_set_at, offline_recipients: [{ label, recipient, added_at }], recovery_paths: [kit|passphrase|offline], independent_recovery, destinations: [{ id, name, kind }], rotation_job_id }`.
+  - `offline_key_hint` explains how to make an offline key: `age-keygen -pq=false -o offline-key.txt`, keeping the file offline and adding the `age1…` public key it prints. Post-quantum keys (`age1pq…`) aren't supported.
+- `POST /vault/keys` → **201** Key. Body: `{ "label": "Vault key" }`. The key is created active, without a recovery path.
+- `POST /vault/keys/{key_id}/kit` → `{ key_id, filename, kit }`.
+  - Body: `{ "confirm": true, "current_password": "…" }`. People without a password confirm only.
+  - `kit` is the recovery kit text: the identity and each repository's naming key. It is sent on this request only: `Cache-Control: no-store` and never stored. Every download is audited (`vault.key.kit_exported`).
+  - The kit is what `sonara vault … --key-file` reads.
+  - Errors:
+    - 422 without `confirm`.
+    - 422 with a wrong password. The refusal is audited (`vault.key.kit_refused`).
+    - 404: unknown key.
+  - It wakes a rotation that waits for this key.
+- `PUT /vault/keys/{key_id}/passphrase` → Key. Body: `{ "passphrase": "…" }`.
+  - The passphrase must be at least 12 characters and at most 1,024, use at least 6 different characters, not be only digits and not contain your username. Otherwise it answers 422 with what's wrong.
+  - Sonara writes the key, wrapped with the passphrase (age scrypt), as `keys/<key_id>.pass.age` on every destination that uses it. The passphrase is never stored or logged.
+  - The command line reads it with `--passphrase-env`, and so does age: `AGE_PASSPHRASE=… age -d -j batchpass keys/<key_id>.pass.age`.
+- `POST /vault/keys/{key_id}/recipients` → **201** Key. Body: `{ "recipient": "age1…", "label": "Offline key" }`.
+  - Adds an offline key you hold, for example from `age-keygen -pq=false`. The key file is written, encrypted to it, as `keys/<key_id>.offline.age` on every destination that uses the key.
+  - Up to 10 offline keys.
+  - Errors:
+    - 422: `age1pq…` or an invalid recipient. The answer includes the `age-keygen -pq=false` instruction.
+    - 409: already added.
+- `DELETE /vault/keys/{key_id}/recipients?recipient=age1…` → Key. Answers 400 when that recipient isn't added. If it was the last recovery path, `key_not_exported` opens again.
+- `POST /vault/keys/{key_id}/rotate` → **202** `{ "job": VaultJob }` (job kind `rotate_key`). Audited (`vault.key.rotate`). Retired keys answer 409 `key_retired`. The job:
+  1. creates the new key and copies the old key's offline keys to it
+  2. waits (`waiting_for: key_not_exported`) until the new key has a recovery path, when a destination off this server uses the old key
+  3. writes the new key's files to each destination and switches the destination. Each switch is audited (`vault.key.destination_switched`).
+  4. retires the old key
+
+  Existing objects aren't re-encrypted. Old points stay readable with the old key, so keep its recovery kit.
+
+**Settings.** `GET` / `PUT /vault/settings` holds the same `vault` group as `/settings/vault`. `operation_destination_id` must name an existing destination (422). A change is audited (`settings.update` with the changed keys).
+
+**Recovery mode.** After `sonara vault restore`, the server starts in recovery mode until an administrator approves production activation. While it is on:
+- only the essential schedules run: disk check, session cleanup, storage health, usage and enforcement, and module health
+- the scheduler reconciles only Vault jobs
+- webhook and module deliveries wait (`retrying`, attempts not counted)
+- notifications are kept but not sent outward
+- Sonara Flow starts no runs
+- downloads don't start
+
+- `GET /vault/recovery-mode`:
+  - With `vault.manage`: `{ active, point_id, restored_at, approved_by_id, approved_at, steps: [{ key, label, status, message, … }] }`.
+  - With `vault.use`: `{ active }` only.
+  - The steps are `database`, `secret_key`, `storage`, `media`, `deletions`, `credentials`, `caches`, `checks`, `playback`, `integrations` and `automation`.
+  - A step's `status` is one of: `done`, `attention`, `pending`, `info`, `failed`, `skipped`, `not_available`.
+  - `integrations` and `automation` are live counts of what waits for review: webhooks, modules, providers, unhealthy locations, held deliveries, deferred notifications, workflows, pending runs and queued downloads.
+- `POST /vault/recovery-mode/checks` → the same shape.
+  - Runs the database checks (as in restore tests, without `amcheck`) on the restored database.
+  - Decodes the first 10 s of up to 3 audio files from folder libraries (`playback`).
+  - Audited.
+- `POST /vault/recovery-mode/approve` → the same shape. Body: `{ "confirm": true }`.
+  - Answers 422 without `confirm`, and 409 `not_in_recovery` when recovery mode is off.
+  - Turns recovery mode off, releases the held deliveries and deferred notifications, wakes webhook retries and Flow, and emits `vault.restore_completed` for the instance restore.
+  - Audited (`vault.recovery_mode.approve`).
+
+**Command-line recovery.** No database or running Sonara is needed for `points` and `verify`.
+
+- `sonara vault points --repo REPO [KEY] [--json]` lists the recovery points.
+- `sonara vault verify --repo REPO --point ID [--level manifest|existence|size|checksum|decrypt|database] [KEY] [--json]` checks a point. The default level is `database`. Exit 2 when something failed.
+- `sonara vault restore --repo REPO --point ID [KEY] [--map OLD=NEW …] [--media missing|all|none] [--keep-credentials] [--work-dir DIR] [--yes]` rebuilds this installation from the point. Stop Sonara first.
+  - REPO is a folder or `s3://bucket/prefix`. Options for S3: `--endpoint` and `--region`. Credentials come from `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, or from `--credentials-file` with `--profile`.
+  - KEY is any of:
+    - `--key-file` (a recovery kit or key file; repeat it for keys retired by rotations)
+    - `--passphrase-env VAR` (the passphrase is read from the environment variable, never from the command line)
+    - `--identity-file` (an offline key)
+  - The restore runs these steps:
+    1. validates the point, its chain and its database archive
+    2. restores the database (migrated to this version) and turns on recovery mode
+    3. restores the secret key and re-seals the Vault keys
+    4. applies `--map` rewrites. A rewrite applies to a library folder or local storage folder (it must stay inside the allowed folders), to `s3://bucket/prefix`, or to an endpoint URL. Every storage location is then tested again.
+    5. restores media: missing files only by default. `all` also replaces differing files and keeps the old ones as `.before-restore`. Read-only libraries are never written, each file is checked against its SHA-256 before it is moved into place, and free space is checked first.
+    6. re-applies deletion records
+    7. revokes sessions and unused invitations, and also API keys, Subsonic app passwords, widget tokens, calendar feeds and Flow webhook tokens unless `--keep-credentials`
+    8. registers the repository's points
+  - It keeps a checkpoint in the work folder. Running the same command again continues where it stopped and never restores the database twice.
+  - Malicious or damaged repositories are refused before anything is written:
+    - a newer format
+    - objects outside `objects/`
+    - absolute or `..` paths
+    - oversized lines or key files
+    - checksum mismatches
 
 ### Recycle bin
 
