@@ -3699,9 +3699,57 @@ Failed sign-ins are audited as `subsonic.auth_failed` (`details`: `method` `pass
 
 ### Favorites, ratings, plays and now playing
 
+Every method here needs `library.stream`, like `/me/favorites`, `/me/ratings`, `/playback/events` and `/me/now-playing`. An id of a song, album or artist the person can't see, or of a song that isn't available, answers 70 like an unknown id, and nothing changes.
+
+- `star` / `unstar` (`id`, `albumId`, `artistId`, each repeatable) → an empty `ok`. `id` may be a song, an album or an artist (the folder ids of `getMusicDirectory` are albums and artists). They are the website's favorites (Liked songs, albums and artists, with their `track.liked` / `album.liked` / `artist.liked` events). None given → 10 "Required parameter is missing: id"; an unknown or hidden id → 70 ("Song, album or artist not found.", "Album not found.", "Artist not found."). Unstarring something that isn't starred is `ok`.
+- `setRating` (`id`, `rating` 0–5; 0 removes the rating) → an empty `ok`. Sonara rates songs only: an album or artist id answers code 0 "Sonara rates songs only.". A rating outside 0–5 → 10.
+- `scrobble` (`id` repeatable, `time` in milliseconds since 1970 — once per id when sent —, `submission` default `true`) → an empty `ok`.
+  - `submission=true`: each song was played in full. It goes through Sonara's play counting (`/playback/events`: a play counts at 30 seconds or half the song, whichever is shorter, and is complete at 90 %), with the app's name (`c`) as the play's device. The play is recorded as starting at `time`; a time later than the song's duration before now (apps that send the moment they scrobble) or no time means it started that long before now, and a time more than 30 days ago is kept at 30 days. A retried scrobble (same song and `time`) counts once. With listening history turned off nothing is recorded and the answer is still `ok`.
+  - `submission=false`: now playing only (the last id): `getNowPlaying` shows it for the song's duration and five minutes. Nothing is counted.
+  - `time` sent a different number of times than `id`, or not a number → 10.
+- `reportPlayback` (OpenSubsonic `playbackReport`: `mediaId`, `mediaType` `song`, `positionMs`, `state` `starting` | `playing` | `paused` | `stopped`, `playbackRate` default 1, `ignoreScrobble` default `false`) → an empty `ok`. Sonara keeps one session per person and app (`c`) and its own clock, which runs only while the state is `playing`, at the reported rate. `starting` begins a new play (of the same song too: repeat one); `stopped`, or a report about another song, ends the current one, and the play is recorded with the playing time measured (Sonara's threshold decides whether it counts; a short one is recorded as a skip, as on the website). A play that never played isn't recorded, `ignoreScrobble=true` records nothing (now playing only), and a session that gets no report for 30 minutes past its planned end is dropped without recording anything (apps that were offline scrobble instead). `mediaType=podcast` → code 0 "Sonara doesn't have podcasts."; any other missing or unreadable parameter → 10 (`playbackRate` must be more than 0 and at most 10).
+- **Each play counts once.** A play is not recorded when a counted play of the same song by the same person overlaps it by the song's duration (either way, from any player), so an app that reports playback and also scrobbles, or scrobbles twice, counts each play once.
+- `getNowPlaying` → `{ "nowPlaying": { "entry": [Child + { username, minutesAgo, playerId, playerName?, state?, positionMs?, playbackRate? }] } }`, newest first:
+  - the caller's own playback: their apps' sessions (`reportPlayback`, and `scrobble` with `submission=false`) and Sonara's own players (Sonara Connect; a paused player for up to 30 minutes);
+  - other people's only when their public profile shares now playing, never during their private listening session, without explicit songs while their profile hides them and without their hidden artists — the rules of the public now playing — and without `playerName` (which device or app someone uses stays theirs);
+  - never a song the caller can't see.
+  `playerName` is the app's `c` or the Sonara device's name; `playerId` a stable number per person and app (or device); `minutesAgo` counts from when the song started; `state`, `positionMs` (estimated now) and `playbackRate` come with `reportPlayback` sessions and Sonara's players. Reading it never counts a play.
+
 ### Playlists, play queue and bookmarks
 
+**Playlists** follow the website's rules: a person sees their own playlists, ones shared with them and ones visible to everyone; the owner of a manual playlist and its collaborators change its songs (a collaborator without "can remove" removes only songs they added); only the owner renames, describes, shares or deletes it; smart, source-managed and snapshot playlists are read-only (`readonly: true`). Changes go through the playlist service (its row lock, version, activity and `playlist.updated` events). The songs an app sees in a playlist are its **available songs the person may see, in playlist order** (repeats kept): `getPlaylist` returns that list, `songIndexToRemove` indexes into it, and `createPlaylist` with `playlistId` replaces it. Slots an app can't see (songs that aren't available, or are hidden from that person) are never changed by an app.
+
+- `getPlaylists` (`username`) → `{ "playlists": { "playlist": [Playlist] } }`: the caller's own (in sidebar order), then shared with them, then visible to everyone. `username` of someone else needs `users.manage` (else 50) and lists that person's playlists the caller can open; an unknown name → 70 "User not found.".
+- `getPlaylist` (`id`) → `{ "playlist": Playlist + { entry: [Child] } }`. A smart playlist is refreshed first when its owner opens it (as on the website). Someone else's private playlist, an unknown or malformed id → 70 "Playlist not found."; no id → 10.
+- `createPlaylist` (`name`, or `playlistId`; `songId` repeatable) → `{ "playlist": Playlist + { entry } }`. With `name`: a new private playlist with those songs (`playlists.create`, else 50; a name over 200 characters → 10). With `playlistId`: its songs become the `songId` songs, in order (none empties it), which needs the right to add songs and to remove any (the owner of a manual playlist, or a collaborator who can remove any song; else 50); a `name` along with it renames it (the owner). A song that is unknown, hidden or unavailable → 70 and nothing is created or changed.
+- `updatePlaylist` (`playlistId`; `name`, `comment`, `public`; `songIndexToRemove`, `songIdToAdd`, each repeatable) → an empty `ok`. `name`, `comment` (sent empty: the description is cleared) and `public` need the owner (`public` alone also works on a source-managed playlist, as on the website). `public=true` makes it visible to everyone signed in (`authenticated`); `public=false` makes it private, unless it is shared with chosen people (then it stays `shared`). Indexes refer to the list `getPlaylist` returned before this change (0-based; out of range → 10); songs are then appended. Not allowed → 50; an unknown playlist → 70. Demo guests can't make a playlist public (they can't sign in on `/rest` at all).
+- `deletePlaylist` (`id`) → an empty `ok`: the owner, not a source-managed playlist (50); unknown → 70.
+
+**The play queue** is Sonara's own remembered queue (`/playback/queue`), the one the website and the desktop app restore: an app saving it replaces what Sonara's players continue from, and the other way round. Sonara's players pick an app's queue up when they start, or at their next save (their version check sees the change); like the website's own `PUT /playback/queue`, saving publishes no event. Shuffle and repeat stay as Sonara's players set them; a queue saved from an app has no context. All four methods need `library.stream`.
+
+- `savePlayQueue` (`id` repeatable, `current`, `position` in ms) → an empty `ok`. `current` is required with ids and must be one of them (its first occurrence plays; else 10). No ids clears the queue. Any unknown, hidden or unavailable song → 70; more than 2,000 songs → code 0. Saving the same songs again only moves the current song and the position, so a periodic position save isn't a new queue for Sonara's players (a position alone doesn't change the queue's version).
+- `getPlayQueue` → `{ "playQueue": { current, position, username, changed, changedBy, entry: [Child] } }`; an empty queue → an `ok` without `playQueue`. `changedBy` is the app that saved it last (`c`), or "Sonara" when Sonara's own players did.
+- `savePlayQueueByIndex` / `getPlayQueueByIndex` (OpenSubsonic `indexBasedQueue`): the same with `currentIndex` (0-based) instead of `current`, so a song can be queued more than once. `currentIndex` is required with ids and must be between 0 and the number of ids − 1; without ids it must not be sent (both → 10). The answer is `{ "playQueueByIndex": { currentIndex, position, username, changed, changedBy, entry } }`.
+- Songs the person can no longer see (a new restriction, a song that became unavailable) drop out of what `getPlayQueue` returns.
+
+**Bookmarks** (`subsonic_bookmarks`) are where someone stopped in a song, one per person and song, kept for Subsonic apps (long recordings); Sonara's own players don't show them. They need `library.stream`.
+
+- `getBookmarks` → `{ "bookmarks": { "bookmark": [{ entry: Child, position, username, comment, created, changed }] } }`, latest change first, only songs the person can see that are available (`entry.bookmarkPosition` repeats the position).
+- `createBookmark` (`id`, `position` in ms, `comment` up to 500 characters) → an empty `ok`; it replaces the song's bookmark. Missing `id` or `position`, or a longer comment → 10; an unknown or hidden song → 70.
+- `deleteBookmark` (`id`) → an empty `ok` (also when there was none); an unknown or hidden song → 70.
+
 ### Not supported
+
+These are registered so apps get a clear answer (HTTP 200) instead of "Unknown method" (HTTP 404). They need a signed-in person like every other method.
+
+| Answer | Methods |
+|--------|---------|
+| An empty list | `getPodcasts` (`podcasts.channel`), `getNewestPodcasts` (`newestPodcasts.episode`), `getInternetRadioStations` (`internetRadioStations.internetRadioStation`), `getShares` (`shares.share`), `getChatMessages` (`chatMessages.chatMessage`), `getVideos` (`videos.video`) |
+| Code 50 (`getUser` reports `shareRole` and `jukeboxRole` false) | `createShare`, `updateShare`, `deleteShare` ("Sonara doesn't make share links for Subsonic apps."), `jukeboxControl` ("Sonara doesn't have a jukebox mode. …") |
+| Code 0 "Manage accounts on Sonara's website." | `createUser`, `updateUser`, `deleteUser`, `changePassword` |
+| Code 0 "Sonara doesn't have podcasts." | `createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `refreshPodcasts`, `downloadPodcastEpisode`, `getPodcastEpisode` |
+| Code 0 "Sonara doesn't have internet radio stations." | `createInternetRadioStation`, `updateInternetRadioStation`, `deleteInternetRadioStation` |
+| Code 0 with a message | `addChatMessage` (no chat), `getVideoInfo`, `hls`, `getCaptions` (videos aren't served to Subsonic apps), `getSonicSimilarTracks`, `findSonicPath` (no sonic similarity), `getTranscodeDecision`, `getTranscodeStream` (the transcoding extension isn't supported: use `stream` with `format` and `maxBitRate`) |
 
 ### Managing app passwords and API keys
 
