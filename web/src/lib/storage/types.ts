@@ -528,7 +528,7 @@ export interface StorageProtectionSettings {
 }
 
 /** Phase 34: kinds of background transfer the background transfer manager limits. */
-export type TransferKind = "replication" | "migration" | "scanning" | "metadata" | "fingerprinting" | "analysis" | "backups" | "cache_warming";
+export type TransferKind = "replication" | "migration" | "scanning" | "metadata" | "fingerprinting" | "analysis" | "backups" | "restores" | "cache_warming";
 
 /** What a kind honours: a bandwidth limit, jobs at once, a transfer window, waiting while remote streams are active. */
 export type TransferOption = "mbps" | "max_jobs" | "window" | "pause_streams";

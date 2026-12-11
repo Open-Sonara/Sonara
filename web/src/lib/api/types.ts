@@ -67,6 +67,11 @@ export const PERMISSIONS = [
   "migration.manage",
   // Phase 39 (Subsonic apps): app passwords and Subsonic API keys for apps that speak the OpenSubsonic API (/rest).
   "subsonic.use",
+  // Phase 40 (Sonara Vault): your own recycle bin, revisions and restores; library restores and protected-operation
+  // reviews; destinations, policies, keys, settings and instance restores.
+  "vault.use",
+  "vault.restore",
+  "vault.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -2503,7 +2508,21 @@ export interface PlaylistActivity {
   updated_at: ISODateTime;
 }
 
-export type NotificationCategory = "playlists" | "imports" | "subscriptions" | "downloads" | "library" | "system" | "account" | "flow";
+export type NotificationCategory =
+  | "playlists"
+  | "imports"
+  | "subscriptions"
+  | "downloads"
+  | "library"
+  | "system"
+  | "account"
+  | "rewind"
+  | "flow"
+  | "collections"
+  | "quality"
+  | "watch"
+  | "migration"
+  | "vault";
 
 export interface AppNotification {
   id: UUID;

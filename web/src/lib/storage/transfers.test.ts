@@ -8,7 +8,7 @@ const settings = (over: Partial<StorageBackgroundSettings> = {}): StorageBackgro
 
 describe("background transfer settings", () => {
   it("lists every kind with what applies to it", () => {
-    expect(TRANSFER_KINDS.map((k) => k.kind)).toEqual(["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups", "cache_warming"]);
+    expect(TRANSFER_KINDS.map((k) => k.kind)).toEqual(["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups", "restores", "cache_warming"]);
     expect(TRANSFER_KINDS.find((k) => k.kind === "replication")?.options).toContain("max_jobs");
     expect(TRANSFER_KINDS.find((k) => k.kind === "metadata")?.options).toEqual(["mbps"]);
   });
