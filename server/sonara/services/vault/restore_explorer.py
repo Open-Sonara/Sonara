@@ -18,7 +18,7 @@ import json
 import sqlite3
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import BadRequest, Forbidden, NotFound
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.models import (
+    MigrationJob,
     User,
     VaultDeletionRecord,
     VaultJob,
@@ -466,6 +467,42 @@ def changes(
     return answer
 
 
+def migration_comparison(db: Session, user: User, job: MigrationJob) -> dict[str, Any] | None:
+    """The post-migration comparison linked from a migration run (§55.32): the recovery point made before the import
+    (its ``migration.import`` protected operation; otherwise the newest point before the run started) and the newest
+    point made after the run finished. ``state`` says what's missing: ``no_point_before`` (nothing to compare from),
+    ``running`` (the run hasn't finished), ``needs_point`` (no point since it finished) or ``ready``. ``None`` without
+    ``vault.use`` or for runs that don't import (rollbacks, export bundles, runs that never started)."""
+    if not user.has_permission("vault.use") or job.kind not in ("import", "sync") or job.started_at is None:
+        return None
+    readable = (VaultRecoveryPoint.status.in_(restore_points.READABLE_POINTS),
+                VaultRecoveryPoint.kind.notin_(("media", "configuration")))  # fmt: skip
+    until = job.finished_at or datetime.now(UTC)
+    before = db.scalar(select(VaultRecoveryPoint).join(VaultOperation, VaultRecoveryPoint.operation_id == VaultOperation.id)
+                       .where(*readable, VaultOperation.kind == "migration.import",
+                              VaultRecoveryPoint.created_at >= job.created_at, VaultRecoveryPoint.created_at <= until)
+                       .order_by(VaultRecoveryPoint.created_at.asc()).limit(1))  # fmt: skip
+    protected = before is not None
+    if before is None:
+        before = db.scalar(select(VaultRecoveryPoint).where(*readable, VaultRecoveryPoint.created_at <= job.started_at)
+                           .order_by(VaultRecoveryPoint.created_at.desc()).limit(1))  # fmt: skip
+    after = None
+    if job.finished_at is not None:
+        after = db.scalar(select(VaultRecoveryPoint).where(*readable, VaultRecoveryPoint.created_at >= job.finished_at)
+                          .order_by(VaultRecoveryPoint.created_at.desc()).limit(1))  # fmt: skip
+    if before is None:
+        state = "no_point_before"
+    elif job.finished_at is None:
+        state = "running"
+    elif after is None:
+        state = "needs_point"
+    else:
+        state = "ready"
+    return {"state": state, "from_point_id": before.id if before else None,
+            "from_created_at": before.created_at if before else None, "from_migration_point": protected,
+            "to_point_id": after.id if after else None, "to_created_at": after.created_at if after else None}  # fmt: skip
+
+
 # --- sections: deleted entities, configuration, operation records ------------------------------------------------
 
 
@@ -482,7 +519,10 @@ def section(db: Session, user: User, point_id: uuid.UUID, name: str, *, limit: i
         document = restore_points.config_document(db, source)
         if document is None:
             return {"point": point_summary(point), "available": False, "groups": []}
-        groups = [{"name": key, "values": value} for key, value in sorted(document.items())
+        from sonara.services.migrate.sonara_data import scrub
+
+        # Scrubbed by the engine when written; scrubbed again here so nothing secret-looking is ever answered.
+        groups = [{"name": key, "values": scrub(value)} for key, value in sorted(document.items())
                   if key not in ("format", "version")]  # fmt: skip
         return {"point": point_summary(point), "available": True, "groups": groups}
     if name == "operations":

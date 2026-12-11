@@ -307,3 +307,56 @@ def test_cached_indexes_of_gone_points_are_removed(client: TestClient, db: Sessi
     assert not path.exists()
     db.execute(update(VaultPointCopy).values(state="deleted"))
     db.commit()
+
+
+def test_migration_run_links_its_before_and_after_points(client: TestClient, app: Any, db: Session, vault_dir: Path,
+                                                         dispatched: list[Any]) -> None:  # fmt: skip
+    """§55.32: the comparison linked from a migration run is the point its ``migration.import`` operation made and the
+    newest point after the run (states say what's missing); nothing for people without ``vault.use``."""
+    from types import SimpleNamespace
+
+    from sonara.models import VaultOperation
+    from sonara.services.vault import restore_explorer
+
+    admin = complete_setup(client)
+    _person(admin, "rita", "restricted")
+    start = utcnow() - timedelta(hours=2)
+    earlier = VaultRecoveryPoint(kind="full", status="complete", categories=["database"],
+                                 created_at=start - timedelta(days=1))  # fmt: skip
+    operation = VaultOperation(
+        kind="migration.import", status="completed", requirement="best_effort", origin="migration"
+    )
+    db.add_all([earlier, operation])
+    db.flush()
+    protected = VaultRecoveryPoint(kind="full", status="complete", categories=["database"], operation_id=operation.id,
+                                   created_at=start + timedelta(seconds=5))  # fmt: skip
+    db.add(protected)
+    db.commit()
+    job = SimpleNamespace(
+        kind="import", created_at=start - timedelta(minutes=5), started_at=start, finished_at=None
+    )
+    owner = _user(db, "admin")
+
+    running = restore_explorer.migration_comparison(db, owner, job)
+    assert running is not None
+    assert (running["state"], running["from_point_id"], running["from_migration_point"]) == ("running", protected.id,
+                                                                                          True)  # fmt: skip
+    job.finished_at = start + timedelta(hours=1)
+    assert restore_explorer.migration_comparison(db, owner, job)["state"] == "needs_point"
+    after = VaultRecoveryPoint(kind="incremental", status="complete", categories=["database"], parent_id=protected.id,
+                               created_at=start + timedelta(hours=1, minutes=10))  # fmt: skip
+    db.add(after)
+    db.commit()
+    ready = restore_explorer.migration_comparison(db, owner, job)
+    assert ready is not None
+    assert (ready["state"], ready["from_point_id"], ready["to_point_id"]) == ("ready", protected.id, after.id)
+
+    # Without the operation's point, the newest point before the run started stands in (and says so).
+    protected.operation_id = None
+    db.commit()
+    fallback = restore_explorer.migration_comparison(db, owner, job)
+    assert fallback is not None
+    assert (fallback["from_point_id"], fallback["from_migration_point"]) == (earlier.id, False)
+    assert restore_explorer.migration_comparison(db, _user(db, "rita"), job) is None
+    job.kind = "rollback"
+    assert restore_explorer.migration_comparison(db, owner, job) is None

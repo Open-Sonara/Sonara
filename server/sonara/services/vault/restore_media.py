@@ -4,8 +4,9 @@ A file comes back to its original library path, or into a mapped library (``targ
 and decrypted into a temporary name beside it, checked against the SHA-256 the point recorded, then given its final
 name without replacing anything (an occupied path with other bytes gets a numbered name, like Quality's restores).
 Read-only and disabled libraries are never written. Libraries on remote storage locations get the file through
-Storage (``objects.put_file`` with ``if_none_match``). Files the point doesn't hold are listed (``not_in_point``),
-never acquired: the library's reconciliation (Library, Missing files) handles those.
+Storage (``objects.put_file`` with ``if_none_match``, as ``restores`` background transfers). Files the point doesn't
+hold are listed (``not_in_point``), never acquired: the library's reconciliation (Library, Missing files) handles
+those.
 """
 
 from __future__ import annotations
@@ -126,8 +127,11 @@ def restore_file(
                     if _taken(db, root, relative, audio)
                     else relative
                 )
-                result = objects.put_file(db, location, relative, temp, sha256=expected, if_none_match=True,
-                                          readback=False)  # fmt: skip
+                from sonara.services.storage import background
+
+                with background.transfer("restores"):
+                    result = objects.put_file(db, location, relative, temp, sha256=expected, if_none_match=True,
+                                              readback=False)  # fmt: skip
                 _present(
                     audio,
                     root,

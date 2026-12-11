@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import BadRequest, Conflict, Forbidden, NotFound, ValidationFailed
@@ -88,6 +88,10 @@ def reachable(db: Session, backup: AudioBackup) -> bool:
     present (not archived, missing or deleted)."""
     from sonara.services.storage import routing
 
+    if backup.vault_object_id is not None:
+        from sonara.services.vault import restore_backed
+
+        return restore_backed.vault_reachable(db, backup)
     if backup.location_id is None or backup.copy_id is None or not backup.object_key:
         return False
     location = db.get(StorageLocation, backup.location_id)
@@ -170,6 +174,7 @@ def backup_out(db: Session, backup: AudioBackup, *, locations: bool) -> dict[str
         "original_quality": backup.original_quality or {}, "created_at": backup.created_at,
         "updated_at": backup.updated_at, "restored_at": backup.restored_at, "deleted_at": backup.deleted_at,
         "created_by_id": backup.created_by_id, "job_id": backup.job_id, "reachable": reachable(db, backup),
+        "vault_backed": backup.vault_object_id is not None,
     }  # fmt: skip
 
 
@@ -229,9 +234,11 @@ def destination(db: Session, audio: AudioFile) -> StorageLocation | None:
 
 
 def used_bytes(db: Session) -> int:
-    """Bytes held by backups whose copies still exist (what ``backup_quota_gb`` counts)."""
+    """Bytes held by backups whose copies still exist (what ``backup_quota_gb`` counts). Vault-backed backups hold no
+    copy of their own (the bytes are Sonara Vault's), so they don't count."""
     return int(db.scalar(select(func.coalesce(func.sum(AudioBackup.size_bytes), 0))
-                         .where(AudioBackup.state.in_(HOLDING_STATES))) or 0)  # fmt: skip
+                         .where(AudioBackup.state.in_(HOLDING_STATES),
+                                AudioBackup.vault_object_id.is_(None))) or 0)  # fmt: skip
 
 
 def capacity_ok(db: Session, location: StorageLocation, size_bytes: int) -> bool:
@@ -416,6 +423,12 @@ def create(db: Session, audio: AudioFile, *, reason: str = "upgrade", user: User
         raise QualityConflict(
             "Only a file that's in the library can be backed up.", details={"reason": "not_present"}
         )
+    from sonara.services.vault import restore_backed
+
+    backed = restore_backed.quality_backup(db, audio, reason=reason, user=user, job=job,
+                                           replacement_audio_file_id=replacement_audio_file_id, strategy=strategy)  # fmt: skip
+    if backed is not None:  # Sonara Vault already holds these bytes where they survive: no second copy
+        return backed
     location, problem = _route(db, audio)
     if location is None:
         message = {"no_backup_location": "No backup location is configured: choose one for backups of replaced "
@@ -614,6 +627,10 @@ def check(db: Session, backup: AudioBackup, *, job: QualityJob | None = None) ->
 
     if backup.state in ("deleted", "creating"):
         return "skipped"
+    if backup.vault_object_id is not None:
+        from sonara.services.vault import restore_backed
+
+        return restore_backed.check_quality_backup(db, backup, job=job)
     location = db.get(StorageLocation, backup.location_id) if backup.location_id else None
     row = db.get(MediaAssetLocation, backup.copy_id) if backup.copy_id else None
     if location is None or row is None or not backup.object_key:
@@ -699,8 +716,9 @@ def list_backups(db: Session, user: User, *, state: str | None = None, track_id:
 
 def summary_counts(db: Session) -> dict[str, Any]:
     """Counts per state and the bytes held, for the Backup Manager's header (over the recordings a person with
-    content restrictions can see)."""
-    query = select(AudioBackup.state, func.count(), func.coalesce(func.sum(AudioBackup.size_bytes), 0))
+    content restrictions can see). Vault-backed backups count as backups but hold no bytes of their own."""
+    own = case((AudioBackup.vault_object_id.is_(None), AudioBackup.size_bytes), else_=0)
+    query = select(AudioBackup.state, func.count(), func.coalesce(func.sum(own), 0))
     if _restricted(db):
         query = query.join(Track, Track.id == AudioBackup.track_id)
     rows = db.execute(query.group_by(AudioBackup.state)).all()

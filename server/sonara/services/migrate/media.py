@@ -936,7 +936,8 @@ def root_references(
 def _rollback(
     db: Session, job: MigrationJob, entries: list[MigrationJournalEntry], dry_run: bool
 ) -> RollbackOutcome:
-    """Undo the media category (see the module docstring). Never touches a source file."""
+    """Undo the media category (see the module docstring). Never deletes or overwrites a source file; originals a
+    move deleted come back from Sonara Vault when it holds them (``vault.restore_backed.restore_moved_sources``)."""
     from sonara.services import library_roots
     from sonara.services.storage.jobs import common
     from sonara.services.storage.jobs import migration as storage_migration
@@ -950,11 +951,24 @@ def _rollback(
     storage_pending = False
     for entry in entries:
         if entry.op == "deleted_by_move":
-            out.kept_modified.append(entry.id)
+            from sonara.services.vault import restore_backed
+
             sjob = db.get(StorageMigrationJob, entry.storage_job_id) if entry.storage_job_id else None
             where = f" in “{sjob.name}”" if sjob is not None and sjob.name else ""
-            out.notes.append(f"Originals moved{where} were deleted after their copies were verified: they can't be "
-                             "put back, and the copies stay.")  # fmt: skip
+            # Sonara Vault may hold the deleted originals: they come back first, so Storage's rollback can move
+            # the files back below
+            back = restore_backed.restore_moved_sources(db, sjob, dry_run=dry_run) if sjob is not None else {}
+            if back.get("restored"):
+                out.notes.append(f"{back['restored']:,} originals moved{where} "
+                                 f"{'can be' if dry_run else 'were'} brought back from Sonara Vault.")  # fmt: skip
+            missing = int(back.get("not_in_vault") or 0) + int(back.get("failed") or 0)
+            if back.get("candidates") and not missing:
+                out.reverted.append(entry.id)
+                continue
+            out.kept_modified.append(entry.id)
+            out.notes.append(f"Originals moved{where} were deleted after their copies were verified: "
+                             f"{f'{missing:,} of them' if back.get('restored') else 'they'} can't be put back, and "
+                             "the copies stay.")  # fmt: skip
     for entry in entries:
         if entry.target_table != "storage_migration_jobs" or entry.op != "created":
             continue

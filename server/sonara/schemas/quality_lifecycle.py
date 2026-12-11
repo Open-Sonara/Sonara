@@ -37,7 +37,8 @@ class BackupOut(Schema):
     """A backup of a replaced (or manually backed-up) asset. ``protected``: protected right now (within its
     retention); "protected" is enforced by Sonara, not by a provider's object lock. ``same_device``: on the same disk
     as the library (rollback convenience, no protection against a disk failure). ``reachable``: its copy can be read
-    now. ``location_id`` and ``location_name`` only for people who manage Quality or Storage (else null)."""
+    now. ``location_id`` and ``location_name`` only for people who manage Quality or Storage (else null).
+    ``vault_backed``: the backup is an object Sonara Vault already holds (no separate copy; read through Vault)."""
 
     id: uuid.UUID
     audio_file_id: uuid.UUID | None
@@ -67,6 +68,7 @@ class BackupOut(Schema):
     created_by_id: uuid.UUID | None
     job_id: uuid.UUID | None
     reachable: bool
+    vault_backed: bool = False
 
 
 class AssetOut(Schema):
