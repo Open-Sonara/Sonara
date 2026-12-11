@@ -50,6 +50,10 @@ TYPES = (
     # (services/migrate/events.py)
     "migration.progress", "migration.job_updated", "migration.stage_updated", "migration.review_changed",
     "migration.upload_ready", "migration.source_updated",
+    # Phase 40 (Sonara Vault): job state and throttled progress (one per job every 2 s), points, alerts, restores
+    # and recycle bin entries; to vault.manage holders, personal restores and bin entries to their owner too
+    # (services/vault/events.py)
+    "vault.job", "vault.point", "vault.alert", "vault.restore", "vault.bin",
 )  # fmt: skip
 # The scope an API key needs per channel. SESSION_ONLY: no key scope grants it (signed-in sessions only).
 SESSION_ONLY = "session"
@@ -57,7 +61,9 @@ CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playl
                   "download": "downloads:read", "workspace": "library:read", "collection": "library:read",
                   "quality": "library:read", "watch": "library:read",
                   # Phase 38: API keys never reach Sonara Migration, its events included
-                  "migration": SESSION_ONLY}  # fmt: skip
+                  "migration": SESSION_ONLY,
+                  # Phase 40: nor Sonara Vault
+                  "vault": SESSION_ONLY}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

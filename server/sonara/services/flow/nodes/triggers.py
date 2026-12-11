@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from sonara.services.flow.entities import ENTITIES, KEYS
 from sonara.services.flow.nodes import Field, NodeResult, NodeType, Option, Port, Produced, register
 from sonara.services.modules.manifest import HOOK_EVENTS
+from sonara.services.vault import registry as vault_registry
 from sonara.services.watch import collaborations
 
 if TYPE_CHECKING:
@@ -192,6 +193,7 @@ COLLECTIONS = "Collections"  # Phase 35
 QUALITY = "Quality"  # Phase 36
 WATCH = "Watch"  # Phase 37
 MIGRATION = "Migration"  # Phase 38
+VAULT = "Vault"  # Phase 40
 # the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
 _CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
@@ -724,6 +726,12 @@ for _event, _label, _group, _payload, _description in (
      "Sonara and took the source's changes, removed_at_source what disappeared at the source (Sonara keeps it)."),
 ):  # fmt: skip
     describe_event(_event, _label, _group, _payload, _description, resolves=_event != "track.removed")
+
+# Phase 40 (Sonara Vault): the 16 vault.* events, described once in the Vault registry (payload keys and types)
+for _vault_event in vault_registry.EVENTS.values():
+    describe_event(
+        _vault_event.name, _vault_event.label, VAULT, dict(_vault_event.payload), _vault_event.description
+    )
 
 
 class EventTrigger(NodeType):

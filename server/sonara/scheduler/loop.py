@@ -21,6 +21,7 @@ from sonara.services.library import scanner
 from sonara.services.migrate import engine as migrate_engine
 from sonara.services.quality import jobs as quality_jobs
 from sonara.services.storage.jobs import common as storage_jobs
+from sonara.services.vault import jobs as vault_jobs
 
 logger = logging.getLogger("sonara.scheduler")
 
@@ -60,6 +61,7 @@ class Scheduler:
             collection_jobs.reconcile(db)  # Phase 35: Sonara Collections jobs (cheap when there are none)
             quality_jobs.reconcile(db)  # Phase 36: Sonara Quality jobs (cheap when there are none)
             migrate_engine.reconcile(db)  # Phase 38: Sonara Migration jobs (cheap when there are none)
+            vault_jobs.reconcile(db)  # Phase 40: Sonara Vault jobs (cheap when there are none)
             compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when there are none)
         # Enqueue after commit: if enqueueing fails the task simply runs at its next interval.
         for task in due:
@@ -89,8 +91,11 @@ class Scheduler:
         return thread
 
     def run(self) -> None:
+        from sonara.services.vault import bootstrap as vault_bootstrap
+
         with session_scope() as db:
             scheduling.ensure_system_schedules(db)
+        vault_bootstrap.ensure_quietly()  # Phase 40: never fatal; logs loudly when the Vault can't prepare
         self.reconcile_on_start()
         redis_client = get_redis()
         self.start_inbox_watcher()

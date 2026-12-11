@@ -159,7 +159,7 @@ Background transfers (Phase 34)
 -------------------------------
 :mod:`background` is the background transfer manager (settings group ``storage_background``, off by default). Work
 that moves data in the background runs inside ``with background.transfer("<kind>"):`` (``replication``,
-``migration``, ``scanning``, ``metadata``, ``fingerprinting``, ``analysis``, ``backups``, ``cache_warming``): adapters
+``migration``, ``scanning``, ``metadata``, ``fingerprinting``, ``analysis``, ``backups``, ``restores``, ``cache_warming``): adapters
 take its bytes from the kind's Redis token bucket (``background.consume``). Before starting work of a kind, ask
 ``background.blocked_reason(db, kind)`` (a pause, its transfer window, remote streams; ``None``: go ahead). Jobs do
 this before each item and pause with an ``error`` starting ``Waiting: ``; ``storage.jobs`` resumes them

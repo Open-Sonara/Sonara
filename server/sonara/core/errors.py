@@ -97,6 +97,29 @@ class Conflict(SonaraError):
     status_code, code = 409, "conflict"
 
 
+class ProtectionBlocked(SonaraError):
+    """Sonara Vault couldn't establish the protection an operation requires (§55.20), so the operation didn't run.
+    ``details``: ``operation_id`` (the recorded ``vault_operations`` row) and ``reason``. A ``vault.manage`` holder may
+    retry with an override reason (never from Flow)."""
+
+    status_code, code = 409, "protection_blocked"
+
+    def __init__(self, message: str, *, operation_id: Any, reason: str) -> None:
+        super().__init__(message, details={"operation_id": str(operation_id), "reason": reason})
+        self.operation_id, self.reason = operation_id, reason
+
+
+class ProtectionPending(SonaraError):
+    """The operation needs protection that is being established in the background (a Vault ``protect`` or backup
+    job). ``details``: ``operation_id`` and ``job_id``; retry the request once the job has finished."""
+
+    status_code, code = 409, "protection_pending"
+
+    def __init__(self, message: str, *, operation_id: Any, job_id: Any) -> None:
+        super().__init__(message, details={"operation_id": str(operation_id), "job_id": str(job_id)})
+        self.operation_id, self.job_id = operation_id, job_id
+
+
 class SetupAlreadyCompleted(SonaraError):
     status_code, code = 409, "setup_already_completed"
 

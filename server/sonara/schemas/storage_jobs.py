@@ -268,18 +268,18 @@ class IntegritySummaryOut(_Out):
 # --- background transfers (Phase 34) ------------------------------------------------------------------------------
 
 TransferKind = Literal["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups",
-                       "cache_warming"]  # fmt: skip
+                       "restores", "cache_warming"]  # fmt: skip
 
 
 class BackgroundPauseIn(_In):
-    kinds: list[TransferKind] | None = Field(default=None, max_length=8)
+    kinds: list[TransferKind] | None = Field(default=None, max_length=9)
     until: UTCDateTime | None = None
     until_next_billing_period: bool = False
     reason: str = Field(default="", max_length=300)
 
 
 class BackgroundResumeIn(_In):
-    kinds: list[TransferKind] | None = Field(default=None, max_length=8)
+    kinds: list[TransferKind] | None = Field(default=None, max_length=9)
 
 
 class BackgroundKindOut(_Out):

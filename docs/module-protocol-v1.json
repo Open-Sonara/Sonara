@@ -756,6 +756,70 @@
     "migration.sync_completed": {
       "scope": "user",
       "needs": "library:read"
+    },
+    "vault.backup_started": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.backup_completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.backup_failed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.backup_overdue": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.verification_completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.verification_failed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.restore_test_completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.restore_test_failed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.recovery_point_created": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.recovery_point_expiring": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.retention_threshold_reached": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.backup_quota_reached": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.recovery_objective_violated": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.restore_completed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.restore_failed": {
+      "scope": "system",
+      "needs": "events:subscribe"
+    },
+    "vault.protection_blocked": {
+      "scope": "system",
+      "needs": "events:subscribe"
     }
   },
   "capabilities": {
@@ -1244,7 +1308,8 @@
       "collection": "library:read",
       "quality": "library:read",
       "watch": "library:read",
-      "migration": "session"
+      "migration": "session",
+      "vault": "session"
     },
     "module_channels": {
       "playback": "playback:read",

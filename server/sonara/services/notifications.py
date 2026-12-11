@@ -126,6 +126,18 @@ CATEGORIES: dict[str, Category] = {
             "finished or failed, items waiting for your review, quotas reached and rollbacks.",
             "migration.use",
         ),
+        # Phase 40: Sonara Vault (services/vault/events.py). Administrators (vault.manage): failed and overdue
+        # backups, verification and restore test results, destinations and limits, recovery objectives, protection
+        # blocks; everyone: their own restores and recycle bin entries about to expire. Sent at once for now (the
+        # automation builder adds the severity rules and a digest).
+        Category(
+            "vault",
+            "Backups and recovery",
+            "Backups that failed or are overdue, verification and restore test results, backup destinations and "
+            "limits that need attention, operations stopped by protection rules, your restores and items in your "
+            "recycle bin that will be deleted soon.",
+            "vault.use",
+        ),
         Category(
             "account",
             "Account and security",

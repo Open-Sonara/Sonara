@@ -152,6 +152,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         # indexed lookup while nothing was ever migrated (services/migrate/cleanup.py; jobs are reconciled by the
         # scheduler itself)
         SystemSchedule("migrate.cleanup", 3600),
+        # Sonara Vault (Phase 40): retention, recycle bin expiry, revision trimming, verification and restore-test
+        # scheduling… the steps the Vault modules register (services/vault/maintenance.py; Vault jobs are reconciled
+        # by the scheduler itself, policies have their own schedules)
+        SystemSchedule("vault.maintenance", 86400),
     ]
 
 

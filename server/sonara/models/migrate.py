@@ -502,6 +502,8 @@ class MigrationJournalEntry(UUIDPrimaryKey, Base):
     before: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     change_set_id: Mapped[uuid.UUID | None] = _uuid_fk("metadata_change_sets.id", "SET NULL")
     storage_job_id: Mapped[uuid.UUID | None]  # no foreign key: storage jobs are pruned on their own schedule
+    # Phase 40 (Sonara Vault): the Vault object holding a source file's bytes before a move deleted it.
+    vault_object_id: Mapped[uuid.UUID | None] = _uuid_fk("vault_objects.id", "SET NULL")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     reverted_at: Mapped[datetime | None]
     revert_state: Mapped[str | None] = mapped_column(String(16))

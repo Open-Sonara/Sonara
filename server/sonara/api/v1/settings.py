@@ -45,6 +45,8 @@ _GROUP_PERMISSIONS = {
     "watch": "acquisition.manage",
     # Phase 38 (Sonara Migration): network policy, upload caps, concurrency and retention
     "migration": "migration.manage",
+    # Phase 40 (Sonara Vault): time zone, job concurrency, protection rules, recycle bin and revision retention
+    "vault": "vault.manage",
 }
 
 
@@ -158,6 +160,11 @@ def put_one(
 
         subsonic_config.invalidate()
         dispatch.after_commit(db, subsonic_config.invalidate)
+    if group == "vault":
+        from sonara.services.vault import config as vault_config
+
+        vault_config.invalidate()
+        dispatch.after_commit(db, vault_config.invalidate)
     if group == "flow":
         from sonara.services.flow import intake
 

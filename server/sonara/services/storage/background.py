@@ -72,6 +72,7 @@ KINDS = (
     "fingerprinting",
     "analysis",
     "backups",
+    "restores",
     "cache_warming",
 )
 KIND_LABELS = {
@@ -82,6 +83,7 @@ KIND_LABELS = {
     "fingerprinting": "Fingerprinting and recognition",
     "analysis": "Audio analysis and waveforms",
     "backups": "Backups",
+    "restores": "Restores from backups",
     "cache_warming": "Cache warming (prefetching)",
 }
 # What each kind honours: mbps, max_jobs (durable jobs), window and pause_streams (work that can wait).
@@ -93,6 +95,8 @@ KIND_OPTIONS: dict[str, frozenset[str]] = {
     "fingerprinting": frozenset({"mbps", "window", "pause_streams"}),
     "analysis": frozenset({"mbps", "window", "pause_streams"}),
     "backups": frozenset({"mbps"}),
+    # Phase 40 (Sonara Vault): downloads from backup destinations (restores, verification, restore tests)
+    "restores": frozenset({"mbps"}),
     "cache_warming": frozenset({"mbps", "window", "pause_streams"}),
 }
 # ``media.local_file`` purposes and the kind of background transfer they are.

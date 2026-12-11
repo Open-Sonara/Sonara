@@ -506,6 +506,8 @@ class AudioBackup(UUIDPrimaryKey, Timestamps, Base):
     job_id: Mapped[uuid.UUID | None] = _uuid_fk("quality_jobs.id", "SET NULL")
     restored_at: Mapped[datetime | None]
     deleted_at: Mapped[datetime | None]
+    # Phase 40 (Sonara Vault): a vault-backed backup refers to a verified Vault object instead of its own copy.
+    vault_object_id: Mapped[uuid.UUID | None] = _uuid_fk("vault_objects.id", "SET NULL")
 
     __table_args__ = (
         CheckConstraint(_in("state", BACKUP_STATES), name="state"),

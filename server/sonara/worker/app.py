@@ -24,7 +24,9 @@ logger = logging.getLogger("sonara.worker")
 
 # "flow": Sonara Flow steps and matching, apart from playback and everything else (see services/flow).
 # "migrate": Sonara Migration jobs, long and batched, so they never hold up playback or other work (services/migrate).
-QUEUES = ("interactive", "default", "acquisition", "analysis", "flow", "migrate")
+# "vault": Sonara Vault backups, verification and restores, long and throttled, apart from everything else
+# (services/vault).
+QUEUES = ("interactive", "default", "acquisition", "analysis", "flow", "migrate", "vault")
 
 
 def create_celery() -> Celery:
@@ -39,6 +41,7 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_watch",
             "sonara.worker.tasks_migrate",
             "sonara.worker.tasks_migrate_sync",
+            "sonara.worker.tasks_vault",
         ],
     )
     app.conf.update(
@@ -49,6 +52,7 @@ def create_celery() -> Celery:
             "flow.*": {"queue": "flow"},
             "quality.run": {"queue": "analysis"},
             "migrate.*": {"queue": "migrate"},
+            "vault.*": {"queue": "vault"},
         },
         task_ignore_result=True,
         task_acks_late=True,

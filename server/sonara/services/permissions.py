@@ -43,6 +43,12 @@ PERMISSIONS: Final[dict[str, str]] = {
     "migration settings.",
     "subsonic.use": "Use Subsonic apps: create app passwords and Subsonic API keys and play the library in apps that "
     "speak the OpenSubsonic API.",
+    "vault.use": "Use your recycle bin and revision history and restore your own playlists, preferences and workflows "
+    "(Sonara Vault).",
+    "vault.restore": "Restore library items (recordings, albums, artists, audio files, metadata) from the recycle bin, "
+    "revisions and recovery points, and request library restores.",
+    "vault.manage": "Manage backup policies, destinations, encryption keys, recovery points, retention, verification, "
+    "restore tests, protection rules and permanent deletion (Sonara Vault).",
 }
 
 _ALL = tuple(PERMISSIONS)
@@ -66,6 +72,8 @@ _LIBRARY_MANAGER = (
     "quality.manage",
     "migration.use",
     "subsonic.use",
+    "vault.use",
+    "vault.restore",
 )
 _USER = (
     "library.view",
@@ -77,6 +85,7 @@ _USER = (
     "quality.use",
     "migration.use",
     "subsonic.use",
+    "vault.use",
 )
 _RESTRICTED = ("library.view", "library.stream")
 

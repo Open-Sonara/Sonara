@@ -687,7 +687,7 @@ class StorageProtectionSettings(_Group):
 
 
 TransferKind = Literal["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups",
-                       "cache_warming"]  # fmt: skip
+                       "restores", "cache_warming"]  # fmt: skip
 _CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -1515,6 +1515,107 @@ class MigrationSettings(_Group):
     temp_retention_hours: int = Field(default=24, ge=1, le=24 * 30)
 
 
+# Sonara Vault (Phase 40): the default protection requirement of each protected operation kind (§55.20, decisions
+# §10). Frozen here so the settings model validates without importing the Vault services.
+VAULT_PROTECTION_DEFAULTS: dict[str, str] = {
+    "library_root.remove": "required",
+    "tracks.purge": "required",
+    "audio_file.purge": "required",
+    "duplicates.merge": "best_effort",
+    "inbox.rollback": "required",
+    "inbox.delete_file": "required",
+    "compilations.remove_original": "required",
+    "quality.replace": "required",
+    "storage.delete_source": "required",
+    "library.rewrite_tags": "best_effort",
+    "library.organize": "off",
+    "metadata.merge": "best_effort",
+    "metadata.bulk_edit": "off",
+    "playlist.replace": "best_effort",
+    "migration.import": "best_effort",
+    "user.delete": "required",
+    "flow.replace": "off",
+    "settings.change": "off",
+    "db.upgrade": "required",
+    "collections.cleanup": "best_effort",
+    "privacy.delete": "off",
+}
+ProtectionRequirement = Literal["required", "best_effort", "off"]
+
+
+class VaultSettings(_Group):
+    """Sonara Vault (Phase 40, spec §55). ``timezone``: the zone schedules, retention buckets and reports use when a
+    policy doesn't name its own. At most ``max_concurrent_jobs`` Vault jobs run at once. Protected operations store
+    their media on ``operation_destination_id`` (None: the built-in local destination) and reuse a database point no
+    older than ``operation_point_max_age_min``; operation and upgrade points are kept ``operation_points_days``.
+    ``protection`` overrides the requirement of an operation kind (``required`` blocks the operation when protection
+    fails, ``best_effort`` records the failure and continues, ``off`` protects nothing); kinds left out use
+    ``VAULT_PROTECTION_DEFAULTS``. The recycle bin keeps entries ``recycle_bin_days`` and deletes held files on expiry
+    only when ``recycle_bin_purge_files`` (off: Sonara never deletes audio by default). Revisions are kept
+    ``revision_days``, at most ``revision_max_per_entity`` per entity, one per ``revision_window_min`` unless a change
+    is significant; metadata history is trimmed after ``metadata_history_days`` (0: kept)."""
+
+    timezone: str = Field(default="UTC", max_length=64)
+    max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    operation_destination_id: str | None = Field(default=None, max_length=36)
+    operation_points_days: int = Field(default=30, ge=1, le=3650)
+    operation_point_max_age_min: int = Field(default=60, ge=1, le=24 * 60)
+    protection: dict[str, ProtectionRequirement] = Field(default_factory=dict)
+    recycle_bin_days: int = Field(default=30, ge=1, le=3650)
+    recycle_bin_purge_files: bool = False
+    revision_days: int = Field(default=365, ge=1, le=36500)
+    revision_max_per_entity: int = Field(default=100, ge=1, le=10_000)
+    revision_window_min: int = Field(default=10, ge=0, le=24 * 60)
+    metadata_history_days: int = Field(default=0, ge=0, le=36500)
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("unknown time zone") from None
+        return value
+
+    @field_validator("operation_destination_id")
+    @classmethod
+    def _destination(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return str(uuid.UUID(value))
+        except ValueError:
+            raise ValueError("not a destination id") from None
+
+    @field_validator("protection")
+    @classmethod
+    def _kinds(cls, value: dict[str, str]) -> dict[str, str]:
+        unknown = sorted(set(value) - set(VAULT_PROTECTION_DEFAULTS))
+        if unknown:
+            raise ValueError(f"unknown operation kinds: {', '.join(unknown)}")
+        return value
+
+    def requirement(self, kind: str) -> str:
+        """The requirement in force for an operation kind (the override, else the default)."""
+        return self.protection.get(kind) or VAULT_PROTECTION_DEFAULTS[kind]
+
+
+class VaultRecoveryState(_Group):
+    """Recovery mode after an instance restore (internal; ``services/vault/recovery_mode.py``). While ``active`` the
+    scheduler runs only essential system tasks, Flow starts nothing and acquisitions, automatic actions and outbound
+    deliveries wait until a ``vault.manage`` holder approves production activation. ``checklist`` is the restore
+    checklist (step → {status, message}); ``point_id`` the restored recovery point."""
+
+    active: bool = False
+    point_id: str | None = Field(default=None, max_length=36)
+    restored_at: str | None = None
+    checklist: dict[str, Any] = Field(default_factory=dict)
+    approved_by_id: str | None = Field(default=None, max_length=36)
+    approved_at: str | None = None
+
+
 class InstanceState(_Group):
     """This installation's identity (internal; see ``services/migrate/instance.py``): a random id generated once,
     named in exported migration bundles so an import can tell "from this server" from "from another server" (restored
@@ -1586,6 +1687,7 @@ GROUPS: dict[str, type[_Group]] = {
     "quality": QualitySettings,
     "watch": WatchSettings,
     "migration": MigrationSettings,
+    "vault": VaultSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,
@@ -1601,6 +1703,7 @@ _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "service_keys": ServiceKeyStore,
     "module_directories": ModuleDirectoryStore,
     "instance": InstanceState,
+    "vault_recovery": VaultRecoveryState,
 }
 
 

@@ -41,12 +41,20 @@ def _prepare_storage() -> None:
     master_secret()  # creates the persistent secret key on first start
 
 
+def _prepare_vault() -> None:
+    """Sonara Vault's start-up work after migrations (the built-in destination, registered steps); never fatal."""
+    from sonara.services.vault import bootstrap
+
+    bootstrap.ensure_quietly()
+
+
 def cmd_migrate(_: argparse.Namespace) -> int:
     from sonara.db.migrations import upgrade_to_head, wait_for_database
 
     wait_for_database()
     upgrade_to_head()
     logger.info("database schema is up to date")
+    _prepare_vault()
     return 0
 
 
@@ -62,6 +70,7 @@ def cmd_api(args: argparse.Namespace) -> int:
         upgrade_to_head()
     else:
         wait_for_migrations()
+    _prepare_vault()
     uvicorn.run(
         "sonara.main:create_app",
         factory=True,

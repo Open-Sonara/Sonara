@@ -67,6 +67,14 @@ from sonara.api.v1 import (
     themes,
     tidal_account,
     users,
+    vault_automation,
+    vault_engine,
+    vault_jobs,
+    vault_policies,
+    vault_recovery,
+    vault_recycle,
+    vault_restore,
+    vault_revisions,
     versions,
     videos,
     watch,
@@ -165,6 +173,15 @@ for module in (
     # Phase 39 (Subsonic apps): app passwords and Subsonic API keys (the OpenSubsonic API itself is /rest, outside
     # /api/v1)
     subsonic,
+    # Phase 40 (Sonara Vault): /vault, one router per area (foundation jobs + BE, BP, BR, BD, BV, BS, BA)
+    vault_jobs,
+    vault_engine,
+    vault_policies,
+    vault_recovery,
+    vault_recycle,
+    vault_revisions,
+    vault_restore,
+    vault_automation,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

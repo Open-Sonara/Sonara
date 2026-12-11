@@ -158,6 +158,12 @@ def check_quota(db: Session, location: StorageLocation, size: int) -> None:
                             location_id=location.id)  # fmt: skip
 
 
+def add_used(db: Session, location: StorageLocation, delta: int) -> None:
+    """Count ``delta`` bytes (one object more, or fewer when negative) against a location's usage, for callers that
+    write or delete through the adapter themselves (Sonara Vault's stores)."""
+    _add_used(db, location, delta)
+
+
 def _add_used(db: Session, location: StorageLocation, delta: int) -> None:
     if location.used_bytes is None or not delta:
         return
@@ -181,8 +187,11 @@ def put_file(
     if_none_match: bool = False,
     foreground: bool = False,
     adapter: StorageAdapter | None = None,
+    readback: bool | None = None,
 ) -> CopyResult:
-    """Upload a local file to a location and verify it. Respects read-only locations and quotas."""
+    """Upload a local file to a location and verify it. Respects read-only locations and quotas. ``readback``: read
+    the object back to check its SHA-256 when the provider can't (None: the ``verify_by_readback`` setting; Sonara
+    Vault passes False and verifies on its own schedule)."""
     validate_key(key)
     if location.mode == "read_only":
         raise ReadOnlyLocation(f"The location “{location.name}” is read-only.", location_id=location.id)
@@ -192,9 +201,10 @@ def put_file(
     adapter = adapter or registry.adapter_for(db, location, foreground=foreground)
     info = adapter.write_file(key, path, content_type=content_type, sha256=digest, storage_class=storage_class,
                               if_none_match=if_none_match)  # fmt: skip
+    if readback is None:
+        readback = config.settings(db).verify_by_readback
     try:
-        method = verify(adapter, key, size=size, sha256=digest, info=info,
-                        readback=config.settings(db).verify_by_readback)  # fmt: skip
+        method = verify(adapter, key, size=size, sha256=digest, info=info, readback=readback)
     except ChecksumMismatch:
         with contextlib.suppress(Exception):
             adapter.delete(key)  # never leave a bad copy behind under the expected key

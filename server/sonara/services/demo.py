@@ -50,6 +50,7 @@ RESTRICTED: dict[str, str] = {
     "automations": "Automations (Sonara Flow): creating, changing and running workflows",
     "migration": "Migrations from other music apps (Sonara Migration): connecting sources, uploading exports and "
     "importing or exporting data",
+    "vault": "Sonara Vault: backups, recovery points, the recycle bin, revision history and restores",
 }
 
 

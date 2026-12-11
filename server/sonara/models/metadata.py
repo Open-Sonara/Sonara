@@ -118,6 +118,12 @@ class MetadataChangeSet(UUIDPrimaryKey, Base):
     )
     undone_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Phase 40 (Sonara Vault): the protected operation the edit belonged to (no foreign key: operations are history
+    # of their own), and the change set a field-level restore brought back.
+    operation_id: Mapped[uuid.UUID | None]
+    restored_from_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("metadata_change_sets.id", ondelete="SET NULL")
+    )
 
     __table_args__ = (Index("ix_metadata_change_sets_created_at", "created_at"),)
 

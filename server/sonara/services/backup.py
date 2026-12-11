@@ -59,7 +59,7 @@ from sonara.core.timeutil import utcnow
 from sonara.db.base import Base
 from sonara.models import BackupRecord, StorageLocation, User
 
-__all__ = ["BackupError", "BackupRecord", "Options", "create", "inspect", "restore"]
+__all__ = ["BackupError", "BackupRecord", "Options", "create", "inspect", "restore", "restore_database"]
 
 logger = logging.getLogger(__name__)
 
@@ -433,97 +433,258 @@ def inspect(path: Path) -> Inspection:
     return Inspection(manifest, members)
 
 
-def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str, Any]:
-    """Replace this installation's database (and artwork and secret key, if included) with a backup.
+# Archive limits for restores (the migration reader's checks, sized for backups: a database dump compresses well and
+# artwork may hold many files). gzip can't exceed about 1,032:1, so a higher ratio is a damaged or hostile file.
+_GB = 1024**3
+_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
-    Run it with every Sonara process stopped. Everything currently in the database is dropped.
-    """
-    from alembic import command
+
+def _restore_limits() -> Any:
+    from sonara.services.migrate.archives import Limits
+
+    gb = _GB
+    return Limits(max_members=1_000_000, max_member_bytes=256 * gb, max_total_bytes=4096 * gb, max_ratio=1100)
+
+
+def _check_manifest(info: Inspection) -> tuple[str, dict[str, dict[str, Any]]]:
+    """The archive's revision and tables, checked before anything is touched: a revision this Sonara knows, table
+    and column names that are plain identifiers, and no files a backup doesn't have."""
     from alembic.script import ScriptDirectory
 
     from sonara.db.migrations import alembic_config
-    from sonara.db.session import get_engine
 
-    info = inspect(path)
     manifest = info.manifest
     revision = str(manifest.get("alembic_revision") or "")
-    script = ScriptDirectory.from_config(alembic_config())
-    known = {rev.revision for rev in script.walk_revisions()}
+    known = {rev.revision for rev in ScriptDirectory.from_config(alembic_config()).walk_revisions()}
     if revision not in known:
         raise BackupError(f"the backup's database revision {revision!r} is unknown to this Sonara version "
                           "(made by a newer version?)")  # fmt: skip
-    settings = get_settings()
-    engine = get_engine()
-    tables = {t.name: t for t in _tables()}
-    # Only tables and columns this schema really has, and only the files a backup contains: names from a backup
-    # are never trusted as SQL or as paths. Checked before anything is touched.
+    tables: dict[str, dict[str, Any]] = {}
     for name, spec in (manifest.get("tables") or {}).items():
-        table = tables.get(name)
-        if table is None:
-            raise BackupError(f"the backup has an unknown table {name!r}")
-        if not set(spec.get("columns", [])) <= {c.name for c in table.columns}:
+        if not isinstance(name, str) or not _IDENTIFIER.match(name) or name in _SKIP_TABLES:
+            raise BackupError(f"the backup has an unknown table {str(name)[:80]!r}")
+        columns = spec.get("columns") if isinstance(spec, dict) else None
+        if (
+            not isinstance(columns, list)
+            or not columns
+            or not all(isinstance(c, str) and _IDENTIFIER.match(c) for c in columns)
+        ):
             raise BackupError(f"the backup has unknown columns in {name!r}")
+        tables[name] = {"columns": list(columns), "rows": int(spec.get("rows") or 0)}
     allowed_db = {f"db/{name}.csv" for name in tables}
     for member in info.members:
         if not (member in ("manifest.json", "config", "db", f"config/{SECRET_FILE_NAME}") or member in allowed_db
                 or member == "artwork" or member.startswith("artwork/")):  # fmt: skip
             raise BackupError(f"unexpected file in backup: {member!r}")
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        with tarfile.open(path, mode="r:gz") as archive:
-            archive.extractall(work, members=list(_safe_members(archive)), filter="data")
+    return revision, tables
 
-        engine.dispose()
-        log("Dropping the current schema")
-        with engine.begin() as conn:
-            conn.execute(text("DROP SCHEMA public CASCADE"))
-            conn.execute(text("CREATE SCHEMA public"))
-        log(f"Creating the schema at revision {revision}")
-        cfg = alembic_config()
-        with engine.connect() as conn:
-            cfg.attributes["connection"] = conn
-            command.upgrade(cfg, revision)
-            conn.commit()
 
-        log("Loading tables")
-        raw = engine.raw_connection()
-        try:
-            cursor = raw.cursor()
-            present = [name for name in manifest["tables"] if (work / "db" / f"{name}.csv").is_file()]
-            if present:
-                cursor.execute(
-                    sql.SQL("TRUNCATE {} CASCADE").format(
-                        sql.SQL(", ").join(sql.Identifier(n) for n in present)
-                    )
-                )  # rows the migrations seeded
-            # Some foreign keys form cycles (a track's primary file belongs to the track), so no table order
-            # satisfies them all. Drop them, load everything, and add them back (which re-checks every row).
-            cursor.execute(
-                "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) FROM pg_constraint "
-                "WHERE contype = 'f' AND connamespace = 'public'::regnamespace"
+def _extract(path: Path, target: Path, wanted: Callable[[str], bool]) -> list[str]:
+    """Extract the members ``wanted`` accepts into ``target`` under the archive limits (no links or special files,
+    member and total sizes, compression ratio) after checking there is room for them. Returns their names."""
+    from sonara.core.paths import safe_join
+    from sonara.services.migrate.archives import open_archive
+    from sonara.services.migrate.base import UnreadableFile
+
+    try:
+        with open_archive(path, "tar", limits=_restore_limits()) as archive:
+            members = [m for m in archive.members() if wanted(m.name)]
+            needed = sum(m.size for m in members)
+            free = shutil.disk_usage(target).free
+            if needed + 256 * 1024 * 1024 > free:
+                raise BackupError(f"not enough free space to unpack the backup ({needed / 1024**3:.1f} GB needed "
+                                  f"next to {target.name}, {free / 1024**3:.1f} GB free)")  # fmt: skip
+            for member in members:
+                destination = safe_join(target, member.name)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, destination.open("wb") as out:
+                    shutil.copyfileobj(source, out, 1 << 20)
+            return [m.name for m in members]
+    except UnreadableFile as exc:
+        raise BackupError(exc.message) from exc
+
+
+def _target_url(url: str | None) -> str:
+    return url or get_settings().resolved_database_url
+
+
+def _validate_schema(conn: Any, tables: dict[str, dict[str, Any]]) -> None:
+    """The backup's tables and columns against the schema the migrations just created at its revision."""
+    rows = conn.execute(text(
+        "SELECT table_name, column_name, is_generated FROM information_schema.columns "
+        "WHERE table_schema = 'public'"
+    )).all()  # fmt: skip
+    schema: dict[str, dict[str, bool]] = {}
+    for table_name, column_name, generated in rows:
+        schema.setdefault(table_name, {})[column_name] = generated == "ALWAYS"
+    for name, spec in tables.items():
+        columns = schema.get(name)
+        if columns is None:
+            raise BackupError(f"the backup has an unknown table {name!r}")
+        if not all(c in columns and not columns[c] for c in spec["columns"]):
+            raise BackupError(f"the backup has unknown columns in {name!r}")
+
+
+def _reseed_sequences(cursor: Any) -> int:
+    """Move every identity and serial sequence past the largest value loaded (``setval``)."""
+    cursor.execute(
+        "SELECT c.relname, a.attname, pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname) "
+        "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped "
+        "AND pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname) IS NOT NULL"
+    )
+    found = cursor.fetchall()
+    for table_name, column_name, sequence in found:
+        cursor.execute(
+            sql.SQL("SELECT setval(%s::regclass, COALESCE(m.v, 1), m.v IS NOT NULL) "
+                    "FROM (SELECT max({}) AS v FROM {}) m").format(
+                sql.Identifier(column_name), sql.Identifier(table_name)),
+            (sequence,),
+        )  # fmt: skip
+    return len(found)
+
+
+def restore_database(
+    archive_path: Path,
+    *,
+    url: str | None = None,
+    log: Callable[[str], None] = print,
+    upgrade: bool = True,
+) -> dict[str, Any]:
+    """Replace the database at ``url`` (default: this installation's) with a backup archive's, with its own engine.
+
+    1. the manifest is checked (known revision, identifier names, expected files) and the ``db/`` tables are
+       extracted under the archive limits into ``<SONARA_BACKUP_DIR>/vault/work/``;
+    2. in **one transaction** on the target: the ``public`` schema is dropped and created at the archive's revision
+       by the migrations, the archive's tables and columns are validated against ``information_schema`` (a mismatch
+       rolls everything back, so nothing was written), the tables are truncated, foreign keys dropped, every table
+       loaded with ``COPY`` (row counts checked against the manifest), foreign keys re-added (re-checking every row),
+       and every identity/serial sequence moved past the loaded values; then committed;
+    3. with ``upgrade``, the database is migrated to head (under the migration advisory lock).
+
+    Holds the migration advisory lock throughout. The caller makes sure nothing else uses the target (the live
+    database: every Sonara process stopped). Returns ``{"alembic_revision", "revision", "tables": {name: rows},
+    "sequences", "manifest"}``; raises ``BackupError`` with a safe message."""
+    from alembic import command
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    from sonara.db.migrations import _MIGRATION_LOCK_KEY, alembic_config
+    from sonara.services.vault import paths as vault_paths
+
+    info = inspect(archive_path)
+    revision, tables = _check_manifest(info)
+    target_url = _target_url(url)
+    engine = create_engine(target_url, poolclass=NullPool)
+    loaded: dict[str, int] = {}
+    try:
+        with vault_paths.scratch("restore-db") as work:
+            present = set(
+                _extract(archive_path, work, lambda name: name.startswith("db/") and name.endswith(".csv"))
             )
-            foreign_keys = cursor.fetchall()
-            for table_name, constraint, _definition in foreign_keys:
-                cursor.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
-                    sql.SQL(table_name), sql.Identifier(constraint)))  # fmt: skip
-            for name in [t for t in tables if t in present]:
-                columns = manifest["tables"][name]["columns"]
-                statement = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT csv)").format(
-                    sql.Identifier(name), sql.SQL(", ").join(sql.Identifier(c) for c in columns)
-                )
-                with (work / "db" / f"{name}.csv").open("rb") as source, cursor.copy(statement) as copy:
-                    while block := source.read(1 << 20):
-                        copy.write(block)
-            for table_name, constraint, definition in foreign_keys:  # from pg_catalog, not the backup
-                cursor.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
-                    sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
-            raw.commit()
-        except BaseException:
-            raw.rollback()
-            raise
-        finally:
-            raw.close()
+            with engine.connect() as conn:
+                conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _MIGRATION_LOCK_KEY})
+                conn.commit()
+                try:
+                    log("Dropping the current schema")
+                    conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+                    conn.execute(text("CREATE SCHEMA public"))
+                    log(f"Creating the schema at revision {revision}")
+                    cfg = alembic_config(target_url)
+                    cfg.attributes["connection"] = conn
+                    command.upgrade(cfg, revision)
+                    _validate_schema(conn, tables)
+                    log("Loading tables")
+                    driver = conn.connection.driver_connection
+                    assert isinstance(driver, psycopg.Connection)
+                    cursor = driver.cursor()
+                    names = [n for n in tables if f"db/{n}.csv" in present]
+                    if names:  # rows the migrations seeded
+                        cursor.execute(sql.SQL("TRUNCATE {} CASCADE").format(
+                            sql.SQL(", ").join(sql.Identifier(n) for n in names)))  # fmt: skip
+                    # Some foreign keys form cycles (a track's primary file belongs to the track), so no table order
+                    # satisfies them all: drop them, load everything, add them back (which re-checks every row).
+                    cursor.execute(
+                        "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE contype = 'f' AND connamespace = 'public'::regnamespace"
+                    )
+                    foreign_keys = cursor.fetchall()
+                    for table_name, constraint, _definition in foreign_keys:
+                        cursor.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                            sql.SQL(table_name), sql.Identifier(constraint)))  # fmt: skip
+                    for name in names:
+                        statement = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT csv)").format(
+                            sql.Identifier(name),
+                            sql.SQL(", ").join(sql.Identifier(c) for c in tables[name]["columns"]),
+                        )
+                        with (
+                            (work / "db" / f"{name}.csv").open("rb") as source,
+                            cursor.copy(statement) as copy,
+                        ):
+                            while block := source.read(1 << 20):
+                                copy.write(block)
+                        loaded[name] = cursor.rowcount
+                        if loaded[name] != tables[name]["rows"]:
+                            raise BackupError(f"the backup's {name!r} table has {loaded[name]} rows where its "
+                                              f"manifest says {tables[name]['rows']}; the file is damaged")  # fmt: skip
+                    for table_name, constraint, definition in foreign_keys:  # from pg_catalog, not the backup
+                        cursor.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                            sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
+                    sequences = _reseed_sequences(cursor)
+                    conn.commit()
+                    log(f"Loaded {sum(loaded.values())} rows into {len(loaded)} tables")
+                    current = revision
+                    if upgrade:
+                        log("Migrating to the current version")
+                        cfg = alembic_config(target_url)
+                        cfg.attributes["connection"] = conn
+                        command.upgrade(cfg, "head")
+                        conn.commit()
+                        current = str(conn.execute(text("SELECT version_num FROM alembic_version")).scalar())
+                        conn.commit()
+                except BaseException:
+                    conn.rollback()
+                    raise
+                finally:
+                    conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _MIGRATION_LOCK_KEY})
+                    conn.commit()
+    except BackupError:
+        raise
+    except psycopg.Error as exc:
+        raise BackupError(
+            f"the database couldn't be restored: {str(exc).strip().splitlines()[0][:300]}"
+        ) from exc
+    except Exception as exc:
+        original = getattr(exc, "orig", None)
+        if isinstance(original, psycopg.Error):
+            message = str(original).strip().splitlines()[0][:300]
+            raise BackupError(f"the database couldn't be restored: {message}") from exc
+        raise
+    finally:
+        engine.dispose()
+    return {"alembic_revision": revision, "revision": current, "tables": loaded, "sequences": sequences,
+            "manifest": info.manifest}  # fmt: skip
 
+
+def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str, Any]:
+    """Replace this installation's database (and artwork and secret key, if included) with a backup.
+
+    Run it with every Sonara process stopped. Everything currently in the database is dropped. The database part is
+    :func:`restore_database`; the secret key and artwork are unpacked first (so a damaged archive stops before the
+    database is touched) and put back after it.
+    """
+    from sonara.db.migrations import upgrade_to_head
+    from sonara.db.session import get_engine
+    from sonara.services.vault import paths as vault_paths
+
+    info = inspect(path)
+    _check_manifest(info)
+    settings = get_settings()
+    engine = get_engine()
+    with vault_paths.scratch("restore-files") as work:
+        _extract(path, work, lambda name: name == f"config/{SECRET_FILE_NAME}" or name.startswith("artwork/"))
+        engine.dispose()  # pooled connections would hold locks on the tables being dropped
+        restore_database(path, log=log, upgrade=False)
         if (work / "config" / SECRET_FILE_NAME).is_file():
             target = settings.resolved_config_dir / SECRET_FILE_NAME
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -542,8 +703,6 @@ def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str
     # Pooled connections may hold prepared statements for the dropped tables.
     engine.dispose()
     log("Migrating to the current version")
-    from sonara.db.migrations import upgrade_to_head
-
     upgrade_to_head()
     engine.dispose()
-    return manifest
+    return info.manifest

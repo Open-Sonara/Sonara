@@ -262,6 +262,24 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "migration.rollback_started": ("user", "library:read"),
     "migration.rollback_completed": ("user", "library:read"),
     "migration.sync_completed": ("user", "library:read"),
+    # Phase 40 (Sonara Vault, services/vault/registry.py EVENTS): instance-wide, payloads without paths, object
+    # names, URLs or key ids
+    "vault.backup_started": ("system", "events:subscribe"),
+    "vault.backup_completed": ("system", "events:subscribe"),
+    "vault.backup_failed": ("system", "events:subscribe"),
+    "vault.backup_overdue": ("system", "events:subscribe"),
+    "vault.verification_completed": ("system", "events:subscribe"),
+    "vault.verification_failed": ("system", "events:subscribe"),
+    "vault.restore_test_completed": ("system", "events:subscribe"),
+    "vault.restore_test_failed": ("system", "events:subscribe"),
+    "vault.recovery_point_created": ("system", "events:subscribe"),
+    "vault.recovery_point_expiring": ("system", "events:subscribe"),
+    "vault.retention_threshold_reached": ("system", "events:subscribe"),
+    "vault.backup_quota_reached": ("system", "events:subscribe"),
+    "vault.recovery_objective_violated": ("system", "events:subscribe"),
+    "vault.restore_completed": ("system", "events:subscribe"),
+    "vault.restore_failed": ("system", "events:subscribe"),
+    "vault.protection_blocked": ("system", "events:subscribe"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

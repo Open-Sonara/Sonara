@@ -30,8 +30,11 @@ EVENT_STREAM = "events"
 # credentials of other services, imports other people's data and approves destructive steps: signed-in sessions only
 # (decisions MX11). The rules below don't cover /migration either; this keeps it so if one ever grows a prefix.
 # Phase 39: Subsonic app passwords and keys are credentials too (signed-in sessions only).
+# Phase 40: Sonara Vault (backups, recovery keys, restores, the recycle bin and revisions) answers signed-in sessions
+# only: an API key never reaches it.
 DENIED: tuple[re.Pattern[str], ...] = tuple(
-    re.compile(pattern) for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)")
+    re.compile(pattern)
+    for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)", r"^/vault(/|$)")
 )
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(

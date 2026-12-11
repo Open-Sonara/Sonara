@@ -33,7 +33,9 @@ if TYPE_CHECKING:
 
 # audio_files.status. "retired" (Phase 36): an asset Sonara Quality replaced. Never primary, never scanned as
 # present, never streamed; its bytes live in a backup copy (audio_backups).
-AUDIO_FILE_STATUSES = ("present", "missing", "unreadable", "retired")
+# "trashed" (Phase 40): the file is held by Sonara Vault's recycle bin (``services/vault/recycle.py``) until it is
+# restored or purged.
+AUDIO_FILE_STATUSES = ("present", "missing", "unreadable", "retired", "trashed")
 # Phase 36 vocabularies of audio_files (frozen copies in migration 0067; sonara.models.quality re-exports them)
 LOSSLESS_BASES = ("codec", "header", "decoded")
 INTEGRITY_STATUSES = ("unknown", "ok", "warnings", "failed", "unavailable")
@@ -240,6 +242,11 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
     # Phase 35: null means Sonara Collections hasn't checked this track against expected recordings since it arrived
     # or its identity changed (the batched collections.reconcile pass picks these up).
     collections_checked_at: Mapped[datetime | None]
+    # Phase 40 (Sonara Vault): a track in the recycle bin (``services/vault/recycle.py``); null for every other track.
+    # The bin entry keeps what is needed to restore it.
+    deleted_at: Mapped[datetime | None]
+    deleted_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    deleted_reason: Mapped[str | None] = mapped_column(Text)
 
     album: Mapped[Album | None] = relationship(lazy="joined")
     artist_links: Mapped[list[TrackArtist]] = relationship(
@@ -268,6 +275,7 @@ class Track(UUIDPrimaryKey, Timestamps, Base):
         Index(
             "ix_tracks_collections_unchecked", "id", postgresql_where=text("collections_checked_at IS NULL")
         ),
+        Index("ix_tracks_deleted", "deleted_at", postgresql_where=text("deleted_at IS NOT NULL")),
         Index("ix_tracks_search_vector", "search_vector", postgresql_using="gin"),
         Index(
             "ix_tracks_search_trgm",
