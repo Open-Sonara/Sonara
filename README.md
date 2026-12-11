@@ -62,6 +62,7 @@ Scan and stream your own collection, bring your playlists over from other servic
 **Listen**
 - A persistent player with gapless playback, crossfade, loudness normalization, an equalizer and on-demand transcoding.
 - Synchronized lyrics, a queue you can reorder, a full-screen player and Sonara Connect to move playback between your devices.
+- Works with Subsonic and OpenSubsonic apps (Symfonium, Amperfy, Feishin and others) through app passwords made just for them.
 - Installable on phones and desktops, with downloads for offline listening.
 
 **Organize**

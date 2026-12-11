@@ -273,8 +273,16 @@ Bringing music, playlists, history and settings from other music apps, servers a
 - Playlists with their order and duplicates, smart playlists translated rule by rule, favorites, ratings and follows in bulk, listening history and play counts without double counting or made-up listening time, imported-history preferences, and coverage notes in Statistics and Rewind.
 - The Migration center: a step-by-step wizard, account mapping with claim links, the review queue, measured progress, follow-up automation, imported monitoring and Lidarr quality profiles started only after review, exports and Sonara migration bundles, rollback with a preview, reports, incremental and scheduled synchronization, the cutover checklist, plan templates and Sonara Flow actions.
 
+## Phase 39 — Subsonic apps
+Listening in Subsonic and OpenSubsonic apps on phones, desktops and speakers (Symfonium, Amperfy, Feishin, Supersonic, DSub, play:Sub and others) through an OpenSubsonic-compatible API at `/rest`, over the library, playlists, favorites, ratings, history and play queue Sonara already has.
+- App passwords and API keys made only for Subsonic apps, shown once and stored encrypted; never the account password or Sonara API keys. The `subsonic.use` permission, a server switch, token sign-in that older apps need and an administrator can turn off, throttled failed sign-ins and audits.
+- Browsing by folders and by tags, album lists, artists with their information, similar artists and top songs, genres, random songs, search (also the empty search apps use to sync offline), cover art, the scan status and starting a scan; each person's content restrictions apply everywhere.
+- Streaming and downloads under the website's rules (transcoding to a format and bit rate, starting part-way, storage allowances and protection), stored lyrics with synchronized lines and word timings, and plays reported as Sonara listening history without double counting.
+- Playlists, favorites, ratings, bookmarks, what's playing now and the play queue, which is the same queue as Sonara's own players, so listening moves between an app and the website.
+- Subsonic apps pages in the settings: a person's app passwords and API keys with the address and username to type, and for administrators the server's switches and everyone's credentials.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
 ## After 1.0
-OpenSubsonic API compatibility, ListenBrainz/Last.fm scrobbling, Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30; it shows what’s playing in the person’s Discord status, also for the web player, since a web page can’t reach the Discord app itself).
+ListenBrainz/Last.fm scrobbling, Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30; it shows what’s playing in the person’s Discord status, also for the web player, since a web page can’t reach the Discord app itself).
