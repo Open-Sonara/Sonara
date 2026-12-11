@@ -1333,3 +1333,9 @@ Three pairs refer to each other (jobs and restores, jobs and restore tests, oper
 - The notification category `vault` and the background transfer kind `restores` (`storage_background`) are new values in existing columns.
 
 Existing data: nothing is rewritten. The downgrade drops the twenty tables, the columns and the permissions (with their role grants), turns `trashed` audio files back into `missing`, and removes the `vault` notifications, the `vault` category from webhooks and muted categories, and the `restores` transfer kind from the background transfer settings.
+
+### Migration 0090 (Vault automation)
+
+Migration 0090 (`down_revision` 0083) changes two check constraints and nothing else: `vault_operations.kind` also allows `flow.checkpoint` (a workflow's own recovery point, recorded by the Flow step “Create operation recovery point” and never guarded), and `vault_jobs.kind` also allows `rollback` (putting a protected operation's rows and files back when there are too many files to do it in the request). The new values are frozen copies in the migration. The downgrade deletes the `rollback` jobs and the `flow.checkpoint` operations first, so the old constraints hold.
+
+The settings group `vault` (`system_settings`) gains `notification_min_severity` (`info`), `digest_frequency` (`off`) and `weekly_report` (true), with their defaults when absent; a person's own Vault severity threshold is the key `vault_notifications` in `user_preferences.preferences` (with when their last Vault digest was sent), and their digest frequency the existing per-category notification frequency. `vault_reports.origin` is `manual`, `schedule`, `flow` or `system`. No other table or column changes.
