@@ -57,6 +57,7 @@ redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign
 from sonara.core.redis import get_redis  # noqa: E402
 from tests.module_storage import loopback, storage_module  # noqa: E402, F401 - module storage adapter fixtures
 from tests.storage_helpers import moto_s3, moto_server  # noqa: E402, F401 - Sonara Storage fixtures
+from tests.vault_helpers import vault_dir  # noqa: E402, F401 - Sonara Vault fixtures
 
 PRESERVED_TABLES = {"alembic_version", "permissions", "roles", "role_permissions"}
 # Seeded by migrations but changed by tests: snapshotted after migrating and restored after each test.
@@ -141,6 +142,15 @@ def _forget_service_keys() -> None:
 def _forget_subsonic_settings() -> None:
     """The subsonic settings group is cached per process for a few seconds: each test reads its own."""
     from sonara.services.subsonic import config
+
+    config.invalidate()
+
+
+@pytest.fixture(autouse=True)
+def _forget_vault_settings() -> None:
+    """The vault settings group and recovery state are cached per process for a few seconds: each test reads its
+    own."""
+    from sonara.services.vault import config
 
     config.invalidate()
 

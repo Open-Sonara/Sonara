@@ -86,6 +86,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "storage.usage_flush",
         "storage.usage_refresh",
         "storage.variants",
+        "vault.maintenance",
         "versions.detect",
         "videos.scan",
         "watch.cleanup",
@@ -119,6 +120,9 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
                         "watch.targets": (600, False)}  # fmt: skip
     # Phase 38: Migration's housekeeping is one indexed lookup while nothing was migrated
     assert (by_name["migrate.cleanup"].interval_seconds, by_name["migrate.cleanup"].enabled) == (3600, True)
+    # Phase 40: Sonara Vault's daily maintenance pass (each step is cheap while the Vault is unused)
+    vault_maintenance = by_name["vault.maintenance"]
+    assert (vault_maintenance.interval_seconds, vault_maintenance.enabled) == (86400, True)
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:
