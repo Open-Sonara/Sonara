@@ -61,7 +61,7 @@ POLICY_PRIORITIES = ("essential", "normal", "low")
 ASSIGNMENT_TARGETS = ("global", "library", "collection", "operation")
 
 JOB_KINDS = ("backup", "verify", "restore", "restore_test", "retention", "gc", "protect", "purge", "trash", "reindex",
-             "sync", "rotate_key", "report")  # fmt: skip
+             "sync", "rotate_key", "report", "rollback")  # fmt: skip
 JOB_STATUSES = ("queued", "running", "waiting", "paused", "completed", "failed", "cancelled")
 JOB_ACTIVE = ("queued", "running", "waiting", "paused")
 JOB_ORIGINS = ("manual", "schedule", "flow", "operation", "cli", "system")
@@ -92,7 +92,7 @@ OPERATION_KINDS = ("library_root.remove", "tracks.purge", "audio_file.purge", "d
                    "inbox.delete_file", "compilations.remove_original", "quality.replace", "storage.delete_source",
                    "library.rewrite_tags", "library.organize", "metadata.merge", "metadata.bulk_edit",
                    "playlist.replace", "migration.import", "user.delete", "flow.replace", "settings.change",
-                   "db.upgrade", "collections.cleanup", "privacy.delete")  # fmt: skip
+                   "db.upgrade", "collections.cleanup", "privacy.delete", "flow.checkpoint")  # fmt: skip
 OPERATION_STATUSES = ("protecting", "protected", "blocked", "overridden", "running", "completed", "failed",
                       "rolled_back")  # fmt: skip
 REQUIREMENTS = ("required", "best_effort", "off")

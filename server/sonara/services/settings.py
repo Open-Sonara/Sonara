@@ -1539,6 +1539,7 @@ VAULT_PROTECTION_DEFAULTS: dict[str, str] = {
     "db.upgrade": "required",
     "collections.cleanup": "best_effort",
     "privacy.delete": "off",
+    "flow.checkpoint": "off",  # a workflow's "create operation recovery point" step: recorded, never guarded
 }
 ProtectionRequirement = Literal["required", "best_effort", "off"]
 
