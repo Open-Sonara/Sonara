@@ -272,6 +272,7 @@ def _queue_row(db: Session, user: User) -> PlaybackQueue:
 
 def get_queue(db: Session, user: User) -> QueueState:
     queue = _queue_row(db, user)
+    # one row per entry: a song queued twice is listed twice (no unique(): Track's joined loads are many-to-one)
     tracks = list(
         db.scalars(
             select(Track)
@@ -279,7 +280,7 @@ def get_queue(db: Session, user: User) -> QueueState:
             .where(PlaybackQueueEntry.user_id == user.id, Track.available.is_(True))
             .options(selectinload(Track.artist_links))
             .order_by(PlaybackQueueEntry.position)
-        ).unique()
+        )
     )
     if tracks and queue.current_index >= len(tracks):
         queue.current_index = len(tracks) - 1
@@ -407,10 +408,12 @@ def record_event(
     context_id: uuid.UUID | None = None,
     network: str | None = None,
     client_cached: bool | None = None,
+    device_label: str | None = None,
 ) -> EventOutcome:
     """Record a listening event. ``network`` (``local``/``remote``, from the client's address) and ``client_cached``
     (the client played its own cached copy, as it says) go into the playback events' payloads for Sonara Flow; they're
-    left out when unknown."""
+    left out when unknown. ``device_label``: what played it, kept on a new event (the Subsonic app's name; Sonara's own
+    players leave it empty)."""
     from sonara.services.storage import enforce
 
     # Phase 34: a playback report keeps the device's stream lease alive (ends it with the play); cheap, never raises
@@ -444,6 +447,7 @@ def record_event(
             duration_ms=duration,
             context_type=context_type,
             context_id=context_id,
+            device_label=(device_label.strip()[:120] or None) if device_label else None,
         )
         .on_conflict_do_nothing(index_elements=[ListeningEvent.user_id, ListeningEvent.client_event_id])
     )

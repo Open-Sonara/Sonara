@@ -148,6 +148,12 @@ def _hidden(db: Session, track: Track, row: PublicProfile | None) -> bool:
     return bool(hidden and (set(role_ids(track, "primary")) | set(role_ids(track, "featured"))) & hidden)
 
 
+def hidden_publicly(db: Session, track: Track, row: PublicProfile | None) -> bool:
+    """Whether public views leave ``track`` out for this profile (explicit tracks when it hides them, hidden
+    artists). Subsonic's ``getNowPlaying`` applies it to other people's playback (Phase 39)."""
+    return _hidden(db, track, row)
+
+
 # --- now playing --------------------------------------------------------------------------------------------------
 
 
