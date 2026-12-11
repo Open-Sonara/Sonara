@@ -289,6 +289,10 @@ import type {
   DiscoverySources,
   RecordingVideos,
   ModuleRegistry,
+  MeSubsonic,
+  SubsonicAdminCredential,
+  SubsonicCredentialCreated,
+  SubsonicCredentialKind,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -1232,6 +1236,22 @@ export const themesApi = {
   install: (theme: unknown) => api.post<{ action: "installed" | "updated"; theme: Theme }>("/themes", { theme }),
   setEnabled: (id: string, enabled: boolean) => api.patch<Theme>(`/themes/${enc(id)}`, { enabled }),
   remove: (id: string) => api.delete<void>(`/themes/${enc(id)}`),
+};
+
+/**
+ * Phase 39: Subsonic apps. App passwords and Subsonic API keys for apps that speak the OpenSubsonic API (/rest);
+ * signed-in sessions only (refused to Sonara API keys and demo guests). A secret is in `create`'s answer only.
+ */
+export const subsonicApi = {
+  mine: () => api.get<MeSubsonic>("/me/subsonic"),
+  create: (body: { name: string; kind: SubsonicCredentialKind }) => api.post<SubsonicCredentialCreated>("/me/subsonic/credentials", body),
+  /** Revokes a live credential; deletes one already revoked. */
+  revoke: (id: string) => api.delete<void>(`/me/subsonic/credentials/${enc(id)}`),
+  /** Everyone's (users.manage), newest first, revoked ones included. */
+  everyone: (params: { userId?: string; limit?: number; cursor?: string | null } = {}) =>
+    api.get<Paginated<SubsonicAdminCredential>>("/subsonic/credentials", { query: { user_id: params.userId, limit: params.limit, cursor: params.cursor } }),
+  /** Revokes anyone's credential (users.manage); deletes one already revoked. */
+  revokeAny: (id: string) => api.delete<void>(`/subsonic/credentials/${enc(id)}`),
 };
 
 /** Phase 25: themes and templates from the Sonara registry. */

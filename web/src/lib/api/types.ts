@@ -1217,6 +1217,8 @@ export interface SettingsGroups extends AllSettings {
   storage_background: StorageBackgroundSettings;
   /** Phase 34: local networks and stored streaming variants (storage.manage). */
   storage_streaming: StorageStreamingSettings;
+  /** Phase 39: Subsonic apps on /rest and the token sign-in (system.manage). */
+  subsonic: SubsonicSettings;
 }
 
 /** Settings group `subscriptions` (system.manage): the schedule new subscriptions start with. */
@@ -4989,4 +4991,59 @@ export interface Waveform {
   bars: number[];
   count: number;
   duration_ms: number;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 39: Subsonic apps (the OpenSubsonic API at /rest; API.md "Managing app passwords and API keys")
+
+/** `password`: an app password (with the username, in every Subsonic app); `api_key`: a Subsonic API key (`apiKey`, newer OpenSubsonic apps). */
+export type SubsonicCredentialKind = "password" | "api_key";
+
+/** An app password or Subsonic API key, never its secret. */
+export interface SubsonicCredential {
+  id: UUID;
+  kind: SubsonicCredentialKind;
+  name: string;
+  /** The secret's last 4 characters. */
+  hint: string;
+  created_at: ISODateTime;
+  last_used_at: ISODateTime | null;
+  /** The app's name (its `c` parameter) when it was last used. */
+  last_client: string | null;
+  revoked_at: ISODateTime | null;
+}
+
+/** `GET /me/subsonic` (subsonic.use; not for demo guests or API keys). */
+export interface MeSubsonic {
+  /** Subsonic apps are turned on on this server (settings group `subsonic`). */
+  enabled: boolean;
+  /** The older token sign-in (`t` and `s`) is accepted. */
+  token_auth: boolean;
+  username: string;
+  /** SONARA_PUBLIC_URL, or null: use the website's own address. */
+  server_url: string | null;
+  /** Newest first, revoked ones included until deleted. */
+  credentials: SubsonicCredential[];
+}
+
+/** `POST /me/subsonic/credentials` → 201: the secret is in this answer only. */
+export interface SubsonicCredentialCreated {
+  credential: SubsonicCredential;
+  secret: string;
+}
+
+/** `GET /subsonic/credentials` (users.manage): everyone's, with their owners. */
+export interface SubsonicAdminCredential extends SubsonicCredential {
+  user_id: UUID;
+  username: string;
+  display_name: string;
+  last_ip: string | null;
+}
+
+/** Settings group `subsonic` (system.manage). */
+export interface SubsonicSettings {
+  /** Answer the OpenSubsonic API at /rest; credentials are kept while it's off. */
+  enabled: boolean;
+  /** Accept the token sign-in (md5 of the app password and a salt), which older apps need. */
+  token_auth: boolean;
 }

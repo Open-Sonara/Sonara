@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "./button";
 
-async function copyText(text: string): Promise<boolean> {
+/** Copies `text` to the clipboard (with a fallback for non-secure origins); false when neither way worked. */
+export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);

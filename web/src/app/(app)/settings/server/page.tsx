@@ -8,6 +8,7 @@ import { BackgroundSettingsFields, useSettingsLimits } from "@/components/settin
 import { LibrarySettingsFields } from "@/components/settings/library-settings-fields";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
 import { RequirePermission } from "@/components/settings/settings-nav";
+import { SubsonicCredentialsAdmin, SubsonicSettingsFields } from "@/components/settings/subsonic-admin";
 import { useSettingsGroup } from "@/components/settings/use-settings-group";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -84,7 +85,7 @@ function GroupForm<G extends AnySettingsGroup>({
   );
 }
 
-const TABS = ["audio", "library", "background", "accounts", "matching"] as const;
+const TABS = ["audio", "library", "background", "accounts", "matching", "subsonic"] as const;
 
 function ServerSettings() {
   const limits = useSettingsLimits();
@@ -103,6 +104,7 @@ function ServerSettings() {
           <TabsTrigger value="background" className="flex-none">Background</TabsTrigger>
           <TabsTrigger value="accounts" className="flex-none">Accounts</TabsTrigger>
           <TabsTrigger value="matching" className="flex-none">Matching</TabsTrigger>
+          <TabsTrigger value="subsonic" className="flex-none">Subsonic apps</TabsTrigger>
         </TabsList>
         <TabsContent value="audio">
           <GroupForm
@@ -142,6 +144,17 @@ function ServerSettings() {
         </TabsContent>
         <TabsContent value="accounts">
           <GroupForm group="accounts" title="Accounts" description="Who can create an account on this server." Fields={AccountSettingsFields} />
+        </TabsContent>
+        <TabsContent value="subsonic">
+          <div className="grid gap-5">
+            <GroupForm
+              group="subsonic"
+              title="Subsonic apps"
+              description="Apps that speak the Subsonic or OpenSubsonic API (those made for Subsonic, Airsonic or Navidrome) can play the library. Changes apply within seconds."
+              Fields={SubsonicSettingsFields}
+            />
+            <SubsonicCredentialsAdmin />
+          </div>
         </TabsContent>
       </Tabs>
     </div>

@@ -151,4 +151,7 @@ export const queryKeys = {
   spotifyPlaylists: ["integrations", "spotify", "playlists"] as const,
   tidalStatus: ["integrations", "tidal", "status"] as const,
   tidalPlaylists: ["integrations", "tidal", "playlists"] as const,
+  // Phase 39: Subsonic apps
+  subsonic: ["me", "subsonic"] as const,
+  subsonicAdmin: ["subsonic", "credentials"] as const,
 };
