@@ -51,7 +51,11 @@ export default function config(phase: string): NextConfig {
     },
     async rewrites() {
       if (!isDevServer) return [];
-      return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
+      return [
+        { source: "/api/:path*", destination: `${apiUrl}/api/:path*` },
+        // Subsonic apps (Phase 39): the OpenSubsonic API, routed to the server by the gateway in production
+        { source: "/rest/:path*", destination: `${apiUrl}/rest/:path*` },
+      ];
     },
   };
 }

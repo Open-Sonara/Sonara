@@ -8,10 +8,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.types import Receive, Scope, Send
 
 from sonara import __version__
 from sonara.api.connect_ws import router as connect_router
 from sonara.api.events_api import router as events_router
+from sonara.api.subsonic import router as subsonic_router
 from sonara.api.v1 import router as v1_router
 from sonara.core.config import get_settings
 from sonara.core.errors import install_error_handlers
@@ -37,6 +39,17 @@ def _system_started() -> None:
         logger.debug("system.started was not announced", exc_info=True)
 
 
+class _ApiCORSMiddleware(CORSMiddleware):
+    """``SONARA_CORS_ORIGINS`` for Sonara's own API. ``/rest`` (Subsonic apps, which run on any origin and never use
+    cookies there) answers CORS itself with ``Access-Control-Allow-Origin: *``."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and (scope["path"] == "/rest" or scope["path"].startswith("/rest/")):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
@@ -60,7 +73,7 @@ def create_app() -> FastAPI:
 
     if settings.cors_origins:
         app.add_middleware(
-            CORSMiddleware,
+            _ApiCORSMiddleware,
             allow_origins=settings.cors_origins,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -88,4 +101,5 @@ def create_app() -> FastAPI:
     app.include_router(v1_router)
     app.include_router(connect_router)  # /ws/connect
     app.include_router(events_router)  # /api/v1/ws and /api/v1/events
+    app.include_router(subsonic_router)  # /rest (Subsonic apps, Phase 39)
     return app

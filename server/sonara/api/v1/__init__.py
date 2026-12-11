@@ -62,6 +62,7 @@ from sonara.api.v1 import (
     storage_reports,
     storage_streaming,
     subscriptions,
+    subsonic,
     system,
     themes,
     tidal_account,
@@ -161,6 +162,9 @@ for module in (
     migrate_library,
     migrate_automation,
     migrate_portable,
+    # Phase 39 (Subsonic apps): app passwords and Subsonic API keys (the OpenSubsonic API itself is /rest, outside
+    # /api/v1)
+    subsonic,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

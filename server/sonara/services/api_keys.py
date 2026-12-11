@@ -29,7 +29,10 @@ EVENT_STREAM = "events"
 # Paths no API key ever reaches, whatever a later rule says (checked first). Phase 38: Sonara Migration handles
 # credentials of other services, imports other people's data and approves destructive steps: signed-in sessions only
 # (decisions MX11). The rules below don't cover /migration either; this keeps it so if one ever grows a prefix.
-DENIED: tuple[re.Pattern[str], ...] = (re.compile(r"^/migration(/|$)"),)
+# Phase 39: Subsonic app passwords and keys are credentials too (signed-in sessions only).
+DENIED: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern) for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)")
+)
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
     (re.compile(pattern), read, write)

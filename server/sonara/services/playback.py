@@ -313,7 +313,9 @@ def replace_queue(
     context_type: str | None,
     context_id: uuid.UUID | None,
     expected_version: int | None,
+    changed_by: str | None = None,
 ) -> QueueState:
+    """Replace the queue. ``changed_by``: the Subsonic app saving it (``c``); None for Sonara's own players."""
     _validate_state(repeat_mode, context_type)
     if len(track_ids) > MAX_QUEUE:
         raise ValidationFailed({"track_ids": [f"the queue can hold at most {MAX_QUEUE} tracks"]})
@@ -333,6 +335,7 @@ def replace_queue(
     queue.repeat_mode = repeat_mode
     queue.context_type = context_type
     queue.context_id = context_id
+    queue.changed_by = changed_by[:64] if changed_by else None
     queue.version += 1
     db.flush()
     return get_queue(db, user)
@@ -344,7 +347,9 @@ def update_queue_state(
     *,
     fields: dict[str, object],
     expected_version: int | None,
+    changed_by: str | None = None,
 ) -> QueueState:
+    """Change the queue's state. ``changed_by``: the Subsonic app saving it (``c``); None for Sonara's own players."""
     _validate_state(fields.get("repeat_mode"), None)  # type: ignore[arg-type]
     state = get_queue(db, user)
     queue = state.queue
@@ -365,6 +370,7 @@ def update_queue_state(
         queue.shuffle = bool(fields["shuffle"])
     if "repeat_mode" in fields:
         queue.repeat_mode = str(fields["repeat_mode"])
+    queue.changed_by = changed_by[:64] if changed_by else None
     if set(fields) - {"position_ms"}:
         queue.version += 1  # saving the playback position alone doesn't count as a change to the queue
     db.flush()
