@@ -3,9 +3,10 @@ some library folders.
 
 They're enforced centrally: when a restricted user is authenticated, their request's database session gets
 loader criteria for tracks, albums and artists, so every ORM query in that request (browsing, search,
-playlists, the queue, streaming, statistics, recommendations) only sees permitted music. Albums and artists
-are visible when at least one of their tracks is. A virtual track (a part of a compilation, with no file of its own)
-is in a library folder when its source track's file is.
+playlists, the queue, streaming, statistics, recommendations) only sees permitted music. Albums are visible
+when at least one of their tracks is; artists when they're credited on such a track or are the album artist of such
+an album. A virtual track (a part of a compilation, with no file of its own) is in a library folder when its source
+track's file is.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, event, or_, select
+from sqlalchemy import and_, event, or_, select, union_all
 from sqlalchemy.orm import ORMExecuteState, Session, aliased, with_loader_criteria
 
 from sonara.core.errors import ValidationFailed
@@ -107,6 +108,7 @@ _TA = aliased(TrackArtist, name="visible_credit")
 # Core (not ORM) on purpose: the loader criteria never apply to these, so the check can't recurse into itself.
 _VIRTUAL = VirtualTrack.__table__
 _SOURCE = Track.__table__.alias("visible_source")
+_ALBUMS = Album.__table__.alias("visible_album")
 
 
 def _in_roots(track: Any, roots: list[uuid.UUID]) -> Any:
@@ -164,29 +166,44 @@ def _album_criteria(r: Restrictions) -> Callable[[Any], Any]:
 
 
 def _artist_criteria(r: Restrictions) -> Callable[[Any], Any]:
+    # Credited on a permitted track, or the album artist of an album with one (an album credited to "Various
+    # Artists" shows its album artist although no track credits it). One IN over a UNION ALL, which the planner
+    # turns into a single semi-join (two ORed EXISTS would be checked row by row).
     roots = list(r.library_root_ids)
     if r.hide_explicit and roots:
-        return lambda cls: (
-            select(_T.id)
-            .join(_TA, _TA.track_id == _T.id)
-            .where(_TA.artist_id == cls.id, _T.explicit.isnot(True), _in_roots(_T, roots))
-            .correlate_except(_T, _TA)
-            .exists()
+        return lambda cls: cls.id.in_(
+            union_all(
+                select(_TA.artist_id)
+                .join(_T, _T.id == _TA.track_id)
+                .where(_T.explicit.isnot(True), _in_roots(_T, roots))
+                .correlate(None),
+                select(_ALBUMS.c.album_artist_id)
+                .join(_T, _T.album_id == _ALBUMS.c.id)
+                .where(_T.explicit.isnot(True), _in_roots(_T, roots))
+                .correlate(None),
+            )
         )
     if r.hide_explicit:
-        return lambda cls: (
-            select(_T.id)
-            .join(_TA, _TA.track_id == _T.id)
-            .where(_TA.artist_id == cls.id, _T.explicit.isnot(True))
-            .correlate_except(_T, _TA)
-            .exists()
+        return lambda cls: cls.id.in_(
+            union_all(
+                select(_TA.artist_id)
+                .join(_T, _T.id == _TA.track_id)
+                .where(_T.explicit.isnot(True))
+                .correlate(None),
+                select(_ALBUMS.c.album_artist_id)
+                .join(_T, _T.album_id == _ALBUMS.c.id)
+                .where(_T.explicit.isnot(True))
+                .correlate(None),
+            )
         )
-    return lambda cls: (
-        select(_T.id)
-        .join(_TA, _TA.track_id == _T.id)
-        .where(_TA.artist_id == cls.id, _in_roots(_T, roots))
-        .correlate_except(_T, _TA)
-        .exists()
+    return lambda cls: cls.id.in_(
+        union_all(
+            select(_TA.artist_id).join(_T, _T.id == _TA.track_id).where(_in_roots(_T, roots)).correlate(None),
+            select(_ALBUMS.c.album_artist_id)
+            .join(_T, _T.album_id == _ALBUMS.c.id)
+            .where(_in_roots(_T, roots))
+            .correlate(None),
+        )
     )
 
 
