@@ -82,11 +82,16 @@ WAIT = Field("wait", "Wait until it finishes", "boolean", default=False, express
 WAIT_FOR = Field("wait_timeout", "Give up waiting after", "duration", default=3600, min=60, max=MAX_WAIT_S,
                  expressions=False, show_if={"field": "wait", "equals": True})  # fmt: skip
 JOB_PRODUCES = (Produced("job_id", "text", "Vault job id"), Produced("status", "text", "Job status"),
+                Produced("point_id", "text", "Recovery point (once the job has one)"),
                 Produced("result", "object", "Result (when waited for)"))  # fmt: skip
 CONDITION_PORTS = (Port("true", "True"), Port("false", "False"))
 
 
 # --- helpers ------------------------------------------------------------------------------------------------------
+
+
+def _point_of(job: VaultJob) -> str | None:
+    return str(job.point_id) if job.point_id is not None else None
 
 
 def _actor_id(ctx: RunContext) -> uuid.UUID | None:
@@ -186,7 +191,7 @@ class _JobAction(_Action):
     lease_s = 900
 
     def finish(self, ctx: RunContext, config: dict[str, Any], job: VaultJob, **extra: Any) -> NodeResult:
-        ref = {"job_id": str(job.id), "status": job.status}
+        ref = {"job_id": str(job.id), "status": job.status, "point_id": _point_of(job)}
         if not config.get("wait"):
             return NodeResult(output={**ref, "result": None, **extra})
         timeout = int(float(config.get("wait_timeout") or 3600))
@@ -202,8 +207,8 @@ class _JobAction(_Action):
         if job is None:
             raise StepError("not_found", "The Vault job is gone.", retry=False)
         if job.status in JOB_DONE:
-            return NodeResult(output={**ref, "status": job.status, "result": dict(job.result or {}),
-                                      **(data.get("extra") or {})})  # fmt: skip
+            return NodeResult(output={**ref, "status": job.status, "point_id": _point_of(job) or ref.get("point_id"),
+                                      "result": dict(job.result or {}), **(data.get("extra") or {})})  # fmt: skip
         if job.status in JOB_FAILED:
             raise StepError("job_failed", f"The Vault job ended {job.status}" + (f": {job.error}" if job.error else "."),
                             retry=False)  # fmt: skip

@@ -217,6 +217,22 @@ def test_the_actions(admin: ApiClient, db: Session, vault_dir: Path, monkeypatch
     db.commit()
     step = _act(admin, dispatched, "action.vault.create_backup", policy_id=str(policy.id))
     assert step["state"] == "failed" and step["error"]["code"] == "needs_review"
+    policy.needs_review = False
+    db.commit()
+
+    def finished_backup(db: Session, **kwargs: Any) -> VaultJob:
+        """A job that's already done, so the wait ends at once."""
+        job = jobs.create(db, "backup", origin=kwargs["origin"], enqueue=False)
+        job.status, job.point_id, job.result = "completed", point.id, {"assets": 3}
+        db.flush()
+        return job
+
+    monkeypatch.setattr(engine, "create_point", finished_backup)
+    step = _act(admin, dispatched, "action.vault.create_backup", policy_id=str(policy.id), wait=True)
+    assert step["state"] == "completed", step
+    assert step["output"]["point_id"] == str(point.id) and step["output"]["result"] == {"assets": 3}
+    monkeypatch.setattr(engine, "create_point", lambda db, **kw: calls.append(("create_point", kw)) or jobs.create(
+        db, "backup", origin=kw["origin"], operation_id=kw.get("operation_id"), enqueue=False))  # fmt: skip
 
     step = _act(admin, dispatched, "action.vault.checkpoint", note="Nightly clean-up")
     assert step["state"] == "completed", step
