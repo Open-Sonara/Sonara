@@ -4,7 +4,8 @@ some library folders.
 They're enforced centrally: when a restricted user is authenticated, their request's database session gets
 loader criteria for tracks, albums and artists, so every ORM query in that request (browsing, search,
 playlists, the queue, streaming, statistics, recommendations) only sees permitted music. Albums and artists
-are visible when at least one of their tracks is.
+are visible when at least one of their tracks is. A virtual track (a part of a compilation, with no file of its own)
+is in a library folder when its source track's file is.
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, event, select
+from sqlalchemy import and_, event, or_, select
 from sqlalchemy.orm import ORMExecuteState, Session, aliased, with_loader_criteria
 
 from sonara.core.errors import ValidationFailed
-from sonara.models import Album, Artist, AudioFile, LibraryRoot, Track, TrackArtist, User
+from sonara.models import Album, Artist, AudioFile, LibraryRoot, Track, TrackArtist, User, VirtualTrack
 
 _KEY = "sonara_restrictions"
 
@@ -103,17 +104,45 @@ _T = aliased(Track, name="visible_track")
 _TA = aliased(TrackArtist, name="visible_credit")
 
 
-def _in_roots(column: Any, roots: list[uuid.UUID]) -> Any:
-    return column.in_(select(AudioFile.id).where(AudioFile.library_root_id.in_(roots)).correlate(None))
+# Core (not ORM) on purpose: the loader criteria never apply to these, so the check can't recurse into itself.
+_VIRTUAL = VirtualTrack.__table__
+_SOURCE = Track.__table__.alias("visible_source")
+
+
+def _in_roots(track: Any, roots: list[uuid.UUID]) -> Any:
+    """``track``'s file is in one of ``roots``; for a virtual track (a part of a compilation, with no file of its
+    own), its source track's file is."""
+    files = select(AudioFile.id).where(AudioFile.library_root_id.in_(roots))
+    return or_(
+        track.primary_audio_file_id.in_(files.correlate(None)),
+        track.id.in_(
+            select(_VIRTUAL.c.track_id)
+            .join(_SOURCE, _SOURCE.c.id == _VIRTUAL.c.source_track_id)
+            .where(_SOURCE.c.primary_audio_file_id.in_(files))
+            .correlate(None)
+        ),
+    )
+
+
+def track_clause(r: Restrictions, track: Any) -> Any:
+    """The restriction on tracks written out, for Core statements the loader criteria don't reach. ``track`` is a
+    table, an alias of one or the ORM class (its ``id``, ``explicit`` and ``primary_audio_file_id`` are used)."""
+    cols = getattr(track, "c", track)
+    parts: list[Any] = []
+    if r.hide_explicit:
+        parts.append(cols.explicit.isnot(True))
+    if r.library_root_ids:
+        parts.append(_in_roots(cols, list(r.library_root_ids)))
+    return and_(*parts)
 
 
 def _track_criteria(r: Restrictions) -> Callable[[Any], Any]:
     roots = list(r.library_root_ids)
     if r.hide_explicit and roots:
-        return lambda cls: and_(cls.explicit.isnot(True), _in_roots(cls.primary_audio_file_id, roots))
+        return lambda cls: and_(cls.explicit.isnot(True), _in_roots(cls, roots))
     if r.hide_explicit:
         return lambda cls: cls.explicit.isnot(True)
-    return lambda cls: _in_roots(cls.primary_audio_file_id, roots)
+    return lambda cls: _in_roots(cls, roots)
 
 
 def _album_criteria(r: Restrictions) -> Callable[[Any], Any]:
@@ -121,7 +150,7 @@ def _album_criteria(r: Restrictions) -> Callable[[Any], Any]:
     if r.hide_explicit and roots:
         return lambda cls: (
             select(_T.id)
-            .where(_T.album_id == cls.id, _T.explicit.isnot(True), _in_roots(_T.primary_audio_file_id, roots))
+            .where(_T.album_id == cls.id, _T.explicit.isnot(True), _in_roots(_T, roots))
             .correlate_except(_T)
             .exists()
         )
@@ -130,10 +159,7 @@ def _album_criteria(r: Restrictions) -> Callable[[Any], Any]:
             select(_T.id).where(_T.album_id == cls.id, _T.explicit.isnot(True)).correlate_except(_T).exists()
         )
     return lambda cls: (
-        select(_T.id)
-        .where(_T.album_id == cls.id, _in_roots(_T.primary_audio_file_id, roots))
-        .correlate_except(_T)
-        .exists()
+        select(_T.id).where(_T.album_id == cls.id, _in_roots(_T, roots)).correlate_except(_T).exists()
     )
 
 
@@ -143,9 +169,7 @@ def _artist_criteria(r: Restrictions) -> Callable[[Any], Any]:
         return lambda cls: (
             select(_T.id)
             .join(_TA, _TA.track_id == _T.id)
-            .where(
-                _TA.artist_id == cls.id, _T.explicit.isnot(True), _in_roots(_T.primary_audio_file_id, roots)
-            )
+            .where(_TA.artist_id == cls.id, _T.explicit.isnot(True), _in_roots(_T, roots))
             .correlate_except(_T, _TA)
             .exists()
         )
@@ -160,7 +184,7 @@ def _artist_criteria(r: Restrictions) -> Callable[[Any], Any]:
     return lambda cls: (
         select(_T.id)
         .join(_TA, _TA.track_id == _T.id)
-        .where(_TA.artist_id == cls.id, _in_roots(_T.primary_audio_file_id, roots))
+        .where(_TA.artist_id == cls.id, _in_roots(_T, roots))
         .correlate_except(_T, _TA)
         .exists()
     )

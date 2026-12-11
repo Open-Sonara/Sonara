@@ -203,13 +203,14 @@ def complete_challenge(db: Session, limiter: RateLimiter, token: str, code: str,
         record["attempts"] = attempts
         if attempts >= CHALLENGE_ATTEMPTS:
             client.delete(key)
-            audit.record(db, "auth.2fa_failed", actor=user, target_type="user", target_id=user.id,
-                         ip_address=ip_address, details={"challenge_closed": True})  # fmt: skip
+            # In their own transactions: the request's is rolled back by the error raised.
+            audit.record_separately("auth.2fa_failed", actor=user, target_type="user", target_id=user.id,
+                                    ip_address=ip_address, details={"challenge_closed": True})  # fmt: skip
             raise ChallengeExpired("Too many wrong codes. Enter your password again.")
         ttl = client.ttl(key)
         client.set(key, json.dumps(record), ex=ttl if isinstance(ttl, int) and ttl > 0 else CHALLENGE_TTL_S)
-        audit.record(
-            db, "auth.2fa_failed", actor=user, target_type="user", target_id=user.id, ip_address=ip_address
+        audit.record_separately(
+            "auth.2fa_failed", actor=user, target_type="user", target_id=user.id, ip_address=ip_address
         )
         raise InvalidCode("That code isn't right.")
     client.delete(key)

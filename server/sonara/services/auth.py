@@ -229,8 +229,8 @@ def authenticate(
     user = accounts.find_by_login(db, login)
     valid = verify_password(user.password_hash if user else None, password)
     if not valid or user is None or user.kind != "person":
-        audit.record(
-            db,
+        # In its own transaction: the request's is rolled back by the error raised below.
+        audit.record_separately(
             "auth.login_failed",
             actor=user,
             target_type="user" if user else None,

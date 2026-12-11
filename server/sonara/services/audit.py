@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -10,6 +11,8 @@ from sonara.core.errors import BadRequest
 from sonara.core.logging import redact
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.models import AuditLog, User
+
+logger = logging.getLogger(__name__)
 
 
 def record(
@@ -33,6 +36,31 @@ def record(
     )
     db.add(entry)
     return entry
+
+
+def record_separately(
+    action: str,
+    *,
+    actor: User | None = None,
+    target_type: str | None = None,
+    target_id: uuid.UUID | str | None = None,
+    ip_address: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """Append an audit entry in a transaction of its own, committed at once: for events that come with an error
+    (a failed sign-in), whose request's transaction is rolled back. Best effort: a failure is logged, never raised."""
+    from sonara.db.session import session_scope
+
+    try:
+        actor_id = (
+            actor.id if actor is not None else None
+        )  # read before: ``actor`` belongs to the caller's session
+        with session_scope() as own:
+            entry = record(own, action, target_type=target_type, target_id=target_id, ip_address=ip_address,
+                           details=details)  # fmt: skip
+            entry.actor_id = actor_id
+    except Exception:
+        logger.warning("audit entry %s could not be written", action, exc_info=True)
 
 
 def list_entries(
