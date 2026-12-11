@@ -829,3 +829,40 @@ class VaultReport(UUIDPrimaryKey, CreatedAt, Base):
         CheckConstraint(_in("origin", REPORT_ORIGINS), name="origin"),
         Index("ix_vault_reports_created", "kind", "created_at"),
     )
+
+
+# --- selective restore staging (Phase 40, restore builder; migration 0089) ------------------------------------------
+
+STAGING_STATES = ("creating", "ready", "failed", "dropped")
+
+
+class VaultStagingDatabase(UUIDPrimaryKey, Base):
+    """A recovery point's database restored into a temporary staging database (``sonara_vault_stage_<8 hex>``) for
+    selective restores: previews and restore jobs read entities there. Reused while it is fresh (an hour after its
+    last use), then dropped by ``vault.maintenance`` and by the startup sweep; nothing else ever connects to it. One
+    live (``creating``/``ready``) staging database per point."""
+
+    __tablename__ = "vault_staging_databases"
+
+    point_id: Mapped[uuid.UUID | None] = _uuid_fk("vault_recovery_points.id", "SET NULL")
+    database_name: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, server_default="creating")
+    alembic_revision: Mapped[str | None] = mapped_column(String(32))
+    error: Mapped[str | None] = mapped_column(Text)
+    job_id: Mapped[uuid.UUID | None] = _uuid_fk("vault_jobs.id", "SET NULL")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    ready_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    expires_at: Mapped[datetime | None]
+    dropped_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("state", STAGING_STATES), name="state"),
+        Index(
+            "uq_vault_staging_databases_point",
+            "point_id",
+            unique=True,
+            postgresql_where=text("state IN ('creating', 'ready')"),
+        ),
+        Index("ix_vault_staging_databases_state", "state", "expires_at"),
+    )

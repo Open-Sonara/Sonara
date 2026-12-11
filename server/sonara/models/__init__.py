@@ -215,6 +215,7 @@ from sonara.models.vault import (
     VaultRestoreTest,
     VaultRevision,
     VaultSnapshot,
+    VaultStagingDatabase,
     VaultUsageRecord,
     VaultVerification,
 )
@@ -470,6 +471,7 @@ __all__ = [
     "VaultRestoreTest",
     "VaultRevision",
     "VaultSnapshot",
+    "VaultStagingDatabase",
     "VaultUsageRecord",
     "VaultVerification",
     "VideoCaption",
