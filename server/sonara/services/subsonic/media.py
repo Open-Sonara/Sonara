@@ -281,6 +281,8 @@ def _check_offset(options: StreamOptions, duration_ms: int | None) -> None:
 def _live(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options: StreamOptions) -> Response:
     """``stream`` with ``timeOffset``: authorized, metered and guarded like an on-demand transcode, then FFmpeg."""
     head = ctx.request.method == "HEAD"
+    # a point past the end is the request's mistake, whatever the server has (checked again once a missing length is known)
+    _check_offset(options, virtual.end_ms - virtual.start_ms if virtual is not None else track.duration_ms)
     binary = transcode.ffmpeg_binary()
     if binary is None:
         raise ServiceUnavailable(
@@ -318,17 +320,15 @@ def _live_response(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options
         from sonara.services.compilations import service as compilations
 
         duration_ms: int | None = virtual.end_ms - virtual.start_ms
-        _check_offset(options, duration_ms)
         original = ctx.db.get(Track, virtual.source_track_id)
         plan = _live_plan(None, options, original.primary_audio_file if original is not None else None)
         if not head:
             source = compilations.segment_file(ctx.db, virtual)[0]
     else:
-        duration_ms = track.duration_ms
-        _check_offset(options, duration_ms)
         authorized = streaming.authorize(ctx.db, track, ctx.request, user=ctx.user, quality=options.quality,
                                          bitrate=options.bitrate, formats=options.formats, purpose="stream",
                                          codec=options.codec)  # fmt: skip
+        duration_ms = track.duration_ms
         if duration_ms is None:
             duration_ms = authorized.audio.duration_ms
             _check_offset(options, duration_ms)
