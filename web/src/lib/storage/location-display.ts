@@ -385,6 +385,8 @@ export interface LocationReferences {
   cache_entries?: number;
   rules?: number;
   jobs?: number;
+  vault_destinations?: number;
+  vault_objects?: number;
 }
 
 /** What still uses a location, from DELETE's 409 `details.references`, as sentences. */
@@ -403,6 +405,8 @@ export function referenceLines(references: LocationReferences | null | undefined
   count(references.cache_entries, "cached file came from there", "cached files came from there", "Evict them from the cache first.");
   count(references.rules, "routing rule uses it", "routing rules use it", "Change or delete the rules first.");
   count(references.jobs, "migration or replication job uses it", "migration or replication jobs use it", "Wait for them to finish or cancel them.");
+  count(references.vault_destinations, "Sonara Vault backup destination uses it", "Sonara Vault backup destinations use it", "Remove them in Vault → Destinations first.");
+  count(references.vault_objects, "Sonara Vault backup object is stored there", "Sonara Vault backup objects are stored there", "Removing the destination with “Forget” frees the location; nothing stored there is deleted.");
   return lines;
 }
 

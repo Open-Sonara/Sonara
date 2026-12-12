@@ -173,6 +173,10 @@ describe("deleting a location", () => {
       "1 cached file came from there. Evict them from the cache first.",
       "2 migration or replication jobs use it. Wait for them to finish or cancel them.",
     ]);
+    expect(referenceLines({ vault_destinations: 1, vault_objects: 1200 })).toEqual([
+      "1 Sonara Vault backup destination uses it. Remove them in Vault → Destinations first.",
+      "1,200 Sonara Vault backup objects are stored there. Removing the destination with “Forget” frees the location; nothing stored there is deleted.",
+    ]);
     expect(referenceLines(null)).toEqual([]);
   });
 });

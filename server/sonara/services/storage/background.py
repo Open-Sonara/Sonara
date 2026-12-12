@@ -11,8 +11,9 @@ What can be limited (``storage_background`` settings; which setting applies to w
 * **Bandwidth** (``mbps`` per kind and ``total_mbps`` for all of them): a token bucket in Redis shared by every
   worker (GCRA: each transfer reserves its bytes and waits until the bucket allows them). Streams are paced per
   chunk; whole-file uploads wait for their size before they start, so the average stays within the limit.
-* **Jobs at once** (``max_jobs``, replication and migration): checked when a worker claims a job (an advisory
-  lock makes the count exact across workers). A job that has to wait stays queued and starts when a slot frees.
+* **Jobs at once** (``max_jobs``, replication, migration and backups): checked when a worker claims a job (an
+  advisory lock makes the count exact across workers). A job that has to wait stays queued and starts when a slot
+  frees. Sonara Vault's backup jobs ask :func:`vault_job_slot` when they start (Phase 40).
 * **Transfer windows** (``window_start``/``window_end`` in ``timezone``): outside its window a kind doesn't start
   new work. Jobs pause after the file in progress and resume by themselves when the window opens again
   (``storage.jobs``, every minute), like jobs paused by a cost restriction.
@@ -22,6 +23,10 @@ What can be limited (``storage_background`` settings; which setting applies to w
 * **Pauses** made by a person or a workflow (``pause``/``resume``, the Flow actions "Pause background transfers" and
   "Resume background transfers"), until a time, the next billing period or until resumed. These work whether the
   manager is switched on or not.
+
+Local, SMB and NFS locations aren't limited (their bytes don't cross the internet), except for Sonara Vault's
+transfers to and from them: ``transfer(kind, include_local=True)`` paces those too, so a backup to a NAS doesn't
+compete with playback at full disk and network speed (Phase 40).
 
 Off by default: with ``enabled`` off and no pause, every check here returns at once (one cached settings read), so a
 server without remote storage behaves exactly as before. With the manager on, the per-location rate and
@@ -94,7 +99,9 @@ KIND_OPTIONS: dict[str, frozenset[str]] = {
     "metadata": frozenset({"mbps"}),
     "fingerprinting": frozenset({"mbps", "window", "pause_streams"}),
     "analysis": frozenset({"mbps", "window", "pause_streams"}),
-    "backups": frozenset({"mbps"}),
+    # Phase 40 (Sonara Vault): backups gained windows, jobs at once and pausing for remote streams (Quality's backups
+    # honour the window and the pause; Vault's backup jobs also take a slot with vault_job_slot)
+    "backups": frozenset({"mbps", "max_jobs", "window", "pause_streams"}),
     # Phase 40 (Sonara Vault): downloads from backup destinations (restores, verification, restore tests)
     "restores": frozenset({"mbps"}),
     "cache_warming": frozenset({"mbps", "window", "pause_streams"}),
@@ -111,6 +118,8 @@ BURST_S = 1.0  # how far ahead of the limit a transfer may run (one second of by
 _TTL_S = 15.0
 
 current_kind: ContextVar[str | None] = ContextVar("storage_transfer_kind", default=None)
+# Phase 40: whether transfers of the current kind are paced on local, SMB and NFS locations too (Sonara Vault's)
+throttle_local: ContextVar[bool] = ContextVar("storage_transfer_throttle_local", default=False)
 
 
 class BackgroundBusy(StorageError):
@@ -121,12 +130,15 @@ class BackgroundBusy(StorageError):
 
 
 @contextlib.contextmanager
-def transfer(kind: str | None) -> Iterator[None]:
-    """Run a block as background work of ``kind`` (None: not background work)."""
+def transfer(kind: str | None, *, include_local: bool = False) -> Iterator[None]:
+    """Run a block as background work of ``kind`` (None: not background work). ``include_local``: pace its bytes on
+    local, SMB and NFS locations too (Sonara Vault's transfers; others only pace bytes that leave the server)."""
     token = current_kind.set(kind if kind in KINDS else None)
+    local = throttle_local.set(include_local and kind in KINDS)
     try:
         yield
     finally:
+        throttle_local.reset(local)
         current_kind.reset(token)
 
 
@@ -455,6 +467,34 @@ def job_slot(db: Session, model: Any, job_id: uuid.UUID) -> str | None:
     return None
 
 
+def vault_job_slot(db: Session, job_id: uuid.UUID) -> str | None:
+    """Whether Sonara Vault backup job ``job_id`` may start transferring now (Phase 40): None, or why it waits
+    (``max_jobs`` of the ``backups`` kind are already running). Counts the other running Vault backup jobs with a
+    fresh heartbeat, under the same advisory lock as :func:`job_slot` so two workers can't both take the last slot.
+    The Vault job waits (``waiting_for="transfer"``) and tries again."""
+    cfg = settings(db)
+    if not cfg.enabled:
+        return None
+    max_jobs = kind_limits(cfg, "backups").max_jobs
+    if not max_jobs:
+        return None
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(:ns, :key)"),
+        {"ns": 34, "key": zlib.crc32(b"backups") & 0x7FFFFFFF},
+    )
+    from sonara.models import VaultJob
+    from sonara.services.vault.jobs import STALE_AFTER as VAULT_STALE_AFTER
+
+    running = int(db.scalar(select(func.count()).select_from(VaultJob).where(
+        VaultJob.kind == "backup", VaultJob.status == "running", VaultJob.id != job_id,
+        VaultJob.heartbeat_at >= utcnow() - VAULT_STALE_AFTER)) or 0)  # fmt: skip
+    if running >= max_jobs:
+        jobs = "job runs" if max_jobs == 1 else "jobs run"
+        label = KIND_LABELS["backups"].lower()
+        return f"{WAIT_PREFIX}at most {max_jobs} {label} {jobs} at once; this one starts next."
+    return None
+
+
 def resume_waiting(db: Session) -> int:
     """Resume jobs paused by :func:`blocked_reason` (their error starts with :data:`WAIT_PREFIX`) whose kind may run
     again, and wake queued jobs that waited for a slot (``storage.jobs``, every minute)."""
@@ -548,5 +588,7 @@ __all__ = [
     "resume_waiting",
     "settings",
     "status",
+    "throttle_local",
     "transfer",
+    "vault_job_slot",
 ]

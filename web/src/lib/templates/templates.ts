@@ -1,6 +1,6 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -12,6 +12,7 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   collection: "Collection",
   quality_profile: "Quality profile",
   migration_plan: "Migration plan",
+  backup_policy: "Backup policy",
 };
 
 /** Plural headings for the kind filter. */
@@ -26,6 +27,7 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "collection", label: "Collections" },
   { value: "quality_profile", label: "Quality profiles" },
   { value: "migration_plan", label: "Migration plans" },
+  { value: "backup_policy", label: "Backup policies" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -43,6 +45,7 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   collection: "collections.use",
   quality_profile: "quality.use",
   migration_plan: "migration.use",
+  backup_policy: "vault.manage",
 };
 
 /** What applying a template of this kind creates. */
@@ -56,6 +59,7 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   collection: "Applying creates a paused collection for you, with monitoring and acquisition off, for you to review. No music is downloaded.",
   quality_profile: "Applying adds the profile to your personal quality profiles, assigned to nothing, for you to review.",
   migration_plan: "Applying creates a draft migration plan in the Migration center. Nothing is imported: you choose the source, preview and approve it first.",
+  backup_policy: "Applying adds the backup policy to Sonara Vault, switched off and without destinations or libraries. Nothing is backed up until you choose where it backs up and turn it on.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -158,6 +162,8 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
       const id = (result as TemplateApplyResult & { plan_id?: string }).plan_id;
       return { href: id ? `/migration/plans/${id}` : "/migration/plans", label: "Open the plan", message: `Created the draft migration plan ${name}. Choose its source and preview it; nothing was imported.` };
     }
+    case "backup_policy":
+      return { href: "/vault/policies", label: "Open Vault policies", message: `Added the backup policy ${name}, switched off. Choose its destinations and review it before you turn it on.` };
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }

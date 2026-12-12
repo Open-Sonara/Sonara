@@ -6,8 +6,10 @@ The scheduler process claims due rows with ``FOR UPDATE SKIP LOCKED`` so several
 
 from __future__ import annotations
 
+import importlib
 import random
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -190,6 +192,23 @@ def next_run(task: ScheduledTask, after: datetime) -> datetime:
     raise ValueError(f"scheduled task {task.task_name} has no schedule")
 
 
+# Rows whose next run isn't ``interval_seconds``/``cron`` (Phase 40): task name → "module:function" taking
+# (db, row, now) and returning (next run, start it now). Sonara Vault's policies run on Flow schedules in their own
+# time zone with jitter, and may skip a due run (overlap, catch-up off, recovery mode).
+NEXT_RUN_RULES: dict[str, str] = {"vault.policy": "sonara.services.vault.policies_schedule:claim"}
+_rules: dict[str, Callable[[Session, ScheduledTask, datetime], tuple[datetime, bool]]] = {}
+
+
+def _rule(task_name: str) -> Callable[[Session, ScheduledTask, datetime], tuple[datetime, bool]] | None:
+    target = NEXT_RUN_RULES.get(task_name)
+    if target is None:
+        return None
+    if task_name not in _rules:
+        module, _, name = target.partition(":")
+        _rules[task_name] = getattr(importlib.import_module(module), name)
+    return _rules[task_name]
+
+
 @dataclass(frozen=True, slots=True)
 class DueTask:
     id: uuid.UUID
@@ -211,6 +230,17 @@ def claim_due(db: Session, *, limit: int = 50, now: datetime | None = None) -> l
     )
     due = []
     for row in rows:
+        rule = _rule(row.task_name)
+        if rule is not None:
+            next_at, start = rule(db, row, now)
+            row.next_run_at = next_at
+            if not start:
+                row.last_status = "skipped"
+                continue
+            row.last_run_at = now
+            row.last_status = "enqueued"
+            due.append(DueTask(row.id, row.task_name, row.entity_id))
+            continue
         row.last_run_at = now
         row.last_status = "enqueued"
         # Skip missed intervals rather than replaying each of them after downtime.

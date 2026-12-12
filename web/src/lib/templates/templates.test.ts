@@ -5,6 +5,8 @@ describe("templates", () => {
   it("names the kinds and reads the kind filter", () => {
     expect(templateKindLabel("smart_playlist")).toBe("Smart playlist");
     expect(templateKindLabel("organization")).toBe("Folder template");
+    expect(templateKindLabel("backup_policy")).toBe("Backup policy");
+    expect(parseKindFilter("backup_policy")).toBe("backup_policy");
     expect(templateKindLabel("something_new")).toBe("Something new");
     expect(parseKindFilter("layout")).toBe("layout");
     expect(parseKindFilter("nope")).toBe("all");
@@ -44,5 +46,10 @@ describe("templates", () => {
     expect(appliedLink({ kind: "organization", organization_template: "{year}/{album}/{title}" }).message).toBe("The folder template is now {year}/{album}/{title}.");
     expect(appliedLink({ kind: "inbox_rules", added: 0 }).message).toMatch(/No rules were added/);
     expect(appliedLink({ kind: "inbox_rules", added: 2 }).message).toBe("Added 2 Inbox rules.");
+    expect(appliedLink({ kind: "backup_policy", name: "Nightly" })).toEqual({
+      href: "/vault/policies",
+      label: "Open Vault policies",
+      message: "Added the backup policy “Nightly”, switched off. Choose its destinations and review it before you turn it on.",
+    });
   });
 });
