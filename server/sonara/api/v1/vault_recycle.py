@@ -1,6 +1,7 @@
 """Sonara Vault (Phase 40) recycle bin and deletion records — owner: the recycle builder (decisions §12). Routes:
 ``GET /vault/recycle-bin`` (one's own; library items with ``vault.restore``; everyone's with ``vault.manage``),
-``GET /vault/recycle-bin/{id}``, ``POST /vault/recycle-bin/trash`` (recordings, albums, artists, audio files;
+``GET /vault/recycle-bin/retention`` (how long entries are kept), ``GET /vault/recycle-bin/{id}``,
+``POST /vault/recycle-bin/trash`` (recordings, albums, artists, audio files;
 ``library.manage``), ``POST /vault/recycle-bin/{id}/restore`` and bulk ``POST /vault/recycle-bin/restore``,
 ``POST /vault/recycle-bin/{id}/purge/preview``, ``POST /vault/recycle-bin/{id}/purge`` and bulk purge,
 ``GET /vault/deletion-records`` (``vault.manage``), ``GET /vault/privacy``.
@@ -45,6 +46,7 @@ from sonara.schemas.vault_recycle import (
     BinPurgePreviewOut,
     BinRestoreIn,
     BinRestoreOut,
+    BinRetentionOut,
     BinTrashIn,
     BinTrashOut,
     DeletionRecordOut,
@@ -52,7 +54,7 @@ from sonara.schemas.vault_recycle import (
     PrivacyOut,
 )
 from sonara.services import audit
-from sonara.services.vault import deletions, recycle, recycle_purge
+from sonara.services.vault import config, deletions, recycle, recycle_purge
 
 router = vault_router()
 
@@ -114,6 +116,15 @@ def recycle_bin_purge_many(body: BinBulkPurgeIn, db: DB, user: VaultUser, ip: Cl
     audit.record(db, "vault.bin.purge", actor=user, target_type="vault_recycle_bin", ip_address=ip,
                  details={"entries": [str(i) for i in body.ids[:50]], "confirm": body.confirm})  # fmt: skip
     return BinBulkPurgeOut.model_validate(result)
+
+
+@router.get("/recycle-bin/retention")
+def recycle_bin_retention(db: DB, user: VaultUser) -> BinRetentionOut:
+    """How many days the recycle bin keeps what's deleted, and whether expiring library items lose their held files:
+    the website's delete dialogs say so. Anyone with ``vault.use``."""
+    del user
+    current = config.settings(db)
+    return BinRetentionOut(days=current.recycle_bin_days, purge_files=current.recycle_bin_purge_files)
 
 
 @router.get("/recycle-bin/{entry_id}")

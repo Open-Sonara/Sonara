@@ -17,6 +17,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Tag } from "@/lib/api/types";
 import { PageIntro, SettingsSection } from "./settings-section";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 function nameError(error: unknown, fallback: string): string {
   if (isApiError(error)) {
@@ -158,7 +159,12 @@ export function TagsManager() {
           open
           onOpenChange={(o) => !o && setDeleting(null)}
           title={`Delete “${deleting.name}”?`}
-          description={`It is removed from ${deleting.track_count.toLocaleString()} track${deleting.track_count === 1 ? "" : "s"}. Smart playlists using it report an error until their rules are changed.`}
+          description={
+            <>
+              {`It is removed from ${deleting.track_count.toLocaleString()} track${deleting.track_count === 1 ? "" : "s"}. Smart playlists using it report an error until their rules are changed.`}
+              <RecycleBinNote />
+            </>
+          }
           confirmLabel="Delete tag"
           destructive
           onConfirm={async () => {

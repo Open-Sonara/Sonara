@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Check, CloudOff, Copy, Ellipsis, FlaskConical, History, Keyboard, ListChecks, LoaderCircle, Maximize2, Minimize2, Pencil, Rocket } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, CloudOff, Copy, Ellipsis, FlaskConical, GitBranch, History, Keyboard, ListChecks, LoaderCircle, Maximize2, Minimize2, Pencil, Rocket } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -123,6 +123,7 @@ export function EditorToolbar({
   ruleReason,
   onEditAsRule,
   onShortcuts,
+  onVersions,
   fullscreen,
   onFullscreen,
 }: {
@@ -146,6 +147,8 @@ export function EditorToolbar({
   ruleReason: string | null;
   onEditAsRule: () => void;
   onShortcuts: () => void;
+  /** Sonara Vault: the workflow's published versions (compare, restore into the draft); absent without `vault.use`. */
+  onVersions?: () => void;
   fullscreen: boolean;
   onFullscreen: () => void;
 }) {
@@ -239,6 +242,11 @@ export function EditorToolbar({
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
+            )}
+            {onVersions && (
+              <DropdownMenuItem onSelect={onVersions}>
+                <GitBranch aria-hidden /> Versions…
+              </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={onFullscreen}>
               {fullscreen ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />} {fullscreen ? "Leave full screen" : "Full screen"}

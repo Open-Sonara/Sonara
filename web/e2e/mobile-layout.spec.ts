@@ -379,6 +379,13 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
         ["/wishlist", "wishlist-page"],
         ["/settings/modules?tab=directory", "directory-not-configured"],
         ["/settings/discovery", "discovery-preferences"],
+        // Phase 40: Sonara Vault's recovery pages.
+        ["/vault/explorer", "vault-explorer"],
+        ["/vault/restores", "vault-restores"],
+        ["/vault/recycle-bin", "vault-recycle-bin"],
+        ["/vault/revisions", "vault-revisions"],
+        ["/vault/restore-tests", "vault-restore-tests"],
+        ["/vault/recovery-mode", "vault-recovery-mode"],
       ] as const) {
         await page.goto(path);
         await expect(page.getByTestId(testId)).toBeVisible();

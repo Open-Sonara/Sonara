@@ -52,7 +52,13 @@ export interface QualityBackup {
   track_title: string | null;
   replacement_audio_file_id: UUID | null;
   location_id: UUID | null;
+  /** For a Vault-backed backup, the Vault destination's name. */
   location_name: string | null;
+  /**
+   * Phase 40: an object Sonara Vault already holds stands in for the copy (no bytes of its own, outside Quality's
+   * quota). Deleting the backup removes only Quality's record; Vault's retention decides when the object goes.
+   */
+  vault_backed: boolean;
   state: BackupState;
   protection: "protected" | "standard";
   /** Protected right now (within its retention). Enforced by Sonara, not by a provider's object lock. */
@@ -365,10 +371,11 @@ export function restorableBackup(asset: Pick<QualityAsset, "backups">): QualityB
   return asset.backups.find((b) => (b.state === "verified" || b.state === "expired") && b.verify_ok !== false) ?? null;
 }
 
-export type AssetRole = "playing" | "available" | "previous" | "missing";
+export type AssetRole = "playing" | "available" | "previous" | "trashed" | "missing";
 
 /** How an asset relates to the recording now. */
 export function assetRole(asset: Pick<QualityAsset, "primary" | "status">): AssetRole {
+  if (asset.status === "trashed") return "trashed";
   if (asset.primary) return "playing";
   if (asset.status === "retired") return "previous";
   if (asset.status === "present") return "available";
@@ -379,6 +386,7 @@ export const ASSET_ROLE_LABELS: Record<AssetRole, string> = {
   playing: "Playing now",
   available: "Another version",
   previous: "Previous file",
+  trashed: "In the recycle bin",
   missing: "Missing",
 };
 
@@ -413,10 +421,23 @@ export function seesLocations(user: WithPermissions): boolean {
   return can(user, "quality.manage") || can(user, "storage.manage");
 }
 
-/** Where a backup is, in words: its location for people who see locations ("removed" when it's gone), else nothing. */
-export function backupPlace(backup: Pick<QualityBackup, "location_name">, user: WithPermissions): string | null {
+/**
+ * Where a backup is, in words: its location for people who see locations ("removed" when it's gone), else nothing.
+ * A Vault-backed backup is held by Sonara Vault (on the destination's name, for people who see locations).
+ */
+export function backupPlace(backup: Pick<QualityBackup, "location_name" | "vault_backed">, user: WithPermissions): string | null {
+  if (backup.vault_backed) return seesLocations(user) && backup.location_name ? `Held by Sonara Vault on ${backup.location_name}` : "Held by Sonara Vault";
   if (!seesLocations(user)) return null;
   return backup.location_name ? `On ${backup.location_name}` : "Its location was removed";
+}
+
+/** What deleting a backup does, in words (a Vault-backed one only loses Quality's record). */
+export function backupDeletionText(backup: Pick<QualityBackup, "track_title" | "location_name" | "vault_backed">, quality: string): string {
+  const what = `The backup of “${backup.track_title ?? "this recording"}”${quality ? ` (${quality})` : ""}`;
+  if (backup.vault_backed) {
+    return `${what} is removed from Quality only: Sonara Vault${backup.location_name ? ` on ${backup.location_name}` : ""} keeps its copy until Vault’s retention removes it. Quality can’t restore the file from this backup afterwards.`;
+  }
+  return `${what} is deleted from ${backup.location_name ?? "its location"}. The file it holds can’t be restored afterwards.`;
 }
 
 /** Whether a backup can restore its file now. */

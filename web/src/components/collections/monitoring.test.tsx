@@ -20,7 +20,7 @@ const savePreferences = vi.fn();
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/collections/artists" }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }), useAuth: () => ({ user: { id: "me", permissions } }) }));
 vi.mock("@/lib/api/endpoints", async (original) => {
   const actual = await original<typeof import("@/lib/api/endpoints")>();
   return { ...actual, playlistsApi: { ...actual.playlistsApi, list: () => Promise.resolve({ folders: [], playlists: [], liked_count: 0 }) } };

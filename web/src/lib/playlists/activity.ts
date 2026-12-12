@@ -86,6 +86,16 @@ export function activitySentence(item: Pick<PlaylistActivity, "action" | "actor"
       return `${who} removed ${memberName(d)}`;
     case "member_left":
       return `${who} left the playlist`;
+    case "restored": {
+      // Sonara Vault (Phase 40): a revision restored (`mode`: entries, replace or duplicate; `count`: tracks put back).
+      const revision = num(d.revision);
+      const which = revision ? `revision ${revision}` : "an earlier revision";
+      const count = num(d.count);
+      const tracks = count === 1 ? "a track" : `${count} tracks`;
+      if (d.mode === "duplicate") return `${who} made it from ${which} of the original playlist`;
+      if (d.mode === "entries") return count > 0 ? `${who} put back ${tracks} from ${which}` : `${who} restored ${which} (no tracks were missing)`;
+      return count > 0 ? `${who} restored ${which} (${tracks} put back)` : `${who} restored ${which}`;
+    }
     default:
       return `${who} changed the playlist`;
   }

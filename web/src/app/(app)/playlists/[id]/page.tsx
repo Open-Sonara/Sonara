@@ -50,6 +50,9 @@ import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { useDialogStore } from "@/stores/dialog-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { SmartPlaylistPanel } from "@/components/smart/smart-playlist-panel";
+import { RevisionList } from "@/components/vault/recovery/revision-list";
+import { useVaultAccess } from "@/components/vault/recovery/shared";
+import type { RevisionRestoreResult } from "@/lib/vault/revisions";
 
 const PAGE_SIZE = 200;
 
@@ -167,6 +170,9 @@ export default function PlaylistPage() {
   // Everything follows the server's `access` for the signed-in user (owner, collaborator, viewer, public).
   const a = playlistAffordances(playlist?.access);
   const canManage = a.canEdit;
+  // Sonara Vault: the owner's revisions of the playlist (smart playlists keep theirs as `smart_playlist`).
+  const vault = useVaultAccess();
+  const showHistory = Boolean(playlist?.is_owner) && vault.use;
   // Download a video link straight into this playlist (no subscription): the server adds the finished download only to
   // the requester's own manual playlists (never a Release Radar snapshot).
   const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && playlist?.kind !== "snapshot" && hasPermission(user, "acquisition.request");
@@ -206,6 +212,12 @@ export default function PlaylistPage() {
   useEffect(() => {
     loadAllTracksRef.current = loadAllTracks;
   }, [loadAllTracks]);
+
+  const afterRestore = (result: RevisionRestoreResult) => {
+    invalidatePlaylist(queryClient, id);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.playlistActivity(id) });
+    if (result.mode === "duplicate" && result.playlist_id) invalidatePlaylist(queryClient, result.playlist_id);
+  };
 
   const handleConflict = (error: unknown, fallback: string) => {
     if (isApiError(error) && error.status === 409) {
@@ -433,11 +445,26 @@ export default function PlaylistPage() {
         <TabsList aria-label="Playlist sections">
           <TabsTrigger value="tracks">Tracks</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
+          {showHistory && <TabsTrigger value="history">History</TabsTrigger>}
           {a.canSeeMembers && <TabsTrigger value="people">People{playlist.member_count > 0 ? ` (${playlist.member_count + 1})` : ""}</TabsTrigger>}
         </TabsList>
         <TabsContent value="activity" className="min-w-0">
           <PlaylistActivityPanel playlistId={id} />
         </TabsContent>
+        {showHistory && (
+          <TabsContent value="history" className="grid min-w-0 gap-3" data-testid="playlist-history">
+            <p className="text-sm text-muted-foreground text-pretty">
+              Sonara keeps the playlist as it was before each change. Compare a revision with now, put back tracks that went missing, or make a copy from it. The playlist as it is
+              now is kept as a revision first, so you can undo a restore.
+            </p>
+            <RevisionList
+              entityType={smart ? "smart_playlist" : "playlist"}
+              entityId={id}
+              emptyText="Earlier states of this playlist appear here after it changes."
+              onRestored={afterRestore}
+            />
+          </TabsContent>
+        )}
         {a.canSeeMembers && (
           <TabsContent value="people" className="min-w-0">
             <PlaylistMembersPanel playlist={playlist} onManage={a.canShare ? () => setSharing(true) : undefined} />

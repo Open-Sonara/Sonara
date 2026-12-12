@@ -4,6 +4,7 @@ import { qualityKeys } from "./api";
 import {
   assetRole,
   backupDeletion,
+  backupDeletionText,
   backupPlace,
   backupRestorable,
   backupTone,
@@ -55,6 +56,7 @@ function backup(overrides: Partial<QualityBackup> = {}): QualityBackup {
     replacement_audio_file_id: "a2",
     location_id: "l1",
     location_name: "Backup disk",
+    vault_backed: false,
     state: "verified",
     protection: "protected",
     protected: true,
@@ -192,6 +194,8 @@ describe("assets", () => {
     expect(assetRole(asset())).toBe("available");
     expect(assetRole(asset({ status: "retired" }))).toBe("previous");
     expect(assetRole(asset({ status: "missing" }))).toBe("missing");
+    expect(assetRole(asset({ status: "trashed" }))).toBe("trashed");
+    expect(assetRole(asset({ status: "trashed", primary: true }))).toBe("trashed");
   });
 
   it("offers Make preferred and Restore only where they work, to people who manage quality", () => {
@@ -283,6 +287,16 @@ describe("backups", () => {
     expect(backupPlace(backup({ location_name: "Backup disk" }), user("quality.manage"))).toBe("On Backup disk");
     expect(backupPlace(backup({ location_name: null }), user("storage.manage"))).toBe("Its location was removed");
     expect(backupPlace(backup({ location_name: null }), user("quality.use"))).toBeNull();
+  });
+
+  it("says Sonara Vault holds a Vault-backed backup, and that deleting it leaves Vault's copy", () => {
+    const held = backup({ vault_backed: true, location_name: "Offsite" });
+    expect(backupPlace(held, user("quality.manage"))).toBe("Held by Sonara Vault on Offsite");
+    expect(backupPlace(held, user("quality.use"))).toBe("Held by Sonara Vault");
+    expect(backupDeletionText(held, "MP3 · 320 kbps")).toBe(
+      "The backup of “Song” (MP3 · 320 kbps) is removed from Quality only: Sonara Vault on Offsite keeps its copy until Vault’s retention removes it. Quality can’t restore the file from this backup afterwards.",
+    );
+    expect(backupDeletionText(backup(), "")).toBe("The backup of “Song” is deleted from Backup disk. The file it holds can’t be restored afterwards.");
   });
 
   it("counts the states that matter", () => {

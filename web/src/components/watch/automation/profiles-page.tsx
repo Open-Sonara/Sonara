@@ -24,6 +24,7 @@ import { collectionKeys } from "@/lib/collections/api";
 import { monitoringKeys, type Profile, type ProfileSettings, profileSummary, profilesApi, usedByText } from "@/lib/collections/monitoring";
 import { watchKeys, watchPreferencesApi } from "@/lib/watch/api";
 import { chainLines, effectiveRows, splitProfiles, watchAutomationKeys, watchProfilesApi, watchSummary } from "@/lib/watch/automation";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 function EditDialog({ profile, onClose }: { profile: Profile | null; onClose: () => void }) {
   const options = useQuery({ queryKey: monitoringKeys.profileOptions, queryFn: profilesApi.options, staleTime: 5 * 60_000 });
@@ -218,7 +219,12 @@ export function WatchProfilesPage() {
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete ${deleting?.name ?? "this profile"}?`}
-        description="Artists, targets and collections that use it keep monitoring with inherited settings. No music is touched."
+        description={
+          <>
+            Artists, targets and collections that use it keep monitoring with inherited settings. No music is touched.
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete profile"
         destructive
         onConfirm={() => (deleting ? remove.mutateAsync(deleting) : undefined)}

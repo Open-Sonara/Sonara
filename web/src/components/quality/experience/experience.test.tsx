@@ -20,7 +20,7 @@ const api = { overview: vi.fn(), history: vi.fn(), trackHistory: vi.fn(), compar
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace }), usePathname: () => "/quality", useSearchParams: () => search }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", display_name: "Me", permissions }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", display_name: "Me", permissions }), useAuth: () => ({ user: { id: "me", permissions } }) }));
 vi.mock("@/lib/quality/api", async (original) => {
   const actual = await original<typeof import("@/lib/quality/api")>();
   return { ...actual, qualityJobsApi: { ...actual.qualityJobsApi, list: (params: unknown) => api.jobs(params) } };

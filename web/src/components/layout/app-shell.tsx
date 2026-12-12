@@ -28,6 +28,7 @@ import { useLayout } from "@/lib/workspace/use-workspace";
 import { sidebarStyle } from "@/lib/workspace/workspace";
 import { MaintenanceBanner, MaintenanceGate } from "./maintenance";
 import { DemoBanner } from "@/components/demo/demo-banner";
+import { RecoveryModeBanner } from "@/components/vault/recovery/recovery-mode";
 import { OfflineBanner, OfflineManager } from "@/components/offline/offline";
 import { NowPlayingAnnouncer } from "@/components/player/now-playing-info";
 import { QueueFreshness } from "@/components/player/queue-freshness";
@@ -67,6 +68,7 @@ function Shell({ children }: { children: ReactNode }) {
     <div className="flex h-dvh flex-col overflow-hidden pt-safe">
       <MaintenanceBanner />
       <DemoBanner />
+      <RecoveryModeBanner />
       <OfflineBanner />
       <OfflineManager />
       <RealtimeBridge />

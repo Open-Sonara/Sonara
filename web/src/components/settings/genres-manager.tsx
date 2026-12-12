@@ -26,6 +26,7 @@ import type { Genre } from "@/lib/api/types";
 import { buildGenreTree, descendantIds, filterTree, flattenTree, matchesGenre, needsReview, parentChoices, type GenreNode } from "@/lib/metadata/genre-tree";
 import { cn } from "@/lib/utils";
 import { PageIntro, SettingsSection } from "./settings-section";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 const NO_PARENT = "__none";
 
@@ -500,7 +501,12 @@ export function GenresManager() {
           open
           onOpenChange={(o) => !o && setDialog(null)}
           title={`Delete “${dialogGenre.name}”?`}
-          description={`Its ${dialogGenre.track_count.toLocaleString()} track${dialogGenre.track_count === 1 ? "" : "s"} lose this genre. Spellings your files use are added to the ignored list so the next scan doesn’t recreate it.`}
+          description={
+            <>
+              {`Its ${dialogGenre.track_count.toLocaleString()} track${dialogGenre.track_count === 1 ? "" : "s"} lose this genre. Spellings your files use are added to the ignored list so the next scan doesn’t recreate it.`}
+              <RecycleBinNote />
+            </>
+          }
           confirmLabel="Delete genre"
           destructive
           onConfirm={async () => {

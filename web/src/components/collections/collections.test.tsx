@@ -23,7 +23,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/collections/mine",
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }), useAuth: () => ({ user: { id: "me", permissions } }) }));
 vi.mock("@/lib/collections/api", async (original) => {
   const actual = await original<typeof import("@/lib/collections/api")>();
   return {

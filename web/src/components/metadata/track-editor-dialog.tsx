@@ -41,6 +41,7 @@ import { EnrichmentPanel } from "./enrichment-panel";
 import { LanguageInput } from "./language-input";
 import { MoodPicker } from "./mood-picker";
 import { ChangeHistory } from "./change-history";
+import { MetadataHistoryRestore } from "@/components/vault/recovery/metadata-restore";
 import { MetaField } from "./field-chrome";
 import { GenrePicker } from "./genre-picker";
 import { TriStateField } from "./tri-state";
@@ -417,8 +418,9 @@ export function TrackEditorDialog({ trackId, title, open, onOpenChange }: { trac
               <TabsContent value="tags" className="min-w-0">
                 <FileTags meta={meta.data} />
               </TabsContent>
-              <TabsContent value="history" className="min-w-0">
+              <TabsContent value="history" className="grid min-w-0 gap-6">
                 <ChangeHistory entityType="track" entityId={trackId} pageSize={10} emptyText="Edits to this track appear here." />
+                <MetadataHistoryRestore entityType="track" entityId={trackId} />
               </TabsContent>
             </>
           )}

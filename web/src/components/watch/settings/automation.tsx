@@ -21,6 +21,7 @@ import { monitoringKeys, profilesApi } from "@/lib/collections/monitoring";
 import { watchKeys, watchPreferencesApi } from "@/lib/watch/api";
 import { deletedText, WATCH_DATA_TEXT, watchDataApi, type WatchDataScope } from "@/lib/watch/automation";
 import type { WatchSettingsPart } from "./types";
+import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
 
 const NONE = "none";
 
@@ -103,7 +104,12 @@ function WatchData() {
         open={confirm !== null}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={text?.title ?? ""}
-        description={text?.description ?? ""}
+        description={
+          <>
+            {text?.description ?? ""}
+            <PrivacyNote kind="watch_deletion" />
+          </>
+        }
         confirmLabel={text?.confirm ?? "Delete"}
         destructive
         onConfirm={() => (confirm ? remove.mutateAsync(confirm).then(() => undefined) : undefined)}

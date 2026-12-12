@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToneBadge } from "@/components/ui/tone-badge";
+import { RevisionsLink } from "@/components/vault/recovery/revisions-link";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { collectionKeys } from "@/lib/collections/api";
@@ -50,6 +51,7 @@ import { NOTIFY_EVENT_LABELS } from "@/lib/watch/notify";
 import type { WatchNotifyEvent } from "@/lib/watch/types";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
 import { SectionIntro } from "./section-intro";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 export const DELETE_PROFILE_PROMISE = "Artists and collections that use it keep monitoring with inherited settings. No music is touched.";
 /** Phase 36 (QD6): verified lossless is Sonara Quality's analysis; different masterings are never merged. */
@@ -461,6 +463,7 @@ function ProfileRow({ profile, isDefault, onEdit, onDuplicate, onDelete }: { pro
             Delete
           </Button>
         )}
+        {profile.editable && <RevisionsLink entityType="collection_profile" entityId={profile.id} what={`“${profile.name}”`} variant="outline" className={btn} />}
       </div>
     </li>
   );
@@ -529,7 +532,12 @@ export function CollectionProfiles() {
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete ${deleting?.name ?? "this profile"}?`}
-        description={DELETE_PROFILE_PROMISE}
+        description={
+          <>
+            {DELETE_PROFILE_PROMISE}
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete profile"
         destructive
         onConfirm={() => (deleting ? remove.mutateAsync(deleting) : undefined)}

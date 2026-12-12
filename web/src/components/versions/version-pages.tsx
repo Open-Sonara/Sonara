@@ -38,6 +38,7 @@ import { formatTime } from "@/lib/compilations/compilations";
 import { ModuleSlot } from "@/components/modules/slots";
 import { TrackStoragePanel } from "@/components/storage/track-storage-panel";
 import { QualitySection } from "@/components/quality/track/quality-section";
+import { MoveToBinDialog, useCanTrash } from "@/components/vault/recovery/trash-action";
 
 // --- track page ---------------------------------------------------------------------------------------------------
 
@@ -61,6 +62,9 @@ export function TrackPage({ trackId }: { trackId: string }) {
   const canImport = hasPermission(useCurrentUser(), "imports.create");
   const split = useSplitTrack();
   const openMetadata = useMetadataDialogStore((s) => s.open);
+  const canTrash = useCanTrash();
+  const router = useRouter();
+  const [trashing, setTrashing] = useState(false);
   if (track.isPending) return <Skeleton className="mt-6 h-64" />;
   if (track.isError) return <ErrorState error={track.error} title="Couldn’t load this track" onRetry={() => void track.refetch()} />;
   const t = track.data;
@@ -105,8 +109,23 @@ export function TrackPage({ trackId }: { trackId: string }) {
                 <Scissors aria-hidden /> Split into tracks…
               </Button>
             )}
+            {canTrash && !t.segment && (
+              <Button variant="outline" onClick={() => setTrashing(true)}>
+                <Trash2 aria-hidden /> Move to recycle bin
+              </Button>
+            )}
           </div>
           {t.segment && <SegmentOf segment={t.segment} />}
+          {canTrash && (
+            <MoveToBinDialog
+              entityType="track"
+              ids={[t.id]}
+              label={t.title}
+              open={trashing}
+              onOpenChange={setTrashing}
+              onMoved={() => router.push(t.album ? `/albums/${t.album.id}` : "/")}
+            />
+          )}
         </div>
       </div>
       <TrackVersionsPanel trackId={t.id} title={t.title} track={t} />

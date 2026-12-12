@@ -43,6 +43,7 @@ import {
 } from "@/lib/subscriptions/format";
 import { formatDateTime, formatDuration, formatRelativeTime } from "@/lib/utils/format";
 import { cn } from "@/lib/utils";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 const TONE_CLASS = {
   good: "border-success/40 text-success",
@@ -209,7 +210,10 @@ function DeleteDialog({ sub, open, onOpenChange }: { sub: Subscription; open: bo
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Unsubscribe from “{sub.name}”?</DialogTitle>
-          <DialogDescription>Sonara stops checking the source. Audio already in your library is never deleted.</DialogDescription>
+          <DialogDescription>
+            Sonara stops checking the source. Audio already in your library is never deleted.
+            <RecycleBinNote />
+          </DialogDescription>
         </DialogHeader>
         <RadioGroup value={keep} onValueChange={setKeep} className="grid gap-2" aria-label="What happens to the playlist">
           {[

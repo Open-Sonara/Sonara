@@ -104,6 +104,14 @@ class BinTrashOut(Schema):
     job: VaultJobOut | None = None
 
 
+class BinRetentionOut(Schema):
+    """How long the recycle bin keeps entries (``vault.recycle_bin_days``) and whether an expiring library item's
+    held files are deleted (``vault.recycle_bin_purge_files``): what delete dialogs tell people."""
+
+    days: int
+    purge_files: bool
+
+
 class BinRestoreOut(Schema):
     entry_id: uuid.UUID
     state: BinState

@@ -8,6 +8,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { DeliveriesTable } from "@/components/settings/event-webhooks";
 import { Button } from "@/components/ui/button";
+import { RevisionsLink } from "@/components/vault/recovery/revisions-link";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -410,7 +411,7 @@ function ConfigForm({ module, warning, onWarning }: { module: ModuleDetail; warn
           </FormField>
         ),
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!dirty || save.isPending}>
           {save.isPending ? "Saving…" : "Save settings"}
         </Button>
@@ -419,6 +420,7 @@ function ConfigForm({ module, warning, onWarning }: { module: ModuleDetail; warn
             Discard changes
           </Button>
         )}
+        <RevisionsLink entityType="module_config" entityId={module.id} what={`${module.name}’s settings`} className="sm:ml-auto" />
       </div>
     </form>
   );

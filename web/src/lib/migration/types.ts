@@ -385,6 +385,22 @@ export interface JobView {
   rollback_of_id: UUID | null;
   followup_reviewed_at: string | null;
   stages: StageView[];
+  /**
+   * Sonara Vault (Phase 40): `GET /migrate/jobs/{id}` only. The recovery points to compare before and after an import
+   * (`null` without `vault.use` and for runs that don't import; absent from lists).
+   */
+  vault_comparison?: VaultComparison | null;
+}
+
+/** `ready`; `running` (the run hasn't finished); `needs_point` (no point since it finished); `no_point_before`. */
+export interface VaultComparison {
+  state: "ready" | "running" | "needs_point" | "no_point_before";
+  from_point_id: UUID | null;
+  from_created_at: string | null;
+  /** True when the point was made for this import (its protected operation); false when the newest earlier one stands in. */
+  from_migration_point: boolean;
+  to_point_id: UUID | null;
+  to_created_at: string | null;
 }
 
 export interface CategoryEstimate {

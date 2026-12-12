@@ -18,6 +18,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { playTracks } from "@/lib/library/play";
 import { importedTitle } from "@/lib/migration/history";
 import { formatDate, formatRelativeTime } from "@/lib/utils/format";
+import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
 
 const PAGE = 100;
 
@@ -98,7 +99,12 @@ export default function RecentlyPlayedPage() {
         open={confirming}
         onOpenChange={setConfirming}
         title="Clear your listening history?"
-        description="This deletes every recorded play and the statistics built from them. It can’t be undone."
+        description={
+          <>
+            This deletes every recorded play and the statistics built from them. It can’t be undone.
+            <PrivacyNote kind="history_deletion" />
+          </>
+        }
         confirmLabel="Clear history"
         destructive
         onConfirm={async () => {
