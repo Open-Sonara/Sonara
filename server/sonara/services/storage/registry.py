@@ -380,6 +380,11 @@ class InstrumentedAdapter(StorageAdapter):
         return background.BackgroundBusy(f"The location's {what} limit kept this transfer waiting; it's tried again "
                                          "later.", location_id=self.location_id)  # fmt: skip
 
+    def _paced(self) -> bool:
+        """Whether this call's bytes are paced: those that cross the network, and (Phase 40) Sonara Vault's on local,
+        SMB and NFS locations too (``background.transfer(kind, include_local=True)``)."""
+        return self.kind != "local" or background.throttle_local.get()
+
     def _consume(self, kind: str | None, nbytes: int) -> None:
         if self.transfer_limits is not None and kind is not None:
             background.consume(kind, nbytes, self.transfer_limits)
@@ -513,7 +518,7 @@ class InstrumentedAdapter(StorageAdapter):
         stream, token = self._run(lambda: self.inner.open(key, start=start, end=end), b=1, hold=True)
         counted = 0
         source: Iterator[bytes] = iter(stream)
-        kind = background.current_kind.get() if self.kind != "local" else None  # bytes that cross the network
+        kind = background.current_kind.get() if self._paced() else None  # bytes that cross the network
 
         def chunks() -> Iterator[bytes]:
             nonlocal counted
@@ -540,7 +545,7 @@ class InstrumentedAdapter(StorageAdapter):
     def read_range(self, key: str, start: int, end: int) -> bytes:
         data: bytes = self._run(lambda: self.inner.read_range(key, start, end), b=1)
         usage.count(self.location_id, downloaded=len(data))
-        if self.kind != "local":
+        if self._paced():
             self._consume(background.current_kind.get(), len(data))
         return data
 
@@ -554,7 +559,7 @@ class InstrumentedAdapter(StorageAdapter):
     def write_file(self, key: str, path: Path, *, content_type: str | None = None, sha256: bytes | None = None,
                    storage_class: str | None = None, if_none_match: bool = False) -> ObjectInfo:  # fmt: skip
         size = path.stat().st_size
-        if self.kind != "local":  # an upload leaves this server: it waits for its bytes before it starts
+        if self._paced():  # an upload leaves this server: it waits for its bytes before it starts
             self._consume(background.current_kind.get(), size)
         info: ObjectInfo = self._run(
             lambda: self.inner.write_file(key, path, content_type=content_type, sha256=sha256,
@@ -566,7 +571,7 @@ class InstrumentedAdapter(StorageAdapter):
                      sha256: bytes | None = None, storage_class: str | None = None,
                      if_none_match: bool = False) -> ObjectInfo:  # fmt: skip
         sent = 0
-        kind = background.current_kind.get() if self.kind != "local" else None
+        kind = background.current_kind.get() if self._paced() else None
 
         def counting() -> Iterator[bytes]:
             nonlocal sent

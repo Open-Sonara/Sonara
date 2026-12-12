@@ -109,6 +109,8 @@ class StoredObject:
     sha256: bytes | None = None  # the stored bytes' full-object SHA-256 when known (never an ETag)
     version_id: str | None = None
     modified_at: datetime | None = None
+    # the provider-enforced retention (S3 Object Lock) this write set, when the destination sets one (Phase 40, BP)
+    retain_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -473,6 +475,10 @@ class _AdapterStore(VaultStore):
     def _transfer(self, direction: str) -> Iterator[None]:
         yield
 
+    def _retention_for(self, if_none_match: bool) -> tuple[str, datetime] | None:
+        """The Object Lock retention (mode, retain-until) a write sets, or None (only written-once objects get one)."""
+        return None
+
     def _write(self, key: str, source: Path, sha256: bytes | None, storage_class: str | None,
                if_none_match: bool) -> Any:  # fmt: skip
         return self.adapter.write_file(key, source, sha256=sha256, storage_class=storage_class,
@@ -496,11 +502,13 @@ class _AdapterStore(VaultStore):
         if size is not None and actual_size != size:
             raise IntegrityError(f"The file has {actual_size} bytes; {size} were expected.")
         conditional = if_none_match and self.capabilities.conditional_write
+        retention = self._retention_for(if_none_match)
         try:
             with self._transfer("upload"):
                 if if_none_match and not conditional and self.head(name) is not None:
                     raise ObjectExists("An object with this name already exists.")
-                info = self._write(key, source, sha256, storage_class, conditional)
+                with _retained(retention):
+                    info = self._write(key, source, sha256, storage_class, conditional)
         except StorageError as exc:
             raise _translate(exc) from exc
         if info.size != actual_size:
@@ -508,7 +516,8 @@ class _AdapterStore(VaultStore):
         if sha256 is not None and info.checksum_sha256 is not None and info.checksum_sha256 != sha256:
             raise IntegrityError("The destination's SHA-256 of the object doesn't match.")
         return StoredObject(name=name, size=info.size, sha256=info.checksum_sha256 or sha256,
-                            version_id=info.version, modified_at=info.last_modified)  # fmt: skip
+                            version_id=info.version, modified_at=info.last_modified,
+                            retain_until=retention[1] if retention else None)  # fmt: skip
 
     @contextlib.contextmanager
     def open(self, name: str) -> Iterator[_ChunkReader]:
@@ -572,6 +581,17 @@ class _AdapterStore(VaultStore):
         return None
 
 
+@contextlib.contextmanager
+def _retained(retention: tuple[str, datetime] | None) -> Iterator[None]:
+    if retention is None:
+        yield
+        return
+    from sonara.services.storage.s3 import object_retention
+
+    with object_retention(*retention):
+        yield
+
+
 def _translated(chunks: Iterator[bytes]) -> Iterator[bytes]:
     from sonara.services.storage.base import StorageError
 
@@ -591,6 +611,9 @@ class LocationStore(_AdapterStore):
         self.db = db
         self.location = location
         self._blocked_at: tuple[float, str, str | None] | None = None
+        # S3 Object Lock retention for written-once objects (mode, days), set by open_store from the destination's
+        # immutable_days when its bucket has Object Lock (Phase 40, policies builder); None: no per-object retention
+        self.retention: tuple[str, int] | None = None
         try:
             adapter = registry.adapter_for(db, location)
         except StorageError as exc:
@@ -636,8 +659,19 @@ class LocationStore(_AdapterStore):
     def _transfer(self, direction: str) -> Iterator[None]:
         from sonara.services.storage import background
 
-        with background.transfer("backups" if direction == "upload" else "restores"):
+        # local, SMB and NFS destinations are paced too (they compete with playback for the disk and the network)
+        with background.transfer("backups" if direction == "upload" else "restores", include_local=True):
             yield
+
+    def _retention_for(self, if_none_match: bool) -> tuple[str, datetime] | None:
+        if self.retention is None or not if_none_match:
+            return None
+        from datetime import timedelta
+
+        from sonara.core.timeutil import utcnow
+
+        mode, days = self.retention
+        return mode, utcnow() + timedelta(days=days)
 
     def _write(self, key: str, source: Path, sha256: bytes | None, storage_class: str | None,
                if_none_match: bool) -> Any:  # fmt: skip
@@ -713,4 +747,8 @@ def open_store(db: Session, destination: VaultDestination) -> VaultStore:
     location = db.get(StorageLocation, destination.storage_location_id)
     if location is None:
         raise StoreUnavailable("The destination's storage location no longer exists.")
-    return LocationStore(db, location, destination.prefix)
+    store = LocationStore(db, location, destination.prefix)
+    from sonara.services.vault.destinations_capabilities import write_retention
+
+    store.retention = write_retention(destination)
+    return store

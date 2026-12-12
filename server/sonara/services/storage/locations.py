@@ -44,6 +44,8 @@ from sonara.models import (
     StorageReplicationJob,
     StorageRoutingRule,
     User,
+    VaultDestination,
+    VaultObject,
     VideoFile,
 )
 from sonara.models.storage import CONTENT_TYPES
@@ -606,7 +608,8 @@ def update_location(
     _validate_location(db, location, provider)
     if tuple(getattr(location, k) for k in WHERE_FIELDS) != where_before:
         refs = references(db, location)
-        if any(refs[k] for k in ("copies", "cache_entries", "videos", "artwork", "backups", "archives")):
+        if any(refs[k] for k in ("copies", "cache_entries", "videos", "artwork", "backups", "archives",
+                                 "vault_destinations", "vault_objects")):  # fmt: skip
             raise Conflict("Files are stored on this location; its bucket, prefix or folder can't change.",
                            details={"references": refs})  # fmt: skip
         # a different place needs a new connection test before it's used again
@@ -622,7 +625,8 @@ def update_location(
 
 def references(db: Session, location: StorageLocation) -> dict[str, Any]:
     """What still uses a location (a delete answers 409 with this while anything does): ``library_root`` is
-    ``{id, name}`` or None; everything else is a count."""
+    ``{id, name}`` or None; everything else is a count. ``vault_destinations`` and ``vault_objects`` (Phase 40): Sonara
+    Vault destinations on it and the backup objects they hold (deleting the destination with ``forget`` frees it)."""
 
     def count(model: Any, *conditions: Any) -> int:
         return int(db.scalar(select(func.count()).select_from(model).where(*conditions)) or 0)
@@ -643,6 +647,10 @@ def references(db: Session, location: StorageLocation) -> dict[str, Any]:
         "artwork": count(Artwork, Artwork.storage_location_id == location.id),
         "backups": count(BackupRecord, BackupRecord.storage_location_id == location.id),
         "archives": count(DuplicateBackup, DuplicateBackup.storage_location_id == location.id),
+        "vault_destinations": count(VaultDestination, VaultDestination.storage_location_id == location.id),
+        "vault_objects": count(VaultObject, VaultObject.destination_id.in_(
+            select(VaultDestination.id).where(VaultDestination.storage_location_id == location.id)),
+            VaultObject.state != "deleted"),
     }  # fmt: skip
 
 

@@ -25,6 +25,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -75,7 +76,25 @@ _TRANSIENT = {"InternalError", "ServiceUnavailable", "SlowDown", "Throttling", "
 _PRECONDITION = {"PreconditionFailed", "412", "ConditionalRequestConflict"}
 _BAD_DIGEST = {"BadDigest", "InvalidDigest", "XAmzContentSHA256Mismatch", "XAmzContentChecksumMismatch",
                "InvalidChecksum"}  # fmt: skip
+# Phase 40 (Sonara Vault): per-object Object Lock retention for the writes made inside ``object_retention(...)``
+_write_retention: ContextVar[tuple[str, datetime] | None] = ContextVar("s3_write_retention", default=None)
+# Answers that mean "this provider doesn't offer it through the S3 API" (Garage, R2, MEGA S4 answer 501 or similar)
+_UNSUPPORTED = {"NotImplemented", "501", "UnsupportedOperation", "MethodNotAllowed", "XNotImplemented"}
 _RESTORE_RE = re.compile(r'ongoing-request="(?P<ongoing>true|false)"(?:,\s*expiry-date="(?P<expiry>[^"]+)")?')
+
+
+@contextlib.contextmanager
+def object_retention(mode: str, until: datetime) -> Iterator[None]:
+    """Writes made inside this block set S3 Object Lock retention on the new object version (``ObjectLockMode``
+    ``GOVERNANCE`` or ``COMPLIANCE``, ``ObjectLockRetainUntilDate``). Only for buckets with Object Lock enabled
+    (Sonara Vault checks that first; a bucket without it refuses such writes)."""
+    if mode not in ("GOVERNANCE", "COMPLIANCE"):
+        raise ValueError("Object Lock mode is GOVERNANCE or COMPLIANCE")
+    token = _write_retention.set((mode, until))
+    try:
+        yield
+    finally:
+        _write_retention.reset(token)
 
 
 def _b64(digest: bytes) -> str:
@@ -359,6 +378,9 @@ class S3Adapter(StorageAdapter):
             params["StorageClass"] = cls
         if if_none_match and self.supports(Capability.CONDITIONAL_WRITE):
             params["IfNoneMatch"] = "*"
+        retention = _write_retention.get()
+        if retention is not None:
+            params["ObjectLockMode"], params["ObjectLockRetainUntilDate"] = retention
         return params
 
     def _refuse_existing(self, key: str) -> None:
@@ -414,7 +436,9 @@ class S3Adapter(StorageAdapter):
             if self.supports(Capability.CHECKSUM_SHA256):
                 params["ChecksumAlgorithm"] = "SHA256"
                 params["ChecksumSHA256"] = _b64(sha256)
-            elif self.supports(Capability.CONTENT_MD5):
+            elif (
+                self.supports(Capability.CONTENT_MD5) or "ObjectLockMode" in params
+            ):  # lock writes need a digest
                 md5 = hashlib.md5(usedforsecurity=False)
                 with path.open("rb") as fh:
                     for chunk in iter(lambda: fh.read(CHUNK), b""):
@@ -623,6 +647,85 @@ class S3Adapter(StorageAdapter):
     def versioning_status(self) -> str | None:
         resp = self._call("get_bucket_versioning", "versioning lookup", Bucket=self.bucket)
         return resp.get("Status") or None
+
+    def _protection_call(self, method: str, **params: Any) -> tuple[str, Any]:
+        """A read-only bucket lookup for :meth:`protection_status`: (``ok``, response), (``missing``, code),
+        (``not_available``, code) or (``unknown``, code)."""
+        from botocore.exceptions import ClientError
+
+        try:
+            return "ok", getattr(self.client, method)(Bucket=self.bucket, **params)
+        except ClientError as exc:
+            error = exc.response.get("Error", {}) if isinstance(exc.response, dict) else {}
+            code = str(error.get("Code") or "")
+            status = int((exc.response.get("ResponseMetadata") or {}).get("HTTPStatusCode") or 0)
+            if code in _UNSUPPORTED or status in (405, 501):
+                return "not_available", code or str(status)
+            if code in ("ObjectLockConfigurationNotFoundError", "NoSuchLifecycleConfiguration",
+                        "NoSuchObjectLockConfiguration"):  # fmt: skip
+                return "missing", code
+            return "unknown", code or str(status)
+        except Exception as exc:
+            return "unknown", type(exc).__name__
+
+    def protection_status(self) -> dict[str, Any]:
+        """What the bucket offers against deletion (Phase 40, Sonara Vault), read with side-effect-free calls only
+        (GetBucketVersioning, GetObjectLockConfiguration, GetBucketLifecycleConfiguration): ``versioning``
+        (``enabled`` | ``suspended`` | ``disabled`` | ``not_available`` | ``unknown``), ``object_lock`` (``status``
+        ``enabled`` | ``disabled`` | ``not_available`` | ``unknown``, the default rule's ``mode`` and ``default_days``)
+        and ``lifecycle`` (``configured`` with ``rules`` and ``noncurrent_expiration``, ``none``, ``not_available``,
+        ``unknown``); ``errors`` names the calls the provider refused or answered unexpectedly (codes only)."""
+        errors: dict[str, str] = {}
+        result: dict[str, Any] = {"versioning": "unknown", "object_lock": {"status": "unknown", "mode": None,
+                                                                          "default_days": None},
+                                  "lifecycle": {"status": "unknown", "rules": 0, "noncurrent_expiration": False}}  # fmt: skip
+        outcome, value = self._protection_call("get_bucket_versioning")
+        if outcome == "ok":
+            status = str((value or {}).get("Status") or "")
+            result["versioning"] = {"Enabled": "enabled", "Suspended": "suspended"}.get(status, "disabled")
+        else:
+            result["versioning"] = "not_available" if outcome == "not_available" else "unknown"
+            errors["versioning"] = str(value)
+        outcome, value = self._protection_call("get_object_lock_configuration")
+        lock = result["object_lock"]
+        if outcome == "ok":
+            config = (value or {}).get("ObjectLockConfiguration") or {}
+            enabled = config.get("ObjectLockEnabled") == "Enabled"
+            lock["status"] = "enabled" if enabled else "disabled"
+            retention = (config.get("Rule") or {}).get("DefaultRetention") or {}
+            if enabled and retention.get("Mode") in ("GOVERNANCE", "COMPLIANCE"):
+                lock["mode"] = retention["Mode"]
+                days = retention.get("Days")
+                years = retention.get("Years")
+                lock["default_days"] = int(days) if days else (int(years) * 365 if years else None)
+        elif outcome == "missing":
+            lock["status"] = "disabled"
+        else:
+            lock["status"] = outcome
+            errors["object_lock"] = str(value)
+        outcome, value = self._protection_call("get_bucket_lifecycle_configuration")
+        lifecycle = result["lifecycle"]
+        if outcome == "ok":
+            rules = [r for r in (value or {}).get("Rules") or [] if r.get("Status") == "Enabled"]
+            lifecycle["status"] = "configured" if rules else "none"
+            lifecycle["rules"] = len(rules)
+            lifecycle["noncurrent_expiration"] = any(r.get("NoncurrentVersionExpiration") for r in rules)
+        elif outcome == "missing":
+            lifecycle["status"] = "none"
+        else:
+            lifecycle["status"] = outcome
+            errors["lifecycle"] = str(value)
+        result["errors"] = errors
+        return result
+
+    def object_lock(self, key: str) -> dict[str, Any]:
+        """An object's current version's lock (Phase 40): ``mode``, ``retain_until`` (aware datetime or None),
+        ``legal_hold`` and ``version_id``, read with HeadObject (``ObjectNotFound`` when it isn't there)."""
+        response = self._call("head_object", "lookup", Bucket=self.bucket, Key=self._full(key))
+        until = response.get("ObjectLockRetainUntilDate")
+        return {"mode": response.get("ObjectLockMode"), "retain_until": _aware(until) if until else None,
+                "legal_hold": response.get("ObjectLockLegalHoldStatus") == "ON",
+                "version_id": response.get("VersionId") or None}  # fmt: skip
 
     def configure_cors(self, origins: builtins.list[str]) -> None:
         """Allow GET/HEAD (with Range) from ``origins`` for direct streaming, keeping the bucket's other rules."""

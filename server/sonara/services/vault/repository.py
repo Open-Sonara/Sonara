@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -313,12 +313,14 @@ def _upsert_object(db: Session, destination: VaultDestination, *, name: str, kin
     values = {"destination_id": destination.id, "name": name, "kind": kind, "plaintext_sha256": plaintext_sha256,
               "plaintext_size": plaintext_size, "stored_sha256": stored_sha256, "stored_size": stored_size,
               "key_id": key_id, "version_id": stored.version_id if stored else None, "state": "present",
-              "last_seen_at": now}  # fmt: skip
+              "last_seen_at": now, "retain_until": stored.retain_until if stored else None}  # fmt: skip
     base = insert(VaultObject).values(id=uuid.uuid4(), **values)
-    stmt = base.on_conflict_do_update(
-        constraint="uq_vault_objects_name",
-        set_={k: base.excluded[k] for k in values if k not in ("destination_id", "name")},
-    ).returning(VaultObject.id)
+    updates: dict[str, Any] = {k: base.excluded[k] for k in values if k not in ("destination_id", "name")}
+    # a lookup of an existing object doesn't know its lock: keep the retain-until recorded when it was written
+    updates["retain_until"] = func.coalesce(base.excluded.retain_until, VaultObject.__table__.c.retain_until)
+    stmt = base.on_conflict_do_update(constraint="uq_vault_objects_name", set_=updates).returning(
+        VaultObject.id
+    )
     object_id = db.execute(stmt).scalar_one()
     row = db.get(VaultObject, object_id, populate_existing=True)
     assert row is not None

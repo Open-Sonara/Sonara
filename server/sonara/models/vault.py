@@ -58,6 +58,7 @@ POLICY_ORIGINS = ("user", "official", "template", "legacy")
 BACKUP_TYPES = ("full", "incremental", "differential", "metadata", "media", "configuration")
 COMPRESSIONS = ("auto", "none", "gzip")
 POLICY_PRIORITIES = ("essential", "normal", "low")
+PROTECTION_TARGETS = ("none", "3-2-1", "3-2-1-1-0")  # migration 0085
 ASSIGNMENT_TARGETS = ("global", "library", "collection", "operation")
 
 JOB_KINDS = ("backup", "verify", "restore", "restore_test", "retention", "gc", "protect", "purge", "trash", "reindex",
@@ -256,6 +257,8 @@ class VaultPolicy(UUIDPrimaryKey, Timestamps, Base):
     notify: Mapped[dict[str, Any]] = _jsonb()
     rpo_minutes: Mapped[int | None] = mapped_column(Integer)
     rto_minutes: Mapped[int | None] = mapped_column(Integer)
+    # migration 0085: the protection the destinations are assessed against (3-2-1, 3-2-1-1-0 or none)
+    protection_target: Mapped[str] = mapped_column(String(16), nullable=False, server_default="none")
     state: Mapped[dict[str, Any]] = _jsonb()
     created_by_id: Mapped[uuid.UUID | None] = _uuid_fk("users.id", "SET NULL")
 
@@ -264,6 +267,7 @@ class VaultPolicy(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint(_in("backup_type", BACKUP_TYPES), name="backup_type"),
         CheckConstraint(_in("compression", COMPRESSIONS), name="compression"),
         CheckConstraint(_in("priority", POLICY_PRIORITIES), name="priority"),
+        CheckConstraint(_in("protection_target", PROTECTION_TARGETS), name="protection_target"),
     )
 
 
@@ -370,6 +374,8 @@ class VaultRecoveryPoint(UUIDPrimaryKey, Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     completed_at: Mapped[datetime | None]
     expires_at: Mapped[datetime | None]
+    # migration 0085: the deleted policy's id, name, retention and time zone (null while the policy exists)
+    retention_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     __table_args__ = (
         CheckConstraint(_in("kind", POINT_KINDS), name="kind"),
@@ -796,6 +802,7 @@ class VaultUsageRecord(UUIDPrimaryKey, Base):
     stored_bytes: Mapped[int] = _zero()
     estimated_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     currency: Mapped[str | None] = mapped_column(String(3))
+    notified: Mapped[dict[str, Any]] = _jsonb()  # migration 0085: thresholds already announced this month
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
     )
