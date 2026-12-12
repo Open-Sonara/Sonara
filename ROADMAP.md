@@ -281,6 +281,15 @@ Listening in Subsonic and OpenSubsonic apps on phones, desktops and speakers (Sy
 - Playlists, favorites, ratings, bookmarks, what's playing now and the play queue, which is the same queue as Sonara's own players, so listening moves between an app and the website.
 - Subsonic apps pages in the settings: a person's app passwords and API keys with the address and username to type, and for administrators the server's switches and everyone's credentials.
 
+## Phase 40 — Sonara Vault (§55)
+Backups, versioning and recovery for the whole server, in the Vault center (`/vault`): recovery points on this server and on storage locations, policies, verification, restore tests, selective restore, the recycle bin, revision history and protection before destructive operations. Released in 1.12.0.
+- Recovery points of the database (one consistent snapshot while Sonara runs), configuration, the secret key and media, written to every destination of a policy, with files stored once, incremental and differential chains, age encryption with recovery kits, passphrases and offline keys, and a backup before every update.
+- Policies with eight official profiles, schedules in their own time zones, restic-style retention with Sonara's own keeps, budgets, 3-2-1 assessments, recovery objectives, verification at eight levels and restore tests into a temporary database.
+- The Explorer to browse and compare recovery points, selective restore with conflict policies, previews and undo, the recycle bin with deletion records that keep deleted data deleted after a restore, and revision history for playlists, workflows, settings, profiles and metadata.
+- Protected operations: before Sonara deletes or rewrites something, Vault keeps what would be lost, or the operation doesn't run; rollback afterwards.
+- Whole-server recovery from the command line without Sonara's database, and recovery mode until an administrator approves going back to normal.
+- Reports, notifications with digests, Flow conditions and actions, sixteen automation templates and `vault.*` events for modules.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
