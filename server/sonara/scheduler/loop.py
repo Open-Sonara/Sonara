@@ -22,8 +22,8 @@ from sonara.services.migrate import engine as migrate_engine
 from sonara.services.quality import jobs as quality_jobs
 from sonara.services.storage.jobs import common as storage_jobs
 from sonara.services.vault import jobs as vault_jobs
-from sonara.services.vault import recovery_mode
 from sonara.services.vault import policies_schedule as vault_schedule
+from sonara.services.vault import recovery_mode
 
 logger = logging.getLogger("sonara.scheduler")
 

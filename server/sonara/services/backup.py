@@ -106,6 +106,8 @@ TRANSIENT_TABLES: dict[str, str] = {
     "storage_gateway_callbacks": "Short-lived storage gateway callbacks.",
     "transfer_allowance_counters": "Live transfer counters: counted again from the restore on.",
     "vault_jobs": "Sonara Vault's own job queue: restoring it would run old backups and restores again.",
+    "vault_staging_databases": "Temporary databases of selective restores on the server that made the backup: "
+    "their rows would name databases a restored server doesn't have.",
 }
 
 

@@ -659,7 +659,7 @@ def _failed(db: Session, restore: VaultRestore, error: str) -> None:
                                              "requested_by_id": restore.requested_by_id})  # fmt: skip
     if restore.requested_by_id:
         events.notify_user(db, restore.requested_by_id, "Restore failed", events.scrub(error)[:300],
-                           severity="warning", data={"restore_id": restore.id})  # fmt: skip
+                           severity="warning", data={"restore_id": restore.id, "event": "vault.restore_failed"})  # fmt: skip
 
 
 def _run(ctx: jobs.JobContext) -> dict[str, Any]:
@@ -807,7 +807,7 @@ def _apply(ctx: jobs.JobContext, restore: VaultRestore, actor: User) -> dict[str
             events.notify_user(db, restore.requested_by_id, "Restore finished",
                                f"{restored} restored, {skipped} left as they were, {failed} failed.",
                                severity="info" if state == "completed" else "warning",
-                               data={"restore_id": restore.id})  # fmt: skip
+                               data={"restore_id": restore.id, "event": "vault.restore_completed"})  # fmt: skip
     return {"phase": "apply", "state": state, "restored": restored, "skipped": skipped, "failed": failed,
             "run_s": run_s}  # fmt: skip
 

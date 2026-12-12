@@ -961,7 +961,9 @@ def _rollback(
             first = entry.storage_job_id not in moved
             if first:
                 moved[entry.storage_job_id] = (
-                    restore_backed.restore_moved_sources(db, sjob, dry_run=dry_run) if sjob is not None else {}
+                    restore_backed.restore_moved_sources(db, sjob, dry_run=dry_run)
+                    if sjob is not None
+                    else {}
                 )
             back = moved[entry.storage_job_id]
             if first and back.get("restored"):

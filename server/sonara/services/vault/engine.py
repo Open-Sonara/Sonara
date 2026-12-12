@@ -39,7 +39,7 @@ import logging
 import os
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +68,7 @@ from sonara.services.vault import (
     jobs,
     registry,
     repository,
+    retention_gc,
 )
 from sonara.services.vault.store import (
     IntegrityError,
@@ -388,6 +389,12 @@ class _Run:
 
     # the run ---------------------------------------------------------------------------------------------------
     def execute(self) -> dict[str, Any]:
+        if not self.sync:  # Storage's backups transfer kind: at most max_jobs backup jobs move data at once
+            from sonara.services.storage import background
+
+            busy = background.vault_job_slot(self.db, self.job.id)
+            if busy is not None:
+                self.ctx.wait("transfer", retry_in=timedelta(minutes=1), detail=busy)
         phase = self.ctx.progress.get("phase") or "plan"
         if phase != "plan" and not self.state:
             phase = "plan"  # the work folder is gone: start over (nothing was written for this point yet)
@@ -554,27 +561,17 @@ class _Run:
                                            encrypted=encryption.encrypted, instance_id=self.state.get("instance_id"),
                                            key_ids=[encryption.key_id] if encryption.key_id else [])  # fmt: skip
             target = _Target(destination, store, encryption)
-            if item["stage"] == "database":
-                self._put_database(item, target)
-                item["stage"] = "secret_key"
-                self._step(item, "database")
-            if item["stage"] == "secret_key":
-                self._put_secret_key(item, target)
-                item["stage"] = "media"
-                self._step(item, "secret_key")
-            if item["stage"] == "media":
-                self._media(item, target)
-                item["stage"] = "lists"
-                self._step(item, "media")
-            if item["stage"] == "lists":
-                self._put_lists(item, target)
-                item["stage"] = "manifest"
-                self._step(item, "lists")
-            if item["stage"] == "manifest":
-                self._write_manifest(item, target)
-                item["stage"] = "done"
-                item.pop("error", None)
-                self._step(item, "manifest")
+            with retention_gc.writing(destination.id) as writable:
+                # garbage collection is removing objects here: nothing may be reused meanwhile
+                if not writable:
+                    if self.sync:
+                        raise _DestinationFailed("Garbage collection is running on this destination; try again in "
+                                                 "a few minutes.", reason="gc")  # fmt: skip
+                    self.save()
+                    self.db.commit()
+                    self.ctx.wait("destination", retry_in=timedelta(minutes=5),
+                                  detail="Garbage collection is running on this destination.")  # fmt: skip
+                self._stages(item, target)
         except (jobs._Stop, TransferBlocked):
             raise
         except StoreUnavailable as exc:
@@ -600,6 +597,30 @@ class _Run:
             self._copy_failed(item, _safe(exc), reason=reason)
             self.save()
             self.db.commit()
+
+    def _stages(self, item: dict[str, Any], target: _Target) -> None:
+        """A destination's stages, each checkpointed (database, secret key, media, lists, then the manifest)."""
+        if item["stage"] == "database":
+            self._put_database(item, target)
+            item["stage"] = "secret_key"
+            self._step(item, "database")
+        if item["stage"] == "secret_key":
+            self._put_secret_key(item, target)
+            item["stage"] = "media"
+            self._step(item, "secret_key")
+        if item["stage"] == "media":
+            self._media(item, target)
+            item["stage"] = "lists"
+            self._step(item, "media")
+        if item["stage"] == "lists":
+            self._put_lists(item, target)
+            item["stage"] = "manifest"
+            self._step(item, "lists")
+        if item["stage"] == "manifest":
+            self._write_manifest(item, target)
+            item["stage"] = "done"
+            item.pop("error", None)
+            self._step(item, "manifest")
 
     def _rewind(self, index: int) -> dict[str, Any]:
         """After a destination failed mid-way: the database work since the last checkpoint is rolled back, and so is
@@ -1144,7 +1165,7 @@ class _Run:
         self.db.execute(update(VaultPointCopy).where(VaultPointCopy.point_id == point.id,
                                                      VaultPointCopy.destination_id == target.destination.id)
                         .values(state="stored", manifest_name=stored.name, manifest_sha256=digest,
-                                bytes_new=int(item.get("bytes_new") or 0),
+                                retain_until=stored.retain_until, bytes_new=int(item.get("bytes_new") or 0),
                                 objects_new=int(item.get("objects_new") or 0), error=None))  # fmt: skip
         item["coverage"] = coverage
         self._protect(item, target)
@@ -1264,7 +1285,7 @@ class _Run:
         else:
             events.notify_admins(db, "Backup partly stored", f"{policy_name or 'A one-off backup'}: "
                                  f"{'; '.join(reasons) or 'some parts are missing'}.", severity="warning",
-                                 data={"point_id": point.id, "policy_id": policy_id},
+                                 data={"point_id": point.id, "policy_id": policy_id, "event": "vault.backup_completed"},
                                  group_key=f"vault-backup-partial-{policy_id or 'one-off'}")  # fmt: skip
         if policy is not None:
             _update_state(
@@ -1342,7 +1363,7 @@ class _Run:
                               details={"policy_id": policy_id, "job_id": self.job.id,
                                        "consecutive_failures": failures})  # fmt: skip
             events.notify_admins(db, "Backup failed", f"{policy_name or 'A one-off backup'}: {message}",
-                                 severity=severity, data={"job_id": self.job.id, "policy_id": policy_id},
+                                 severity=severity, data={"job_id": self.job.id, "policy_id": policy_id, "event": "vault.backup_failed"},
                                  group_key=f"vault-backup-failed-{policy_id or 'one-off'}")  # fmt: skip
         db.commit()
 
