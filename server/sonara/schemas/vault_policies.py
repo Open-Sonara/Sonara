@@ -17,7 +17,9 @@ class VaultDestinationIn(Schema):
     storage_location_id: uuid.UUID
     prefix: str = Field(default="sonara-vault", max_length=420)
     encryption: Literal["none", "age"] = "none"
-    key_id: uuid.UUID | None = None  # a Vault key's id (``GET /vault/keys``)
+    key_id: str | None = Field(
+        default=None, max_length=16
+    )  # a Vault key's public id (``vk_…``, ``GET /vault/keys``)
     role_declared: Literal["auto", "local_rollback", "independent"] = "auto"
     failure_domain: dict[str, Any] | None = None
     immutable_days: int | None = None
@@ -30,7 +32,7 @@ class VaultDestinationPatch(Schema):
     prefix: str | None = Field(default=None, max_length=420)
     enabled: bool | None = None
     encryption: Literal["none", "age"] | None = None
-    key_id: uuid.UUID | None = None
+    key_id: str | None = Field(default=None, max_length=16)
     role_declared: Literal["auto", "local_rollback", "independent"] | None = None
     failure_domain: dict[str, Any] | None = None
     immutable_days: int | None = None

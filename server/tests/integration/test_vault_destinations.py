@@ -166,12 +166,12 @@ def test_encryption_needs_a_key_with_a_recovery_copy(client: TestClient, db: Ses
     no_kit, _ = make_key(db, label="No kit", kit=False)
     db.commit()
     r = admin.post(f"{API}/vault/destinations", json={"name": "Sealed", "storage_location_id": disk["id"],
-                                                       "encryption": "age", "key_id": str(no_kit.id)})  # fmt: skip
+                                                       "encryption": "age", "key_id": no_kit.key_id})  # fmt: skip
     assert r.status_code == 409 and r.json()["error"]["details"]["reason"] == "key_not_exported", r.text
     kit, _ = make_key(db, label="With kit")
     db.commit()
     r = admin.post(f"{API}/vault/destinations", json={"name": "Sealed", "storage_location_id": disk["id"],
-                                                       "encryption": "age", "key_id": str(kit.id)})  # fmt: skip
+                                                       "encryption": "age", "key_id": kit.key_id})  # fmt: skip
     assert r.status_code == 201, r.text
     made = r.json()["destination"]
     assert made["encryption"] == "age" and made["key"] == {

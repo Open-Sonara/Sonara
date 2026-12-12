@@ -457,10 +457,11 @@ def _usable_location(db: Session, location_id: uuid.UUID) -> StorageLocation:
     return location
 
 
-def _set_encryption(db: Session, destination: VaultDestination, key_ref: uuid.UUID | None) -> VaultKey:
+def _set_encryption(db: Session, destination: VaultDestination, key_ref: str | None) -> VaultKey:
+    """Encrypt ``destination`` with the key whose public id (``vk_…``) is ``key_ref``, else the active key."""
     from sonara.services.vault import keys
 
-    key = db.get(VaultKey, key_ref) if key_ref is not None else keys.active_key(db)
+    key = keys.get_key(db, key_ref) if key_ref is not None else keys.active_key(db)
     if key is None:
         if key_ref is not None:
             raise ValidationFailed({"key_id": ["Unknown key."]})
@@ -480,7 +481,7 @@ def create_destination(
     storage_location_id: uuid.UUID,
     prefix: str = "sonara-vault",
     encryption: str = "none",
-    key_id: uuid.UUID | None = None,
+    key_id: str | None = None,
     role_declared: str = "auto",
     failure_domain: dict[str, Any] | None = None,
     immutable_days: int | None = None,
@@ -638,9 +639,11 @@ def update_destination(
     encryption = changes.get("encryption", destination.encryption)
     if encryption not in ENCRYPTION_SCHEMES:
         raise ValidationFailed({"encryption": ["none or age."]})
+    current_key = db.get(VaultKey, destination.key_id) if destination.key_id else None
     key_changed = (
-        "key_id" in changes and changes["key_id"] is not None and changes["key_id"] != destination.key_id
-    )
+        "key_id" in changes and changes["key_id"] is not None
+        and changes["key_id"] != (current_key.key_id if current_key is not None else None)
+    )  # fmt: skip
     if encryption != destination.encryption:
         if not empty:
             raise Conflict("Backups are stored on this destination; encryption can only be switched on or off while "
