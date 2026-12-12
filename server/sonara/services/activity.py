@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import (
-    BackupRecord,
     CompilationImport,
     DownloadJob,
     FlowApproval,
@@ -33,6 +32,8 @@ from sonara.models import (
     StorageMigrationJob,
     StorageReplicationJob,
     User,
+    VaultJob,
+    VaultRecoveryPoint,
 )
 
 # "Finished" and "failed" count what ended in the last day.
@@ -247,15 +248,24 @@ def automations(db: Session, user: User, since: datetime) -> dict[str, Any]:
 
 
 def backups(db: Session, since: datetime) -> dict[str, Any]:
-    states = _by_state(db, BackupRecord.status, BackupRecord.status.in_(("queued", "running")))
-    recent = _by_state(db, BackupRecord.status, BackupRecord.finished_at > since)
+    """Sonara Vault's backup jobs (Phase 40) and the recovery points they finished."""
+    states = _by_state(db, VaultJob.status, VaultJob.kind == "backup",
+                       VaultJob.status.in_(("queued", "running", "waiting", "paused")))  # fmt: skip
+    recent = _by_state(db, VaultRecoveryPoint.status, VaultRecoveryPoint.completed_at > since,
+                       VaultRecoveryPoint.kind != "legacy")  # fmt: skip
+    failed = db.scalar(select(func.count()).select_from(VaultJob).where(
+        VaultJob.kind == "backup", VaultJob.status == "failed", VaultJob.finished_at > since)) or 0  # fmt: skip
+    last = db.scalar(select(func.max(VaultRecoveryPoint.completed_at)).where(
+        VaultRecoveryPoint.status.in_(("complete", "partial"))))  # fmt: skip
     return _section(
         "backups",
         running=states.get("running", 0),
         queued=states.get("queued", 0),
-        failed_recent=recent.get("failed", 0),
-        finished_recent=recent.get("completed", 0),
-        last_finished_at=db.scalar(select(func.max(BackupRecord.finished_at))),
+        waiting=states.get("waiting", 0),
+        paused=states.get("paused", 0) > 0,
+        failed_recent=int(failed),
+        finished_recent=recent.get("complete", 0) + recent.get("partial", 0),
+        last_finished_at=last,
     )
 
 

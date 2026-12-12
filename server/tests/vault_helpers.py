@@ -7,9 +7,10 @@
   files); ``moto_destination(db, api, endpoint, encrypted=…)`` makes the bucket, provider and location first
   (``tests/storage_helpers.py``; ``api`` is an admin ``ApiClient``).
 * ``make_point(db, destination, database=True, files=[…], kind="full")``: a complete recovery point built from the
-  repository primitives — the database object is today's ``backup.create`` archive — with its copy, objects, files
-  list and manifest, so the recovery, restore and policies builders can test before the engine exists. The engine
-  builder updates it when the point format changes.
+  repository primitives — the database object is a ``backup.create`` archive (format 2) — with its copy, objects,
+  files list and manifest in the engine's point format (``database.members``/``excluded``/``nulled``,
+  ``secret_key``, ``origin``, ``destination_id``; entries carry ``cat``), for tests that need a point without running
+  a backup job (``engine.create_point_sync`` runs a real one).
 * ``run_jobs_inline(dispatched)``: run the ``vault.job`` messages the ``dispatched`` fixture captured, in-process,
   until none are left (jobs re-enqueued by hand-offs and wake-ups included).
 * ``temp_database()``: a fresh empty database ``sonara_vault_test_<8 hex>`` on the test server (skips when the role
@@ -120,6 +121,9 @@ def moto_destination(
     return location_destination(db, made["location"]["id"], encrypted=encrypted, key=key), made
 
 
+_CATEGORY = {"audio": "audio", "video": "videos", "artwork": "artwork", "file": "originals"}
+
+
 @dataclass
 class FileSpec:
     """A file to put in a point: its content and how the files list describes it."""
@@ -169,8 +173,9 @@ def make_point(
         "id": point.id, "kind": kind, "policy": {"id": policy_id, "name": None} if policy_id else None,
         "parent": None, "base": None, "created_at": utcnow(), "status": status, "categories": point.categories,
         "coverage": {}, "boundary": {}, "counts": {}, "key_id": encryption.key_id, "database": None, "files": None,
-        "catalog": None, "config": None, "instance_id": instance_id(db), "sonara_version": __version__,
-        "note": note,
+        "catalog": None, "config": None, "secret_key": None, "instance_id": instance_id(db),
+        "sonara_version": __version__, "note": note, "origin": "manual", "operation_id": None,
+        "destination_id": destination.id,
     }  # fmt: skip
     new_bytes = new_objects = 0
     with paths.scratch("test-point") as work:
@@ -186,7 +191,12 @@ def make_point(
                                     "stored_sha256": (put.object.stored_sha256 or b"").hex() or None,
                                     "format": info["format"], "format_version": info["format_version"],
                                     "alembic_revision": info["alembic_revision"], "tables": len(info["tables"]),
-                                    "rows": sum(t["rows"] for t in info["tables"].values())}  # fmt: skip
+                                    "rows": sum(t["rows"] for t in info["tables"].values()),
+                                    "members": {f"db/{n}.csv": {"sha256": t["sha256"], "size": t["size"],
+                                                                "rows": t["rows"]}
+                                                for n, t in info["tables"].items()},
+                                    "excluded": info.get("excluded") or {},
+                                    "nulled": info.get("nulled") or {}}  # fmt: skip
             new_bytes += put.uploaded_bytes
             new_objects += 0 if put.reused else 1
             manifest["counts"]["rows"] = manifest["database"]["rows"]
@@ -195,7 +205,8 @@ def make_point(
             source = work / f"file-{uuid.uuid4().hex}"
             source.write_bytes(spec.data)
             put = repository.put_object(db, store, destination, source, spec.type, encryption, work_dir=work)
-            entries.append({"op": "add", "t": spec.type, "id": spec.asset_id, "track": spec.track_id,
+            entries.append({"op": "add", "t": spec.type, "cat": _CATEGORY.get(spec.type, "originals"),
+                            "id": spec.asset_id, "track": spec.track_id,
                             "root": spec.root_id, "path": spec.path, "size": put.object.plaintext_size,
                             "sha256": put.object.plaintext_sha256.hex(), "obj": put.object.name,
                             "stored_size": put.object.stored_size,

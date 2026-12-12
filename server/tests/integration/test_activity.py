@@ -12,13 +12,13 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import (
-    BackupRecord,
     DownloadJob,
     ImportBatch,
     InboxRun,
     LibraryScan,
     SourceSubscription,
     SourceSyncRun,
+    VaultJob,
 )
 from tests.helpers import ApiClient, complete_setup
 from tests.integration.flow_action_helpers import make_user
@@ -81,7 +81,7 @@ def test_counts_running_waiting_and_recent(client: TestClient, db: Session) -> N
                     matched=3, review=1, unmatched=1),
         ImportBatch(owner_id=uuid.UUID(admin_id), source_type="text", name="Mine", state="queued"),
         InboxRun(trigger="manual", status="running"),
-        BackupRecord(kind="manual", status="running"),
+        VaultJob(kind="backup", status="running", origin="manual", started_at=now),  # Sonara Vault
     ])  # fmt: skip
     subscription = SourceSubscription(owner_id=uuid.UUID(user_id), name="Daily mix", provider="youtube",
                                       source_kind="playlist", source_id="PL1", source_url="https://youtube.com/p")  # fmt: skip

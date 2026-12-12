@@ -32,7 +32,6 @@ from sonara.providers.acquisition import youtube
 from sonara.providers.acquisition.base import AcquisitionError, CollectionInfo
 from sonara.services import (
     acquisition,
-    backup,
     hooks,
     maintenance,
     playback,
@@ -502,7 +501,7 @@ MODULE = {"id": "community.flow.events", "name": "Flow Events", "version": "1.0.
 
 
 def test_system_events(emitted: Emitted, client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch,
-                       tmp_path: Path) -> None:  # fmt: skip
+                       tmp_path: Path, vault_dir: Path) -> None:  # fmt: skip
     admin = complete_setup(client)
     actor = user_row(db, me(admin))
 
@@ -525,14 +524,14 @@ def test_system_events(emitted: Emitted, client: TestClient, db: Session, monkey
     assert [p["free_bytes"] for p in low] == [1 * gb, 2 * gb] and low[0]["location"] == "Data"
     assert low[0]["threshold_bytes"] == 5 * gb and low[0]["free_percent"] == 1.0
 
-    archive = tmp_path / "sonara-backup.tar.gz"
-    archive.write_bytes(b"backup")
-    monkeypatch.setattr(backup, "create", lambda options: (archive, {"tables": {}, "includes": [],
-                                                                     "alembic_revision": "x"}))  # fmt: skip
-    record = backup.queue(db, kind="manual", actor_id=actor.id)
-    backup.run(db, record, backup.Options())
-    assert of(emitted, "backup.completed") == [{"backup_id": str(record.id), "kind": "manual",
-                                                "filename": archive.name, "size_bytes": 6}]  # fmt: skip
+    # backup.completed: a Sonara Vault point that holds the database (Phase 40)
+    from sonara.services.vault import engine as vault_engine
+
+    point = vault_engine.create_point_sync(db, kind="metadata", categories=["database"], destination_ids=[],
+                                           origin="manual", actor_id=actor.id)  # fmt: skip
+    [completed] = of(emitted, "backup.completed")
+    assert completed == {"backup_id": str(point.id), "kind": "manual", "filename": vault_engine.download_name(point),
+                         "size_bytes": completed["size_bytes"]} and completed["size_bytes"] > 0  # fmt: skip
 
     module = module_service.register(db, actor, dict(MODULE))
     module_service.update(db, actor, module, {**MODULE, "version": "1.1.0"})

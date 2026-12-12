@@ -1,4 +1,5 @@
-"""Backups and restores, maintenance mode, the update check and low-disk warnings."""
+"""Backup archives and restores, maintenance mode, the update check and low-disk warnings. (``/admin/backups`` is
+Sonara Vault's since Phase 40: ``test_vault_engine_legacy.py``.)"""
 
 from __future__ import annotations
 
@@ -15,11 +16,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.models import BackupRecord, LibraryScan
+from sonara.models import LibraryScan
 from sonara.services import backup, maintenance
 from sonara.services.library import scanner
 from tests.audio import make_mp3
-from tests.helpers import ApiClient, complete_setup, login
+from tests.helpers import ADMIN, ApiClient, complete_setup, login
 
 pytestmark = pytest.mark.integration
 
@@ -72,6 +73,9 @@ def test_backup_and_restore_round_trip(
     lines: list[str] = []
     backup.restore(path, log=lines.append)
     assert lines[0] == "Dropping the current schema" and lines[-1] == "Migrating to the current version"
+    # Sign-in sessions aren't backed up (Phase 40: transient tables): everyone signs in again.
+    assert admin.get("/api/v1/playlists").status_code == 401
+    admin = login(admin.client, ADMIN["username"], ADMIN["password"])
     names_now = [p["name"] for p in admin.get("/api/v1/playlists").json()["playlists"]]
     assert names_now == ["Keep"]
     assert key_file.read_text().startswith("original-secret-key")
@@ -112,44 +116,6 @@ def test_restore_refuses_bad_files(tmp_path: Path, installed: dict[str, Any]) ->
     )
     with pytest.raises(backup.BackupError, match="unknown to this Sonara version"):
         backup.restore(unknown)
-
-
-def test_backups_api_schedule_and_retention(
-    app: Any, installed: dict[str, Any], db: Session, dispatched: list[Any]
-) -> None:
-    from sonara.worker import tasks
-
-    admin: ApiClient = installed["admin"]
-    r = admin.post("/api/v1/admin/backups")
-    assert r.status_code == 202 and r.json()["status"] == "queued"
-    record_id = r.json()["id"]
-    assert ("maintenance.backup", {"record_id": record_id}) in dispatched
-    assert tasks.maintenance_backup(record_id=record_id) == "completed"
-    listed = admin.get("/api/v1/admin/backups").json()["items"]
-    assert listed[0]["status"] == "completed" and listed[0]["file_present"] is True
-    assert listed[0]["details"]["rows"] > 0
-    download = admin.get(f"/api/v1/admin/backups/{record_id}/download")
-    assert download.status_code == 200 and download.content[:2] == b"\x1f\x8b"  # gzip
-    note = admin.get("/api/v1/notifications", params={"category": "system"}).json()["items"][0]
-    assert note["title"] == "Backup completed"
-
-    # Scheduled backups keep only the newest `keep`; manual ones stay.
-    admin.put("/api/v1/settings/backups", json={"enabled": True, "interval": "daily", "keep": 1,
-                                                "include_secret_key": False, "include_artwork": False})  # fmt: skip
-    for _ in range(2):
-        assert tasks.maintenance_backup() == "completed"
-    db.expire_all()
-    scheduled = list(db.scalars(select(BackupRecord).where(BackupRecord.kind == "scheduled")))
-    assert len(scheduled) == 1 and scheduled[0].details["includes"] == []
-    assert len(list(backup.backup_dir().glob("sonara-backup-*.tar.gz"))) == 2  # one manual + one scheduled
-
-    admin.post("/api/v1/users", json={"username": "viewer", "password": "viewer-password", "roles": ["user"]})
-    with TestClient(app, base_url="http://testserver") as c:
-        viewer = login(c, "viewer", "viewer-password")
-        assert viewer.get("/api/v1/admin/backups").status_code == 403
-        assert viewer.get(f"/api/v1/admin/backups/{record_id}/download").status_code == 403
-    assert admin.delete(f"/api/v1/admin/backups/{record_id}").status_code == 204
-    assert admin.get(f"/api/v1/admin/backups/{record_id}/download").status_code == 404
 
 
 def test_maintenance_mode(app: Any, installed: dict[str, Any]) -> None:

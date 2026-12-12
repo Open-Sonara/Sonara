@@ -1,36 +1,43 @@
-"""Backups and restores of everything Sonara keeps outside your music.
+"""Sonara Vault's database engine: consistent logical dumps of the database and restores of them.
 
-A backup is one ``.tar.gz`` file in ``SONARA_BACKUP_DIR`` with:
+**The archive** (``sonara-backup``, a ``.tar.gz``). Format 2 (Phase 40), written by :func:`dump_database`:
 
-* ``manifest.json``: format version, Sonara version, the database's migration revision, and every table
-  with its columns and row count;
-* ``db/<table>.csv``: each table, copied out of PostgreSQL with ``COPY`` inside one read-only snapshot, so
-  the backup is consistent while Sonara keeps running;
-* ``config/secret.key`` (unless left out): the key that encrypts stored credentials (Spotify tokens,
-  webhook addresses, two-factor secrets). Without it those can't be read after a restore;
-* ``artwork/``: downloaded and uploaded artwork and its thumbnails (unless left out).
+* ``manifest.json`` — the **first** member (so nothing has to read the archive to its end to learn what it holds):
+  format version, Sonara version, the database's migration revision, the **boundary** of the snapshot (WAL position,
+  ``pg_current_snapshot()``, the server's clock, version, encoding and extensions), and every table with its columns,
+  row count, size and SHA-256; the tables left out on purpose (:data:`TRANSIENT_TABLES`) and the columns written
+  empty because they point at those;
+* ``db/<table>.csv`` — every table the **database** has (read from ``information_schema``, not from this version's
+  models, so a newer Sonara backs up an older schema before upgrading it), copied with ``COPY`` inside one
+  ``REPEATABLE READ READ ONLY`` transaction: consistent while Sonara keeps running, without blocking anyone and
+  without ``pg_dump``;
+* ``config/secret.key`` and ``artwork/`` only in archives :func:`create` writes for the command line's plain archive
+  file (Sonara Vault stores the secret key and artwork as objects of their own).
 
-Music files, downloads in progress, the transcode cache and Redis aren't included: your music is the source
-of truth and the rest is rebuilt.
+Format 1 (1.11 and earlier: ``manifest.json`` last, no checksums, tables from the models) is still restored.
 
-A restore (``sonara restore``, with Sonara stopped) recreates the schema at the backup's revision, loads
-every table, puts the files back, then migrates to the current version. It needs no ``pg_dump`` and works
-across PostgreSQL versions.
+**Inside the same snapshot** :func:`dump_database` runs the *snapshot readers* the caller passes (Sonara Vault's media
+listing, catalog index and configuration snapshot), each in a savepoint with an ORM session on the dump's
+connection, so a recovery point's database, media list, catalog and configuration describe one instant. Spool files
+go to the Vault work folder (``<SONARA_BACKUP_DIR>/vault/work``), never the system temp directory.
 
-Sonara Storage (Phase 31): when a routing rule places ``backups`` on a storage location, each scheduled or manual
-backup is uploaded there after it's written (verified), and ``backup_records.storage_location_id`` and
-``object_key`` name the object. The local file is then deleted unless the backup setting ``keep_local_copy`` is on
-(off by default: the location is where backups should live). Backups sent to a location leave the secret key out
-unless ``storage.remote_backups_include_secret_key`` is on: keep the key somewhere else, because a backup with it
-can decrypt every stored credential. Artwork stored on a location isn't in the backup's ``artwork/`` (it lives on
-that location). Downloads and restores (``sonara restore --backup-id``) read remote backups from their location;
-retention deletes remote objects too (audited).
+**Restore** (:func:`restore_database`): any database URL (this installation's, a temporary test database, a staging
+database), in one transaction, with the schema created at the archive's revision by the migrations and validated
+against ``information_schema``, members checked against their SHA-256, foreign keys re-added, every identity and
+serial sequence moved past the loaded values, the rows of jobs that were still running when the backup was made
+marked failed (:data:`JOB_TABLES`), then migrated to head. Restoring this installation's own database ("live") needs
+the caller's confirmation that the api, worker and scheduler are stopped, and refuses when Sonara processes are
+still connected or another process holds the migration lock.
+
+Legacy backups (``backup_records``, 1.11 and earlier) stay readable: :func:`file_for`, :func:`fetch_remote`,
+:func:`open_remote` and :func:`remove` serve ``/admin/backups`` and Sonara Vault's ``legacy`` recovery points.
 """
 
 from __future__ import annotations
 
 import contextlib
 import gzip
+import hashlib
 import io
 import json
 import logging
@@ -38,17 +45,15 @@ import os
 import re
 import shutil
 import tarfile
-import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
-from datetime import timedelta
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import delete, select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from sonara import __version__
@@ -56,17 +61,94 @@ from sonara.core.config import get_settings
 from sonara.core.crypto import SECRET_FILE_NAME
 from sonara.core.errors import NotFound
 from sonara.core.timeutil import utcnow
-from sonara.db.base import Base
 from sonara.models import BackupRecord, StorageLocation, User
 
-__all__ = ["BackupError", "BackupRecord", "Options", "create", "inspect", "restore", "restore_database"]
+if TYPE_CHECKING:
+    from sqlalchemy import Connection
+
+__all__ = [
+    "FORMAT",
+    "FORMAT_VERSION",
+    "JOB_TABLES",
+    "TRANSIENT_TABLES",
+    "BackupError",
+    "BackupRecord",
+    "DumpResult",
+    "JobTable",
+    "Options",
+    "create",
+    "dump_database",
+    "inspect",
+    "restore",
+    "restore_database",
+    "running_processes",
+]
 
 logger = logging.getLogger(__name__)
 
 FORMAT = "sonara-backup"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+READABLE_VERSIONS = (1, 2)
 _NAME = re.compile(r"^sonara-backup-\d{8}-\d{6}(?:-[a-z0-9]{6})?\.tar\.gz$")
 _SKIP_TABLES = frozenset({"alembic_version"})
+_CHUNK = 1 << 20
+
+# Tables a backup never captures (decisions §6). Restoring them would bring back state that must not come back, or
+# that is rebuilt anyway. A restored database has them empty. Columns of captured tables that point at them are
+# written empty (their foreign keys are ``SET NULL``); a table that can't do without one is left out as well.
+TRANSIENT_TABLES: dict[str, str] = {
+    "sessions": "Sign-in sessions: restoring them would make old tokens valid again; everyone signs in again.",
+    "cache_entries": "The storage cache's index: the cached files aren't backed up and are fetched again.",
+    "flow_events": "Sonara Flow's queue of events waiting for workflows: restoring it would fire old events again.",
+    "webhook_deliveries": "Outbound webhook deliveries: restoring them would send old notifications again.",
+    "storage_health_records": "Storage health probe history: measured again.",
+    "module_health_records": "Module health probe history: measured again.",
+    "storage_gateway_callbacks": "Short-lived storage gateway callbacks.",
+    "transfer_allowance_counters": "Live transfer counters: counted again from the restore on.",
+    "vault_jobs": "Sonara Vault's own job queue: restoring it would run old backups and restores again.",
+}
+
+
+@dataclass(frozen=True)
+class JobTable:
+    """A table of background jobs: captured, but rows whose ``column`` is still ``active`` when the backup was made
+    are set to ``failed`` (with ``message_column`` saying why) when it is restored; their worker is gone."""
+
+    column: str
+    active: tuple[str, ...]
+    failed: str = "failed"
+    message_column: str | None = "error"
+    finished_column: str | None = "finished_at"
+
+
+INTERRUPTED = "Interrupted: the database was restored from a backup made while this was running."
+
+JOB_TABLES: dict[str, JobTable] = {
+    "backup_records": JobTable("status", ("queued", "running")),
+    "library_scans": JobTable("state", ("queued", "running"), message_column="message"),
+    "inbox_runs": JobTable("status", ("queued", "running")),
+    "source_sync_runs": JobTable("state", ("queued", "running")),
+    "import_batches": JobTable("state", ("queued", "matching")),
+    "compilation_imports": JobTable("status", ("processing",)),
+    "download_jobs": JobTable("state", ("queued", "resolving", "downloading", "verifying", "importing"),
+                              message_column="message"),
+    "collection_jobs": JobTable("state", ("queued", "running")),
+    "quality_jobs": JobTable("state", ("queued", "running", "pausing", "waiting")),
+    "migration_jobs": JobTable("state", ("queued", "running", "pausing", "waiting", "cancelling", "rolling_back")),
+    "migration_job_stages": JobTable("state", ("running",)),
+    "migration_exports": JobTable("state", ("queued", "running")),
+    "storage_migration_jobs": JobTable("state", ("estimating", "scheduled", "running", "pausing", "rolling_back")),
+    "storage_replication_jobs": JobTable("state", ("estimating", "scheduled", "running", "pausing")),
+    "storage_job_items": JobTable("state", ("copying", "verifying", "switching")),
+    "flow_executions": JobTable("state", ("pending", "running", "waiting", "awaiting_approval"), message_column=None),
+    "flow_steps": JobTable("state", ("pending", "running", "waiting"), message_column=None),  # error is JSON
+    "flow_approvals": JobTable("state", ("pending",), failed="cancelled", message_column=None,
+                               finished_column=None),
+    "vault_restores": JobTable("state", ("running",), message_column=None),
+    "vault_restore_tests": JobTable("status", ("queued", "running"), message_column=None),
+    "vault_verifications": JobTable("status", ("running",), failed="error", message_column=None),
+    "vault_operations": JobTable("status", ("protecting", "running")),
+}  # fmt: skip
 
 
 class BackupError(Exception):
@@ -79,195 +161,352 @@ def backup_dir() -> Path:
     return path
 
 
-def _tables() -> list[Any]:
-    """Every application table, parents before children."""
-    return [t for t in Base.metadata.sorted_tables if t.name not in _SKIP_TABLES]
-
-
 @dataclass(frozen=True, slots=True)
 class Options:
+    """For :func:`create` (the command line's plain archive): also put the secret key and the artwork folder in."""
+
     include_secret_key: bool = True
     include_artwork: bool = True
 
 
-def _add_bytes(archive: tarfile.TarFile, name: str, data: bytes) -> None:
+# --- dumping ------------------------------------------------------------------------------------------------------
+
+SnapshotReader = Callable[[Session, Path], Any]
+
+
+@dataclass
+class DumpResult:
+    """What :func:`dump_database` wrote. ``path``/``sha256``/``size``: the archive (None when ``tables`` was off).
+    ``manifest``: the archive's ``manifest.json`` (per-table rows, sizes and SHA-256). ``boundary``: the snapshot's
+    recovery boundary. ``extras``: what each snapshot reader returned (or ``{"error": …}`` when it failed);
+    ``reader_errors`` names the ones that failed."""
+
+    path: Path | None
+    sha256: bytes | None
+    size: int
+    manifest: dict[str, Any]
+    boundary: dict[str, Any]
+    extras: dict[str, Any] = field(default_factory=dict)
+    reader_errors: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def rows(self) -> int:
+        return sum(int(t.get("rows") or 0) for t in (self.manifest.get("tables") or {}).values())
+
+    def members(self) -> dict[str, dict[str, Any]]:
+        """``{member name: {sha256, size, rows}}`` for a recovery point's manifest (no column lists)."""
+        out = {f"db/{name}.csv": {"sha256": spec["sha256"], "size": spec["size"], "rows": spec["rows"]}
+               for name, spec in (self.manifest.get("tables") or {}).items()}  # fmt: skip
+        out.update(self.manifest.get("members") or {})
+        return out
+
+
+class _HashingWriter:
+    """Counts and hashes raw bytes while writing them gzip-compressed (level 1) to a spool file."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.digest = hashlib.sha256()
+        self.size = 0
+        self._raw = open(path, "wb")  # noqa: SIM115 - closed in close()
+        self._gz = gzip.GzipFile(fileobj=self._raw, mode="wb", compresslevel=1, mtime=0)
+
+    def write(self, data: bytes) -> None:
+        self.digest.update(data)
+        self.size += len(data)
+        self._gz.write(data)
+
+    def close(self) -> None:
+        self._gz.close()
+        self._raw.close()
+
+
+def _boundary(conn: Connection) -> dict[str, Any]:
+    """The snapshot's recovery boundary. The first statement of the transaction (it takes the snapshot)."""
+    row = conn.execute(text(
+        "SELECT pg_current_snapshot()::text, "
+        "CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()::text ELSE pg_current_wal_lsn()::text END, "
+        "now(), current_setting('server_version'), current_setting('server_version_num')::int, "
+        "pg_encoding_to_char(d.encoding), d.datcollate "
+        "FROM pg_database d WHERE d.datname = current_database()"
+    )).one()  # fmt: skip
+    extensions = [{"name": name, "version": version} for name, version in conn.execute(
+        text("SELECT extname, extversion FROM pg_extension ORDER BY extname"))]  # fmt: skip
+    revisions = [r[0] for r in conn.execute(text("SELECT version_num FROM alembic_version"))]
+    if len(revisions) != 1:
+        raise BackupError("the database has no single migration revision; is it set up?")
+    return {"snapshot_at": row[2].isoformat(), "txid_snapshot": row[0], "lsn": row[1], "server_version": row[3],
+            "server_version_num": row[4], "encoding": row[5], "collation": row[6], "extensions": extensions,
+            "alembic_revision": revisions[0], "sonara_version": __version__}  # fmt: skip
+
+
+@dataclass
+class _Plan:
+    tables: dict[str, list[tuple[str, str | None]]]  # table -> [(column, NULL cast type or None)]
+    excluded: dict[str, str]
+    nulled: dict[str, list[str]]
+
+
+def _plan(conn: Connection) -> _Plan:
+    """Every base table of the ``public`` schema with its non-generated columns, minus the transient tables and
+    the tables that can't do without one; columns pointing at a left-out table are written empty."""
+    columns: dict[str, list[tuple[str, str, bool]]] = {}
+    for table, column, generated, nullable, data_type in conn.execute(text(
+        "SELECT c.table_name, c.column_name, c.is_generated, c.is_nullable, "
+        "format_type(a.atttypid, a.atttypmod) FROM information_schema.columns c "
+        "JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name "
+        "JOIN pg_attribute a ON a.attrelid = format('%I.%I', c.table_schema, c.table_name)::regclass "
+        "AND a.attname = c.column_name "
+        "WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' ORDER BY c.table_name, c.ordinal_position"
+    )):  # fmt: skip
+        if generated == "ALWAYS":
+            continue  # generated columns are computed again
+        columns.setdefault(table, []).append((column, data_type, nullable == "YES"))
+    excluded = {name: reason for name, reason in TRANSIENT_TABLES.items() if name in columns}
+    references = conn.execute(text(
+        "SELECT src.relname, a.attname, dst.relname FROM pg_constraint k "
+        "JOIN pg_class src ON src.oid = k.conrelid JOIN pg_class dst ON dst.oid = k.confrelid "
+        "JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY(k.conkey) "
+        "WHERE k.contype = 'f' AND k.connamespace = 'public'::regnamespace"
+    )).all()  # fmt: skip
+    nulled: dict[str, set[str]] = {}
+    changed = True
+    while changed:  # a table that can't do without a left-out one is left out too
+        changed = False
+        nulled = {}
+        for table, column, target in references:
+            if target not in excluded or table in excluded or table in _SKIP_TABLES or table not in columns:
+                continue
+            spec = next((c for c in columns[table] if c[0] == column), None)
+            if spec is None:
+                continue
+            if spec[2]:
+                nulled.setdefault(table, set()).add(column)
+            else:
+                excluded[table] = f"Needs {target}, which isn't backed up."
+                changed = True
+    tables = {
+        name: [(c, data_type if c in nulled.get(name, ()) else None) for c, data_type, _ in cols]
+        for name, cols in sorted(columns.items())
+        if name not in excluded and name not in _SKIP_TABLES
+    }
+    return _Plan(tables, excluded, {k: sorted(v) for k, v in nulled.items()})
+
+
+def _copy_table(cursor: Any, name: str, columns: list[tuple[str, str | None]], spool: Path) -> dict[str, Any]:
+    selected = sql.SQL(", ").join(
+        sql.SQL("NULL::{} AS {}").format(sql.SQL(cast), sql.Identifier(c)) if cast else sql.Identifier(c)
+        for c, cast in columns
+    )
+    if any(cast for _, cast in columns):
+        statement = sql.SQL("COPY (SELECT {} FROM {}) TO STDOUT WITH (FORMAT csv)").format(
+            selected, sql.Identifier(name)
+        )
+    else:
+        statement = sql.SQL("COPY {} ({}) TO STDOUT WITH (FORMAT csv)").format(sql.Identifier(name), selected)
+    writer = _HashingWriter(spool)
+    try:
+        with cursor.copy(statement) as copy:
+            for chunk in copy:
+                writer.write(bytes(chunk))
+        rows = cursor.rowcount
+    finally:
+        writer.close()
+    if rows is None or rows < 0:
+        cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(name)))
+        found = cursor.fetchone()
+        rows = int(found[0]) if found else 0
+    return {"columns": [c for c, _ in columns], "rows": int(rows), "size": writer.size,
+            "sha256": writer.digest.hexdigest()}  # fmt: skip
+
+
+def _tar_add_spool(archive: tarfile.TarFile, name: str, spool: Path, size: int) -> None:
     info = tarfile.TarInfo(name)
-    info.size = len(data)
-    info.mtime = int(utcnow().timestamp())
-    info.mode = 0o600
+    info.size, info.mtime, info.mode = size, int(utcnow().timestamp()), 0o600
+    with gzip.open(spool, "rb") as source:
+        archive.addfile(info, source)
+
+
+def _tar_add_bytes(archive: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name)
+    info.size, info.mtime, info.mode = len(data), int(utcnow().timestamp()), 0o600
     archive.addfile(info, io.BytesIO(data))
 
 
-def create(options: Options, *, path: Path | None = None) -> tuple[Path, dict[str, Any]]:
-    """Write a backup file and return its path and manifest. The database stays fully usable meanwhile."""
-    from sonara.db.session import get_engine
+def _file_sha(path: Path) -> tuple[bytes, int]:
+    digest, size = hashlib.sha256(), 0
+    with open(path, "rb") as handle:
+        while chunk := handle.read(_CHUNK):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.digest(), size
 
-    stamp = utcnow().strftime("%Y%m%d-%H%M%S")
-    target = path or backup_dir() / f"sonara-backup-{stamp}-{uuid.uuid4().hex[:6]}.tar.gz"
-    partial = target.with_name(target.name + ".partial")
-    manifest: dict[str, Any] = {"format": FORMAT, "format_version": FORMAT_VERSION, "sonara_version": __version__,
-                                "created_at": utcnow().isoformat(), "tables": {}, "includes": []}  # fmt: skip
-    settings = get_settings()
-    raw = get_engine().raw_connection()
-    driver = raw.driver_connection
-    raw.detach()  # this connection's settings change; never hand it back to the pool
-    assert isinstance(driver, psycopg.Connection)
-    driver.rollback()
-    # One consistent, read-only snapshot for every table, without blocking writers.
-    driver.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-    driver.read_only = True
+
+def dump_database(
+    *,
+    out_path: Path,
+    include_media_listing: bool = False,
+    media: Any = None,
+    readers: dict[str, SnapshotReader] | None = None,
+    tables: bool = True,
+    url: str | None = None,
+    work_dir: Path | None = None,
+    secret_key: bool = False,
+    artwork: bool = False,
+) -> DumpResult:
+    """Write a format-2 archive of the database at ``url`` (default: this installation's) to ``out_path`` (through
+    ``<out_path>.partial``) inside one ``REPEATABLE READ READ ONLY`` transaction, and run the snapshot ``readers``
+    in that same transaction (``reader(session, work_dir)``; a failing reader is rolled back to its savepoint and
+    reported in ``reader_errors``, the dump goes on). ``include_media_listing`` adds Sonara Vault's media listing
+    (``vault.engine_media.listing_reader(media)``) as ``extras["media_listing"]``. ``tables=False`` writes no
+    archive (a configuration-only or media-only recovery point still reads one consistent snapshot). ``secret_key``
+    and ``artwork`` add those members (:func:`create`). Spools live in ``work_dir`` (default: a scratch folder in
+    the Vault work area). Never blocks writers."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    from sonara.services.vault import paths as vault_paths
+
+    all_readers: dict[str, SnapshotReader] = dict(readers or {})
+    if include_media_listing:
+        from sonara.services.vault import engine_media
+
+        all_readers = {"media_listing": engine_media.listing_reader(media), **all_readers}
+    engine = create_engine(url or get_settings().resolved_database_url, poolclass=NullPool,
+                           connect_args={"application_name": "sonara-backup"})  # fmt: skip
+    partial = out_path.with_name(out_path.name + ".partial")
+    result: DumpResult
     try:
-        with gzip.open(partial, "wb", compresslevel=6) as gz, tarfile.open(fileobj=gz, mode="w") as archive:
-            cursor = driver.cursor()
-            cursor.execute("SELECT version_num FROM alembic_version")
-            revisions = [r[0] for r in cursor.fetchall()]
-            if len(revisions) != 1:
-                raise BackupError("the database has no single migration revision; is it set up?")
-            manifest["alembic_revision"] = revisions[0]
-            for table in _tables():
-                columns = [c.name for c in table.columns if c.computed is None]  # generated columns rebuild
-                column_list = ", ".join(f'"{c}"' for c in columns)
-                with tempfile.TemporaryFile() as spool:
-                    with cursor.copy(
-                        f'COPY "{table.name}" ({column_list}) TO STDOUT WITH (FORMAT csv)'
-                    ) as copy:
-                        for chunk in copy:
-                            spool.write(bytes(chunk))
-                    size = spool.tell()
-                    spool.seek(0)
-                    info = tarfile.TarInfo(f"db/{table.name}.csv")
-                    info.size, info.mtime, info.mode = size, int(utcnow().timestamp()), 0o600
-                    archive.addfile(info, spool)
-                cursor.execute(f'SELECT count(*) FROM "{table.name}"')  # noqa: S608 - names come from the ORM
-                row = cursor.fetchone()
-                manifest["tables"][table.name] = {"columns": columns, "rows": int(row[0]) if row else 0}
-            driver.rollback()
-            if options.include_secret_key:
+        with contextlib.ExitStack() as stack:
+            spools = work_dir if work_dir is not None else stack.enter_context(vault_paths.scratch("dump"))
+            spool_dir = spools / f"tables-{uuid.uuid4().hex[:8]}"
+            spool_dir.mkdir(parents=True, exist_ok=True)
+            stack.callback(shutil.rmtree, spool_dir, True)
+            with engine.connect() as raw_conn:
+                conn = raw_conn.execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True)
+                with conn.begin():
+                    boundary = _boundary(conn)  # takes the snapshot
+                    manifest: dict[str, Any] = {
+                        "format": FORMAT, "format_version": FORMAT_VERSION, "sonara_version": __version__,
+                        "created_at": boundary["snapshot_at"], "alembic_revision": boundary["alembic_revision"],
+                        "boundary": boundary, "tables": {}, "excluded": {}, "nulled": {}, "includes": [],
+                        "members": {},
+                    }  # fmt: skip
+                    if tables:
+                        plan = _plan(conn)
+                        manifest["excluded"], manifest["nulled"] = plan.excluded, plan.nulled
+                        driver = conn.connection.driver_connection
+                        assert isinstance(driver, psycopg.Connection)
+                        cursor = driver.cursor()
+                        for name, columns in plan.tables.items():
+                            manifest["tables"][name] = _copy_table(
+                                cursor, name, columns, spool_dir / f"{name}.gz"
+                            )
+                    extras: dict[str, Any] = {}
+                    errors: dict[str, str] = {}
+                    for reader_name, reader in all_readers.items():
+                        session = Session(
+                            bind=conn, join_transaction_mode="create_savepoint", autoflush=False
+                        )
+                        try:
+                            extras[reader_name] = reader(session, spools)
+                        except Exception as exc:  # one reader failing never spoils the dump
+                            logger.warning("backup snapshot reader %s failed", reader_name, exc_info=True)
+                            session.rollback()
+                            errors[reader_name] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                            extras[reader_name] = None
+                        finally:
+                            session.close()
+            if not tables:
+                return DumpResult(None, None, 0, manifest, boundary, extras, errors)
+            settings = get_settings()
+            members: list[tuple[str, Path]] = []
+            if secret_key:
                 key_file = settings.resolved_config_dir / SECRET_FILE_NAME
                 if key_file.is_file():
-                    archive.add(key_file, arcname=f"config/{SECRET_FILE_NAME}")
+                    members.append((f"config/{SECRET_FILE_NAME}", key_file))
                     manifest["includes"].append("secret_key")
                 elif settings.secret_key is not None:
                     manifest["includes"].append("secret_key_from_environment")
-            if options.include_artwork:
-                artwork = settings.resolved_artwork_dir
-                if artwork.is_dir():
-                    archive.add(artwork, arcname="artwork", recursive=True)
-                    manifest["includes"].append("artwork")
-            _add_bytes(archive, "manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
-        os.replace(partial, target)
-        with contextlib.suppress(OSError):
-            os.chmod(target, 0o600)
+            artwork_dir = settings.resolved_artwork_dir if artwork else None
+            for name, path in members:
+                digest, size = _file_sha(path)
+                manifest["members"][name] = {"sha256": digest.hex(), "size": size}
+            if artwork_dir is not None and artwork_dir.is_dir():
+                manifest["includes"].append("artwork")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            with (
+                gzip.open(partial, "wb", compresslevel=6) as gz,
+                tarfile.open(fileobj=gz, mode="w") as archive,
+            ):
+                _tar_add_bytes(archive, "manifest.json", json.dumps(manifest, indent=1).encode("utf-8"))
+                for name, spec in manifest["tables"].items():
+                    _tar_add_spool(archive, f"db/{name}.csv", spool_dir / f"{name}.gz", spec["size"])
+                    (spool_dir / f"{name}.gz").unlink(missing_ok=True)
+                for name, path in members:
+                    archive.add(path, arcname=name)
+                if artwork_dir is not None and artwork_dir.is_dir():
+                    archive.add(artwork_dir, arcname="artwork", recursive=True)
+            os.replace(partial, out_path)
+            with contextlib.suppress(OSError):
+                os.chmod(out_path, 0o600)
+            digest, size = _file_sha(out_path)
+            result = DumpResult(out_path, digest, size, manifest, boundary, extras, errors)
     except BaseException:
         with contextlib.suppress(OSError):
             partial.unlink()
         raise
     finally:
-        raw.close()
-    return target, manifest
+        engine.dispose()
+    return result
 
 
-# --- records, schedule and retention ---------------------------------------------------------------------------
+def create(options: Options, *, path: Path | None = None) -> tuple[Path, dict[str, Any]]:
+    """A plain format-2 archive file (the database, and the secret key and artwork when ``options`` say so) at
+    ``path`` (default: a new file in the backup folder). Returns its path and manifest. Sonara Vault's recovery points
+    use :func:`dump_database` and store the key and artwork as objects of their own."""
+    stamp = utcnow().strftime("%Y%m%d-%H%M%S")
+    target = path or backup_dir() / f"sonara-backup-{stamp}-{uuid.uuid4().hex[:6]}.tar.gz"
+    result = dump_database(out_path=target, secret_key=options.include_secret_key,
+                           artwork=options.include_artwork)  # fmt: skip
+    return target, result.manifest
 
 
-def _remote_location(db: Session) -> StorageLocation | None:
-    """The storage location a routing rule picks for backups (None: they stay in the backup folder)."""
-    from sonara.services.storage import routing
+def running_processes(url: str | None = None) -> list[str]:
+    """Sonara processes still using the database at ``url`` (default: this installation's): workers and the
+    scheduler by their heartbeats, and every other connection Sonara opened (``application_name`` ``sonara``).
+    Empty when nothing else runs. Used before a live restore."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
 
+    found: list[str] = []
     try:
-        return routing.choose_location(db, routing.RouteContext(content_type="backups"), default=None)
-    except Exception:
-        logger.warning("backup routing skipped", exc_info=True)
-        return None
+        from sonara.core.redis import get_redis
+        from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, WORKER_HEARTBEAT_PREFIX
 
-
-def _keep_local(db: Session) -> bool:
-    from sonara.services.settings import BackupSettings, get_group
-
-    return bool(get_group(db, "backups", BackupSettings).keep_local_copy)
-
-
-def _offload(db: Session, record: BackupRecord, path: Path, location: StorageLocation) -> dict[str, Any]:
-    """Upload a finished backup to its location (verified); the local file goes unless it's kept."""
-    from sonara.services.storage import background, objects
-
-    key = f"backups/{path.name}"
+        client = get_redis()
+        workers = list(client.scan_iter(match=WORKER_HEARTBEAT_PREFIX + "*", count=100))
+        if workers:
+            found.append(f"{len(workers)} worker(s)")
+        if client.exists(SCHEDULER_HEARTBEAT_KEY):
+            found.append("the scheduler")
+    except Exception:  # Redis may be down during a restore: the database check below still runs
+        logger.debug("heartbeat check skipped", exc_info=True)
+    engine = create_engine(url or get_settings().resolved_database_url, poolclass=NullPool)
     try:
-        with background.transfer("backups"):  # the background transfer manager's bandwidth limit for backups
-            objects.put_file(db, location, key, path, content_type="application/gzip", if_none_match=True)
-    except Exception as exc:
-        message = getattr(exc, "message", None) or type(exc).__name__
-        logger.warning("backup kept locally: upload failed", extra={"location_id": str(location.id)})
-        return {
-            "location": location.name,
-            "uploaded": False,
-            "error": f"Not uploaded to {location.name}: {message}",
-        }
-    record.storage_location_id, record.object_key = location.id, key
-    kept = _keep_local(db)
-    if not kept:
-        path.unlink(missing_ok=True)
-    return {"location": location.name, "uploaded": True, "local_copy": kept}
+        with engine.connect() as conn:
+            count = conn.execute(text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND pid <> pg_backend_pid() AND application_name = 'sonara'"
+            )).scalar()  # fmt: skip
+        if count:
+            found.append(f"{count} database connection(s) of Sonara processes")
+    finally:
+        engine.dispose()
+    return found
 
 
-def run(db: Session, record: BackupRecord, options: Options) -> BackupRecord:
-    """Create the backup for a queued record, updating it as it goes."""
-    record.status, record.started_at = "running", utcnow()
-    db.commit()
-    location = _remote_location(db)
-    secret_left_out = False
-    if location is not None and options.include_secret_key:
-        from sonara.services.storage import config as storage_config
-
-        if not storage_config.settings(db).remote_backups_include_secret_key:
-            options, secret_left_out = replace(options, include_secret_key=False), True
-    try:
-        path, manifest = create(options)
-    except Exception as exc:
-        db.rollback()
-        record.status, record.finished_at, record.error = (
-            "failed",
-            utcnow(),
-            f"{type(exc).__name__}: {exc}"[:2000],
-        )
-        db.commit()
-        _notify(db, record)
-        raise
-    record.status, record.finished_at = "completed", utcnow()
-    record.filename, record.size_bytes = path.name, path.stat().st_size
-    details: dict[str, Any] = {"tables": len(manifest["tables"]),
-                               "rows": sum(t["rows"] for t in manifest["tables"].values()),
-                               "includes": manifest["includes"], "alembic_revision": manifest["alembic_revision"]}  # fmt: skip
-    if location is not None:
-        details["storage"] = {**_offload(db, record, path, location), "secret_key_left_out": secret_left_out}
-    record.details = details
-    from sonara.services import hooks
-
-    hooks.emit(db, "backup.completed", {"backup_id": str(record.id), "kind": record.kind, "filename": record.filename,
-                                        "size_bytes": record.size_bytes})  # fmt: skip
-    db.commit()
-    _notify(db, record)
-    return record
-
-
-def _notify(db: Session, record: BackupRecord) -> None:
-    from sonara.services import notifications
-
-    if record.status == "completed":
-        size = f"{(record.size_bytes or 0) / 1024 / 1024:.1f} MB"
-        notifications.notify_permission(db, "system.manage", "system", "Backup completed", f"{record.filename} ({size})",
-                                        data={"backup_id": str(record.id)}, group_key="backup")  # fmt: skip
-    else:
-        notifications.notify_permission(db, "system.manage", "system", "Backup failed", record.error or "",
-                                        data={"backup_id": str(record.id)}, group_key="backup-failed")  # fmt: skip
-    db.commit()
-
-
-def queue(db: Session, *, kind: str, actor_id: uuid.UUID | None) -> BackupRecord:
-    record = BackupRecord(kind=kind, status="queued", created_by_id=actor_id)
-    db.add(record)
-    db.flush()
-    return record
+# --- legacy backup records (1.11 and earlier; Sonara Vault lists them as ``legacy`` recovery points) ---------------
 
 
 def get(db: Session, backup_id: uuid.UUID) -> BackupRecord:
@@ -332,7 +571,7 @@ def fetch_remote(db: Session, record: BackupRecord) -> Path:
 def remove(
     db: Session, record: BackupRecord, *, actor: User | None = None, reason: str = "Backup deleted"
 ) -> None:
-    """Delete a backup's file (and its object on a storage location, audited) and its record."""
+    """Delete a legacy backup's file (and its object on a storage location, audited) and its record."""
     if is_remote(record):
         from sonara.services.storage import objects
         from sonara.services.storage.base import ObjectNotFound
@@ -348,53 +587,6 @@ def remove(
             (backup_dir() / record.filename).unlink()
     db.delete(record)
     db.flush()
-
-
-def prune(db: Session, keep: int) -> int:
-    """Keep the newest ``keep`` completed scheduled backups; manual ones are never pruned automatically."""
-    old = list(
-        db.scalars(
-            select(BackupRecord)
-            .where(BackupRecord.kind == "scheduled", BackupRecord.status == "completed")
-            .order_by(BackupRecord.finished_at.desc())
-            .offset(keep)
-        )
-    )
-    removed = 0
-    for record in old:
-        try:
-            with db.begin_nested():
-                remove(db, record, reason="Backup retention")
-            removed += 1
-        except Exception:
-            logger.warning("old backup not pruned (its storage location can't be reached)",
-                           extra={"backup_id": str(record.id)}, exc_info=True)  # fmt: skip
-    # Records of failed or abandoned runs older than 30 days.
-    db.execute(
-        delete(BackupRecord).where(BackupRecord.status.in_(("failed", "queued", "running")),
-                                   BackupRecord.created_at < utcnow() - timedelta(days=30))
-    )  # fmt: skip
-    return removed
-
-
-def fail_stale(db: Session) -> int:
-    """Mark runs that were interrupted (worker restarted) as failed after six hours."""
-    stale = list(
-        db.scalars(
-            select(BackupRecord).where(
-                BackupRecord.status.in_(("queued", "running")),
-                BackupRecord.created_at < utcnow() - timedelta(hours=6),
-            )
-        )
-    )
-    for record in stale:
-        record.status, record.finished_at, record.error = (
-            "failed",
-            utcnow(),
-            "Interrupted (the worker restarted).",
-        )
-    db.flush()
-    return len(stale)
 
 
 # --- restore -------------------------------------------------------------------------------------------------
@@ -426,7 +618,7 @@ def inspect(path: Path) -> Inspection:
             manifest = json.loads(handle.read())
     except (tarfile.TarError, EOFError, OSError, ValueError) as exc:
         raise BackupError(f"not a readable backup file ({type(exc).__name__})") from exc
-    if manifest.get("format") != FORMAT:
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise BackupError("not a Sonara backup")
     if int(manifest.get("format_version", 0)) > FORMAT_VERSION:
         raise BackupError("this backup was made by a newer Sonara; upgrade Sonara before restoring it")
@@ -437,6 +629,7 @@ def inspect(path: Path) -> Inspection:
 # artwork may hold many files). gzip can't exceed about 1,032:1, so a higher ratio is a damaged or hostile file.
 _GB = 1024**3
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _restore_limits() -> Any:
@@ -448,7 +641,8 @@ def _restore_limits() -> Any:
 
 def _check_manifest(info: Inspection) -> tuple[str, dict[str, dict[str, Any]]]:
     """The archive's revision and tables, checked before anything is touched: a revision this Sonara knows, table
-    and column names that are plain identifiers, and no files a backup doesn't have."""
+    and column names that are plain identifiers, checksums that look like checksums, and no files a backup doesn't
+    have."""
     from alembic.script import ScriptDirectory
 
     from sonara.db.migrations import alembic_config
@@ -470,7 +664,10 @@ def _check_manifest(info: Inspection) -> tuple[str, dict[str, dict[str, Any]]]:
             or not all(isinstance(c, str) and _IDENTIFIER.match(c) for c in columns)
         ):
             raise BackupError(f"the backup has unknown columns in {name!r}")
-        tables[name] = {"columns": list(columns), "rows": int(spec.get("rows") or 0)}
+        sha = spec.get("sha256")
+        if sha is not None and not (isinstance(sha, str) and _HEX64.match(sha)):
+            raise BackupError(f"the backup's checksum of {name!r} is invalid")
+        tables[name] = {"columns": list(columns), "rows": int(spec.get("rows") or 0), "sha256": sha}
     allowed_db = {f"db/{name}.csv" for name in tables}
     for member in info.members:
         if not (member in ("manifest.json", "config", "db", f"config/{SECRET_FILE_NAME}") or member in allowed_db
@@ -479,13 +676,17 @@ def _check_manifest(info: Inspection) -> tuple[str, dict[str, dict[str, Any]]]:
     return revision, tables
 
 
-def _extract(path: Path, target: Path, wanted: Callable[[str], bool]) -> list[str]:
+def _extract(
+    path: Path, target: Path, wanted: Callable[[str], bool], *, expected: dict[str, str] | None = None
+) -> list[str]:
     """Extract the members ``wanted`` accepts into ``target`` under the archive limits (no links or special files,
-    member and total sizes, compression ratio) after checking there is room for them. Returns their names."""
+    member and total sizes, compression ratio) after checking there is room for them; members named in ``expected``
+    must have that SHA-256 (format 2). Returns their names."""
     from sonara.core.paths import safe_join
     from sonara.services.migrate.archives import open_archive
     from sonara.services.migrate.base import UnreadableFile
 
+    expected = expected or {}
     try:
         with open_archive(path, "tar", limits=_restore_limits()) as archive:
             members = [m for m in archive.members() if wanted(m.name)]
@@ -497,8 +698,16 @@ def _extract(path: Path, target: Path, wanted: Callable[[str], bool]) -> list[st
             for member in members:
                 destination = safe_join(target, member.name)
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256()
                 with archive.open(member) as source, destination.open("wb") as out:
-                    shutil.copyfileobj(source, out, 1 << 20)
+                    while block := source.read(_CHUNK):
+                        digest.update(block)
+                        out.write(block)
+                want = expected.get(member.name)
+                if want is not None and digest.hexdigest() != want:
+                    raise BackupError(
+                        f"the backup's {member.name!r} doesn't match its checksum; the file is damaged"
+                    )
             return [m.name for m in members]
     except UnreadableFile as exc:
         raise BackupError(exc.message) from exc
@@ -506,6 +715,16 @@ def _extract(path: Path, target: Path, wanted: Callable[[str], bool]) -> list[st
 
 def _target_url(url: str | None) -> str:
     return url or get_settings().resolved_database_url
+
+
+def _is_live(url: str | None) -> bool:
+    """Whether ``url`` names this installation's own database."""
+    if url is None:
+        return True
+    from sqlalchemy.engine import make_url
+
+    mine, other = make_url(get_settings().resolved_database_url), make_url(url)
+    return (mine.host, mine.port or 5432, mine.database) == (other.host, other.port or 5432, other.database)
 
 
 def _validate_schema(conn: Any, tables: dict[str, dict[str, Any]]) -> None:
@@ -544,27 +763,71 @@ def _reseed_sequences(cursor: Any) -> int:
     return len(found)
 
 
+def _fail_active_jobs(cursor: Any, loaded: set[str]) -> dict[str, int]:
+    """Mark the rows of jobs that were running when the backup was made as failed (their workers are gone). Tables or
+    columns this schema revision doesn't have are skipped; each table in a savepoint."""
+    cursor.execute(
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'"
+    )
+    columns: dict[str, set[str]] = {}
+    for table_name, column_name in cursor.fetchall():
+        columns.setdefault(table_name, set()).add(column_name)
+    failed: dict[str, int] = {}
+    for name, spec in JOB_TABLES.items():
+        have = columns.get(name, set())
+        if name not in loaded or spec.column not in have:
+            continue
+        assignments = [sql.SQL("{} = %s").format(sql.Identifier(spec.column))]
+        values: list[Any] = [spec.failed]
+        if spec.message_column and spec.message_column in have:
+            assignments.append(sql.SQL("{} = %s").format(sql.Identifier(spec.message_column)))
+            values.append(INTERRUPTED)
+        if spec.finished_column and spec.finished_column in have:
+            assignments.append(sql.SQL("{} = coalesce({}, now())").format(
+                sql.Identifier(spec.finished_column), sql.Identifier(spec.finished_column)))  # fmt: skip
+        statement = sql.SQL("UPDATE {} SET {} WHERE {} = ANY(%s)").format(
+            sql.Identifier(name), sql.SQL(", ").join(assignments), sql.Identifier(spec.column)
+        )
+        cursor.execute("SAVEPOINT sonara_job_rows")
+        try:
+            cursor.execute(statement, [*values, list(spec.active)])
+            if cursor.rowcount:
+                failed[name] = cursor.rowcount
+            cursor.execute("RELEASE SAVEPOINT sonara_job_rows")
+        except psycopg.Error:
+            cursor.execute("ROLLBACK TO SAVEPOINT sonara_job_rows")
+            logger.warning("job rows of %s weren't marked failed after the restore", name)
+    return failed
+
+
 def restore_database(
     archive_path: Path,
     *,
     url: str | None = None,
     log: Callable[[str], None] = print,
     upgrade: bool = True,
+    stopped: bool = False,
 ) -> dict[str, Any]:
-    """Replace the database at ``url`` (default: this installation's) with a backup archive's, with its own engine.
+    """Replace the database at ``url`` (default: this installation's) with a backup archive's (format 1 or 2), with
+    its own engine.
 
     1. the manifest is checked (known revision, identifier names, expected files) and the ``db/`` tables are
-       extracted under the archive limits into ``<SONARA_BACKUP_DIR>/vault/work/``;
+       extracted under the archive limits into ``<SONARA_BACKUP_DIR>/vault/work/`` (format 2: each checked against
+       its SHA-256);
     2. in **one transaction** on the target: the ``public`` schema is dropped and created at the archive's revision
        by the migrations, the archive's tables and columns are validated against ``information_schema`` (a mismatch
        rolls everything back, so nothing was written), the tables are truncated, foreign keys dropped, every table
        loaded with ``COPY`` (row counts checked against the manifest), foreign keys re-added (re-checking every row),
-       and every identity/serial sequence moved past the loaded values; then committed;
+       the rows of jobs that were running when the backup was made marked failed (:data:`JOB_TABLES`), and every
+       identity/serial sequence moved past the loaded values; then committed. Transient tables
+       (:data:`TRANSIENT_TABLES`) aren't in format-2 archives and stay empty;
     3. with ``upgrade``, the database is migrated to head (under the migration advisory lock).
 
-    Holds the migration advisory lock throughout. The caller makes sure nothing else uses the target (the live
-    database: every Sonara process stopped). Returns ``{"alembic_revision", "revision", "tables": {name: rows},
-    "sequences", "manifest"}``; raises ``BackupError`` with a safe message."""
+    **This installation's own database** (``url`` None or naming it): refused unless ``stopped`` (the caller asked the
+    person, or knows, that the api, worker and scheduler are stopped), unless no Sonara process is still connected or
+    sending heartbeats (:func:`running_processes`), and unless the migration advisory lock is free. Other targets
+    (temporary test or staging databases) are the caller's. Returns ``{"alembic_revision", "revision", "format_version",
+    "tables": {name: rows}, "sequences", "jobs_failed", "manifest"}``; raises ``BackupError`` with a safe message."""
     from alembic import command
     from sqlalchemy import create_engine
     from sqlalchemy.pool import NullPool
@@ -575,15 +838,38 @@ def restore_database(
     info = inspect(archive_path)
     revision, tables = _check_manifest(info)
     target_url = _target_url(url)
+    live = _is_live(url)
+    if live:
+        if not stopped:
+            raise BackupError("restoring this installation's database needs the api, worker and scheduler stopped; "
+                              "stop them and confirm")  # fmt: skip
+        running = running_processes(target_url)
+        if running:
+            raise BackupError(f"Sonara is still running ({', '.join(running)}); stop the api, worker and scheduler "
+                              "first")  # fmt: skip
+    expected = {f"db/{name}.csv": spec["sha256"] for name, spec in tables.items() if spec.get("sha256")}
     engine = create_engine(target_url, poolclass=NullPool)
     loaded: dict[str, int] = {}
+    jobs_failed: dict[str, int] = {}
     try:
         with vault_paths.scratch("restore-db") as work:
             present = set(
-                _extract(archive_path, work, lambda name: name.startswith("db/") and name.endswith(".csv"))
+                _extract(
+                    archive_path,
+                    work,
+                    lambda name: name.startswith("db/") and name.endswith(".csv"),
+                    expected=expected,
+                )
             )
             with engine.connect() as conn:
-                conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _MIGRATION_LOCK_KEY})
+                if live:
+                    if not conn.execute(
+                        text("SELECT pg_try_advisory_lock(:k)"), {"k": _MIGRATION_LOCK_KEY}
+                    ).scalar():
+                        conn.rollback()
+                        raise BackupError("another Sonara process is migrating this database; stop it first")
+                else:
+                    conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _MIGRATION_LOCK_KEY})
                 conn.commit()
                 try:
                     log("Dropping the current schema")
@@ -621,7 +907,7 @@ def restore_database(
                             (work / "db" / f"{name}.csv").open("rb") as source,
                             cursor.copy(statement) as copy,
                         ):
-                            while block := source.read(1 << 20):
+                            while block := source.read(_CHUNK):
                                 copy.write(block)
                         loaded[name] = cursor.rowcount
                         if loaded[name] != tables[name]["rows"]:
@@ -630,6 +916,9 @@ def restore_database(
                     for table_name, constraint, definition in foreign_keys:  # from pg_catalog, not the backup
                         cursor.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
                             sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
+                    jobs_failed = _fail_active_jobs(cursor, set(loaded))
+                    if jobs_failed:
+                        log(f"Marked {sum(jobs_failed.values())} interrupted job(s) failed")
                     sequences = _reseed_sequences(cursor)
                     conn.commit()
                     log(f"Loaded {sum(loaded.values())} rows into {len(loaded)} tables")
@@ -663,16 +952,18 @@ def restore_database(
     finally:
         engine.dispose()
     return {"alembic_revision": revision, "revision": current, "tables": loaded, "sequences": sequences,
+            "format_version": int(info.manifest.get("format_version") or 1), "jobs_failed": jobs_failed,
             "manifest": info.manifest}  # fmt: skip
 
 
 def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str, Any]:
-    """Replace this installation's database (and artwork and secret key, if included) with a backup.
+    """Replace this installation's database (and artwork and secret key, if the archive has them) with a backup
+    archive (format 1 or 2). The caller has made sure the api, worker and scheduler are stopped (``sonara restore``
+    asks); :func:`restore_database` checks again.
 
-    Run it with every Sonara process stopped. Everything currently in the database is dropped. The database part is
-    :func:`restore_database`; the secret key and artwork are unpacked first (so a damaged archive stops before the
-    database is touched) and put back after it.
-    """
+    Everything currently in the database is dropped. The database part is :func:`restore_database`; the secret key
+    and artwork are unpacked first (so a damaged archive stops before the database is touched) and put back after
+    it."""
     from sonara.db.migrations import upgrade_to_head
     from sonara.db.session import get_engine
     from sonara.services.vault import paths as vault_paths
@@ -681,10 +972,14 @@ def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str
     _check_manifest(info)
     settings = get_settings()
     engine = get_engine()
+    members = info.manifest.get("members") or {}
+    expected = {name: spec["sha256"] for name, spec in members.items()
+                if isinstance(spec, dict) and isinstance(spec.get("sha256"), str)}  # fmt: skip
     with vault_paths.scratch("restore-files") as work:
-        _extract(path, work, lambda name: name == f"config/{SECRET_FILE_NAME}" or name.startswith("artwork/"))
+        _extract(path, work, lambda name: name == f"config/{SECRET_FILE_NAME}" or name.startswith("artwork/"),
+                 expected=expected)  # fmt: skip
         engine.dispose()  # pooled connections would hold locks on the tables being dropped
-        restore_database(path, log=log, upgrade=False)
+        restore_database(path, log=log, upgrade=False, stopped=True)
         if (work / "config" / SECRET_FILE_NAME).is_file():
             target = settings.resolved_config_dir / SECRET_FILE_NAME
             target.parent.mkdir(parents=True, exist_ok=True)

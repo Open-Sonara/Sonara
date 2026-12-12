@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=10, ge=1, le=100)
     redis_url: str = "redis://redis:6379/0"
     auto_migrate: bool = True
+    # Sonara Vault: before applying pending migrations, write a database + configuration recovery point to the
+    # built-in backup folder (a failure refuses the start). Off: migrate without it (logged loudly).
+    vault_preupgrade_backup: bool = True
 
     # --- HTTP ----------------------------------------------------------------------------
     api_host: str = "0.0.0.0"  # noqa: S104 - container-internal bind
