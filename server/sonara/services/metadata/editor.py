@@ -959,6 +959,11 @@ def merge_albums(
     sources = [db.get(Album, s) for s in dict.fromkeys(source_ids) if s != target.id]
     if not sources or any(s is None for s in sources):
         raise ValidationFailed({"source_ids": ["choose existing albums other than the target"]})
+    from sonara.services.vault import protection
+
+    operation = protection.guard(db, "metadata.merge", actor_id=user.id, origin=protection.current_origin(),
+                                 entities=[("album", str(s.id)) for s in sources if s is not None],
+                                 summary=f"Merging {len(sources)} album(s) into “{target.title}”")  # fmt: skip
     change_set = history.new_change_set(db, user, action="merge", entity_type="album", undoable=False,
                                         summary=f"Merged {len(sources)} album(s) into “{target.title}”")  # fmt: skip
     moved: list[uuid.UUID] = []
@@ -972,6 +977,7 @@ def merge_albums(
     for track in db.scalars(select(Track).where(Track.id.in_(moved))):
         refresh_search_text(db, track)
     prune_entities(db, album_ids=[], artist_ids=list(old_artists - {target.album_artist_id}))
+    protection.finish(db, operation.id, status="completed")
     return history.finish(db, change_set)
 
 
@@ -981,6 +987,11 @@ def merge_artists(
     sources = [db.get(Artist, s) for s in dict.fromkeys(source_ids) if s != target.id]
     if not sources or any(s is None for s in sources):
         raise ValidationFailed({"source_ids": ["choose existing artists other than the target"]})
+    from sonara.services.vault import protection
+
+    operation = protection.guard(db, "metadata.merge", actor_id=user.id, origin=protection.current_origin(),
+                                 entities=[("artist", str(s.id)) for s in sources if s is not None],
+                                 summary=f"Merging {len(sources)} artist(s) into “{target.name}”")  # fmt: skip
     change_set = history.new_change_set(db, user, action="merge", entity_type="artist", undoable=False,
                                         summary=f"Merged {len(sources)} artist(s) into “{target.name}”")  # fmt: skip
     affected: set[uuid.UUID] = set()
@@ -1055,4 +1066,5 @@ def merge_artists(
     for track in db.scalars(select(Track).where(Track.id.in_(affected))):
         db.refresh(track, ["artist_links"])
         refresh_search_text(db, track)
+    protection.finish(db, operation.id, status="completed")
     return history.finish(db, change_set)

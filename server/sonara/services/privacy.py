@@ -259,8 +259,24 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
     Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
     consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
     deleting recent history keeps them (they're totals as of a date, not plays in a period). Stored Rewind reports
-    are kept as generated.
+    are kept as generated. Recorded as a Sonara Vault operation (``privacy.delete``).
     """
+    from sonara.services.vault import protection
+
+    operation = protection.guard(
+        db,
+        "privacy.delete",
+        actor_id=user.id,
+        origin=protection.current_origin(),
+        entities=[("user", str(user.id))],
+        summary="Deleting listening history" + (" since a date" if since is not None else ""),
+    )
+    deleted = _delete_history(db, user, since=since)
+    protection.finish(db, operation.id, status="completed")
+    return deleted
+
+
+def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     from sonara.services.discovery.smart import mark_dirty
 
     if since is not None and since.tzinfo is None:

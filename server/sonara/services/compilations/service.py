@@ -704,9 +704,15 @@ def cancel(db: Session, imp: CompilationImport) -> CompilationImport:
     return imp
 
 
-def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks: bool = False) -> None:
+def delete_import(
+    db: Session,
+    imp: CompilationImport,
+    *,
+    remove_virtual_tracks: bool = False,
+    actor_id: uuid.UUID | None = None,
+) -> None:
     """Delete the import record. Files and playlists it made stay; its virtual tracks (which own no file) are
-    removed too when asked."""
+    removed too when asked (Sonara Vault captures them first: ``tracks.purge``)."""
     if imp.status == "processing":
         raise Conflict("Cancel the import first.")
     if imp.status in ("draft", "failed"):
@@ -718,6 +724,11 @@ def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks:
         if made:
             from sonara.models import TrackArtist
             from sonara.services.library.catalog import prune_entities
+            from sonara.services.vault import protection
+
+            operation = protection.guard(db, "tracks.purge", actor_id=actor_id, origin=protection.current_origin(),
+                                         entities=protection.track_entities(db, made, files=False),
+                                         summary=f"Removing {len(made)} virtual tracks of a compilation")  # fmt: skip
 
             albums = [a for a in db.scalars(select(Track.album_id).where(Track.id.in_(made)).distinct()) if a]
             artists = list(
@@ -727,6 +738,7 @@ def delete_import(db: Session, imp: CompilationImport, *, remove_virtual_tracks:
             db.flush()
             # The album and artists made for the chapters go too once nothing else uses them.
             prune_entities(db, album_ids=albums, artist_ids=artists)
+            protection.finish(db, operation.id, status="completed")
     source = db.get(CompilationSource, imp.source_id)
     db.delete(imp)
     db.flush()
@@ -1277,6 +1289,18 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
         audio = original.primary_audio_file
     if audio is None or audio.library_root.read_only:
         return "kept (read-only library)"
+    operation = None
+    if action == "remove":  # Sonara Vault keeps the file's bytes first (compilations.remove_original)
+        from sonara.core.errors import ProtectionBlocked
+        from sonara.services.vault import protection
+
+        try:
+            operation = protection.guard(db, "compilations.remove_original", actor_id=imp.user_id,
+                                         origin=protection.current_origin(),
+                                         media=[protection.audio_media(db, audio)],
+                                         summary="Removing a compilation's original after its chapters were made")  # fmt: skip
+        except ProtectionBlocked as exc:
+            return f"kept, because Sonara Vault couldn't protect it first ({exc.message})"
     if storage_media.is_remote_root(audio.library_root):
         outcome = _original_remote(db, imp, audio, action)
         if outcome is None:
@@ -1284,6 +1308,8 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
         audio.status, audio.missing_since = "missing", utcnow()
         db.flush()
         refresh_availability(db, [original.id])
+        if operation is not None:
+            protection.finish(db, operation.id, status="completed")
         return outcome
     path = safe_join(Path(audio.library_root.path), audio.relative_path)
     if action == "archive":
@@ -1306,6 +1332,10 @@ def _original(db: Session, imp: CompilationImport, source: CompilationSource, or
     audio.status, audio.missing_since = "missing", utcnow()
     db.flush()
     refresh_availability(db, [original.id])
+    if operation is not None:
+        from sonara.services.vault import protection
+
+        protection.finish(db, operation.id, status="completed")
     return outcome
 
 

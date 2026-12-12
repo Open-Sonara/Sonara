@@ -715,23 +715,42 @@ def _delete_video_source(db: Session, job: StorageMigrationJob, source: StorageL
                          old_copy: MediaAssetLocation | None, size: int, actor: User | None,
                          item: StorageJobItem) -> None:  # fmt: skip
     """Delete a moved video's original (only with ``delete_source``, after the new copy is verified and plays)."""
+    from sonara.services.vault import protection
+
     if source is None:
         from sonara.core.paths import safe_join
         from sonara.services import audit
         from sonara.services.videos.service import videos_dir
 
+        path = safe_join(videos_dir(), key)
+        operation = None
+        if path.is_file():
+            operation = _protect_source(db, job, item, actor, protection.file_media(path, type="video",
+                                                                                     asset_id=str(item.asset_id)))  # fmt: skip
+            if operation is None:
+                return
         try:
-            safe_join(videos_dir(), key).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
         except OSError as exc:
             item.error = (
                 f"Moved, but the original in the videos folder couldn't be deleted ({type(exc).__name__})."
             )
+            if operation is not None:
+                protection.finish(db, operation.id, status="failed", error=type(exc).__name__)
             return
         audit.record(db, "storage.object.delete", actor=actor, target_type="video_file", target_id=item.asset_id,
                      details={"location": "videos folder", "key": key, "reason": f"Moved by the migration “{job.name}”"})  # fmt: skip
+        if operation is not None:
+            protection.finish(db, operation.id, status="completed")
         return
     if source.mode != "read_write":
         item.error = f"The original was kept: “{source.name}” is read-only."
+        return
+    operation = _protect_source(db, job, item, actor, protection.location_media(
+        source.id, key, type="video", asset_id=item.asset_id, size=size,
+        sha256=old_copy.checksum_sha256 if old_copy is not None else None,
+        etag=old_copy.etag if old_copy is not None else None, relative_path=key, journal=_journal_of(job)))  # fmt: skip
+    if operation is None:
         return
     try:
         objects.delete(db, source, key, actor=actor, reason=f"Moved by the migration “{job.name}”", allow_primary=True,
@@ -740,10 +759,12 @@ def _delete_video_source(db: Session, job: StorageMigrationJob, source: StorageL
         pass
     except StorageError as exc:
         item.error = f"Moved, but the original couldn't be deleted: {exc.message}"
+        protection.finish(db, operation.id, status="failed", error=exc.message)
         return
     if old_copy is not None:
         db.delete(old_copy)
         db.flush()
+    protection.finish(db, operation.id, status="completed")
 
 
 def _forget_video_cache(db: Session, video: VideoFile) -> None:
@@ -846,6 +867,14 @@ def _delete_source(db: Session, job: StorageMigrationJob, source: StorageLocatio
     if source.mode != "read_write" or (root is not None and root.read_only):
         item.error = f"The original was kept: “{source.name}” is read-only."
         return
+    from sonara.services.vault import protection
+
+    operation = _protect_source(db, job, item, actor, protection.location_media(
+        source.id, key, type="audio", asset_id=item.asset_id, size=size, sha256=old_copy.checksum_sha256,
+        etag=old_copy.etag, root_id=root.id if root is not None else None, relative_path=key,
+        journal=_journal_of(job)))  # fmt: skip
+    if operation is None:
+        return
     try:
         objects.delete(db, source, key, actor=actor, reason=f"Moved by the migration “{job.name}”", allow_primary=True,
                        size=size)  # fmt: skip
@@ -853,9 +882,37 @@ def _delete_source(db: Session, job: StorageMigrationJob, source: StorageLocatio
         pass
     except StorageError as exc:
         item.error = f"Moved, but the original couldn't be deleted: {exc.message}"
+        protection.finish(db, operation.id, status="failed", error=exc.message)
         return
     db.delete(old_copy)
     db.flush()
+    protection.finish(db, operation.id, status="completed")
+
+
+def _journal_of(job: StorageMigrationJob) -> dict[str, Any] | None:
+    """A Sonara Migration's move: where the protected original is journaled (rollback brings it back from Vault)."""
+    origin = job.origin or {}
+    if not origin.get("migration_job_id"):
+        return None
+    return {"migration_job_id": str(origin["migration_job_id"]), "storage_job_id": str(job.id)}
+
+
+def _protect_source(db: Session, job: StorageMigrationJob, item: StorageJobItem, actor: User | None,
+                    media: dict[str, Any]) -> Any:  # fmt: skip
+    """Sonara Vault keeps the original's bytes before it is deleted (``storage.delete_source``). None: it couldn't,
+    so the original stays (noted on the item)."""
+    from sonara.core.errors import ProtectionBlocked
+    from sonara.services.vault import protection
+
+    try:
+        return protection.guard(db, "storage.delete_source", actor_id=actor.id if actor else None,
+                                origin=protection.current_origin(), media=[media],
+                                summary=f"Deleting an original moved by “{job.name}”")  # fmt: skip
+    except ProtectionBlocked as exc:
+        item.error = (
+            f"Moved, but the original was kept: Sonara Vault couldn't protect it first ({exc.message})"
+        )
+        return None
 
 
 def _copy_sidecar(db: Session, source: StorageLocation, key: str, destination: StorageLocation, dest_key: str,

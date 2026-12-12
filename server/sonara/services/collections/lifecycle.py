@@ -325,6 +325,15 @@ def _move(db: Session, user: User, collection: Collection, track_ids: list[uuid.
     from sonara.services.library import duplicates, scanner
 
     fresh = {uuid.UUID(i["track_id"]): i for i in analyze(db, collection, track_ids)}
+    from sonara.services.vault import protection
+
+    removable = [tid for tid in track_ids if (fresh.get(tid) or {}).get("removable")]
+    candidates = list(db.scalars(select(AudioFile).join(LibraryRoot, LibraryRoot.id == AudioFile.library_root_id)
+                  .where(AudioFile.track_id.in_(removable), AudioFile.status == "present",
+                         LibraryRoot.read_only.is_(False)))) if removable else []  # fmt: skip
+    operation = protection.guard(db, "collections.cleanup", actor_id=user.id, origin=protection.current_origin(),
+                                 media=[protection.audio_media(db, audio) for audio in candidates],
+                                 summary=f"Cleaning up “{collection.name}” ({len(removable)} recordings)")  # fmt: skip
     base = duplicates.backup_base(duplicates.settings(db))
     moved: list[str] = []
     skipped: list[dict[str, Any]] = []
@@ -368,6 +377,7 @@ def _move(db: Session, user: User, collection: Collection, track_ids: list[uuid.
     audit.record(db, "collections.cleanup", actor=user, target_type="collection", target_id=collection.id,
                  details={"name": collection.name, **details})  # fmt: skip
     events.publish(db, collection, "collection.updated", {"change": "cleanup", "changed": ["media"]})
+    protection.finish(db, operation.id, status="completed")
     return {"moved": len(moved), "files": files, "bytes": size, "skipped": skipped, "track_ids": moved,
             "where": "Duplicate review → Backed-up files", "restorable": True}  # fmt: skip
 

@@ -52,6 +52,7 @@ from tests.audio import make_flac, make_mp3
 from tests.helpers import ApiClient, complete_setup, login
 from tests.integration.fakes import PLAYLIST, V1, V2, V3, FakeProvider, grant, run_jobs
 from tests.integration.flow_helpers import create, drain, graph, node
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 Emitted = list[tuple[str, dict[str, Any], uuid.UUID | None]]
@@ -198,6 +199,7 @@ def test_track_removed_when_merged_or_gone(emitted: Emitted, lib: dict[str, Any]
     assert of(emitted, "track.removed") == [{"track_id": lib["drive"], "title": "Night Drive", "reason": "merged",
                                              "merged_into": lib["city"]}]  # fmt: skip
     emitted.clear()
+    recent_database_point()  # Sonara Vault: removing a library root needs a recent database point
     assert lib["admin"].delete(f"/api/v1/library/roots/{lib['root']}").status_code == 204
     assert of(emitted, "track.removed") == [{"track_id": lib["city"], "title": "Midnight City",
                                              "reason": "files_gone"}]  # fmt: skip

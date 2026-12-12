@@ -144,7 +144,11 @@ export type FlowFieldType =
   | "monitoring_target"
   /** Sonara Migration (Phase 38): one of the person's migration sources, or one of their migration jobs. */
   | "migration_source"
-  | "migration_job";
+  | "migration_job"
+  /** Sonara Vault (Phase 40): a backup policy, a backup destination, or a recovery point (vault.manage). */
+  | "vault_policy"
+  | "vault_destination"
+  | "vault_recovery_point";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

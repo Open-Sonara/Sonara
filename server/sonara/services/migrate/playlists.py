@@ -574,8 +574,14 @@ def _into(ctx: StageContext, write: _Write, part: Part, target: Playlist, owner:
                                                  significant=True, source="migration")  # fmt: skip
             before = playlist_service.entry_rows(ctx.db, target.id)
             ctx.journal("replaced", "playlists", target.id, before={"entries": before, "name": target.name})
+            from sonara.services.vault import protection
+
+            operation = protection.guard(ctx.db, "playlist.replace", actor_id=ctx.job.owner_id,
+                                         origin=protection.current_origin(), entities=[("playlist", str(target.id))],
+                                         summary="Replacing a playlist's entries with an imported playlist's")  # fmt: skip
             ctx.db.execute(delete(PlaylistEntry).where(PlaylistEntry.playlist_id == target.id))
             ctx.db.flush()
+            protection.finish(ctx.db, operation.id, status="completed")
             chosen, replaced = planned, True
     ids = _add(ctx, write, part, target, owner, resolver, chosen, result)
     _note_unmatched(write, part, chosen)

@@ -949,6 +949,7 @@ def _rollback(
         if actor is not None:
             break
     storage_pending = False
+    moved: dict[Any, dict[str, Any]] = {}
     for entry in entries:
         if entry.op == "deleted_by_move":
             from sonara.services.vault import restore_backed
@@ -956,9 +957,14 @@ def _rollback(
             sjob = db.get(StorageMigrationJob, entry.storage_job_id) if entry.storage_job_id else None
             where = f" in “{sjob.name}”" if sjob is not None and sjob.name else ""
             # Sonara Vault may hold the deleted originals: they come back first, so Storage's rollback can move
-            # the files back below
-            back = restore_backed.restore_moved_sources(db, sjob, dry_run=dry_run) if sjob is not None else {}
-            if back.get("restored"):
+            # the files back below. Once per storage job: Vault journals each protected original too.
+            first = entry.storage_job_id not in moved
+            if first:
+                moved[entry.storage_job_id] = (
+                    restore_backed.restore_moved_sources(db, sjob, dry_run=dry_run) if sjob is not None else {}
+                )
+            back = moved[entry.storage_job_id]
+            if first and back.get("restored"):
                 out.notes.append(f"{back['restored']:,} originals moved{where} "
                                  f"{'can be' if dry_run else 'were'} brought back from Sonara Vault.")  # fmt: skip
             missing = int(back.get("not_in_vault") or 0) + int(back.get("failed") or 0)
@@ -966,9 +972,10 @@ def _rollback(
                 out.reverted.append(entry.id)
                 continue
             out.kept_modified.append(entry.id)
-            out.notes.append(f"Originals moved{where} were deleted after their copies were verified: "
-                             f"{f'{missing:,} of them' if back.get('restored') else 'they'} can't be put back, and "
-                             "the copies stay.")  # fmt: skip
+            if first:
+                out.notes.append(f"Originals moved{where} were deleted after their copies were verified: "
+                                 f"{f'{missing:,} of them' if back.get('restored') else 'they'} can't be put back, "
+                                 "and the copies stay.")  # fmt: skip
     for entry in entries:
         if entry.target_table != "storage_migration_jobs" or entry.op != "created":
             continue
@@ -1030,7 +1037,7 @@ def _rollback(
                 out.review.append(entry.id)
                 out.notes.append(f"The library “{root.name}” stays: nobody who could remove it is left.")
                 continue
-            library_roots.delete_root(db, root, actor=actor, ip_address=None)
+            library_roots.delete_root(db, root, actor=actor, ip_address=None, protect=False)
         out.reverted.append(entry.id)
         out.notes.append(f"The library “{root.name}” is removed from Sonara; its folder and files are left exactly as "
                          "they were.")  # fmt: skip
@@ -1071,7 +1078,7 @@ def finish_root_removals(db: Session, job: MigrationJob) -> int:
         root = db.get(LibraryRoot, _uuid(entry.target_id))
         gone = root is None
         if root is not None and actor is not None and root_references(db, job, root) is None:
-            library_roots.delete_root(db, root, actor=actor, ip_address=None)
+            library_roots.delete_root(db, root, actor=actor, ip_address=None, protect=False)
             removed += 1
             gone = True
         if gone:

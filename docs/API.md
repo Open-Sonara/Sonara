@@ -4181,7 +4181,82 @@ Events: realtime `vault.restore` (`restore_id`, `state`, `kind`, `source`, to th
 
 ### Protected operations and reports
 
-⬜ Phase 40, automation (40ba).
+Before Sonara deletes or rewrites something, the service doing it records a *protected operation* and establishes the protection its kind requires: the rows that go (and everything their deletion would cascade to) captured in the same transaction, the current bytes of files stored as verified objects on the operation destination (an object already holding the same content is reused; a file Sonara Quality already backed up counts as covered), or a recovery point holding the database no older than `operation_point_max_age_min` (else a new one). This happens inside the service functions, so the website, apps, the Subsonic API, background tasks, Sonara Flow, migrations and the command line all go through it. A kind's requirement is `required` (the operation runs only once its protection is established; otherwise **409 `protection_blocked`** and nothing is deleted), `best_effort` (a failure is recorded and the operation goes on) or `off` (only recorded). Inside a request, rows and up to 50 files (2 GiB) are protected at once; more files, or a database point that doesn't exist yet, start a `protect` job and answer **409 `protection_pending`** (`details.operation_id`, `details.job_id`): sending the same request again within an hour finds that operation and goes on once the job has finished (the web client does this by itself for up to three minutes). Media and database points are committed before the operation runs; points of operations are kept `operation_points_days` by retention.
+
+| Kind | What it protects | Default |
+|------|------------------|---------|
+| `library_root.remove` (removing a library root) | database point | required |
+| `tracks.purge` (permanently deleting recordings) | rows | required |
+| `audio_file.purge` (permanently deleting audio files) | files | required |
+| `duplicates.merge` | rows | best_effort |
+| `inbox.rollback` | rows | required |
+| `inbox.delete_file` | files | required |
+| `compilations.remove_original` | files | required |
+| `quality.replace` (replacing audio with a better version) | files (Quality's verified backup counts) | required |
+| `storage.delete_source` (the source copy after a storage move) | files | required |
+| `library.rewrite_tags` (writing tags into audio files) | files | best_effort |
+| `library.organize`, `metadata.bulk_edit`, `flow.replace`, `settings.change` | recorded only | off |
+| `metadata.merge` (merging artists or albums) | rows | best_effort |
+| `playlist.replace` | a playlist revision | best_effort |
+| `migration.import` | database point | best_effort |
+| `user.delete` | database point | required |
+| `db.upgrade` | database point | required |
+| `collections.cleanup` | files | best_effort |
+| `privacy.delete` (deleting personal data) | recorded only (what was deleted isn't kept) | off |
+| `flow.checkpoint` (a workflow's own recovery point) | — | off, always |
+
+A policy assigned to an operation kind with `required` makes it required whatever the setting says. Overrides: someone with `vault.manage` may let a blocked operation proceed without its protection (rows are still captured); overrides are audited and never come from Sonara Flow.
+
+- `GET /vault/operations?kind=&status=&origin=&actor_id=&since=&limit=&cursor=` (`vault.use`) — protected operations, newest first: everyone's with `vault.restore` or `vault.manage`, else your own. `status`: `protecting`, `protected`, `blocked`, `overridden`, `running`, `completed`, `failed`, `rolled_back`; `origin`: `request`, `task`, `flow`, `migration`, `cli`, `system`. An unknown kind, status or origin answers 400 with the allowed values. VaultOperation: `{ id, kind, label, status, requirement, origin, actor_id, summary, affected, point_id, snapshot_ids, protected_files, override, error, pending, job_id, created_at, finished_at }`; `affected` counts what was about to change per entity type with a few sample ids (never paths); `pending`: its protection job is still running (`job_id`). An operation that never reported how it ended (its transaction rolled back) is marked `failed` after two days (thirty for imports).
+- `GET /vault/operations/{id}` — one operation (404 when it isn't yours and you lack `vault.restore` and `vault.manage`).
+- `POST /vault/operations/{id}/override` (`vault.manage`) — `{ reason }` (1–500 characters): the blocked operation, sent again within 30 minutes, proceeds without its required protection. Audited (`vault.operation.override`).
+- `GET /vault/operations/{id}/rollback` (`vault.restore`) — what a rollback would put back, nothing changed: `{ operation_id, kind, status, rows: {table: count}, row_conflicts, files, possible, problems, notes }`.
+- `POST /vault/operations/{id}/rollback` (`vault.restore`) — `{ confirm: true }` (400 otherwise: show the preview first). Puts the rows back with their ids (rows that exist again are kept) and the files from their verified objects (a file now in a file's place is kept; the restored copy gets a numbered name). Answers `{ rows, files, job, operation }`; more than 50 files (2 GiB) run as a `rollback` job (`files` null, `job` set). Audited (`vault.operation.rollback`).
+- `GET /vault/protection` (`vault.manage`) — `{ items, operation_destination_id, operation_points_days, operation_point_max_age_min }`; each item `{ kind, label, protects, default, setting, policies: [{id, name}], requirement, source: assignment | setting | default, configurable }` (`requirement` is what's in force).
+- `PUT /vault/protection` (`vault.manage`) — `{ requirements: { kind: required | best_effort | off | null } }` (null: back to the default); answers like `GET`. Unknown kinds and `flow.checkpoint` answer 422. Audited (`vault.protection.update`).
+
+**Reports** (`vault.manage`), made from the tables for a period: `backup_summary` (backups by status, points by status and kind, new bytes and objects, verifications, last successful backup and verification, alerts, destinations with their health), `protection` (operations by status, kind and how they were protected, blocked and overridden ones, present audio with and without a stored copy, deleted items still recoverable, operation points), `restore_test` (tests by status and scope, passed, failed, average duration, media sampled and fine, last passed, restores by state) and `usage` (per destination: stored bytes, objects, uploaded and downloaded bytes, requests, estimated cost; deduplication savings; costs are estimates, never the provider's bill). A weekly `backup_summary` is made by Vault's maintenance (once a week, when the setting `weekly_report` is on) and announced to the administrators.
+
+- `POST /vault/reports` (201) — `{ kind, period_start?, period_end? }` (default: the last 7 days; at most a year; 422 for an end before the start). Answers VaultReport `{ id, kind, label, period_start, period_end, data, created_by_id, origin: manual | schedule | flow | system, created_at }`.
+- `GET /vault/reports?kind=&limit=&cursor=` — newest first, without `data`. `GET /vault/reports/{id}` — one, with `data`.
+
+**Notifications.** Vault notifications use the category `vault`. Someone with `vault.manage` gets the administrators' ones (backups, verifications, restore tests, alerts); everyone gets their own (restores they asked for, recycle bin items about to expire). Each person chooses a severity threshold and whether routine ones arrive at once or in a daily or weekly digest; critical ones (a backup failed for good, a broken backup chain, a destination unavailable…) and those about a missed recovery objective or an operation blocked by protection always arrive at once. Muting the category `vault` (`PUT /me/notification-settings`) silences all of them, critical ones included.
+
+- `GET /vault/notifications` (`vault.use`) — `{ frequency, chosen_frequency, default_frequency, digests_available, min_severity, chosen_min_severity, default_min_severity, muted, always_sent, digest_lines, last_digest_at }`.
+- `PUT /vault/notifications` (`vault.use`) — `{ frequency?: instant | daily | weekly | null, min_severity?: info | warning | critical | null }`; only the keys given change, null goes back to the server's default.
+
+**Settings** added to `GET` / `PUT /settings/vault`: `notification_min_severity` (`info`, default; `warning`; `critical`: the server's default threshold), `digest_frequency` (`off`, default; `daily`; `weekly`: the server's default for routine Vault notifications) and `weekly_report` (true).
+
+**Sonara Flow.** Picker field types `vault_policy`, `vault_destination` and `vault_recovery_point` list `GET /vault/choices/{policy|destination|recovery_point}` (`vault.manage`; `{ items: [{ id, name, hint }] }`, at most 200, newest points first); exporting a workflow removes their values and lists them in `needs_setup`, unless they're expressions. Every Vault node needs `vault.manage` in a personal workflow, except restore requests (`vault.restore`), and is checked against the owner's permissions when it runs; test runs evaluate conditions and simulate the actions.
+
+| Condition (ports `true`/`false`) | True when |
+|-----------|-----------|
+| `condition.vault.verified_backup` | a verified complete point exists (of a policy, holding a category, no older than `max_age`); gives `point_id`, `verified_at` |
+| `condition.vault.backup_age` | the newest complete point (of a policy) is older than `threshold`, or there is none |
+| `condition.vault.destination_available` | the destination is enabled and its health isn't `unavailable` |
+| `condition.vault.quota_permits` | moving `size` bytes to (or from) the destination stays within its storage, transfer and cost limits; else `reason` |
+| `condition.vault.point_protected` | the point is pinned or protected until a later date |
+| `condition.vault.chain_valid` | the point's backup chain can be restored |
+| `condition.vault.restore_test_overdue` | the policy's last passing restore test is older than its interval, or there is none |
+| `condition.vault.independent_backup` | the track's preferred file is stored on a destination that survives losing this server |
+| `condition.vault.objective_met` | the policy meets its recovery objectives now (`status`: `met`, `at_risk`, `missed`, `unknown`; `reasons`) |
+| `condition.vault.operation_requires_point` | an operation kind's requirement is `required` (with `best_effort` on, also `best_effort`) |
+
+| Action | Does |
+|--------|------|
+| `action.vault.create_backup` | queues a backup of the policy (`kind`: the policy's or `full`, `incremental`, `differential`); `needs_review` for a policy that needs review |
+| `action.vault.checkpoint` | a recovery point of the database on the operation destination, recorded as the workflow's operation `flow.checkpoint`; `destination_unavailable` when it can't be made |
+| `action.vault.verify` | queues a verification (`level`, default `checksum`) |
+| `action.vault.restore_test` | queues a restore test (`test_scope`: `metadata`, `sample_media`, `full`) |
+| `action.vault.pin` | pins a point, or protects it for `keep_for`; audited |
+| `action.vault.report` | makes a report (`kind`, `period`), optionally announced to the administrators |
+| `action.vault.pause_job`, `action.vault.resume_job` | pause or resume a backup, verification or restore test (`not_allowed` for other jobs); audited |
+| `action.vault.restore_preview` (`vault.restore`) | a restore preview of a point for a JSON `selection` and a `conflict_policy` (never `ask`), as the owner or the person chosen in “For whom” |
+| `action.vault.restore` (`vault.restore`, destructive) | starts a previewed restore (`restore_id`) only when “Restore” (`confirm_restore`) is on (`confirmation_required`), the preview is still valid, and an Approval earlier in the workflow, whose “Approved” port leads to this step, was approved in this run by someone who may restore (`approval_required`); importing a workflow turns `confirm_restore` off |
+| `action.vault.review_expired` | tells the administrators which points retention would remove; never deletes |
+| `action.vault.notify` | a Vault notification to the administrators (`info`, `warning`, `critical`) |
+
+Job actions answer with `job_id`, `status` and `point_id` at once, or, with “Wait until it finishes”, once the job has (checked every minute without holding a worker, for at most 24 hours; `job_failed` or `timeout` otherwise). Overrides never come from Flow: a workflow's protected operation that can't be protected fails its step with `protection_blocked`. The 16 hook events are Flow triggers (`trigger.vault.<event>`).
 
 ---
 

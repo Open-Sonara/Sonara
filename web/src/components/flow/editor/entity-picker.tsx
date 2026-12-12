@@ -24,6 +24,7 @@ import { migrationPickerApi, migrationPickerKeys } from "@/lib/migration/api";
 import { JOB_STATE_LABELS } from "@/lib/migration/types";
 import { watchPickerApi, watchPickerKeys } from "@/lib/watch/api";
 import { LIFECYCLE_LABELS, TARGET_KIND_LABELS } from "@/lib/watch/types";
+import { vaultPickerApi, vaultPickerKeys } from "@/lib/vault/flow";
 
 export { ENTITY_FIELD_TYPES } from "@/lib/flow/editor/fields";
 
@@ -57,6 +58,9 @@ const PLACEHOLDERS: Record<string, string> = {
   monitoring_target: "Choose a monitoring target",
   migration_source: "Choose a migration source",
   migration_job: "Choose a migration",
+  vault_policy: "Choose a backup policy",
+  vault_destination: "Choose a backup destination",
+  vault_recovery_point: "Choose a recovery point",
 };
 
 /** Lists the pickers (and node summaries) read; each loads only when `need` includes its type. */
@@ -75,6 +79,9 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
   const targets = useQuery({ queryKey: watchPickerKeys.targets, queryFn: watchPickerApi.targets, enabled: need.has("monitoring_target"), staleTime: 60_000, retry: false });
   const migrationSources = useQuery({ queryKey: migrationPickerKeys.sources, queryFn: migrationPickerApi.sources, enabled: need.has("migration_source"), staleTime: 60_000, retry: false });
   const migrationJobs = useQuery({ queryKey: migrationPickerKeys.jobs, queryFn: migrationPickerApi.jobs, enabled: need.has("migration_job"), staleTime: 60_000, retry: false });
+  const vaultPolicies = useQuery({ queryKey: vaultPickerKeys.choices("policy"), queryFn: () => vaultPickerApi.choices("policy"), enabled: need.has("vault_policy"), staleTime: 60_000, retry: false });
+  const vaultDestinations = useQuery({ queryKey: vaultPickerKeys.choices("destination"), queryFn: () => vaultPickerApi.choices("destination"), enabled: need.has("vault_destination"), staleTime: 60_000, retry: false });
+  const vaultPoints = useQuery({ queryKey: vaultPickerKeys.choices("recovery_point"), queryFn: () => vaultPickerApi.choices("recovery_point"), enabled: need.has("vault_recovery_point"), staleTime: 30_000, retry: false });
   const genres = useGenres();
   const moods = useMoods();
   const versionTypes = useVersionTypes();
@@ -96,6 +103,9 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       monitoring_target: (targets.data?.items ?? []).filter((t) => t.state !== "archived").map((t) => ({ value: t.id, label: t.name, hint: t.state === "paused" ? `${TARGET_KIND_LABELS[t.kind]} · paused` : TARGET_KIND_LABELS[t.kind] })),
       migration_source: (migrationSources.data?.items ?? []).map((s) => ({ value: s.id, label: s.name, hint: s.scope === "server" ? `${s.adapter} · server` : s.adapter })),
       migration_job: (migrationJobs.data?.items ?? []).map((j) => ({ value: j.id, label: `${j.kind === "sync" ? "Sync" : "Migration"} of ${new Date(j.created_at).toLocaleDateString()}`, hint: JOB_STATE_LABELS[j.state] })),
+      vault_policy: (vaultPolicies.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.hint ?? undefined })),
+      vault_destination: (vaultDestinations.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.hint ?? undefined })),
+      vault_recovery_point: (vaultPoints.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, hint: c.hint ?? undefined })),
       genre: flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
       mood: [
         ...(moods.data?.moods ?? []).map((m) => ({ value: m.id, label: m.name, group: "Moods" })),
@@ -122,13 +132,16 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       monitoring_target: targets.isLoading,
       migration_source: migrationSources.isLoading,
       migration_job: migrationJobs.isLoading,
+      vault_policy: vaultPolicies.isLoading,
+      vault_destination: vaultDestinations.isLoading,
+      vault_recovery_point: vaultPoints.isLoading,
       genre: genres.isLoading,
       mood: moods.isLoading,
       version_type: versionTypes.isLoading,
     };
-    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error, migration_source: migrationSources.error, migration_job: migrationJobs.error };
+    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error, migration_source: migrationSources.error, migration_job: migrationJobs.error, vault_policy: vaultPolicies.error, vault_destination: vaultDestinations.error, vault_recovery_point: vaultPoints.error };
     return { options, loading, errors };
-  }, [catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, migrationSources.data, migrationSources.error, migrationSources.isLoading, migrationJobs.data, migrationJobs.error, migrationJobs.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
+  }, [catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, migrationSources.data, migrationSources.error, migrationSources.isLoading, migrationJobs.data, migrationJobs.error, migrationJobs.isLoading, vaultPolicies.data, vaultPolicies.error, vaultPolicies.isLoading, vaultDestinations.data, vaultDestinations.error, vaultDestinations.isLoading, vaultPoints.data, vaultPoints.error, vaultPoints.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
 }
 
 export type EntityLists = ReturnType<typeof useEntityLists>;
@@ -189,8 +202,8 @@ function useChosenName(type: string, id: string | null, known: string | undefine
 
 /**
  * A searchable picker for an entity field. Lists come from the existing APIs (playlists, roles, library folders,
- * devices, webhooks, workflows, genres, moods, version types, monitoring targets); tracks, albums, artists, people and
- * releases (Sonara Watch's release groups) are searched.
+ * devices, webhooks, workflows, genres, moods, version types, monitoring targets, Vault policies, destinations and
+ * recovery points); tracks, albums, artists, people and releases (Sonara Watch's release groups) are searched.
  */
 export function EntityPicker({
   type,

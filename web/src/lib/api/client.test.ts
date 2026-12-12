@@ -210,3 +210,47 @@ describe("helpers", () => {
     expect(readCsrfCookie("a=1")).toBeNull();
   });
 });
+
+describe("protection_pending (Sonara Vault)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const pending = () => jsonResponse(409, errorBody("protection_pending", "Protecting first.", { operation_id: "op", job_id: "job" }));
+
+  it("sends a change again while its protection is being made", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce(pending()).mockResolvedValueOnce(pending()).mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const result = api.delete<{ ok: boolean }>("/library/roots/r1");
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(result).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.every(([url]) => url === "/api/v1/library/roots/r1")).toBe(true);
+  });
+
+  it("answers at once when asked not to wait, for reads, and for other conflicts", async () => {
+    fetchMock.mockImplementation(async () => pending());
+    await expect(api.post("/things", {}, { waitForProtection: false })).rejects.toMatchObject({ code: "protection_pending" });
+    await expect(api.get("/things")).rejects.toMatchObject({ code: "protection_pending" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockImplementation(async () => jsonResponse(409, errorBody("protection_blocked", "Blocked.", { operation_id: "op", reason: "destination_disabled" })));
+    await expect(api.delete("/things/1")).rejects.toMatchObject({ code: "protection_blocked" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up after about three minutes, and stops when the caller aborts", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(async () => pending());
+    const result = api.delete("/things/1");
+    const settled = expect(result).rejects.toMatchObject({ code: "protection_pending" });
+    await vi.advanceTimersByTimeAsync(200_000);
+    await settled;
+    expect(fetchMock).toHaveBeenCalledTimes(14);
+
+    const controller = new AbortController();
+    const aborted = api.delete("/things/2", { signal: controller.signal });
+    const stopped = expect(aborted).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(10);
+    controller.abort();
+    await stopped;
+  });
+});

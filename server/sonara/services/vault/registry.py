@@ -240,6 +240,7 @@ _OPERATION_TEXT: dict[str, tuple[str, str]] = {
     "db.upgrade": ("Updating Sonara's database", "database"),
     "collections.cleanup": ("Cleaning up a collection", "media"),
     "privacy.delete": ("Deleting personal data", "record"),
+    "flow.checkpoint": ("A workflow's recovery point", "none"),
 }
 OPERATIONS: dict[str, Operation] = {
     kind: Operation(kind, _OPERATION_TEXT[kind][0], VAULT_PROTECTION_DEFAULTS[kind], _OPERATION_TEXT[kind][1])

@@ -134,14 +134,22 @@ def apply(db: Session, plan: Plan) -> str:
     if plan.unchanged:
         return plan.relative
     audio = plan.audio
+    from sonara.services.vault import protection
+
+    # Sonara Vault: moves are journaled, so library.organize is only recorded unless an administrator requires more
+    operation = protection.guard(db, "library.organize", actor_id=None, origin=protection.current_origin(),
+                                 media=[protection.audio_media(db, audio, local=plan.source)],
+                                 summary="Moving a file to where the organization template puts it")  # fmt: skip
     if plan.source is None:  # a remote library: copy, verify, switch, then the old object goes
         from sonara.services.storage import media
         from sonara.services.storage.base import StorageError
 
         try:
-            return media.move_within(db, audio, plan.relative)
+            moved = media.move_within(db, audio, plan.relative)
         except StorageError as exc:
             raise Conflict(f"Could not move the file: {exc.message}") from exc
+        protection.finish(db, operation.id, status="completed")
+        return moved
     target = plan.target
     audio.library_root_id, audio.relative_path = plan.target_root.id, plan.relative
     db.flush()
@@ -154,4 +162,5 @@ def apply(db: Session, plan: Plan) -> str:
         # the lyrics are stored in the catalog too; the sidecar is a convenience copy
         with contextlib.suppress(OSError, fileops.TransferError):
             fileops.transfer(sidecar, target.with_suffix(".lrc"), "move")
+    protection.finish(db, operation.id, status="completed")
     return plan.relative

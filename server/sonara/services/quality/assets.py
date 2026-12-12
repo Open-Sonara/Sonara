@@ -653,6 +653,25 @@ def retire(db: Session, audio: AudioFile, *, superseded_by: AudioFile | None, ba
         )
         return
     if match:
+        # Sonara Vault (quality.replace): Quality's verified backup is the protection; without one (allowed by
+        # replace_without_backup) Vault keeps the bytes itself. Blocked: the file stays, and a later call finishes.
+        from sonara.core.errors import ProtectionBlocked
+        from sonara.services.vault import protection
+
+        covered = None
+        if backup is not None:
+            covered = {"by": "quality_backup", "id": str(backup.id), "verified": True,
+                       "object_id": str(backup.vault_object_id) if backup.vault_object_id else None}  # fmt: skip
+        try:
+            operation = protection.guard(db, "quality.replace", actor_id=job.created_by_id if job else None,
+                                         origin=protection.current_origin(),
+                                         media=[protection.audio_media(db, audio, covered=covered)],
+                                         summary="Replacing a file with a better version")  # fmt: skip
+        except ProtectionBlocked:
+            logger.warning(
+                "retired file kept: Sonara Vault couldn't protect it", extra={"audio_file_id": str(audio.id)}
+            )
+            return
         try:
             if media.is_remote_root(root):
                 with contextlib.suppress(ObjectNotFound):
@@ -661,11 +680,14 @@ def retire(db: Session, audio: AudioFile, *, superseded_by: AudioFile | None, ba
                                    size=audio.size_bytes)  # fmt: skip
             else:
                 safe_join(Path(root.path), audio.relative_path).unlink(missing_ok=True)
-        except (OSError, StorageError):
+        except (OSError, StorageError) as exc:
             logger.warning(
                 "retired file kept: it couldn't be deleted", extra={"audio_file_id": str(audio.id)}
             )
+            protection.finish(db, operation.id, status="failed", error=str(exc))
+            db.commit()
             return
+        protection.finish(db, operation.id, status="completed")
     audio.relative_path = catalog.retired_relative_path(audio.id)
     db.commit()
 

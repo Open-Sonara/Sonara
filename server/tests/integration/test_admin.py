@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.helpers import complete_setup, login
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 
@@ -53,6 +54,7 @@ def test_user_crud(client: TestClient) -> None:
     page = admin.get("/api/v1/users", params={"q": "ali"}).json()
     assert [u["username"] for u in page["items"]] == ["alice"]
 
+    recent_database_point()  # Sonara Vault: deleting an account needs a recent database point
     assert admin.delete(f"/api/v1/users/{alice['id']}").status_code == 204
     assert admin.get(f"/api/v1/users/{alice['id']}").status_code == 404
 
@@ -164,6 +166,7 @@ def test_library_root_lifecycle(client: TestClient, music_dir: Path) -> None:
     overlap = admin.post("/api/v1/library/roots", json={"name": "Inner", "path": str(nested)})
     assert overlap.status_code == 409
 
+    recent_database_point()  # Sonara Vault: removing a library root needs a recent database point
     assert admin.delete(f"/api/v1/library/roots/{root['id']}").status_code == 204
     assert music_dir.exists(), "deleting a root must never touch files"
 

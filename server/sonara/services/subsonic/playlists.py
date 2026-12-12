@@ -69,17 +69,24 @@ def replace_entries(ctx: Ctx, playlist: Playlist, tracks: Sequence[Track], *, na
     locked, rights = playlist_service.get_for_entries(ctx.db, playlist.id, ctx.user, "add")
     if not rights.remove_any:
         raise not_authorized("Replacing this playlist's songs needs the right to remove any song from it.")
-    from sonara.services.vault import revisions_playlists
+    from sonara.services.vault import protection, revisions_playlists
 
-    # one revision before the replacement (Phase 40), not one per step
+    current = [entry_id for entry_id, _ in visible_entries(ctx, locked)]
+    operation = None
+    if current:  # Sonara Vault keeps a revision of the songs first (playlist.replace)
+        operation = protection.guard(ctx.db, "playlist.replace", actor_id=ctx.user.id, origin=protection.current_origin(),
+                                     entities=[("playlist", str(locked.id))],
+                                     summary="Replacing a playlist's songs from a Subsonic app")  # fmt: skip
+    # one revision before the replacement (Phase 40), not one per step; the guard's revision makes it a no-op
     with revisions_playlists.replacing(ctx.db, locked, ctx.user, "Before an app replaced its songs"):
         if name:
             _rename(ctx, locked, name)
-        current = [entry_id for entry_id, _ in visible_entries(ctx, locked)]
         if current:
             playlist_service.remove_entries(ctx.db, locked, current, actor=ctx.user, rights=rights)
         if tracks:
             playlist_service.add_tracks(ctx.db, locked, ctx.user, track_ids=[t.id for t in tracks])
+    if operation is not None:
+        protection.finish(ctx.db, operation.id, status="completed")
     return locked
 
 
