@@ -385,6 +385,9 @@ def test_identity_match_read_only_root_and_previews(client: TestClient, app: Any
         "point_id": str(point.id), "selection": {"items": [{"type": "playlist", "id": str(theirs.id)}]}}).status_code == 403  # fmt: skip
     assert listener_api.get(f"{API}/vault/restores/{done['id']}").status_code == 404
     assert [x["id"] for x in listener_api.get(f"{API}/vault/restores").json()["items"]] == [r.json()["id"]]
+    assert listener_api.get(f"{API}/vault/restores", params={"state": "preview"}).status_code == 200
+    unknown = listener_api.get(f"{API}/vault/restores", params={"state": "made-up"})
+    assert unknown.status_code == 400 and "preview" in unknown.json()["error"]["details"]["states"]
 
 
 def test_workflows_come_back_disabled_and_restores_resume(client: TestClient, app: Any, db: Session,

@@ -1271,6 +1271,10 @@ _CYCLIC_FOREIGN_KEYS = (
 
 
 def downgrade() -> None:
+    # Vault's settings, its bootstrap marker and its schedules go with it, so a later upgrade starts over (Essential
+    # Protection is made again; 1.11 makes its own maintenance.backup schedule again).
+    op.execute("DELETE FROM scheduled_tasks WHERE task_name LIKE 'vault.%'")
+    op.execute("DELETE FROM system_settings WHERE key IN ('vault', 'vault_recovery', 'vault_bootstrap')")
     # The notification category and the restores transfer kind go with the feature (older versions don't know them).
     op.execute("DELETE FROM notifications WHERE category = 'vault'")
     op.execute("UPDATE webhooks SET categories = array_remove(categories, 'vault')")

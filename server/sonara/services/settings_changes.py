@@ -27,6 +27,17 @@ def validation_failed(exc: ValidationError) -> ValidationFailed:
     return ValidationFailed(fields)
 
 
+def _check_vault_destination(db: Session, destination_id: str | None) -> None:
+    """Protected operations store their media on this destination: it must exist (as ``PUT /vault/settings`` checks),
+    or every required operation would be refused."""
+    import uuid
+
+    from sonara.models.vault import VaultDestination
+
+    if destination_id is not None and db.get(VaultDestination, uuid.UUID(destination_id)) is None:
+        raise ValidationFailed({"operation_destination_id": ["no such destination"]})
+
+
 def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) -> _Group:
     """Validate and save a public settings group (the caller checked the permission), then apply what it drives."""
     from sonara.services import scheduling
@@ -46,6 +57,8 @@ def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) ->
         problem = backup_folder_problem(db, getattr(validated, "backup_folder", None))
         if problem:
             raise ValidationFailed({"backup_folder": [problem]})
+    if group == "vault":
+        _check_vault_destination(db, getattr(validated, "operation_destination_id", None))
     previous = all_public_groups(db).get(group)
     put_group(db, group, validated, actor=actor)
     if group == "metadata" and previous is not None and previous != validated:

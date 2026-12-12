@@ -344,17 +344,23 @@ def _costs(db: Session) -> dict[str, Any]:
 
 
 def _three_two_one(db: Session) -> dict[str, Any] | None:
-    """The policies builder's 3-2-1 assessment when it is available (omitted otherwise)."""
-    from sonara.services.vault import destinations
+    """The 3-2-1 assessment of each enabled policy that sets a protection target (``met`` is the worst of them);
+    None when no policy sets one."""
+    from sonara.services.vault import policies_assessment
 
-    assess = getattr(destinations, "assess", None)
-    if assess is None:
+    policies = [p for p in db.scalars(select(VaultPolicy).where(VaultPolicy.enabled.is_(True))
+                                      .order_by(VaultPolicy.name))
+                if (p.protection_target or "none") != "none"]  # fmt: skip
+    if not policies:
         return None
-    try:
-        value = assess(db)
-    except NotImplementedError:
-        return None
-    return value if isinstance(value, dict) else {"result": value}
+    rows = []
+    for policy in policies:
+        assessment = policies_assessment.assess(db, policy)
+        rows.append({"policy_id": str(policy.id), "name": policy.name, "target": assessment["target"],
+                     "met": assessment["met"]})  # fmt: skip
+    states = {row["met"] for row in rows}
+    met = "not_met" if "not_met" in states else "unknown" if "unknown" in states else "met"
+    return {"met": met, "policies": rows}
 
 
 def overview(db: Session) -> dict[str, Any]:

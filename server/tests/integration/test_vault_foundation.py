@@ -37,9 +37,11 @@ from sonara.models import (
     VaultDestination,
     VaultJob,
     VaultObject,
+    VaultPolicy,
     VaultRecoveryPoint,
     Webhook,
 )
+from sonara.services import scheduling
 from sonara.services.vault import (
     alerts,
     bootstrap,
@@ -139,6 +141,8 @@ def test_migration_0083_keeps_library_data_both_ways(
     destination = builtin_destination(db)
     make_key(db)
     jobs.create(db, "gc", origin="system", destination_id=destination.id, enqueue=False)
+    bootstrap.ensure(db)  # Essential Protection, its "checked" marker and Vault's schedules
+    scheduling.ensure_system_schedules(db)
     db.commit()
     db.close()
 
@@ -157,6 +161,10 @@ def test_migration_0083_keeps_library_data_both_ways(
         assert settings["storage_background"]["kinds"] == {"replication": {"mbps": 9}}
         assert settings["storage_background_state"]["paused"] == {"all": {"reason": "y"}}
         assert conn.execute(text("SELECT count(*) FROM permissions WHERE code LIKE 'vault.%'")).scalar() == 0
+        # Vault's settings, bootstrap marker and schedules go too, so the next upgrade starts over.
+        left = ("SELECT (SELECT count(*) FROM system_settings WHERE key LIKE 'vault%') + "
+                "(SELECT count(*) FROM scheduled_tasks WHERE task_name LIKE 'vault.%')")  # fmt: skip
+        assert conn.execute(text(left)).scalar() == 0
 
     upgrade_to_head()
     with get_engine().connect() as conn:
@@ -166,6 +174,10 @@ def test_migration_0083_keeps_library_data_both_ways(
         assert "vault.use" in granted and "vault.manage" not in granted
         assert conn.execute(text("SELECT count(*) FROM permissions WHERE code LIKE 'vault.%'")).scalar() == 3
         assert conn.execute(text("SELECT status FROM audio_files")).scalar() == "missing"
+    with session_scope() as again:
+        bootstrap.ensure(again)
+        essential = again.scalar(select(VaultPolicy.name).where(VaultPolicy.origin == "legacy"))
+        assert essential == "Essential Protection"
 
 
 # --- keys and alerts ----------------------------------------------------------------------------------------------
@@ -720,7 +732,9 @@ def test_settings_group_needs_vault_manage(client: TestClient, app: Any, db: Ses
     assert current.status_code == 200 and current.json()["max_concurrent_jobs"] == 1
     assert librarian.get(f"{API}/settings/vault").status_code == 403
     assert librarian.put(f"{API}/settings/vault", json=current.json()).status_code == 403
-    for bad in ({"max_concurrent_jobs": 9}, {"protection": {"made.up": "off"}}, {"timezone": "Nowhere/Here"}):
+    for bad in ({"max_concurrent_jobs": 9}, {"protection": {"made.up": "off"}}, {"timezone": "Nowhere/Here"},
+                {"protection": {"flow.checkpoint": "required"}},
+                {"operation_destination_id": str(uuid.uuid4())}):  # fmt: skip
         assert admin.put(f"{API}/settings/vault", json={**current.json(), **bad}).status_code == 422, bad
     assert config.settings(db).max_concurrent_jobs == 1  # cached now
     r = admin.put(f"{API}/settings/vault", json={**current.json(), "max_concurrent_jobs": 2,

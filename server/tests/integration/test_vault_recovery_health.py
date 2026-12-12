@@ -228,6 +228,13 @@ def test_the_overview_and_health_pages_report_real_data(
     assert body["objectives"]["policies"][0]["policy_id"] == str(policy.id)
     assert body["estimated_costs"] is None or body["estimated_costs"]["estimate"] is True
     assert body["protected_recordings"]["total"] == 0
+    assert body["three_two_one"] is None  # no policy sets a protection target
+    policy.protection_target = "3-2-1"
+    db.commit()
+    three = admin.get(f"{API}/vault/overview").json()["three_two_one"]
+    assert three["met"] == "not_met"  # one copy on this server besides the original
+    assert three["policies"] == [{"policy_id": str(policy.id), "name": policy.name, "target": "3-2-1",
+                                  "met": "not_met"}]  # fmt: skip
 
     r = admin.get(f"{API}/vault/health")
     assert r.status_code == 200, r.text

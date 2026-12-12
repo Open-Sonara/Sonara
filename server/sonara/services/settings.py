@@ -1602,6 +1602,8 @@ class VaultSettings(_Group):
         unknown = sorted(set(value) - set(VAULT_PROTECTION_DEFAULTS))
         if unknown:
             raise ValueError(f"unknown operation kinds: {', '.join(unknown)}")
+        if value.get("flow.checkpoint", "off") != "off":
+            raise ValueError("flow.checkpoint stays off: a workflow's own recovery point is only recorded")
         return value
 
     def requirement(self, kind: str) -> str:

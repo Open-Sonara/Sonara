@@ -34,6 +34,7 @@ from sonara.api.vault_common import (
     vault_router,
 )
 from sonara.core.errors import BadRequest
+from sonara.models.vault import RESTORE_STATES
 from sonara.schemas.vault_restore import PointCompareIn, RestorePreviewIn, RestoreStartIn
 from sonara.services import audit
 from sonara.services.vault import restore_explorer, restores
@@ -124,6 +125,8 @@ def restores_list(
     cursor: Cursor = None,
     limit: Limit = DEFAULT,
 ) -> dict[str, Any]:
+    if state is not None and state not in RESTORE_STATES:
+        raise BadRequest("Unknown state.", details={"states": list(RESTORE_STATES)})
     rows, following = restores.list_restores(db, user, cursor=time_cursor(cursor), limit=limit, state=state)
     return {"items": [_out(db, r) for r in rows], "next_cursor": following}
 
