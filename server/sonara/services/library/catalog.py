@@ -8,13 +8,23 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from sqlalchemy import exists, false, func, select, text, update
+from sqlalchemy import and_, exists, false, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from sonara.core.ids import uuid7
 from sonara.core.sql import in_values
-from sonara.models import Album, AlbumAlias, Artist, ArtistAlias, AudioFile, Track, TrackArtist, TrackSource
+from sonara.models import (
+    Album,
+    AlbumAlias,
+    Artist,
+    ArtistAlias,
+    AudioFile,
+    Track,
+    TrackArtist,
+    TrackSource,
+    VirtualTrack,
+)
 from sonara.services.library.tags import AudioMetadata
 from sonara.services.library.text import featured_from_title, fold, search_key, sort_name, version_tags
 from sonara.services.metadata import sources
@@ -241,7 +251,7 @@ def apply_metadata(
     if track is not None and not audio_file.metadata_authority:
         # Phase 36: a file Sonara Quality promoted (an upgrade) never re-identifies its track from its own tags;
         # the track keeps its title, artists, album, duration and lyrics (QM2). Technical fields were updated.
-        track.available = True
+        track.available = track.deleted_at is None  # Phase 40: a recording in the recycle bin stays hidden
         return track
     if track is not None:
         lead_id = track.primary_audio_file_id
@@ -253,7 +263,7 @@ def apply_metadata(
             lead = db.get(AudioFile, lead_id)
             if lead is not None and lead.status == "present":
                 # An additional file of a merged track: the primary file's tags describe the track.
-                track.available = True
+                track.available = track.deleted_at is None
                 return track
     if track is None:
         fallback = title_from_filename(filename)[:500]
@@ -272,7 +282,7 @@ def apply_metadata(
     sources.save_source(db, track.id, "embedded", embedded)
     sources.save_source(db, track.id, "filename", {"title": title_from_filename(filename)[:500]})
     track.duration_ms = meta.duration_ms
-    track.available = True
+    track.available = track.deleted_at is None
     audio_file.track_id = track.id
     track.primary_audio_file_id = audio_file.id
     resolve_and_apply(db, track, cache=cache, artwork_id=artwork_id)
@@ -500,7 +510,8 @@ def retired_relative_path(audio_file_id: uuid.UUID) -> str:
 
 
 def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
-    """Re-point tracks at a present audio file, or mark them unavailable if none remains.
+    """Re-point tracks at a present audio file, or mark them unavailable if none remains. A track in the recycle bin
+    (``deleted_at``, Phase 40) is never available.
 
     The track's preferred file (``tracks.preferred_audio_file_id``, Phase 36: chosen by someone or promoted by Sonara
     Quality) stays primary while it is present (QM1); otherwise the best present file: by the track's effective
@@ -528,7 +539,10 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
             update(Track)
             .where(in_values(Track.id, chunk))
             .values(
-                available=exists().where(AudioFile.track_id == Track.id, AudioFile.status == "present"),
+                available=and_(
+                    exists().where(AudioFile.track_id == Track.id, AudioFile.status == "present"),
+                    Track.deleted_at.is_(None),
+                ),
                 primary_audio_file_id=present,
             )
             .execution_options(synchronize_session=False)
@@ -537,21 +551,49 @@ def refresh_availability(db: Session, track_ids: list[uuid.UUID]) -> None:
             db.execute(update(Track).where(Track.id == track_id, Track.primary_audio_file_id != audio_file_id)
                        .values(primary_audio_file_id=audio_file_id).execution_options(synchronize_session=False))  # fmt: skip
         quality_status.mark_dirty(db, chunk)
-        # Parts of a compilation (virtual tracks) are available exactly when their recording is.
+        refresh_virtual(db, list(chunk))
+
+
+def refresh_virtual(db: Session, source_track_ids: list[uuid.UUID]) -> None:
+    """Parts of a compilation (virtual tracks) are available exactly when their recording is, and never while they are
+    in the recycle bin themselves. An ORM update of the rows that change, so ``updated_at`` moves (Subsonic apps sync
+    by it, VG19)."""
+    source = aliased(Track)
+    for start in range(0, len(source_track_ids), 500):
+        chunk = source_track_ids[start : start + 500]
+        wanted = and_(
+            func.coalesce(
+                select(source.available)
+                .join(VirtualTrack, VirtualTrack.source_track_id == source.id)
+                .where(VirtualTrack.track_id == Track.id)
+                .limit(1)
+                .scalar_subquery(),
+                false(),
+            ),
+            Track.deleted_at.is_(None),
+        )
         db.execute(
-            text("UPDATE tracks t SET available = src.available FROM virtual_tracks v JOIN tracks src "
-                 "ON src.id = v.source_track_id WHERE v.track_id = t.id AND v.source_track_id = ANY(:ids)"),
-            {"ids": list(chunk)},
-        )  # fmt: skip
+            update(Track)
+            .where(
+                Track.id.in_(
+                    select(VirtualTrack.track_id).where(in_values(VirtualTrack.source_track_id, chunk))
+                ),
+                Track.available.is_distinct_from(wanted),
+            )
+            .values(available=wanted)
+            .execution_options(synchronize_session=False)
+        )
 
 
 def prune_orphans(db: Session) -> None:
-    """Remove tracks without audio files, then albums and artists nothing references."""
+    """Remove tracks without audio files, then albums and artists nothing references. A track in the recycle bin
+    (Phase 40) is never removed here (only a purge removes it), so the albums and artists it references stay too."""
     removed = db.execute(
         text(
             "DELETE FROM tracks t WHERE NOT EXISTS (SELECT 1 FROM audio_files af WHERE af.track_id = t.id)"
-            " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id) RETURNING t.id, t.title"
-        )  # parts of a compilation
+            " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id)"  # parts of a compilation
+            " AND t.deleted_at IS NULL RETURNING t.id, t.title"
+        )
     ).all()
     if removed:
         from sonara.services import hooks

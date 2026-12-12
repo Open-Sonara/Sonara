@@ -21,10 +21,11 @@ Owned music, playlists the person made, likes, listening history and collections
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from sonara.models import (
@@ -125,57 +126,73 @@ def _count(result: Any) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
-def delete(db: Session, user_id: uuid.UUID, *, scope: Scope = "all") -> dict[str, int]:
+def delete(
+    db: Session, user_id: uuid.UUID, *, scope: Scope = "all", before: datetime | None = None
+) -> dict[str, int]:
     """Delete the person's Watch data (counts per table). Owned music, playlists they made and likes stay.
-    ``scope`` ``history``: only the monitoring history (see the module docstring)."""
+    ``scope`` ``history``: only the monitoring history (see the module docstring). ``before`` (Phase 40, a deletion
+    re-applied after a restore): only rows created before it; generated playlists and ``preferences.watch`` have no
+    time and are left as they are."""
     if scope not in SCOPES:
         raise ValueError(f"unknown scope {scope!r}")
+
+    def older(column: Any) -> tuple[Any, ...]:
+        return () if before is None else (column < before,)
+
     counts: dict[str, int] = {}
     counts["history"] = _count(db.execute(sql_delete(CollectionHistory).where(
-        CollectionHistory.user_id == user_id, CollectionHistory.action.in_(MONITORING_ACTIONS))))  # fmt: skip
+        CollectionHistory.user_id == user_id, CollectionHistory.action.in_(MONITORING_ACTIONS),
+        *older(CollectionHistory.created_at))))  # fmt: skip
     done = ReleaseReminder.state != "pending"
     counts["reminders"] = _count(db.execute(sql_delete(ReleaseReminder).where(
-        ReleaseReminder.user_id == user_id, *(() if scope == "all" else (done,)))))  # fmt: skip
+        ReleaseReminder.user_id == user_id, *(() if scope == "all" else (done,)),
+        *older(ReleaseReminder.created_at))))  # fmt: skip
     counts["notifications_sent"] = _count(db.execute(sql_delete(WatchNotificationLedger).where(
-        WatchNotificationLedger.user_id == user_id)))  # fmt: skip
+        WatchNotificationLedger.user_id == user_id, *older(WatchNotificationLedger.sent_at))))  # fmt: skip
     counts["discovery_inbox"] = _count(db.execute(sql_delete(WatchInboxState).where(
-        WatchInboxState.user_id == user_id)))  # fmt: skip
+        WatchInboxState.user_id == user_id, *older(WatchInboxState.created_at))))  # fmt: skip
     counts["video_discoveries"] = _count(db.execute(sql_delete(WatchVideoDiscovery).where(
-        WatchVideoDiscovery.user_id == user_id)))  # fmt: skip
-    snapshots = list(
-        db.scalars(select(Playlist).where(Playlist.owner_id == user_id, Playlist.kind == "snapshot"))
-    )
+        WatchVideoDiscovery.user_id == user_id, *older(WatchVideoDiscovery.created_at))))  # fmt: skip
+    snapshots = list(db.scalars(select(Playlist).where(Playlist.owner_id == user_id, Playlist.kind == "snapshot",
+                                                       *older(Playlist.created_at))))  # fmt: skip
     for playlist in snapshots:
         db.delete(playlist)
     counts["radar_snapshots"] = len(snapshots)
     if scope == "all":
-        counts.update(_delete_setup(db, user_id))
+        counts.update(_delete_setup(db, user_id, before))
     db.flush()
     return counts
 
 
-def _delete_setup(db: Session, user_id: uuid.UUID) -> dict[str, int]:
+def _delete_setup(db: Session, user_id: uuid.UUID, before: datetime | None = None) -> dict[str, int]:
     """What the person set up: follows (monitoring stopped first), targets, calendar feeds, preferences; generated
-    playlists become ordinary smart playlists."""
+    playlists become ordinary smart playlists. ``before``: only what was set up before it (nothing timeless)."""
     from sonara.services.collections import monitoring
+
+    def older(column: Any) -> tuple[Any, ...]:
+        return () if before is None else (column < before,)
 
     counts: dict[str, int] = {}
     user = db.get(User, user_id)
-    follows = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user_id)))
+    follows = list(db.scalars(select(FollowedArtist).where(FollowedArtist.user_id == user_id,
+                                                           *older(FollowedArtist.created_at))))  # fmt: skip
     for follow in follows:
         if follow.monitoring != "disabled" and user is not None:
             monitoring.stop(db, user, follow, actor_id=user_id, reason="privacy")
         db.delete(follow)
     db.flush()
-    # stopping wrote history rows of its own: they go too
+    # stopping wrote history rows of its own (stamped with this transaction's time): they go too
+    written = () if before is None else (or_(CollectionHistory.created_at < before,
+                                             CollectionHistory.created_at >= func.now()),)  # fmt: skip
     db.execute(sql_delete(CollectionHistory).where(CollectionHistory.user_id == user_id,
-                                                   CollectionHistory.action.in_(MONITORING_ACTIONS)))  # fmt: skip
+                                                   CollectionHistory.action.in_(MONITORING_ACTIONS), *written))  # fmt: skip
     counts["follows"] = len(follows)
-    counts["targets"] = _count(
-        db.execute(sql_delete(MonitoringTarget).where(MonitoringTarget.user_id == user_id))
-    )
+    counts["targets"] = _count(db.execute(sql_delete(MonitoringTarget).where(
+        MonitoringTarget.user_id == user_id, *older(MonitoringTarget.created_at))))  # fmt: skip
     counts["calendar_feeds"] = _count(db.execute(sql_delete(WatchCalendarFeed).where(
-        WatchCalendarFeed.user_id == user_id)))  # fmt: skip
+        WatchCalendarFeed.user_id == user_id, *older(WatchCalendarFeed.created_at))))  # fmt: skip
+    if before is not None:
+        return counts
     counts["generated_playlists"] = _count(db.execute(update(SmartPlaylist).where(
         SmartPlaylist.generated_for_id == user_id).values(generator=None, generated_for_id=None, refresh_hours=None)))  # fmt: skip
     row = db.get(UserPreferences, user_id)

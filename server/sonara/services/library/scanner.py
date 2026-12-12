@@ -86,6 +86,7 @@ from sonara.services.library.tags import (
 )
 from sonara.services.settings import LibrarySettings, get_group
 from sonara.services.storage.base import TEST_PREFIX, ObjectInfo, StorageAdapter, StorageError
+from sonara.services.vault import deletions
 from sonara.worker import dispatch
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,12 @@ STALE_HEARTBEAT = timedelta(minutes=10)
 REENQUEUE_AFTER = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 ACTIVE_STATES = ("queued", "running")
+# Phase 40 (Sonara Vault): files moved to the recycle bin wait in this folder at the top of their library. Scans never
+# look inside it, whatever the library's exclusion patterns say.
+TRASH_DIR = ".sonara-trash"
+# audio_files statuses whose row keeps its path while the file isn't (or mustn't be) catalogued there: replaced by
+# Sonara Quality (Phase 36), or held by the recycle bin (Phase 40). Never catalogued again, never "missing".
+HELD_STATUSES = ("retired", "trashed")
 
 
 # --- exclusion patterns ----------------------------------------------------------------------------------
@@ -159,7 +166,10 @@ def walk_root(root: Path, exclusions: Exclusions, start: Path | None = None, *,
         rel_dir = current.relative_to(real_root).as_posix()
         rel_dir = "" if rel_dir == "." else rel_dir
         dirnames[:] = sorted(
-            d for d in dirnames if not exclusions.excludes(f"{rel_dir}/{d}".lstrip("/"), is_dir=True)
+            d
+            for d in dirnames
+            if not exclusions.excludes(f"{rel_dir}/{d}".lstrip("/"), is_dir=True)
+            and not (rel_dir == "" and d == TRASH_DIR)
         )
         lyric_stems = {os.path.splitext(n)[0] for n in filenames if os.path.splitext(n)[1].lower() == ".lrc"}
         for name in sorted(filenames):
@@ -337,6 +347,7 @@ class _Counters:
     missing: int = 0
     errors: int = 0
     moved: int = 0
+    purged: int = 0  # Phase 40: files left in place by a permanent deletion, never catalogued again
 
 
 @dataclass(slots=True)
@@ -722,6 +733,7 @@ class ScanRunner:
         folder = safe_join(root_path, sub_path) if sub_path else None
         skipped = self.skipped.setdefault(str(root_id), Counter()) if folder is None else None
         movable = self._movable_sizes(db, root_id, existing, sub_path)
+        purged = deletions.purged_files(db, root_id)
         arrivals: list[
             FoundFile
         ] = []  # new files that might be moved ones (Phase 38), settled after the walk
@@ -731,12 +743,21 @@ class ScanRunner:
             seen.add(found.relative)
             self.counters.seen += 1
             prior: Any = existing.get(found.relative)
+            if (
+                prior is None
+                and found.relative in purged
+                and deletions.is_purged(found, purged[found.relative])
+            ):
+                self.counters.purged += (
+                    1  # Phase 40: someone permanently deleted it; it stays out of the catalog
+                )
+                continue
             if prior is None and found.size in movable:
                 arrivals.append(found)
                 continue
-            if prior is not None and prior.status == "retired":
+            if prior is not None and prior.status in HELD_STATUSES:
                 # Phase 36: an asset Sonara Quality replaced is never catalogued again (neither as present nor as
-                # a new file) while its row holds the path
+                # a new file) while its row holds the path; Phase 40: nor is one held by the recycle bin
                 self.counters.unchanged += 1
             elif (
                 prior is not None
@@ -850,11 +871,12 @@ class ScanRunner:
                 sub_path: str | None, *, empty: str) -> None:  # fmt: skip
         """Mark what a complete walk or listing didn't find as missing (never when it found nothing at all while
         the catalog has files there: an unmounted drive or an empty listing), then record the scan's end."""
-        # retired assets (Phase 36) aren't at their path any more by design: never "gone"
+        # retired assets (Phase 36) and files held by the recycle bin (Phase 40) aren't at their path any more by
+        # design: never "gone"
         gone = [
             row
             for rel, row in existing.items()
-            if rel not in seen and row.status not in ("missing", "retired")
+            if rel not in seen and row.status != "missing" and row.status not in HELD_STATUSES
         ]
         if not seen and gone:
             # An empty root that used to hold files is almost always an unmounted drive.
@@ -890,16 +912,25 @@ class ScanRunner:
             seen: set[str] = set()
             since_commit = 0
             movable = self._movable_sizes(db, root.id, existing, sub_path)
+            purged = deletions.purged_files(db, root.id)
             arrivals: list[RemoteObject] = []  # new objects that might be moved ones (Phase 38)
             for obj in listing.audio:
                 seen.add(obj.relative)
                 self.counters.seen += 1
                 prior: Any = existing.get(obj.relative)
+                if (
+                    prior is None
+                    and obj.relative in purged
+                    and deletions.is_purged(obj, purged[obj.relative])
+                ):
+                    self.counters.purged += 1  # Phase 40: permanently deleted; stays out of the catalog
+                    continue
                 if prior is None and obj.size in movable and not obj.archived:
                     arrivals.append(obj)
                     continue
-                if prior is not None and prior.status == "retired":
-                    self.counters.unchanged += 1  # Phase 36: a replaced asset is never catalogued again
+                if prior is not None and prior.status in HELD_STATUSES:
+                    # Phase 36: a replaced asset is never catalogued again; Phase 40: nor one held by the recycle bin
+                    self.counters.unchanged += 1
                 elif (
                     prior is not None
                     and not full
@@ -1295,7 +1326,7 @@ def list_remote(
         pages += 1
         for obj in page.objects:
             key = obj.key
-            if key.startswith(TEST_PREFIX) or key.endswith("/"):
+            if key.startswith(TEST_PREFIX) or key.endswith("/") or key.startswith(f"{TRASH_DIR}/"):
                 continue
             if key in known:
                 copies.append(key)
@@ -1408,7 +1439,7 @@ def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = Fals
         key = validate_key(key)
     except InvalidKey:
         return "ignored"
-    if key.startswith(TEST_PREFIX):
+    if key.startswith(TEST_PREFIX) or key.startswith(f"{TRASH_DIR}/"):
         return "ignored"
     location = media.root_location(db, root)
     if not location.enabled:
@@ -1444,8 +1475,9 @@ def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = Fals
     audio = db.scalar(
         select(AudioFile).where(AudioFile.library_root_id == root.id, AudioFile.relative_path == key)
     )
-    if audio is not None and audio.status == "retired":
-        return "ignored"  # Phase 36: an asset Sonara Quality replaced is never catalogued again
+    if audio is not None and audio.status in HELD_STATUSES:
+        return "ignored"  # Phase 36: an asset Sonara Quality replaced is never catalogued again (Phase 40: nor one in
+        # the recycle bin)
     try:
         info = adapter.head(key)
     except ObjectNotFound:
@@ -1456,6 +1488,10 @@ def scan_object(db: Session, root_id: uuid.UUID, key: str, *, force: bool = Fals
         return "missing"
     obj = RemoteObject(relative=key, size=info.size, mtime=_remote_mtime(info.last_modified), etag=info.etag,
                        version=info.version, archived=info.archived)  # fmt: skip
+    if audio is None:
+        purged = deletions.purged_files(db, root.id).get(key)
+        if purged is not None and deletions.is_purged(obj, purged):
+            return "ignored"  # Phase 40: someone permanently deleted it; it stays out of the catalog
     if (
         not force
         and audio is not None
@@ -1557,7 +1593,7 @@ def _mark_missing(db: Session, root_id: uuid.UUID, ids: list[uuid.UUID]) -> int:
     for start in range(0, len(ids), 500):
         db.execute(
             update(AudioFile)
-            .where(AudioFile.id.in_(ids[start : start + 500]), AudioFile.status != "retired")
+            .where(AudioFile.id.in_(ids[start : start + 500]), AudioFile.status.notin_(HELD_STATUSES))
             .values(status="missing", missing_since=now)
             .execution_options(synchronize_session=False)
         )

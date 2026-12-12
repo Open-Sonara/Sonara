@@ -262,9 +262,12 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
     are kept as generated.
     """
     from sonara.services.discovery.smart import mark_dirty
+    from sonara.services.vault import deletions
 
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=UTC)
+    # Phase 40: recorded, so restoring an older backup doesn't bring the history back
+    deletions.history_deleted(db, user, since=since, actor_id=user.id)
     if since is None:
         from sonara.models import ImportedPlayStatistic
 
@@ -295,10 +298,14 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
 def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dict[str, int]:
     """Sonara Watch (Phase 37, §53.46): delete the person's monitoring history (``history``) or all their Watch data
     (``all``); counts per kind (``services/watch/privacy.py``)."""
+    from sonara.services.vault import deletions
     from sonara.services.watch import privacy as watch_privacy
 
     if scope not in watch_privacy.SCOPES:
         raise ValidationFailed({"scope": ["history or all"]})
+    deletions.watch_data_deleted(
+        db, user, scope=scope, actor_id=user.id
+    )  # Phase 40: re-applied after restores
     return watch_privacy.delete(db, user.id, scope="all" if scope == "all" else "history")
 
 

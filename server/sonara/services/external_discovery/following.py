@@ -471,7 +471,7 @@ def _duplicate(db: Session, user: User, media: Any) -> str | None:
     wanted = matching.TrackRef(title=media.track or media.title, artists=(artist,) if artist else (), album=media.album,
                                duration_ms=media.duration_s * 1000 if media.duration_s else None)  # fmt: skip
     # Automatic requests are careful: a likely match (review or better) counts as already in the library.
-    decision = matching.match(db, wanted, matching.Thresholds()).decision
+    decision = matching.match(db, wanted, matching.Thresholds(), owned=True).decision  # Phase 40: the bin too
     return "in the library" if decision in ("auto", "review") else None
 
 

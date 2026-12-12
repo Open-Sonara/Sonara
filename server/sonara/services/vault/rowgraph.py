@@ -52,6 +52,7 @@ _AS_TEXT = ("numeric", "money")  # captured as text: JSON numbers would go throu
 __all__ = [
     "FORMAT",
     "MAX_ROWS",
+    "Detached",
     "RestoreConflict",
     "RestoreRefused",
     "Result",
@@ -60,6 +61,7 @@ __all__ = [
     "SnapshotTooLarge",
     "TableData",
     "capture",
+    "detach_missing",
     "load",
     "restore",
     "store",
@@ -797,6 +799,78 @@ def restore(
         message = (str(getattr(exc, "orig", None) or exc).strip().splitlines() or ["database error"])[0][:300]
         raise RowgraphError(f"The snapshot couldn't be restored: {message}") from exc
     result.applied = True
+    return result
+
+
+@dataclass
+class Detached:
+    """What :func:`detach_missing` did: the snapshot to restore, the references it cleared and the ones it couldn't
+    (each ``{"table", "constraint", "columns", "parent", "count"}``)."""
+
+    snapshot: Snapshot
+    cleared: list[dict[str, Any]] = field(default_factory=list)
+    missing: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _existing(
+    live: _Schema, table: str, cols: Sequence[str], keys: Sequence[tuple[str, ...]]
+) -> set[tuple[str, ...]]:
+    """Which of ``keys`` (values of ``cols``) exist in ``table``."""
+    typed = ", ".join(f"{_ident(c)} {live.type_of(table, c)}" for c in cols)
+    match = ", ".join(f"t.{_ident(c)}" for c in cols)
+    wanted = ", ".join(f"x.{_ident(c)}" for c in cols)
+    pairs = ", ".join(f"'{c.replace(chr(39), chr(39) * 2)}', t.{_ident(c)}" for c in cols)
+    sql = text(f"SELECT jsonb_build_object({pairs})::text FROM {live.q(table)} t WHERE ({match}) IN "  # noqa: S608
+               f"(SELECT {wanted} FROM jsonb_to_recordset(CAST(:keys AS jsonb)) AS x({typed}))")  # fmt: skip
+    found: set[tuple[str, ...]] = set()
+    for start in range(0, len(keys), _BATCH):
+        chunk = [dict(zip(cols, k, strict=True)) for k in keys[start : start + _BATCH]]
+        for (raw,) in live.conn.execute(sql, {"keys": _dumps(chunk)}):
+            key = _key(json.loads(raw), cols)
+            if key is not None:
+                found.add(key)
+    return found
+
+
+def detach_missing(bind: Connection | Session, snapshot: Snapshot, *, schema: str = "public") -> Detached:
+    """Before restoring an old snapshot: rows it refers to outside itself may be gone since (a recording purged after
+    a playlist went to the recycle bin, a folder deleted). Returns a copy of the snapshot whose references to missing
+    rows are cleared where the columns may be null (the playlist slot keeps its title and artist snapshot), and lists
+    the references that can't be cleared (a required owner, a required parent) as ``missing``: restoring those would
+    fail, so the caller refuses with a clear reason. Read-only; the snapshot passed in isn't changed."""
+    conn = _connection(bind)
+    live = _Schema(conn, schema)
+    working = Snapshot.from_bytes(snapshot.to_bytes())
+    result = Detached(snapshot=working)
+    for name, data in working.tables.items():
+        if not data.rows or not live.has(name):
+            continue
+        for fk in live.fks:
+            if fk.child != name or not all(c in data.columns for c in fk.child_cols):
+                continue
+            inside: set[tuple[str, ...]] = set()
+            parent_data = working.tables.get(fk.parent)
+            if parent_data is not None:  # rows of the snapshot come back with it
+                inside = {k for k in (_key(r, fk.parent_cols) for r in parent_data.rows) if k is not None}
+            refs = list(dict.fromkeys(k for k in (_key(r, fk.child_cols) for r in data.rows)
+                                      if k is not None and k not in inside))  # fmt: skip
+            if not refs:
+                continue
+            found = _existing(live, fk.parent, fk.parent_cols, refs) if live.has(fk.parent) else set()
+            gone = set(refs) - found
+            if not gone:
+                continue
+            count = sum(1 for r in data.rows if _key(r, fk.child_cols) in gone)
+            item = {"table": name, "constraint": fk.name, "columns": list(fk.child_cols), "parent": fk.parent,
+                    "count": count}  # fmt: skip
+            if all(not live.columns[name][c].not_null for c in fk.child_cols):
+                for row in data.rows:
+                    if _key(row, fk.child_cols) in gone:
+                        for column in fk.child_cols:
+                            row[column] = None
+                result.cleared.append(item)
+            else:
+                result.missing.append(item)
     return result
 
 

@@ -85,7 +85,7 @@ def _module_of(db: Session, user: User) -> Module:
 
 def _track(db: Session, track_id: uuid.UUID) -> Track:
     track = db.get(Track, track_id)
-    if track is None:
+    if track is None or track.deleted_at is not None:  # Phase 40: a recording in the recycle bin is gone
         raise NotFound("Track not found.")
     return track
 

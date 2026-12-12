@@ -240,7 +240,10 @@ def _candidate(track: Track) -> Candidate:
     )
 
 
-def find_candidates(db: Session, ref: TrackRef, *, limit: int = 8) -> list[Track]:
+def find_candidates(db: Session, ref: TrackRef, *, limit: int = 8, owned: bool = False) -> list[Track]:
+    """Library tracks that could be ``ref``: available ones; with ``owned``, recordings in the recycle bin too (Phase
+    40, VG22: an import matches what the library still owns instead of leaving a slot that could have it acquired
+    again; the slot shows it unavailable until it's restored)."""
     conditions = []
     if ref.isrc:
         conditions.append(Track.isrc == ref.isrc.upper())
@@ -255,9 +258,12 @@ def find_candidates(db: Session, ref: TrackRef, *, limit: int = 8) -> list[Track
     if not conditions:
         return []
     similarity = func.word_similarity(query, Track.search_text) if query else func.random()
+    usable = (
+        or_(Track.available.is_(True), Track.deleted_at.is_not(None)) if owned else Track.available.is_(True)
+    )
     stmt = (
         select(Track)
-        .where(Track.available.is_(True), or_(*conditions))
+        .where(usable, or_(*conditions))
         .options(selectinload(Track.artist_links))
         .order_by(similarity.desc())
         .limit(limit)
@@ -265,11 +271,12 @@ def find_candidates(db: Session, ref: TrackRef, *, limit: int = 8) -> list[Track
     return list(db.scalars(stmt).unique())
 
 
-def match(db: Session, ref: TrackRef, thresholds: Thresholds, prefs: object | None = None) -> MatchResult:
+def match(db: Session, ref: TrackRef, thresholds: Thresholds, prefs: object | None = None, *,
+          owned: bool = False) -> MatchResult:  # fmt: skip
     """Score the library for ``ref``. With a listener's version preferences (``prefs``), excluded versions never
     decide automatically, near-ties go to the preferred version, and (when asked) the preferred version of the
-    matched song replaces it."""
-    scored = [(t.id, score(ref, _candidate(t))) for t in find_candidates(db, ref)]
+    matched song replaces it. ``owned``: recordings in the recycle bin are candidates too (:func:`find_candidates`)."""
+    scored = [(t.id, score(ref, _candidate(t))) for t in find_candidates(db, ref, owned=owned)]
     scored.sort(key=lambda item: item[1].score, reverse=True)
     best = scored[0] if scored else None
     result = MatchResult(decide(best[1].score if best else None, thresholds), best, scored[:5])

@@ -72,7 +72,11 @@ def rename_tag(db: Session, tag: Tag, name: str) -> Tag:
     return tag
 
 
-def delete_tag(db: Session, tag: Tag) -> None:
+def delete_tag(db: Session, tag: Tag, *, actor: User | None = None) -> None:
+    """Delete a tag. Phase 40: it goes to the recycle bin first (with the recordings it was on)."""
+    from sonara.services.vault import recycle
+
+    recycle.bin_delete(db, "tag", tag, actor_id=actor.id if actor else None)
     db.delete(tag)
     db.flush()
 

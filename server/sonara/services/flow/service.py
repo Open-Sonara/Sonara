@@ -374,6 +374,11 @@ def duplicate(db: Session, user: User, workflow: FlowWorkflow) -> FlowWorkflow:
 
 
 def delete(db: Session, user: User, workflow: FlowWorkflow, ip: str | None = None) -> None:
+    from sonara.services.vault import recycle
+
+    recycle.bin_delete(
+        db, "flow_workflow", workflow, actor_id=user.id
+    )  # Phase 40: restorable (disabled) from the bin
     active = list(db.scalars(select(FlowExecution).where(FlowExecution.workflow_id == workflow.id,
                                                          FlowExecution.state.notin_(engine.TERMINAL))))  # fmt: skip
     for execution in active:

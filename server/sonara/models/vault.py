@@ -717,6 +717,8 @@ class VaultRecycleBin(UUIDPrimaryKey, CreatedAt, Base):
     expires_at: Mapped[datetime | None]
     restored_at: Mapped[datetime | None]
     purged_at: Mapped[datetime | None]
+    # migration 0087: when the owner (or vault.manage, for library items) was told it leaves the bin soon
+    expiry_notified_at: Mapped[datetime | None]
 
     __table_args__ = (
         CheckConstraint(_in("entity_type", BIN_ENTITIES), name="entity_type"),
@@ -743,6 +745,7 @@ class VaultDeletionRecord(UUIDPrimaryKey, CreatedAt, Base):
     __table_args__ = (
         CheckConstraint(_in("kind", DELETION_KINDS), name="kind"),
         Index("ix_vault_deletion_records_created", "created_at"),
+        Index("ix_vault_deletion_records_kind", "kind", "created_at"),  # migration 0087
     )
 
 

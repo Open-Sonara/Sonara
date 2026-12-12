@@ -340,6 +340,8 @@ def audio_quality(audio: AudioFile | None, facts: Any = None) -> str | None:
 
 
 def _visible_track(track: Track, viewer: User | None) -> bool:
+    if track.deleted_at is not None:
+        return False  # Phase 40: in the recycle bin, so not part of the library
     if viewer is None:
         return True
     rules = restrictions.of(viewer)

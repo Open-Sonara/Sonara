@@ -562,6 +562,11 @@ def release_row(db: Session, follow: FollowedArtist) -> bool:
     """Delete the row when it's neither followed nor monitored (decisions 1); True when it went."""
     if follow.followed or follow.monitoring != "disabled":
         return False
+    from sonara.services.vault import recycle
+
+    recycle.bin_delete(
+        db, "followed_artist", follow, actor_id=follow.user_id
+    )  # Phase 40: restorable from the bin
     db.delete(follow)
     db.flush()
     return True

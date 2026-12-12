@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.ids import uuid7
 from sonara.core.sql import in_values
-from sonara.models import Genre, GenreAlias, MetadataLock, Track, TrackGenre, TrackSource
+from sonara.models import Genre, GenreAlias, MetadataLock, Track, TrackGenre, TrackSource, User
 
 _SPLIT = re.compile(r"\s*(?:;|\||/|\\|,|\x00)\s*")
 _TOKENS = re.compile(r"[^\W_]+")
@@ -465,13 +465,17 @@ def tagged_keys(db: Session, keys: Sequence[str]) -> set[str]:
     return set(db.scalars(select(present.c.key).distinct())) & set(keys)
 
 
-def delete_genre(db: Session, genre: Genre) -> list[str]:
+def delete_genre(db: Session, genre: Genre, *, actor: User | None = None) -> list[str]:
     """Delete a custom genre. Spellings of it that files are tagged with are added to the ignored list
-    (otherwise the next classification would create the genre again); they are returned."""
+    (otherwise the next classification would create the genre again); they are returned. Phase 40: the genre goes to
+    the recycle bin first, with people's locked genre choices (VG17)."""
+    from sonara.services.vault import recycle
+
     if db.scalar(select(func.count()).select_from(Genre).where(Genre.parent_id == genre.id)):
         raise Conflict("Move or delete this genre's sub-genres first.")
     if genre.is_system:
         raise Conflict("Built-in genres can be renamed or merged, not deleted.")
+    recycle.bin_delete(db, "genre", genre, actor_id=actor.id if actor else None)
     keys = [
         genre_key(genre.name),
         *db.scalars(select(GenreAlias.alias).where(GenreAlias.genre_id == genre.id)),
