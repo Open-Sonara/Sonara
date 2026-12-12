@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToneBadge } from "@/components/ui/tone-badge";
+import { RevisionsLink } from "@/components/vault/recovery/revisions-link";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { collectionKeys } from "@/lib/collections/api";
@@ -462,6 +463,7 @@ function ProfileRow({ profile, isDefault, onEdit, onDuplicate, onDelete }: { pro
             Delete
           </Button>
         )}
+        {profile.editable && <RevisionsLink entityType="collection_profile" entityId={profile.id} what={`“${profile.name}”`} variant="outline" className={btn} />}
       </div>
     </li>
   );

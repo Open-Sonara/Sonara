@@ -13,6 +13,7 @@ import { Matching } from "./identity";
 import { LibraryOptions, SmartCompatibility } from "./library";
 import { BundleUpload, Cutover, Report, Rollback, Sync } from "./portable";
 import type { CategoryOptionsPart, JobPartProps, MigrationPart, PlanPartProps, SourcePartProps, UploadPartProps } from "./types";
+import { VaultComparisonView } from "./vault";
 
 /** Source page and the wizard's `libraries` step. */
 export const SOURCE_PARTS: readonly MigrationPart<SourcePartProps>[] = [PathMappings];
@@ -20,8 +21,8 @@ export const SOURCE_PARTS: readonly MigrationPart<SourcePartProps>[] = [PathMapp
 export const PLAN_PARTS: readonly MigrationPart<PlanPartProps>[] = [Template, MediaModes, Matching, Sync, Cutover];
 /** Options per category (wizard `categories` and `matching` steps). */
 export const CATEGORY_OPTION_PARTS: readonly CategoryOptionsPart[] = [LibraryOptions, HistoryOptions, MonitoringOptions];
-/** The job page, in this order. */
-export const JOB_PARTS: readonly MigrationPart<JobPartProps>[] = [Report, MediaResult, Followup, MonitoringReview, SmartCompatibility, Rollback];
+/** The job page, in this order (Phase 40 adds Sonara Vault's comparison before the rollback). */
+export const JOB_PARTS: readonly MigrationPart<JobPartProps>[] = [Report, MediaResult, Followup, MonitoringReview, SmartCompatibility, VaultComparisonView, Rollback];
 /** The wizard's connection step for upload sources: each in place of the plain export upload, for its own source type. */
 export const UPLOAD_PARTS: readonly MigrationPart<UploadPartProps>[] = [{ ...BundleUpload, appliesTo: ({ adapter }) => adapter === "sonara_bundle" }];
 

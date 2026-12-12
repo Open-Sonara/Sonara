@@ -5,10 +5,12 @@
  * History, Restore Tests, recovery mode). Each page renders inside the Vault shell (W1's `app/(app)/vault/layout.tsx`,
  * which carries the page title) and also works on its own: its own section heading and its own permission check.
  */
+import { useQuery } from "@tanstack/react-query";
 import { KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/ui/states";
 import { ToneBadge, type Tone } from "@/components/ui/tone-badge";
 import type { Permission } from "@/lib/api/types";
@@ -16,6 +18,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { useDemoRestriction } from "@/lib/auth/use-demo";
 import { cn } from "@/lib/utils";
+import { JOB_FINAL, jobViewApi, jobViewKey, progressPercent } from "@/lib/vault/job-progress";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils/format";
 
 export interface VaultAccess {
@@ -219,6 +222,39 @@ export function Fact({ term, children }: { term: string; children: ReactNode }) 
     <div className="grid min-w-0 gap-0.5">
       <dt className="text-xs text-muted-foreground">{term}</dt>
       <dd className="min-w-0 text-sm font-medium break-words tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * A job someone is waiting on (an index being read, a preview being prepared): its state and progress, refreshed by
+ * `vault.job` events and, as a fallback, every few seconds until it ends. The waiting query refreshes itself.
+ */
+export function JobProgress({ jobId, label, message, className }: { jobId: string | null | undefined; label: string; message?: string | null; className?: string }) {
+  const job = useQuery({
+    queryKey: jobViewKey(jobId ?? ""),
+    queryFn: () => jobViewApi.get(jobId ?? ""),
+    enabled: Boolean(jobId),
+    refetchInterval: (query) => (query.state.data && JOB_FINAL.has(query.state.data.status) ? false : 4000),
+  });
+  const percent = progressPercent(job.data?.progress);
+  return (
+    <div role="status" className={cn("grid gap-2 rounded-xl border bg-muted/40 p-3 text-sm", className)} data-testid="vault-job-progress">
+      <p className="flex items-start gap-2">
+        <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+        <span className="grid gap-0.5">
+          <span className="font-medium">{label}</span>
+          {message && <span className="text-muted-foreground text-pretty">{message}</span>}
+        </span>
+      </p>
+      {job.data && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <JobChip status={job.data.status} waitingFor={job.data.waiting_for} />
+          {job.data.step && <span>Step: {job.data.step.replace(/_/g, " ")}</span>}
+          {job.data.error && <span className="text-destructive">{job.data.error}</span>}
+        </div>
+      )}
+      {percent !== null && <Progress value={percent} aria-label={`${label}: ${percent}%`} />}
     </div>
   );
 }

@@ -6,7 +6,7 @@
  * and retry, the preview to approve with its warnings and destructive operations, its categories and stages, what
  * to do next once it has finished (open reviews, follow-up automation, imported monitoring to start), and the other
  * builders' panels in `JOB_PARTS` order (Report, Audio files, Follow-up automation, Imported monitoring, Smart
- * playlist rules, Roll back), each only where it applies to the job.
+ * playlist rules, Compare with backups (Phase 40), Roll back), each only where it applies to the job.
  */
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ListChecks, PauseCircle, Workflow } from "lucide-react";

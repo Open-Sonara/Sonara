@@ -67,7 +67,7 @@ beforeEach(() => {
 
 describe("the job page's parts", () => {
   it("come in a fixed order, each only where it applies", () => {
-    expect(JOB_PARTS.map((p) => p.heading)).toEqual(["Report", "Audio files", "Follow-up automation", "Imported monitoring", "Smart playlist rules", "Roll back"]);
+    expect(JOB_PARTS.map((p) => p.heading)).toEqual(["Report", "Audio files", "Follow-up automation", "Imported monitoring", "Smart playlist rules", "Compare with backups", "Roll back"]);
     // a preview waiting for approval: only the smart playlist rules, which can still be changed
     expect(headings(jobView({ state: "ready", step: "preview", approved_at: null }))).toEqual(["Smart playlist rules"]);
     // still making the preview: nothing yet
@@ -80,6 +80,9 @@ describe("the job page's parts", () => {
       { category: "smart_playlists", stage: "apply", position: 80, state: "completed", counters: {}, failures: 0, error: null, started_at: AT, finished_at: AT },
     ] as JobView["stages"];
     expect(headings(finished({ stages }))).toEqual(["Report", "Audio files", "Follow-up automation", "Imported monitoring", "Smart playlist rules", "Roll back"]);
+    // Sonara Vault's comparison, when the server sends one (people with vault.use, runs that import)
+    const comparison = { state: "ready", from_point_id: IDS.me, from_created_at: AT, from_migration_point: true, to_point_id: IDS.me, to_created_at: AT } as const;
+    expect(headings(finished({ stages, vault_comparison: comparison }))).toEqual(["Report", "Audio files", "Follow-up automation", "Imported monitoring", "Smart playlist rules", "Compare with backups", "Roll back"]);
     // a preview that failed before approval keeps its report, and nothing it never did can be rolled back
     expect(headings(jobView({ state: "failed", approved_at: null }))).toEqual(["Report"]);
     // exports and rollbacks are jobs too, with a report only

@@ -212,7 +212,8 @@ describe("migration composition and entry points", () => {
   it("leaves out every part that isn't built, and parts needing a permission the person lacks", () => {
     const all: MigrationPart<never>[] = [...SOURCE_PARTS, ...PLAN_PARTS, ...CATEGORY_OPTION_PARTS, ...JOB_PARTS, ...UPLOAD_PARTS] as MigrationPart<never>[];
     for (const part of all) expect(part.heading.length).toBeGreaterThan(0);
-    const admin = user("migration.use", "migration.manage");
+    // vault.use: Sonara Vault's comparison on the job page (Phase 40)
+    const admin = user("migration.use", "migration.manage", "vault.use");
     const built = all.filter((p) => p.available);
     expect(availableParts(all, admin)).toEqual(built);
     const fake = { available: true, owner: "MA", heading: "Paths", permission: "migration.manage", Component: () => null } as MigrationPart<never>;
