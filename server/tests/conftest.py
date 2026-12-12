@@ -117,10 +117,12 @@ def _forget_flow_listeners() -> None:
 @pytest.fixture(autouse=True)
 def _forget_storage_caches() -> None:
     """Sonara Storage caches its settings, S3 clients, whether remote locations exist and whether the local cache
-    has entries (per process)."""
+    has entries (per process). The background transfer settings are cached for 15 s: a window or pause one test
+    sets would otherwise hold up the next test's transfers."""
     from sonara.core import network
-    from sonara.services.storage import cache, config, media, registry, routing, variants
+    from sonara.services.storage import background, cache, config, media, registry, routing, variants
 
+    background.invalidate()
     config.invalidate()
     registry.forget()
     media.invalidate_remote_flag()
