@@ -23,6 +23,7 @@ from sonara.core.config import get_settings
 from sonara.core.errors import Forbidden, ProtectionBlocked, ProtectionPending
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    AudioFile,
     AuditLog,
     Notification,
     Track,
@@ -208,6 +209,29 @@ def test_files_are_stored_in_an_operation_point_and_the_same_content_is_reused(
     outcome = protection.rollback(db, op, actor=_admin(db))
     db.commit()
     assert outcome["files"]["restored"] == 1 and first.read_bytes() == data
+
+
+def test_files_named_as_protected_assets_are_looked_up(client: TestClient, db: Session, vault_dir: Path,
+                                                      music_dir: Path) -> None:  # fmt: skip
+    """The recycle bin's purge names files the way ``vault_protected_assets`` does: ``{asset_type, asset_id}``."""
+    from tests.integration.flow_action_helpers import build_library
+
+    lib = build_library(complete_setup(client), db, music_dir)
+    audio = db.scalar(select(AudioFile).where(AudioFile.track_id == uuid.UUID(lib["tracks"]["Alpha"]["id"])))
+    assert audio is not None
+    data = (music_dir / audio.relative_path).read_bytes()
+    op = protection.guard(db, "audio_file.purge", actor_id=None, origin="task",
+                          media=[{"asset_type": "audio", "asset_id": str(audio.id)}], summary="Purging a file")  # fmt: skip
+    db.commit()
+    assert op.status == "protected" and list(op.objects) == [f"audio:{audio.id}"]
+    stored = db.get(VaultObject, op.objects[f"audio:{audio.id}"])
+    assert stored is not None and stored.plaintext_sha256 == hashlib.sha256(data).digest()
+    with pytest.raises(ProtectionBlocked):  # a file that isn't there can't be kept: required, so blocked
+        protection.guard(db, "audio_file.purge", actor_id=None, origin="task",
+                         media=[{"asset_type": "audio", "asset_id": str(uuid.uuid4())}], summary="Purging a file")  # fmt: skip
+    with pytest.raises(ValueError, match="type is one of"):
+        protection.guard(db, "audio_file.purge", actor_id=None, origin="task",
+                         media=[{"asset_type": "playlist", "asset_id": "x"}], summary="Purging a file")  # fmt: skip
 
 
 def test_blocked_when_the_destination_cant_be_used_nothing_is_stored(

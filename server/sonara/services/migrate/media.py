@@ -955,9 +955,8 @@ def _rollback(
             where = f" in “{sjob.name}”" if sjob is not None and sjob.name else ""
             note = (f"Originals moved{where} were deleted after their copies were verified: they can't be put back, "
                     "and the copies stay.")  # fmt: skip
-            if (
-                note not in out.notes
-            ):  # one per storage job (Sonara Vault journals each protected original too)
+            # one per storage job (Sonara Vault journals each protected original too)
+            if note not in out.notes:
                 out.notes.append(note)
     for entry in entries:
         if entry.target_table != "storage_migration_jobs" or entry.op != "created":

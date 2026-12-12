@@ -401,6 +401,29 @@ def path_of(key: str) -> Path:
     return safe_join(roots[area], relative)
 
 
+def _described(db: Session, raw: dict[str, Any]) -> dict[str, Any]:
+    """Media items may also be given in the ``vault_protected_assets`` vocabulary (``{"asset_type": "audio",
+    "asset_id": <audio_files.id>}``, ``video`` likewise): the file is looked up and described as :func:`audio_media` /
+    :func:`video_media` do (``local`` and ``covered`` given with it are kept). Anything else is passed through."""
+    if "asset_type" not in raw or raw.get("type") or raw.get("t"):
+        return raw
+    from sonara.models import AudioFile, VideoFile
+
+    kind, asset_id = str(raw.get("asset_type") or ""), raw.get("asset_id")
+    try:
+        wanted = uuid.UUID(str(asset_id))
+    except ValueError:
+        wanted = None
+    if kind == "audio" and wanted is not None and (audio := db.get(AudioFile, wanted)) is not None:
+        local = raw.get("local")
+        return audio_media(db, audio, local=Path(local) if local else None, covered=raw.get("covered"),
+                           journal=raw.get("journal"))  # fmt: skip
+    if kind == "video" and wanted is not None and (video := db.get(VideoFile, wanted)) is not None:
+        return video_media(db, video)
+    rest = {k: v for k, v in raw.items() if k not in ("asset_type", "asset_id")}
+    return {**rest, "type": kind, "id": str(asset_id) if asset_id is not None else None}
+
+
 def file_media(path: Path, *, type: str = "file", asset_id: str | None = None) -> dict[str, Any]:
     """A file in one of Sonara's own folders (the inbox quarantine, the duplicates backup folder, the compilations
     archive …) as a media item."""
@@ -1027,7 +1050,7 @@ def guard(
     if origin not in registry.OPERATION_ORIGINS:
         raise ValueError(f"unknown operation origin {origin!r}")
     ents = _entities(entities)
-    items = [_Media.parse(m) for m in media or []]
+    items = [_Media.parse(_described(db, m)) for m in media or []]
     fingerprint = _fingerprint(kind, ents, items)
     affected = _affected(ents, items, fingerprint)
     granted = _check_override(db, override, actor_id, origin)

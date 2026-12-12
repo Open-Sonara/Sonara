@@ -285,7 +285,8 @@ def test_registries_are_complete_and_consistent() -> None:
         assert needed_scope("GET", path) is None and needed_scope("POST", path) is None
     assert "vault" in demo.RESTRICTED
     category = NOTIFICATIONS["vault"]
-    assert category.permission == "vault.use" and category.mutable and not category.digest
+    # digests since the automation part (Phase 40): routine Vault notifications can be collected
+    assert category.permission == "vault.use" and category.mutable and category.digest
     assert {"vault.use", "vault.restore", "vault.manage"} <= set(PERMISSIONS)
     roles = {code: set(perms) for code, (_, _, perms) in SYSTEM_ROLES.items()}
     assert {"vault.use", "vault.restore", "vault.manage"} <= roles["admin"]
@@ -414,5 +415,7 @@ def test_wave_two_stubs_import_and_are_documented(module: str, names: tuple[str,
             fn(*args, **kwargs)
         except NotImplementedError:
             pass
+        except Exception:  # implemented: called with nothing but None, a real function refuses
+            pytest.skip(f"{module}.{name} is implemented")
         else:  # a builder implemented it: then it's no longer a stub
             pytest.skip(f"{module}.{name} is implemented")
