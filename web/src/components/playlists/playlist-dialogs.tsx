@@ -18,6 +18,7 @@ import { addablePlaylists } from "@/lib/playlists/sharing";
 import { ShareDialog } from "./share-dialog";
 import { invalidatePlaylist, useAddToPlaylist, useCanCreatePlaylists, usePlaylistsIndex, type AddPayload } from "@/lib/library/use-playlists";
 import { useDialogStore, type PlaylistSeed } from "@/stores/dialog-store";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 const NAME_MAX = 120;
 
@@ -285,7 +286,12 @@ export function PlaylistDialogs() {
         open={dialog?.kind === "delete-folder"}
         onOpenChange={(open) => !open && close()}
         title={`Delete folder “${dialog?.kind === "delete-folder" ? dialog.name : ""}”?`}
-        description="Sub-folders are removed too. The playlists inside move to the top level; none are deleted."
+        description={
+          <>
+            Sub-folders are removed too. The playlists inside move to the top level; none are deleted.
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete folder"
         destructive
         onConfirm={async () => {
@@ -304,7 +310,12 @@ export function PlaylistDialogs() {
         open={dialog?.kind === "delete-playlist"}
         onOpenChange={(open) => !open && close()}
         title={`Delete “${dialog?.kind === "delete-playlist" ? dialog.name : ""}”?`}
-        description="The playlist is removed for everyone who can see it. Your music files are not affected."
+        description={
+          <>
+            The playlist is removed for everyone who can see it. Your music files are not affected.
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete playlist"
         destructive
         onConfirm={async () => {

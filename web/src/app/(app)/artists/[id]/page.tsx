@@ -1,8 +1,8 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ImageOff, ImageUp, Merge, Mic2, PencilLine, Radio } from "lucide-react";
+import { ImageOff, ImageUp, Merge, Mic2, PencilLine, Radio, Trash2 } from "lucide-react";
 import { startRadio } from "@/components/discovery/radio";
 import { RelatedArtists } from "@/components/discovery/related-artists";
 import { ArtistVersions } from "@/components/versions/version-pages";
@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, ErrorState } from "@/components/ui/states";
+import { MoveToBinDialog, useCanTrash } from "@/components/vault/recovery/trash-action";
 import { artistsApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
@@ -85,6 +86,9 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
   const canEdit = useCanEditMetadata();
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
+  const canTrash = useCanTrash() && artist.track_count > 0;
+  const [trashing, setTrashing] = useState(false);
+  const router = useRouter();
   const watch = canUseWatch(useCurrentUser());
   const artwork = useArtworkActions("artist", artist.id, canEdit);
   const context = { type: "artist", id: artist.id };
@@ -130,24 +134,36 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
             </>
           }
           extraMenu={
-            canEdit ? (kit: MenuKit) => (
+            canEdit || canTrash ? (kit: MenuKit) => (
               <>
-                <kit.Item disabled={artwork.busy} onSelect={() => artwork.choose()}>
-                  <ImageUp aria-hidden /> Change picture…
-                </kit.Item>
-                {artwork.custom && (
-                  <kit.Item disabled={artwork.busy} onSelect={() => artwork.reset()}>
-                    <ImageOff aria-hidden /> Use picture from files
+                {canEdit && (
+                  <>
+                    <kit.Item disabled={artwork.busy} onSelect={() => artwork.choose()}>
+                      <ImageUp aria-hidden /> Change picture…
+                    </kit.Item>
+                    {artwork.custom && (
+                      <kit.Item disabled={artwork.busy} onSelect={() => artwork.reset()}>
+                        <ImageOff aria-hidden /> Use picture from files
+                      </kit.Item>
+                    )}
+                    <kit.Item onSelect={() => setMerging(true)}>
+                      <Merge aria-hidden /> Merge artists…
+                    </kit.Item>
+                  </>
+                )}
+                {canTrash && (
+                  <kit.Item onSelect={() => setTrashing(true)}>
+                    <Trash2 aria-hidden /> Move to recycle bin…
                   </kit.Item>
                 )}
-                <kit.Item onSelect={() => setMerging(true)}>
-                  <Merge aria-hidden /> Merge artists…
-                </kit.Item>
               </>
             ) : undefined
           }
         />
         {canEdit && artwork.input}
+        {canTrash && (
+          <MoveToBinDialog entityType="artist" ids={[artist.id]} label={artist.name} open={trashing} onOpenChange={setTrashing} onMoved={() => router.push("/artists")} />
+        )}
         {artist.biography && (
           <div className="grid max-w-3xl gap-1">
             <p className={bioOpen ? "whitespace-pre-line text-sm text-muted-foreground" : "line-clamp-3 whitespace-pre-line text-sm text-muted-foreground"}>

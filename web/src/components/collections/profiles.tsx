@@ -50,6 +50,7 @@ import { NOTIFY_EVENT_LABELS } from "@/lib/watch/notify";
 import type { WatchNotifyEvent } from "@/lib/watch/types";
 import { AcquisitionSelect, CheckboxGroup, LabelledSelect, ModeSelect, RELEASE_TYPE_OPTIONS, TriSelect } from "./monitoring-fields";
 import { SectionIntro } from "./section-intro";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 export const DELETE_PROFILE_PROMISE = "Artists and collections that use it keep monitoring with inherited settings. No music is touched.";
 /** Phase 36 (QD6): verified lossless is Sonara Quality's analysis; different masterings are never merged. */
@@ -529,7 +530,12 @@ export function CollectionProfiles() {
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete ${deleting?.name ?? "this profile"}?`}
-        description={DELETE_PROFILE_PROMISE}
+        description={
+          <>
+            {DELETE_PROFILE_PROMISE}
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete profile"
         destructive
         onConfirm={() => (deleting ? remove.mutateAsync(deleting) : undefined)}

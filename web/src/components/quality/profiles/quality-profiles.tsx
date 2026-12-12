@@ -33,6 +33,7 @@ import {
 } from "@/lib/quality/profiles";
 import { Assignments } from "./assignments";
 import { type EditorTarget, ProfileEditorDialog } from "./profile-editor";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 const SHARED = "__shared";
 
@@ -414,9 +415,12 @@ export function QualityProfiles() {
         onOpenChange={(o) => !o && setDeleting(null)}
         title={`Delete “${deleting?.name ?? "this profile"}”?`}
         description={
-          deleting && deleting.used_by > 0
-            ? `It’s assigned ${deleting.used_by} time${deleting.used_by === 1 ? "" : "s"}; those assignments are removed and the next level applies. No audio is touched.`
-            : "No audio is touched."
+          <>
+            {deleting && deleting.used_by > 0
+              ? `It’s assigned ${deleting.used_by} time${deleting.used_by === 1 ? "" : "s"}; those assignments are removed and the next level applies. No audio is touched.`
+              : "No audio is touched."}
+            <RecycleBinNote />
+          </>
         }
         confirmLabel="Delete profile"
         destructive

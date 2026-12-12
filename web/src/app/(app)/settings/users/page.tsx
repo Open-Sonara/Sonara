@@ -28,6 +28,7 @@ import { roleLabel } from "@/lib/auth/permissions";
 import { isRestricted, restrictionsSummary } from "@/lib/admin/admin";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
+import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
 
 const PAGE_SIZE = 25;
 
@@ -187,7 +188,12 @@ function UsersAdmin() {
         open={Boolean(deleting)}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={`Delete @${deleting?.username ?? ""}?`}
-        description="Their account, sessions and personal settings are removed. This can’t be undone. Music files are not affected."
+        description={
+          <>
+            Their account, sessions and personal settings are removed. This can’t be undone. Music files are not affected.
+            {deleting && <PrivacyNote kind="account_deletion" userId={deleting.id} />}
+          </>
+        }
         confirmLabel="Delete user"
         destructive
         onConfirm={() => (deleting ? remove(deleting) : undefined)}

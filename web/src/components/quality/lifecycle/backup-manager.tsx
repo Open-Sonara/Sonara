@@ -23,6 +23,7 @@ import {
   BACKUP_STATE_LABELS,
   BACKUP_STATES,
   backupDeletion,
+  backupDeletionText,
   backupPlace,
   backupRestorable,
   backupTone,
@@ -233,7 +234,7 @@ export function BackupManager() {
         open={remove !== null}
         onOpenChange={(open) => !open && setRemove(null)}
         title="Delete this backup?"
-        description={`The backup of “${remove?.track_title ?? "this recording"}” (${remove ? formatOf(remove.original_quality) : ""}) is deleted from ${remove?.location_name ?? "its location"}. The file it holds can’t be restored afterwards.`}
+        description={remove ? backupDeletionText(remove, formatOf(remove.original_quality)) : ""}
         confirmLabel="Delete backup"
         destructive
         onConfirm={async () => {

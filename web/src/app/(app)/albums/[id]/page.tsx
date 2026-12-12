@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine } from "lucide-react";
+import { Disc3, ImageOff, ImageUp, Merge, Mic2, PencilLine, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AlbumCompletenessPanel } from "@/components/collections/album-completeness";
 import { MonitorReleaseButton } from "@/components/collections/monitor-release";
@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Artwork } from "@/components/player/artwork";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { MoveToBinDialog, useCanTrash } from "@/components/vault/recovery/trash-action";
 import { albumsApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
@@ -81,6 +82,9 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
   const selection = useTrackSelection(order);
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
+  const canTrash = useCanTrash() && album.tracks.length > 0;
+  const [trashing, setTrashing] = useState(false);
+  const router = useRouter();
   const artwork = useArtworkActions("album", album.id, canEdit);
   const genres = useMemo(() => {
     const seen = new Map<string, { id: string; name: string }>();
@@ -148,7 +152,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
             </>
           }
           extraMenu={
-            album.artist || canEdit ? (kit: MenuKit) => (
+            album.artist || canEdit || canTrash ? (kit: MenuKit) => (
               <>
                 {album.artist && (
                   <kit.Item asChild>
@@ -172,11 +176,19 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
                     </kit.Item>
                   </>
                 )}
+                {canTrash && (
+                  <kit.Item onSelect={() => setTrashing(true)}>
+                    <Trash2 aria-hidden /> Move to recycle bin…
+                  </kit.Item>
+                )}
               </>
             ) : undefined
           }
         />
         {canEdit && artwork.input}
+        {canTrash && (
+          <MoveToBinDialog entityType="album" ids={[album.id]} label={album.title} open={trashing} onOpenChange={setTrashing} onMoved={() => router.push("/albums")} />
+        )}
       </header>
       <ModuleSlot slot="album.header" context={{ album_id: album.id }} />
 

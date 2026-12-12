@@ -3,7 +3,9 @@
 /**
  * Sonara Quality (Phase 36), QL: a recording's assets on its track page: the file playing now, other versions,
  * previous (retired) files and their backups, an upgrade or rollback in progress, and the actions Make preferred
- * (change the preferred asset) and Restore (bring a previous file back). Never paths.
+ * (change the preferred asset) and Restore (bring a previous file back). Never paths. Phase 40: a present file can
+ * go to Sonara Vault's recycle bin (`library.manage` and `vault.use`); a file in the bin shows as such, and a
+ * Vault-backed backup says Vault holds it.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -34,10 +36,11 @@ import {
 } from "@/lib/quality/lifecycle";
 import type { QualityJob } from "@/lib/quality/types";
 import { formatBytes, formatDate } from "@/lib/utils/format";
+import { MoveToBinDialog, useCanTrash } from "@/components/vault/recovery/trash-action";
 import { LifecycleJobProgress } from "./job-progress";
 import { RollbackDialog } from "./rollback-dialog";
 
-const ROLE_TONES: Record<AssetRole, Tone> = { playing: "good", available: "neutral", previous: "neutral", missing: "bad" };
+const ROLE_TONES: Record<AssetRole, Tone> = { playing: "good", available: "neutral", previous: "neutral", trashed: "warning", missing: "bad" };
 
 function BackupLine({ asset }: { asset: QualityAsset }) {
   const backup = asset.backups[0];
@@ -49,13 +52,30 @@ function BackupLine({ asset }: { asset: QualityAsset }) {
       <span>Backup</span>
       <ToneBadge tone={backupTone(backup.state)}>{BACKUP_STATE_LABELS[backup.state]}</ToneBadge>
       <span>{retentionText(backup, new Date(), formatDate)}</span>
-      {backup.location_name && <span>on {backup.location_name}</span>}
+      {backup.vault_backed ? <span>held by Sonara Vault{backup.location_name ? ` on ${backup.location_name}` : ""}</span> : backup.location_name && <span>on {backup.location_name}</span>}
       {!backup.reachable && backup.state !== "deleted" && <span className="text-destructive">Its location can’t be reached right now.</span>}
     </p>
   );
 }
 
-function AssetRow({ asset, busy, pinned, onPrefer, onClearPin, onRestore }: { asset: QualityAsset; busy: boolean; pinned: boolean; onPrefer: () => void; onClearPin: () => void; onRestore: () => void }) {
+function AssetRow({
+  asset,
+  busy,
+  pinned,
+  onPrefer,
+  onClearPin,
+  onRestore,
+  onTrash,
+}: {
+  asset: QualityAsset;
+  busy: boolean;
+  pinned: boolean;
+  onPrefer: () => void;
+  onClearPin: () => void;
+  onRestore: () => void;
+  /** "Move to recycle bin", when the person may and the file is present. */
+  onTrash?: () => void;
+}) {
   const user = useCurrentUser();
   const role = assetRole(asset);
   const details = [
@@ -90,9 +110,23 @@ function AssetRow({ asset, busy, pinned, onPrefer, onClearPin, onRestore }: { as
             Let Sonara choose
           </Button>
         )}
+        {onTrash && (
+          <Button variant="outline" size="sm" onClick={onTrash}>
+            Move to recycle bin
+          </Button>
+        )}
       </div>
     </li>
   );
+}
+
+/** What moving a file to the recycle bin does to its recording's playback. */
+function trashText(asset: QualityAsset, items: QualityAsset[]): string {
+  if (!asset.primary) return "It isn’t the file playing now, so the recording keeps playing as it does.";
+  const others = items.filter((a) => a.id !== asset.id && a.status === "present").length;
+  return others > 0
+    ? "It’s the file playing now: the recording plays another of its files afterwards."
+    : "It’s the recording’s only file that plays: the recording won’t play until the file is restored.";
 }
 
 export function TrackAssetsPanel({ trackId, title }: { trackId: UUID; title: string }) {
@@ -100,6 +134,8 @@ export function TrackAssetsPanel({ trackId, title }: { trackId: UUID; title: str
   const [prefer, setPrefer] = useState<QualityAsset | null>(null);
   const [restore, setRestore] = useState<QualityAsset | null>(null);
   const [cancelling, setCancelling] = useState<UUID | null>(null);
+  const canTrash = useCanTrash();
+  const [trashing, setTrashing] = useState<QualityAsset | null>(null);
   const assets = useQuery({
     queryKey: lifecycleKeys.assets(trackId),
     queryFn: () => lifecycleApi.trackAssets(trackId),
@@ -150,6 +186,7 @@ export function TrackAssetsPanel({ trackId, title }: { trackId: UUID; title: str
               onPrefer={() => setPrefer(asset)}
               onClearPin={() => choose.mutate(null)}
               onRestore={() => setRestore(asset)}
+              onTrash={canTrash && !busy && asset.status === "present" ? () => setTrashing(asset) : undefined}
             />
           ))}
         </ul>
@@ -162,6 +199,17 @@ export function TrackAssetsPanel({ trackId, title }: { trackId: UUID; title: str
         confirmLabel="Make preferred"
         onConfirm={() => (prefer ? choose.mutateAsync(prefer.id) : undefined)}
       />
+      {trashing && (
+        <MoveToBinDialog
+          entityType="audio_file"
+          ids={[trashing.id]}
+          label={`${title} (${formatOf(trashing)})`}
+          detail={trashText(trashing, data.items)}
+          open
+          onOpenChange={(open) => !open && setTrashing(null)}
+          onMoved={refresh}
+        />
+      )}
       {restore && (
         <RollbackDialog
           trackId={trackId}

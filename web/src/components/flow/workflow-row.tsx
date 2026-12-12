@@ -25,6 +25,7 @@ import { FlowOptionsDialog } from "./options-dialog";
 import { RunWorkflowDialog } from "./run-dialog";
 import { FlowShareDialog } from "./share-dialog";
 import { ExecutionStateChip } from "./state-chip";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 type Dialog = "run" | "share" | "options" | "delete" | null;
 
@@ -276,7 +277,12 @@ export function WorkflowRow({ workflow, showOwner, showScope = false }: { workfl
         open={dialog === "delete"}
         onOpenChange={(open) => !open && setDialog(null)}
         title={`Delete “${workflow.name}”?`}
-        description="It stops for good, and executions that are still going are cancelled. This can’t be undone, so export it first if you may want it back."
+        description={
+          <>
+            It stops, and executions that are still going are cancelled.
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete workflow"
         destructive
         onConfirm={remove}

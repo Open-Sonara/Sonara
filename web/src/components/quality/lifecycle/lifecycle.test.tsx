@@ -26,7 +26,7 @@ const api = {
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/quality/backups" }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", display_name: "Me", permissions }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", display_name: "Me", permissions }), useAuth: () => ({ user: { id: "me", permissions } }) }));
 vi.mock("@/lib/quality/lifecycle", async (original) => {
   const actual = await original<typeof import("@/lib/quality/lifecycle")>();
   return {
@@ -56,7 +56,7 @@ const TRACK = "00000000-0000-7000-8000-000000000001";
 
 function backup(over: Partial<QualityBackup> = {}): QualityBackup {
   return {
-    id: "b1", audio_file_id: "old", track_id: TRACK, track_title: "Song", replacement_audio_file_id: "new", location_id: "l1", location_name: "Backup disk",
+    id: "b1", audio_file_id: "old", track_id: TRACK, track_title: "Song", replacement_audio_file_id: "new", location_id: "l1", location_name: "Backup disk", vault_backed: false,
     state: "verified", protection: "protected", protected: true, retain_until: "2027-03-04T00:00:00Z", reason: "upgrade", policy: { retention: "90d", days: 90 },
     size_bytes: 8_000_000, source_sha256: "ab", backup_sha256: "ab", verified_at: "2026-12-04T10:00:00Z", verify_ok: true, same_device: false, original_tier: null,
     original_quality: { codec: "mp3", bitrate_kbps: 320, lossless: false }, created_at: "2026-12-04T10:00:00Z", updated_at: "2026-12-04T10:00:00Z", restored_at: null,
@@ -187,6 +187,26 @@ describe("a recording's assets", () => {
     await waitFor(() => expect(api.cancelUpgrade).toHaveBeenCalledWith("c1"));
   });
 
+  it("moves a present file to the recycle bin, saying what the recording plays afterwards (Phase 40)", async () => {
+    permissions = ["quality.use", "library.manage", "vault.use"];
+    api.trackAssets.mockResolvedValue(assets());
+    const user = userEvent.setup();
+    wrap(<TrackAssetsPanel trackId={TRACK} title="Song" />);
+    const rows = await screen.findAllByTestId("quality-asset");
+    expect(within(rows[2]).queryByRole("button", { name: "Move to recycle bin" })).toBeNull();
+    await user.click(within(rows[1]).getByRole("button", { name: "Move to recycle bin" }));
+    const dialog = await screen.findByTestId("vault-trash-dialog");
+    expect(within(dialog).getByText("It isn’t the file playing now, so the recording keeps playing as it does.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { name: "Move “Song (AAC · 256 kbps)” to the recycle bin?" })).toBeInTheDocument();
+  });
+
+  it("shows a file in the recycle bin as such", async () => {
+    api.trackAssets.mockResolvedValue(assets({ items: [asset({ primary: true }), asset({ id: "gone", status: "trashed" })] }));
+    wrap(<TrackAssetsPanel trackId={TRACK} title="Song" />);
+    const rows = await screen.findAllByTestId("quality-asset");
+    expect(within(rows[1]).getByText("In the recycle bin")).toBeInTheDocument();
+  });
+
   it("offers no actions to people who only use quality", async () => {
     permissions = ["quality.use"];
     api.trackAssets.mockResolvedValue(assets());
@@ -229,6 +249,18 @@ describe("the Backup Manager", () => {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Delete backup" }));
     await waitFor(() => expect(api.deleteBackup).toHaveBeenCalledWith("b2"));
+  });
+
+  it("says deleting a Vault-backed backup leaves Vault's copy (Phase 40)", async () => {
+    api.backupSummary.mockResolvedValue({ ...summary, configured: true });
+    api.backups.mockResolvedValue({ items: [backup({ id: "b3", vault_backed: true, location_name: "Offsite", protected: false, protection: "standard" })], next_cursor: null });
+    const user = userEvent.setup();
+    wrap(<BackupManager />);
+    const [row] = await screen.findAllByTestId("backup-row");
+    expect(within(row!).getByText(/Held by Sonara Vault on Offsite/)).toBeInTheDocument();
+    await user.click(within(row!).getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/is removed from Quality only: Sonara Vault on Offsite keeps its copy/)).toBeInTheDocument();
   });
 
   it("previews a cleanup and deletes only after an explicit confirmation", async () => {

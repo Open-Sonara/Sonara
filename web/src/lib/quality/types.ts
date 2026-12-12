@@ -115,7 +115,8 @@ export type IntegrityLevel = (typeof INTEGRITY_LEVELS)[number];
 export const AUTHENTICITY_VERDICTS = ["no_indicators", "possible_lossy_origin", "likely_lossy_origin", "confirmed_by_source", "not_assessable"] as const;
 export type AuthenticityVerdict = (typeof AUTHENTICITY_VERDICTS)[number];
 
-export const AUDIO_FILE_STATUSES = ["present", "missing", "unreadable", "retired"] as const;
+/** `trashed`: in Sonara Vault’s recycle bin (Phase 40), out of the catalog until it’s restored. */
+export const AUDIO_FILE_STATUSES = ["present", "missing", "unreadable", "retired", "trashed"] as const;
 export type AudioFileStatus = (typeof AUDIO_FILE_STATUSES)[number];
 
 /** One fact with its provenance (`FileFacts` on the server). */

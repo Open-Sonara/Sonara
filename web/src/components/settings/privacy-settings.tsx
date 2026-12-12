@@ -17,6 +17,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { ImportedHistorySection } from "./imported-history";
 import { HistoryImportSection, PublicProfileSection } from "./public-profile";
 import { PageIntro, SettingsSection } from "./settings-section";
+import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
 
 type Scope = "all" | "1h" | "24h" | "7d" | "28d";
 
@@ -79,9 +80,12 @@ function DeleteHistory() {
         onOpenChange={setConfirming}
         title={scope === "all" ? "Delete all your listening history?" : `Delete plays ${chosen.phrase}?`}
         description={
-          scope === "all"
-            ? "Every recorded play goes, and with it your statistics and Rewind. It can’t be undone."
-            : `Plays that started ${chosen.phrase.replace("from ", "in ")} are deleted, and your statistics are rebuilt without them. It can’t be undone.`
+          <>
+            {scope === "all"
+              ? "Every recorded play goes, and with it your statistics and Rewind. It can’t be undone."
+              : `Plays that started ${chosen.phrase.replace("from ", "in ")} are deleted, and your statistics are rebuilt without them. It can’t be undone.`}
+            <PrivacyNote kind="history_deletion" />
+          </>
         }
         confirmLabel="Delete history"
         destructive

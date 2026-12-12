@@ -32,6 +32,7 @@ import { CollectionMatrix } from "./collection-matrix";
 import { CollectionReplication } from "./collection-replication";
 import { CollectionShareDialog } from "./collection-share-dialog";
 import { CompletionPreviewDialog } from "./completion-preview-dialog";
+import { RecycleBinNote } from "@/components/vault/recovery/bin-note";
 
 export const DELETE_PROMISE = "Deleting removes the collection’s definition only. Your recordings, playlists, favorites and listening history stay as they are.";
 
@@ -372,7 +373,12 @@ export function CollectionDetail({ id }: { id: UUID }) {
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete “${collection.name}”?`}
-        description={DELETE_PROMISE}
+        description={
+          <>
+            {DELETE_PROMISE}
+            <RecycleBinNote />
+          </>
+        }
         confirmLabel="Delete collection"
         destructive
         onConfirm={remove}
