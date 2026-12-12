@@ -19,11 +19,6 @@ const SYNC_OPTIONS: Option<PlaylistSyncDefault>[] = [
   { value: "manual", label: "Manual only" },
 ];
 
-const HOUR_OPTIONS: Option[] = Array.from({ length: 24 }, (_, h) => ({
-  value: String(h),
-  label: `${h.toString().padStart(2, "0")}:00`,
-}));
-
 interface Props {
   value: BackgroundSettings;
   onChange: (updater: (current: BackgroundSettings) => BackgroundSettings) => void;
@@ -124,24 +119,11 @@ export function BackgroundSettingsFields({ value, onChange, errors }: Props) {
           description="Infer moods and activities from audio analysis and rules (e.g. video game music → Gaming). Moods from your files’ tags always apply."
           control={(p) => <Switch {...p} checked={value.auto_categorize} onCheckedChange={(v) => set("auto_categorize", v)} />}
         />
-        <SwitchRow
-          className="pt-0"
-          title="Nightly maintenance"
-          description="Clean caches, verify files and back up settings during a quiet hour."
-          control={(p) => <Switch {...p} checked={value.maintenance_enabled} onCheckedChange={(v) => set("maintenance_enabled", v)} />}
-        />
-        <FormField label="Maintenance hour" error={errors.maintenance_hour} hint="In the server’s time zone.">
-          {(control) => (
-            <SelectField
-              {...control}
-              className="max-w-xs"
-              value={String(value.maintenance_hour)}
-              onValueChange={(v) => set("maintenance_hour", Number(v))}
-              options={HOUR_OPTIONS}
-              disabled={!value.maintenance_enabled}
-            />
-          )}
-        </FormField>
+        {/* Phase 40 (VX1): there is no maintenance hour. Backups follow their Vault policies' schedules. */}
+        <p className="text-sm text-muted-foreground" data-testid="maintenance-note">
+          Cleanup and checks run at regular intervals, not at a set hour. Backups follow the schedules of their policies in Vault, each with its own time and time zone (Vault →
+          Scheduled backups).
+        </p>
       </section>
     </div>
   );

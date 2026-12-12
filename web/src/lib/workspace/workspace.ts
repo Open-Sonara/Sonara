@@ -234,6 +234,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   watch: "/watch",
   // Phase 38 (Sonara Migration)
   migration: "/migration",
+  // Phase 40: Sonara Vault (its recycle bin and revisions are for everyone with vault.use)
+  vault: "/vault",
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",
@@ -266,7 +268,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   "admin-library": "/settings/library",
   "admin-scheduling": "/settings/server?tab=background",
   "admin-logs": "/settings/audit",
-  "admin-backups": "/settings/backups",
+  // Phase 40: backups moved to the Vault center
+  "admin-backups": "/vault",
   "admin-security": "/settings/sso",
   "admin-modules": "/settings/modules",
   // Phase 26 destinations

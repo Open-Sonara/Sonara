@@ -124,7 +124,8 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/themes", label: "Themes", icon: Paintbrush, permission: "system.manage" },
   { href: "/settings/sso", label: "Single sign-on", icon: KeyRound, permission: "system.manage" },
   { href: "/settings/storage", label: "Storage", icon: HardDrive, permission: "storage.manage" },
-  { href: "/settings/backups", label: "Backups", icon: Archive, permission: "system.manage" },
+  // Phase 40: backups live in the Vault center
+  { href: "/vault", label: "Backups", icon: Archive, permission: "vault.manage" },
   { href: "/settings/maintenance", label: "Maintenance", icon: Wrench, permission: "system.manage" },
   { href: "/settings/system", label: "System status", icon: Activity, permission: "system.view" },
   { href: "/settings/audit", label: "Audit log", icon: ScrollText, permission: "audit.view" },

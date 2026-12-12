@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRightLeft, AudioWaveform, BarChart3, Gift, History, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
+import { ArrowRightLeft, AudioWaveform, BarChart3, DatabaseBackup, Gift, History, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -35,6 +35,8 @@ const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permis
   { href: "/watch", label: "Watch", icon: Radar, permission: "library.stream" },
   // Phase 38: Sonara Migration (pinnable as the page destination "migration")
   { href: "/migration", label: "Migration center", icon: ArrowRightLeft, permission: "migration.use" },
+  // Phase 40: Sonara Vault (pinnable as the page destination "vault")
+  { href: "/vault", label: "Vault", icon: DatabaseBackup, permission: "vault.use" },
 ];
 
 const MANAGEMENT: Permission[] = ["imports.create", "acquisition.request", "library.manage", "metadata.edit"];

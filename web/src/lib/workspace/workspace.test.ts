@@ -175,7 +175,8 @@ describe("entry details", () => {
 describe("destinations", () => {
   it("maps known ids to routes and drops the rest", () => {
     expect(destinationRoute("history")).toBe("/recent");
-    expect(destinationRoute("admin-backups")).toBe("/settings/backups");
+    expect(destinationRoute("admin-backups")).toBe("/vault");
+    expect(destinationRoute("vault")).toBe("/vault");
     expect(destinationRoute("versions")).toBe("/versions");
     expect(destinationRoute("version-review")).toBe("/library/version-review");
     expect(destinationRoute("tracks")).toBe("/library?tab=tracks");

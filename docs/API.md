@@ -1549,6 +1549,7 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 - `DELETE /me/library/items?key=` removes an entry. Shortcuts are removed; saved albums, artists and playlists are unsaved (an artist is unfollowed too); shared playlists, Liked Songs and the wishlist are hidden, and `PUT /me/library/items?key=liked` (or `wishlist`) brings them back. Your own playlists and folders return 409: move or delete them instead. Nothing deletes music.
 - `GET /me/library/recent?limit=` → recently played collections (playlists, albums, artists, Liked Songs). The sidebar shows them in its "Recently played" section.
 - `GET /me/library/destinations` → `{ items: [{ id, key, title, group (library | management | settings | administration), description, added }] }`. Only the pages your permissions allow are listed. The web app maps `id` to its routes.
+  - Sonara Vault (Phase 40): `vault` (Vault, `vault.use`) opens the Vault center; `admin-backups` (Backups) opens it too and needs `vault.manage`.
 - Page entries (`kind: page`) carry the same object as `destination`: `{ id, key, title, group, description, added }`.
 
 **Layouts.** A layout is `{ left: { style (library | simple), mode (collapsed | compact | standard | expanded), view (list | detailed | grid), width 72–720 }, right: { open, view (now_playing | queue | lyrics | video | details | artist | related | history | module), module_panel, width 260–640 }, player (bar | fullscreen), density (comfortable | compact), home (default | discovery | library | management) }`.

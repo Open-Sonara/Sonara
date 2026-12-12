@@ -6,47 +6,53 @@ async function csrf(page: Page): Promise<string> {
 }
 
 test.describe("backups and maintenance", () => {
-  test("back up now, follow it to the end, download and delete it", async ({ page }, testInfo) => {
+  // Phase 40: Settings → Backups is the Vault center now; the /admin/backups routes stay as aliases.
+  test("back up now from Vault, follow the recovery point, download its database archive; a Vault point can’t be deleted as a backup", async ({ page }, testInfo) => {
     test.setTimeout(150_000);
     await login(page);
     const headers = { "X-CSRF-Token": await csrf(page) };
-    const before = new Set(((await (await page.request.get("/api/v1/admin/backups")).json()) as { items: { id: string }[] }).items.map((b) => b.id));
-    await page.goto("/settings/backups");
-    await page.getByTestId("backup-now").click();
-    await expect(page.getByText("Backup started.")).toBeVisible();
+    type Point = { id: string; status: string };
+    const points = async () => ((await (await page.request.get("/api/v1/vault/recovery-points?limit=200")).json()) as { items: Point[] }).items;
+    const before = new Set((await points()).map((p) => p.id));
 
-    // The new backup, followed through the API while the page polls on its own.
-    let created: { id: string; status: string } | undefined;
-    await expect
-      .poll(
-        async () => {
-          const items = ((await (await page.request.get("/api/v1/admin/backups")).json()) as { items: { id: string; status: string }[] }).items;
-          created = items.find((b) => !before.has(b.id));
-          return created?.status;
-        },
-        { timeout: 120_000, intervals: [1_000, 2_000, 3_000] },
-      )
-      .toMatch(/completed|failed|queued|running/);
+    // The old address opens the Vault center.
+    await page.goto("/settings/backups");
+    await expect(page).toHaveURL(/\/vault$/);
+    await page.getByTestId("backup-now").click();
+    const dialog = page.getByRole("dialog", { name: "Back up now" });
+    await expect(dialog.getByText("Estimates", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await dialog.getByTestId("backup-start").click();
+    await expect(page.getByText("Backup started. Follow it in Active jobs.")).toBeVisible();
+
+    let created: Point | undefined;
     try {
-      await expect.poll(async () => ((await (await page.request.get("/api/v1/admin/backups")).json()) as { items: { id: string; status: string }[] }).items.find((b) => b.id === created!.id)?.status, { timeout: 120_000, intervals: [2_000] }).toMatch(/completed|failed/);
+      await expect
+        .poll(
+          async () => {
+            created = (await points()).find((p) => !before.has(p.id));
+            return created?.status;
+          },
+          { timeout: 120_000, intervals: [1_000, 2_000, 3_000] },
+        )
+        .toMatch(/complete|partial|failed/);
     } catch {
       // No worker picked it up: say so instead of pretending.
-      testInfo.annotations.push({ type: "note", description: "The backup stayed queued: no worker processed it on this stack." });
+      testInfo.annotations.push({ type: "note", description: "No recovery point was finished: no worker processed the backup on this stack." });
+      return;
     }
-    const row = page.getByTestId("backup-row").first();
-    const status = ((await (await page.request.get("/api/v1/admin/backups")).json()) as { items: { id: string; status: string }[] }).items.find((b) => b.id === created!.id)!.status;
-    await expect(row.getByTestId("backup-status")).toHaveText(new RegExp(status, "i"), { timeout: 10_000 });
-    if (status === "completed") {
+    await page.goto(`/vault/points/${created!.id}`);
+    await expect(page.getByTestId("vault-point-detail")).toBeVisible();
+    if (created!.status === "complete") {
       const download = page.waitForEvent("download");
-      await row.getByTestId("backup-download").click();
+      await page.getByTestId("backup-download").click();
       expect((await download).suggestedFilename()).toMatch(/\.tar\.gz$/);
-    } else {
-      expect(["queued", "failed"]).toContain(status);
     }
-    await row.getByRole("button", { name: "Delete" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Delete backup" }).click();
-    await expect.poll(async () => ((await (await page.request.get("/api/v1/admin/backups")).json()) as { items: { id: string }[] }).items.some((b) => b.id === created!.id)).toBe(false);
-    void headers;
+    // Only backups from before Vault can be deleted this way; a recovery point is removed by retention.
+    await expect(page.getByTestId("point-delete")).toHaveCount(0);
+    const refused = await page.request.delete(`/api/v1/admin/backups/${created!.id}`, { headers });
+    expect(refused.status()).toBe(409);
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("vault_point");
+    expect((await points()).some((p) => p.id === created!.id)).toBe(true);
   });
 
   test("maintenance mode: other people see the maintenance page and the sign-in notice, admins a banner", async ({ page, browser, baseURL }) => {

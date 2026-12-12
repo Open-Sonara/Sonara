@@ -134,6 +134,13 @@ DESTINATIONS: tuple[Destination, ...] = (
         "library.stream",
         "Followed artists, upcoming releases and new discoveries.",
     ),
+    Destination(
+        "vault",
+        "Vault",
+        "library",
+        "vault.use",
+        "Your recycle bin, revision history, restores and Vault jobs.",
+    ),
     # Settings (always the user's own)
     Destination("settings-playback", "Playback", "settings"),
     Destination("settings-appearance", "Appearance", "settings"),
@@ -151,7 +158,13 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("admin-library", "Library configuration", "administration", "library.manage"),
     Destination("admin-scheduling", "Scheduling", "administration", "system.manage"),
     Destination("admin-logs", "Logs", "administration", "audit.view"),
-    Destination("admin-backups", "Backups", "administration", "system.manage"),
+    Destination(
+        "admin-backups",
+        "Backups",
+        "administration",
+        "vault.manage",
+        "Sonara Vault: backups, recovery points and restores.",
+    ),
     Destination("admin-security", "Security", "administration", "system.manage"),
     Destination("admin-modules", "Modules", "administration", "system.manage"),
     Destination("admin-themes", "Themes", "administration", "system.manage", "Install and manage themes."),
