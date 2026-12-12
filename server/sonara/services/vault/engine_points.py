@@ -38,7 +38,8 @@ _PREVIEW_BATCH = 2000
 _PART_FIELDS = ("sha256", "size", "format", "format_version", "alembic_revision", "tables", "rows", "members",
                 "excluded", "nulled", "entries", "lines")  # fmt: skip
 _MANIFEST_FIELDS = ("id", "kind", "parent", "base", "created_at", "completed_at", "status", "categories", "coverage",
-                    "boundary", "counts", "instance_id", "sonara_version", "note", "origin", "operation_id")  # fmt: skip
+                    "boundary", "counts", "instance_id", "sonara_version", "note", "origin", "operation_id",
+                    "compression")  # fmt: skip
 
 __all__ = ["get_point", "list_points", "manifest", "point_out", "preview", "set_note", "set_pinned"]
 

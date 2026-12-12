@@ -213,13 +213,19 @@ def notify_admins(
     severity: str = "warning",
     data: dict[str, Any] | None = None,
     group_key: str | None = None,
+    floor: str | None = None,
 ) -> int:
     """Notify every ``vault.manage`` holder (category ``vault``). ``data`` is cleaned (and carries ``severity``);
-    ``group_key`` merges repeats into one unread notification. Returns how many were sent."""
+    ``group_key`` merges repeats into one unread notification. ``floor``: the policy's ``notify.min_severity`` when the
+    notification comes from a policy's run; one below it isn't sent (critical ones always are). Each person's own
+    threshold applies on top (``notify.wanted``). Returns how many were sent."""
     from sonara.services.notifications import notify_permission
 
     if severity not in registry.ALERT_SEVERITIES:
         raise ValueError(f"unknown severity {severity!r}")
+    order = registry.SEVERITY_ORDER
+    if floor is not None and severity != "critical" and order[severity] < order.get(floor, 0):
+        return 0
     payload = clean({**(data or {}), "severity": severity})
     return notify_permission(db, "vault.manage", "vault", scrub(title), scrub(body), data=payload,
                              group_key=group_key, instant=severity == "critical")  # fmt: skip

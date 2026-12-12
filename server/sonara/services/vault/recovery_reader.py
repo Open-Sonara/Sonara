@@ -7,7 +7,7 @@ read through here.
   (``keys/<key_id>.pass.age``, :func:`keys_from_passphrase`) or an offline identity (``keys/<key_id>.offline.age``,
   :func:`keys_from_identity_file`), merged into an ``Encryption`` by :func:`encryption_from`.
 * **Checks before anything is trusted**: manifests (:func:`parse_point`) may only name ``objects/<2 hex>/<64 hex>``
-  objects and their own ``points/<id>.files|catalog.jsonl.gz`` lists; file entries (:func:`parse_entry`) carry
+  objects (``.gz`` when stored gzip-compressed: ``repository.get_object`` gunzips them) and their own ``points/<id>.files|catalog.jsonl.gz`` lists; file entries (:func:`parse_entry`) carry
   relative paths without ``..``, drive letters or backslashes; JSON lines are read with a cap per line; chains of
   incremental points are resolved oldest first with a length cap and no cycles. Messages are safe to show: they never
   carry key material and name objects only by their kind.
@@ -42,7 +42,7 @@ from sonara.services.vault.repository import (
 )
 from sonara.services.vault.store import LocalStore, ObjectMissing, StoreError, VaultStore
 
-OBJECT_NAME = re.compile(r"^objects/([0-9a-f]{2})/([0-9a-f]{64})$")
+OBJECT_NAME = re.compile(r"^objects/([0-9a-f]{2})/([0-9a-f]{64})(?:\.gz)?$")  # .gz: stored gzip-compressed
 POINT_FILE = re.compile(r"^points/([0-9a-f-]{36})\.(files|catalog)\.jsonl\.gz(\.age)?$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _KEY_ID = re.compile(r"^vk_[0-9a-f]{10}$")
@@ -87,8 +87,8 @@ class Unsafe(RepositoryError):
 
 
 def check_object_name(name: Any) -> str:
-    """An object name a manifest may point at: ``objects/<2 hex>/<64 hex>`` whose folder is its first two
-    characters. Anything else (``..``, other folders, absolute paths) is refused."""
+    """An object name a manifest may point at: ``objects/<2 hex>/<64 hex>`` (``.gz`` when stored compressed) whose
+    folder is its first two characters. Anything else (``..``, other folders, absolute paths) is refused."""
     match = OBJECT_NAME.fullmatch(name) if isinstance(name, str) else None
     if match is None or match.group(1) != match.group(2)[:2]:
         raise Unsafe("A manifest names an object outside the repository's objects folder: refused.")

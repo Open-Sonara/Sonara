@@ -21,6 +21,9 @@ job (``waiting``, ``waiting_for``, ``next_attempt_at``); ``ctx.retry(message)`` 
 ``ctx.fail(message)`` fails it at once. Store errors that escape a handler are handled the same way:
 ``TransferBlocked`` waits for the transfer window (10 min), ``QuotaReached`` waits an hour, ``StoreUnavailable`` and
 unexpected errors retry with backoff (1, 2, 4… minutes, at most :data:`MAX_ATTEMPTS` attempts), ``SonaraError`` fails.
+A policy's backup job (``params.retries``, the policy's ``failure.retries`` when it was queued) is instead tried again
+that many times after failed tries (``result.failed_tries``; a worker that stopped counts as one, waits, pauses and
+hand-offs don't): :func:`tries_left`.
 
 **Concurrency.** At most ``vault.max_concurrent_jobs`` jobs run at once (session advisory locks ``(40, 1..N)`` held
 by a dedicated connection for the run); a job that finds no free slot waits (``waiting_for="slot"``) and is woken when
@@ -64,6 +67,7 @@ RETRY_MAX = timedelta(hours=6)
 SLOT_RETRY = timedelta(minutes=1)
 LOCK_CLASS = 40
 FINAL = ("completed", "failed", "cancelled")
+STOPPED_TOO_OFTEN = "The worker stopped too many times."
 
 Handler = Callable[["JobContext"], dict[str, Any] | None]
 PolicyRunner = Callable[[Session, uuid.UUID], Any]
@@ -99,6 +103,7 @@ __all__ = [
     "resume",
     "run",
     "run_policy",
+    "tries_left",
     "wake",
 ]
 
@@ -385,7 +390,7 @@ class JobContext:
         raise _Wait(waiting_for[:32], when, detail)
 
     def retry(self, message: str, *, delay: timedelta | None = None) -> NoReturn:
-        """Try again later with backoff (fails after :data:`MAX_ATTEMPTS` attempts)."""
+        """Try again later with backoff (fails when no tries are left: :func:`tries_left`)."""
         raise _Retry(message, delay)
 
     def fail(self, message: str) -> NoReturn:
@@ -464,6 +469,33 @@ def _worker_name(worker_id: str | None) -> str:
     import socket
 
     return (worker_id or f"{socket.gethostname()}:{os.getpid()}")[:100] + f":{uuid.uuid4().hex[:8]}"
+
+
+def _policy_retries(job: VaultJob) -> int | None:
+    value = (job.params or {}).get("retries")
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10 else None
+
+
+def failed_tries(job: VaultJob) -> int:
+    """How many tries of a policy's backup job failed so far (0 for other jobs)."""
+    value = (job.result or {}).get("failed_tries")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def tries_left(job: VaultJob) -> bool:
+    """Whether a failure now may be tried again: a policy's backup job while fewer tries failed than the policy's
+    ``failure.retries`` (``params.retries``), any other job while it has run fewer than :data:`MAX_ATTEMPTS`
+    times."""
+    retries = _policy_retries(job)
+    if retries is None:
+        return job.attempts < MAX_ATTEMPTS
+    return failed_tries(job) < retries
+
+
+def _count_failure(job: VaultJob) -> None:
+    """A try of a policy's backup job failed and it will be tried again: counted in ``result.failed_tries``."""
+    if _policy_retries(job) is not None:
+        job.result = {**(job.result or {}), "failed_tries": failed_tries(job) + 1}
 
 
 def _backoff(attempts: int, delay: timedelta | None) -> timedelta:
@@ -575,10 +607,13 @@ def _stopped(db: Session, job_id: uuid.UUID, stop: _Stop) -> str:
     if isinstance(stop, _Fail):
         return _end(db, job_id, "failed", error=stop.message)
     if isinstance(stop, _Retry):
-        if job.attempts >= MAX_ATTEMPTS:
+        if not tries_left(job):
             return _end(db, job_id, "failed", error=stop.message)
+        _count_failure(job)
+        # a policy's backup backs off by its failed tries (waits, pauses and hand-offs don't add to them)
+        tries = failed_tries(job) if _policy_retries(job) is not None else job.attempts
         job.status, job.waiting_for = "waiting", "retry"
-        job.next_attempt_at, job.error = utcnow() + _backoff(job.attempts, stop.delay), stop.message[:2000]
+        job.next_attempt_at, job.error = utcnow() + _backoff(tries, stop.delay), stop.message[:2000]
     elif isinstance(stop, _Wait):
         job.status, job.waiting_for, job.next_attempt_at = "waiting", stop.waiting_for, stop.retry_at
         if stop.detail:
@@ -629,9 +664,9 @@ def _wake_slot_waiter() -> None:
 
 
 def reconcile(db: Session) -> int:
-    """Scheduler tick: requeue running jobs whose worker stopped sending heartbeats (or fail them after
-    :data:`MAX_ATTEMPTS`), send lost queued jobs again and queue waiting jobs whose ``next_attempt_at`` passed. One
-    indexed lookup when nothing is pending."""
+    """Scheduler tick: requeue running jobs whose worker stopped sending heartbeats (a failed try; failed when no tries
+    are left, :func:`tries_left`: a backup is then announced as a failed run), send lost queued jobs again and queue
+    waiting jobs whose ``next_attempt_at`` passed. One indexed lookup when nothing is pending."""
     now = utcnow()
     stale = list(db.scalars(select(VaultJob).where(
         VaultJob.status == "running", VaultJob.heartbeat_at < now - STALE_AFTER,
@@ -639,10 +674,15 @@ def reconcile(db: Session) -> int:
     for job in stale:
         if job.cancel_requested:
             job.status, job.finished_at, job.worker_id = "cancelled", now, None
-        elif job.attempts >= MAX_ATTEMPTS:
+        elif not tries_left(job):
             job.status, job.error, job.finished_at, job.worker_id = (
-                "failed", "The worker stopped too many times.", now, None)  # fmt: skip
+                "failed", STOPPED_TOO_OFTEN, now, None)  # fmt: skip
+            if job.kind == "backup":
+                from sonara.services.vault import engine
+
+                engine.lost_run(db, job, STOPPED_TOO_OFTEN)
         else:
+            _count_failure(job)
             job.status, job.worker_id, job.heartbeat_at = "queued", None, now
             _enqueue(db, job.id)
     lost = list(db.scalars(select(VaultJob).where(

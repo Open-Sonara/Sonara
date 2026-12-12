@@ -355,6 +355,7 @@ def dump_database(
     work_dir: Path | None = None,
     secret_key: bool = False,
     artwork: bool = False,
+    compresslevel: int = 6,
 ) -> DumpResult:
     """Write a format-2 archive of the database at ``url`` (default: this installation's) to ``out_path`` (through
     ``<out_path>.partial``) inside one ``REPEATABLE READ READ ONLY`` transaction, and run the snapshot ``readers``
@@ -363,7 +364,8 @@ def dump_database(
     (``vault.engine_media.listing_reader(media)``) as ``extras["media_listing"]``. ``tables=False`` writes no
     archive (a configuration-only or media-only recovery point still reads one consistent snapshot). ``secret_key``
     and ``artwork`` add those members (:func:`create`). Spools live in ``work_dir`` (default: a scratch folder in
-    the Vault work area). Never blocks writers."""
+    the Vault work area). ``compresslevel`` is the archive's gzip level (0: stored, nothing compressed; a Vault policy
+    with compression ``none``). Never blocks writers."""
     from sqlalchemy import create_engine
     from sqlalchemy.pool import NullPool
 
@@ -438,7 +440,7 @@ def dump_database(
                 manifest["includes"].append("artwork")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             with (
-                gzip.open(partial, "wb", compresslevel=6) as gz,
+                gzip.open(partial, "wb", compresslevel=max(0, min(9, compresslevel))) as gz,
                 tarfile.open(fileobj=gz, mode="w") as archive,
             ):
                 _tar_add_bytes(archive, "manifest.json", json.dumps(manifest, indent=1).encode("utf-8"))

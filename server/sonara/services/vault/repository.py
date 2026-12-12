@@ -6,12 +6,18 @@ sonara-vault.json                        plaintext header (refused when its vers
 keys/<key_id>.json                       public key info
 keys/<key_id>.offline.age                the key file encrypted to offline recipients
 keys/<key_id>.pass.age                   the key file encrypted with the recovery passphrase
-objects/<2 hex>/<64 hex>                 content objects, written once under exact names
+objects/<2 hex>/<64 hex>[.gz]            content objects, written once under exact names (.gz: stored gzip-compressed)
 points/<point id>.json[.age]             a recovery point's manifest (written last: no manifest, no point)
 points/<point id>.files.jsonl.gz[.age]   its file entries
 points/<point id>.catalog.jsonl.gz[.age] its catalog index (the Explorer)
 deletions/<record id>.json[.age]         deletion records
 ```
+
+A content object's name comes from its plaintext SHA-256 (``crypto.object_name``); one stored gzip-compressed (a
+policy's ``compression``) adds ``.gz`` and is gunzipped after decryption by every reader (:func:`get_object`,
+:func:`read_stream`); its ``plaintext_sha256``/``plaintext_size`` stay those of the original bytes and ``stored_*`` are
+of what the destination holds. Content stays deduplicated per destination: :func:`put_object` reuses a present copy
+whether it was stored compressed or not.
 
 Everything streams: objects are hashed, encrypted and uploaded through files in the Vault work directory, never
 held in memory; JSON-lines files are written and read line by line. Encryption and decryption of bulk data hold the
@@ -26,12 +32,15 @@ pre-upgrade point written before the Vault tables existed, or a destination conn
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
 import logging
+import os
 import re
 import uuid
+import zlib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,6 +75,10 @@ _POINT_NAME = re.compile(r"^points/([0-9a-f-]{36})\.json(\.age)?$")
 _DELETION_NAME = re.compile(r"^deletions/([0-9a-f-]{36})\.json(\.age)?$")
 _KEY_ID = re.compile(r"^vk_[0-9a-f]{10}$")
 _REUSABLE = ("present",)
+COMPRESSED_SUFFIX = ".gz"  # content objects stored gzip-compressed (a policy's compression)
+COMPRESS_LEVEL = 6
+_CHUNK = 1024 * 1024
+_DAMAGED = "The object doesn't decompress (damaged or altered data)."
 
 __all__ = [
     "Encryption",
@@ -75,11 +88,13 @@ __all__ = [
     "RepositoryError",
     "RepositoryNewer",
     "cached_jsonl",
+    "compressed",
     "deletion_record_name",
     "get_object",
     "init_repository",
     "list_deletion_records",
     "list_points",
+    "object_name",
     "point_file_name",
     "point_manifest_name",
     "put_named",
@@ -88,6 +103,7 @@ __all__ = [
     "read_jsonl",
     "read_key_info",
     "read_point_manifest",
+    "read_stream",
     "sync_from_destination",
     "write_deletion_record",
     "write_header",
@@ -327,6 +343,40 @@ def _upsert_object(db: Session, destination: VaultDestination, *, name: str, kin
     return row
 
 
+def object_name(plaintext_sha256: bytes, encryption: Encryption = NONE, *, compress: bool = False) -> str:
+    """The name of a content object: ``crypto.object_name`` of its plaintext SHA-256, with ``.gz`` when it is stored
+    gzip-compressed."""
+    name = crypto.object_name(plaintext_sha256, encryption.naming_key if encryption.encrypted else None)
+    return name + COMPRESSED_SUFFIX if compress else name
+
+
+def compressed(name: str) -> bool:
+    """Whether a content object is stored gzip-compressed (its name ends in ``.gz``): readers gunzip it after
+    decrypting; its plaintext SHA-256 and size are those of the original bytes."""
+    return name.startswith("objects/") and name.endswith(COMPRESSED_SUFFIX)
+
+
+def _gzip_file(source: Path, target: Path) -> crypto.StreamResult:
+    """Compress ``source`` into ``target`` (gzip without a file name or time). Returns the SHA-256 and size of what
+    was read (plaintext) and written (stored)."""
+    read, written = hashlib.sha256(), hashlib.sha256()
+    read_size = written_size = 0
+    packer = zlib.compressobj(COMPRESS_LEVEL, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    with open(source, "rb") as src, open(target, "wb") as out:
+        while True:
+            chunk = src.read(_CHUNK)
+            packed = packer.compress(chunk) if chunk else packer.flush()
+            if chunk:
+                read.update(chunk)
+                read_size += len(chunk)
+            written.update(packed)
+            written_size += len(packed)
+            out.write(packed)
+            if not chunk:
+                break
+    return crypto.StreamResult(read.digest(), read_size, written.digest(), written_size)
+
+
 def put_object(
     db: Session,
     store: VaultStore,
@@ -337,60 +387,152 @@ def put_object(
     *,
     plaintext_sha256: bytes | None = None,
     work_dir: Path | None = None,
+    compress: bool = False,
 ) -> PutResult:
     """Store a file as a content object on ``destination`` and record it in ``vault_objects``.
 
-    Hashes ``source`` (unless ``plaintext_sha256`` is given), names it (``crypto.object_name``), reuses the
-    object when the destination already has it (``present``), else encrypts it into a partial file in ``work_dir``
-    (default: a scratch folder in the Vault work area), uploads it with ``if_none_match`` and records it. An object
-    found on the destination but not in the database (after a database restore) is referenced, never overwritten.
-    A ``damaged``/``missing``/``deleted`` object is written again. Workers and the command line only (encryption).
+    Hashes ``source`` (unless ``plaintext_sha256`` is given), names it (:func:`object_name`), reuses the object
+    when the destination already has it (``present``: stored compressed or not, whichever ``compress`` asks for, so
+    content stays deduplicated across policies), else compresses (``compress``: gzip, the name ends in ``.gz``) and
+    encrypts it into a partial file in ``work_dir`` (default: a scratch folder in the Vault work area), uploads it
+    with ``if_none_match`` and records it. An object found on the destination but not in the database (after a
+    database restore) is referenced, never overwritten. A ``damaged``/``missing``/``deleted`` object is written
+    again. Workers and the command line only (encryption).
     """
     if plaintext_sha256 is None:
         plaintext_sha256, size = _hash_file(source)
     else:
         size = source.stat().st_size
-    name = crypto.object_name(plaintext_sha256, encryption.naming_key if encryption.encrypted else None)
     if encryption.encrypted and encryption.naming_key is None:
         raise RepositoryError("An encrypted repository needs its naming key to store objects.")
-    existing = db.scalar(select(VaultObject).where(VaultObject.destination_id == destination.id,
-                                                   VaultObject.name == name))  # fmt: skip
-    if existing is not None and existing.state in _REUSABLE:
-        existing.last_seen_at = utcnow()
-        return PutResult(existing, True, 0)
+    name = object_name(plaintext_sha256, encryption, compress=compress)
+    other = object_name(plaintext_sha256, encryption, compress=not compress)
+    rows = {row.name: row for row in db.scalars(select(VaultObject).where(
+        VaultObject.destination_id == destination.id, VaultObject.name.in_((name, other))))}  # fmt: skip
+    for candidate in (name, other):
+        found_row = rows.get(candidate)
+        if found_row is not None and found_row.state in _REUSABLE:
+            found_row.last_seen_at = utcnow()
+            return PutResult(found_row, True, 0)
+    existing = rows.get(name)
     overwrite = existing is not None  # damaged, missing or deleted: write it again
     if existing is not None and existing.state == "damaged":
         store.delete(name, size=existing.stored_size)
     with _WorkDir(work_dir) as folder:
         upload, stored_sha, stored_size = source, plaintext_sha256, size
-        if encryption.encrypted:
-            partial = folder / f"{uuid.uuid4().hex}.age"
-            result = crypto.encrypt_file(source, partial, encryption.recipients())
-            if result.plaintext_sha256 != plaintext_sha256 or result.plaintext_size != size:
+        if compress:
+            packed = folder / f"{uuid.uuid4().hex}.gz"
+            gz = _gzip_file(source, packed)
+            if gz.plaintext_sha256 != plaintext_sha256 or gz.plaintext_size != size:
+                packed.unlink(missing_ok=True)
                 raise RepositoryError("The file changed while it was being backed up.")
-            upload, stored_sha, stored_size = partial, result.stored_sha256, result.stored_size
+            upload, stored_sha, stored_size = packed, gz.stored_sha256, gz.stored_size
         try:
-            stored = store.put_file(
-                name, upload, size=stored_size, sha256=stored_sha, if_none_match=not overwrite
-            )
-        except ObjectExists:
-            found = store.head(name)
-            if found is None:
-                raise
-            if not encryption.encrypted and (
-                found.size != size or (found.sha256 and found.sha256 != plaintext_sha256)
-            ):
-                raise RepositoryError(
-                    "The destination holds a different object under this content's name."
-                ) from None
-            row = _upsert_object(db, destination, name=name, kind=kind, plaintext_sha256=plaintext_sha256,
-                                 plaintext_size=size, stored=found, stored_sha256=found.sha256,
-                                 stored_size=found.size, key_id=encryption.key_id)  # fmt: skip
-            return PutResult(row, True, 0)
+            if encryption.encrypted:
+                partial = folder / f"{uuid.uuid4().hex}.age"
+                result = crypto.encrypt_file(upload, partial, encryption.recipients())
+                if not compress and (
+                    result.plaintext_sha256 != plaintext_sha256 or result.plaintext_size != size
+                ):
+                    raise RepositoryError("The file changed while it was being backed up.")
+                if upload is not source:
+                    upload.unlink(missing_ok=True)
+                upload, stored_sha, stored_size = partial, result.stored_sha256, result.stored_size
+            try:
+                stored = store.put_file(
+                    name, upload, size=stored_size, sha256=stored_sha, if_none_match=not overwrite
+                )
+            except ObjectExists:
+                found = store.head(name)
+                if found is None:
+                    raise
+                if (
+                    not encryption.encrypted
+                    and not compress
+                    and (found.size != size or (found.sha256 and found.sha256 != plaintext_sha256))
+                ):
+                    raise RepositoryError(
+                        "The destination holds a different object under this content's name."
+                    ) from None
+                row = _upsert_object(db, destination, name=name, kind=kind, plaintext_sha256=plaintext_sha256,
+                                     plaintext_size=size, stored=found, stored_sha256=found.sha256,
+                                     stored_size=found.size, key_id=encryption.key_id)  # fmt: skip
+                return PutResult(row, True, 0)
+        finally:
+            if upload is not source:
+                upload.unlink(missing_ok=True)
     row = _upsert_object(db, destination, name=name, kind=kind, plaintext_sha256=plaintext_sha256,
                          plaintext_size=size, stored=stored, stored_sha256=stored_sha, stored_size=stored_size,
                          key_id=encryption.key_id)  # fmt: skip
     return PutResult(row, False, stored_size)
+
+
+class _Inflate:
+    """A writer that gunzips what it is given into ``target`` and hashes the result, refusing more than ``limit``
+    bytes (a damaged or hostile object can't fill the disk). Errors are ``crypto.DecryptFailed``."""
+
+    def __init__(self, target: Any, limit: int | None) -> None:
+        self._target, self._limit = target, limit
+        self._unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        self._hash = hashlib.sha256()
+        self.size = 0
+
+    def _emit(self, data: bytes) -> None:
+        if not data:
+            return
+        self.size += len(data)
+        if self._limit is not None and self.size > self._limit:
+            raise crypto.DecryptFailed("The restored data doesn't have its recorded size.")
+        self._hash.update(data)
+        self._target.write(data)
+
+    def write(self, data: bytes, /) -> int:
+        pending = bytes(data)
+        try:
+            while pending:
+                if self._unpack.eof:
+                    raise crypto.DecryptFailed(_DAMAGED)
+                self._emit(self._unpack.decompress(pending, _CHUNK))
+                pending = self._unpack.unconsumed_tail
+                if self._unpack.eof and self._unpack.unused_data:
+                    raise crypto.DecryptFailed(_DAMAGED)
+        except zlib.error as exc:
+            raise crypto.DecryptFailed(_DAMAGED) from exc
+        return len(data)
+
+    def flush(self) -> None:
+        flush = getattr(self._target, "flush", None)
+        if flush is not None:
+            flush()
+
+    def finish(self) -> tuple[bytes, int]:
+        """The end of the stored bytes: the gzip stream must be complete. Returns the plaintext's SHA-256 and size."""
+        try:
+            self._emit(self._unpack.flush())
+        except zlib.error as exc:
+            raise crypto.DecryptFailed(_DAMAGED) from exc
+        if not self._unpack.eof or self._unpack.unused_data:
+            raise crypto.DecryptFailed(_DAMAGED)
+        return self._hash.digest(), self.size
+
+
+def read_stream(
+    source: Any, target: Any, encryption: Encryption, *, compressed_object: bool, limit: int | None = None
+) -> crypto.StreamResult:
+    """Stream a stored object from ``source`` (``read(n)``) into ``target`` (``write(b)``): decrypted when the
+    repository is encrypted, gunzipped when the object is stored compressed (at most ``limit`` bytes then). The
+    result's plaintext is what the object holds, its stored side what was read."""
+    readers = encryption.readers()
+    sink = _Inflate(target, limit) if compressed_object else target
+    result = (
+        crypto.decrypt_stream(source, sink, readers)
+        if readers is not None
+        else crypto.copy_stream(source, sink)
+    )
+    if not isinstance(sink, _Inflate):
+        return result
+    sha, size = sink.finish()
+    return crypto.StreamResult(sha, size, result.stored_sha256, result.stored_size)
 
 
 def get_object(
@@ -402,20 +544,47 @@ def get_object(
     plaintext_sha256: bytes | None = None,
     plaintext_size: int | None = None,
 ) -> crypto.StreamResult:
-    """Fetch an object into ``target``: download, decrypt, check the plaintext SHA-256 and size (when given), then
-    promote ``<target>.partial`` to ``target``. ``target`` never holds unverified bytes. ``name`` is the object name
-    (``VaultObject.name``); pass the row's ``plaintext_sha256``/``plaintext_size``. Raises ``crypto.DecryptFailed``
-    on a wrong key, tampering or a mismatch, and store errors."""
+    """Fetch an object into ``target``: download, decrypt, gunzip (an object stored compressed), check the plaintext
+    SHA-256 and size (when given), then promote ``<target>.partial`` to ``target``. ``target`` never holds
+    unverified bytes. ``name`` is the object name (``VaultObject.name``); pass the row's
+    ``plaintext_sha256``/``plaintext_size``. Raises ``crypto.DecryptFailed`` on a wrong key, tampering, damage or a
+    mismatch, and store errors."""
     readers = encryption.readers()
     local = store.local_path(name)
-    if local is not None:
-        if not local.is_file():
-            raise ObjectMissing("The object isn't there.")
-        return crypto.decrypt_file(local, target, readers, expected_sha256=plaintext_sha256,
-                                   expected_size=plaintext_size)  # fmt: skip
-    with store.open(name) as handle:
-        return crypto.decrypt_file(handle, target, readers, expected_sha256=plaintext_sha256,
-                                   expected_size=plaintext_size)  # fmt: skip
+    if local is not None and not local.is_file():
+        raise ObjectMissing("The object isn't there.")
+    if not compressed(name):
+        if local is not None:
+            return crypto.decrypt_file(local, target, readers, expected_sha256=plaintext_sha256,
+                                       expected_size=plaintext_size)  # fmt: skip
+        with store.open(name) as handle:
+            return crypto.decrypt_file(handle, target, readers, expected_sha256=plaintext_sha256,
+                                       expected_size=plaintext_size)  # fmt: skip
+    partial = target.with_name(target.name + ".partial")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with contextlib.ExitStack() as stack:
+            source: Any = (
+                stack.enter_context(open(local, "rb"))
+                if local is not None
+                else stack.enter_context(store.open(name))
+            )
+            out = stack.enter_context(open(partial, "wb"))
+            result = read_stream(source, out, encryption, compressed_object=True, limit=plaintext_size)
+        if plaintext_sha256 is not None and not crypto.constant_time_equal(result.plaintext_sha256,
+                                                                           plaintext_sha256):  # fmt: skip
+            raise crypto.DecryptFailed("The restored data doesn't match its recorded SHA-256.")
+        if plaintext_size is not None and result.plaintext_size != plaintext_size:
+            raise crypto.DecryptFailed("The restored data doesn't have its recorded size.")
+        with open(partial, "rb+") as promoted:
+            promoted.flush()
+            os.fsync(promoted.fileno())
+        os.replace(partial, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+        raise
+    return result
 
 
 class _WorkDir:
@@ -473,12 +642,17 @@ def point_file_name(point_id: uuid.UUID | str, part: str, encryption: Encryption
     return f"points/{uuid.UUID(str(point_id))}.{part}.jsonl.gz{encryption.suffix}"
 
 
-def write_jsonl(records: Iterable[dict[str, Any]], target: Path) -> tuple[int, bytes]:
-    """Write records as gzip JSON lines to ``target`` (a local work file, streaming). Returns (count, SHA-256 of the
-    gzip file)."""
+def write_jsonl(
+    records: Iterable[dict[str, Any]], target: Path, *, level: int = COMPRESS_LEVEL
+) -> tuple[int, bytes]:
+    """Write records as gzip JSON lines to ``target`` (a local work file, streaming) at gzip ``level`` (0: stored,
+    nothing compressed). Returns (count, SHA-256 of the gzip file)."""
     count = 0
     target.parent.mkdir(parents=True, exist_ok=True)
-    with open(target, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=6, mtime=0) as out:
+    with (
+        open(target, "wb") as raw,
+        gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=level, mtime=0) as out,
+    ):
         for record in records:
             out.write(
                 json.dumps(record, separators=(",", ":"), default=_json_default).encode("utf-8") + b"\n"
