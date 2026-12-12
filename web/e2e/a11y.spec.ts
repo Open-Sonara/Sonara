@@ -123,8 +123,25 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "backups", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations", "discovery"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations", "discovery"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
+          }
+          // Phase 40: the Vault center's operations pages (Settings → Backups redirects to its overview).
+          for (const [path, testId] of [
+            ["/settings/backups", "backup-now"],
+            ["/vault/points", "vault-shell"],
+            ["/vault/policies", "policy-new"],
+            ["/vault/policies/new", "policy-name"],
+            ["/vault/destinations", "destination-add"],
+            ["/vault/schedule", "vault-shell"],
+            ["/vault/jobs", "vault-shell"],
+            ["/vault/health", "vault-health"],
+            ["/vault/operations", "vault-shell"],
+            ["/vault/usage", "vault-usage"],
+            ["/vault/reports", "report-create"],
+            ["/vault/settings", "vault-server-settings"],
+          ] as const) {
+            await visit(path, `vault ${path}`, async () => void (await expect(page.getByTestId(testId)).toBeVisible()));
           }
           // API keys for other services, once they've loaded (the loop above may audit the page before).
           await visit("/settings/integrations#api-keys", "settings/integrations: API keys", async () => void (await expect(page.getByTestId("service-keys-audd")).toBeVisible()));
