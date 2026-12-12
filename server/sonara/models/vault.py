@@ -58,7 +58,7 @@ POLICY_ORIGINS = ("user", "official", "template", "legacy")
 BACKUP_TYPES = ("full", "incremental", "differential", "metadata", "media", "configuration")
 COMPRESSIONS = ("auto", "none", "gzip")
 POLICY_PRIORITIES = ("essential", "normal", "low")
-PROTECTION_TARGETS = ("none", "3-2-1", "3-2-1-1-0")  # migration 0085
+PROTECTION_TARGETS = ("none", "3-2-1", "3-2-1-1-0")  # migration 0084
 ASSIGNMENT_TARGETS = ("global", "library", "collection", "operation")
 
 JOB_KINDS = ("backup", "verify", "restore", "restore_test", "retention", "gc", "protect", "purge", "trash", "reindex",
@@ -257,7 +257,7 @@ class VaultPolicy(UUIDPrimaryKey, Timestamps, Base):
     notify: Mapped[dict[str, Any]] = _jsonb()
     rpo_minutes: Mapped[int | None] = mapped_column(Integer)
     rto_minutes: Mapped[int | None] = mapped_column(Integer)
-    # migration 0085: the protection the destinations are assessed against (3-2-1, 3-2-1-1-0 or none)
+    # migration 0084: the protection the destinations are assessed against (3-2-1, 3-2-1-1-0 or none)
     protection_target: Mapped[str] = mapped_column(String(16), nullable=False, server_default="none")
     state: Mapped[dict[str, Any]] = _jsonb()
     created_by_id: Mapped[uuid.UUID | None] = _uuid_fk("users.id", "SET NULL")
@@ -374,7 +374,7 @@ class VaultRecoveryPoint(UUIDPrimaryKey, Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     completed_at: Mapped[datetime | None]
     expires_at: Mapped[datetime | None]
-    # migration 0085: the deleted policy's id, name, retention and time zone (null while the policy exists)
+    # migration 0084: the deleted policy's id, name, retention and time zone (null while the policy exists)
     retention_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     __table_args__ = (
@@ -723,7 +723,7 @@ class VaultRecycleBin(UUIDPrimaryKey, CreatedAt, Base):
     expires_at: Mapped[datetime | None]
     restored_at: Mapped[datetime | None]
     purged_at: Mapped[datetime | None]
-    # migration 0087: when the owner (or vault.manage, for library items) was told it leaves the bin soon
+    # migration 0085: when the owner (or vault.manage, for library items) was told it leaves the bin soon
     expiry_notified_at: Mapped[datetime | None]
 
     __table_args__ = (
@@ -751,7 +751,7 @@ class VaultDeletionRecord(UUIDPrimaryKey, CreatedAt, Base):
     __table_args__ = (
         CheckConstraint(_in("kind", DELETION_KINDS), name="kind"),
         Index("ix_vault_deletion_records_created", "created_at"),
-        Index("ix_vault_deletion_records_kind", "kind", "created_at"),  # migration 0087
+        Index("ix_vault_deletion_records_kind", "kind", "created_at"),  # migration 0085
     )
 
 
@@ -805,7 +805,7 @@ class VaultUsageRecord(UUIDPrimaryKey, Base):
     stored_bytes: Mapped[int] = _zero()
     estimated_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     currency: Mapped[str | None] = mapped_column(String(3))
-    notified: Mapped[dict[str, Any]] = _jsonb()  # migration 0085: thresholds already announced this month
+    notified: Mapped[dict[str, Any]] = _jsonb()  # migration 0084: thresholds already announced this month
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
     )
@@ -841,7 +841,7 @@ class VaultReport(UUIDPrimaryKey, CreatedAt, Base):
     )
 
 
-# --- selective restore staging (Phase 40, restore builder; migration 0089) ------------------------------------------
+# --- selective restore staging (Phase 40, restore builder; migration 0087) ------------------------------------------
 
 STAGING_STATES = ("creating", "ready", "failed", "dropped")
 

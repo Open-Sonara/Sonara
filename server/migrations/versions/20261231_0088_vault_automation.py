@@ -5,8 +5,8 @@ protected operation's rows and files back).
 Only two CHECK constraints change. The downgrade deletes the rows that use the new values first (the operations a
 workflow recorded and rollback jobs), so the old constraints hold.
 
-Revision ID: 0090
-Revises: 0083
+Revision ID: 0088
+Revises: 0087
 Create Date: 2026-12-31 00:00:00.000000+00:00
 """
 
@@ -16,8 +16,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0090"
-down_revision: str | None = "0083"
+revision: str = "0088"
+down_revision: str | None = "0087"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

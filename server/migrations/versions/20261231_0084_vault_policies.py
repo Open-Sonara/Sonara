@@ -10,7 +10,7 @@ retention a point keeps after its policy is deleted, and which usage thresholds 
   announced this month (``vault.retention_threshold_reached``, ``vault.backup_quota_reached`` once per month).
 * Nothing existing is rewritten. The downgrade drops the three columns.
 
-Revision ID: 0085
+Revision ID: 0084
 Revises: 0083
 Create Date: 2026-12-31 00:00:00.000000+00:00
 """
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0085"
+revision: str = "0084"
 down_revision: str | None = "0083"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

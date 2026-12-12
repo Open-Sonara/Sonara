@@ -6,8 +6,8 @@
 * The downgrade drops the table (the staging databases themselves are dropped by the maintenance pass and the
   startup sweep; a downgrade doesn't touch other databases).
 
-Revision ID: 0089
-Revises: 0083
+Revision ID: 0087
+Revises: 0086
 Create Date: 2026-12-31 00:00:00.000000+00:00
 """
 
@@ -18,8 +18,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0089"
-down_revision: str | None = "0083"
+revision: str = "0087"
+down_revision: str | None = "0086"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
