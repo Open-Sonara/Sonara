@@ -33,6 +33,9 @@ x-server: &server
     SONARA_WORKER_CONCURRENCY: ${SONARA_WORKER_CONCURRENCY:-4}
     SONARA_MAX_TRANSCODES: ${SONARA_MAX_TRANSCODES:-2}
     SONARA_LOG_LEVEL: ${SONARA_LOG_LEVEL:-INFO}
+    # Sonara Vault backs up the database and configuration before it applies database migrations (updates); if that
+    # backup fails, Sonara doesn't start. "off" migrates without it (not advised).
+    SONARA_VAULT_PREUPGRADE_BACKUP: ${SONARA_VAULT_PREUPGRADE_BACKUP:-on}
     # A public demo with temporary guest accounts (see DEMO.md in Sonara-Docs).
     SONARA_DEMO_MODE: ${SONARA_DEMO_MODE:-false}
     SONARA_DEMO_GUEST_HOURS: ${SONARA_DEMO_GUEST_HOURS:-3}
