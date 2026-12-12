@@ -1333,3 +1333,21 @@ Three pairs refer to each other (jobs and restores, jobs and restore tests, oper
 - The notification category `vault` and the background transfer kind `restores` (`storage_background`) are new values in existing columns.
 
 Existing data: nothing is rewritten. The downgrade drops the twenty tables, the columns and the permissions (with their role grants), turns `trashed` audio files back into `missing`, and removes the `vault` notifications, the `vault` category from webhooks and muted categories, and the `restores` transfer kind from the background transfer settings.
+
+### Policies, destinations and retention (migration 0085)
+
+Migration 0085 (`down_revision` 0083) adds three columns; nothing existing is rewritten:
+
+- **`vault_policies.protection_target`** (`none`, `3-2-1`, `3-2-1-1-0`; default `none`, check `ck_vault_policies_protection_target`): what the 3-2-1 assessment requires of the policy's destinations.
+- **`vault_recovery_points.retention_snapshot`** (jsonb, null): written when a policy is deleted on each of its points: `{policy_id, policy_name, retention, timezone, profile_key, deleted_at}`, so retention keeps applying the rules the policy had.
+- **`vault_usage_records.notified`** (jsonb, default `{}`): the month's announcements already made for that scope (`threshold:<what>`, `reached:<scope>:<reason>` → when), so each budget event is sent once a month.
+
+How the existing tables are used:
+
+- `vault_usage_records`: the row without a policy holds the destination's total stored bytes (daily snapshot) and transfers no policy caused; a policy's row its transfers and the bytes its points added. Upserted on `uq_vault_usage_records_scope` (nulls not distinct); `estimated_cost` and `currency` from the location's Storage pricing at flat prices.
+- `vault_objects.last_seen_at` is set when a backup reuses an object; garbage collection sweeps only objects whose `coalesce(last_seen_at, created_at)` is more than 24 hours old (and older than the oldest active backup or protection job), whose `retain_until` has passed, and that no manifest, `audio_backups`, `migration_journal`, `vault_operations.protected_objects`, trashed `vault_recycle_bin.media` or live `vault_protected_assets` row names. It sets `state = 'deleted'` with a conditional update before deleting from the destination, and removes the `vault_protected_assets` rows of the objects it deleted. `retain_until` comes from S3 Object Lock retention set when the object was written (kept when a later write reuses it).
+- `vault_point_copies.retain_until`: a copy under a provider lock; retention leaves the point `expired` until then.
+- Scheduled policies are `scheduled_tasks` rows with `task_name = 'vault.policy'` and `entity_id` = the policy; `scheduling.claim_due` computes their next run with the Vault rule (time zones, jitter, catch-up), and skips and missed runs are counted in `vault_policies.state` (`skipped`, `missed`, `last_skipped_at`, `last_skip_reason`, `next_run_at`).
+- Garbage collection holds the session advisory lock (40, signed `crc32` of the destination id) on a dedicated connection; writers may hold it shared (`retention_gc.writing`). Vault job slots use class 40 with keys 1–4.
+
+The downgrade drops the three columns and the check.
