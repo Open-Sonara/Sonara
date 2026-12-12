@@ -26,12 +26,13 @@ describe("Vault navigation", () => {
     expect(canUseVault(person("vault.manage"))).toBe(false);
     expect(visibleVaultSections(person("vault.manage"), ALL)).toEqual([]);
     const user = visibleVaultSections(person("vault.use"), ALL).map((s) => s.key);
-    expect(user).toEqual(["jobs", "recycleBin", "revisions", "restores", "operations", "settings"]);
+    // the Explorer's "what changed between two dates" is for everyone with vault.use; listing points needs vault.restore
+    expect(user).toEqual(["jobs", "explorer", "recycleBin", "revisions", "restores", "operations", "settings"]);
     const restorer = visibleVaultSections(person("vault.use", "vault.restore"), ALL).map((s) => s.key);
     expect(restorer).toContain("points");
     expect(restorer).toContain("explorer");
     expect(restorer).not.toContain("overview");
-    expect(visibleVaultSections(person("vault.use", "vault.manage"), ALL)).toHaveLength(VAULT_SECTIONS.length - 2);
+    expect(visibleVaultSections(person("vault.use", "vault.manage"), ALL)).toHaveLength(VAULT_SECTIONS.length - 1);
   });
 
   it("hides sections that aren't built", () => {

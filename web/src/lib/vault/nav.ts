@@ -55,7 +55,7 @@ export const VAULT_SECTIONS: readonly VaultSection[] = [
   { key: "destinations", href: "/vault/destinations", label: "Destinations", group: "backups", owner: "W1", permission: "vault.manage" },
   { key: "schedule", href: "/vault/schedule", label: "Scheduled backups", group: "backups", owner: "W1", permission: "vault.manage" },
   { key: "jobs", href: "/vault/jobs", label: "Active jobs", group: "backups", owner: "W1", permission: "vault.use" },
-  { key: "explorer", href: "/vault/explorer", label: "Explorer", group: "recovery", owner: "W2", permission: "vault.restore" },
+  { key: "explorer", href: "/vault/explorer", label: "Explorer", group: "recovery", owner: "W2", permission: "vault.use" },
   { key: "recycleBin", href: "/vault/recycle-bin", label: "Recycle bin", group: "recovery", owner: "W2", permission: "vault.use" },
   { key: "revisions", href: "/vault/revisions", label: "Revision history", group: "recovery", owner: "W2", permission: "vault.use" },
   { key: "restores", href: "/vault/restores", label: "Restore center", group: "recovery", owner: "W2", permission: "vault.use" },
