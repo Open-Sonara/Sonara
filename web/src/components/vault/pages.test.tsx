@@ -166,6 +166,22 @@ describe("Policy editor", () => {
     expect(fake.sent("POST", "/vault/policies")[1].body).toMatchObject({ name: "Nightly offsite", destination_ids: [IDS.remote], schedule: { mode: "daily", time: "03:00" } });
   });
 
+  it("says what compression, failures, notifications and the in-depth check do", async () => {
+    routes();
+    wrap(<PolicyEditorPage id="new" />);
+    const user = userEvent.setup();
+    const compression = await screen.findByRole("combobox", { name: /^Compression/ });
+    expect(compression).toHaveAccessibleDescription(/file lists are compressed\. Audio, video, artwork and other files are stored as they are/);
+    await user.click(compression);
+    await user.click(await screen.findByRole("option", { name: "Gzip, media too" }));
+    expect(screen.getByRole("combobox", { name: /^Compression/ })).toHaveAccessibleDescription(/the secret key are compressed too/);
+    expect(screen.getByLabelText(/^Check the newest point in depth every … days/)).toHaveAccessibleDescription(/up to 5 files are restored to a scratch folder, checked and removed/);
+    expect(screen.getByLabelText(/^Tries after a failure/)).toHaveAccessibleDescription(/tried again this many times/);
+    expect(screen.getByLabelText(/^Tell me after … failed runs in a row/)).toHaveAccessibleDescription(/A successful run starts the count again/);
+    expect(screen.getByRole("combobox", { name: /^Notify from/ })).toHaveAccessibleDescription(/Critical ones are always sent/);
+    expect(screen.getByText(/every operation whose protection isn’t off\) are stopped and nothing is deleted/)).toBeInTheDocument();
+  });
+
   it("needs vault.manage and shows a missing policy as an error", async () => {
     permissions = ["vault.use"];
     const { unmount } = wrap(<PolicyEditorPage id="x" />);

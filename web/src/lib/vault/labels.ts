@@ -290,7 +290,12 @@ export const BACKUP_TYPE_LABELS: Record<string, string> = {
   configuration: "Configuration only",
 };
 
-export const COMPRESSION_LABELS: Record<string, string> = { auto: "Automatic", none: "None", gzip: "Gzip" };
+export const COMPRESSION_LABELS: Record<string, string> = { auto: "Automatic", none: "None", gzip: "Gzip, media too" };
+export const COMPRESSION_HINTS: Record<string, string> = {
+  auto: "The database, configuration and file lists are compressed. Audio, video, artwork and other files are stored as they are: they rarely get smaller.",
+  none: "Nothing is compressed: the database and file lists keep their usual gzip files, stored without compressing. Uses more space, less processor time.",
+  gzip: "Audio, video, artwork, other files and the secret key are compressed too. Most media hardly gets smaller, so this mostly costs processor time.",
+};
 export const PRIORITY_LABELS: Record<string, string> = { essential: "Essential", normal: "Normal", low: "Low" };
 
 export const PROTECTION_TARGET_LABELS: Record<string, string> = {

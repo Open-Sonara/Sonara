@@ -33,6 +33,7 @@ import {
   CATEGORY_LABELS,
   CHECK_LABELS,
   CHECK_STATUS_LABELS,
+  COMPRESSION_HINTS,
   COMPRESSION_LABELS,
   humanize,
   label,
@@ -380,7 +381,7 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
             description="Every destination of this policy must be encrypted."
             control={(p) => <Switch {...p} checked={draft.encryption_required} onCheckedChange={(v) => set("encryption_required", v)} />}
           />
-          <FormField label="Compression" error={err("compression")}>
+          <FormField label="Compression" error={err("compression")} hint={`${label(COMPRESSION_HINTS, draft.compression)} Files a destination already holds are reused as they were stored.`}>
             {(c) => <SelectField {...c} value={draft.compression} onValueChange={(v) => set("compression", v)} options={(["auto", "none", "gzip"] as const).map((v) => ({ value: v, label: label(COMPRESSION_LABELS, v) }))} />}
           </FormField>
           <FormField label="Protection target" error={err("protection_target")} hint="Checked against the chosen destinations below.">
@@ -505,7 +506,12 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
             <FormField label="Verify every … days" optional error={err("verification.every_days")}>
               {(c) => <IntInput {...c} min={1} max={365} value={draft.verification.every_days} onValueChange={(v) => setIn("verification", { every_days: v })} />}
             </FormField>
-            <FormField label="Read everything back every … days" optional error={err("verification.full_every_days")}>
+            <FormField
+              label="Check the newest point in depth every … days"
+              optional
+              error={err("verification.full_every_days")}
+              hint="Needs “Verify every … days”. Every object of the policy’s newest recovery point is read back and decrypted (for an incremental point, what it added), the database archive is checked, and up to 5 files are restored to a scratch folder, checked and removed."
+            >
               {(c) => <IntInput {...c} min={1} max={3650} value={draft.verification.full_every_days} onValueChange={(v) => setIn("verification", { full_every_days: v })} />}
             </FormField>
             <FormField label="Files sampled at each check (%)" error={err("verification.sample_percent")}>
@@ -570,13 +576,21 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
       <Section id="failures" title="Failures, notifications and objectives">
         <Panel>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <FormField label="Tries after a failure" error={err("failure.retries")}>
+            <FormField label="Tries after a failure" error={err("failure.retries")} hint="A backup that runs into an error is tried again this many times, after 1, 2, 4… minutes, before it gives up. 0: it isn’t tried again.">
               {(c) => <IntInput {...c} min={0} max={10} value={draft.failure.retries ?? 3} onValueChange={(v) => setIn("failure", { retries: v })} />}
             </FormField>
-            <FormField label="Tell me after … failed runs in a row" error={err("failure.notify_after")}>
+            <FormField
+              label="Tell me after … failed runs in a row"
+              error={err("failure.notify_after")}
+              hint="Protection health lists a failed run at once; the notification waits until this many runs in a row have failed or couldn’t start. A successful run starts the count again."
+            >
               {(c) => <IntInput {...c} min={1} max={100} value={draft.failure.notify_after ?? 1} onValueChange={(v) => setIn("failure", { notify_after: v })} />}
             </FormField>
-            <FormField label="Notify from" error={err("notify.min_severity")}>
+            <FormField
+              label="Notify from"
+              error={err("notify.min_severity")}
+              hint="For notifications about this policy’s backups (failed, couldn’t start, partly stored; with Information also each completed one). Critical ones are always sent, and each person’s own threshold applies too."
+            >
               {(c) => (
                 <SelectField
                   {...c}
@@ -598,7 +612,7 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
           </div>
           <SwitchRow
             title="Block protected operations while backups fail"
-            description="Operations this policy protects wait until it has a successful backup again."
+            description="While this policy’s latest backup has failed, the operations it’s assigned to (or, with no operation assignments, every operation whose protection isn’t off) are stopped and nothing is deleted, until a backup succeeds. Someone who manages Vault can allow a stopped one without protection."
             control={(p) => <Switch {...p} checked={draft.failure.block_protected_operations ?? false} onCheckedChange={(v) => setIn("failure", { block_protected_operations: v })} />}
           />
         </Panel>
