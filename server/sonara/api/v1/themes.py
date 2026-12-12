@@ -76,8 +76,12 @@ def get_theme(theme_id: str, db: DB, _: CurrentUser) -> dict[str, Any]:
 
 
 @router.patch("/themes/{theme_id}")
-def update_theme(theme_id: str, body: ThemePatch, db: DB, _: Admin) -> dict[str, Any]:
+def update_theme(theme_id: str, body: ThemePatch, db: DB, user: Admin) -> dict[str, Any]:
     theme = themes.get(db, theme_id)
+    if theme.enabled != body.enabled:
+        from sonara.services.vault import revisions_config
+
+        revisions_config.capture_theme(db, theme, user)
     theme.enabled = body.enabled
     db.flush()
     return themes.theme_json(theme, db)

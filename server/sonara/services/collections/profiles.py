@@ -459,6 +459,9 @@ def update(db: Session, user: User, profile_id: uuid.UUID, values: dict[str, Any
 
     cfg = require_enabled(db)
     profile = _owned(db, user, profile_id)
+    from sonara.services.vault import revisions_config
+
+    revisions_config.capture_collection_profile(db, profile, user)
     if values.get("name") is not None:
         name = str(values["name"]).strip()[:100]
         if not name:

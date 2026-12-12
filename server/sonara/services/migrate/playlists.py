@@ -568,6 +568,10 @@ def _into(ctx: StageContext, write: _Write, part: Part, target: Playlist, owner:
         if not _missing(planned, current) and sum(current.values()) == len(planned):
             chosen = []  # it holds exactly the source's entries already
         else:
+            from sonara.services.vault import revisions_playlists
+
+            revisions_playlists.capture_playlist(ctx.db, target, None, "Before a migration replaced its entries",
+                                                 significant=True, source="migration")  # fmt: skip
             before = playlist_service.entry_rows(ctx.db, target.id)
             ctx.journal("replaced", "playlists", target.id, before={"entries": before, "name": target.name})
             ctx.db.execute(delete(PlaylistEntry).where(PlaylistEntry.playlist_id == target.id))
@@ -912,6 +916,10 @@ def rollback(
             )
             continue
         if not dry_run:
+            from sonara.services.vault import revisions_playlists
+
+            revisions_playlists.capture_playlist(db, playlist, None, "Before a migration rollback put its entries back",
+                                                 significant=True, source="migration")  # fmt: skip
             playlist_service.restore_entries(db, playlist, list((entry.before or {}).get("entries") or []))
             touched.add(playlist.id)
         out.reverted.append(entry.id)

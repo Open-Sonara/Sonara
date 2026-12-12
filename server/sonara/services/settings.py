@@ -1733,6 +1733,10 @@ def put_group(
 ) -> _Group:
     model = _schema(group)
     validated = value if isinstance(value, model) else model.model_validate(value)
+    if group in GROUPS:  # Phase 40: the public groups keep revisions of what they held before
+        from sonara.services.vault import revisions_config
+
+        revisions_config.capture_settings(db, group, validated, actor)
     stmt = insert(SystemSetting).values(
         key=group, value=validated.model_dump(mode="json"), updated_by_id=actor.id if actor else None
     )

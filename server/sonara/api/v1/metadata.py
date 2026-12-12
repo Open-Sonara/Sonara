@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile, status
 from pydantic import Field
 from sqlalchemy import select
 
-from sonara.api.deps import DB, ClientIP, require
+from sonara.api.deps import DB, ClientIP, no_demo, require
 from sonara.api.v1._tracks import track_outs
-from sonara.core.errors import ValidationFailed
-from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from sonara.core.errors import BadRequest, ValidationFailed
+from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT, decode_cursor, encode_cursor
 from sonara.models import (
     Album,
     Artist,
@@ -35,6 +35,7 @@ from sonara.services.library import artwork as artwork_service
 from sonara.services.metadata import editor, eras, history
 from sonara.services.metadata import genres as genre_service
 from sonara.services.metadata.sources import category, load_sources
+from sonara.services.vault import revisions_metadata
 
 router = APIRouter(tags=["metadata"])
 Viewer = Annotated[User, Depends(require("library.view"))]
@@ -459,6 +460,8 @@ class ChangeSetOut(Schema):
     undone_at: UTCDateTime | None
     reverts_id: uuid.UUID | None
     created_at: UTCDateTime
+    operation_id: uuid.UUID | None = None  # Phase 40: the protected operation, Flow run or migration job
+    restored_from_id: uuid.UUID | None = None  # Phase 40: the change set a restore brought back
 
     @classmethod
     def from_change_set(cls, db: DB, cs: MetadataChangeSet) -> ChangeSetOut:
@@ -467,11 +470,12 @@ class ChangeSetOut(Schema):
             id=cs.id, actor=UserRef(id=actor.id, username=actor.username) if actor else None, source=cs.source,
             action=cs.action, entity_type=cs.entity_type, entity_count=cs.entity_count, summary=cs.summary,
             undoable=cs.undoable and cs.undone_at is None, undone_at=cs.undone_at, reverts_id=cs.reverts_id,
-            created_at=cs.created_at,
+            created_at=cs.created_at, operation_id=cs.operation_id, restored_from_id=cs.restored_from_id,
         )  # fmt: skip
 
 
 class ChangeEntryOut(Schema):
+    id: uuid.UUID
     entity_type: str
     entity_id: uuid.UUID
     field: str
@@ -480,12 +484,14 @@ class ChangeEntryOut(Schema):
     old_locked: bool | None
     new_locked: bool | None
     created_at: datetime
+    restorable: bool = False  # Phase 40: a field-level restore can put its value back
 
     @classmethod
     def from_entry(cls, e: MetadataHistory) -> ChangeEntryOut:
         return cls(
-            entity_type=e.entity_type, entity_id=e.entity_id, field=e.field, old_value=e.old_value,
+            id=e.id, entity_type=e.entity_type, entity_id=e.entity_id, field=e.field, old_value=e.old_value,
             new_value=e.new_value, old_locked=e.old_locked, new_locked=e.new_locked, created_at=e.created_at,
+            restorable=revisions_metadata.restorable(e),
         )  # fmt: skip
 
 
@@ -520,13 +526,132 @@ def list_changes(
     _: Editor,
     entity_type: Annotated[str | None, Query(pattern="^(track|album|artist)$")] = None,
     entity_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     cursor: Annotated[str | None, Query(max_length=512)] = None,
 ) -> Page[ChangeSetOut]:
     rows, next_cursor = history.list_change_sets(
-        db, limit=limit, cursor=cursor, entity_type=entity_type, entity_id=entity_id
+        db,
+        limit=limit,
+        cursor=cursor,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        operation_id=operation_id,
     )
     return Page(items=[ChangeSetOut.from_change_set(db, r) for r in rows], next_cursor=next_cursor)
+
+
+# --- field history and restores (Phase 40, Sonara Vault) -------------------------------------------------------
+
+Restorer = Annotated[User, Depends(require("metadata.edit", "vault.restore"))]
+
+
+class FieldHistoryOut(ChangeEntryOut):
+    change_set: ChangeSetOut
+
+
+class RestoreFieldIn(Schema):
+    value: Literal["old", "new"] = "old"  # the value before the change, or the one it made
+    on_conflict: Literal["refuse", "overwrite"] = "refuse"
+
+
+class RestoreChangeIn(Schema):
+    value: Literal["old", "new"] = "old"
+    on_conflict: Literal["refuse", "skip", "overwrite"] = "refuse"
+    entry_ids: list[uuid.UUID] = Field(default_factory=list, max_length=revisions_metadata.MAX_ENTRIES)
+
+
+class RestoredFieldOut(Schema):
+    entry_id: uuid.UUID
+    field: str
+
+
+class RestoreConflictOut(Schema):
+    entry_id: uuid.UUID
+    entity_type: str
+    entity_id: uuid.UUID
+    field: str
+    change_set_id: uuid.UUID
+    history_id: uuid.UUID
+    actor_id: uuid.UUID | None
+    action: str
+    summary: str
+    created_at: datetime
+
+
+class MetadataRestoreOut(Schema):
+    change_set: ChangeSetOut | None  # null when every field already held the value
+    restored: list[RestoredFieldOut]
+    unchanged: list[RestoredFieldOut]
+    skipped: list[RestoreConflictOut]
+    notes: list[str]
+
+
+def _restore_out(db: DB, result: dict[str, Any]) -> MetadataRestoreOut:
+    change_set = result["change_set"]
+    return MetadataRestoreOut(
+        change_set=ChangeSetOut.from_change_set(db, change_set) if change_set is not None else None,
+        restored=[RestoredFieldOut.model_validate(r) for r in result["restored"]],
+        unchanged=[RestoredFieldOut.model_validate(r) for r in result["unchanged"]],
+        skipped=[RestoreConflictOut.model_validate(c) for c in result["skipped"]], notes=result["notes"],
+    )  # fmt: skip
+
+
+@router.get("/metadata/history", response_model=Page[FieldHistoryOut])
+def field_history(
+    db: DB,
+    _: Editor,
+    entity_type: Annotated[str, Query(pattern="^(track|album|artist)$")],
+    entity_id: uuid.UUID,
+    field: Annotated[str | None, Query(max_length=32)] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
+) -> Page[FieldHistoryOut]:
+    """One track's, album's or artist's recorded changes (one field's, or every field's), newest first."""
+    before = None
+    if cursor:
+        stamp, last_id = decode_cursor(cursor, 2)
+        try:
+            before = (datetime.fromisoformat(str(stamp)), uuid.UUID(str(last_id)))
+        except ValueError as exc:
+            raise BadRequest("Invalid cursor.") from exc
+    rows = revisions_metadata.field_history(db, entity_type=entity_type, entity_id=entity_id, field=field,
+                                            limit=limit + 1, before=before)  # fmt: skip
+    more = len(rows) > limit
+    rows = rows[:limit]
+    sets: dict[uuid.UUID, ChangeSetOut] = {}
+    items = []
+    for entry, change_set in rows:
+        if change_set.id not in sets:
+            sets[change_set.id] = ChangeSetOut.from_change_set(db, change_set)
+        items.append(
+            FieldHistoryOut(**ChangeEntryOut.from_entry(entry).model_dump(), change_set=sets[change_set.id])
+        )
+    last = rows[-1][0] if more and rows else None
+    return Page(
+        items=items, next_cursor=encode_cursor([last.created_at.isoformat(), str(last.id)]) if last else None
+    )
+
+
+@router.post("/metadata/history/{entry_id}/restore", response_model=MetadataRestoreOut,
+             dependencies=[Depends(no_demo("vault"))])  # fmt: skip
+def restore_field(entry_id: uuid.UUID, body: RestoreFieldIn, db: DB, user: Restorer) -> MetadataRestoreOut:
+    """Put one field back to the value it had before a change (or the one the change made), locked. A later change
+    someone made to the field answers 409 ``restore_conflict`` unless ``on_conflict`` is ``overwrite``."""
+    return _restore_out(db, revisions_metadata.restore_entry(db, user, entry_id, value=body.value,
+                                                             on_conflict=body.on_conflict))  # fmt: skip
+
+
+@router.post("/metadata/changes/{change_set_id}/restore", response_model=MetadataRestoreOut,
+             dependencies=[Depends(no_demo("vault"))])  # fmt: skip
+def restore_change(
+    change_set_id: uuid.UUID, body: RestoreChangeIn, db: DB, user: Restorer
+) -> MetadataRestoreOut:
+    """Restore the fields of a change set (all, or ``entry_ids``): unlike undo, only the selected fields change and
+    the restore is a change set of its own."""
+    result = revisions_metadata.restore_change_set(db, user, change_set_id, value=body.value,
+                                                   on_conflict=body.on_conflict, entry_ids=body.entry_ids)  # fmt: skip
+    return _restore_out(db, result)
 
 
 @router.get("/metadata/changes/{change_set_id}", response_model=ChangeSetDetail)

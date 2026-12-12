@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.sql import in_values
 from sonara.models import Tag, Track, TrackTag, User
+from sonara.services.vault import revisions_metadata
 
 _TOKENS = re.compile(r"[^\W_]+")
 MAX_TAGS_PER_TRACK = 30
@@ -99,6 +100,9 @@ def tags_for(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, lis
     return out
 
 
+@revisions_metadata.recorded(
+    ("tags",), action="tags", summary="Tags changed", tracks=lambda a: [a["track_id"]]
+)
 def set_track_tags(db: Session, user: User, track_id: uuid.UUID, tag_ids: Sequence[uuid.UUID]) -> list[Tag]:
     ids = require_tags(db, tag_ids)
     if len(ids) > MAX_TAGS_PER_TRACK:
@@ -111,6 +115,8 @@ def set_track_tags(db: Session, user: User, track_id: uuid.UUID, tag_ids: Sequen
     return tags_for(db, [track_id]).get(track_id, [])
 
 
+@revisions_metadata.recorded(("tags",), action="tags", summary="Tags changed on several tracks",
+                             tracks=lambda a: list(a["track_ids"])[:1000])  # fmt: skip
 def bulk(db: Session, user: User | None, track_ids: Sequence[uuid.UUID], *, add: Sequence[uuid.UUID],
          remove: Sequence[uuid.UUID]) -> int:  # fmt: skip
     ids = list(dict.fromkeys(track_ids))

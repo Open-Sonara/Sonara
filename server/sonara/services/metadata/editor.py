@@ -809,6 +809,12 @@ def _undo_track(
         conflicts.extend({"entity_type": "track", "entity_id": str(track_id), "field": e.field,
                           "reason": "the track no longer exists"} for e in items)  # fmt: skip
         return
+    from sonara.services.vault import revisions_metadata
+
+    # lyrics, tags, credits, version types and recording links (Phase 40) are undone where they're recorded
+    items = revisions_metadata.undo_fields(db, user, track, items, revert, conflicts)
+    if not items:
+        return
     before = track_snapshot(db, track)
     locks_before = history.locked_fields(db, "track", track.id)
     old_album_id = track.album_id

@@ -125,7 +125,22 @@ class MetadataChangeSet(UUIDPrimaryKey, Base):
         ForeignKey("metadata_change_sets.id", ondelete="SET NULL")
     )
 
-    __table_args__ = (Index("ix_metadata_change_sets_created_at", "created_at"),)
+    __table_args__ = (
+        Index("ix_metadata_change_sets_created_at", "created_at"),
+        Index(
+            "ix_metadata_change_sets_operation",
+            "operation_id",
+            postgresql_where=text("operation_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_metadata_change_sets_reverts", "reverts_id", postgresql_where=text("reverts_id IS NOT NULL")
+        ),
+        Index(
+            "ix_metadata_change_sets_restored_from",
+            "restored_from_id",
+            postgresql_where=text("restored_from_id IS NOT NULL"),
+        ),
+    )
 
 
 class MetadataHistory(UUIDPrimaryKey, Base):

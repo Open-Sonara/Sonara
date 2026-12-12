@@ -286,6 +286,7 @@ def update_config(db: Session, playlist: Playlist, sp: SmartPlaylist, config: Co
     if sp.generator == "release_radar":
         raise Conflict("Release Radar is built from its settings: change them on Watch's Release Radar page.",
                        details={"generator": sp.generator})  # fmt: skip
+    playlist_service._revision(db, playlist, playlist.owner, "Before its rules changed")
     sp.rules, sp.sort, sp.sort_direction = config.rules, config.sort, config.sort_direction
     sp.limit_tracks, sp.limit_minutes = config.limit_tracks, config.limit_minutes
     refresh(db, playlist, sp)

@@ -956,12 +956,16 @@ def _move_into(db: Session, user: User, item: Item, folder_id: uuid.UUID | None)
             raise ValidationFailed({"folder_id": [f"folders can be nested at most {playlist_svc.MAX_FOLDER_DEPTH} "
                                                   "levels deep"]})  # fmt: skip
         shift = base - moved.depth
+        from sonara.services.vault import revisions_playlists
+
+        revisions_playlists.capture_folder(db, moved, user, "Before it moved")
         moved.parent_id = folder_id
         for f in [moved, *(by_id[s] for s in subtree)]:
             f.depth += shift
     else:
         playlist = db.get(Playlist, item.id)
         assert playlist is not None
+        playlist_svc._revision(db, playlist, user, "Before it moved")
         playlist.folder_id = folder_id
     item.folder_id = folder_id
     db.flush()
