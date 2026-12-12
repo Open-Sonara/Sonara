@@ -281,7 +281,7 @@ def _media_plan(db: Session, conn: Any, audio_ids: list[tuple[str, bytes | None,
     out: dict[str, Any] = {"files": files, "available": available, "bytes": size}
     if reasons:
         out["unavailable"] = reasons
-        out["reconcile"] = "/library/missing"
+        out["reconcile"] = restore_media.RECONCILE_LINK
     return out
 
 

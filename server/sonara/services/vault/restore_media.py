@@ -28,7 +28,8 @@ from sonara.services.vault import restore_points
 
 logger = logging.getLogger("sonara.vault.restore")
 
-RECONCILE_LINK = "/library/missing"
+# the website's Missing recordings page: files a restore can't bring back are reconciled through existing services
+RECONCILE_LINK = "/collections/missing"
 
 __all__ = ["Sources", "available", "find_entry", "restore_file"]
 

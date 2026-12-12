@@ -344,8 +344,8 @@ export function unavailableText(reason: string): string {
 }
 
 /**
- * The website's page for missing recordings. The server's `reconcile` value (`/library/missing`) isn't a website
- * route; the website lists missing recordings at Collections → Missing.
+ * The website's page for missing recordings (Collections → Missing), where files a restore couldn't bring back are
+ * reconciled; the server's `reconcile` value names the same page.
  */
 export const RECONCILE_HREF = "/collections/missing";
 

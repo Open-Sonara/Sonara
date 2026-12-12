@@ -59,7 +59,7 @@ describe("Restore Center", () => {
 
   it("explains the preview: matches, dependencies, files, the estimate and what can't be restored", async () => {
     const items = [
-      planItem({ status: "matches", action: "skip", match: { method: "isrc" }, media: { files: 2, available: 1, bytes: 10_485_760, unavailable: { object_missing: 1 }, reconcile: "/library/missing" } }),
+      planItem({ status: "matches", action: "skip", match: { method: "isrc" }, media: { files: 2, available: 1, bytes: 10_485_760, unavailable: { object_missing: 1 }, reconcile: "/collections/missing" } }),
       planItem({ key: `playlist:${R_IDS.playlist}`, type: "playlist", id: R_IDS.playlist, label: "Road trip", dependencies: [{ type: "recording", status: "missing", count: 3, ids: ["a", "b", "c"] }] }),
       planItem({ key: `workflow:${R_IDS.workflow}`, type: "workflow", id: R_IDS.workflow, label: "Tag new", rows: {} }),
       planItem({ key: "music_video:v", type: "music_video", id: "v", label: "", status: "unsupported", action: "none", reason: "Music videos can't be restored from recovery points in this version." }),
