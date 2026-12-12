@@ -81,6 +81,8 @@ test.describe("Sonara Vault recovery", () => {
       await revision.getByRole("button", { name: /Restore…/ }).click();
       const dialog = page.getByTestId("vault-revision-restore");
       await expect(dialog).toBeVisible();
+      // "Put back missing tracks" is the default and leaves the name alone; the whole revision brings it back.
+      await dialog.getByRole("radio", { name: "Make it exactly this revision" }).click();
       await dialog.getByTestId("vault-revision-restore-confirm").click();
       await expect(page.getByTestId("vault-revision-result")).toBeVisible();
       await expect.poll(async () => ((await (await page.request.get(`/api/v1/playlists/${id}`)).json()) as { name: string }).name).toBe(name);
