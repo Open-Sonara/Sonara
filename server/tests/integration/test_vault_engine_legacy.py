@@ -58,6 +58,11 @@ def test_essential_protection_from_the_old_settings(client: TestClient, db: Sess
     assert policy.backup_type == "full" and policy.categories == ["database", "configuration", "artwork"]
     assert policy.schedule["mode"] == "weekly" and policy.schedule["days"] == ["sun"]
     assert policy.schedule["time"] == "03:00" and policy.retention == {"weekly": 3}
+    assert policy.description is not None and policy.description.startswith(
+        "Your database, settings and configuration and artwork every Sunday night"
+    )
+    assert policy.verification["every_days"] == 7 and policy.restore_test["every_days"] == 30
+    assert policy.rpo_minutes == 8 * 1440 and policy.failure["retries"] == 3
     assert policy.destination_ids == [builtin_destination(db).id] and policy.origin == "legacy"
     assert db.scalar(select(ScheduledTask.id).where(ScheduledTask.task_name == "maintenance.backup")) is None
     assert engine_legacy.create_essential(db) == {"created": False, "reason": "checked before"}  # once

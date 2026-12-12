@@ -129,7 +129,7 @@ export function BackUpNowDialog({ open, onOpenChange, policies, policyId }: { op
           <DialogTitle>Back up now</DialogTitle>
           <DialogDescription>Check what the backup would store and move, then start it. It runs in the background; you can leave this page.</DialogDescription>
         </DialogHeader>
-        <FormField label="What to back up">{(control) => <SelectField {...control} value={choice} onValueChange={setChoice} options={options} />}</FormField>
+        <FormField label="What to back up" hint={choice === ONE_OFF ? "A one-off point is kept as long as operation points (Vault settings); pin it to keep it." : undefined}>{(control) => <SelectField {...control} value={choice} onValueChange={setChoice} options={options} />}</FormField>
         {preview.isPending ? (
           <LoadingRegion label="Estimating the backup">
             <ListSkeleton rows={2} />

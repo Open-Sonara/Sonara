@@ -11,12 +11,13 @@ taken in the hour that repeats when clocks go back belongs to that one local hou
 
 * ``pinned``; ``protected`` (``protected_until`` in the future);
 * ``operation_point``: points made before an operation or update are kept ``operation_points_days`` (Vault setting),
-  then go (rules don't apply to them);
+  then go (rules don't apply to them); ``one_off``: so are one-off backups (made without a policy: Back up now, the
+  Flow and ``/admin/backups`` one-offs). Pin one to keep it;
 * ``latest``: a policy's newest complete point; ``latest_verified``: its newest ``min_verified`` verified points
   (integrity verified or better); ``latest_instance_backup``: the newest verified point holding the database;
 * ``in_use``: used by an open restore, a restore test or an active verification, restore or test job;
 * ``base_of_incremental``/``parent_of_incremental``: the chain a kept (or in-progress) point needs, transitively;
-* ``no_policy``: a point that no policy (or deleted policy's snapshot) governs is never removed automatically.
+* ``no_policy``: an earlier version's backup (``legacy``) is never removed automatically.
 
 A point the rules and keeps let go is **removable**; when a provider lock (S3 Object Lock retention) still covers
 one of its copies it is blocked (``provider_lock``): "expired, waiting for the provider lock".
@@ -86,6 +87,7 @@ REASON_LABELS = {
     "latest_verified": "Newest verified point", "latest_instance_backup": "Newest verified database backup",
     "in_use": "Used by a restore, test or check", "base_of_incremental": "Base of a kept incremental",
     "parent_of_incremental": "Parent of a kept incremental", "no_policy": "No retention policy applies",
+    "one_off": "One-off backup (kept for a while)",
 }  # fmt: skip
 
 
@@ -257,6 +259,8 @@ def plan(db: Session, *, policy_id: uuid.UUID | None = None, now: datetime | Non
         group, rules, zone = _rules_for(db, point, policies, default_zone)
         if point.kind in OPERATION_POINTS:
             group = "operations"
+        elif rules is None and point.kind != "legacy":
+            group = "one-off"
         name = policies[point.policy_id].name if point.policy_id in policies else None
         snapshot_name = (point.retention_snapshot or {}).get("policy_name")
         decision = Decision(
@@ -269,11 +273,11 @@ def plan(db: Session, *, policy_id: uuid.UUID | None = None, now: datetime | Non
     for group, members in groups.items():
         rules, zone = rules_by_group[group]
         live = [d for d in members if d.point.status in LIVE]
-        if group == "operations":
+        if group in ("operations", "one-off"):
             for d in members:
                 d.expires_at = d.point.created_at + timedelta(days=operation_days)
                 if d.expires_at > now and d.point.status in LIVE:
-                    d.reasons.append("operation_point")
+                    d.reasons.append("operation_point" if group == "operations" else "one_off")
             continue
         if rules is None:
             for d in live:
@@ -338,8 +342,8 @@ def plan(db: Session, *, policy_id: uuid.UUID | None = None, now: datetime | Non
                 d.lock_until = lock
             d.expires_at = lock or (d.point.expires_at if d.point.status == "expired" and d.point.expires_at
                                     else now)  # fmt: skip
-        elif d.group == "operations":
-            if set(d.reasons) - {"operation_point"}:  # kept for another reason too: not going then
+        elif d.group in ("operations", "one-off"):
+            if set(d.reasons) - {"operation_point", "one_off"}:  # kept for another reason too: not going then
                 d.expires_at = None
         else:
             protected = d.point.protected_until
@@ -365,7 +369,8 @@ def point_keep_reasons(db: Session, point_id: uuid.UUID) -> list[str]:
     """Why a point is kept: the rules (``last``, ``hourly``, ``daily``, ``weekly``, ``monthly``, ``yearly``, with
     ``oldest …`` for a bucket's oldest point, ``within_days``) and Sonara's keeps (``pinned``, ``protected``,
     ``operation_point``, ``latest``, ``latest_verified``, ``latest_instance_backup``, ``in_use``,
-    ``base_of_incremental``, ``parent_of_incremental``, ``no_policy``; labels in :data:`REASON_LABELS`). Empty when
+    ``base_of_incremental``, ``parent_of_incremental``, ``one_off``, ``no_policy``; labels in :data:`REASON_LABELS`).
+    Empty when
     retention would remove it (or it is already deleted)."""
     for decision in plan(db):
         if decision.point.id == point_id:

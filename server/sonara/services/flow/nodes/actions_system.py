@@ -11,7 +11,8 @@ feedback ("less like this"). "Execute approved module action" and "Run another w
   is still on disk with its scanned size, and with ``decode`` it runs the analysis now (a full FFmpeg decode,
   as the track's "Analyze" button does) and reports a file that can't be decoded.
 * **Trigger backup** queues a backup like the Backups page's button. "Rotate" backups count as scheduled ones
-  and are pruned with them; "keep" backups stay until someone deletes them. Only one backup runs at a time.
+  and are pruned with them; "keep" backups are one-off points, kept like operation points (pin one to keep it).
+  Only one backup runs at a time.
 * **Refresh integration** re-checks a music service's health (``providers.check``).
 * **Discovery feedback**: "hide" or "less" on a track hides it from Sonara's own recommendations and mixes (as the
   track's "Don't recommend" does); more, less or hide on an artist or genre tunes the Discover suggestions, as
@@ -368,8 +369,9 @@ class TriggerBackup(NodeType):
     icon = "archive"
     fields = (
         Field("retention", "Keep", "select", default="rotate", options=RETENTION, expressions=False,
-              help="Essential Protection's points are kept by its retention; a one-off backup is kept until it's "
-                   "deleted in Sonara Vault. Without Essential Protection (or with it off) a one-off backup runs."),
+              help="Essential Protection's points are kept by its retention; a one-off backup is kept as long as "
+                   "operation points (Sonara Vault's settings, 30 days by default), or for good once pinned. Without "
+                   "Essential Protection (or with it off) a one-off backup runs."),
     )  # fmt: skip
     produces = (Produced("backup_id", "text", "Backup"), Produced("status", "text", "Status"),
                 Produced("already_running", "boolean", "One was already running"))  # fmt: skip

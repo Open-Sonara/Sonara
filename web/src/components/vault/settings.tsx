@@ -848,7 +848,7 @@ function ServerSettingsForm({ settings }: { settings: VaultSettings }) {
               />
             )}
           </FormField>
-          <Ranged {...props} field="operation_points_days" title="Keep operation recovery points (days)" hint="Also the points made before Sonara updates its database." onChange={(v) => set("operation_points_days", v)} />
+          <Ranged {...props} field="operation_points_days" title="Keep operation recovery points (days)" hint="Also the points made before Sonara updates its database, and one-off backups (Back up now without a policy). Pin a point to keep it." onChange={(v) => set("operation_points_days", v)} />
           <Ranged {...props} field="operation_point_max_age_min" title="Reuse a database point up to (minutes old)" hint="An operation reuses a recent database recovery point instead of making a new one." onChange={(v) => set("operation_point_max_age_min", v)} />
         </div>
       </Panel>

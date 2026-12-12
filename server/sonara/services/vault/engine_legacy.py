@@ -78,6 +78,7 @@ def create_essential(db: Session) -> dict[str, Any]:
     look, policies are the administrator's (all of them deleted stays all of them deleted)."""
     from sonara.services.settings import BackupSettings, VaultBootstrapState, get_group, put_group
     from sonara.services.vault import config
+    from sonara.services.vault.policies_profiles import PROFILES
 
     state = get_group(db, "vault_bootstrap", VaultBootstrapState)
     if state.essential_checked_at is not None:
@@ -117,16 +118,22 @@ def create_essential(db: Session) -> dict[str, Any]:
                                 "jitter_s": 900, "catch_up": True}  # fmt: skip
     if legacy.interval == "weekly":
         schedule["days"] = ["sun"]
+    # Checked and tested like the official Essential Protection profile; kept as the old settings kept backups.
+    profile = PROFILES[ESSENTIAL_KEY].policy
+    what = "Your database, settings and configuration" + (" and artwork" if legacy.include_artwork else "")
+    when = "every night" if legacy.interval == "daily" else "every Sunday night"
     policy = VaultPolicy(
         name=ESSENTIAL_NAME if db.scalar(select(VaultPolicy.id).where(VaultPolicy.name == ESSENTIAL_NAME)) is None
         else f"{ESSENTIAL_NAME} ({uuid.uuid4().hex[:4]})",
-        description="Your database, settings and configuration every night (from the backup settings of earlier "
-                    "versions). Add a destination away from this server to survive losing it.",
+        description=f"{what} {when} (from the backup settings of earlier versions). Add a destination away from "
+                    "this server to survive losing it.",
         profile_key=ESSENTIAL_KEY, origin="legacy", enabled=legacy.enabled,
         backup_type="full" if legacy.include_artwork else "metadata", categories=categories,
         destination_ids=destinations, schedule=schedule, full_every={},
-        retention={legacy.interval: legacy.keep}, verification={}, restore_test={}, limits={},
-        priority="essential", failure={}, notify={}, state={},
+        retention={legacy.interval: legacy.keep}, verification=dict(profile["verification"]),
+        restore_test=dict(profile["restore_test"]), limits={}, priority="essential",
+        failure=dict(profile["failure"]), notify=dict(profile["notify"]),
+        rpo_minutes=(2 if legacy.interval == "daily" else 8) * 1440, state={},
     )  # fmt: skip
     db.add(policy)
     db.flush()

@@ -759,7 +759,7 @@ class RequestRestorePreview(_Action):
     permission = "vault.restore"
     fields = (POINT,
               Field("selection", "What to restore", "textarea", required=True,
-                    placeholder='{"tracks": ["{{trigger.track.id}}"]}',
+                    placeholder='{"items": [{"type": "recording", "id": "{{trigger.track.id}}"}]}',
                     help="A JSON object, as the restore preview's “selection” takes it."),
               Field("conflict_policy", "When something is there now", "select", default="missing_only",
                     options=CONFLICT_OPTIONS, expressions=False),

@@ -208,7 +208,9 @@ def test_operation_points_deleted_policies_expiry_after_backup_and_the_daily_pas
     policy = _policy(db, builtin, {"last": 1})
     older = _point(db, policy, 2)
     newer = _point(db, policy, 1, verification="integrity_verified")
-    no_policy = _point(db, None, 400)
+    no_policy = _point(db, None, 400, kind="legacy")  # an earlier version's backup: only deleted by hand
+    old_one_off = _point(db, None, 400)  # Back up now without a policy: kept like operation points
+    new_one_off = _point(db, None, 3, kind="metadata")
     recent_operation = _point(db, None, 25, kind="operation", verification="integrity_verified")
     old_operation = _point(db, None, 45, kind="operation")
     gone = uuid.uuid4()
@@ -241,6 +243,11 @@ def test_operation_points_deleted_policies_expiry_after_backup_and_the_daily_pas
 
     decisions = {d["point_id"]: d for d in retention.preview(db)}
     assert decisions[no_policy.id]["reasons"] == ["no_policy"]
+    assert (
+        decisions[new_one_off.id]["reasons"] == ["one_off"]
+        and decisions[new_one_off.id]["group"] == "one-off"
+    )
+    assert decisions[old_one_off.id]["removable"] is True
     assert decisions[recent_operation.id]["reasons"] == ["operation_point"]
     assert decisions[recent_operation.id]["group"] == "operations"
     assert decisions[old_operation.id]["removable"] is True
@@ -259,8 +266,8 @@ def test_operation_points_deleted_policies_expiry_after_backup_and_the_daily_pas
 
     first = retention.daily(db)
     db.commit()
-    # expired: the old operation point and the deleted policy's older point
-    assert first["expired"] == 2 and first["expiring"] == 1
+    # expired: the old operation point, the old one-off point and the deleted policy's older point
+    assert first["expired"] == 3 and first["expiring"] == 1
     expiring = [payload for name, payload in sent if name == "vault.recovery_point_expiring"]
     assert (
         len(expiring) == 1
@@ -272,6 +279,8 @@ def test_operation_points_deleted_policies_expiry_after_backup_and_the_daily_pas
     db.commit()
     assert db.get(VaultRecoveryPoint, old_operation.id).status == "expired"  # type: ignore[union-attr]
     assert db.get(VaultRecoveryPoint, no_policy.id).status == "complete"  # type: ignore[union-attr]
+    assert db.get(VaultRecoveryPoint, old_one_off.id).status == "expired"  # type: ignore[union-attr]
+    assert db.get(VaultRecoveryPoint, new_one_off.id).status == "complete"  # type: ignore[union-attr]
 
     point = db.get(VaultRecoveryPoint, recent_operation.id)
     assert point is not None
