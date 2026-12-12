@@ -127,8 +127,8 @@ PROFILES: dict[str, Profile] = {
             "Preserve original recordings, alternate masterings, provenance and verified historical assets.",
             "Original audio with its alternate masterings and kept versions, replaced originals, the inbox, "
             "duplicates and compilation originals, artwork and the database (provenance and history). Compression "
-            "off, yearly points kept forever, the two newest verified points always kept, a fuller check every "
-            "month.",
+            "off (every file stored exactly as it is), yearly points kept forever, the two newest verified points "
+            "always kept, an in-depth check every month.",
             _policy(backup_type="incremental", categories=["database", "configuration", "audio", "retired_audio",
                                                            "originals", "artwork"],
                     full_every={"days": 90}, compression="none",
@@ -155,8 +155,10 @@ PROFILES: dict[str, Profile] = {
             "Maintain independent destinations, protected retention and scheduled restore tests.",
             "Everything Sonara can back up, every 6 hours, encrypted, to at least two destinations of which one is "
             "off-site. Long retention (24 hourly, 14 daily, 8 weekly, 24 monthly, 5 yearly; the three newest "
-            "verified points always kept), weekly checks and a restore test every two weeks. Aims for 3-2-1-1-0: "
-            "add a destination with provider-enforced retention (Object Lock) or an offline one for the extra 1.",
+            "verified points always kept), weekly checks and a restore test every two weeks. A failed backup is "
+            "tried five more times; while its latest backup has failed, protected operations wait, and you're told "
+            "about every backup. Aims for 3-2-1-1-0: add a destination with provider-enforced retention (Object "
+            "Lock) or an offline one for the extra 1.",
             _policy(backup_type="incremental", categories=EVERYTHING, full_every={"days": 30},
                     schedule={"mode": "interval", "every_minutes": 360, "jitter_s": 600},
                     encryption_required=True,

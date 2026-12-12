@@ -10,7 +10,8 @@ database archive, configuration snapshot, files list, catalog and every stored f
 * ``existence`` / ``size`` — every object is there (HEAD or stat) with its stored size;
 * ``checksum`` — the stored bytes' SHA-256: the provider's full-object checksum when it keeps one, else the bytes are
   read and hashed (inside the ``restores`` transfer kind and the policy's download budget);
-* ``decrypt`` — every object is decrypted (age authenticates every chunk) and the plaintext's SHA-256 and size match;
+* ``decrypt`` — every object is decrypted (age authenticates every chunk), gunzipped when stored compressed
+  (``….gz``), and the plaintext's SHA-256 and size match;
 * ``database`` — the database archive is validated (``recovery_reader.check_database_archive``: members, revision,
   per-member SHA-256 when recorded, CSV row counts) and the configuration snapshot parses;
 * ``chain`` — every point this one depends on (``parent_id``/``base_id``) is known, complete, not failed and its
@@ -63,7 +64,7 @@ from sonara.models import (
 )
 from sonara.services.vault import alerts, crypto, events, jobs, registry
 from sonara.services.vault import recovery_reader as reader
-from sonara.services.vault.repository import Encryption, RepositoryError
+from sonara.services.vault.repository import Encryption, RepositoryError, compressed, read_stream
 from sonara.services.vault.store import (
     ObjectMissing,
     QuotaReached,
@@ -341,7 +342,7 @@ def _expect(db: Session, destination: VaultDestination, target: Target, encrypte
                                               VaultObject.name == target.name))  # fmt: skip
     stored_size = target.stored_size if target.stored_size is not None else (row.stored_size if row else None)
     stored_sha = target.stored_sha256 or (row.stored_sha256 if row else None)
-    if not encrypted:  # unencrypted: the stored bytes are the plaintext
+    if not encrypted and not compressed(target.name):  # the stored bytes are the plaintext
         stored_size = stored_size if stored_size is not None else target.size
         stored_sha = stored_sha or target.sha256
     return Target(target.name, target.what, target.sha256, target.size, stored_size, stored_sha)
@@ -429,11 +430,10 @@ def check_object(
         return ok
     # decrypt (and every stronger level)
     budget.before(head.size)
-    readers = encryption.readers()
     try:
-        with store.open(target.name) as handle:
-            result = (crypto.decrypt_stream(handle, _Null(), readers) if readers is not None
-                      else crypto.copy_stream(handle, _Null()))  # fmt: skip
+        with store.open(target.name) as handle:  # decrypted, and gunzipped when stored compressed
+            result = read_stream(handle, _Null(), encryption, compressed_object=compressed(target.name),
+                                 limit=target.size)  # fmt: skip
     except crypto.DecryptFailed:
         outcome.fail(target.what, "doesn't decrypt (wrong key, or damaged or altered data)", target.name)
         return False

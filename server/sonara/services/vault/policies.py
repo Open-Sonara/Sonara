@@ -15,6 +15,12 @@ and templates.
 * **Destinations** must exist and be enabled while the policy is enabled; with ``encryption_required`` every one of
   them must be encrypted. The ``secret_key`` category on an unencrypted destination away from this server needs the
   Storage setting ``remote_backups_include_secret_key``.
+* **What applies them**: ``compression`` the engine (``auto``: the database archive, files list and catalog are gzip
+  files and the configuration snapshot is stored gzip-compressed, media as it is; ``gzip``: media and the secret key
+  too; ``none``: nothing is compressed, the gzip files are written at level 0); ``failure.retries`` the jobs (a
+  policy's backup is tried again that many times after failed tries); ``failure.notify_after`` and
+  ``notify.min_severity`` the engine's notifications (:func:`failure_settings`, :func:`notify_floor`);
+  ``failure.block_protected_operations`` protection (``protection.failing_policy``).
 * **Deleting** a policy needs ``confirm``; its recovery points stay (``policy_id`` becomes null) with a
   ``retention_snapshot`` of the policy's rules, so retention keeps treating them the same way, and they are listed as
   "from a deleted policy".
@@ -66,9 +72,11 @@ __all__ = [
     "delete_policy",
     "describe",
     "effective",
+    "failure_settings",
     "free_name",
     "get",
     "list_assignments",
+    "notify_floor",
     "operation_requirement",
     "retention_rules",
     "update_assignment",
@@ -89,7 +97,9 @@ VERIFICATION_KEYS = ("every_days", "sample_percent", "full_every_days")
 RESTORE_TEST_KEYS = ("every_days", "scope")
 LIMIT_KEYS = ("max_storage_bytes", "max_transfer_bytes_month", "max_cost_month", "currency")
 FAILURE_KEYS = ("retries", "notify_after", "block_protected_operations")
+FAILURE_DEFAULTS: dict[str, Any] = {"retries": 3, "notify_after": 1, "block_protected_operations": False}
 NOTIFY_KEYS = ("min_severity",)
+NOTIFY_DEFAULT = "warning"
 FULL_EVERY_KEYS = ("runs", "days")
 _CURRENCY = re.compile(r"[A-Z]{3}")
 
@@ -200,7 +210,7 @@ def _limits(value: Any, problems: dict[str, list[str]]) -> dict[str, Any]:
 
 def _failure(value: Any, problems: dict[str, list[str]]) -> dict[str, Any]:
     raw = _object(value, "failure", FAILURE_KEYS, problems)
-    out: dict[str, Any] = {"retries": 3, "notify_after": 1, "block_protected_operations": False}
+    out: dict[str, Any] = dict(FAILURE_DEFAULTS)
     for key, low, high in (("retries", 0, 10), ("notify_after", 1, 100)):
         if key in raw:
             if not _int(raw[key], low, high):
@@ -217,11 +227,32 @@ def _failure(value: Any, problems: dict[str, list[str]]) -> dict[str, Any]:
 
 def _notify(value: Any, problems: dict[str, list[str]]) -> dict[str, Any]:
     raw = _object(value, "notify", NOTIFY_KEYS, problems)
-    severity = raw.get("min_severity", "warning")
+    severity = raw.get("min_severity", NOTIFY_DEFAULT)
     if severity not in registry.ALERT_SEVERITIES:
         problems["notify.min_severity"] = [f"One of {', '.join(registry.ALERT_SEVERITIES)}."]
         return {}
     return {"min_severity": severity}
+
+
+def failure_settings(policy: VaultPolicy) -> dict[str, Any]:
+    """The policy's ``failure`` with defaults for what a row lacks (rows written before validation may)."""
+    raw = dict(policy.failure or {})
+    out: dict[str, Any] = dict(FAILURE_DEFAULTS)
+    for key, low, high in (("retries", 0, 10), ("notify_after", 1, 100)):
+        if _int(raw.get(key), low, high):
+            out[key] = raw[key]
+    if isinstance(raw.get("block_protected_operations"), bool):
+        out["block_protected_operations"] = raw["block_protected_operations"]
+    return out
+
+
+def notify_floor(policy: VaultPolicy | None) -> str | None:
+    """The policy's ``notify.min_severity`` (None without a policy): its runs' notifications below it aren't sent
+    (critical ones always are; ``events.notify_admins(floor=…)``)."""
+    if policy is None:
+        return None
+    value = (policy.notify or {}).get("min_severity")
+    return value if value in registry.ALERT_SEVERITIES else NOTIFY_DEFAULT
 
 
 def _full_every(value: Any, problems: dict[str, list[str]]) -> dict[str, Any]:

@@ -28,6 +28,18 @@ database archive, and listed in the point's files list as ``{"t": "file", "c": "
 "config/secret.key"}`` (left out of incremental and differential comparisons: every point that stores it lists it, so
 the newest point in a chain names the key it was made with). Left out (coverage ``excluded``) when it comes from ``SONARA_SECRET_KEY`` (``from_environment``) or
 when the destination is an unencrypted remote one and ``storage.remote_backups_include_secret_key`` is off.
+
+**The policy's fields** (fixed when the run is planned or queued):
+
+* ``compression`` (manifest ``compression``): ``auto`` (one-off runs too) writes the database archive, files list and
+  catalog as gzip files (level 6) and stores the configuration snapshot gzip-compressed; media and the secret key are
+  stored as they are. ``gzip`` stores media and the secret key gzip-compressed as well. ``none`` compresses nothing:
+  the gzip files are written at level 0 (stored blocks, the format every reader expects) and every object as it is.
+  A compressed object is named ``….gz`` (``repository.put_object``); files a destination already holds are reused
+  however they were stored.
+* ``failure.retries``: a failed try is tried again that many times (``jobs.tries_left``; params ``retries``).
+* ``failure.notify_after`` and ``notify.min_severity``: :func:`_announce_failure` and the notifications of
+  :meth:`_Run.finish` (``Backup completed`` is information, only for policies that notify from ``info``).
 """
 
 from __future__ import annotations
@@ -60,6 +72,7 @@ from sonara.models import (
     VaultProtectedAsset,
     VaultRecoveryPoint,
 )
+from sonara.models.vault import COMPRESSIONS
 from sonara.services.vault import (
     engine_catalog,
     engine_chain,
@@ -88,12 +101,14 @@ CHECKPOINT_EVERY_S = 10.0
 MEDIA = frozenset(engine_media.MEDIA_CATEGORIES)
 RUNNABLE_KINDS = tuple(k for k in registry.POINT_KINDS if k != "legacy")
 PRIORITIES = {"essential": 50, "normal": 0, "low": -50}
+GZIP_LEVEL = 6
 _REGENERABLE_NOTE = "Regenerated or transient, never backed up."
 
 __all__ = [
     "create_point",
     "create_point_sync",
     "effective_categories",
+    "lost_run",
     "resolve_destinations",
     "run_policy",
 ]
@@ -185,6 +200,10 @@ def _queue(
     priority = PRIORITIES.get(policy.priority, 0) if policy is not None else 0
     if origin in ("cli", "operation"):
         priority = max(priority, 60)
+    if policy is not None:
+        from sonara.services.vault import policies
+
+        params["retries"] = policies.failure_settings(policy)["retries"]  # jobs.tries_left
     if policy_id is not None:
         job_key = f"backup:{policy_id}"
     return jobs.create_or_get(db, "backup", job_key=job_key, origin=origin,
@@ -328,7 +347,7 @@ def _handle(ctx: jobs.JobContext) -> dict[str, Any]:
     except Exception as exc:
         message = _safe(exc)
         logger.warning("vault backup failed", extra={"job_id": str(ctx.job.id)}, exc_info=True)
-        final = run.sync or ctx.job.attempts >= jobs.MAX_ATTEMPTS
+        final = run.sync or not jobs.tries_left(ctx.job)
         if final:
             run.end_failed(message)
             ctx.fail(message)
@@ -382,6 +401,25 @@ class _Run:
         policy = self.policy
         return (policy.id, policy.name) if policy is not None else (None, None)
 
+    @property
+    def compression(self) -> str:
+        """The policy's ``compression`` when the run was planned (``auto`` without a policy)."""
+        value = self.state.get("compression")
+        return value if value in COMPRESSIONS else "auto"
+
+    @property
+    def gzip_level(self) -> int:
+        """The level of the gzip files the run writes (database archive, files list, catalog): 0 with ``none`` (the
+        data is stored, not compressed, in the same container every reader expects)."""
+        return 0 if self.compression == "none" else GZIP_LEVEL
+
+    def _compress(self, kind: str) -> bool:
+        """Whether an object is stored gzip-compressed (``repository.put_object(compress=…)``): the configuration
+        snapshot unless ``none``; media and the secret key with ``gzip`` only."""
+        if kind == "config":
+            return self.compression != "none"
+        return self.compression == "gzip" and kind in registry.ASSET_TYPES
+
     def _destination_ids(self) -> list[str]:
         return [d["id"] for d in self.state.get("destinations", [])] or list(
             self.params.get("destination_ids") or []
@@ -409,7 +447,7 @@ class _Run:
         pending = [d for d in self.state["destinations"] if d["stage"] not in ("done", "failed")]
         if pending:
             message = pending[0].get("error") or "A backup destination can't be reached."
-            if not self.sync and self.job.attempts < jobs.MAX_ATTEMPTS:
+            if not self.sync and jobs.tries_left(self.job):
                 self.save()
                 self.attempt_failed(message)
                 self.ctx.retry(message)
@@ -453,7 +491,8 @@ class _Run:
             "parent_id": str(chain.parent_id) if chain.parent_id else None,
             "base_id": str(chain.base_id) if chain.base_id else None,
             "chain": [str(c) for c in chain.chain], "full_reason": chain.reason, "categories": categories,
-            "instance_id": instance_id(db), "started_at": utcnow().isoformat(),
+            "compression": policy.compression if policy is not None and policy.compression in COMPRESSIONS
+            else "auto", "instance_id": instance_id(db), "started_at": utcnow().isoformat(),
             "destinations": [{"id": str(d), "stage": "database", "objects": {}, "media": {}} for d in dest_ids],
         }  # fmt: skip
         self.save()
@@ -484,7 +523,7 @@ class _Run:
         if readers or selection.any or "database" in categories:
             result = backup.dump_database(out_path=self.work / DATABASE, include_media_listing=selection.any,
                                           media=selection, readers=readers, tables="database" in categories,
-                                          work_dir=self.work)  # fmt: skip
+                                          work_dir=self.work, compresslevel=self.gzip_level)  # fmt: skip
             manifest = result.manifest
             dump = {"boundary": result.boundary, "errors": result.reader_errors,
                     "media": result.extras.get("media_listing"), "catalog": result.extras.get("catalog"),
@@ -498,7 +537,7 @@ class _Run:
                 }  # fmt: skip
         if "catalog" in readers and (self.work / engine_catalog.CATALOG).is_file():
             count, sha = repository.write_jsonl(_lines(self.work / engine_catalog.CATALOG),
-                                                self.work / "catalog.jsonl.gz")  # fmt: skip
+                                                self.work / "catalog.jsonl.gz", level=self.gzip_level)  # fmt: skip
             dump["catalog_file"] = {"lines": count, "sha256": sha.hex()}
         if "secret_key" in categories:
             settings = get_settings()
@@ -675,7 +714,8 @@ class _Run:
             if reason is not None:
                 raise _Budget(reason)
         put = repository.put_object(self.db, target.store, target.destination, source, kind, target.encryption,
-                                    plaintext_sha256=sha, work_dir=self.work / "put")  # fmt: skip
+                                    plaintext_sha256=sha, work_dir=self.work / "put",
+                                    compress=self._compress(kind))  # fmt: skip
         self._record(item, put.uploaded_bytes, 0 if put.reused else 1)
         self._count_new(item, put)
         return put
@@ -983,16 +1023,18 @@ class _Run:
         from sonara.services.vault.store import LocalStore
 
         kind = str(asset.get("t"))
+        compress = self._compress(kind)
         path = sources.local_path(asset)
         direct = staged is None and path is not None and (
-            isinstance(target.store, LocalStore) or target.encryption.encrypted
+            isinstance(target.store, LocalStore) or target.encryption.encrypted or compress
             or target.store.capabilities.provider_sha256)  # fmt: skip
         staged_sha: bytes | None
         for attempt in range(2):
             try:
                 if direct and path is not None:
                     put = repository.put_object(self.db, target.store, target.destination, path, kind,
-                                                target.encryption, work_dir=self.work / "put")  # fmt: skip
+                                                target.encryption, work_dir=self.work / "put",
+                                                compress=compress)  # fmt: skip
                 else:
                     if staged is None:
                         stage = self.work / "stage"
@@ -1004,7 +1046,7 @@ class _Run:
                     try:
                         put = repository.put_object(self.db, target.store, target.destination, staged, kind,
                                                     target.encryption, plaintext_sha256=staged_sha,
-                                                    work_dir=self.work / "put")  # fmt: skip
+                                                    work_dir=self.work / "put", compress=compress)  # fmt: skip
                     finally:
                         staged.unlink(missing_ok=True)
                         staged = None
@@ -1038,7 +1080,7 @@ class _Run:
             entries = self.work / f"entries-{item['id']}.jsonl"
             files = self.work / f"files-{item['id']}.jsonl.gz"
             listed = _lines(entries) if entries.is_file() else iter(())
-            count, _ = repository.write_jsonl(itertools.chain(listed, extra), files)
+            count, _ = repository.write_jsonl(itertools.chain(listed, extra), files, level=self.gzip_level)
             row = self._put_named(target, repository.point_file_name(point_id, "files", target.encryption), files,
                                   "manifest")  # fmt: skip
             item["objects"]["files"] = {**_object_info(row), "entries": count}
@@ -1155,7 +1197,8 @@ class _Run:
             "parent": point.parent_id, "base": point.base_id, "created_at": point.created_at,
             "completed_at": utcnow(), "status": "complete" if complete else "partial",
             "categories": self.categories, "coverage": coverage, "boundary": dump.get("boundary") or {},
-            "counts": self._copy_counts(item), "key_id": target.encryption.key_id, "database": database,
+            "counts": self._copy_counts(item), "key_id": target.encryption.key_id, "compression": self.compression,
+            "database": database,
             "files": objects.get("files"), "catalog": objects.get("catalog"), "config": objects.get("config"),
             "secret_key": objects.get("secret_key"), "instance_id": self.state.get("instance_id"),
             "sonara_version": __version__, "note": point.note, "origin": self.job.origin,
@@ -1278,15 +1321,24 @@ class _Run:
                 "filename": download_name(point), "size_bytes": int(first["objects"]["database"]["size"])})  # fmt: skip
         self._publish_point(point)
         subject = _alert_subject(policy_id)
+        from sonara.services.vault import policies
+
+        floor = policies.notify_floor(policy)  # the policy's notify.min_severity
         if status == "complete":
             from sonara.services.vault import alerts
 
             alerts.resolve(db, "backup_failed", subject)
+            if policy is not None:  # information: only sent when the policy notifies from "info"
+                copies = f"{len(stored)} destination{'s' if len(stored) != 1 else ''}"
+                events.notify_admins(db, "Backup completed", f"{policy_name}: a complete recovery point on {copies}.",
+                                     severity="info", data={"point_id": point.id, "policy_id": policy_id,
+                                                            "event": "vault.backup_completed"},
+                                     group_key=f"vault-backup-completed-{policy_id}", floor=floor)  # fmt: skip
         else:
             events.notify_admins(db, "Backup partly stored", f"{policy_name or 'A one-off backup'}: "
                                  f"{'; '.join(reasons) or 'some parts are missing'}.", severity="warning",
                                  data={"point_id": point.id, "policy_id": policy_id, "event": "vault.backup_completed"},
-                                 group_key=f"vault-backup-partial-{policy_id or 'one-off'}")  # fmt: skip
+                                 group_key=f"vault-backup-partial-{policy_id or 'one-off'}", floor=floor)  # fmt: skip
         if policy is not None:
             _update_state(
                 policy,
@@ -1333,8 +1385,6 @@ class _Run:
     def end_failed(self, message: str, *, cancelled: bool = False) -> None:
         """The run is over without a point: the point (if it was created) and its unfinished copies are failed;
         earlier points are untouched. Failures (not cancellations) are announced, alerted and counted."""
-        from sonara.services.vault import alerts
-
         db = self.db
         db.rollback()
         message = events.scrub(message)[:1000]
@@ -1346,25 +1396,8 @@ class _Run:
                        .values(state="failed", error=message))  # fmt: skip
             self._publish_point(point)
         if not cancelled:
-            policy = self.policy
-            policy_id, policy_name = self._policy_info()
-            failures = 1
-            if policy is not None:
-                failures = int((policy.state or {}).get("consecutive_failures") or 0) + 1
-                _update_state(policy, last_run_at=utcnow().isoformat(), last_failure_at=utcnow().isoformat(),
-                              last_status="failed", last_error=message, consecutive_failures=failures)  # fmt: skip
-            events.emit(db, "vault.backup_failed", {
-                "job_id": self.job.id, "policy_id": policy_id, "policy_name": policy_name,
-                "kind": self.state.get("kind") or self.params.get("kind"), "error": message,
-                "attempts": self.job.attempts, "will_retry": False, "origin": self.job.origin})  # fmt: skip
-            severity = "critical" if failures >= 2 else "warning"
-            alerts.open_alert(db, "backup_failed", _alert_subject(policy_id),
-                              f"{policy_name or 'A one-off backup'} failed: {message}", severity=severity,
-                              details={"policy_id": policy_id, "job_id": self.job.id,
-                                       "consecutive_failures": failures})  # fmt: skip
-            events.notify_admins(db, "Backup failed", f"{policy_name or 'A one-off backup'}: {message}",
-                                 severity=severity, data={"job_id": self.job.id, "policy_id": policy_id, "event": "vault.backup_failed"},
-                                 group_key=f"vault-backup-failed-{policy_id or 'one-off'}")  # fmt: skip
+            _run_failed(db, self.policy, self.job, kind=self.state.get("kind") or self.params.get("kind"),
+                        message=message)  # fmt: skip
         db.commit()
 
 
@@ -1449,6 +1482,68 @@ def _update_state(policy: VaultPolicy, **changes: Any) -> None:
     policy.state = {**(policy.state or {}), **changes}
 
 
+def _count_failed_run(policy: VaultPolicy | None, message: str) -> int:
+    """A failed run of the policy in its ``state`` (``last_status`` failed, ``consecutive_failures`` + 1; a
+    successful run sets it back to 0). Returns how many runs in a row failed (1 without a policy)."""
+    if policy is None:
+        return 1
+    failures = int((policy.state or {}).get("consecutive_failures") or 0) + 1
+    now = utcnow().isoformat()
+    _update_state(policy, last_run_at=now, last_failure_at=now, last_status="failed", last_error=message,
+                  consecutive_failures=failures)  # fmt: skip
+    return failures
+
+
+def _announce_failure(db: Session, policy: VaultPolicy | None, *, alert: str, body: str, failures: int,
+                      job_id: uuid.UUID | None = None, title: str = "Backup failed") -> bool:  # fmt: skip
+    """A failed run: the ``backup_failed`` alert at once (Protection Health shows it from the first failure; critical
+    from the second in a row), and a notification to the people who manage backups once the policy's
+    ``failure.notify_after``-th run in a row failed and not below its ``notify.min_severity`` (critical ones always
+    go). One-off backups notify at their first failure. Returns whether people were notified."""
+    from sonara.services.vault import alerts, policies
+
+    policy_id, name = (policy.id, policy.name) if policy is not None else (None, None)
+    severity = "critical" if failures >= 2 else "warning"
+    details: dict[str, Any] = {"policy_id": policy_id, "consecutive_failures": failures}
+    if job_id is not None:
+        details["job_id"] = job_id
+    alerts.open_alert(
+        db, "backup_failed", _alert_subject(policy_id), alert, severity=severity, details=details
+    )
+    if policy is not None and failures < policies.failure_settings(policy)["notify_after"]:
+        return False
+    sent = events.notify_admins(db, title, f"{name or 'A one-off backup'}: {body}", severity=severity,
+                                data={"job_id": job_id, "policy_id": policy_id, "event": "vault.backup_failed",
+                                      "consecutive_failures": failures},
+                                group_key=f"vault-backup-failed-{policy_id or 'one-off'}",
+                                floor=policies.notify_floor(policy))  # fmt: skip
+    return sent > 0
+
+
+def _run_failed(
+    db: Session, policy: VaultPolicy | None, job: VaultJob, *, kind: str | None, message: str
+) -> None:
+    """A backup job ended without a point (not cancelled): counted in the policy's state, ``vault.backup_failed``
+    (no retry) and :func:`_announce_failure`."""
+    failures = _count_failed_run(policy, message)
+    events.emit(db, "vault.backup_failed", {
+        "job_id": job.id, "policy_id": policy.id if policy else None, "policy_name": policy.name if policy else None,
+        "kind": kind, "error": message, "attempts": job.attempts, "will_retry": False, "origin": job.origin})  # fmt: skip
+    name = policy.name if policy is not None else "A one-off backup"
+    _announce_failure(
+        db, policy, alert=f"{name} failed: {message}", body=message, failures=failures, job_id=job.id
+    )
+
+
+def lost_run(db: Session, job: VaultJob, message: str) -> None:
+    """A backup job :func:`jobs.reconcile` failed (its worker stopped with no tries left): its point fails like an
+    abandoned one and the run counts and is announced as a failed run of its policy."""
+    message = events.scrub(message)[:1000]
+    _abandon(db, job.id, message)
+    policy = db.get(VaultPolicy, job.policy_id) if job.policy_id else None
+    _run_failed(db, policy, job, kind=(job.params or {}).get("kind"), message=message)
+
+
 def publish_point(db: Session, point: VaultRecoveryPoint) -> None:
     """Realtime ``vault.point`` (registry payload keys) after commit."""
     events.publish(db, "vault.point", {"point_id": point.id, "status": point.status,
@@ -1499,9 +1594,7 @@ def run_policy(db: Session, policy_id: uuid.UUID, *, origin: str = "schedule",
 
 def _scheduled(db: Session, policy_id: uuid.UUID) -> dict[str, Any]:
     """The scheduled run: a policy that can't start (a destination turned off, nothing to back up) is recorded as
-    failed and alerted instead of raising in the scheduler."""
-    from sonara.services.vault import alerts
-
+    a failed run, alerted and announced like one (:func:`_announce_failure`) instead of raising in the scheduler."""
     try:
         with db.begin_nested():
             return run_policy(db, policy_id)
@@ -1509,18 +1602,10 @@ def _scheduled(db: Session, policy_id: uuid.UUID) -> dict[str, Any]:
         policy = db.get(VaultPolicy, policy_id)
         if policy is None:
             return {"skipped": "missing"}
-        failures = int((policy.state or {}).get("consecutive_failures") or 0) + 1
-        _update_state(
-            policy,
-            last_run_at=utcnow().isoformat(),
-            last_failure_at=utcnow().isoformat(),
-            last_status="failed",
-            last_error=exc.message[:500],
-            consecutive_failures=failures,
-        )
-        alerts.open_alert(db, "backup_failed", _alert_subject(policy.id), f"{policy.name} couldn't start: "
-                          f"{exc.message}", severity="critical" if failures >= 2 else "warning",
-                          details={"policy_id": policy.id, "consecutive_failures": failures})  # fmt: skip
+        message = events.scrub(exc.message)[:1000]
+        failures = _count_failed_run(policy, message)
+        _announce_failure(db, policy, alert=f"{policy.name} couldn't start: {message}", body=message,
+                          failures=failures, title="Backup couldn't start")  # fmt: skip
         db.flush()
         return {"failed": exc.message}
 

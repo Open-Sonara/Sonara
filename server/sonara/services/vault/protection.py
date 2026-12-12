@@ -9,6 +9,12 @@ the default (``VAULT_PROTECTION_DEFAULTS``). ``required``: the operation runs on
 established (``ProtectionBlocked`` otherwise, and nothing is deleted); ``best_effort``: a failure is recorded and the
 operation continues; ``off``: the operation is only recorded.
 
+**A failing policy** (:func:`failing_policy`): while the latest backup run of an enabled policy with
+``failure.block_protected_operations`` failed, the operations it protects (those its operation assignments name, or,
+when it has none, every kind that isn't ``off``) are blocked like a required protection that can't be had
+(``ProtectionBlocked``, reason ``policy_failing`` with the policy's id and name; nothing is deleted) until one of its
+runs succeeds. An override lets one through.
+
 **What protection means** depends on the kind (``registry.OPERATIONS[kind].protects``) and on what the caller passes:
 
 * ``entities`` (``[(entity type, id)]``): a rowgraph snapshot of those rows and everything their deletion would
@@ -75,6 +81,7 @@ from sonara.models import (
     VaultObject,
     VaultOperation,
     VaultPointCopy,
+    VaultPolicy,
     VaultPolicyAssignment,
     VaultRecoveryPoint,
     VaultSnapshot,
@@ -127,6 +134,7 @@ __all__ = [
     "Unavailable",
     "audio_media",
     "current_origin",
+    "failing_policy",
     "file_media",
     "finish",
     "grant_override",
@@ -185,6 +193,41 @@ def requirement(db: Session, kind: str) -> tuple[str, str]:
     if chosen:
         return str(chosen), "setting"
     return registry.OPERATIONS[kind].default, "default"
+
+
+def failing_policy(db: Session, kind: str) -> VaultPolicy | None:
+    """The policy that holds operations of ``kind`` back (``failure.block_protected_operations``): an enabled policy
+    with that switch on whose latest backup run failed (``state.last_status``: a successful run, complete or
+    partial, ends it) and that protects ``kind`` — named by one of its operation assignments, or, when it has none,
+    every operation kind whose requirement isn't ``off``. None when no such policy (the first by name otherwise)."""
+    if kind == "flow.checkpoint":
+        return None
+    failing = db.scalars(
+        select(VaultPolicy)
+        .where(VaultPolicy.enabled.is_(True), VaultPolicy.failure.contains({"block_protected_operations": True}),
+               VaultPolicy.state["last_status"].astext == "failed")
+        .order_by(VaultPolicy.name)
+    ).all()  # fmt: skip
+    if not failing:
+        return None
+    named: dict[uuid.UUID, set[str]] = {}
+    for policy_id, target in db.execute(
+        select(VaultPolicyAssignment.policy_id, VaultPolicyAssignment.target_id).where(
+            VaultPolicyAssignment.policy_id.in_([p.id for p in failing]),
+            VaultPolicyAssignment.target_kind == "operation")
+    ):  # fmt: skip
+        named.setdefault(policy_id, set()).add(str(target))
+    in_force: str | None = None
+    for policy in failing:
+        if policy.id in named:
+            if kind in named[policy.id]:
+                return policy
+            continue
+        if in_force is None:
+            in_force = requirement(db, kind)[0]
+        if in_force != "off":
+            return policy
+    return None
 
 
 def requirements(db: Session) -> list[dict[str, Any]]:
@@ -543,11 +586,12 @@ def _operation_row(session: Session, kind: str, *, status: str, requirement_valu
 
 
 class _Unavailable(Exception):
-    """Protection can't be established (a safe reason)."""
+    """Protection can't be established (a safe reason; ``details``: what the reason names, kept on the operation and
+    sent with ``protection_blocked``)."""
 
-    def __init__(self, reason: str, message: str) -> None:
+    def __init__(self, reason: str, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(message)
-        self.reason, self.message = reason, message
+        self.reason, self.message, self.details = reason, message, dict(details or {})
 
 
 Unavailable = _Unavailable  # what operation_destination() raises (``reason``, ``message``)
@@ -1066,16 +1110,30 @@ def guard(
     needs_rows = bool(ents) and info.protects in ("rows", "media")
     needs_revision = bool(ents) and info.protects == "revision"
     durable = bool(items) or needs_database
+    failing = failing_policy(db, kind)
 
-    if granted is not None and not best_effort:
+    if granted is not None and (not best_effort or failing is not None):
         # the administrator proceeds without the required protection; rows are still captured when they can be
         op = _operation_row(db, status="protecting", **row)
-        _mark_overridden(
-            db, op, granted, "An administrator chose to proceed without the required protection."
-        )
+        _mark_overridden(db, op, granted, "An administrator chose to proceed without the required protection."
+                         if failing is None else
+                         f"An administrator chose to proceed while backups of “{failing.name}” are failing.")  # fmt: skip
         if needs_rows:
             _rows(db, op, ents, best_effort=True)
         return op
+
+    if failing is not None:
+        # nothing runs while the policy's latest backup failed, unless an override was granted on the blocked attempt
+        blocked = _prior(db, kind, fingerprint, durable=False)
+        reused = None if blocked is None else _reuse(db, blocked, items, row=row, needs_database=needs_database,
+                                                     best_effort=best_effort)  # fmt: skip
+        if reused is None:
+            _block_new(row, _Unavailable(
+                "policy_failing", f"The latest backup of “{failing.name}” failed; operations it protects wait until "
+                "it has a successful backup again.", {"policy_id": str(failing.id), "policy_name": failing.name}))  # fmt: skip
+        if needs_rows:
+            _rows(db, reused, ents, best_effort=True)
+        return reused
 
     prior = _prior(db, kind, fingerprint, durable=durable)
     if prior is not None:
@@ -1277,19 +1335,26 @@ def _block_new(row: dict[str, Any], problem: _Unavailable) -> NoReturn:
         blocked = _operation_row(pdb, status="protecting", **row)
         blocked_id = blocked.id
         _record_block(pdb, blocked, problem)
-    raise ProtectionBlocked(problem.message, operation_id=blocked_id, reason=problem.reason)
+    raise ProtectionBlocked(
+        problem.message, operation_id=blocked_id, reason=problem.reason, extra=problem.details
+    )
 
 
 def _record_block(pdb: Session, op: VaultOperation, problem: _Unavailable) -> None:
     from sonara.services.vault import alerts, events
 
     op.status, op.error, op.finished_at = "blocked", problem.message, utcnow()
-    op.affected = {**(op.affected or {}), "protection": "blocked", "reason": problem.reason}
+    op.affected = {
+        **(op.affected or {}),
+        "protection": "blocked",
+        "reason": problem.reason,
+        **problem.details,
+    }
     pdb.flush()
     label = registry.OPERATIONS[op.kind].label
     alerts.open_alert(pdb, "protection_blocked", ("operation_kind", op.kind),
                       events.scrub(f"{label} was stopped: {problem.message}"),
-                      details={"operation_id": op.id, "reason": problem.reason})  # fmt: skip
+                      details={"operation_id": op.id, "reason": problem.reason, **problem.details})  # fmt: skip
     events.emit(pdb, "vault.protection_blocked", {
         "operation_id": op.id, "kind": op.kind, "requirement": op.requirement, "reason": problem.reason,
         "origin": op.origin, "actor_id": op.actor_id, "summary": op.summary})  # fmt: skip

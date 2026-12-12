@@ -99,13 +99,18 @@ class Conflict(SonaraError):
 
 class ProtectionBlocked(SonaraError):
     """Sonara Vault couldn't establish the protection an operation requires (§55.20), so the operation didn't run.
-    ``details``: ``operation_id`` (the recorded ``vault_operations`` row) and ``reason``. A ``vault.manage`` holder may
-    retry with an override reason (never from Flow)."""
+    ``details``: ``operation_id`` (the recorded ``vault_operations`` row), ``reason`` and what the reason names
+    (``policy_failing``: ``policy_id``, ``policy_name``). A ``vault.manage`` holder may retry with an override reason
+    (never from Flow)."""
 
     status_code, code = 409, "protection_blocked"
 
-    def __init__(self, message: str, *, operation_id: Any, reason: str) -> None:
-        super().__init__(message, details={"operation_id": str(operation_id), "reason": reason})
+    def __init__(
+        self, message: str, *, operation_id: Any, reason: str, extra: dict[str, Any] | None = None
+    ) -> None:
+        super().__init__(
+            message, details={**(extra or {}), "operation_id": str(operation_id), "reason": reason}
+        )
         self.operation_id, self.reason = operation_id, reason
 
 
