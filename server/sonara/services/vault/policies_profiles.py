@@ -156,9 +156,9 @@ PROFILES: dict[str, Profile] = {
             "Everything Sonara can back up, every 6 hours, encrypted, to at least two destinations of which one is "
             "off-site. Long retention (24 hourly, 14 daily, 8 weekly, 24 monthly, 5 yearly; the three newest "
             "verified points always kept), weekly checks and a restore test every two weeks. A failed backup is "
-            "tried five more times; while its latest backup has failed, protected operations wait, and you're told "
-            "about every backup. Aims for 3-2-1-1-0: add a destination with provider-enforced retention (Object "
-            "Lock) or an offline one for the extra 1.",
+            "tried five more times; while its latest backup has failed, protected operations are refused until one "
+            "succeeds, and you're told about every backup. Aims for 3-2-1-1-0: add a destination with "
+            "provider-enforced retention (Object Lock) or an offline one for the extra 1.",
             _policy(backup_type="incremental", categories=EVERYTHING, full_every={"days": 30},
                     schedule={"mode": "interval", "every_minutes": 360, "jitter_s": 600},
                     encryption_required=True,
