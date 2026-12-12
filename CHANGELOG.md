@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-12
+
 ### Added
 #### Phase 40 — Sonara Vault (§55)
 - **Sonara Vault:** backups, recovery points, verification, restore and data protection for the whole server, in one place: the Vault center (`/vault`, in the user menu and as a sidebar destination). Sections appear by permission: everyone with `vault.use` sees their jobs, the protected operations they started, their recycle bin, revision history and restores, and what changed between two dates in the Explorer; `vault.restore` adds recovery points to browse and restore from; `vault.manage` everything.
