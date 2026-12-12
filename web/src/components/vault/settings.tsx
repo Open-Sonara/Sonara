@@ -14,6 +14,7 @@ import { FileDown, KeyRound, Plus, RotateCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { useHashScroll } from "@/components/settings/service-keys";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -918,8 +919,22 @@ function ServerSettingsSection() {
   );
 }
 
+/**
+ * Whether every section has loaded, so a link to one (`#keys` from alerts and destinations, `#protection` from the
+ * Pre-operation Safety profile) lands on it rather than where it was before the sections above it grew. The same
+ * queries as the sections (one request each); a person without vault.manage only loads their notifications.
+ */
+function useSectionsLoaded(manage: boolean): boolean {
+  const keys = useQuery({ queryKey: opsKeys.keys, queryFn: vaultApi.keys, enabled: manage });
+  const protection = useQuery({ queryKey: opsKeys.protection, queryFn: vaultApi.protection, enabled: manage });
+  const settings = useQuery({ queryKey: opsKeys.settings, queryFn: vaultApi.settings, enabled: manage });
+  const prefs = useQuery({ queryKey: opsKeys.notifications, queryFn: vaultApi.notifications });
+  return !prefs.isPending && (!manage || (!keys.isPending && !protection.isPending && !settings.isPending));
+}
+
 export function VaultSettingsPage() {
   const manage = useVaultPermission("vault.manage");
+  useHashScroll(useSectionsLoaded(manage));
   return (
     <VaultPage permission="vault.use">
       <div className="grid gap-10" data-testid="vault-settings">

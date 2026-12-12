@@ -249,6 +249,28 @@ describe("Protection rules", () => {
     await user.click(await screen.findByRole("option", { name: "Best effort" }));
     await waitFor(() => expect(fake.sent("PUT", "/vault/protection")[0]?.body).toEqual({ requirements: { "library.organize": "best_effort" } }));
   });
+
+  it("scrolls to the section a link names (#protection) once every section has loaded", async () => {
+    permissions = MANAGER;
+    managerRoutes();
+    const scrolled: string[] = [];
+    const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      // What was on the page when it scrolled: the keys above the section and the section's own rows.
+      const count = (testid: string) => document.querySelectorAll(`[data-testid="${testid}"]`).length;
+      scrolled.push(`${this.id}: ${count("vault-key")} key, ${count("protection-rule")} rules`);
+    });
+    window.history.replaceState(null, "", "#protection");
+    try {
+      wrap(<VaultSettingsPage />);
+      await waitFor(() => expect(scrolled).toHaveLength(1));
+      expect(scrolled[0]).toBe(`protection: 1 key, ${screen.getAllByTestId("protection-rule").length} rules`);
+      // One request per endpoint: the page's readiness check shares the sections' queries.
+      expect(fake.calls.filter((c) => c.path === "/vault/keys")).toHaveLength(1);
+    } finally {
+      window.history.replaceState(null, "", window.location.pathname);
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("Server settings", () => {
