@@ -301,7 +301,9 @@ class InstanceRestore:
         get_engine().dispose()
         self.out("Restoring the database")
         try:
-            result = backup.restore_database(archive, log=self.out, upgrade=True)
+            # stopped: running_services() was checked (and the person confirmed) before this step; restore_database
+            # still refuses when a Sonara process is connected or the migration lock is held
+            result = backup.restore_database(archive, log=self.out, upgrade=True, stopped=True)
         except backup.BackupError as exc:
             raise RestoreFailed(f"The database couldn't be restored: {exc}") from None
         get_engine().dispose()

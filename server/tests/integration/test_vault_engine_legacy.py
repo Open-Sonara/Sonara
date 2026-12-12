@@ -60,8 +60,20 @@ def test_essential_protection_from_the_old_settings(client: TestClient, db: Sess
     assert policy.schedule["time"] == "03:00" and policy.retention == {"weekly": 3}
     assert policy.destination_ids == [builtin_destination(db).id] and policy.origin == "legacy"
     assert db.scalar(select(ScheduledTask.id).where(ScheduledTask.task_name == "maintenance.backup")) is None
-    assert engine_legacy.create_essential(db) == {"created": False}  # once: a policy exists
+    assert engine_legacy.create_essential(db) == {"created": False, "reason": "checked before"}  # once
     assert len(list(db.scalars(select(VaultPolicy)))) == 1
+    assert policy.profile_key == "essential_protection"  # listed under the official profile
+    profile = next(
+        p for p in admin.get(f"{API}/vault/profiles").json()["items"] if p["key"] == policy.profile_key
+    )
+    assert [p["id"] for p in profile["policies"]] == [str(policy.id)]
+
+    # every policy deleted on purpose stays deleted: the next start doesn't make Essential Protection again
+    db.delete(policy)
+    db.commit()
+    bootstrap.ensure(db)
+    db.commit()
+    assert db.scalar(select(VaultPolicy.id)) is None
 
 
 def test_legacy_backups_become_points_once(client: TestClient, db: Session, vault_dir: Path) -> None:

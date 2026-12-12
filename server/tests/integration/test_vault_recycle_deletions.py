@@ -82,7 +82,9 @@ def test_deletions_are_recorded_journaled_and_mirrored(
     assert leaver.delete(f"{API}/playlists/{mix['id']}").status_code == 204
     [bin_entry] = leaver.get(BIN).json()["items"]
 
-    # the account: recorded, and the person's own bin entries go with it
+    # the account: recorded, and the person's own bin entries go with it (deleting an account needs a recent
+    # recovery point holding the database: protection's "required" for user.delete)
+    make_point(db, destination, database=False, categories=["database"])
     assert admin.delete(f"{API}/users/{leaver_id}").status_code == 204
     [user_record] = _records(db, "user")
     assert (

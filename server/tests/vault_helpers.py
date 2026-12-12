@@ -1,7 +1,8 @@
 """Sonara Vault test helpers (Phase 40).
 
 * ``vault_dir`` (fixture): a fresh ``SONARA_BACKUP_DIR`` for the test (the session's data directory is shared).
-* ``builtin_destination(db)``: the built-in destination (bootstrap run, header written).
+* ``builtin_destination(db, essential=True)``: the built-in destination (bootstrap run, header written; the bootstrap
+  also makes Essential Protection on a new installation, which ``essential=False`` deletes).
 * ``make_key(db, kit=True)``: an active key, with its recovery kit exported (so remote destinations may use it).
 * ``location_destination(db, location_id, encrypted=…)``: a destination on a Sonara Storage location (header, key
   files); ``moto_destination(db, api, endpoint, encrypted=…)`` makes the bucket, provider and location first
@@ -29,14 +30,21 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, delete, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from sonara.core.config import get_settings
 from sonara.core.timeutil import utcnow
-from sonara.models import VaultDestination, VaultJob, VaultKey, VaultPointCopy, VaultRecoveryPoint
+from sonara.models import (
+    VaultDestination,
+    VaultJob,
+    VaultKey,
+    VaultPointCopy,
+    VaultPolicy,
+    VaultRecoveryPoint,
+)
 
 
 @pytest.fixture
@@ -51,12 +59,17 @@ def vault_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def builtin_destination(db: Session) -> VaultDestination:
-    """The built-in destination (bootstrap run once; committed)."""
+def builtin_destination(db: Session, *, essential: bool = True) -> VaultDestination:
+    """The built-in destination (bootstrap run once; committed). On a new installation the bootstrap also makes
+    Essential Protection from the backup settings; ``essential=False`` deletes it, for tests that set up and count
+    their own policies (the bootstrap doesn't make it again)."""
     from sonara.services.vault import bootstrap
 
     bootstrap.ensure(db)
     db.commit()
+    if not essential:
+        db.execute(delete(VaultPolicy).where(VaultPolicy.origin == "legacy"))
+        db.commit()
     destination = bootstrap.builtin_destination(db)
     assert destination is not None
     return destination

@@ -2,7 +2,8 @@
 
 Bootstrap steps (``vault.bootstrap.ensure`` runs them after migrations, each in a savepoint, idempotent):
 
-* ``engine.essential_protection`` — when no policy exists, **Essential Protection** from the ``backups`` settings:
+* ``engine.essential_protection`` — once (the internal ``vault_bootstrap`` group remembers it), when no policy exists,
+  **Essential Protection** (``profile_key`` ``essential_protection``, the official profile) from the ``backups`` settings:
   daily or weekly at 03:00 in ``vault.timezone``, keep N → retention ``daily``/``weekly`` N, the secret key and
   artwork when they were included, to this server's folder, plus a location destination when a ``backups`` routing
   rule places backups on a storage location (this server's folder stays too when ``keep_local_copy`` was on);
@@ -45,7 +46,7 @@ from sonara.services.vault import bootstrap, registry
 
 logger = logging.getLogger("sonara.vault.engine")
 
-ESSENTIAL_KEY = "essential"
+ESSENTIAL_KEY = "essential_protection"  # the official profile's key (policies_profiles)
 ESSENTIAL_NAME = "Essential Protection"
 ONE_OFF_KEY = "backup:one-off"  # the job key of the legacy surfaces' one-off backups
 INTERRUPTED = "Interrupted by the update to Sonara Vault."
@@ -73,10 +74,15 @@ def _backups_location(db: Session) -> Any:
 
 
 def create_essential(db: Session) -> dict[str, Any]:
-    """Essential Protection from the legacy ``backups`` settings, when no policy exists yet."""
-    from sonara.services.settings import BackupSettings, get_group
+    """Essential Protection from the legacy ``backups`` settings, when no policy exists yet. Done once: after the first
+    look, policies are the administrator's (all of them deleted stays all of them deleted)."""
+    from sonara.services.settings import BackupSettings, VaultBootstrapState, get_group, put_group
     from sonara.services.vault import config
 
+    state = get_group(db, "vault_bootstrap", VaultBootstrapState)
+    if state.essential_checked_at is not None:
+        return {"created": False, "reason": "checked before"}
+    put_group(db, "vault_bootstrap", state.model_copy(update={"essential_checked_at": utcnow().isoformat()}))
     if db.scalar(select(VaultPolicy.id).limit(1)) is not None:
         return {"created": False}
     legacy = get_group(db, "backups", BackupSettings)

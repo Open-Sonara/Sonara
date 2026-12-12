@@ -1623,6 +1623,14 @@ class VaultRecoveryState(_Group):
     approved_at: str | None = None
 
 
+class VaultBootstrapState(_Group):
+    """What Sonara Vault's start-up work did once and must not do again (internal; ``services/vault/engine_legacy.py``):
+    ``essential_checked_at`` is when it first looked for policies (creating Essential Protection when there were none),
+    so an installation whose policies were all deleted on purpose doesn't get one back at the next start."""
+
+    essential_checked_at: str | None = None
+
+
 class InstanceState(_Group):
     """This installation's identity (internal; see ``services/migrate/instance.py``): a random id generated once,
     named in exported migration bundles so an import can tell "from this server" from "from another server" (restored
@@ -1711,6 +1719,7 @@ _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "module_directories": ModuleDirectoryStore,
     "instance": InstanceState,
     "vault_recovery": VaultRecoveryState,
+    "vault_bootstrap": VaultBootstrapState,
 }
 
 

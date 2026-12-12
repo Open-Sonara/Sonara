@@ -230,7 +230,7 @@ def test_the_protection_table_and_its_changes(admin: ApiClient, db: Session, vau
 
 
 def test_the_lists_flows_vault_pickers_read(admin: ApiClient, db: Session, vault_dir: Path) -> None:
-    destination = builtin_destination(db)
+    destination = builtin_destination(db, essential=False)
     db.add_all([VaultPolicy(name="Nightly"), VaultPolicy(name="Archive", enabled=False)])
     db.flush()
     point = make_point(db, destination, database=False, kind="full")

@@ -433,7 +433,7 @@ Each category exactly once. Locked fields always win. Changing the order re-reso
 ```json
 { "enabled": true, "interval": "daily", "keep": 7, "include_secret_key": true, "include_artwork": true, "keep_local_copy": false }
 ```
-The 1.11 backup settings. Since Phase 40 they are read once, when Sonara Vault creates **Essential Protection** (daily or weekly at 03:00, keep `keep`, the secret key and artwork when included, the location a `backups` routing rule names plus this server's folder when `keep_local_copy` is on); after that the policy is what counts and changing these values changes nothing.
+The 1.11 backup settings. Since Phase 40 they are read once, when Sonara Vault first starts and creates **Essential Protection** (only when there's no policy yet) (daily or weekly at 03:00, keep `keep`, the secret key and artwork when included, the location a `backups` routing rule names plus this server's folder when `keep_local_copy` is on); after that the policy is what counts and changing these values changes nothing.
 
 **StorageSettings** (`storage`; editable with `storage.manage`)
 ```json
@@ -3880,7 +3880,7 @@ Everything here needs `vault.manage` unless noted.
 
 **Before migrations.** `sonara api` (with auto-migrate) and `sonara migrate` write a `database` + `configuration` point of kind `upgrade` to this server's folder before applying pending migrations (also from 1.11, before Vault's tables exist; it is listed once the bootstrap reads the folder). If it can't be written Sonara doesn't start; `SONARA_VAULT_PREUPGRADE_BACKUP=off` skips it (logged as a warning).
 
-**Earlier versions.** Completed 1.11 backups with their file become `legacy` points (kept where they are, downloadable through `/admin/backups`); **Essential Protection** is created from the 1.11 backup settings (daily or weekly at 03:00, keep N, the secret key and artwork when they were included, plus a destination on the location a `backups` routing rule names); the `maintenance.backup` schedule is gone. `sonara backup` writes a recovery point to this server's folder (`--output FILE` writes a plain archive instead).
+**Earlier versions.** Completed 1.11 backups with their file become `legacy` points (kept where they are, downloadable through `/admin/backups`); **Essential Protection** is created once, when no policy exists yet, from the 1.11 backup settings (listed under the official Essential Protection profile; daily or weekly at 03:00, keep N, the secret key and artwork when they were included, plus a destination on the location a `backups` routing rule names); the `maintenance.backup` schedule is gone. `sonara backup` writes a recovery point to this server's folder (`--output FILE` writes a plain archive instead).
 
 ### Policies, destinations and retention
 

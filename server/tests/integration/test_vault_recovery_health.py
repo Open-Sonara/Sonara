@@ -205,7 +205,7 @@ def test_the_overview_and_health_pages_report_real_data(
     client: TestClient, app: Any, db: Session, vault_dir: Path
 ) -> None:
     admin = complete_setup(client)
-    destination = builtin_destination(db)
+    destination = builtin_destination(db, essential=False)
     policy = _policy(db, destination.id, rpo_minutes=1440)
     make_point(db, destination, policy_id=policy.id, status="partial")
     make_point(db, destination, policy_id=policy.id)

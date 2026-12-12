@@ -46,7 +46,7 @@ def _policy(db: Session, name: str, *, backup_type: str = "full", categories: li
     policy = VaultPolicy(name=name, backup_type=backup_type,
                          categories=categories or ["database", "configuration", "audio"],
                          destination_ids=destinations or [], schedule={"mode": "manual"}, full_every=full_every or {},
-                         retention={}, verification={}, restore_test={}, limits={}, failure={}, notify={}, state={})  # fmt: skip
+                         retention={"last": -1}, verification={}, restore_test={}, limits={}, failure={}, notify={}, state={})  # fmt: skip
     db.add(policy)
     db.commit()
     return policy

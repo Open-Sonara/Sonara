@@ -190,7 +190,7 @@ def test_profiles_create_editable_policies_never_overwritten(
     client: TestClient, db: Session, vault_dir: Any
 ) -> None:
     admin = complete_setup(client)
-    builtin = builtin_destination(db)
+    builtin = builtin_destination(db, essential=False)
     listed = admin.get(f"{API}/vault/profiles")
     assert listed.status_code == 200
     items = {p["key"]: p for p in listed.json()["items"]}
@@ -350,7 +350,7 @@ def test_assignments_and_effective_policy(
     from sonara.models import Collection
 
     admin = complete_setup(client)
-    builtin = builtin_destination(db)
+    builtin = builtin_destination(db, essential=False)
     media = admin.post(f"{API}/vault/policies", json=_policy_body(builtin.id, name="Media", backup_type="full",
                                                                   categories=["database", "audio"])).json()  # fmt: skip
     essential = admin.post(f"{API}/vault/policies", json=_policy_body(builtin.id, name="Essential")).json()
