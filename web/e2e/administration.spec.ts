@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { expect, request as apiRequest, test, type Page } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 
 async function csrf(page: Page): Promise<string> {
   return (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
@@ -96,7 +96,7 @@ test.describe("administration", () => {
     } finally {
       // Cleanup only: a slow moment of the shared stack shouldn't fail the test, so allow time and try twice.
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const removed = await page.request.delete(`/api/v1/users/${user.id}`, { headers, timeout: 60_000 }).catch(() => null);
+        const removed = await deleteUserAccount(page.request, user.id, headers).catch(() => null);
         if (removed && (removed.ok() || removed.status() === 404)) break;
       }
     }

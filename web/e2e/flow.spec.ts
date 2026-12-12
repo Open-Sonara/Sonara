@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 import { choose, createWorkflow, csrf, deleteWorkflow, getWorkflow, manualNotifyGraph, runWorkflow, waitForState, type Execution } from "./flow-helpers";
 
 /**
@@ -304,7 +304,7 @@ test.describe("Sonara Flow", () => {
     } finally {
       await other.close();
       for (const id of ids) await deleteWorkflow(page, id);
-      if (userId) await page.request.delete(`/api/v1/users/${userId}`, { headers });
+      if (userId) await deleteUserAccount(page.request, userId, headers);
     }
   });
 

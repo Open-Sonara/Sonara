@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login, unique } from "./helpers";
+import { deleteUserAccount, findAlbum, login, unique } from "./helpers";
 
 /**
  * Phase 35 (Sonara Collections) experience: the overview (counters, widgets, pinning), a collection's page with its
@@ -187,7 +187,7 @@ test.describe("Sonara Collections experience", () => {
     } finally {
       await contextB.close();
       await removeCollection(page, id);
-      await page.request.delete(`/api/v1/users/${viewer.id}`, { headers });
+      await deleteUserAccount(page.request, viewer.id, headers);
     }
   });
 });

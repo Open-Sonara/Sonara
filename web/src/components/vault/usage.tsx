@@ -95,7 +95,7 @@ function Policies({ usage }: { usage: Usage }) {
 function Records({ usage }: { usage: Usage }) {
   if (usage.records.length === 0) return <p className="text-sm text-muted-foreground">Nothing recorded since {formatDate(usage.since)}.</p>;
   return (
-    <div className="overflow-x-auto">
+    <div className="min-w-0 overflow-x-auto rounded-xl border [contain:paint] [&>[data-slot=table-container]]:overflow-visible" role="region" aria-label="Usage by month, destination and policy" tabIndex={0}>
       <Table>
         <TableHeader>
           <TableRow>

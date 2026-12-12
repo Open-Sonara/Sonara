@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 
 /** Delete an account these tests created, through the admin API, so repeated runs don't pile users up. */
 async function deleteUser(page: Page, username: string): Promise<void> {
@@ -7,7 +7,7 @@ async function deleteUser(page: Page, username: string): Promise<void> {
   const found = await page.request.get(`/api/v1/users?q=${encodeURIComponent(username)}`);
   const users = ((await found.json()) as { items: { id: string; username: string }[] }).items;
   for (const user of users.filter((u) => u.username === username)) {
-    const r = await page.request.delete(`/api/v1/users/${user.id}`, { headers: { "X-CSRF-Token": csrf } });
+    const r = await deleteUserAccount(page.request, user.id, { "X-CSRF-Token": csrf });
     expect(r.status()).toBe(204);
   }
 }

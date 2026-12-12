@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login, unique } from "./helpers";
+import { deleteUserAccount, findAlbum, login, unique } from "./helpers";
 
 /**
  * Phase 11: the recognition dashboard, the track menu's "Recognize", duplicate tiers and their settings.
@@ -333,7 +333,7 @@ test.describe("recognition and duplicates", () => {
       expect((await p.request.get("/api/v1/recognition/summary")).status()).toBe(403);
     } finally {
       await other.close();
-      expect((await page.request.delete(`/api/v1/users/${user.id}`, { headers })).status()).toBe(204);
+      expect((await deleteUserAccount(page.request, user.id, headers)).status()).toBe(204);
     }
   });
 });

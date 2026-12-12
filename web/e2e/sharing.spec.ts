@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login, titleFromRowLabel, unique } from "./helpers";
+import { deleteUserAccount, findAlbum, login, titleFromRowLabel, unique } from "./helpers";
 
 interface Track {
   id: string;
@@ -125,7 +125,7 @@ test.describe("playlist sharing and notifications", () => {
     } finally {
       await contextB.close();
       await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
-      await page.request.delete(`/api/v1/users/${collaborator.id}`, { headers });
+      await deleteUserAccount(page.request, collaborator.id, headers);
       const mine = ((await (await page.request.get("/api/v1/notifications?limit=100")).json()) as { items: { id: string; data: { playlist_id?: string } }[] }).items;
       for (const n of mine.filter((x) => x.data?.playlist_id === playlist.id)) {
         await page.request.delete(`/api/v1/notifications/${n.id}`, { headers });

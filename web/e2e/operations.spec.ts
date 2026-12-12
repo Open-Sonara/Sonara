@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 
 async function csrf(page: Page): Promise<string> {
   return (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
@@ -98,7 +98,7 @@ test.describe("backups and maintenance", () => {
     } finally {
       await page.request.put("/api/v1/settings/maintenance", { data: original, headers });
       await other.close();
-      await page.request.delete(`/api/v1/users/${user.id}`, { headers });
+      await deleteUserAccount(page.request, user.id, headers);
     }
   });
 });

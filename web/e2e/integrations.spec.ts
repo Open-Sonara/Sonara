@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 
 const VALID_CLIENT_ID = "0123456789abcdef0123456789abcdef";
 
@@ -100,7 +100,7 @@ test.describe("integrations", () => {
     const csrf = (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
     const found = (await (await page.request.get(`/api/v1/users?q=${encodeURIComponent(username)}`)).json()) as { items: { id: string; username: string }[] };
     for (const user of found.items.filter((u) => u.username === username)) {
-      expect((await page.request.delete(`/api/v1/users/${user.id}`, { headers: { "X-CSRF-Token": csrf } })).status()).toBe(204);
+      expect((await deleteUserAccount(page.request, user.id, { "X-CSRF-Token": csrf })).status()).toBe(204);
     }
   });
 });

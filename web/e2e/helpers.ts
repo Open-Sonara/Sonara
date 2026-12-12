@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 
 export const ADMIN = {
   username: process.env.E2E_ADMIN_USERNAME ?? "e2e-admin",
@@ -72,4 +72,20 @@ export function titleFromRowLabel(label: string | null): string {
 /** Removes a module a test registered (and the data Sonara kept for it). */
 export async function removeModule(request: APIRequestContext, id: string, headers: Record<string, string>): Promise<void> {
   await request.delete(`/api/v1/modules/${encodeURIComponent(id)}?remove_data=true`, { headers });
+}
+
+/**
+ * Deletes an account through the admin API. Sonara Vault (Phase 40) backs up the database first when there's no recent
+ * restore point and answers `409 protection_pending` meanwhile; like the web client, this sends the request again until
+ * the protection is made (about three minutes at most), then returns the last answer.
+ */
+export async function deleteUserAccount(request: APIRequestContext, id: string, headers: Record<string, string>): Promise<APIResponse> {
+  const deadline = Date.now() + 180_000;
+  for (;;) {
+    const response = await request.delete(`/api/v1/users/${id}`, { headers, timeout: 60_000 });
+    if (response.status() !== 409 || Date.now() > deadline) return response;
+    const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
+    if (body?.error?.code !== "protection_pending") return response;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 }

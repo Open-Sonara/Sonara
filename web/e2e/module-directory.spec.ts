@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 
 /**
  * Phase 22: the module directories. The stack has no directory configured, so the real page shows how to set one
@@ -56,7 +56,7 @@ test.describe("module directories", () => {
       expect((await p.request.get("/api/v1/modules/directories")).status()).toBe(403);
     } finally {
       await other.close();
-      await page.request.delete(`/api/v1/users/${user.id}`, { headers });
+      await deleteUserAccount(page.request, user.id, headers);
     }
   });
 

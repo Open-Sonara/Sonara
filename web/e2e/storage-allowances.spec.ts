@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { findAlbum, login, unique } from "./helpers";
+import { deleteUserAccount, findAlbum, login, unique } from "./helpers";
 
 /**
  * Phase 34: transfer allowances on the real stack. A listener whose daily allowance (music on this server counts) is
@@ -59,7 +59,7 @@ test.describe("allowances", () => {
     } finally {
       await other.close();
       await page.request.delete(`/api/v1/storage/allowances/${allowanceId}`, { headers });
-      await page.request.delete(`/api/v1/users/${userId}`, { headers });
+      await deleteUserAccount(page.request, userId, headers);
     }
   });
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { login, signOut, unique } from "./helpers";
+import { deleteUserAccount, login, signOut, unique } from "./helpers";
 import { totp } from "./totp";
 
 async function csrf(page: Page): Promise<string> {
@@ -91,7 +91,7 @@ test.describe("account security", () => {
       await expect(p.getByTestId("two-factor-status")).toContainText("Off");
     } finally {
       await context.close();
-      await page.request.delete(`/api/v1/users/${user.id}`, { headers: { "X-CSRF-Token": await csrf(page) } });
+      await deleteUserAccount(page.request, user.id, { "X-CSRF-Token": await csrf(page) });
     }
   });
 

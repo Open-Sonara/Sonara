@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login, unique } from "./helpers";
+import { deleteUserAccount, findAlbum, login, unique } from "./helpers";
 
 interface Track {
   id: string;
@@ -113,7 +113,7 @@ test.describe("listening statistics, Rewind and personal data", () => {
       await expect(p.getByText("No listening in this period")).toBeVisible();
     } finally {
       await context.close();
-      await page.request.delete(`/api/v1/users/${listener.id}`, { headers: adminHeaders });
+      await deleteUserAccount(page.request, listener.id, adminHeaders);
     }
   });
 });

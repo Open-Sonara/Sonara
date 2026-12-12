@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { login, unique } from "./helpers";
+import { deleteUserAccount, login, unique } from "./helpers";
 
 /**
  * Phase 40, the Vault center's operations pages (W1): a destination on a Storage location (when one is usable on this
@@ -140,7 +140,7 @@ test.describe("Vault center", () => {
       expect((await other.request.get("/api/v1/vault/overview")).status()).toBe(403);
     } finally {
       await context.close();
-      await page.request.delete(`/api/v1/users/${userId}`, { headers });
+      await deleteUserAccount(page.request, userId, headers);
     }
   });
 });
