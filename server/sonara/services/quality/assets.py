@@ -740,6 +740,12 @@ def _restore_copy(db: Session, audio: AudioFile, backup: AudioBackup, *, job: Qu
     from sonara.services.storage import media, objects
     from sonara.services.storage.base import ChecksumMismatch, StorageError
 
+    if backup.vault_object_id is not None:  # a Vault-backed backup is read through Sonara Vault
+        from sonara.services.vault import restore_backed
+
+        root, relative = _restore_target(db, audio, backup)
+        restore_backed.restore_quality_copy(db, audio, backup, root, relative, job=job)
+        return
     location = db.get(StorageLocation, backup.location_id) if backup.location_id else None
     if location is None or not backup_service.reachable(db, backup):
         raise QualityConflict("The backup's storage location can't be reached right now.",

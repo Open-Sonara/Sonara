@@ -55,6 +55,7 @@ from sonara.services.migrate import (
     views,
     wizard,
 )
+from sonara.services.vault import restore_explorer
 
 router = migration_router()
 
@@ -65,8 +66,11 @@ def _everyone(user: User, everyone: bool) -> bool:
     return everyone
 
 
-def _job(db: DB, job: MigrationJob) -> dict[str, Any]:
-    return obj(views.job_view(db, job).to_json())
+def _job(db: DB, job: MigrationJob, user: User | None = None) -> dict[str, Any]:
+    data = views.job_view(db, job).to_json()
+    if user is not None:
+        data["vault_comparison"] = restore_explorer.migration_comparison(db, user, job)
+    return obj(data)
 
 
 # --- plans --------------------------------------------------------------------------------------------------------
@@ -211,8 +215,10 @@ def migration_job_create(body: MigrationJobIn, db: DB, user: Migrator) -> dict[s
 
 @router.get("/jobs/{job_id}")
 def migration_job(job_id: uuid.UUID, db: DB, user: Migrator) -> dict[str, Any]:
-    """A migration with its stages and counters."""
-    return _job(db, engine.get_job(db, user, job_id))
+    """A migration with its stages and counters, and ``vault_comparison`` (Sonara Vault's post-migration comparison:
+    the recovery points before and after the run, for ``POST /vault/recovery-points/compare``; ``null`` without
+    ``vault.use``)."""
+    return _job(db, engine.get_job(db, user, job_id), user)
 
 
 @router.get("/jobs/{job_id}/preview")
