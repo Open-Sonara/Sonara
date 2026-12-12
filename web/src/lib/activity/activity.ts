@@ -59,7 +59,7 @@ export function activityHref(s: ActivitySection, user: Who): string | null {
     case "automations":
       return s.attention > 0 ? "/flow/approvals" : "/flow/runs";
     case "backups":
-      return "/settings/backups";
+      return "/vault";
     case "storage":
       // Failed integrity checks with nothing moving: the integrity results; otherwise the migrations.
       return s.attention > 0 && s.running + s.queued === 0 ? "/settings/storage/integrity" : "/settings/storage/migrations";

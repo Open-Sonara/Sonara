@@ -16,9 +16,12 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { SetupSummary } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
+import { hasPermission } from "@/lib/auth/permissions";
 import { visibleMigrationSections } from "@/lib/migration/nav";
 import { describeInterval } from "@/lib/utils/settings-validation";
 import { renderTemplatePreview } from "@/lib/utils/template";
+import { opsKeys, vaultApi } from "@/lib/vault/api";
+import type { VaultPolicy } from "@/lib/vault/types";
 import { StepFooter, StepHeader } from "./step-layout";
 
 const QUALITY_LABEL: Record<string, string> = {
@@ -47,6 +50,33 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** The Essential Protection policy Vault made from the backup settings (Phase 40): the oldest one, or null. */
+export function essentialPolicy<T extends Pick<VaultPolicy, "profile_key" | "created_at">>(items: T[]): T | null {
+  return items.filter((p) => p.profile_key === "essential").sort((a, b) => a.created_at.localeCompare(b.created_at))[0] ?? null;
+}
+
+/** What backs this server up: the Essential Protection policy and its schedule (there is no maintenance hour, VX1). */
+function BackupsRow() {
+  const { user } = useAuth();
+  const allowed = hasPermission(user, "vault.manage");
+  const policies = useQuery({ queryKey: opsKeys.policies, queryFn: vaultApi.policies, enabled: allowed });
+  let text: string;
+  if (!allowed) text = "Managed in Vault by people who manage backups";
+  else if (policies.isPending) text = "Loading…";
+  else if (policies.isError) text = "Couldn’t load the backup policies. Check them in Vault after setup.";
+  else {
+    const policy = essentialPolicy(policies.data.items);
+    const where = policy?.destinations.map((d) => d.name ?? "a destination that no longer exists").join(", ");
+    if (policy) text = `${policy.name}: ${policy.enabled ? policy.schedule_description : "turned off"}${where ? `, stored on ${where}` : ""}`;
+    else text = policies.data.items.length ? `${policies.data.items.length.toLocaleString("en-US")} backup policies in Vault` : "No backup policy yet. Add one in Vault.";
+  }
+  return (
+    <Row label="Backups">
+      <span data-testid="setup-backups">{text}</span>
+    </Row>
+  );
+}
+
 function SettingsSummary({ summary }: { summary: SetupSummary }) {
   const { audio, library, background, accounts } = summary.settings;
   return (
@@ -64,9 +94,7 @@ function SettingsSummary({ summary }: { summary: SetupSummary }) {
       </Row>
       <Row label="Enrichment">{library.enrichment.enabled ? library.enrichment.providers.join(", ") || "On" : "Off"}</Row>
       <Row label="Scheduled scans">{background.scan_enabled ? describeInterval(background.scan_interval_minutes) : "Off"}</Row>
-      <Row label="Maintenance">
-        {background.maintenance_enabled ? `Daily at ${String(background.maintenance_hour).padStart(2, "0")}:00` : "Off"}
-      </Row>
+      <BackupsRow />
       <Row label="Registration">{accounts.public_registration ? "Open to anyone" : "Invite only"}</Row>
     </dl>
   );
