@@ -112,9 +112,11 @@ test.describe("Sonara Vault recovery", () => {
       await expect(page.getByTestId("vault-explorer")).toBeVisible();
       // The point's index may be read first; the page follows that and opens when it's done.
       await expect(page.getByTestId("vault-explorer-point")).toBeVisible();
-      await page.getByLabel("Show").click({ timeout: 120_000 });
+      // The app's top bar and sidebar have their own "Show" and "Search": use the Explorer's.
+      const explorer = page.getByTestId("vault-explorer");
+      await explorer.getByRole("combobox", { name: "Show", exact: true }).click({ timeout: 120_000 });
       await page.getByRole("option", { name: /^Playlists/ }).click();
-      await page.getByLabel("Search").fill(name);
+      await explorer.getByLabel("Search", { exact: true }).fill(name);
       const item = page.getByTestId("vault-explorer-item").filter({ hasText: name });
       await expect(item).toBeVisible({ timeout: 60_000 });
       await item.getByRole("checkbox").click();
@@ -137,7 +139,8 @@ test.describe("Sonara Vault recovery", () => {
     await login(page);
     await page.goto("/vault/restore-tests");
     await expect(page.getByTestId("vault-restore-tests")).toBeVisible();
-    await page.getByLabel("Recovery point").click();
+    // The section is labelled "Test a recovery point" too: open the picker itself.
+    await page.getByRole("combobox", { name: "Recovery point", exact: true }).click();
     await page.getByRole("option").first().click();
     const started = page.waitForResponse((r) => r.url().endsWith("/vault/restore-tests") && r.request().method() === "POST");
     await page.getByTestId("vault-restore-test-run").click();
