@@ -20,7 +20,7 @@ import { FormField } from "@/components/ui/form-field";
 import { EmptyState } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
 import { adminApi } from "@/lib/api/endpoints";
-import { errorMessage, isApiError } from "@/lib/api/errors";
+import { errorMessage } from "@/lib/api/errors";
 import { opsKeys, vaultApi, vaultKeys } from "@/lib/vault/api";
 import { formatCount } from "@/lib/vault/format";
 import {
@@ -40,6 +40,7 @@ import {
   VERIFY_LEVEL_LABELS,
 } from "@/lib/vault/labels";
 import { vaultPageBuilt } from "@/lib/vault/nav";
+import { isConflict } from "@/lib/vault/protected-action";
 import { CATEGORIES, VERIFY_LEVELS, type CategoryCoverage, type RecoveryPoint, type VerifyLevel } from "@/lib/vault/types";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
 import { Badge, Facts, Panel, QueryState, Section, useVaultPermission, VaultPage } from "./shared";
@@ -335,7 +336,7 @@ function Actions({ point }: { point: RecoveryPoint }) {
           try {
             await vaultApi.deleteLegacy(point.id);
           } catch (error) {
-            toast.error(isApiError(error) && error.code === "vault_point" ? "This is a Vault recovery point: retention removes it, not a delete." : errorMessage(error, "The backup couldn’t be deleted."));
+            toast.error(isConflict(error, "vault_point") ? "This is a Vault recovery point: retention removes it, not a delete." : errorMessage(error, "The backup couldn’t be deleted."));
             throw error;
           }
           toast.success("Backup deleted.");

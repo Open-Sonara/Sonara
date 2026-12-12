@@ -244,8 +244,10 @@ test.describe("recognition and duplicates", () => {
       await page.getByRole("button", { name: "Save changes" }).click();
       await expect(page.getByTestId("duplicate-settings").getByText(/Use an absolute path/)).toBeVisible(); // the field, not the toast
       await page.getByLabel("Backup folder").fill("");
+      // The first save's toast can still be on screen, so wait for this save's answer before reading the group.
+      const savedAgain = page.waitForResponse((r) => r.url().endsWith("/api/v1/settings/duplicates") && r.request().method() === "PUT");
       await page.getByRole("button", { name: "Save changes" }).click();
-      // The first save's toast can still be on screen: the newest one is this save's.
+      expect((await savedAgain).ok()).toBe(true);
       await expect(page.getByText("Duplicate settings saved").last()).toBeVisible();
       expect(await get(page, "/settings/duplicates")).toMatchObject({ action: "keep_best", move_files: true, backup_folder: null });
     } finally {

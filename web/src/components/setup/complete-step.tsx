@@ -52,7 +52,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 /** The Essential Protection policy Vault made from the backup settings (Phase 40): the oldest one, or null. */
 export function essentialPolicy<T extends Pick<VaultPolicy, "profile_key" | "created_at">>(items: T[]): T | null {
-  return items.filter((p) => p.profile_key === "essential").sort((a, b) => a.created_at.localeCompare(b.created_at))[0] ?? null;
+  return items.filter((p) => p.profile_key === "essential_protection").sort((a, b) => a.created_at.localeCompare(b.created_at))[0] ?? null;
 }
 
 /** What backs this server up: the Essential Protection policy and its schedule (there is no maintenance hour, VX1). */

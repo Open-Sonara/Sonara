@@ -51,7 +51,7 @@ test.describe("backups and maintenance", () => {
     await expect(page.getByTestId("point-delete")).toHaveCount(0);
     const refused = await page.request.delete(`/api/v1/admin/backups/${created!.id}`, { headers });
     expect(refused.status()).toBe(409);
-    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("vault_point");
+    expect(((await refused.json()) as { error: { code: string; details: { reason?: string } } }).error).toMatchObject({ code: "conflict", details: { reason: "vault_point" } });
     expect((await points()).some((p) => p.id === created!.id)).toBe(true);
   });
 

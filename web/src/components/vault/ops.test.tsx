@@ -266,7 +266,7 @@ describe("Recovery point", () => {
     fake.on("GET", "/vault/verifications", { items: [], next_cursor: null });
     fake.on("POST", "/vault/retention/preview", { summary: { points: 0, keep: 0, remove: 0, waiting_for_lock: 0 }, points: [] });
     fake.on("DELETE", `/admin/backups/${IDS.point}`, () => {
-      throw apiError(409, "vault_point", "This is a Vault recovery point.");
+      throw apiError(409, "conflict", "Recovery points are removed by their policy's retention or in Sonara Vault.", { reason: "vault_point" });
     });
     wrap(<RecoveryPointPage id={IDS.point} />);
     expect(await screen.findByTestId("backup-download")).toHaveAttribute("href", `/api/v1/admin/backups/${IDS.point}/download`);
@@ -281,8 +281,8 @@ describe("Recovery point", () => {
 
 describe("setup summary", () => {
   it("names the oldest Essential Protection policy", () => {
-    const a = { profile_key: "essential", created_at: "2026-12-02T00:00:00Z", name: "Later" };
-    const b = { profile_key: "essential", created_at: "2026-12-01T00:00:00Z", name: "First" };
+    const a = { profile_key: "essential_protection", created_at: "2026-12-02T00:00:00Z", name: "Later" };
+    const b = { profile_key: "essential_protection", created_at: "2026-12-01T00:00:00Z", name: "First" };
     expect(essentialPolicy([{ profile_key: null, created_at: AT, name: "Mine" }, a, b])?.name).toBe("First");
     expect(essentialPolicy([])).toBeNull();
   });
