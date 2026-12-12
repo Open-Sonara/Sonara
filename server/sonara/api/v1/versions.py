@@ -61,7 +61,7 @@ Manager = Annotated[User, Depends(require("library.manage"))]
 
 def _track(db: DB, track_id: uuid.UUID) -> Track:
     track = db.get(Track, track_id)
-    if track is None:
+    if track is None or track.deleted_at is not None:  # Phase 40: a recording in the recycle bin is gone
         raise NotFound("Track not found.")
     return track
 

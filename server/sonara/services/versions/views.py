@@ -50,6 +50,12 @@ class TrackVersions:
     credits_locked: bool = False
 
 
+def _live(db: Session, track_id: uuid.UUID | None) -> Track | None:
+    """A track by id, None when it's gone or in the recycle bin (Phase 40)."""
+    track = db.get(Track, track_id) if track_id is not None else None
+    return track if track is not None and track.deleted_at is None else None
+
+
 def track_versions(db: Session, track: Track) -> TrackVersions:
     types = list(db.scalars(select(RecordingVersionAssignment).where(RecordingVersionAssignment.track_id == track.id)
                             .order_by(RecordingVersionAssignment.status, RecordingVersionAssignment.version_slug)))  # fmt: skip
@@ -58,11 +64,11 @@ def track_versions(db: Session, track: Track) -> TrackVersions:
     comps = [(db.get(Composition, r.composition_id), r) for r in rels if r.kind == "recording_of"]
     compositions = [(c, r) for c, r in comps if c is not None]
     compositions.sort(key=lambda item: (item[1].status != "confirmed", -item[1].confidence))
-    derived_from = [(r, db.get(Track, r.related_track_id)) for r in rels if r.kind == "derived_from"]
+    derived_from = [(r, _live(db, r.related_track_id)) for r in rels if r.kind == "derived_from"]
     derivatives_rels = list(db.scalars(select(RecordingRelationship).where(
         RecordingRelationship.related_track_id == track.id, RecordingRelationship.kind == "derived_from",
         RecordingRelationship.status != "rejected")))  # fmt: skip
-    derivatives = [(r, db.get(Track, r.track_id)) for r in derivatives_rels]
+    derivatives = [(r, _live(db, r.track_id)) for r in derivatives_rels]
 
     members = service.composition_members(db, [c.id for c, _ in compositions])
     other_ids: dict[uuid.UUID, RecordingRelationship] = {}
@@ -71,7 +77,14 @@ def track_versions(db: Session, track: Track) -> TrackVersions:
             if rel.track_id != track.id and rel.track_id not in other_ids:
                 other_ids[rel.track_id] = rel
     tracks = (
-        {t.id: t for t in db.scalars(select(Track).where(Track.id.in_(list(other_ids))))} if other_ids else {}
+        {
+            t.id: t
+            for t in db.scalars(
+                select(Track).where(Track.id.in_(list(other_ids)), Track.deleted_at.is_(None))
+            )
+        }
+        if other_ids
+        else {}
     )
     other_types = service.active_types(db, list(other_ids))
     originals = {c.original_track_id for c, _ in compositions if c.original_track_id}
@@ -86,7 +99,7 @@ def track_versions(db: Session, track: Track) -> TrackVersions:
     others.sort(key=lambda e: (e.relation != "original", e.status != "confirmed", e.track.title.casefold()))
 
     lead = compositions[0][0] if compositions else None
-    original = db.get(Track, lead.original_track_id) if lead and lead.original_track_id else None
+    original = _live(db, lead.original_track_id) if lead and lead.original_track_id else None
     mine = {a.version_slug for a in types if a.status != "rejected"}
     known = service.types_map(db)
     is_version = bool(mine) and not all(known[s].category == "original" for s in mine if s in known)

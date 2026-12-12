@@ -489,7 +489,15 @@ def update_subscription(
     return sub
 
 
-def delete_subscription(db: Session, sub: SourceSubscription, *, keep_playlist: bool) -> None:
+def delete_subscription(
+    db: Session, sub: SourceSubscription, *, keep_playlist: bool, actor: User | None = None
+) -> None:
+    """Delete a subscription (its synced playlist too unless ``keep_playlist``). Phase 40: both go to the owner's
+    recycle bin first, the playlist as part of the subscription's entry."""
+    from sonara.services.vault import recycle
+
+    actor_id = actor.id if actor else None
+    entry = recycle.bin_delete(db, "source_subscription", sub, actor_id=actor_id)
     db.execute(
         delete(ScheduledTask).where(ScheduledTask.task_name == TASK_NAME, ScheduledTask.entity_id == sub.id)
     )
@@ -499,6 +507,9 @@ def delete_subscription(db: Session, sub: SourceSubscription, *, keep_playlist: 
             if playlist.kind == "source_managed":
                 playlist.kind = "custom"  # becomes an ordinary, editable playlist
         elif playlist.kind == "source_managed":  # the person's own playlist it synced into always stays
+            recycle.bin_delete(
+                db, "playlist", playlist, actor_id=actor_id, group_id=entry.id if entry else None
+            )
             db.delete(playlist)
     db.delete(sub)
     db.flush()
@@ -826,6 +837,7 @@ def _sync(db: Session, sub: SourceSubscription, run: SourceSyncRun) -> None:
             ),
             limits,
             listener,
+            owned=True,  # Phase 40: a recording in the recycle bin is still owned (never acquired again)
         )  # fmt: skip
         entry.score = result.best[1].score if result.best else None
         if result.decision == "auto" and result.best is not None:

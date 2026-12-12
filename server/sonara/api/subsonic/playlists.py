@@ -99,5 +99,7 @@ def update_playlist(ctx: Ctx) -> Payload:
 def delete_playlist(ctx: Ctx) -> Payload:
     """Delete a playlist (the owner; not a source-managed one)."""
     playlist_id = ids.parse(ctx.params.required("id"), "Playlist")
-    playlist_service.delete_playlist(ctx.db, playlist_service.get_editable(ctx.db, playlist_id, ctx.user))
+    playlist_service.delete_playlist(
+        ctx.db, playlist_service.get_editable(ctx.db, playlist_id, ctx.user), actor=ctx.user
+    )
     return {}

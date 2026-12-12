@@ -118,7 +118,7 @@ def update_playlist(playlist_id: uuid.UUID, body: PlaylistUpdateIn, db: DB, user
 
 @router.delete("/playlists/{playlist_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_playlist(playlist_id: uuid.UUID, db: DB, user: CurrentUser) -> Response:
-    svc.delete_playlist(db, svc.get_editable(db, playlist_id, user))
+    svc.delete_playlist(db, svc.get_editable(db, playlist_id, user), actor=user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

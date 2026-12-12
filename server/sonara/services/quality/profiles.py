@@ -673,11 +673,13 @@ def update(db: Session, user: User, profile: QualityProfile, *, name: str | None
 def delete(db: Session, user: User, profile: QualityProfile) -> None:
     """Delete a non-official profile (its assignments go; affected status rows dirty); history ``profile_deleted``."""
     from sonara.services.quality import status
+    from sonara.services.vault import recycle
 
     _changeable(user, profile)
     assigned = int(db.scalar(select(func.count()).select_from(QualityProfileAssignment).where(
         QualityProfileAssignment.profile_id == profile.id)) or 0)  # fmt: skip
     summary = {**_summary(profile), "assignments_removed": assigned}
+    recycle.bin_delete(db, "quality_profile", profile, actor_id=user.id)  # Phase 40: restorable from the bin
     status.mark_all_dirty(db, profile_id=profile.id)
     db.delete(profile)
     db.flush()

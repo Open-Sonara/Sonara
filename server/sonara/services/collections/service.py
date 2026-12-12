@@ -329,9 +329,13 @@ def delete(db: Session, user: User, collection: Collection) -> dict[str, Any]:
     touched: a cleanup of recordings is a separate, previewed action (``lifecycle``). Returns what was removed."""
     from sonara.models import CollectionRequirement
     from sonara.services.collections import lifecycle
+    from sonara.services.vault import recycle
 
     requirements = db.scalar(select(func.count()).select_from(CollectionRequirement)
                              .where(CollectionRequirement.collection_id == collection.id)) or 0  # fmt: skip
+    recycle.bin_delete(
+        db, "collection", collection, actor_id=user.id
+    )  # Phase 40: restorable until it expires
     lifecycle.on_deleting(db, collection)
     history.record(db, collection, "deleted", actor_id=user.id, details={"kind": collection.kind,
                                                                          "requirements": requirements})  # fmt: skip

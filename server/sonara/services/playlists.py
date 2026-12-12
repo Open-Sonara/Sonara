@@ -419,7 +419,11 @@ def update_playlist(
     return playlist
 
 
-def delete_playlist(db: Session, playlist: Playlist) -> None:
+def delete_playlist(db: Session, playlist: Playlist, *, actor: User | None = None) -> None:
+    """Delete a playlist. Phase 40: it goes to its owner's recycle bin first (restorable until it expires)."""
+    from sonara.services.vault import recycle
+
+    recycle.bin_delete(db, "playlist", playlist, actor_id=actor.id if actor else None)
     db.delete(playlist)
     db.flush()
 
@@ -924,7 +928,7 @@ def merge(
     if delete_sources:
         for source in sources:
             deleted.append(source.id)
-            delete_playlist(db, source)
+            delete_playlist(db, source, actor=user)
     return MergeResult(len(rows), skipped, deleted)
 
 
@@ -1313,8 +1317,11 @@ def rename_folder(db: Session, user: User, folder_id: uuid.UUID, name: str) -> P
 
 def delete_folder(db: Session, user: User, folder_id: uuid.UUID) -> None:
     """Delete a folder (and sub-folders). Playlists inside move to the top level; none are deleted."""
+    from sonara.services.vault import recycle
+
     folder = _own_folder(db, folder_id, user)
     assert folder is not None
+    recycle.bin_delete(db, "playlist_folder", folder, actor_id=user.id)  # Phase 40, before playlists move out
     descendant_ids = [folder.id]
     frontier = [folder.id]
     while frontier:

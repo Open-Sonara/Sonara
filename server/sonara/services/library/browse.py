@@ -113,7 +113,10 @@ def list_tracks(
 
 
 def get_track(db: Session, track_id: uuid.UUID) -> Track:
-    track = db.scalar(select(Track).where(Track.id == track_id).options(selectinload(Track.artist_links)))
+    """A track by id (its page, stream, lyrics…), unavailable ones included; one in the recycle bin (Phase 40) is
+    gone (404) until it's restored."""
+    track = db.scalar(select(Track).where(Track.id == track_id, Track.deleted_at.is_(None))
+                      .options(selectinload(Track.artist_links)))  # fmt: skip
     if track is None:
         raise NotFound("Track not found.")
     return track

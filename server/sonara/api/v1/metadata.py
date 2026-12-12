@@ -142,7 +142,7 @@ def update_genre(genre_id: uuid.UUID, body: GenreUpdateIn, db: DB, user: Editor,
 def delete_genre(genre_id: uuid.UUID, db: DB, user: Editor, ip: ClientIP) -> DeleteGenreOut:
     genre = genre_service.get_genre(db, genre_id)
     name = genre.name
-    ignored = genre_service.delete_genre(db, genre)
+    ignored = genre_service.delete_genre(db, genre, actor=user)
     audit.record(db, "genre.delete", actor=user, target_type="genre", target_id=genre_id, ip_address=ip,
                  details={"name": name, "ignored": ignored})  # fmt: skip
     smart.mark_dirty(db)

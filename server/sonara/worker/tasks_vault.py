@@ -6,6 +6,8 @@ truth. All run on the ``vault`` queue, apart from playback and everything else.
 - ``vault.policy``: a policy's schedule came due (``scheduled_tasks`` row with the policy as ``entity_id``); the
   policies module's registered runner starts its backup.
 - ``vault.maintenance``: the daily housekeeping steps modules register (``services/vault/maintenance.py``).
+- ``vault.deletions``: write new deletion records to every enabled destination (``services/vault/deletions.py``;
+  sent after the commit that recorded them).
 """
 
 from __future__ import annotations
@@ -59,3 +61,11 @@ def vault_maintenance(entity_id: str | None = None) -> dict[str, Any]:
     failed = [name for name, outcome in result.items() if isinstance(outcome, dict) and outcome.get("error")]
     _record("vault.maintenance", entity_id, f"failed steps: {', '.join(failed)}" if failed else None)
     return result
+
+
+@celery_app.task(name="vault.deletions", queue="vault")
+def vault_deletions() -> dict[str, Any]:
+    """Mirror new deletion records to the destinations (maintenance retries what fails)."""
+    from sonara.services.vault import deletions
+
+    return deletions.mirror_pending()

@@ -491,9 +491,13 @@ def update(db: Session, user: User, profile_id: uuid.UUID, values: dict[str, Any
 def delete(db: Session, user: User, profile_id: uuid.UUID) -> None:
     """``DELETE /collection-profiles/{id}``: collections and follows using it keep their settings (profile unset)."""
     from sonara.services.collections import monitoring
+    from sonara.services.vault import recycle
 
     profile = _owned(db, user, profile_id)
     people = _affected(db, profile.id)
+    recycle.bin_delete(
+        db, "collection_profile", profile, actor_id=user.id
+    )  # Phase 40: restorable from the bin
     db.delete(profile)
     db.flush()
     cfg = settings(db)

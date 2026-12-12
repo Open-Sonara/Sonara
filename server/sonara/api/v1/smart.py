@@ -216,8 +216,8 @@ def rename_tag(tag_id: uuid.UUID, body: TagIn, db: DB, _: Editor) -> TagOut:
 
 
 @router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_tag(tag_id: uuid.UUID, db: DB, _: Editor) -> Response:
-    tag_service.delete_tag(db, tag_service.get_tag(db, tag_id))
+def delete_tag(tag_id: uuid.UUID, db: DB, user: Editor) -> Response:
+    tag_service.delete_tag(db, tag_service.get_tag(db, tag_id), actor=user)
     smart.mark_dirty(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

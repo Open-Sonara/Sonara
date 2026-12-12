@@ -200,7 +200,9 @@ def match_entry(
         isrc=entry.isrc,
         explicit=entry.explicit,
     )
-    result = matching.match(db, ref, limits, prefs)
+    result = matching.match(
+        db, ref, limits, prefs, owned=True
+    )  # a recording in the recycle bin is still owned
     entry.candidates = [
         {"track_id": str(track_id), "score": s.score, "factors": s.factors}
         for track_id, s in result.candidates

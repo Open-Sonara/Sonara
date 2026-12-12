@@ -275,7 +275,7 @@ def update_subscription(
 def delete_subscription(
     sub_id: uuid.UUID, db: DB, user: Subscriber, keep_playlist: Annotated[bool, Query()] = True
 ) -> Response:
-    svc.delete_subscription(db, svc.get(db, user, sub_id), keep_playlist=keep_playlist)
+    svc.delete_subscription(db, svc.get(db, user, sub_id), keep_playlist=keep_playlist, actor=user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
