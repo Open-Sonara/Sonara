@@ -38,6 +38,10 @@ def _databases() -> set[str]:
         engine.dispose()
 
 
+def _never(*_args: Any, **_kwargs: Any) -> Any:
+    raise AssertionError("no database may be created")
+
+
 def _can_create() -> bool:
     return restore_tests.can_create_databases()[0]
 
@@ -87,7 +91,6 @@ def test_a_metadata_restore_test_runs_end_to_end_and_drops_its_database(
     destination = builtin_destination(db)
     policy = _policy(db, destination.id)
     point = make_point(db, destination, policy_id=policy.id)
-    before = _databases()
     r = admin.post(f"{API}/vault/restore-tests", json={"point_id": str(point.id), "scope": "metadata"})
     assert r.status_code == 202, r.text
     test_id = r.json()["test"]["id"]
@@ -97,7 +100,7 @@ def test_a_metadata_restore_test_runs_end_to_end_and_drops_its_database(
     test = db.get(VaultRestoreTest, uuid.UUID(test_id))
     assert test is not None and test.status == "passed", (test.checks, test.report)
     assert test.database_name and test.database_name.startswith("sonara_vault_test_")
-    assert _databases() == before  # dropped
+    assert test.database_name not in _databases()  # dropped (other test runs may share the server)
     for check in ("row_counts", "schema_at_head", "foreign_keys", "users_and_roles", "playlist_references",
                   "relationships", "configuration"):  # fmt: skip
         assert test.checks[check]["status"] == "passed", (check, test.checks[check])
@@ -138,7 +141,6 @@ def test_a_failing_check_fails_the_test_and_still_drops_the_database(
         return results
 
     monkeypatch.setattr(recovery_checks, "database_checks", broken)
-    before = _databases()
     restore_tests.start(db, point_id=point.id, scope="metadata", origin="manual", actor_id=None)
     db.commit()
     assert run_jobs_inline(dispatched) == ["completed"]
@@ -149,7 +151,7 @@ def test_a_failing_check_fails_the_test_and_still_drops_the_database(
     assert (
         seen and seen[0].startswith("sonara_vault_test_") and seen[0] != get_settings().resolved_database_url
     )
-    assert _databases() == before
+    assert seen[0] not in _databases()
     alert = db.scalar(select(VaultAlert).where(VaultAlert.kind == "restore_test_failed",
                                                VaultAlert.resolved_at.is_(None)))  # fmt: skip
     assert alert is not None and alert.subject_id == str(policy.id)
@@ -166,7 +168,7 @@ def test_without_createdb_the_test_is_not_available(
     point = make_point(db, destination)
     monkeypatch.setattr(restore_tests, "can_create_databases",
                         lambda: (False, False, "Sonara's database role can't create databases (CREATEDB)."))  # fmt: skip
-    before = _databases()
+    monkeypatch.setattr(restore_tests, "_create_database", _never)
     restore_tests.start(db, point_id=point.id, scope="metadata", origin="manual", actor_id=None)
     db.commit()
     assert run_jobs_inline(dispatched) == ["completed"]
@@ -174,7 +176,6 @@ def test_without_createdb_the_test_is_not_available(
     test = db.scalar(select(VaultRestoreTest).where(VaultRestoreTest.point_id == point.id))
     assert test is not None and test.status == "not_available"
     assert "CREATEDB" in test.report["error"] and test.database_name is None
-    assert _databases() == before
 
 
 def test_a_sample_media_test_restores_and_decodes_files(
