@@ -11,6 +11,8 @@ describe("background transfer settings", () => {
     expect(TRANSFER_KINDS.map((k) => k.kind)).toEqual(["replication", "migration", "scanning", "metadata", "fingerprinting", "analysis", "backups", "restores", "cache_warming"]);
     expect(TRANSFER_KINDS.find((k) => k.kind === "replication")?.options).toContain("max_jobs");
     expect(TRANSFER_KINDS.find((k) => k.kind === "metadata")?.options).toEqual(["mbps"]);
+    expect(TRANSFER_KINDS.find((k) => k.kind === "backups")?.options).toEqual(["mbps", "max_jobs", "window", "pause_streams"]);
+    expect(TRANSFER_KINDS.find((k) => k.kind === "restores")?.options).toEqual(["mbps"]);
   });
 
   it("keeps only kinds with limits", () => {

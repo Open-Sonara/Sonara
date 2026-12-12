@@ -12,7 +12,7 @@ export const TRANSFER_KINDS: { kind: TransferKind; label: string; description: s
   { kind: "metadata", label: "Metadata extraction", description: "Tags read from remote files while scanning.", options: ["mbps"] },
   { kind: "fingerprinting", label: "Fingerprinting and recognition", description: "Downloads of remote files to identify them.", options: ["mbps", "window", "pause_streams"] },
   { kind: "analysis", label: "Audio analysis and waveforms", description: "Downloads of remote files for analysis.", options: ["mbps", "window", "pause_streams"] },
-  { kind: "backups", label: "Backups", description: "Backups uploaded to a storage location.", options: ["mbps"] },
+  { kind: "backups", label: "Backups", description: "Backups uploaded to a storage location (Sonara Vault’s to local folders and shares too).", options: ["mbps", "max_jobs", "window", "pause_streams"] },
   { kind: "restores", label: "Restores from backups", description: "Downloads from backup destinations: restores, verification and restore tests (Sonara Vault).", options: ["mbps"] },
   { kind: "cache_warming", label: "Cache warming", description: "The cache’s prefetching and what it keeps when music is played.", options: ["mbps", "window", "pause_streams"] },
 ];
