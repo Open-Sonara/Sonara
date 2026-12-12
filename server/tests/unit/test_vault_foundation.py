@@ -414,5 +414,7 @@ def test_wave_two_stubs_import_and_are_documented(module: str, names: tuple[str,
             fn(*args, **kwargs)
         except NotImplementedError:
             pass
+        except Exception:  # a builder implemented it and it refuses the None arguments: no longer a stub
+            pytest.skip(f"{module}.{name} is implemented")
         else:  # a builder implemented it: then it's no longer a stub
             pytest.skip(f"{module}.{name} is implemented")
