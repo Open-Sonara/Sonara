@@ -663,8 +663,7 @@ def _run(job_id: uuid.UUID, worker_id: str | None = None) -> str:
     worker = (worker_id or socket.gethostname())[:128]
     session_factory = get_sessionmaker()
     with session_factory() as db:
-        cfg = settings(db)
-        if cfg.paused:
+        if _held(db):
             return "paused"
         db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
         limit = get_group(db, "background", BackgroundSettings).download_concurrency
@@ -768,10 +767,18 @@ def _dispatch_queued(db: Session, *, slots: int, idle_for: timedelta | None) -> 
     return len(jobs)
 
 
+def _held(db: Session) -> bool:
+    """Downloads don't start while paused or while the server is in Vault recovery mode (nothing missing is
+    re-acquired before an administrator approves production activation)."""
+    from sonara.services.vault import recovery_mode
+
+    return settings(db).paused or recovery_mode.is_active(db)
+
+
 def _start_next() -> None:
     """A download ended: start the next queued ones now rather than at the next reconciliation."""
     with get_sessionmaker()() as db:
-        if not settings(db).paused:
+        if not _held(db):
             _dispatch_queued(db, slots=_free_slots(db), idle_for=None)
         db.commit()
 
@@ -1337,7 +1344,7 @@ def reconcile(db: Session) -> int:
             job.state, job.heartbeat_at = "queued", now
             job.message = "Requeued after the worker stopped responding."
             dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
-    if not settings(db).paused:
+    if not _held(db):
         # Only as many as can start: sending every queued job just to have it wait for a slot again flooded the
         # worker log with "deferred". A finished download starts the next one itself (_start_next).
         db.flush()

@@ -393,6 +393,10 @@ def dispatch_pending(db: Session, now: datetime | None = None, *, limit: int = 5
         return 0
     if not settings.enabled:
         return 0
+    from sonara.services.vault import recovery_mode
+
+    if recovery_mode.is_active(db):  # Vault recovery mode: queued runs wait for production activation
+        return 0
     db.execute(select(func.pg_advisory_xact_lock(_START_LOCK)))
     running = db.scalar(select(func.count()).select_from(FlowExecution)
                         .where(FlowExecution.state == "running", FlowExecution.test.is_(False))) or 0  # fmt: skip
