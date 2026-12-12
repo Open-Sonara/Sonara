@@ -21,7 +21,7 @@ const getSettings = vi.fn();
 const putSettings = vi.fn();
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }), useAuth: () => ({ user: { id: "me", permissions }, features: null }) }));
 vi.mock("@/lib/quality/profiles", async (original) => {
   const actual = await original<typeof import("@/lib/quality/profiles")>();
   return {

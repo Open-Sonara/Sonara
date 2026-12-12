@@ -12,6 +12,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FlowVersionsDialog } from "@/components/vault/recovery/flow-versions";
+import { useVaultAccess } from "@/components/vault/recovery/shared";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { type FlowTestRequest, flowApi, flowKeys } from "@/lib/flow/api";
@@ -164,6 +166,9 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
   const [boxSelect, setBoxSelect] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Sonara Vault: published versions (compare, restore into the draft) need `vault.use`.
+  const vault = useVaultAccess();
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
   const [testRun, setTestRun] = useState<FlowExecution | null>(null);
   const [ruleDraft, setRuleDraft] = useState<RuleModel | null>(null);
@@ -854,6 +859,20 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
     }
   }, [autosave, id, queryClient, reset]);
 
+  /** After a version was restored into the draft: load it exactly like "Load the newer version". */
+  const loadRestored = useCallback(async () => {
+    try {
+      const latest = await flowApi.get(id);
+      const loaded = normalizeGraph(latest.draft);
+      queryClient.setQueryData(flowKeys.workflow(id), latest);
+      reset(loaded);
+      autosave.adopt(latest, loaded);
+      setValidation(null);
+    } catch (e) {
+      toast.error(errorMessage(e, "The version was restored, but the draft couldn’t be loaded. Reload the page."));
+    }
+  }, [autosave, id, queryClient, reset]);
+
   const keepMine = useCallback(async () => {
     try {
       if (await autosave.overwrite()) toast.success("Your version was saved");
@@ -1012,6 +1031,7 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
         ruleReason={ruleReading.reason}
         onEditAsRule={openRule}
         onShortcuts={() => setShortcutsOpen(true)}
+        onVersions={vault.use ? () => setVersionsOpen(true) : undefined}
         fullscreen={fullscreen}
         onFullscreen={() => void toggleFullscreen()}
       />
@@ -1141,6 +1161,16 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
       )}
 
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {versionsOpen && (
+        <FlowVersionsDialog
+          workflow={workflow}
+          open={versionsOpen}
+          onOpenChange={setVersionsOpen}
+          readOnly={readOnly}
+          beforeRestore={autosave.flush}
+          onRestored={loadRestored}
+        />
+      )}
       <WebhookTokensDialog tokens={tokens} labels={nodeLabels} onClose={() => setTokens([])} />
       {testOpen && <TestRunDialog open={testOpen} onOpenChange={setTestOpen} graph={graph} index={index} lists={lists} labels={labels} onLabel={onLabel} onRun={runTest} />}
       <Dialog open={ruleDraft !== null} onOpenChange={(o) => !o && setRuleDraft(null)}>

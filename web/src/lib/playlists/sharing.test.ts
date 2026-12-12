@@ -141,6 +141,16 @@ describe("activity sentences", () => {
     expect(say("cover_removed", {})).toBe("Zoey went back to the generated cover");
   });
 
+  it("says what a revision restore did (Sonara Vault)", () => {
+    expect(say("restored", { revision: 4, mode: "entries", count: 3 })).toBe("Zoey put back 3 tracks from revision 4");
+    expect(say("restored", { revision: 4, mode: "entries", count: 1 })).toBe("Zoey put back a track from revision 4");
+    expect(say("restored", { revision: 4, mode: "entries", count: 0 })).toBe("Zoey restored revision 4 (no tracks were missing)");
+    expect(say("restored", { revision: 2, mode: "replace", count: 5 })).toBe("Zoey restored revision 2 (5 tracks put back)");
+    expect(say("restored", { revision: 2, mode: "replace", count: 0 })).toBe("Zoey restored revision 2");
+    expect(say("restored", { revision: 7, mode: "duplicate", count: 12 }, sam, "s")).toBe("You made it from revision 7 of the original playlist");
+    expect(say("restored", {})).toBe("Zoey restored an earlier revision");
+  });
+
   it("handles deleted users and the signed-in user", () => {
     expect(say("description_changed", {}, null)).toBe("A former user changed the description");
     expect(say("tracks_added", { count: 1, tracks: [{ title: "Alpha" }] }, sam, "s")).toBe("You added a track — Alpha");

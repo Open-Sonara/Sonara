@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Eye, MoreHorizontal, PencilLine, Play, Plus, Route, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, History, MoreHorizontal, PencilLine, Play, Plus, Route, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -45,6 +45,8 @@ import {
 } from "@/lib/storage/rules";
 import type { ReplicaRole, RoutingRule, RuleAction, RuleField, RulePreview, RuleSchedule, StorageContentType, StorageLocation } from "@/lib/storage/types";
 import { formatBytes, formatRelativeTime } from "@/lib/utils/format";
+import { useCanSeeRevisions } from "@/components/vault/recovery/revisions-link";
+import { revisionsHref } from "@/lib/vault/revisions";
 import { ConditionEditor } from "./condition-editor";
 import { BackToStorage, ChoiceCards, DeleteSourceWarning, TierBadge, locationLabel, useStorageLocations } from "./storage-common";
 
@@ -57,6 +59,8 @@ function useRuleFields() {
 export function RulesPage() {
   const queryClient = useQueryClient();
   const router = useRouter();
+  // Sonara Vault: each rule's earlier settings (revisions kept before each change).
+  const canSeeHistory = useCanSeeRevisions();
   const rules = useQuery({ queryKey: storageKeys.rules, queryFn: storageApi.rules });
   const fields = useRuleFields();
   const locations = useStorageLocations();
@@ -170,6 +174,11 @@ export function RulesPage() {
                       {rule.action !== "place" && (
                         <DropdownMenuItem onSelect={() => run.mutate(rule)} disabled={run.isPending}>
                           <Play aria-hidden /> Run now
+                        </DropdownMenuItem>
+                      )}
+                      {canSeeHistory && (
+                        <DropdownMenuItem onSelect={() => router.push(revisionsHref("storage_rule", rule.id))}>
+                          <History aria-hidden /> History
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuSeparator />

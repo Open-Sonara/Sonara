@@ -42,6 +42,7 @@ import {
   TIER_KIND_LABELS,
 } from "@/lib/quality/profiles";
 import { qualityKeys } from "@/lib/quality/api";
+import { RevisionsLink } from "@/components/vault/recovery/revisions-link";
 import { ProfilePreview } from "./profile-preview";
 import { TierEditor } from "./tier-editor";
 
@@ -405,6 +406,7 @@ function ProfileForm({ profile, defaults, options, onDone, onCopy }: { profile: 
       <ProfilePreview settings={s} disabled={save.isPending} />
 
       <DialogFooter>
+        {profile && !readOnly && <RevisionsLink entityType="quality_profile" entityId={profile.id} what={`“${profile.name}”`} className="sm:mr-auto" />}
         <Button type="button" variant="outline" onClick={() => onDone(null)} disabled={save.isPending}>
           {readOnly ? "Close" : "Cancel"}
         </Button>

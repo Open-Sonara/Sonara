@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToneBadge } from "@/components/ui/tone-badge";
+import { RevisionsLink } from "@/components/vault/recovery/revisions-link";
 import { registryApi, themesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { ContrastReport, RegistryTheme, RegistryThemeInstall, Theme, ThemeCheckResult, ThemeComponents, ThemeRequirement } from "@/lib/api/types";
@@ -186,10 +187,11 @@ function InstalledTheme({ theme, defaults }: { theme: Theme; defaults: ThemeComp
       </div>
       <PartsSummary components={theme.components} defaults={defaults} quiet />
       <ThemeRequirements theme={theme} requires={requires} />
-      <div>
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           <ChevronDown className={cn("transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden /> Contrast report
         </Button>
+        <RevisionsLink entityType="theme" entityId={theme.id} what={theme.name} />
       </div>
       {open && <ContrastReportView contrast={theme.contrast} />}
       <ConfirmDialog
