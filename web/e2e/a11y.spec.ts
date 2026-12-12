@@ -289,6 +289,18 @@ for (const theme of ["dark", "light"] as const) {
           await page.unroute(quizRoute);
           await page.unroute(questionRoute);
 
+          // Phase 40: Sonara Vault's recovery pages.
+          for (const [path, name, testId] of [
+            ["/vault/explorer", "vault: explorer", "vault-explorer"],
+            ["/vault/restores", "vault: restores", "vault-restores"],
+            ["/vault/recycle-bin", "vault: recycle bin", "vault-recycle-bin"],
+            ["/vault/revisions", "vault: revisions", "vault-revisions"],
+            ["/vault/restore-tests", "vault: restore tests", "vault-restore-tests"],
+            ["/vault/recovery-mode", "vault: recovery mode", "vault-recovery-mode"],
+          ] as const) {
+            await visit(path, name, async () => void (await expect(page.getByTestId(testId)).toBeVisible()));
+          }
+
           // Dialogs.
           await page.goto(`/playlists/${playlist.id}`);
           await page.getByTestId("playlist-share").click();

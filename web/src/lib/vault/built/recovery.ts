@@ -4,10 +4,10 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  explorer: false,
-  recycleBin: false,
-  revisions: false,
-  restores: false,
-  restoreTests: false,
-  recoveryMode: false,
+  explorer: true,
+  recycleBin: true,
+  revisions: true,
+  restores: true,
+  restoreTests: true,
+  recoveryMode: true,
 } as const;
