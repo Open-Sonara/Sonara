@@ -342,6 +342,22 @@ def test_then_and_now_offers_later_releases_never_as_listened(nostalgia: dict[st
     assert "plays" not in watch["evidence"] and "played" not in watch["evidence"]["kinds"]
 
 
+def test_an_artist_journey_then_and_now_adds_their_later_releases(
+    nostalgia: dict[str, Any], db: Session
+) -> None:
+    """BR's journey ``then_and_now`` mode: the artist's most played recordings, then what they released after your
+    span with them (these recommendations, the artist's only)."""
+    from sonara.services.timemachine import artists
+
+    stone = nostalgia["lib"]["stone"]
+    modes = artists.journey(db, nostalgia["user"], stone.id)["modes"]
+    then = modes["history"][:10]
+    assert modes["then_and_now"][: len(then)] == then
+    later = modes["then_and_now"][len(then) :]
+    assert f"t:{nostalgia['comeback'].id}" in later  # released after your last listen, never played
+    assert not set(later) & set(modes["history"])
+
+
 def test_extended_memories_keep_versions_apart(nostalgia: dict[str, Any], db: Session) -> None:
     out = run(db, nostalgia["user"], "year:2022", "extended")
     by_title = {title_of(i): i for i in out["items"]}

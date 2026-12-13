@@ -522,6 +522,11 @@ def _share_item(item: dict[str, Any], redactions: dict[str, bool]) -> dict[str, 
             "evidence": _redact_evidence(item.get("evidence") or {}, redactions)}  # fmt: skip
 
 
+def _share_album(album: dict[str, Any]) -> dict[str, Any]:
+    """An album as a share names it: ``album_id`` (recipients see it through their own restrictions)."""
+    return {"album_id": album["id"], "title": album["title"], "artist": album["artist"]}
+
+
 def _share_counts(group: dict[str, Any], redactions: dict[str, bool]) -> dict[str, Any]:
     out: dict[str, Any] = {"plays": group["plays"], "recordings": group["recordings"]}
     if not redactions.get("durations"):
@@ -566,11 +571,13 @@ def _share(
                       "items": [_share_item(i, redactions) for i in y["exact"]["items"]]},
             "nearby": {"from": nearby["from"], "to": nearby["to"], **_share_counts(nearby, redactions),
                        "items": [_share_item(i, redactions) for i in nearby["items"]]} if nearby else None,
-            "albums": y["albums"], "artists": [{"artist_id": a["artist_id"], "name": a["name"]} for a in y["artists"]],
+            "albums": [_share_album(a) for a in y["albums"]],
+            "artists": [{"artist_id": a["artist_id"], "name": a["name"]} for a in y["artists"]],
             "sessions": [_share_session(s, redactions) for s in y["sessions"]],
             "playlists": [{"name": p["name"], "created": p["created"], "changes": p["changes"]} for p in y["playlists"]],
             "favorites": {"items": [_share_item(i, redactions) for i in y["favorites"]["items"]],
-                          "albums": y["favorites"]["albums"], "artists": y["favorites"]["artists"]},
+                          "albums": [_share_album(a) for a in y["favorites"]["albums"]],
+                          "artists": [{"artist_id": a["id"], "name": a["name"]} for a in y["favorites"]["artists"]]},
         })  # fmt: skip
     return {"kind": "on_this_day", "day": found["day"], "years": years,
             "warnings": [w["code"] for w in found["warnings"]]}  # fmt: skip

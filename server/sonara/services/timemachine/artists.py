@@ -9,7 +9,9 @@ known listen, plays per month over the artist's span, top recordings and albums,
 with how they changed, the version types played, forgotten favorites of the artist, Watch releases after the last
 known play (labelled: the person hasn't listened to them), and the artist's release chronology beside the person's
 discovery chronology (first known listen per album). ``modes`` lists recording keys for BM's ``artist_journey``
-strategy (``history``, ``introduction``, ``favorite_era``, ``forgotten``). Shared as subject ``artist_journey``.
+strategy (``history``, ``introduction``, ``favorite_era``, ``forgotten``, ``then_and_now``: your most played of theirs,
+then what they released after your span with them, from BE's ``then_and_now`` recommendations). Shared as subject
+``artist_journey``.
 """
 
 from __future__ import annotations
@@ -115,7 +117,8 @@ def _build(db: Session, user: User, artist: Artist) -> dict[str, Any]:
                             "timeline": [], "top_recordings": [], "top_albums": [], "peak_quarter": None,
                             "years": [], "version_types": [], "forgotten": [], "releases_after_last_listen": [],
                             "release_chronology": [], "discovery_chronology": [],
-                            "modes": {"history": [], "introduction": [], "favorite_era": [], "forgotten": []}}  # fmt: skip
+                            "modes": {"history": [], "introduction": [], "favorite_era": [], "forgotten": [],
+                                      "then_and_now": []}}  # fmt: skip
     if not totals:
         return {**base, "_rows": {}}
     played = sorted(totals.values(), key=lambda r: (r.first_at, r.key))
@@ -219,7 +222,8 @@ def _build(db: Session, user: User, artist: Artist) -> dict[str, Any]:
         "discovery_chronology": [{"id": a["id"], "title": a["title"], "first_known_listen": a["first_known_listen"]}
                                  for a in discovery_order],
         "modes": {"history": [r.key for r in played], "introduction": [r.key for r in played[:INTRODUCTION]],
-                  "favorite_era": era_keys, "forgotten": [f.recording_key for f in forgotten]},
+                  "favorite_era": era_keys, "forgotten": [f.recording_key for f in forgotten],
+                  "then_and_now": _then_and_now(db, user, sc, artist, (first_day, last_day), by_plays)},
         "_rows": {"top": by_plays[:TOP], "forgotten": forgotten},
     }  # fmt: skip
 
@@ -238,6 +242,19 @@ def _releases_after(
              "date_precision": r.date_precision, "primary_type": r.primary_type, "lifecycle": r.lifecycle,
              "album_id": str(r.album_id) if r.album_id else None, "listened": False,
              "label": "Released after your last known listen"} for r in page.items]  # fmt: skip
+
+
+def _then_and_now(db: Session, user: User, sc: HistoryScope, artist: Artist, span: tuple[date, date],
+                  played: list[RecordingRow]) -> list[str]:  # fmt: skip
+    """``then_and_now``: the artist's recordings you played most over your span with them, then what the artist
+    released after it (BE's ``then_and_now`` recommendations for that span, the artist's only)."""
+    from sonara.services.timemachine import periods, recommend
+
+    then = [r.key for r in played[:TOP]]
+    within = periods.resolve(db, sc, f"range:{span[0].isoformat()}..{span[1].isoformat()}")
+    later = [row.key for row in recommend.for_period(db, user, within, "then_and_now", limit=TOP * 5)
+             if row.evidence.get("artist_id") == str(artist.id) and row.key not in then]  # fmt: skip
+    return then + later[:TOP]
 
 
 def journey(db: Session, user: User, artist_id: uuid.UUID) -> dict[str, Any]:
@@ -279,12 +296,20 @@ def share_snapshot(db: Session, user: User, subject_id: uuid.UUID | None, redact
     labels = {t: (title, album) for t, title, album in db.execute(
         select(table.c.id, table.c.title, albums.c.title).outerjoin(albums, albums.c.id == table.c.album_id)
         .where(in_values(table.c.id, [r.track_id for r in top if r.track_id])))} if top else {}  # fmt: skip
-    data["top_recordings"] = [{"title": labels.get(r.track_id, (r.title, r.album))[0], "artist": artist.name,
+    data["top_recordings"] = [{"track_id": str(r.track_id) if r.track_id else None,
+                               "title": labels.get(r.track_id, (r.title, r.album))[0], "artist": artist.name,
                                "album": labels.get(r.track_id, (r.title, r.album))[1], "plays": r.plays,
                                "listened_ms": r.listened_ms} for r in top]  # fmt: skip
-    data["forgotten"] = [{"title": f.title, "artist": f.artist} for f in (rows.get("forgotten") or [])]
+    data["forgotten"] = [{"track_id": str(f.track_id) if f.track_id else None, "title": f.title, "artist": f.artist}
+                         for f in (rows.get("forgotten") or [])]  # fmt: skip
     last = data["last_known_listen"]
-    data["releases_after_last_listen"] = _releases_after(db, user, artist.id, last["day"] if last else None)
+    # the artist's releases are theirs: a recipient who can't access the artist doesn't see them either
+    data["releases_after_last_listen"] = [{**r, "artist_id": str(artist.id)} for r in _releases_after(
+        db, user, artist.id, last["day"] if last else None)]  # fmt: skip
+    # library ids by the keys recipients' restrictions are checked by (the artist itself, its albums)
+    data["artist"] = {**data["artist"], "artist_id": str(artist.id)}
+    for album in (*data["top_albums"], *data["release_chronology"], *data["discovery_chronology"]):
+        album["album_id"] = album["id"]
     for key in ("first_known_listen", "last_known_listen"):
         if data.get(key):
             data[key] = {k: v for k, v in data[key].items() if k != "recording_key"}

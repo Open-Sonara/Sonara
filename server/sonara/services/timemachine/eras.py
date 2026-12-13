@@ -546,8 +546,15 @@ def _share(
     durations = not redactions.get("durations", True)
 
     def top(name: str) -> list[dict[str, Any]]:
-        return [{"label": i.get("label"), "share": i.get("share")} for i in (sig.get(name) or {}).get("items", [])
-                if i.get("label")]  # fmt: skip
+        return [{"label": i.get("label"), "share": i.get("share"),
+                 **({"artist_id": i.get("key")} if name == "top_artists" else {})}
+                for i in (sig.get(name) or {}).get("items", []) if i.get("label")]  # fmt: skip
+
+    # the summary's "Top artist" names the first of the top artists: recipients check it like the list
+    top_artists: list[dict[str, Any]] = list((sig.get("top_artists") or {}).get("items") or [])
+    first_artist = top_artists[0].get("key") if top_artists else None
+    summary = [{**s, "artist_id": first_artist} if s.get("signal") == "top_artists" and first_artist else s
+               for s in sig.get("summary", [])]  # fmt: skip
 
     recordings = []
     for item in statistics["top"]["recordings"]:
@@ -565,7 +572,7 @@ def _share(
         "description": None if redactions.get("notes", True) else era.description,
         "origin": era.origin, "plays": statistics["totals"]["plays"],
         "listened_ms": statistics["totals"]["listened_ms"] if durations else None,
-        "summary": list(sig.get("summary", [])),
+        "summary": summary,
         "top_artists": top("top_artists"), "genres": top("genres"), "release_decades": top("release_decades"),
         "recordings": recordings,
     }  # fmt: skip
