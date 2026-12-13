@@ -9,6 +9,7 @@
  * Nothing animates when the system or Sonara's theme asks for less movement. `GridTable` is the same data as a table.
  */
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { chapterColor } from "@/lib/timemachine/chapters";
 import { countLabel, formatListening } from "@/lib/timemachine/format";
 import { scrollOptions } from "@/lib/timemachine/motion";
 import { BUCKET_STATE_LABELS, findCell, type Grid, type GridCell, gridCells, markerText, moveInGrid, STATE_ORDER, type TimelinePlace } from "@/lib/timemachine/timeline";
@@ -140,7 +141,14 @@ export function HeatGrid({ grid, corner, selected, onSelect, onOpen, reducedMoti
                     <span className="sr-only">{cell.label}</span>
                     <span aria-hidden>{cell.text}</span>
                     {cell.points.length > 0 && <span aria-hidden className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-chart-4" />}
-                    {cell.overlays.length > 0 && <span aria-hidden className="absolute inset-x-1 bottom-0.5 h-0.5 rounded-full bg-chart-2" />}
+                    {cell.overlays.length > 0 && (
+                      <span aria-hidden className="absolute inset-x-1 bottom-0.5 flex h-0.5 gap-px overflow-hidden rounded-full">
+                        {cell.overlays.slice(0, 3).map((o, i) => (
+                          // a life chapter in its own colour (as on its page), an era in the eras' colour
+                          <span key={`${o.kind}-${o.id ?? i}`} className={cn("h-full flex-1", !(o.kind === "chapter" && o.id) && "bg-chart-2")} style={o.kind === "chapter" && o.id ? { background: chapterColor(o.id) } : undefined} />
+                        ))}
+                      </span>
+                    )}
                   </td>
                 );
               })}
@@ -182,7 +190,7 @@ export function GridLegend({ states, showMarkers }: { states: readonly BucketSta
             <span aria-hidden className="relative size-3.5 rounded-sm border border-border">
               <span className="absolute inset-x-0.5 bottom-0.5 h-0.5 rounded-full bg-chart-2" />
             </span>
-            In an era or life chapter
+            In an era or a life chapter (each chapter in its own colour)
           </li>
         </>
       )}

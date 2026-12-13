@@ -25,6 +25,7 @@ import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
+import { chapterColor } from "@/lib/timemachine/chapters";
 import { countLabel } from "@/lib/timemachine/format";
 import { useReducedMotion } from "@/lib/timemachine/motion";
 import {
@@ -146,6 +147,7 @@ function MarkerList({ markers, grid, onPick }: { markers: TimelineMarker[]; grid
     const cell = cells.find((c) => c.start <= m.day && c.end >= m.day && c.spec === c.key);
     return (
       <li key={`${m.kind}-${m.id ?? i}-${m.day}`} className="flex flex-wrap items-baseline gap-x-2">
+        {m.kind === "chapter" && m.id && <span aria-hidden className="inline-block size-2.5 shrink-0 self-center rounded-full" style={{ background: chapterColor(m.id) }} />}
         {cell ? (
           <button type="button" className="text-left underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none" onClick={() => onPick(cell)}>
             {markerText(m)}
