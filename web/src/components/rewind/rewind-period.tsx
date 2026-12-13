@@ -29,6 +29,8 @@ import { RewindWatchInsights } from "@/components/watch/automation/rewind-watch"
 import { CoverageNote } from "@/components/stats/coverage-note";
 import { SharePanel } from "./share-panel";
 import { Story } from "./story";
+import { HistoricalRewindLink } from "@/components/timemachine/rewind/historical-rewind-link";
+import { MilestonesCard } from "@/components/timemachine/rewind/milestones-card";
 
 function PlaylistRow({ period, playlist, canSave }: { period: string; playlist: RewindPlaylist; canSave: boolean }) {
   const router = useRouter();
@@ -135,6 +137,7 @@ function ReportHeader({ report, title, onRegenerate, regenerating }: { report: R
               <RefreshCw aria-hidden /> {regenerating ? "Regenerating…" : "Regenerate"}
             </Button>
           )}
+          <HistoricalRewindLink />
         </>
       }
     />
@@ -218,6 +221,7 @@ export function RewindPeriodView({ period }: { period: string }) {
       ) : (
         <>
           <Story slides={slides} report={r} title={`Your Rewind: ${title}`} />
+          <MilestonesCard report={r} />
           {r.personality_hidden && (
             <p className="-mt-3 text-sm text-muted-foreground" data-testid="rewind-personality-hidden">
               Your listening personality is hidden.{" "}

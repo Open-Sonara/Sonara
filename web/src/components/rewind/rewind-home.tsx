@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/layout/page-header";
+import { HistoricalRewindLink } from "@/components/timemachine/rewind/historical-rewind-link";
 import { useSavePreferences } from "@/components/settings/use-preferences";
 import { Button } from "@/components/ui/button";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
@@ -527,6 +528,7 @@ export function RewindHome() {
         title="Rewind"
         description="Your listening on this server, told as a story: for a week, month, quarter, year, all time or any range. Only you can see it, and nobody is compared with anyone."
         className="pb-0"
+        actions={<HistoricalRewindLink />}
       />
       <TimeZoneOffer />
       <PeriodPicker />

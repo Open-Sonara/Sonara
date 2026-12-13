@@ -12,6 +12,7 @@ import { ArtistWatchPanel } from "@/components/watch/artist/artist-watch-panel";
 import { ActivityFeed } from "@/components/watch/center/activity";
 import { ModuleFields } from "@/components/modules/extension-surfaces";
 import { ModuleSlot } from "@/components/modules/slots";
+import { ArtistHistoryLink } from "@/components/timemachine/artists/artist-history-link";
 import { headerArt } from "@/lib/theme/header-art";
 import { useState } from "react";
 import { ArtistDiscography } from "@/components/collections/discography";
@@ -126,6 +127,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
               <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => void startRadio("artist", artist.id, artist.name)} disabled={artist.track_count === 0}>
                 <Radio aria-hidden /> Start radio
               </Button>
+              <ArtistHistoryLink artistId={artist.id} />
               {canEdit && (
                 <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
                   <PencilLine aria-hidden /> Edit artist
