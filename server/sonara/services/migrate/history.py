@@ -14,7 +14,9 @@ How a batch is written (:func:`write_listens`, at most ``migration.batch_size`` 
    migration never adds a play twice. An earlier unmatched play whose recording now resolves is linked to its track.
 3. The rest are resolved through ``identity.resolve`` once per distinct recording (unavailable until identity
    matching is built: every play is then kept unmatched, with its names and a reference recording when references
-   are built, never a guessed match).
+   are built, never a guessed match). A single close match that nothing corroborates (a Spotify history names no
+   lengths) keeps the mapping state ``review``, but when the catalog resolves its reference recording to that same
+   library track, the reference records it and the plays are linked at the end of the pass (:func:`_library_has`).
 4. :func:`dedupe.find` looks for the same play from another source (or played in Sonara): a one-to-one match gets a
    provenance row on the existing event instead of a new event (``merged``); an ambiguous one is kept separate, and
    with the plan's ``ambiguous: review`` option also put in the review queue. With ``already_contains`` naming
@@ -383,7 +385,32 @@ def _match(ctx: StageContext, items: list[_Item], options: HistoryOptions) -> No
             continue
         if item.key not in references:
             references[item.key] = _reference(ctx.db, item.record.track, state)
+            if resolution is not None:
+                _library_has(ctx.db, references[item.key], resolution)
         item.external_recording_id = references[item.key]
+
+
+def _library_has(db: Session, recording_id: uuid.UUID | None, resolution: Any) -> None:
+    """A single close match that nothing corroborates (``review`` with one candidate in the automatic band: a
+    Spotify history names no lengths): when the reference recording is that library track by the catalog's own
+    same-version resolution (``external_discovery.engine.match_local``, which Discover and playlist slots use), the
+    reference records it (``local_track_id``), as the scheduled reconcile does for tracks that arrive, and
+    :func:`finish` links the plays at the end of the import. The mapping keeps the state ``review``; two close
+    candidates, or a reference the catalog resolves elsewhere, leave the plays unmatched."""
+    if recording_id is None or resolution.state != "review":
+        return
+    close = [c for c in resolution.candidates or [] if c.get("state") in ("high_confidence", "review")]
+    if len(close) != 1 or close[0].get("state") != "review" or not close[0].get("track_id"):
+        return
+    from sonara.models import ExternalRecording
+    from sonara.services.external_discovery import engine as ext
+
+    rec = db.get(ExternalRecording, recording_id)
+    if rec is None or rec.local_track_id is not None:
+        return
+    found = ext.match_local(db, rec)
+    if found is not None and str(found) == str(close[0]["track_id"]):
+        rec.local_track_id, rec.matched_at = found, utcnow()
 
 
 def _relink(db: Session, user_id: uuid.UUID, items: list[_Item],

@@ -589,6 +589,51 @@ def test_references_reconcile_slots_history_and_mappings(lib: dict[str, Any], db
     assert mapping is not None and (mapping.state, mapping.dest_id) == ("high", track.id)
 
 
+def test_history_links_a_single_uncorroborated_close_match_at_the_end_of_the_import(
+    lib: dict[str, Any], db: Session
+) -> None:
+    """A streaming history names no lengths, so a play of a library recording is a close match nothing corroborates
+    (``review``): its reference recording is that track by the catalog's same-version resolution, so the plays are
+    linked when the person's pass ends rather than when the track is next added; the mapping stays in review. A song
+    the library has twice stays unmatched."""
+    from datetime import timedelta
+
+    from sonara.services.migrate import history
+    from sonara.services.migrate.records import ListenRecord
+
+    admin = _user(db)
+    band = _artist(db, "Aurora Fields")
+    lanterns = _album(db, "Lanterns", band)
+    glasshouse = _track(db, lib, "Glasshouse", artist=band, album=lanterns, number=1)
+    _track(db, lib, "Twin", artist=band, album=lanterns, number=2)
+    _track(db, lib, "Twin", artist=band, album=_album(db, "Elsewhere", band), number=1)
+    source = _source(db, admin)
+    job = _job(db, admin, source, ("history",))
+    ctx = _ctx(db, job, "history")
+    at = utcnow().replace(microsecond=0) - timedelta(days=400)
+    plays = [("Glasshouse", "Lanterns"), ("Glasshouse", "Lanterns"), ("Twin", None)]
+    records = [ListenRecord(source_event_id=f"play-{n}", started_at=at + timedelta(days=n), played_ms=180_000,
+                            track=TrackRecord(source_id=f"name:aurora fields|{title.lower()}", title=title,
+                                              artists=["Aurora Fields"], album=album))
+               for n, (title, album) in enumerate(plays)]  # fmt: skip
+    result = history.write_listens(ctx, records)
+    assert (result.imported, result.matched) == (3, 0)
+    close = mappings.get(db, source.id, "track", "name:aurora fields|glasshouse")
+    assert close is not None and (close.state, close.dest_id) == ("review", None)
+    history.finish(ctx)
+    events = list(db.scalars(select(ListeningEvent).where(ListeningEvent.migration_job_id == job.id)))
+    linked = {e.external_recording_id: e.track_id for e in events}
+    ref = db.get(
+        ExternalRecording, next(e.external_recording_id for e in events if e.title_snapshot == "Glasshouse")
+    )
+    assert ref is not None and ref.local_track_id == glasshouse.id
+    assert sorted((e.title_snapshot, e.track_id == glasshouse.id) for e in events) == [
+        ("Glasshouse", True), ("Glasshouse", True), ("Twin", False)]  # fmt: skip
+    assert next(e.track_id for e in events if e.title_snapshot == "Twin") is None and len(linked) == 2
+    db.refresh(close)
+    assert (close.state, close.dest_id) == ("review", None)
+
+
 # --- corrections and duplicates -------------------------------------------------------------------------------------
 
 
