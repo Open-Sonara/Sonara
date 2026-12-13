@@ -674,7 +674,7 @@ def test_imported_history_preference_applies_to_statistics_rewind_and_readers(
 
     prefs = admin.get(f"{API}/me/history/imported").json()
     assert prefs["preferences"] == {"statistics": True, "rewind": True, "recommendations": True,
-                                    "excluded_source_ids": []}  # fmt: skip
+                                    "timemachine": True, "excluded_source_ids": []}  # fmt: skip
     assert {(s["name"], s["events"], s["excluded"]) for s in prefs["sources"]} == {
         ("One", 4, False),
         ("Two", 3, False),
@@ -742,6 +742,41 @@ def test_years_before_2000_have_statistics_and_rewind(
     assert "1985" in json.dumps(admin.get(f"{API}/rewind/periods").json())
     assert admin.get(f"{API}/statistics/overview", params={"range": "all", "year": 1969}).status_code == 422
     assert admin.get(f"{API}/rewind/1969").status_code == 422
+
+
+def test_imports_mark_time_machine_months_and_queue_one_rebuild(
+    lib: dict[str, Any], db: Session, feed: dict[str, Any], dispatched: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """Phase 41: an import marks the months its plays land in (per batch, widened by a day) and queues one
+    ``aggregate`` job when it ends; the rebuilt rollups answer like the raw events."""
+    from sonara.models import TimeMachineDirty
+    from sonara.services.timemachine import aggregates as timemachine_aggregates
+    from sonara.services.timemachine import history as timemachine_history
+    from tests.timemachine_helpers import run_jobs_inline
+
+    user, teardrop = lib["user"], lib["tracks"]["Teardrop"]
+    native(db, user.id, teardrop, datetime(2025, 1, 10, 12, tzinfo=UTC))
+    db.commit()
+    timemachine_aggregates.rebuild_now(db, user)
+    dispatched.clear()
+    feed["tm"] = [listen("Teardrop", datetime(2025, 3, 10, 12, tzinfo=UTC)),
+                  listen("Teardrop", datetime(2025, 7, 1, 12, tzinfo=UTC))]  # fmt: skip
+    src = source(db, user, "history_feed", "tm", name="Diary")
+    db.commit()
+    run(db, user, history_plan(db, user, src))
+    marked = set(db.scalars(select(TimeMachineDirty.month).where(TimeMachineDirty.user_id == user.id)))
+    # the batches mark the plays' months; the end of the import marks the job's whole (UTC) months, widened
+    assert (
+        {datetime(2025, m, 1).date() for m in (3, 7)}
+        <= marked
+        <= {datetime(2025, m, 1).date() for m in range(2, 9)}
+    )
+    assert sum(1 for name, _ in dispatched if name == "timemachine.job") == 1
+    assert run_jobs_inline(dispatched) == ["completed"]
+    assert not set(db.scalars(select(TimeMachineDirty.month).where(TimeMachineDirty.user_id == user.id)))
+    sc = timemachine_history.scope(db, user, ensure=False)
+    rows = timemachine_history.recordings(db, sc, datetime(2025, 1, 1).date(), datetime(2025, 12, 31).date())
+    assert [(r.key, r.plays) for r in rows] == [(f"t:{teardrop}", 3)]
 
 
 # --- large imports: bounded memory, batched work ----------------------------------------------------------------

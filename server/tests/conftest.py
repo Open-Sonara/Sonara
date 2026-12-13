@@ -158,6 +158,14 @@ def _forget_vault_settings() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_timemachine_settings() -> None:
+    """The ``timemachine`` settings group is cached per process for 5 s; a test that changes it mustn't leak."""
+    from sonara.services.timemachine import config
+
+    config.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _forget_module_directories() -> None:
     """Module directories set on the page are cached per process: each test reads its own."""
     from sonara.services.modules import directory_settings

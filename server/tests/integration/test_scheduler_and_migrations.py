@@ -85,6 +85,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "storage.usage_flush",
         "storage.usage_refresh",
         "storage.variants",
+        "timemachine.tick",
         "vault.maintenance",
         "versions.detect",
         "videos.scan",
@@ -122,6 +123,9 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     # Phase 40: Sonara Vault's daily maintenance pass (each step is cheap while the Vault is unused)
     vault_maintenance = by_name["vault.maintenance"]
     assert (vault_maintenance.interval_seconds, vault_maintenance.enabled) == (86400, True)
+    # Phase 41: Time Machine's hourly tick (one schedule for everyone; one indexed lookup while nothing needs work)
+    tick = by_name["timemachine.tick"]
+    assert (tick.interval_seconds, tick.enabled) == (3600, True)
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:
