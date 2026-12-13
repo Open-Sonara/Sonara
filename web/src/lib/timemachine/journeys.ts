@@ -128,7 +128,7 @@ export const JOURNEY_MODES: { mode: JourneyMode; label: string; description: str
   { mode: "introduction", label: "The songs that introduced me", description: "Their recordings in the order you first listened to them." },
   { mode: "favorite_era", label: "My favorite era of this artist", description: "What you played most in your busiest three months with them." },
   { mode: "forgotten", label: "Forgotten recordings", description: "Their recordings you played a lot and not for a long time." },
-  { mode: "then_and_now", label: "Then and now", description: "What you played then, with suggestions from their recordings next to it." },
+  { mode: "then_and_now", label: "Then and now", description: "Your most played of theirs from your first year with them and the last 90 days, then what they released later, as suggestions." },
 ];
 
 /** Bars for the monthly timeline: each month's share of the busiest month (0–1). */

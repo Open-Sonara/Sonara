@@ -112,6 +112,7 @@ describe("references", () => {
     expect(referenceHref(ref({ kind: "chapter", target_id: "c1" }), { eras: false, chapters: true })).toBe("/time-machine/chapters/c1");
     expect(referenceHref(ref({ status: "gone" }), { eras: true, chapters: true })).toBeNull();
     expect(referenceDetail(ref({ kind: "session", data: { plays: 12, approximate: true } }))).toBe("12 plays · approximate times · reconstructed from your plays");
+    expect(referenceDetail(ref({ kind: "session", data: { plays: 3, sources: ["Played in Sonara", "Last.fm"] } }))).toBe("3 plays · from Played in Sonara, Last.fm · reconstructed from your plays");
   });
 });
 

@@ -45,12 +45,16 @@ export function strategyLabel(value: string): string {
   return (STRATEGY_LABELS as Record<string, string>)[value] ?? value;
 }
 
-export const JOURNEYS: { value: Journey; label: string }[] = [
-  { value: "history", label: "Your most played by them" },
-  { value: "introduction", label: "Your first known listens of them, in order" },
-  { value: "favorite_era", label: "Your busiest quarter with them" },
-  { value: "forgotten", label: "Their recordings you haven’t played for a long time" },
-  { value: "then_and_now", label: "Then and now: their later releases, as suggestions" },
+export const JOURNEYS: { value: Journey; label: string; description: string }[] = [
+  { value: "history", label: "Your most played by them", description: "Everything of theirs you played in the periods, most played first." },
+  { value: "introduction", label: "Your first known listens of them, in order", description: "Their recordings in the order you first listened to them." },
+  { value: "favorite_era", label: "Your busiest quarter with them", description: "What you played most in your busiest three months with them." },
+  { value: "forgotten", label: "Their recordings you haven’t played for a long time", description: "Their recordings you played a lot and not for a long time." },
+  {
+    value: "then_and_now",
+    label: "Then and now: their later releases, as suggestions",
+    description: "Your most played of theirs in the periods (none chosen: your first year with them and the last 90 days), then what they released later, as suggestions.",
+  },
 ];
 
 export type Journey = "history" | "introduction" | "favorite_era" | "forgotten" | "then_and_now";

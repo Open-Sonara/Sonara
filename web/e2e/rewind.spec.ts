@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { CARD_TYPES } from "../src/lib/rewind/card-types";
 import { login } from "./helpers";
 
 /**
@@ -51,7 +52,9 @@ test.describe("rewind", () => {
       await expect(page.getByText("Not enough listening yet")).toBeVisible();
       return;
     }
-    const expected = report.cards.filter((c) => !("track" in c) || (c as { track: unknown }).track).length + (report.personality ? 1 : 0);
+    // the story's slides: the card types it draws (not the milestones, collections or quality cards shown below it)
+    const drawn = new Set<string>(CARD_TYPES);
+    const expected = report.cards.filter((c) => drawn.has(c.type) && (!("track" in c) || (c as { track: unknown }).track)).length + (report.personality ? 1 : 0);
     await expect(page.getByTestId("rewind-dot")).toHaveCount(expected);
     const slide = page.getByTestId("rewind-slide");
     await expect(slide.getByRole("heading", { level: 2 })).toHaveText("Listening time");

@@ -1,14 +1,17 @@
 /**
  * Sonara Time Machine (Phase 41), W3: how a share snapshot reads. Snapshots are frozen JSON the server built for each
- * subject (`services/timemachine/*` `_share`/`share_snapshot`), already redacted; recipients get them with what their
- * own restrictions hide replaced by `{ hidden: true, label: "A recording you can't access" }`. `snapshotModel` turns
+ * subject (`services/timemachine/*` `_share`/`share_snapshot`), already redacted. Library things are named by
+ * `track_id`, `album_id`, `artist_id` (or a nested `track`/`album`/`artist` with an `id`) and songs by `composition_id`;
+ * recipients get what their own restrictions hide replaced by `{ hidden: true, label: "A recording you can't access" }`
+ * (keeping only its `type`/`kind`/`position` and numbers: never a title), the whole snapshot too when its subject is
+ * hidden (an artist journey of an artist they can't see). `snapshotModel` turns
  * any of them into one plain model (title, dates, facts, lists) that both the share preview and "Shared with me" show,
  * so the owner sees exactly what recipients see, and that the image card is drawn from. Unknown fields are ignored;
  * nothing here invents a value the snapshot doesn't carry.
  * Not desktop-synced; no `next/*` imports.
  */
 import { COVERAGE_STATE_LABELS, isCoverageState } from "./coverage";
-import { countLabel, formatDay, formatListening } from "./format";
+import { countLabel, formatDay, formatInstantDay, formatListening } from "./format";
 import { subjectLabel, type Snapshot } from "./shares";
 
 export interface SnapshotRow {
@@ -68,11 +71,10 @@ export function snapshotDate(value: unknown): string | null {
   const text = str(value);
   if (!text) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return formatDay(text, "long");
-  let m = /^(\d{4})-(\d{2})$/.exec(text);
+  const m = /^(\d{4})-(\d{2})$/.exec(text);
   if (m) return `${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
   if (/^\d{4}$/.test(text)) return text;
-  m = /^(\d{4}-\d{2}-\d{2})T/.exec(text);
-  if (m) return formatDay(m[1], "long");
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) return formatInstantDay(text, "long");
   return text;
 }
 
@@ -107,9 +109,12 @@ function joined(parts: (string | null | undefined | false)[]): string | null {
   return kept.length ? kept.join(" · ") : null;
 }
 
-/** A row for a node that may be hidden from the recipient. */
-function row(node: Json, label: string | null, detail: string | null): SnapshotRow {
-  if (node.hidden === true) return { label: str(node.label) ?? "Something you can’t access", detail: null, hidden: true };
+/**
+ * A row for a node that may be hidden from the recipient: then it reads the server's label ("A recording you can't
+ * access") and only `hiddenDetail`, built from what a hidden node keeps (its type, its numbers).
+ */
+function row(node: Json, label: string | null, detail: string | null, hiddenDetail: string | null = null): SnapshotRow {
+  if (node.hidden === true) return { label: str(node.label) ?? "Something you can’t access", detail: hiddenDetail, hidden: true };
   return { label: label ?? "Untitled", detail, hidden: false };
 }
 
@@ -158,7 +163,9 @@ function memoryRef(ref: Json): SnapshotRow {
   else if (kind === "era" || kind === "chapter") when = snapshotSpan(ref.start_day, ref.end_day);
   else if (kind === "session") when = snapshotDate(ref.day);
   const label = kind === "range" ? when ?? "Dates" : str(ref.label) ?? what;
-  return row(ref, label, joined([what, kind === "range" ? null : when, str(ref.subtitle), gone]));
+  // a session's sources are the names they had then ("Played in Sonara", an imported source's name)
+  const sources = kind === "session" && Array.isArray(ref.sources) ? ref.sources.filter((s): s is string => typeof s === "string" && s.length > 0) : [];
+  return row(ref, label, joined([what, kind === "range" ? null : when, str(ref.subtitle), sources.length ? `From ${sources.join(", ")}` : null, gone]));
 }
 
 function memoryModel(s: Json, title: string): Partial<SnapshotModel> {
@@ -174,7 +181,10 @@ function memoryModel(s: Json, title: string): Partial<SnapshotModel> {
 }
 
 function named(items: unknown): SnapshotRow[] {
-  return arr(items).map((i) => row(i, str(i.label), percentText(i.share) ? `${percentText(i.share)} of plays` : null));
+  return arr(items).map((i) => {
+    const share = percentText(i.share) ? `${percentText(i.share)} of plays` : null;
+    return row(i, str(i.label), share, share);
+  });
 }
 
 function eraModel(s: Json, title: string): Partial<SnapshotModel> {
@@ -322,11 +332,19 @@ function rewindModel(s: Json, title: string): Partial<SnapshotModel> {
   const ms = num(totals.listening_ms);
   if (ms !== null) facts.push({ label: "Listening time", value: formatListening(ms) });
   const tops: SnapshotRow[] = [];
+  const what: Record<string, string> = { top_track: "Top recording", top_artist: "Top artist", top_album: "Top album", top_genre: "Top genre", top_composition: "Top song" };
   for (const card of arr(s.cards)) {
+    const type = typeof card.type === "string" ? card.type : "";
+    if (!what[type]) continue;
+    const detail = joined([what[type], plays(card.plays)]);
+    // a card the recipient can't access keeps its type and numbers (never its title)
+    if (card.hidden === true) {
+      tops.push(row(card, null, null, detail));
+      continue;
+    }
     const thing = obj(card.track) ?? obj(card.artist) ?? obj(card.album);
-    const label = card.type === "top_genre" ? str(card.genre) : thing ? str(thing.title) ?? str(thing.name) : null;
-    const what: Record<string, string> = { top_track: "Top recording", top_artist: "Top artist", top_album: "Top album", top_genre: "Top genre" };
-    if (typeof card.type === "string" && what[card.type] && label) tops.push(row(thing ?? card, label, joined([what[card.type], plays(card.plays)])));
+    const label = type === "top_genre" ? str(card.genre) : type === "top_composition" ? str(card.title) : thing ? str(thing.title) ?? str(thing.name) : null;
+    if (label) tops.push(row(thing ?? card, label, detail, detail));
   }
   const personality = obj(s.personality);
   if (personality && str(personality.name)) facts.push({ label: "Listening personality", value: str(personality.name) as string });
@@ -352,6 +370,8 @@ export function snapshotModel(snapshot: Snapshot | null | undefined, fallbackTit
     artist_journey: journeyModel,
     rewind: rewindModel,
   };
+  // the subject itself is hidden from the recipient (an artist journey of an artist they can't access)
+  if (s.hidden === true) return { ...base, sections: section("What it’s about", [row(s, null, null)]) };
   const fn = build[kind];
   return fn ? { ...base, ...fn(s, fallbackTitle) } : base;
 }

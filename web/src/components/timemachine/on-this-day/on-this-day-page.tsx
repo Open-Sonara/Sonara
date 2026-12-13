@@ -346,9 +346,6 @@ export function OnThisDayPage() {
                 {data.skipped > 0 && `${countLabel(data.skipped, "recording")} that can’t be played now left out by your settings.`}
               </p>
             )}
-            {!data.milestones_available && data.years.length > 0 && (
-              <p className="text-xs text-muted-foreground">Artists first known on a date appear once Time Machine has found your milestones.</p>
-            )}
             {items.length > 0 && (
               <div className="grid gap-2">
                 <ItemActions

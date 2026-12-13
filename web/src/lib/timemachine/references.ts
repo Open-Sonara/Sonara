@@ -144,7 +144,9 @@ export function referenceDetail(ref: Pick<Reference, "kind" | "data" | "subtitle
   const data = ref.data ?? {};
   if (ref.kind === "session") {
     const plays = typeof data.plays === "number" ? `${data.plays.toLocaleString("en-US")} ${data.plays === 1 ? "play" : "plays"}` : null;
-    return [plays, data.approximate ? "approximate times" : null, "reconstructed from your plays"].filter(Boolean).join(" · ");
+    // the sources by the names they had then ("Played in Sonara", an imported source's name)
+    const sources = Array.isArray(data.sources) ? data.sources.filter((s): s is string => typeof s === "string" && s.length > 0) : [];
+    return [plays, data.approximate ? "approximate times" : null, sources.length ? `from ${sources.join(", ")}` : null, "reconstructed from your plays"].filter(Boolean).join(" · ");
   }
   return ref.subtitle ?? null;
 }

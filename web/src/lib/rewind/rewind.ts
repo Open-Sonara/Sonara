@@ -1,6 +1,7 @@
 import type { Preferences, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPeriods, RewindPersonality, RewindQuiz, RewindReport, RewindWeek } from "@/lib/api/types";
 import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
 import { QUALITY_INSIGHTS } from "@/lib/quality/automation";
+import { CARD_TYPES } from "./card-types";
 
 // --- periods ------------------------------------------------------------------------------------------------------
 
@@ -213,34 +214,7 @@ export function browserTimeZone(): string | null {
 
 // --- the story ----------------------------------------------------------------------------------------------------
 
-/** Card types this client draws, in the order the server sends them. Unknown future types are skipped. */
-export const CARD_TYPES: RewindCardType[] = [
-  "listening_time",
-  "variety",
-  "albums_discovered",
-  "top_track",
-  "top_artist",
-  "top_album",
-  "top_genre",
-  "top_decade",
-  "longest_streak",
-  "busiest_day",
-  "top_hour",
-  "first_track",
-  "last_track",
-  "repeat_day",
-  "rising_artist",
-  "new_favorites",
-  "genre_shift",
-  "top_composition",
-  "version_mix",
-  "top_original",
-  "top_cover",
-  "favorite_cover_artist",
-  "favorite_remix",
-  "favorite_remixer",
-  "most_versions",
-];
+export { CARD_TYPES } from "./card-types";
 
 export type StorySlide =
   | { kind: "card"; card: RewindCard }

@@ -107,10 +107,13 @@ describe("milestones", () => {
   });
 
   it("links a milestone's subject", () => {
-    expect(milestoneHref({ ...base, kind: "first_artist", subject_id: "a1" }, true)).toBe("/time-machine/artists/a1");
-    expect(milestoneHref({ ...base, kind: "first_artist", subject_id: "a1" }, false)).toBe("/artists/a1");
+    expect(milestoneHref({ ...base, kind: "first_artist", subject_id: "a1", artist_id: "a1" }, true)).toBe("/time-machine/artists/a1");
+    expect(milestoneHref({ ...base, kind: "first_artist", subject_id: "a1", artist_id: "a1" }, false)).toBe("/artists/a1");
+    expect(milestoneHref({ ...base, kind: "first_artist", subject_id: "a1" }, true)).toBeNull(); // not in the library
     expect(milestoneHref({ ...base, kind: "first_playlist", subject_id: "p1" }, true)).toBe("/playlists/p1");
-    expect(milestoneHref({ ...base, kind: "first_favorite", subject_id: "x", evidence: { entity_type: "album" } }, true)).toBe("/albums/x");
+    expect(milestoneHref({ ...base, kind: "first_favorite", subject_id: "x", album_id: "x", evidence: { entity_type: "album" } }, true)).toBe("/albums/x");
+    expect(milestoneHref({ ...base, kind: "first_favorite", subject_id: "t", track_id: "t", evidence: { entity_type: "track" } }, true)).toBe("/tracks/t");
+    expect(milestoneHref({ ...base, kind: "first_favorite", subject_id: "a", artist_id: "a", evidence: { entity_type: "artist" } }, true)).toBe("/artists/a");
     expect(milestoneHref({ ...base, kind: "plays_100" }, true)).toBeNull();
   });
 

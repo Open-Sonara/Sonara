@@ -99,6 +99,41 @@ describe("snapshots as people read them", () => {
     expect(snapshotModel({ kind: "something_new" }, "Shared")).toMatchObject({ title: "Shared", sections: [] });
   });
 
+  it("reads what a recipient's restrictions hide: nodes keep their type and numbers, never a title", () => {
+    const rewind = snapshotModel(
+      {
+        kind: "rewind",
+        name: "An artist's era",
+        period: { label: "An artist's era" },
+        totals: { plays: 40 },
+        cards: [
+          { type: "top_track", hidden: true, label: "A recording you can't access", plays: 12 },
+          { type: "top_artist", artist: { id: "a2", name: "Open Artist" }, artist_id: "a2", plays: 9 },
+          { type: "top_composition", hidden: true, label: "A song you can't access", plays: 5, versions: 2 },
+        ],
+      },
+      "x",
+    );
+    expect(rewind.title).toBe("An artist's era");
+    expect(rewind.sections[0].rows).toEqual([
+      { label: "A recording you can't access", detail: "Top recording · 12 plays", hidden: true },
+      { label: "Open Artist", detail: "Top artist · 9 plays", hidden: false },
+      { label: "A song you can't access", detail: "Top song · 5 plays", hidden: true },
+    ]);
+    expect(hiddenRows(rewind)).toBe(2);
+
+    const era = snapshotModel({ kind: "era", title: "An artist's era", top_artists: [{ hidden: true, label: "An artist you can't access", share: 0.4 }] }, "x");
+    expect(era.sections[0].rows[0]).toEqual({ label: "An artist you can't access", detail: "40% of plays", hidden: true });
+
+    const journey = snapshotModel({ kind: "artist_journey", plays: 80, hidden: true, label: "An artist you can't access" }, "An artist journey");
+    expect(journey.title).toBe("An artist journey");
+    expect(journey.sections[0].rows).toEqual([{ label: "An artist you can't access", detail: null, hidden: true }]);
+    expect(hiddenRows(journey)).toBe(1);
+
+    const memory = snapshotModel({ kind: "memory", title: "Night", refs: [{ kind: "session", label: "Evening session", day: "2019-06", sources: ["Played in Sonara", "Last.fm"], available: true }] }, "x");
+    expect(memory.sections[0].rows[0].detail).toBe("Listening session · June 2019 · From Played in Sonara, Last.fm");
+  });
+
   it("draws cards from what recipients would see, never hidden rows", () => {
     const model = snapshotModel({ kind: "mix_snapshot", name: "Road trip", entries: [{ title: "Song", artist: "Band" }, { hidden: true, label: "A recording you can't access" }] }, "x");
     const card = cardContent(model);

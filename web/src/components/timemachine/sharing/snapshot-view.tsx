@@ -116,7 +116,7 @@ export function SnapshotView({ snapshot, title, owner = null, hidden = 0, level 
       {hidden > 0 && (
         <p className="flex items-start gap-2 text-sm text-muted-foreground" data-testid="snapshot-hidden">
           <EyeOff className="mt-0.5 size-4 shrink-0" aria-hidden />
-          {hidden === 1 ? "1 recording, album or artist is hidden because your account can’t access it." : `${hidden.toLocaleString("en-US")} recordings, albums or artists are hidden because your account can’t access them.`}
+          {hidden === 1 ? "1 recording, album, artist or song is hidden because your account can’t access it." : `${hidden.toLocaleString("en-US")} recordings, albums, artists or songs are hidden because your account can’t access them.`}
         </p>
       )}
       {model.warnings.length > 0 && (

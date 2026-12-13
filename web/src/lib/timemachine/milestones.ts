@@ -177,18 +177,19 @@ export function milestoneSource(m: Pick<Milestone, "imported" | "kind">): string
   return m.imported ? "Includes imported listening history" : "From plays in Sonara";
 }
 
-/** Where a milestone's subject lives in the app (an artist's journey, a playlist), or null. */
-export function milestoneHref(m: Pick<Milestone, "kind" | "subject_id" | "subject_kind" | "evidence">, journeys: boolean): string | null {
-  if (!m.subject_id) return null;
-  if (m.kind === "first_artist") return journeys ? `/time-machine/artists/${enc(m.subject_id)}` : `/artists/${enc(m.subject_id)}`;
-  if (m.kind === "first_playlist") return `/playlists/${enc(m.subject_id)}`;
-  if (m.kind === "first_favorite") {
-    const type = m.evidence?.entity_type;
-    if (type === "album") return `/albums/${enc(m.subject_id)}`;
-    if (type === "artist") return `/artists/${enc(m.subject_id)}`;
-    if (type === "playlist") return `/playlists/${enc(m.subject_id)}`;
-  }
-  return null;
+/**
+ * Where a milestone's subject lives in the app, or null: the library artist, album or track it names (`artist_id`,
+ * `album_id`, `track_id`; an artist's first known listen opens their journey when that page is built) or the playlist.
+ */
+export function milestoneHref(
+  m: Pick<Milestone, "kind" | "subject_id" | "evidence" | "track_id" | "album_id" | "artist_id">,
+  journeys: boolean,
+): string | null {
+  if (m.artist_id) return m.kind === "first_artist" && journeys ? `/time-machine/artists/${enc(m.artist_id)}` : `/artists/${enc(m.artist_id)}`;
+  if (m.album_id) return `/albums/${enc(m.album_id)}`;
+  if (m.track_id) return `/tracks/${enc(m.track_id)}`;
+  const playlist = m.kind === "first_playlist" || (m.kind === "first_favorite" && m.evidence?.entity_type === "playlist");
+  return playlist && m.subject_id ? `/playlists/${enc(m.subject_id)}` : null;
 }
 
 /** "First known listen: 3 May 2019" for a first-listen row (with the precision when it's coarse). */

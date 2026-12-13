@@ -237,10 +237,14 @@ describe("Historical Rewind", () => {
 });
 
 describe("Links and cards on other pages", () => {
-  it("reads both shapes of Rewind's milestones card", async () => {
+  it("shows Rewind's milestones card with links to what each milestone names", async () => {
     const { MilestonesCard } = await import("../rewind/milestones-card");
-    const { unmount } = wrap(<MilestonesCard report={{ cards: [{ type: "milestones", items: [{ id: "o", kind: "plays_100", label: "100th play", date: "2019-05-03T10:00:00Z", precision: "second" }], count: 1 }] as never }} />);
-    expect(screen.getByTestId("rewind-milestones")).toHaveTextContent("100th play");
+    const items = [milestone({ subject_id: null }), milestone({ id: "m2", kind: "first_artist", title: "First known listen of an artist", label: "Björk", subject_kind: "artist", subject_id: "a1", artist_id: "a1", precision: "day", occurred_at: null, item: null })];
+    const { unmount } = wrap(<MilestonesCard report={{ cards: [{ type: "milestones", title: "Milestones", items, first_artists: 1, first_genres: 0, note: "Milestones are based on the listening history Sonara knows about." }] as never }} />);
+    const card = screen.getByTestId("rewind-milestones");
+    expect(card).toHaveTextContent("100th play");
+    expect(within(card).getByRole("link", { name: "First known listen of an artist: Björk" })).toHaveAttribute("href", expect.stringMatching(/\/artists\/a1$/));
+    expect(card).toHaveTextContent("1 artist first listened to.");
     unmount();
     wrap(<MilestonesCard report={{ cards: [] }} />);
     expect(screen.queryByTestId("rewind-milestones")).toBeNull();

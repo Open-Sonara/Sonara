@@ -79,7 +79,6 @@ const answer = (over: Partial<OnThisDay> = {}): OnThisDay => ({
   ],
   hidden: 0,
   skipped: 0,
-  milestones_available: false,
   warnings: [],
   ...over,
 });

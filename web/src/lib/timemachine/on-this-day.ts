@@ -51,7 +51,6 @@ export interface OnThisDay {
   years: OnThisDayYear[];
   hidden: number;
   skipped: number;
-  milestones_available: boolean;
   warnings: TimeMachineWarning[];
 }
 

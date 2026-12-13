@@ -202,7 +202,9 @@ export function MixGenerator() {
         <fieldset className="grid gap-3 sm:grid-cols-2">
           <legend className="mb-1 text-sm font-semibold">The journey</legend>
           <ArtistPicker value={draft.artist_id} name={draft.artist_name} onChange={(id, name) => setDraft((d) => ({ ...d, artist_id: id, artist_name: name }))} error={errors.artist_id} />
-          <FormField label="Which part">{(control) => <SelectField {...control} value={draft.journey} onValueChange={(v) => set("journey", v)} options={JOURNEYS} />}</FormField>
+          <FormField label="Which part" hint={JOURNEYS.find((j) => j.value === draft.journey)?.description}>
+            {(control) => <SelectField {...control} value={draft.journey} onValueChange={(v) => set("journey", v)} options={JOURNEYS} />}
+          </FormField>
         </fieldset>
       )}
 
