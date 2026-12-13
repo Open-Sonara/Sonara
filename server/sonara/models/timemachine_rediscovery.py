@@ -1,7 +1,7 @@
 """Sonara Time Machine (Phase 41), rediscovery area: when each person's forgotten favorites, milestones and missing
 recordings were last computed (``timemachine_runs``) and the stored list of missing recordings
 (``timemachine_missing``). Both are derived and can be thrown away: the next computation rebuilds them (the first one
-after that sends no per-item events). Migration 0091.
+after that sends no per-item events). Migration 0090.
 """
 
 from __future__ import annotations

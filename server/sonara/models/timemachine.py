@@ -603,7 +603,7 @@ class TimeMachineExclusion(UUIDPrimaryKey, CreatedAt, Base):
     reason: Mapped[str] = mapped_column(String(40), nullable=False, server_default="excluded")
     label: Mapped[str | None] = mapped_column(
         String(500)
-    )  # what it was called when excluded (migration 0093)
+    )  # what it was called when excluded (migration 0091)
 
     __table_args__ = (
         CheckConstraint(_in("kind", EXCLUSION_KINDS), name="kind"),
@@ -642,7 +642,7 @@ class TimeMachineShare(UUIDPrimaryKey, CreatedAt, Base):
 
 class TimeMachineLedger(UUIDPrimaryKey, CreatedAt, Base):
     """Memory notifications and anniversaries already sent or held (``due_at`` during quiet hours): one row per kind,
-    subject and period, so nothing fires twice. ``notification`` (migration 0095) holds a notification's title, body
+    subject and period, so nothing fires twice. ``notification`` (migration 0092) holds a notification's title, body
     and data while it waits for the end of the person's quiet hours; it is cleared when it is sent or dropped."""
 
     __tablename__ = "timemachine_ledger"

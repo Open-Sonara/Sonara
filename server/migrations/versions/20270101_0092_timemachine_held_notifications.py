@@ -3,8 +3,8 @@ keeps a Time Machine notification that is waiting for the end of the person's qu
 ``due_at`` says when the hourly tick sends it). It is cleared once the notification is sent or dropped, so the ledger
 row stays only as the record that the notification happened.
 
-Revision ID: 0095
-Revises: 0089
+Revision ID: 0092
+Revises: 0091
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -16,8 +16,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0095"
-down_revision: str | None = "0089"
+revision: str = "0092"
+down_revision: str | None = "0091"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

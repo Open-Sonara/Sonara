@@ -4,7 +4,7 @@ used) and ``timemachine_missing`` (the stored list of recordings a person played
 their reason and when each was first found missing). Both are derived: dropping them only means the next computation
 starts over (and sends no per-item events).
 
-Revision ID: 0091
+Revision ID: 0090
 Revises: 0089
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0091"
+revision: str = "0090"
 down_revision: str | None = "0089"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

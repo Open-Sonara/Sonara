@@ -14,6 +14,7 @@ from sonara.services.settings import TimeMachineSettings
 from sonara.services.timemachine import events, keys, registry
 from sonara.services.timemachine.aggregates import watermark
 
+
 def test_registries_are_complete_and_consistent() -> None:
     from sonara.api.events_api import CHANNEL_PERMISSIONS, _channels
     from sonara.models.developer import API_SCOPES

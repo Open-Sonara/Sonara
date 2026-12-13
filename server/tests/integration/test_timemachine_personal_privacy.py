@@ -555,7 +555,7 @@ def test_migration_0093_round_trip(people: dict[str, Any], db: Session, migrated
                                 range_end=date(2018, 12, 31), reason="excluded", label="2018"))  # fmt: skip
     db.commit()
     db.close()
-    previous = ScriptDirectory.from_config(alembic_config()).get_revision("0093").down_revision
+    previous = ScriptDirectory.from_config(alembic_config()).get_revision("0091").down_revision
     try:
         with get_engine().begin() as conn:
             cfg = alembic_config()
