@@ -73,6 +73,11 @@ def lib(db: Session) -> dict[str, Any]:
     return {"user": user, "tracks": tracks, "artists": artists, "albums": albums}
 
 
+def unavailable(*args: Any, **kwargs: Any) -> Any:
+    """Another area's function as its stub answers before that area is merged."""
+    raise NotImplementedError("built by another area")
+
+
 def snap_of(result: Any) -> TimeMachineMixSnapshot:
     assert isinstance(result, TimeMachineMixSnapshot), result
     return result
@@ -284,7 +289,9 @@ def test_forgotten_favorites_use_the_stored_candidates_then_thresholds(
     plays += [Play(at(2018, 3, 1 + n), recent) for n in range(12)] + [Play(today - timedelta(days=3), recent)]
     seed_events(db, user, plays)
     rebuild_now(db, user)
-    # Forgotten Favorites isn't built in this branch: the thresholds apply (min 10 plays, a year since the last)
+    # until Forgotten Favorites is there (its stub raises NotImplementedError), the thresholds apply (min 10 plays,
+    # a year since the last)
+    monkeypatch.setattr(forgotten, "candidates", unavailable)
     snap = snap_of(mixes.generate(db, user, {"strategy": "forgotten_favorites", "periods": ["year:2018"]}))
     assert keys_of(db, snap) == [t(loved)]
     lower = snap_of(mixes.generate(db, user, {"strategy": "forgotten_favorites", "periods": ["year:2018"],
@@ -316,7 +323,8 @@ def test_recommendations_are_labeled_suggestions_from_the_eras_area(
         "max_tracks": 10,
         "include_recommendations": True,
     }
-    # not built in this branch: no suggestions, a note says so
+    # until the eras area's suggestions are there (its stub raises NotImplementedError): none, and a note says so
+    monkeypatch.setattr(recommend, "for_period", unavailable)
     snap = snap_of(mixes.generate(db, user, config))
     assert snap.counts["recommendations"] == 0 and len(keys_of(db, snap)) == 10
     assert any(n["code"] == "recommendations_unavailable" for n in snap.coverage["notes"])
