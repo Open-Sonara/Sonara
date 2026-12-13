@@ -27,7 +27,12 @@ class _In(BaseModel):
 
 
 class MixRegenerateIn(_In):
-    seed: int | None = Field(default=None, ge=0, le=MAX_SEED, description="Leave out for a new one")
+    seed: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_SEED,
+        description="Leave out for the configuration's seed, or a new one without it",
+    )
 
 
 class MixUpdateIn(_In):
