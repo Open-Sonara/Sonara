@@ -6,11 +6,12 @@ import type { Era, EraList } from "@/lib/timemachine/eras";
 import type { TimeMachineJob } from "@/lib/timemachine/types";
 import { ErasPage } from "./eras-page";
 
-const { eras, tm } = vi.hoisted(() => ({
+const { eras, tm, nav } = vi.hoisted(() => ({
   eras: { list: vi.fn(), analyze: vi.fn(), analysis: vi.fn(), update: vi.fn(), remove: vi.fn(), create: vi.fn(), merge: vi.fn(), split: vi.fn(), get: vi.fn() },
-  tm: { job: vi.fn() },
+  tm: { job: vi.fn(), resolve: vi.fn() },
+  nav: { search: new URLSearchParams() },
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/time-machine/eras" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/time-machine/eras", useSearchParams: () => nav.search }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: ["library.stream"] }), useAuth: () => ({ user: { id: "me", permissions: ["library.stream"] }, features: {} }) }));
 vi.mock("@/lib/timemachine/eras", async (original) => {
@@ -81,6 +82,22 @@ const list = (items: Era[], over: Partial<EraList> = {}): EraList => ({
 
 beforeEach(() => {
   for (const fn of [...Object.values(eras), ...Object.values(tm)]) fn.mockReset();
+  nav.search = new URLSearchParams();
+  Element.prototype.scrollIntoView ??= () => undefined;
+});
+
+describe("a link from the Timeline", () => {
+  it("marks the eras that overlap the period it names", async () => {
+    nav.search = new URLSearchParams("period=year:2018");
+    tm.resolve.mockResolvedValue({ items: [{ spec: "year:2018", kind: "year", start_day: "2018-01-01", end_day: "2018-12-31", days: 365, label: "2018", precision: "year", partial: false, partial_reasons: [], subject_id: null, coverage: { state: "sufficient" } }] });
+    eras.list.mockResolvedValue(list([era("e1"), era("e2", { title: "Later", start_day: "2020-01-01", end_day: "2020-12-31" })]));
+    wrap(<ErasPage />);
+    expect(await screen.findByTestId("timemachine-eras-period")).toHaveTextContent(/^1 era overlaps 2018 \(/);
+    const rows = screen.getAllByTestId("timemachine-era-row");
+    expect(rows.find((r) => r.textContent?.includes("Era e1"))).toHaveAttribute("data-covers", "true");
+    expect(rows.find((r) => r.textContent?.includes("Later"))).not.toHaveAttribute("data-covers");
+    expect(tm.resolve).toHaveBeenCalledWith("year:2018");
+  });
 });
 
 describe("ErasPage", () => {

@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Rewind, Save } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -107,7 +107,9 @@ function Saved() {
 }
 
 export function HistoricalRewind() {
-  const [period, setPeriod] = useState<string | null>(null);
+  // a link from the Timeline names the period (`?period=`): it's chosen, ready to show
+  const linked = useSearchParams().get("period");
+  const [period, setPeriod] = useState<string | null>(() => linked);
   const [asked, setAsked] = useState<string | null>(null);
   const [report, setReport] = useState<HistoricalReport | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);

@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, EyeOff, Eye, Merge, MoreHorizontal, Pencil, Plus, ScanSearch, Scissors, Trash2 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,8 @@ import { errorMessage } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
 import { analysisProgressText, ERA_STATUS_LABELS, ERA_WINDOW_LABELS, eraKeys, erasApi, eraSpan, localToday, sortEras, titleBasisText, windowReasonText, type Era, type EraList, type EraStatus } from "@/lib/timemachine/eras";
 import { countLabel, formatDay, formatInstantDay } from "@/lib/timemachine/format";
+import type { ResolvedPeriod } from "@/lib/timemachine/types";
+import { cn } from "@/lib/utils";
 import { TimeMachineOff } from "../time-machine-shell";
 import { EraFormDialog, MergeErasDialog, SplitEraDialog, useEraActions, useEraRefresh } from "./era-dialogs";
 import { EraStrip } from "./era-strip";
@@ -147,7 +150,7 @@ function AnalysisPanel({ list }: { list: EraList }) {
   );
 }
 
-function EraRow({ era, today, selected, onSelect }: { era: Era; today: string; selected: boolean; onSelect: (on: boolean) => void }) {
+function EraRow({ era, today, selected, onSelect, covers = false }: { era: Era; today: string; selected: boolean; onSelect: (on: boolean) => void; covers?: boolean }) {
   const { update, remove } = useEraActions();
   const [editing, setEditing] = useState(false);
   const [splitting, setSplitting] = useState(false);
@@ -157,7 +160,7 @@ function EraRow({ era, today, selected, onSelect }: { era: Era; today: string; s
   const summary = (era.signals?.summary ?? []).slice(0, 2);
   const plays = era.signals?.plays;
   return (
-    <li className="flex min-w-0 items-start gap-3 rounded-2xl border bg-card p-4" data-testid="timemachine-era-row">
+    <li id={`era-${era.id}`} className={cn("flex min-w-0 scroll-mt-24 items-start gap-3 rounded-2xl border bg-card p-4", covers && "border-foreground ring-1 ring-foreground")} data-testid="timemachine-era-row" data-covers={covers || undefined}>
       <div className="pt-1">
         <Checkbox id={checkId} checked={selected} onCheckedChange={(v) => onSelect(v === true)} aria-label={`Select ${era.title} to merge`} />
       </div>
@@ -168,6 +171,7 @@ function EraRow({ era, today, selected, onSelect }: { era: Era; today: string; s
           </Link>
           <ToneBadge tone={era.status === "accepted" ? "good" : "neutral"}>{ERA_STATUS_LABELS[era.status]}</ToneBadge>
           {era.origin === "user" && <ToneBadge tone="neutral">Named by you</ToneBadge>}
+          {covers && <ToneBadge tone="neutral">In the period you came from</ToneBadge>}
         </div>
         <p className="text-sm text-muted-foreground">
           {eraSpan(era)}
@@ -232,10 +236,31 @@ function EraRow({ era, today, selected, onSelect }: { era: Era; today: string; s
   );
 }
 
+/**
+ * The period a link asked for (`?period=`, from the Timeline): its name and days from the server, and the eras that
+ * overlap it, which the list marks and scrolls to.
+ */
+function usePeriodFromLink(): { spec: string | null; period: ResolvedPeriod | null; failed: boolean } {
+  const spec = useSearchParams().get("period");
+  const resolved = useQuery({ queryKey: timeMachineKeys.resolve(spec ?? ""), queryFn: () => timeMachineApi.resolve(spec as string), enabled: Boolean(spec), retry: retryUnlessDisabled, staleTime: 60_000 });
+  return { spec, period: resolved.data?.items[0] ?? null, failed: resolved.isError };
+}
+
 export function ErasPage() {
   const [showHidden, setShowHidden] = useState(false);
+  const fromLink = usePeriodFromLink();
   const statuses: EraStatus[] = showHidden ? ["proposed", "accepted", "hidden"] : ["proposed", "accepted"];
   const list = useQuery({ queryKey: eraKeys.list(statuses), queryFn: () => erasApi.list(statuses), retry: retryUnlessDisabled });
+  const asked = fromLink.period;
+  const covering = new Set(asked && list.data ? list.data.items.filter((e) => e.start_day <= asked.end_day && e.end_day >= asked.start_day).map((e) => e.id) : []);
+  const firstCovering = list.data ? (sortEras(list.data.items).find((e) => covering.has(e.id))?.id ?? null) : null;
+  const scrolled = useRef(false);
+  useEffect(() => {
+    // once: the first era of the linked period comes into view
+    if (!firstCovering || scrolled.current) return;
+    scrolled.current = true;
+    document.getElementById(`era-${firstCovering}`)?.scrollIntoView({ block: "center" });
+  }, [firstCovering]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [merging, setMerging] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -280,6 +305,15 @@ export function ErasPage() {
     <div className="grid min-w-0 gap-5" data-testid="timemachine-eras">
       {heading}
       <AnalysisPanel key={data.job?.id ?? "idle"} list={data} />
+      {fromLink.spec && (asked || fromLink.failed) && (
+        <p role="status" className="rounded-xl border bg-muted/30 px-3 py-2 text-sm" data-testid="timemachine-eras-period">
+          {fromLink.failed || !asked
+            ? "The period in the link couldn’t be read, so every era is shown."
+            : covering.size > 0
+              ? `${countLabel(covering.size, "era")} ${covering.size === 1 ? "overlaps" : "overlap"} ${asked.label} (${formatDay(asked.start_day)} to ${formatDay(asked.end_day)}): marked below.`
+              : `No era overlaps ${asked.label} (${formatDay(asked.start_day)} to ${formatDay(asked.end_day)}).`}
+        </p>
+      )}
       {visible.length > 0 && first && last && <EraStrip eras={visible} first={first} last={last} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
@@ -319,6 +353,7 @@ export function ErasPage() {
               key={era.id}
               era={era}
               today={today}
+              covers={covering.has(era.id)}
               selected={selected.has(era.id)}
               onSelect={(on) =>
                 setSelected((s) => {

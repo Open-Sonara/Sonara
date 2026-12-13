@@ -11,7 +11,8 @@ import { tmItem, tmReference } from "../shared/test-fixtures";
 let permissions: string[] = ["library.stream", "playlists.create", "vault.use"];
 let built = new Set<string>(["artists", "playlists", "rewind", "firstListens"]);
 
-const { tm, playlists, library, rewind, milestones, revisions, toast } = vi.hoisted(() => ({
+const { tm, playlists, library, rewind, milestones, revisions, toast, nav } = vi.hoisted(() => ({
+  nav: { search: new URLSearchParams() },
   tm: { periods: vi.fn(), resolve: vi.fn(), job: vi.fn() },
   playlists: { list: vi.fn(), versions: vi.fn(), versionItems: vi.fn(), at: vi.fn(), removed: vi.fn(), saveVersion: vi.fn() },
   library: { points: vi.fn(), open: vi.fn(), contents: vi.fn(), detail: vi.fn(), playlist: vi.fn(), around: vi.fn() },
@@ -21,7 +22,7 @@ const { tm, playlists, library, rewind, milestones, revisions, toast } = vi.hois
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/time-machine", useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/time-machine", useSearchParams: () => nav.search }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions }), useAuth: () => ({ user: { id: "me", permissions }, features: null }) }));
 vi.mock("@/lib/timemachine/nav", async (original) => {
@@ -64,6 +65,7 @@ beforeEach(() => {
   for (const group of [tm, playlists, library, rewind, milestones, revisions, toast]) for (const fn of Object.values(group)) fn.mockReset();
   tm.periods.mockResolvedValue({ years: [], months: [], presets: [], extra: {} });
   tm.resolve.mockResolvedValue({ items: [] });
+  nav.search = new URLSearchParams();
 });
 
 const head = { id: "p1", name: "Mix", smart: false, deleted: false, kind: "normal", created_at: "2026-01-01T00:00:00Z", entries: 3, deleted_at: null, bin_entry_id: null, restorable: null, expires_at: null };
@@ -201,6 +203,17 @@ describe("Historical Rewind", () => {
     expect(screen.getByTestId("timemachine-rewind-own")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("timemachine-rewind-save"));
     await waitFor(() => expect(rewind.save).toHaveBeenCalledWith({ period: expect.stringMatching(/^year:\d{4}$/), label: "Rewind 2019", job_id: undefined }));
+  });
+
+  it("starts from the period a Timeline link names", async () => {
+    const { HistoricalRewind } = await import("../rewind/historical-rewind-page");
+    nav.search = new URLSearchParams("period=month:2019-03");
+    rewind.list.mockResolvedValue({ items: [], total: 0 });
+    rewind.generate.mockResolvedValue(report());
+    wrap(<HistoricalRewind />);
+    await waitFor(() => expect(screen.getByTestId("timemachine-rewind-generate")).toBeEnabled());
+    await userEvent.click(screen.getByTestId("timemachine-rewind-generate"));
+    await waitFor(() => expect(rewind.generate).toHaveBeenCalledWith("month:2019-03"));
   });
 
   it("waits for a long period's job and saves from it", async () => {
