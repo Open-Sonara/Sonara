@@ -67,10 +67,13 @@ describe("missing recordings", () => {
     expect(actionHref({ action: "wishlist", method: "POST", path: "/timemachine/missing-recordings/k/wishlist" }, item)).toBeNull();
   });
 
-  it("names a collection requirement only in a way collections accept", () => {
-    const external = missing({ reference: { title: "Gone", artist: "Someone", album: "Old", external_recording_id: "x1", reason: "unmatched_reference", reason_label: "" } });
+  it("adds a collection requirement only as the server names it", () => {
+    const requirement = (items: unknown[]): MissingItem["actions"][number] => ({ action: "collection_requirement", method: "POST", path: "/collections/{collection_id}/requirements", needs: ["collection_id"], body: { items } });
+    const external = missing({ actions: [requirement([{ external_recording_id: "x1", title: "Gone", artist: "Someone" }])] });
     expect(requirementItem(external)).toEqual({ external_recording_id: "x1", title: "Gone", artist: "Someone" });
-    expect(requirementItem(missing({ key: "t:abc", missing: { ...missing().missing, reason: "file_missing" } }))).toEqual({ track_id: "abc" });
+    expect(requirementItem(missing({ actions: [requirement([{ track_id: "abc" }])] }))).toEqual({ track_id: "abc" });
+    expect(offeredActions(missing({ actions: [requirement([{ track_id: "abc" }])] })).map((a) => a.action)).toEqual(["collection_requirement"]);
+    expect(requirementItem(missing({ actions: [requirement([{ title: "Gone" }])] }))).toBeNull();
     expect(requirementItem(missing())).toBeNull();
     const offered = offeredActions(
       missing({

@@ -169,20 +169,22 @@ export function actionHref(action: MissingAction, item: Pick<TimeMachineItem, "k
 }
 
 /**
- * The collection requirement to add for a missing recording, or null when it can't be named in a way collections
- * accept: its reference recording when Sonara knows one, else its track while that track still exists (a missing
- * file). Collections need a recording or a track; title and artist alone aren't accepted.
+ * The collection requirement to add for a missing recording, as the server's `collection_requirement` action names it
+ * (its library track while the track still exists, else its reference recording), or null when the server doesn't
+ * offer one. Collections need a recording or a track; a title and an artist alone aren't accepted.
  */
-export function requirementItem(item: Pick<MissingItem, "key" | "reference" | "missing">): RequirementItem | null {
-  const ref = item.reference;
-  if (ref?.external_recording_id) {
-    const out: RequirementItem = { external_recording_id: ref.external_recording_id };
-    if (ref.title) out.title = ref.title.slice(0, 500);
-    if (ref.artist) out.artist = ref.artist.slice(0, 500);
-    return out;
-  }
-  if (item.key.startsWith("t:") && item.missing.reason === "file_missing") return { track_id: item.key.slice(2) };
-  return null;
+export function requirementItem(item: Pick<MissingItem, "actions">): RequirementItem | null {
+  const action = item.actions.find((a) => a.action === "collection_requirement");
+  const items = action?.body?.items;
+  const first: unknown = Array.isArray(items) ? items[0] : null;
+  if (!first || typeof first !== "object") return null;
+  const r = first as Record<string, unknown>;
+  if (typeof r.track_id === "string") return { track_id: r.track_id };
+  if (typeof r.external_recording_id !== "string") return null;
+  const out: RequirementItem = { external_recording_id: r.external_recording_id };
+  if (typeof r.title === "string" && r.title) out.title = r.title;
+  if (typeof r.artist === "string" && r.artist) out.artist = r.artist;
+  return out;
 }
 
 /** The actions to offer for a row, in the order the server lists them, without the ones this page can't take. */
