@@ -949,8 +949,8 @@ def refresh_dynamic(db: Session, user: User, mix_id: uuid.UUID) -> TimeMachineMi
 
 def due_for_refresh(db: Session, user: User, *, today: date | None = None) -> list[TimeMachineMix]:
     """The person's dynamic mixes due a refresh on their local ``today``: ``daily`` when the last generation was on
-    an earlier day, ``weekly`` after 7 days, ``monthly`` in a new month. None when automation is off
-    (preference ``automated``)."""
+    an earlier day, ``weekly`` after 7 days, ``monthly`` in a new month; the longest unrefreshed first (never
+    generated ones before all). None when automation is off (preference ``automated``)."""
     prefs = preferences.get(db, user)
     if not prefs.automated:
         return []
@@ -959,8 +959,8 @@ def due_for_refresh(db: Session, user: User, *, today: date | None = None) -> li
     last = (select(TimeMachineMixSnapshot.mix_id, func.max(TimeMachineMixSnapshot.generated_at).label("at"))
             .where(TimeMachineMixSnapshot.user_id == user.id).group_by(TimeMachineMixSnapshot.mix_id).subquery())  # fmt: skip
     rows = db.execute(select(TimeMachineMix, last.c.at).outerjoin(last, last.c.mix_id == TimeMachineMix.id).where(
-        TimeMachineMix.user_id == user.id, TimeMachineMix.dynamic.is_(True)).order_by(TimeMachineMix.created_at,
-                                                                                     TimeMachineMix.id)).all()  # fmt: skip
+        TimeMachineMix.user_id == user.id, TimeMachineMix.dynamic.is_(True)).order_by(
+        last.c.at.asc().nulls_first(), TimeMachineMix.created_at, TimeMachineMix.id)).all()  # fmt: skip
     out = []
     for mix, at in rows:
         if at is None:

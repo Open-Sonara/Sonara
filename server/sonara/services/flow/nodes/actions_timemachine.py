@@ -14,8 +14,7 @@ Rules on top of the developer guide (``sonara/services/flow/__init__.py``):
 * **Dates are the owner's local dates** (``EvalContext.timezone``): "today" in a period, a reminder, a notification's
   "once per day" are theirs, while schedules stay in UTC. Period fields also take ``last-week``, ``last-month`` and
   ``last-year`` (:func:`relative`), computed from that local date when the step runs.
-* **Every call goes through the Time Machine service its API route uses** (``services/timemachine``); a feature
-  that isn't available on this server fails with ``unavailable``.
+* **Every call goes through the Time Machine service its API route uses** (``services/timemachine``).
 * **Jobs**: actions that start a Time Machine job return its id at once, or wait for it ("Wait until it finishes",
   without holding a worker). Saving a soundtrack as a playlist always waits for the soundtrack. A job started here
   keeps the step's origin, so its events obey Flow's recursion limits.
@@ -148,16 +147,11 @@ def _today(ctx: RunContext) -> date:
 
 @contextmanager
 def _reading() -> Iterator[None]:
-    """Time Machine's imported-history scope, service errors as step errors, and features that aren't available on
-    this server as ``unavailable``."""
+    """Time Machine's imported-history scope and service errors as step errors."""
     from sonara.services import imported_history
 
     with imported_history.using("timemachine"), service_errors():
-        try:
-            yield
-        except NotImplementedError as exc:
-            raise StepError("unavailable", "This Time Machine feature isn't available on this server.",
-                            retry=False) from exc  # fmt: skip
+        yield
 
 
 def _scope(ctx: RunContext, user: User) -> HistoryScope:

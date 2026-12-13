@@ -272,16 +272,6 @@ def test_eras_chapters_equivalents_and_notifications(
     assert check(admin, dispatched, "notifications_allowed")["result"] is True
 
 
-def test_a_feature_that_isnt_available_fails_cleanly(
-    admin: ApiClient, dispatched: list[Any], ana: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def missing(*args: Any, **kwargs: Any) -> Any:
-        raise NotImplementedError("not here")
-
-    monkeypatch.setattr(identity, "resolve", missing)
-    assert failed(admin, dispatched, "has_equivalent", recording=ana["lost"]) == "unavailable"
-
-
 # --- soundtracks ----------------------------------------------------------------------------------------------------
 
 

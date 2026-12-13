@@ -4,8 +4,8 @@
 ``/rewind``) live over the period's local days, reading history the way Time Machine does (imported-history scope
 ``timemachine``: the person's Time Machine choice of imported sources), and adds a ``historical`` block: the period, a
 title ("Rewind 2014", "Summer 2020 Rewind", an era or chapter's own name), Time Machine's coverage of the period and
-where its plays came from (Sonara itself or each import). A "Milestones" card lists the person's stored milestones
-inside the period when Rewind's report doesn't already carry one. Periods are at most
+where its plays came from (Sonara itself or each import). Rewind's report carries the "Milestones" card (the
+person's stored milestones inside the period: ``milestones.rewind_card``). Periods are at most
 :data:`~sonara.services.rewind.report.MAX_CUSTOM_DAYS` days (a decade is exactly ten years: 3,652 or 3,653 days).
 Long periods (:data:`INLINE_DAYS`, :data:`INLINE_PLAYS`) run as a ``rewind`` job whose result holds the report.
 
@@ -42,7 +42,6 @@ SAVED_PREFIX = "saved:"
 MAX_LABEL = 120
 TOO_LITTLE = "There isn't enough listening in this period for a Rewind."
 CONFIRM = "You already saved this Rewind. Confirm replacing it, or save it as a new one."
-MILESTONES_CARD = "milestones"
 
 
 # --- naming ---------------------------------------------------------------------------------------------------------
@@ -116,22 +115,6 @@ def _sources(db: Session, cov: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _milestones(db: Session, user: User, period: Period) -> dict[str, Any] | None:
-    """The milestones card (verified milestones of the period, oldest first), None without milestones or while
-    Time Machine's milestones aren't available."""
-    from sonara.services.timemachine import milestones
-
-    try:
-        found = milestones.list_milestones(db, user, first=period.start_day, last=period.end_day)
-    except NotImplementedError:
-        return None
-    if not found:
-        return None
-    return {"type": MILESTONES_CARD, "items": [
-        {"id": str(m.id), "kind": m.kind, "label": m.label, "date": m.occurred_at.isoformat(),
-         "precision": m.precision} for m in found[:20]], "count": len(found)}  # fmt: skip
-
-
 def _build(db: Session, user: User, period: Period) -> dict[str, Any]:
     """The raw report (as stored) with its ``historical`` block."""
     from sonara.services import imported_history
@@ -144,12 +127,6 @@ def _build(db: Session, user: User, period: Period) -> dict[str, Any]:
     build = getattr(report.build, "__wrapped__", report.build)  # Rewind's own entry serves scope "rewind"
     with imported_history.using("timemachine"):
         data = build(db, user, "custom", _stats_period(period, sc.tz, sc.today))
-    if data.get("available"):
-        cards = data.setdefault("cards", [])
-        if not any(isinstance(c, dict) and c.get("type") == MILESTONES_CARD for c in cards):
-            card = _milestones(db, user, period)
-            if card is not None:
-                cards.append(card)
     data["historical"] = {"period": period.out(), "title": title(period), "tz": sc.tz,
                           "coverage": {"state": cov["state"], "warnings": cov["warnings"], "counts": cov["counts"],
                                        "covered_days": cov["covered_days"], "days": cov["days"]},
@@ -200,7 +177,7 @@ def _job(db: Session, user: User, period: Period, save: dict[str, Any] | None = 
 
 def generate(db: Session, user: User, period: Period) -> dict[str, Any] | TimeMachineJob:
     """A Rewind report for any period (at most 3,660 days) built live through ``rewind.report.build(db, user,
-    "custom", ...)`` with a coverage block, imported-source provenance and a Time Machine milestones card; large
+    "custom", ...)`` (with its Time Machine milestones card) plus a coverage block and imported-source provenance; large
     ranges return the queued ``rewind`` job instead."""
     _check(period)
     if _large(db, user, period):

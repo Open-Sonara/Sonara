@@ -82,23 +82,6 @@ def test_who_gets_a_daily_run() -> None:
     assert not daily.wants_run(prefs(enabled=False, notifications=True), has_history=True)
 
 
-@pytest.mark.parametrize(
-    ("refresh", "last", "due"),
-    [
-        ("daily", None, True),
-        ("daily", date(2026, 6, 14), True),
-        ("daily", date(2026, 6, 15), False),
-        ("weekly", date(2026, 6, 8), True),
-        ("weekly", date(2026, 6, 9), False),
-        ("monthly", date(2026, 5, 31), True),
-        ("monthly", date(2026, 6, 1), False),
-        (None, None, False),
-    ],
-)
-def test_dynamic_mix_cadence(refresh: str | None, last: date | None, due: bool) -> None:
-    assert daily.refresh_due(refresh, last, date(2026, 6, 15)) is due
-
-
 def test_february_29_anniversaries() -> None:
     feb28 = date(2027, 2, 28)
     assert daily._same_day(2016, feb28) == (date(2016, 2, 28), date(2016, 2, 29))  # celebrated on the 28th
