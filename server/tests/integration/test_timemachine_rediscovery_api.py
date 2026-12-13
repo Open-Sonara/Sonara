@@ -194,6 +194,24 @@ def test_approving_an_alternative_from_the_missing_list(people: dict[str, Any], 
     assert [(s["recording_key"], s["track"]["id"]) for s in listed] == [(key, str(original.id))]
 
 
+def test_a_collection_requirement_from_the_missing_list(people: dict[str, Any], db: Session) -> None:
+    """The ``collection_requirement`` action's body goes to the collections route as it is, with a collection of
+    your choice: the recording becomes a requirement, named by its track."""
+    admin: ApiClient = people["admin"]
+    gone = people["gone"]
+    [item] = [i for i in admin.get(f"{TM}/missing-recordings").json()["items"] if i["key"] == f"t:{gone.id}"]
+    assert item["missing"]["reason"] == "file_missing"
+    [action] = [a for a in item["actions"] if a["action"] == "collection_requirement"]
+    assert action["needs"] == ["collection_id"] and action["body"] == {"items": [{"track_id": str(gone.id)}]}
+    shelf = admin.post(f"{API}/collections", json={"kind": "recording_set", "name": "Shelf"})
+    assert shelf.status_code == 201, shelf.text
+    made = admin.post(
+        API + action["path"].replace("{collection_id}", shelf.json()["id"]), json=action["body"]
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["added"] == 1
+
+
 def test_artists_and_journeys(people: dict[str, Any], db: Session) -> None:
     admin: ApiClient = people["admin"]
     listed = admin.get(f"{TM}/artists").json()

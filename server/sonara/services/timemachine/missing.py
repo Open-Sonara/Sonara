@@ -275,6 +275,8 @@ class _Context:
     open_reviews: bool
     bin_entries: dict[uuid.UUID, uuid.UUID]
     wishlist: dict[str, WishlistItem]
+    # the page's library tracks that still exist (in the recycle bin, or without a file)
+    tracks: set[uuid.UUID]
 
 
 def _context(db: Session, user: User, page: Sequence[Missing], *, api_key: bool) -> _Context:
@@ -298,10 +300,15 @@ def _context(db: Session, user: User, page: Sequence[Missing], *, api_key: bool)
         reviews = db.scalar(select(MigrationReviewItem.id).where(
             MigrationReviewItem.owner_id == user.id, MigrationReviewItem.kind == "unmatched_recording",
             MigrationReviewItem.state == "open").limit(1)) is not None  # fmt: skip
+    collections = collections_base.settings(db).enabled
+    tracks: set[uuid.UUID] = set()
+    ids = [m.row.track_id for m in page if m.row.track_id is not None]
+    if ids and collections and "collections.use" in perms and not api_key:
+        tracks = set(db.scalars(select(Track.__table__.c.id).where(in_values(Track.__table__.c.id, ids))))
     return _Context(user=user, api_key=api_key, guest=guest, perms=perms,
                     acquisition=acquisition.settings(db).enabled and not acquisition.settings(db).paused,
-                    collections=collections_base.settings(db).enabled, open_reviews=reviews, bin_entries=bins,
-                    wishlist=_wishlisted(db, user, page))  # fmt: skip
+                    collections=collections, open_reviews=reviews, bin_entries=bins,
+                    wishlist=_wishlisted(db, user, page), tracks=tracks)  # fmt: skip
 
 
 def _wish_key(title: str | None, artist: str | None) -> str:
@@ -375,14 +382,29 @@ def actions(ctx: _Context, m: Missing) -> list[dict[str, Any]]:
                     "interested", "source_available", "unavailable"):  # fmt: skip
                 out.append({"action": "acquire", "method": "POST", "path": f"/me/wishlist/{wished.id}/acquire",
                             "wishlist_id": str(wished.id)})  # fmt: skip
-        if "collections.use" in ctx.perms and ctx.collections and r.title:
+        item = _requirement_item(ctx, m)
+        if "collections.use" in ctx.perms and ctx.collections and item is not None:
             out.append({"action": "collection_requirement", "method": "POST",
                         "path": "/collections/{collection_id}/requirements", "needs": ["collection_id"],
-                        "body": {"items": [{"title": r.title, "artist": r.artist, "album": r.album}]}})  # fmt: skip
+                        "body": {"items": [item]}})  # fmt: skip
     out.append(
         {"action": "ignore", "method": "POST", "path": f"/timemachine/missing-recordings/{key}/ignore"}
     )
     return out
+
+
+def _requirement_item(ctx: _Context, m: Missing) -> dict[str, Any] | None:
+    """The collection requirement naming the recording by id, as ``POST /collections/{id}/requirements`` takes it:
+    its library track while the track still exists (in the recycle bin, without a file, a version that's gone), else
+    its reference recording. None when there's no id to name it by (a title and an artist alone aren't a
+    requirement)."""
+    r = m.row
+    if r.track_id is not None and r.track_id in ctx.tracks:
+        return {"track_id": str(r.track_id)}
+    if m.reason == "unmatched_reference" and r.external_recording_id is not None:
+        named = {"title": r.title[:500] if r.title else None, "artist": r.artist[:500] if r.artist else None}
+        return {"external_recording_id": str(r.external_recording_id)} | {k: v for k, v in named.items() if v}
+    return None
 
 
 # --- reading --------------------------------------------------------------------------------------------------------

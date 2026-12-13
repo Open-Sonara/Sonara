@@ -35,7 +35,10 @@ from sonara.models import (
     UserRating,
     WishlistItem,
 )
+from sonara.schemas.collections import RequirementItemIn
 from sonara.services import hooks
+from sonara.services.collections import requirements
+from sonara.services.collections import service as collections_service
 from sonara.services.timemachine import (
     artists,
     coverage,
@@ -564,6 +567,22 @@ def test_missing_recordings_reasons_actions_ignore_and_wishlist(
     actions = {a["action"] for a in by_key[f"t:{cover_gone.id}"]["actions"]}
     assert {"search", "approve_alternative", "wishlist", "ignore"} <= actions
     assert "recycle_bin" not in {a["action"] for a in by_key[f"t:{trashed.id}"]["actions"]}  # not in the bin
+    # a collection requirement names the recording by id, the body the collections route takes; never title alone
+    bodies = {
+        k: a["body"]
+        for k, i in by_key.items()
+        for a in i["actions"]
+        if a["action"] == "collection_requirement"
+    }
+    text_key = next(k for k in by_key if k.startswith("s:"))
+    assert text_key not in bodies
+    assert bodies[f"t:{trashed.id}"] == {"items": [{"track_id": str(trashed.id)}]}
+    assert bodies[f"x:{ref.id}"] == {"items": [{"external_recording_id": str(ref.id), "title": "Reference",
+                                                "artist": "Xray"}]}  # fmt: skip
+    shelf = collections_service.create(db, user, kind="recording_set", name="Shelf")
+    added = [r for body in bodies.values() for r in requirements.add(db, user, shelf, [
+        RequirementItemIn.model_validate(i).model_dump() for i in body["items"]])]  # fmt: skip
+    assert len(added) == len(bodies) == 4
     # a plain listener sees fewer actions
     listener = make_user(db, "listener")
     seed_events(db, listener, [Play(at(2020, 1, 1), lost)])
@@ -586,7 +605,6 @@ def test_missing_recordings_reasons_actions_ignore_and_wishlist(
     # the wishlist: by reference recording when known, else by title and artist; nothing acquired
     item = missing.add_to_wishlist(db, user, f"x:{ref.id}")
     assert item.recording_id == ref.id and item.origin == "timemachine" and item.download_job_id is None
-    text_key = next(k for k in by_key if k.startswith("s:"))
     item = missing.add_to_wishlist(db, user, text_key)
     assert (item.title, item.artists) == ("Only Text", ["Yankee"])
     db.commit()
