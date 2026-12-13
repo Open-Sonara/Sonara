@@ -86,7 +86,7 @@ export function JourneyTimeline({ journey }: { journey: Journey }) {
       {journey.timeline_truncated && <p className="text-xs text-muted-foreground">Only the last 40 years are shown.</p>}
       <details className="text-sm">
         <summary className="cursor-pointer text-muted-foreground">Plays per month as a table</summary>
-        <div className="mt-2 max-h-72 overflow-auto rounded-lg border">
+        <div className="mt-2 max-h-72 overflow-auto rounded-lg border" role="region" aria-label={`Plays of ${journey.artist.name} per month`} tabIndex={0}>
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Plays of {journey.artist.name} per month</caption>
             <thead>

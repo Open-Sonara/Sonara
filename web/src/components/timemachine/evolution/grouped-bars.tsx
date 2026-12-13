@@ -90,7 +90,7 @@ export function GroupedBars({ title, items, periods, testId }: { title: string; 
       </ol>
       <details className="text-sm">
         <summary className="inline-flex min-h-6 cursor-pointer items-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Show as a table</summary>
-        <div className="mt-2 overflow-x-auto rounded-lg border">
+        <div className="mt-2 overflow-x-auto rounded-lg border" role="region" aria-label={`${title}: share of plays in each period`} tabIndex={0}>
           <table className="w-full text-left text-sm">
             <caption className="sr-only">{title}: share of plays in each period</caption>
             <thead className="bg-muted text-xs text-muted-foreground">

@@ -61,6 +61,10 @@ describe("Timeline", () => {
     expect(grid).toHaveAttribute("data-arrow-nav");
     expect(screen.getByTestId("timeline-legend")).toHaveTextContent("No data");
     expect(screen.getByTestId("timeline-legend")).toHaveTextContent("No plays recorded");
+    // the table scrolls, so it can be focused (to scroll it with the keyboard) and is named
+    const table = screen.getByRole("region", { name: "Listening, 2026, as a table" });
+    expect(table).toHaveAttribute("tabindex", "0");
+    expect(within(table).getByTestId("timeline-table")).toBeInTheDocument();
   });
 
   it("moves with the arrow keys, selects with Enter and zooms in with Enter again", async () => {

@@ -101,7 +101,7 @@ function distributionItems(dim: DimensionComparison): GroupedBarItem[] {
 
 function ValueTable({ title, rows, periods }: { title: string; rows: { label: string; values: string[] }[]; periods: readonly string[] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-lg border" role="region" aria-label={title} tabIndex={0}>
       <table className="w-full text-left text-sm">
         <caption className="sr-only">{title}</caption>
         <thead className="bg-muted text-xs text-muted-foreground">

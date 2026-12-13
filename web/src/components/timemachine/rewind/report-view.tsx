@@ -26,7 +26,7 @@ import { MilestonesCard } from "./milestones-card";
 export function HeadlineComparison({ before, after, beforeLabel, afterLabel, caption }: { before: HistoricalReport | Parameters<typeof headline>[0]; after: Parameters<typeof headline>[0]; beforeLabel: string; afterLabel: string; caption: string }) {
   const rows = compareHeadlines(headline(before), headline(after));
   return (
-    <div className="overflow-x-auto rounded-xl border" data-testid="timemachine-rewind-comparison">
+    <div className="overflow-x-auto rounded-xl border" role="region" aria-label={caption} tabIndex={0} data-testid="timemachine-rewind-comparison">
       <table className="w-full text-left text-sm">
         <caption className="px-3 pt-2 text-left text-sm font-medium">{caption}</caption>
         <thead>

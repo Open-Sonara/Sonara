@@ -38,7 +38,7 @@ function AnalysisWindows() {
   if (analysis.isError) return <p className="text-sm text-muted-foreground">{errorMessage(analysis.error, "Couldn’t load the analysis.")}</p>;
   const windows = analysis.data.windows;
   return (
-    <div className="max-h-96 overflow-auto rounded-lg border">
+    <div className="max-h-96 overflow-auto rounded-lg border" role="region" aria-label="What the analysis read, window by window" tabIndex={0}>
       <table className="w-full min-w-[32rem] text-left text-sm">
         <caption className="sr-only">What the analysis read, window by window</caption>
         <thead className="sticky top-0 bg-muted text-xs text-muted-foreground">

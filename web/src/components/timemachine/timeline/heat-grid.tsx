@@ -201,8 +201,14 @@ export function GridLegend({ states, showMarkers }: { states: readonly BucketSta
 /** The grid as a plain table: every cell with its state, plays, listening time and markers. */
 export function GridTable({ grid }: { grid: Grid }) {
   const cells = gridCells(grid);
+  // It scrolls (a year has 365 rows), so it takes focus to be scrolled with the keyboard and is named for that stop.
   return (
-    <div className="scrollbar-thin max-h-[28rem] overflow-auto rounded-xl border">
+    <div
+      role="region"
+      aria-label={`${grid.label}, as a table`}
+      tabIndex={0}
+      className="scrollbar-thin max-h-[28rem] overflow-auto rounded-xl border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <table className="w-full text-sm" data-testid="timeline-table">
         <caption className="sr-only">{grid.label}, as a table</caption>
         <thead className="sticky top-0 bg-background">
