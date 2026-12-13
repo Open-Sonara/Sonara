@@ -49,7 +49,7 @@ function ChapterStatistics({ period, name, id }: { period: string; name: string;
 export function ChapterDetail({ id }: { id: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const chapter = useQuery({ queryKey: chapterKeys.detail(id), queryFn: () => chaptersApi.get(id), retry: (n, e) => !(isApiError(e) && e.status === 404) && retryUnlessDisabled(n, e) });
+  const chapter = useQuery({ queryKey: chapterKeys.detail(id), queryFn: () => chaptersApi.get(id), retry: retryUnlessDisabled });
   const [soundtrack, setSoundtrack] = useSoundtrackParam();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);

@@ -57,7 +57,7 @@ export function useSoundtrackParam(): [string | null, (id: string | null) => voi
 
 export function EraDetail({ id }: { id: string }) {
   const router = useRouter();
-  const era = useQuery({ queryKey: eraKeys.detail(id), queryFn: () => erasApi.get(id), retry: (n, e) => !(isApiError(e) && e.status === 404) && retryUnlessDisabled(n, e) });
+  const era = useQuery({ queryKey: eraKeys.detail(id), queryFn: () => erasApi.get(id), retry: retryUnlessDisabled });
   const { update, remove } = useEraActions();
   const [soundtrack, setSoundtrack] = useSoundtrackParam();
   const [editing, setEditing] = useState(false);

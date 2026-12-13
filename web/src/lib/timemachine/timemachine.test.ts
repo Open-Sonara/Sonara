@@ -41,6 +41,9 @@ describe("time machine switch errors", () => {
     expect(retryUnlessDisabled(0, off("server"))).toBe(false);
     expect(retryUnlessDisabled(0, new Error("network"))).toBe(true);
     expect(retryUnlessDisabled(2, new Error("network"))).toBe(false);
+    expect(retryUnlessDisabled(0, new ApiError({ status: 404, code: "not_found", message: "gone" }))).toBe(false);
+    expect(retryUnlessDisabled(0, new ApiError({ status: 403, code: "forbidden", message: "no" }))).toBe(false);
+    expect(retryUnlessDisabled(0, new ApiError({ status: 503, code: "unavailable", message: "later" }))).toBe(true);
   });
 });
 

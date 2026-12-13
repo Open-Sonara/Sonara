@@ -110,7 +110,7 @@ export function SharedWithMeView({ id }: { id: string }) {
     queryKey: shareKeys.receivedOne(id),
     queryFn: () => sharesApi.receivedOne(id),
     // A share that was revoked (404) won't come back by asking again.
-    retry: (failures, error) => !(isApiError(error) && error.status === 404) && retryUnlessDisabled(failures, error),
+    retry: retryUnlessDisabled,
   });
   const back = (
     <Button asChild variant="ghost" size="sm" className="justify-self-start">

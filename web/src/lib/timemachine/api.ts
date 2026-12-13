@@ -69,7 +69,11 @@ export function disabledReason(error: unknown): DisabledReason | null {
   return error.details?.reason === "server" ? "server" : "person";
 }
 
-/** Query options that don't retry a switch refusal (it won't change by retrying). */
+/**
+ * Query retries: twice for a network or server failure, never for a refusal (a 4xx: not found, a switch that's off,
+ * a permission), which asking again won't change.
+ */
 export function retryUnlessDisabled(failures: number, error: unknown): boolean {
+  if (isApiError(error) && error.status >= 400 && error.status < 500) return false;
   return disabledReason(error) === null && failures < 2;
 }

@@ -37,7 +37,7 @@ function BackLink() {
 export function MemoryDetail({ id }: { id: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const memory = useQuery({ queryKey: memoryKeys.detail(id), queryFn: () => memoriesApi.get(id), retry: (n, e) => !(isApiError(e) && e.status === 404) && retryUnlessDisabled(n, e) });
+  const memory = useQuery({ queryKey: memoryKeys.detail(id), queryFn: () => memoriesApi.get(id), retry: retryUnlessDisabled });
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const remove = useMutation({
