@@ -11,8 +11,9 @@ Steps, each on its own (one failing doesn't stop the others; a step done is not 
    notification each (at most 10 a day), when notifications are on, even with automation off.
 2. ``on_this_day``: ``timemachine.memory_available`` once per local day, only when an earlier year has verified
    exact-date plays on this date (``on_this_day.collect``); one "memories today" notification.
-3. ``anniversaries``: stored milestones whose local day is this date in an earlier year: the first known listen
-   every year, the others every 5 years (5, 10, 15…). February 29 is celebrated on February 28 in other years.
+3. ``anniversaries``: stored milestones whose local day is this date in an earlier year: the person's very first
+   known listen (``first_event``) every year, every other milestone, first listens of artists and genres included,
+   every 5 years (5, 10, 15…). February 29 is celebrated on February 28 in other years.
    Excluded subjects and days, and subjects the person's restrictions hide, are skipped. At most 3
    ``timemachine.anniversary_reached`` a day (the step runs once a day), each once a year (the ledger), and one
    anniversary notification.
@@ -55,7 +56,7 @@ STEPS = ("reminders", "on_this_day", "anniversaries", "rediscovered", "refresh")
 REMINDER_CATCH_UP_DAYS = 7
 REMINDERS_PER_DAY = 10
 ANNIVERSARIES_PER_DAY = 3
-ANNIVERSARY_EVERY = 5  # years, except the first known listen (every year)
+ANNIVERSARY_EVERY = 5  # years, except the person's very first known listen (YEARLY_KINDS: every year)
 REFRESH_PER_RUN = 20
 YEARLY_KINDS = frozenset({"first_event"})
 # a migration that writes history: the daily run waits while one of these is applying

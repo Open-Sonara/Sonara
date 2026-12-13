@@ -200,7 +200,8 @@ EVENTS: dict[str, Event] = {
               "Earlier years have plays on today's date (sent at most once a day, when Time Machine automation is "
               "on).", {"date": D, "years": L, "recordings": N}),
         Event("timemachine.anniversary_reached", "Musical anniversary",
-              "A first known listen or milestone happened on this date in an earlier year (at most three a day).",
+              "A milestone happened on this date in an earlier year: your very first known listen every year, every "
+              "other milestone (first listens of artists and genres included) every fifth year; at most three a day.",
               {"kind": T, "subject_id": T, "milestone_id": T, "date": D, "years": N}),
         Event("timemachine.forgotten_favorite_discovered", "Forgotten favorite found",
               "A recording you played a lot is now a forgotten favorite (at most three per run; never on the "
