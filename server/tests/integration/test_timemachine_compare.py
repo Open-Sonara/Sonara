@@ -201,6 +201,21 @@ def test_a_comparison_share_snapshot_is_redacted(people: dict[str, Any], db: Ses
         compare.get_comparison(db, owner, uuid.uuid4())
 
 
+def test_a_shared_comparison_leaves_out_a_chapters_name(people: dict[str, Any]) -> None:
+    admin: ApiClient = people["admin"]
+    made = admin.post(f"{TM}/chapters", json={"title": "Secret job", "start": "2022", "end": "2022"})
+    assert made.status_code == 201, made.text
+    body = admin.post(f"{TM}/compare", json={"periods": [f"chapter:{made.json()['id']}", "year:2025"],
+                                             "dimensions": ["genres"]}).json()  # fmt: skip
+    hidden = admin.post(f"{TM}/shares/preview", json={"subject_kind": "comparison", "subject_id": body["id"]})
+    assert hidden.status_code == 200, hidden.text
+    assert [p["label"] for p in hidden.json()["snapshot"]["periods"]] == ["A life chapter", "2025"]
+    assert "Secret job" not in hidden.text
+    shown = admin.post(f"{TM}/shares/preview", json={"subject_kind": "comparison", "subject_id": body["id"],
+                                                    "redactions": {"chapter_names": False}}).json()  # fmt: skip
+    assert [p["label"] for p in shown["snapshot"]["periods"]] == ["Secret job", "2025"]
+
+
 def test_compare_needs_two_to_six_periods(db: Session) -> None:
     user = make_user(db, "solo", tz="UTC")
     sc = history.scope(db, user)

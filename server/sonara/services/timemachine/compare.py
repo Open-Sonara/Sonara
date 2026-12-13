@@ -172,7 +172,9 @@ def _share(
         if not durations:
             totals.pop("listened_ms", None)
             scalars.pop("minutes_per_day", None)
-        out_periods.append({"label": p.get("label"), "start_day": p.get("start_day"), "end_day": p.get("end_day"),
+        # The kind lets `chapter_names` find a life chapter among the periods (its label is the chapter's name).
+        out_periods.append({"kind": p.get("kind"), "label": p.get("label"), "start_day": p.get("start_day"),
+                            "end_day": p.get("end_day"),
                             "coverage": {"state": cov.get("state"), "sources": [s.get("name") for s in
                                                                                 cov.get("sources", [])]
                                          if source_names else None},

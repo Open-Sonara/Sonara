@@ -4528,7 +4528,7 @@ Elsewhere: `era:<id>` is a period spec, `GET /timemachine/periods` lists eras un
 
 Suggestions skip recordings and artists you asked not to be recommended, your Time Machine exclusions and anything your restrictions hide. A period without plays answers no items with the note `no_plays`. 422 for an unknown mode or invalid period, 404 for another person's era or chapter.
 
-**Shares** (created through the sharing routes): subject `era` (its title, months, or days when `exact_timestamps` isn't redacted; your description only when `notes` isn't; plays, listening time unless `durations`, the measured summary, top artists, genres and release decades and the top recordings) and subject `comparison` (the comparison's `id`: periods with their coverage state, source names only when `source_names` isn't redacted, listening minutes left out with `durations`, every dimension).
+**Shares** (created through the sharing routes): subject `era` (its title, months, or days when `exact_timestamps` isn't redacted; your description only when `notes` isn't; plays, listening time unless `durations`, the measured summary, top artists, genres and release decades and the top recordings) and subject `comparison` (the comparison's `id`: periods with their kind and coverage state, a life chapter's name read "A life chapter" unless `chapter_names` isn't redacted, source names only when `source_names` isn't redacted, listening minutes left out with `durations`, every dimension).
 
 ### Life chapters, memories, exclusions, images, export, deletion and sharing
 
