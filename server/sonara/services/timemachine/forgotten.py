@@ -670,8 +670,8 @@ def restore(db: Session, user: User, key: str) -> TimeMachineForgotten:
 
 def exclude(db: Session, user: User, key: str) -> TimeMachineExclusion:
     """Keep the recording out of Time Machine altogether (an exclusion, ``reason`` ``excluded``)."""
-    _row(db, user, key)
-    return rediscovery.add_exclusion(db, user, key, "excluded")
+    row = _row(db, user, key)
+    return rediscovery.add_exclusion(db, user, key, "excluded", title=row.title, artist=row.artist)
 
 
 def out(row: TimeMachineForgotten) -> dict[str, Any]:

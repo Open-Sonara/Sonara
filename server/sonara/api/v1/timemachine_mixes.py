@@ -323,7 +323,7 @@ def timemachine_substitution_approve(body: SubstitutionIn, db: DB, user: TMUser)
                  target_id=row.id, details={"recording_key": row.recording_key, "track_id": str(row.track_id)})  # fmt: skip
     now = identity.resolve(db, user, [row.recording_key]).get(row.recording_key)
     return obj({"id": str(row.id), "recording_key": row.recording_key, "track_id": str(row.track_id),
-                "approved_at": row.approved_at.isoformat(),
+                "approved_at": row.approved_at,
                 "in_effect": now is not None and now.mode == "related_approved" and now.track_id == row.track_id})  # fmt: skip
 
 

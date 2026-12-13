@@ -512,8 +512,8 @@ def _one(db: Session, user: User, key: str) -> Missing:
 
 def ignore(db: Session, user: User, key: str) -> TimeMachineExclusion:
     """Leave the recording out of the missing list (an exclusion with reason ``missing_ignored``)."""
-    _one(db, user, key)
-    return rediscovery.add_exclusion(db, user, key, "missing_ignored")
+    row = _one(db, user, key).row
+    return rediscovery.add_exclusion(db, user, key, "missing_ignored", title=row.title, artist=row.artist)
 
 
 def add_to_wishlist(db: Session, user: User, key: str) -> WishlistItem:

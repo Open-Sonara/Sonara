@@ -25,6 +25,7 @@ from sonara.models import (
     MigrationJob,
     Playlist,
     RecordingRelationship,
+    TimeMachineComparison,
     TimeMachineExclusion,
     TimeMachineForgotten,
     TimeMachineMilestone,
@@ -261,14 +262,42 @@ def test_rediscovery_in_imported_history_only_sends_no_event(
     assert names(sent, "timemachine.memory_rediscovered") == []
 
 
-def test_excluding_keeps_the_recording_out_of_time_machine(db: Session) -> None:
+def test_excluding_keeps_the_recording_out_of_time_machine(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sonara.services.timemachine import events
+
+    changed: list[uuid.UUID] = []
+    monkeypatch.setattr(events, "coverage_updated", lambda db_, user_id, **_: changed.append(user_id))
     user = make_user(db, "excluder")
     song = make_track(db, "Out", artist="India")
     seed_events(db, user, [Play(at(2013, 4, 1 + i), song) for i in range(12)])
     forgotten.compute(db, user)
+    rebuild_now(db, user)
+    db.add(
+        TimeMachineComparison(
+            user_id=user.id, cache_key="k", result={}, expires_at=utcnow() + timedelta(days=1)
+        )
+    )
+    db.flush()
+    changed.clear()  # the rebuild's own
     row = forgotten.exclude(db, user, f"t:{song.id}")
     db.commit()
-    assert (row.kind, row.reason, row.ref_key) == ("recording", "excluded", f"t:{song.id}")
+    # through the exclusions API: labelled, the stored comparisons cleared, the coverage refetched
+    assert (row.kind, row.reason, row.ref_key, row.label) == (
+        "recording",
+        "excluded",
+        f"t:{song.id}",
+        "Out — India",
+    )
+    assert db.scalar(select(TimeMachineComparison).where(TimeMachineComparison.user_id == user.id)) is None
+    assert changed == [user.id]
+    # ignoring it in Missing recordings later keeps it excluded (one row)
+    assert rediscovery.add_exclusion(db, user, f"t:{song.id}", "missing_ignored").id == row.id
+    assert row.reason == "excluded"
+    assert db.scalars(select(TimeMachineExclusion).where(TimeMachineExclusion.user_id == user.id)).all() == [
+        row
+    ]
     assert forgotten.candidates(db, user) == []
     sc = history.scope(db, user, ensure=False)
     assert history.recordings(db, sc, date(2013, 1, 1), date(2013, 12, 31)) == []
