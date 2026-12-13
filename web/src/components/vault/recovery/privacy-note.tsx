@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Sonara Vault (Phase 40), W2: what deleting listening history, Watch data or an account leaves in backups, in the
+ * Sonara Vault (Phase 40), W2: what deleting listening history, Watch data, Time Machine data or an account leaves in backups, in the
  * dialogs that delete them. The words are the server's (`GET /vault/privacy`: which recovery points still hold the
  * data and until when, and that restores apply the deletion again). Someone else's account needs `vault.manage`;
  * without `vault.use`, for demo guests or when the answer fails, the dialog shows nothing extra. A `<span>`, so it
@@ -13,7 +13,7 @@ import { recycleApi, recycleKeys, type PrivacyExplanation } from "@/lib/vault/re
 import { cn } from "@/lib/utils";
 import { useVaultAccess } from "./shared";
 
-export type PrivacyKind = keyof Pick<PrivacyExplanation, "history_deletion" | "watch_deletion" | "account_deletion">;
+export type PrivacyKind = keyof Pick<PrivacyExplanation, "history_deletion" | "watch_deletion" | "timemachine_deletion" | "account_deletion">;
 
 export function PrivacyNote({ kind, userId, className }: { kind: PrivacyKind; /** Someone else's account (`vault.manage`). */ userId?: UUID | null; className?: string }) {
   const access = useVaultAccess();
