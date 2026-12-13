@@ -20,10 +20,12 @@ from sonara.core.errors import NotFound, ValidationFailed
 from sonara.models import (
     DiscoveryCandidate,
     ExternalRecording,
+    ListeningEvent,
     RecommendationHide,
     RecordingRelationship,
     ReleaseGroup,
     Track,
+    TrackLanguage,
     User,
 )
 from sonara.services.discovery import library_index
@@ -142,6 +144,37 @@ def test_trends_now_and_validation(people: dict[str, Any], db: Session) -> None:
     era_id = made.json()["id"]
     assert admin.post(f"{TM}/compare", json={"periods": [f"era:{era_id}", "year:2025"]}).status_code == 200
     assert other.post(f"{TM}/compare", json={"periods": [f"era:{era_id}", "year:2025"]}).status_code == 404
+
+
+def test_known_languages_and_delivered_quality(people: dict[str, Any], db: Session) -> None:
+    admin: ApiClient = people["admin"]
+    owner: User = people["owner"]
+    lib = people["lib"]
+    for t in lib["rock"]:
+        db.add(TrackLanguage(track_id=t.id, language="en", source="tags", status="known"))
+    db.add(TrackLanguage(track_id=lib["synth"][0].id, language="fr", source="tags", status="known"))
+    db.add(TrackLanguage(track_id=lib["synth"][1].id, language="de", source="guess", status="inferred"))
+    db.commit()
+    # plays since 1.8.0 record what was delivered: three original lossless, two converted, one unknown
+    ids = seed_events(db, owner, [Play(datetime(2026, 12, 6 + i, 20, tzinfo=UTC), lib["synth"][i % 2])
+                                  for i in range(6)])  # fmt: skip
+    for event_ids, delivered in ((ids[:3], {"quality": "original", "lossless": True}),
+                                 (ids[3:5], {"quality": "high", "lossless": False})):  # fmt: skip
+        db.execute(update(ListeningEvent).where(ListeningEvent.id.in_(event_ids)).values(delivered=delivered))
+    db.commit()
+    body = admin.post(f"{TM}/compare", json={"periods": ["year:2022", "month:2026-12"],
+                                             "dimensions": ["languages", "quality"]}).json()  # fmt: skip
+    languages = body["dimensions"]["languages"]
+    assert [(v["plays"], v["known"]) for v in languages["values"]] == [
+        (144, 144),
+        (6, 3),
+    ]  # inferred never counts
+    assert {i["label"]: [v["share"] for v in i["values"]] for i in languages["items"]} == {
+        "English": [1.0, 0.0], "French": [0.0, 1.0]}  # fmt: skip
+    quality = body["dimensions"]["quality"]
+    assert [(v["plays"], v["known"]) for v in quality["values"]] == [(0, 0), (6, 5)]
+    assert {i["label"]: i["values"][1]["plays"] for i in quality["items"]} == {"Original file, lossless": 3,
+                                                                               "Converted (high)": 2}  # fmt: skip
 
 
 def test_a_comparison_share_snapshot_is_redacted(people: dict[str, Any], db: Session) -> None:
