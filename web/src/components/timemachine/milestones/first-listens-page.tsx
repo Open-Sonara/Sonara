@@ -14,7 +14,7 @@ import { useMemo, useState } from "react";
 import { FormField } from "@/components/ui/form-field";
 import { SelectField } from "@/components/ui/fields";
 import { EmptyState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { retryUnlessDisabled } from "@/lib/timemachine/api";
 import { countLabel } from "@/lib/timemachine/format";
 import { isPlayableItem, playItems } from "@/lib/timemachine/items";
@@ -191,38 +191,40 @@ function FirstListensSection() {
       </h3>
       <p className="text-sm text-muted-foreground">What you played in the period and never before it, in the order you first listened, as far as Sonara knows.</p>
       <PeriodPicker value={period} onChange={setPeriod} label="Period" />
-      <Tabs value={kind} onValueChange={(v) => setKind(v as FirstListenKind)}>
+      <Tabs value={kind} onValueChange={(v) => setKind(v as FirstListenKind)} className="grid min-w-0 gap-3">
         <TabsList aria-label="First known listens of" className="h-auto flex-wrap">
           <TabsTrigger value="tracks">Recordings</TabsTrigger>
           <TabsTrigger value="albums">Albums</TabsTrigger>
           <TabsTrigger value="artists">Artists</TabsTrigger>
         </TabsList>
+        <TabsContent value={kind} className="min-w-0">
+          {!spec ? null : list.isPending ? (
+            <LoadingRegion label="Loading first known listens">
+              <ListSkeleton rows={4} />
+            </LoadingRegion>
+          ) : list.isError ? (
+            <LoadError error={list.error} title="Couldn’t load first known listens" onRetry={() => void list.refetch()} />
+          ) : merged ? (
+            <div className="grid min-w-0 gap-3">
+              <p className="text-sm" data-testid="timemachine-first-listens-total">
+                {merged.total === 0
+                  ? `Nothing first listened to in ${label}, as far as Sonara knows.`
+                  : `${countLabel(merged.total, merged.kind === "tracks" ? "recording" : merged.kind === "albums" ? "album" : "artist")} first listened to in ${label}.`}
+                {merged.kind === "tracks" && merged.unmatched > 0 && ` ${countLabel(merged.unmatched, "recording")} of them ${merged.unmatched === 1 ? "isn’t" : "aren’t"} in your library and can’t be played.`}
+              </p>
+              {merged.kind === "tracks" ? (
+                <>
+                  {merged.items.length > 0 && <ItemActions items={merged.items} label={`First known listens, ${label}`} contextId={`first-listens:${spec}`} playlistName={`First listens: ${label}`} />}
+                  <ItemList items={merged.items} label={`First known listens, ${label}`} contextId={`first-listens:${spec}`} numbering="index" evidence={(item) => firstKnownText((item as FirstListenTrack).first_known)} hidden={merged.hidden} />
+                </>
+              ) : (
+                <FirstListenRows data={merged} />
+              )}
+              <MoreButton hasMore={Boolean(list.hasNextPage)} loading={list.isFetchingNextPage} onLoad={() => void list.fetchNextPage()} />
+            </div>
+          ) : null}
+        </TabsContent>
       </Tabs>
-      {!spec ? null : list.isPending ? (
-        <LoadingRegion label="Loading first known listens">
-          <ListSkeleton rows={4} />
-        </LoadingRegion>
-      ) : list.isError ? (
-        <LoadError error={list.error} title="Couldn’t load first known listens" onRetry={() => void list.refetch()} />
-      ) : merged ? (
-        <div className="grid min-w-0 gap-3">
-          <p className="text-sm" data-testid="timemachine-first-listens-total">
-            {merged.total === 0
-              ? `Nothing first listened to in ${label}, as far as Sonara knows.`
-              : `${countLabel(merged.total, merged.kind === "tracks" ? "recording" : merged.kind === "albums" ? "album" : "artist")} first listened to in ${label}.`}
-            {merged.kind === "tracks" && merged.unmatched > 0 && ` ${countLabel(merged.unmatched, "recording")} of them ${merged.unmatched === 1 ? "isn’t" : "aren’t"} in your library and can’t be played.`}
-          </p>
-          {merged.kind === "tracks" ? (
-            <>
-              {merged.items.length > 0 && <ItemActions items={merged.items} label={`First known listens, ${label}`} contextId={`first-listens:${spec}`} playlistName={`First listens: ${label}`} />}
-              <ItemList items={merged.items} label={`First known listens, ${label}`} contextId={`first-listens:${spec}`} numbering="index" evidence={(item) => firstKnownText((item as FirstListenTrack).first_known)} hidden={merged.hidden} />
-            </>
-          ) : (
-            <FirstListenRows data={merged} />
-          )}
-          <MoreButton hasMore={Boolean(list.hasNextPage)} loading={list.isFetchingNextPage} onLoad={() => void list.fetchNextPage()} />
-        </div>
-      ) : null}
     </section>
   );
 }

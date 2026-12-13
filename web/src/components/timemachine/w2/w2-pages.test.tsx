@@ -87,6 +87,10 @@ describe("Forgotten favorites", () => {
     expect(evidence[0]).toHaveTextContent("In 2 of your playlists");
     expect(screen.getByTestId("timemachine-forgotten-thresholds")).toHaveTextContent("at least 10 times, not in the last 180 days");
     expect(screen.queryByText(/you forgot/i)).toBeNull();
+    // the selected filter tab controls the panel the list is in
+    const tab = screen.getByRole("tab", { selected: true });
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", tab.getAttribute("aria-controls"));
+    expect(screen.getByRole("tabpanel")).toContainElement(evidence[0]);
     await userEvent.click(screen.getAllByRole("button", { name: "Dismiss Song t0" })[0]);
     await waitFor(() => expect(forgotten.dismiss).toHaveBeenCalledWith("t:t0"));
     const [, options] = toast.success.mock.calls[0] as [string, { action: { onClick: () => void } }];

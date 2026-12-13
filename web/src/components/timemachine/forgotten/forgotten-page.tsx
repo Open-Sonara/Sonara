@@ -17,7 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { EmptyState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { errorMessage } from "@/lib/api/errors";
 import { retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
 import {
@@ -144,8 +144,9 @@ export function ForgottenFavorites() {
         </p>
       )}
 
-      <div className="grid min-w-0 gap-3">
-        <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
+      {/* The filter tabs control the list below them (their tab panel). */}
+      <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)} className="grid min-w-0 gap-5">
+        <div className="grid min-w-0 gap-3">
           <TabsList aria-label="Which favorites" className="h-auto flex-wrap">
             {FORGOTTEN_FILTERS.map((f) => (
               <TabsTrigger key={f.value} value={f.value} data-testid={`timemachine-forgotten-filter-${f.value}`}>
@@ -153,61 +154,63 @@ export function ForgottenFavorites() {
               </TabsTrigger>
             ))}
           </TabsList>
-        </Tabs>
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <div className="flex items-center gap-2">
-            <Checkbox id="tm-forgotten-period" checked={byPeriod} onCheckedChange={(v) => setByPeriod(v === true)} data-testid="timemachine-forgotten-by-period" />
-            <Label htmlFor="tm-forgotten-period">Only favorites from a period</Label>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div className="flex items-center gap-2">
+              <Checkbox id="tm-forgotten-period" checked={byPeriod} onCheckedChange={(v) => setByPeriod(v === true)} data-testid="timemachine-forgotten-by-period" />
+              <Label htmlFor="tm-forgotten-period">Only favorites from a period</Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox id="tm-forgotten-certain" checked={certainOnly} onCheckedChange={(v) => setCertainOnly(v === true)} data-testid="timemachine-forgotten-certain" />
+              <Label htmlFor="tm-forgotten-certain">Leave out ones Sonara isn’t sure about</Label>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Checkbox id="tm-forgotten-certain" checked={certainOnly} onCheckedChange={(v) => setCertainOnly(v === true)} data-testid="timemachine-forgotten-certain" />
-            <Label htmlFor="tm-forgotten-certain">Leave out ones Sonara isn’t sure about</Label>
-          </div>
+          {byPeriod && <PeriodPicker value={period} onChange={setPeriod} label="Their best months fall in" />}
         </div>
-        {byPeriod && <PeriodPicker value={period} onChange={setPeriod} label="Their best months fall in" />}
-      </div>
 
-      {list.isPending && (!byPeriod || period) ? (
-        <LoadingRegion label="Loading forgotten favorites">
-          <ListSkeleton rows={5} />
-        </LoadingRegion>
-      ) : list.isError ? (
-        <LoadError error={list.error} title="Couldn’t load forgotten favorites" onRetry={() => void list.refetch()} />
-      ) : first ? (
-        <div className="grid min-w-0 gap-3">
-          {first.uncertain && (
-            <p className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm" role="note" data-testid="timemachine-forgotten-uncertain">
-              {first.uncertain.message} So some of these may not be forgotten at all: Sonara can’t tell.
-            </p>
-          )}
-          <StoredNote computedAt={first.computed_at} pending={first.pending} jobId={first.job_id} onSettled={refresh} />
-          {items.length > 0 && <ItemActions items={items} label="Forgotten favorites" contextId="forgotten" playlistName="Forgotten favorites" />}
-          <ItemList
-            items={items}
-            label="Forgotten favorites"
-            contextId="forgotten"
-            numbering="index"
-            evidence={(item) => <Evidence item={item as ForgottenItem} recentDays={recentDays} />}
-            hidden={first.hidden}
-            trailing={(raw) => {
-              const item = raw as ForgottenItem;
-              const title = itemTitle(item);
-              return (
-                <>
-                  {item.forgotten?.state === "dismissed" ? (
-                    <RowButton label={`Bring back ${title}`} icon={RotateCcw} onClick={() => restore.mutate(item.key)} disabled={restore.isPending} testId="timemachine-forgotten-restore" />
-                  ) : (
-                    <RowButton label={`Dismiss ${title}`} icon={X} onClick={() => dismiss.mutate(item)} disabled={dismiss.isPending} testId="timemachine-forgotten-dismiss" />
-                  )}
-                  <RowButton label={`Leave ${title} out of Time Machine`} icon={EyeOff} onClick={() => setExcluding(item)} testId="timemachine-forgotten-exclude" />
-                </>
-              );
-            }}
-            empty={<EmptyState icon={Hourglass} title={empty} description={filter === "active" ? "As you listen, or after importing your listening history, recordings that fit your thresholds show up here." : undefined} />}
-          />
-          <MoreButton hasMore={Boolean(list.hasNextPage)} loading={list.isFetchingNextPage} onLoad={() => void list.fetchNextPage()} testId="timemachine-forgotten-more" />
-        </div>
-      ) : null}
+        <TabsContent value={filter} className="min-w-0">
+          {list.isPending && (!byPeriod || period) ? (
+            <LoadingRegion label="Loading forgotten favorites">
+              <ListSkeleton rows={5} />
+            </LoadingRegion>
+          ) : list.isError ? (
+            <LoadError error={list.error} title="Couldn’t load forgotten favorites" onRetry={() => void list.refetch()} />
+          ) : first ? (
+            <div className="grid min-w-0 gap-3">
+              {first.uncertain && (
+                <p className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm" role="note" data-testid="timemachine-forgotten-uncertain">
+                  {first.uncertain.message} So some of these may not be forgotten at all: Sonara can’t tell.
+                </p>
+              )}
+              <StoredNote computedAt={first.computed_at} pending={first.pending} jobId={first.job_id} onSettled={refresh} />
+              {items.length > 0 && <ItemActions items={items} label="Forgotten favorites" contextId="forgotten" playlistName="Forgotten favorites" />}
+              <ItemList
+                items={items}
+                label="Forgotten favorites"
+                contextId="forgotten"
+                numbering="index"
+                evidence={(item) => <Evidence item={item as ForgottenItem} recentDays={recentDays} />}
+                hidden={first.hidden}
+                trailing={(raw) => {
+                  const item = raw as ForgottenItem;
+                  const title = itemTitle(item);
+                  return (
+                    <>
+                      {item.forgotten?.state === "dismissed" ? (
+                        <RowButton label={`Bring back ${title}`} icon={RotateCcw} onClick={() => restore.mutate(item.key)} disabled={restore.isPending} testId="timemachine-forgotten-restore" />
+                      ) : (
+                        <RowButton label={`Dismiss ${title}`} icon={X} onClick={() => dismiss.mutate(item)} disabled={dismiss.isPending} testId="timemachine-forgotten-dismiss" />
+                      )}
+                      <RowButton label={`Leave ${title} out of Time Machine`} icon={EyeOff} onClick={() => setExcluding(item)} testId="timemachine-forgotten-exclude" />
+                    </>
+                  );
+                }}
+                empty={<EmptyState icon={Hourglass} title={empty} description={filter === "active" ? "As you listen, or after importing your listening history, recordings that fit your thresholds show up here." : undefined} />}
+              />
+              <MoreButton hasMore={Boolean(list.hasNextPage)} loading={list.isFetchingNextPage} onLoad={() => void list.fetchNextPage()} testId="timemachine-forgotten-more" />
+            </div>
+          ) : null}
+        </TabsContent>
+      </Tabs>
 
       <ConfirmDialog
         open={excluding !== null}

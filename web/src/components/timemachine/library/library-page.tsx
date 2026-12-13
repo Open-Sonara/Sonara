@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { useVaultAccess } from "@/components/vault/recovery/shared";
 import { errorMessage } from "@/lib/api/errors";
@@ -199,6 +199,35 @@ function Opened({ point }: { point: RecoveryPointSummary }) {
   const playlistItems = detail.data?.state === "ready" ? detail.data.items : [];
   const shownTracks = record?.kind === "playlists" ? playlistItems : tracks;
   const listLabel = record ? `${record.name ?? "Untitled"} at the point of ${when}` : `Tracks at the point of ${when}`;
+  const results =
+    contents.isPending && query ? (
+      <ListSkeleton rows={4} />
+    ) : contents.isError ? (
+      <LoadError error={contents.error} title="Couldn’t read this recovery point" onRetry={() => void contents.refetch()} />
+    ) : record?.kind === "playlists" && detail.isPending ? (
+      <ListSkeleton rows={4} />
+    ) : record?.kind === "playlists" && detail.isError ? (
+      <LoadError error={detail.error} title="Couldn’t read this playlist" />
+    ) : record || kind === "tracks" ? (
+      <>
+        {shownTracks.length > 0 && (
+          <div className="flex flex-wrap items-start gap-2">
+            <ItemActions items={shownTracks} label={listLabel} contextId={`library-point:${point.id}`} save={false} />
+            {record ? (
+              <MakePlaylist point={point} source={RECORD_SOURCE[record.kind]} entityId={record.id} name={`${record.name ?? "Playlist"} (${formatInstantDay(point.created_at)})`} label="Make a playlist of these" />
+            ) : (
+              <MakePlaylist point={point} source="tracks" ids={pointTrackIds(shownTracks)} name={`Library, ${formatInstantDay(point.created_at)}`} label="Make a playlist of these" />
+            )}
+          </div>
+        )}
+        <ItemList items={shownTracks} label={listLabel} contextId={`library-point:${point.id}`} numbering="index" evidence={false} hidden={record?.kind === "playlists" && detail.data?.state === "ready" ? detail.data.hidden : (ready?.hidden ?? 0)} empty={<p className="text-sm text-muted-foreground">Nothing here.</p>} />
+      </>
+    ) : (
+      <ul className="grid min-w-0 gap-1" aria-label={`${LIBRARY_KIND_LABELS[kind]} at the point of ${when}`}>
+        {records.length === 0 ? <li className="text-sm text-muted-foreground">Nothing here.</li> : records.map((r) => <RecordRow key={r.id} point={point} record={r} onOpen={setRecord} />)}
+      </ul>
+    );
+  const more = !record || record.kind !== "playlists" ? <MoreButton hasMore={Boolean(contents.hasNextPage)} loading={contents.isFetchingNextPage} onLoad={() => void contents.fetchNextPage()} /> : null;
   return (
     <div className="grid min-w-0 gap-3" data-testid="timemachine-library-point-contents">
       {ready && (
@@ -211,12 +240,16 @@ function Opened({ point }: { point: RecoveryPointSummary }) {
         </dl>
       )}
       {record ? (
-        <Button variant="ghost" className="justify-self-start" onClick={() => setRecord(null)}>
-          Back to {LIBRARY_KIND_LABELS[record.kind].toLowerCase()}
-        </Button>
+        <>
+          <Button variant="ghost" className="justify-self-start" onClick={() => setRecord(null)}>
+            Back to {LIBRARY_KIND_LABELS[record.kind].toLowerCase()}
+          </Button>
+          {results}
+          {more}
+        </>
       ) : (
-        <div className="flex flex-wrap items-end gap-3">
-          <Tabs value={kind} onValueChange={(v) => setKind(v as LibraryKind)}>
+        <Tabs value={kind} onValueChange={(v) => setKind(v as LibraryKind)} className="grid min-w-0 gap-3">
+          <div className="flex flex-wrap items-end gap-3">
             <TabsList aria-label="What to show" className="h-auto flex-wrap">
               {LIBRARY_KINDS.map((k) => (
                 <TabsTrigger key={k} value={k}>
@@ -224,40 +257,16 @@ function Opened({ point }: { point: RecoveryPointSummary }) {
                 </TabsTrigger>
               ))}
             </TabsList>
-          </Tabs>
-          <FormField label="Search" className="w-full sm:w-64">
-            {(control) => <Input {...control} type="search" value={text} onChange={(e) => setText(e.target.value)} maxLength={200} />}
-          </FormField>
-        </div>
+            <FormField label="Search" className="w-full sm:w-64">
+              {(control) => <Input {...control} type="search" value={text} onChange={(e) => setText(e.target.value)} maxLength={200} />}
+            </FormField>
+          </div>
+          <TabsContent value={kind} className="grid min-w-0 gap-3">
+            {results}
+            {more}
+          </TabsContent>
+        </Tabs>
       )}
-      {contents.isPending && query ? (
-        <ListSkeleton rows={4} />
-      ) : contents.isError ? (
-        <LoadError error={contents.error} title="Couldn’t read this recovery point" onRetry={() => void contents.refetch()} />
-      ) : record?.kind === "playlists" && detail.isPending ? (
-        <ListSkeleton rows={4} />
-      ) : record?.kind === "playlists" && detail.isError ? (
-        <LoadError error={detail.error} title="Couldn’t read this playlist" />
-      ) : record || kind === "tracks" ? (
-        <>
-          {shownTracks.length > 0 && (
-            <div className="flex flex-wrap items-start gap-2">
-              <ItemActions items={shownTracks} label={listLabel} contextId={`library-point:${point.id}`} save={false} />
-              {record ? (
-                <MakePlaylist point={point} source={RECORD_SOURCE[record.kind]} entityId={record.id} name={`${record.name ?? "Playlist"} (${formatInstantDay(point.created_at)})`} label="Make a playlist of these" />
-              ) : (
-                <MakePlaylist point={point} source="tracks" ids={pointTrackIds(shownTracks)} name={`Library, ${formatInstantDay(point.created_at)}`} label="Make a playlist of these" />
-              )}
-            </div>
-          )}
-          <ItemList items={shownTracks} label={listLabel} contextId={`library-point:${point.id}`} numbering="index" evidence={false} hidden={record?.kind === "playlists" && detail.data?.state === "ready" ? detail.data.hidden : (ready?.hidden ?? 0)} empty={<p className="text-sm text-muted-foreground">Nothing here.</p>} />
-        </>
-      ) : (
-        <ul className="grid min-w-0 gap-1" aria-label={`${LIBRARY_KIND_LABELS[kind]} at the point of ${when}`}>
-          {records.length === 0 ? <li className="text-sm text-muted-foreground">Nothing here.</li> : records.map((r) => <RecordRow key={r.id} point={point} record={r} onOpen={setRecord} />)}
-        </ul>
-      )}
-      {!record || record.kind !== "playlists" ? <MoreButton hasMore={Boolean(contents.hasNextPage)} loading={contents.isFetchingNextPage} onLoad={() => void contents.fetchNextPage()} /> : null}
     </div>
   );
 }
