@@ -502,6 +502,7 @@ function DeletionRecords() {
 const PRIVACY_KIND: Record<string, string> = {
   listening_history: "Listening history",
   watch_data: "Watch data",
+  timemachine_data: "Time Machine data",
   user: "Account",
 };
 
@@ -533,13 +534,18 @@ function Privacy() {
               ))}
             </ul>
           )}
-          <dl className="grid gap-3 sm:grid-cols-3">
+          <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Fact term="Deleting your listening history">
               <span className="font-normal text-pretty">{privacy.data.history_deletion}</span>
             </Fact>
             <Fact term="Deleting your Watch data">
               <span className="font-normal text-pretty">{privacy.data.watch_deletion}</span>
             </Fact>
+            {privacy.data.timemachine_deletion && (
+              <Fact term="Deleting your Time Machine data">
+                <span className="font-normal text-pretty">{privacy.data.timemachine_deletion}</span>
+              </Fact>
+            )}
             <Fact term="Deleting your account">
               <span className="font-normal text-pretty">{privacy.data.account_deletion}</span>
             </Fact>

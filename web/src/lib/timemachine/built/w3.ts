@@ -4,9 +4,9 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  eras: false,
-  evolution: false,
-  chapters: false,
-  memories: false,
-  shared: false,
+  eras: true,
+  evolution: true,
+  chapters: true,
+  memories: true,
+  shared: true,
 };

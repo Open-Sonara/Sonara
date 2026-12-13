@@ -530,8 +530,10 @@ def test_shares_are_frozen_for_people_and_roles_and_follow_the_recipients_access
     assert off.status_code == 403 and off.json()["error"]["details"]["reason"] == "sharing_off"
     assert friend.get(f"{TM}/shared-with-me").json()["items"] == []
     assert friend.get(f"{TM}/shared-with-me/{again['id']}").status_code == 404
-    assert len(admin.get(f"{TM}/shares").json()["items"]) == 3
+    listed = admin.get(f"{TM}/shares").json()
+    assert len(listed["items"]) == 3 and listed["allow_sharing"] is False
     set_settings(db, allow_sharing=True)
+    assert admin.get(f"{TM}/shares").json()["allow_sharing"] is True
 
     # deleting the memory ends its shares; turning Time Machine off doesn't stop owners revoking
     assert admin.delete(f"{TM}/memories/{memory_id}").status_code == 204

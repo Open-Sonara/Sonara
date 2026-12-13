@@ -111,6 +111,7 @@ export function privacy(over: Partial<PrivacyExplanation> = {}): PrivacyExplanat
     user_id: BIN_IDS.me, points: points({ count: 2, expires_by: "2027-01-10T00:00:00Z" }), deletions: [],
     history_deletion: "Deleting your listening history removes it from Sonara now; 2 recovery points still hold it until 10 January 2027.",
     watch_deletion: "Deleting Watch data removes it now; 2 recovery points still hold it until 10 January 2027.",
+    timemachine_deletion: "Deleting your Time Machine data removes it now; 2 recovery points still hold it until 10 January 2027.",
     account_deletion: "Deleting the account removes it now; 2 recovery points still hold it until 10 January 2027.",
     reapplied: true,
     ...over,

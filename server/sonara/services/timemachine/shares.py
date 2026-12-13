@@ -83,6 +83,7 @@ __all__ = [
     "revoke",
     "revoke_subject",
     "shared_with_me",
+    "sharing_on",
     "subject",
     "view",
 ]
@@ -219,6 +220,11 @@ def _sharing_on(db: Session) -> bool:
     from sonara.services.timemachine import config
 
     return config.settings(db).allow_sharing
+
+
+def sharing_on(db: Session) -> bool:
+    """Whether this server allows Time Machine shares (the ``allow_sharing`` setting)."""
+    return _sharing_on(db)
 
 
 def _check_sharing(db: Session, user: User) -> None:

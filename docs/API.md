@@ -4528,7 +4528,7 @@ Elsewhere: `era:<id>` is a period spec, `GET /timemachine/periods` lists eras un
 
 Suggestions skip recordings and artists you asked not to be recommended, your Time Machine exclusions and anything your restrictions hide. A period without plays answers no items with the note `no_plays`. 422 for an unknown mode or invalid period, 404 for another person's era or chapter.
 
-**Shares** (created through the sharing routes): subject `era` (its title, months, or days when `exact_timestamps` isn't redacted; your description only when `notes` isn't; plays, listening time unless `durations`, the measured summary, top artists, genres and release decades and the top recordings) and subject `comparison` (the comparison's `id`: periods with their coverage state, source names only when `source_names` isn't redacted, listening minutes left out with `durations`, every dimension).
+**Shares** (created through the sharing routes): subject `era` (its title, months, or days when `exact_timestamps` isn't redacted; your description only when `notes` isn't; plays, listening time unless `durations`, the measured summary, top artists, genres and release decades and the top recordings) and subject `comparison` (the comparison's `id`: periods with their kind and coverage state, a life chapter's name read "A life chapter" unless `chapter_names` isn't redacted, source names only when `source_names` isn't redacted, listening minutes left out with `durations`, every dimension).
 
 ### Life chapters, memories, exclusions, images, export, deletion and sharing
 
@@ -4578,7 +4578,7 @@ Changes to chapters and memories publish the realtime `timemachine.memory.update
 
 - `POST /timemachine/shares/preview` `{ subject_kind, subject_id?, redactions?, title? }` → `{ subject_kind, subject_id, title, redactions, snapshot, bytes }`: exactly what sharing stores (at most 1 MB; another person's subject 404).
 - `POST /timemachine/shares` the same + `recipients: [{ user_id } | { role }]` (1–20: active people with `library.stream`, not yourself; a role of this server, not `demo`) → **201** `{ items: [Share] }`, one per recipient. Sharing the same subject with the same recipient again replaces the earlier share. At most 200 active shares. Audited (`timemachine.share.create`, ids and counts only).
-- `GET /timemachine/shares?subject_kind=&subject_id=&active=&limit=&cursor=` → `{ items: [Share], next_cursor }`: `{ id, subject_kind, subject_id, title, recipient: { kind: user|role, user_id, role, name }, redactions, created_at, revoked_at, active }`, newest first. Answers while Time Machine is off.
+- `GET /timemachine/shares?subject_kind=&subject_id=&active=&limit=&cursor=` → `{ items: [Share], next_cursor, allow_sharing }`: `{ id, subject_kind, subject_id, title, recipient: { kind: user|role, user_id, role, name }, redactions, created_at, revoked_at, active }`, newest first; `allow_sharing` says whether this server allows sharing now (the web app hides Share when it is false). Answers while Time Machine is off.
 - `GET /timemachine/shares/{id}` → Share + `snapshot` (null once revoked).
 - `DELETE /timemachine/shares/{id}` → 204: revoked at once, the stored snapshot deleted (audited `timemachine.share.revoke`). Deleting a memory revokes its shares. Answers while Time Machine is off.
 - `GET /timemachine/shared-with-me?limit=&cursor=` → `{ items: [{ id, subject_kind, title, owner: { id, name }, created_at }], next_cursor }`: active shares made with you or one of your roles by active people.

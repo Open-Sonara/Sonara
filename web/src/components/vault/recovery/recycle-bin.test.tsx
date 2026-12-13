@@ -161,6 +161,8 @@ describe("RecycleBin", () => {
     const section = await screen.findByTestId("vault-privacy");
     expect(within(section).getByText("2 recovery points made before the deletion still hold a copy.")).toBeTruthy();
     expect(within(section).getByText(/Deleting your listening history removes it/)).toBeTruthy();
+    expect(within(section).getByText("Deleting your Time Machine data")).toBeTruthy();
+    expect(within(section).getByText(/Deleting your Time Machine data removes it now/)).toBeTruthy();
     expect(within(section).getByText(/Restores apply these deletions again/)).toBeTruthy();
   });
 
