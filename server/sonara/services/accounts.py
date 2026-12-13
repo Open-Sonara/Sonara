@@ -350,6 +350,10 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
     # server sources they connected pass to another administrator (everyone's imported data from them stays); their
     # own uploads and exports go, files included (Phase 38)
     migrate_cleanup.on_user_deleted(db, user, actor)
+    # Phase 41: their Time Machine images (files; the rows go with the account)
+    from sonara.services.timemachine import images as timemachine_images
+
+    timemachine_images.on_user_deleted(db, user.id)
     # Phase 40: a deletion record (so restoring an older backup doesn't bring the account back) and the person's own
     # recycle bin entries go with them
     from sonara.services.vault import deletions

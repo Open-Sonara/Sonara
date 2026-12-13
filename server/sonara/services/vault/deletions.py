@@ -12,7 +12,8 @@ destination as ``deletions/<id>.json``) so a restore of an older point doesn't b
 * :func:`purged_files` / :func:`is_purged` — the scanner's check: a file a purge left in place (a read-only library,
   say) is never catalogued again.
 * Hooks for the services that delete personal data: :func:`user_deleted` (``accounts.delete_user``),
-  :func:`history_deleted` (``privacy.delete_history``), :func:`watch_data_deleted` (``privacy.delete_watch_data``).
+  :func:`history_deleted` (``privacy.delete_history``), :func:`watch_data_deleted` (``privacy.delete_watch_data``),
+  :func:`timemachine_data_deleted` (``DELETE /timemachine/data``).
   Demo guests and module service accounts are never recorded (VG4).
 * :func:`explain` — the privacy page (``GET /vault/privacy``): which recovery points still hold deleted data and
   until when. It never claims that data left a backup that still exists.
@@ -20,7 +21,7 @@ destination as ``deletions/<id>.json``) so a restore of an older point doesn't b
 Subjects never hold secrets, names or absolute paths:
 
 * ``user`` ``{user_id}``; ``listening_history`` ``{user_id, since, before}`` (``since`` null: everything);
-  ``watch_data`` ``{user_id, scope, before}``;
+  ``watch_data`` ``{user_id, scope, before}``; ``timemachine_data`` ``{user_id, before}``;
 * ``entity_purge`` ``{entity_type, entity_id}`` (a recycle bin entry purged or expired);
 * ``track_purge`` ``{track_id, files: [file]}``, ``file_purge`` ``{track_id, ...file}`` where a file is
   ``{audio_file_id, root_id, relative_path, size, sha256, mtime, etag, left_in_place}``.
@@ -85,6 +86,7 @@ __all__ = [
     "read_journal",
     "reapply",
     "record",
+    "timemachine_data_deleted",
     "user_deleted",
     "watch_data_deleted",
 ]
@@ -420,6 +422,13 @@ def _apply(db: Session, item: dict[str, Any], skipped: list[dict[str, Any]]) -> 
         scope: Literal["history", "all"] = "all" if subject.get("scope") == "all" else "history"
         counts = watch_privacy.delete(db, user_id, scope=scope, before=at)
         return sum(int(v) for v in counts.values())
+    if kind == "timemachine_data":
+        user_id = _uuid(subject.get("user_id"))
+        if user_id is None or db.get(User, user_id) is None:
+            return 0
+        from sonara.services.timemachine import privacy as timemachine_privacy
+
+        return sum(timemachine_privacy.delete_all(db, user_id, before=at).values())
     if kind in ("entity_purge", "track_purge", "file_purge"):
         from sonara.services.vault import recycle_purge
 
@@ -440,9 +449,11 @@ def _apply_user(
         skipped.append({"kind": "user", "id": item["id"], "reason": "last_administrator"})
         return 0
     from sonara.services.migrate import cleanup as migrate_cleanup
+    from sonara.services.timemachine import images as timemachine_images
 
     _forget_bin(db, user.id)
     migrate_cleanup.on_user_deleted(db, user, None)
+    timemachine_images.on_user_deleted(db, user.id)
     db.delete(user)
     db.flush()
     return 1
@@ -464,10 +475,12 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
             ImportedPlayStatistic.user_id == user_id, ImportedPlayStatistic.created_at <= before)), "rowcount", 0) or 0)  # fmt: skip
     if deleted:
         from sonara.services.timemachine import aggregates as timemachine_aggregates
+        from sonara.services.timemachine import privacy as timemachine_privacy
 
         rebuild_track_statistics(db, user_id)
         mark_dirty(db, owner_id=user_id)
         timemachine_aggregates.forget(db, user_id, since=since)  # Phase 41: Time Machine's rollups follow
+        timemachine_privacy.history_deleted(db, user_id, since=since)  # and what it derived from the history
     return deleted
 
 
@@ -605,6 +618,17 @@ def watch_data_deleted(
                   subject={"user_id": str(user.id), "scope": scope, "before": _iso(utcnow())})  # fmt: skip
 
 
+def timemachine_data_deleted(
+    db: Session, user: User, *, actor_id: uuid.UUID | None
+) -> VaultDeletionRecord | None:
+    """``DELETE /timemachine/data``: record that all of the person's Time Machine data was deleted (memories, life
+    chapters, images, soundtracks…), so a restore deletes what it brings back again (rows made before then)."""
+    if not _recorded(user):
+        return None
+    return record(db, kind="timemachine_data", actor_id=actor_id, reason="Time Machine data deleted",
+                  subject={"user_id": str(user.id), "before": _iso(utcnow())})  # fmt: skip
+
+
 # --- explaining it (the privacy page and purge previews) ----------------------------------------------------------
 
 
@@ -679,7 +703,7 @@ def explain(db: Session, user: User) -> dict[str, Any]:
     now = points_summary(db)
     records = list(db.scalars(
         select(VaultDeletionRecord)
-        .where(VaultDeletionRecord.kind.in_(("listening_history", "watch_data")),
+        .where(VaultDeletionRecord.kind.in_(("listening_history", "watch_data", "timemachine_data")),
                VaultDeletionRecord.subject["user_id"].astext == str(user.id))
         .order_by(VaultDeletionRecord.created_at.desc()).limit(50)
     ))  # fmt: skip
@@ -687,7 +711,8 @@ def explain(db: Session, user: User) -> dict[str, Any]:
     for row in records:
         summary = points_summary(db, before=row.created_at)
         subject = row.subject or {}
-        what = "your Watch data" if row.kind == "watch_data" else "your listening history"
+        what = {"watch_data": "your Watch data", "timemachine_data": "your Time Machine data"}.get(
+            row.kind, "your listening history")  # fmt: skip
         deletions.append({"id": str(row.id), "kind": row.kind, "created_at": _iso(row.created_at),
                           "scope": subject.get("scope"), "since": subject.get("since"), "points": summary,
                           "text": retention_text(summary, what=what, done=True)})  # fmt: skip
@@ -697,6 +722,7 @@ def explain(db: Session, user: User) -> dict[str, Any]:
         "deletions": deletions,
         "history_deletion": retention_text(now, what="your listening history", done=False),
         "watch_deletion": retention_text(now, what="your Watch data", done=False),
+        "timemachine_deletion": retention_text(now, what="your Time Machine data", done=False),
         "account_deletion": retention_text(now, what="the account and its data", done=False),
         "reapplied": True,
     }

@@ -28,7 +28,6 @@ STUBS = {  # module: (owner, public functions)
     "recommend": ("BE", ("for_period",)),
     "eras": ("BE", ("get_era",)),
     "compare": ("BE", ("compare",)),
-    "chapters": ("BP", ("get_chapter",)),
     "rewind": ("BV", ("generate", "save")),
 }
 
@@ -168,15 +167,20 @@ def test_cross_builder_stubs_are_documented_typed_and_unbuilt(module_name: str) 
 
 
 def test_share_subjects_register_per_kind() -> None:
-    from sonara.services.timemachine import shares
+    from sonara.services.timemachine import jobs, shares
 
     def build(db: object, user: object, subject_id: object, redactions: dict[str, bool]) -> dict[str, object]:
         return {}
 
+    jobs.load_modules()  # the real builders register first; the one replaced is put back
+    previous = shares._subjects.get("memory")
     try:
         shares.register_subject("memory", build)  # type: ignore[arg-type]
         assert shares.subject("memory") is build and "memory" in shares.registered()
     finally:
-        shares._subjects.pop("memory", None)
+        if previous is None:
+            shares._subjects.pop("memory", None)
+        else:
+            shares._subjects["memory"] = previous
     with pytest.raises(ValueError, match="unknown Time Machine share subject"):
         shares.register_subject("nonsense", build)  # type: ignore[arg-type]
