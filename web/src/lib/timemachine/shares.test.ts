@@ -8,6 +8,7 @@ describe("share switches", () => {
   it("keeps every switch on except the ones turned off that matter for the subject", () => {
     expect(subjectRedactions("memory", { notes: false, source_names: false })).toEqual({ ...ALL_REDACTED, notes: false });
     expect(subjectRedactions("era", {})).toEqual(ALL_REDACTED);
+    expect(subjectRedactions("comparison", { chapter_names: false })).toEqual({ ...ALL_REDACTED, chapter_names: false });
   });
 
   it("keys a preview by its switches and title", () => {

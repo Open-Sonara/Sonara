@@ -36,7 +36,7 @@ export const REDACTION_LABELS: Record<Redaction, { label: string; description: s
 export const SUBJECT_REDACTIONS: Record<ShareSubjectKind, readonly Redaction[]> = {
   memory: ["exact_timestamps", "notes", "chapter_names", "durations"],
   era: ["exact_timestamps", "notes", "durations"],
-  comparison: ["exact_timestamps", "durations", "source_names"],
+  comparison: ["exact_timestamps", "chapter_names", "durations", "source_names"],
   mix_snapshot: ["exact_timestamps", "chapter_names", "durations", "source_names", "device_labels"],
   on_this_day: ["exact_timestamps", "durations", "source_names", "device_labels"],
   artist_journey: ["exact_timestamps", "durations"],
