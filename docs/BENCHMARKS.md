@@ -92,3 +92,33 @@ SONARA_HISTORY_BENCHMARK=1000000 SONARA_TEST_DATABASE_URL=postgresql+psycopg://U
 ```
 
 **What the first run found.** The first version inserted each batch of plays as one multi-row `INSERT … VALUES` statement with a parameter per value and ran at about 110 plays a second, so a million plays would have taken two and a half hours. Plays and their provenance are now inserted as one statement per batch of 1 000 that passes each column as an array (`INSERT … SELECT … FROM unnest(…) ON CONFLICT DO NOTHING`), about 50 times faster. Merging two duplicate plays also lost the second play's provenance (it was copied, then deleted with the play); it's now moved to the kept play.
+
+## Time Machine (Phase 41)
+
+One heavy listener's history read through Sonara Time Machine: building its summaries (monthly per recording, daily per source) and the reads its pages make. Measured with `server/benchmarks/timemachine.py` on the machine above, against an empty database, in one process without HTTP (the service calls the routes make).
+
+- **Data:** a library of 5 000 tracks (600 artists, 1 000 albums) and one person in Europe/Berlin with 1 000 000 listening events over 12 years, written with `COPY`: 88 % native plays, 10 % imported from one source (a quarter known only to the day, half without a duration), 2 % unmatched imported plays known only by title and artist. 60 % of plays go to 800 favorite tracks.
+- **What's timed:** the full rebuild of the person's summaries, a rebuild after one month changed, then reads (two warm-up runs, then the median and, in brackets, the slowest of 7). "On This Day reads" are the recordings played within three days of today's date in each of the 11 earlier years. Realtime events aren't sent (Redis isn't measured).
+
+| Measured | Time |
+|---|---:|
+| Full rebuild (143 months) | 17.8 s |
+| Rebuild after one changed month | 0.16 s |
+| Timeline of a year (12 months and a heatmap of days) | 21 ms (21) |
+| Timeline of a month, by day | 19 ms (21) |
+| Period statistics of a year (totals, top recordings, artists, albums, genres, first known listens, coverage) | 237 ms (498) |
+| Period statistics of a month | 119 ms (134) |
+| Period statistics of the current month (read from raw events) | 94 ms (314) |
+| On This Day reads (±3 days in each earlier year) | 120 ms (142) |
+| Coverage summary | 25 ms (26) |
+| Available periods | 41 ms (46) |
+
+Seeding took 42 s (not part of Time Machine). The targets were a full rebuild within 3 minutes and reads within 300 ms.
+
+Reproduce (from `server/`, with an empty database you can throw away):
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_tm uv run python -m benchmarks.timemachine --events 1000000
+```
+
+**What the first runs found.** Period statistics of a year took 1.6 s: counting the recordings first known in the period read every recording's all-time totals. They now look only for an earlier play of each recording through the `(user_id, recording_key)` index (0.9 s → 30 ms). Ranking artists, albums and genres checked the same tracks' visibility three times; once is enough. Reads planned before the new summary tables had statistics were twice as slow, so a build that rewrote at least 12 months analyzes them (about a second here) instead of waiting for autovacuum.
