@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.models import User
+from sonara.models import Composition, RecordingRelationship, User
 from sonara.services.timemachine import compare, eras, history, memories, mixes, periods, rewind
 from tests.helpers import ApiClient, complete_setup, login
 from tests.timemachine_helpers import PASSWORD, Play, make_track, make_user, rebuild_now, seed_events
@@ -112,3 +112,80 @@ def test_a_shared_subject_hides_what_the_recipient_cant_access(
     assert view["hidden"] >= 1 and not [name for name in HIDDEN_NAMES if name in text], text
     assert "Open Song" in text or "Open Artist" in text or kind in ("artist_journey", "memory", "on_this_day")
     assert uuid.UUID(share["id"])
+
+
+def share_with_kid(admin: ApiClient, db: Session, kind: str, target: str) -> str:
+    kid_id = db.scalar(select(User.id).where(User.username == "kid"))
+    made = admin.post(f"{TM}/shares", json={"subject_kind": kind, "subject_id": target,
+                                            "recipients": [{"user_id": str(kid_id)}]})  # fmt: skip
+    assert made.status_code == 201, made.text
+    return str(made.json()["items"][0]["id"])
+
+
+def test_titles_naming_a_hidden_artist_read_an_artist(library: dict[str, Any], db: Session) -> None:
+    """An era Time Machine titled after its top artist, and a Rewind of that era: a recipient who can't see the
+    artist reads "an artist" in the titles, the period's label and the list of shares, and never gets the names."""
+    admin: ApiClient = library["admin"]
+    kid: ApiClient = library["kid"]
+    owner: User = library["owner"]
+    era = eras.create(db, owner, title="Loud year", start_day=date(2019, 1, 1), end_day=date(2019, 6, 30))
+    titled, _ = eras.split(
+        db, owner, era.id, date(2019, 4, 1)
+    )  # the parts get the titles Time Machine measures
+    db.commit()
+    assert titled.title.startswith("Hidden Artist era"), titled.title
+    period = periods.resolve(db, history.scope(db, owner), f"era:{titled.id}")
+    report = rewind.save(db, owner, period, f"Rewind: {titled.title}")
+    db.commit()
+    artist_id = str(library["secret"].artist_links[0].artist_id)
+    for kind, target in (("era", str(titled.id)), ("rewind", str(report.id))):
+        shown = admin.post(f"{TM}/shares/preview", json={"subject_kind": kind, "subject_id": target}).json()
+        assert shown["snapshot"]["named_artists"] == [{"artist_id": artist_id, "name": "Hidden Artist"}], kind
+        share_id = share_with_kid(admin, db, kind, target)
+        view = kid.get(f"{TM}/shared-with-me/{share_id}").json()
+        text = json.dumps(view)
+        assert "Hidden Artist" not in text and "named_artists" not in text, text
+        # the share's title: the era's, or the Rewind's (its period's label)
+        assert view["title"].startswith("An artist's era"), view
+        if kind == "rewind":
+            assert view["snapshot"]["name"].startswith("Rewind: an artist's era")
+            assert view["snapshot"]["period"]["label"].startswith("An artist's era")
+        [listed] = [s for s in kid.get(f"{TM}/shared-with-me").json()["items"] if s["id"] == share_id]
+        assert listed["title"] == view["title"]
+        # the owner's own list keeps the name
+        mine = admin.get(f"{TM}/shares").json()["items"]
+        assert any(s["id"] == share_id and "Hidden Artist" in s["title"] for s in mine)
+
+
+def test_a_song_none_of_whose_recordings_the_recipient_sees_is_hidden(
+    library: dict[str, Any], db: Session
+) -> None:
+    """Rewind's composition card names a song and its original artist: hidden as a whole ("A song you can't
+    access", its numbers kept) when the recipient can see none of the song's recordings."""
+    admin: ApiClient = library["admin"]
+    kid: ApiClient = library["kid"]
+    owner: User = library["owner"]
+    secret = library["secret"]
+    live = make_track(db, "Secret Song (Live)", artist="Hidden Artist", explicit=True)
+    work = Composition(
+        title="Secret Song", title_normalized="secret song", original_artist_name="Hidden Artist"
+    )
+    db.add(work)
+    db.flush()
+    for track in (secret, live):
+        db.add(RecordingRelationship(track_id=track.id, kind="recording_of", composition_id=work.id,
+                                     status="confirmed"))  # fmt: skip
+    seed_events(db, owner, [Play(at(2019, 9, 20) + timedelta(minutes=5 * n), live) for n in range(3)])
+    db.commit()
+    rebuild_now(db, owner)
+    report = rewind.save(db, owner, periods.resolve(db, history.scope(db, owner), "year:2019"), "Loud songs")
+    db.commit()
+    shown = admin.post(f"{TM}/shares/preview", json={"subject_kind": "rewind", "subject_id": str(report.id)})
+    [card] = [c for c in shown.json()["snapshot"]["cards"] if c["type"] == "top_composition"]
+    assert (card["title"], card["original_artist"], card["versions"]) == ("Secret Song", "Hidden Artist", 2)
+    share_id = share_with_kid(admin, db, "rewind", str(report.id))
+    view = kid.get(f"{TM}/shared-with-me/{share_id}").json()
+    [seen] = [c for c in view["snapshot"]["cards"] if c.get("type") == "top_composition"]
+    assert seen == {"type": "top_composition", "plays": card["plays"], "versions": 2, "hidden": True,
+                    "label": "A song you can't access"}  # fmt: skip
+    assert "Secret Song" not in json.dumps(view["snapshot"])

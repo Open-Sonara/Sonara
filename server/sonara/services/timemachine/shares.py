@@ -18,7 +18,11 @@ so every subject honours the switches the same way.
 Recipients are people (``kind`` person, active, with ``library.stream``) or a role of this instance; demo guests
 neither share (``public_sharing``) nor receive. :func:`revoke` ends access at once and drops the stored snapshot.
 Recipients read shares through :func:`shared_with_me` and :func:`view`, which applies *their* restrictions: a track,
-album or artist hidden from them is shown as "a recording you can't access", without its name. Shares are never
+album or artist hidden from them is shown as "a recording you can't access", without its name, and so is a song
+(``composition_id``, like Rewind's composition cards) none of whose recordings they can see. The names of artists a
+snapshot's titles carry (an era named after its top artist, a Rewind or a soundtrack of that era) are stored with it
+(``named_artists``, :func:`named_artists`); a recipient who can't see one of them reads "an artist" in its place, in
+the share's title too, and never gets the list. Shares are never
 reachable through public routes, widgets or API keys. While ``timemachine.allow_sharing`` is off nobody can share or
 open a share (owners still list and revoke theirs).
 """
@@ -39,7 +43,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utc_iso, utcnow
-from sonara.models import Album, Artist, Role, TimeMachineShare, Track, User
+from sonara.models import Album, Artist, RecordingRelationship, Role, TimeMachineShare, Track, User
 from sonara.services import audit, restrictions
 from sonara.services.timemachine import registry
 
@@ -50,7 +54,9 @@ _subjects: dict[str, SubjectBuilder] = {}
 
 CHAPTER_LABEL = "A life chapter"
 HIDDEN_LABELS = {"track": "A recording you can't access", "album": "An album you can't access",
-                 "artist": "An artist you can't access"}  # fmt: skip
+                 "artist": "An artist you can't access", "composition": "A song you can't access"}  # fmt: skip
+UNNAMED_ARTIST = "an artist"
+MAX_NAMED_ARTISTS = 50
 DEFAULT_TITLES = {
     "mix_snapshot": "A historical soundtrack",
     "era": "A listening era",
@@ -250,12 +256,16 @@ def preview(db: Session, user: User, kind: str, subject_id: uuid.UUID | None,
         )
     switches = normalize(redactions)
     snapshot = enforce(builder(db, user, subject_id, dict(switches)), switches)
+    snapshot.pop("named_artists", None)
+    name = (title or "").strip() or str(snapshot.get("title") or "").strip() or DEFAULT_TITLES[kind]
+    named = named_artists(db, snapshot, name[:200])
+    if named:
+        snapshot["named_artists"] = named
     size = len(json.dumps(snapshot, ensure_ascii=False).encode("utf-8"))
     if size > MAX_SNAPSHOT_BYTES:
         raise ValidationFailed(
             {"subject_id": ["too large to share (more than 1 MB): share something smaller"]}
         )
-    name = (title or "").strip() or str(snapshot.get("title") or "").strip() or DEFAULT_TITLES[kind]
     return {"subject_kind": kind, "subject_id": str(subject_id) if subject_id else None, "title": name[:200],
             "redactions": switches, "snapshot": snapshot, "bytes": size}  # fmt: skip
 
@@ -432,14 +442,128 @@ def shared_with_me(db: Session, viewer: User, *, limit: int = 50, after: tuple[d
                            .limit(limit)))  # fmt: skip
 
 
-def recipient_out(db: Session, rows: list[TimeMachineShare]) -> list[dict[str, Any]]:
+def recipient_out(db: Session, rows: list[TimeMachineShare], viewer: User) -> list[dict[str, Any]]:
+    """Shares as ``viewer`` (their recipient) sees them in a list: a title naming an artist hidden from them reads
+    "an artist" there (one restriction check for the whole page)."""
     owners = _names(db, {r.user_id for r in rows})
-    return [{"id": str(r.id), "subject_kind": r.subject_kind, "title": r.title,
+    named = {r.id: _stored_names(r.snapshot) for r in rows}
+    wanted = {a for names in named.values() for a in names}
+    hidden = _hidden_ids(db, viewer, {**_found(), "artist": wanted})["artist"] if wanted else set()
+    return [{"id": str(r.id), "subject_kind": r.subject_kind,
+             "title": _unname(r.title, [n for a, n in named[r.id].items() if a in hidden]),
              "owner": {"id": str(r.user_id), "name": owners.get(r.user_id)}, "created_at": r.created_at}
             for r in rows]  # fmt: skip
 
 
 _ENTITY_KINDS = ("track", "album", "artist")
+_TITLE_KEYS = ("title", "name", "label")
+_ENTITY_HOLDERS = frozenset({"track", "album", "artist", "artists", "tracks", "albums", "reference"})
+
+
+def _found() -> dict[str, set[uuid.UUID]]:
+    return {"track": set(), "album": set(), "artist": set(), "composition": set()}
+
+
+def _names_entity(node: dict[str, Any]) -> bool:
+    return any(v for kind in _ENTITY_KINDS for v in _named(node, kind)) or bool(node.get("composition_id"))
+
+
+def _artist_pairs(node: Any, found: dict[uuid.UUID, str], key: str = "") -> None:
+    """The artists a snapshot names, with the names it gives them: ``artist_id`` with a ``label``/``name``, and
+    ``artist``/``artists`` objects with an ``id`` and a ``name``."""
+    if isinstance(node, dict):
+        pairs = [(node.get("artist_id"), node.get("label") or node.get("name"))]
+        if key in ("artist", "artists"):
+            pairs.append((node.get("id"), node.get("name")))
+        for raw, name in pairs:
+            target = _uuid_or_none(raw) if raw else None
+            if target is not None and isinstance(name, str) and len(name.strip()) >= 2:
+                found.setdefault(target, name.strip())
+        for k, v in node.items():
+            _artist_pairs(v, found, str(k))
+    elif isinstance(node, list):
+        for v in node:
+            _artist_pairs(v, found, key)
+
+
+def _titles(node: Any, out: list[str], key: str = "") -> None:
+    """The ``title``/``name``/``label`` texts of what a snapshot names that isn't a library item itself (the
+    subject, its periods, eras, cards): where an artist's name can stand in a title."""
+    if isinstance(node, dict):
+        if key not in _ENTITY_HOLDERS and not _names_entity(node) and not node.get("hidden"):
+            out.extend(v for k in _TITLE_KEYS if isinstance(v := node.get(k), str) and v)
+        for k, v in node.items():
+            _titles(v, out, str(k))
+    elif isinstance(node, list):
+        for v in node:
+            _titles(v, out, key)
+
+
+def _pattern(names: list[str]) -> re.Pattern[str] | None:
+    unique = sorted({n for n in names if n}, key=lambda n: (-len(n), n))
+    if not unique:
+        return None
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in unique) + r")(?:['\u2019]s)?(?!\w)",
+                      re.IGNORECASE)  # fmt: skip
+
+
+def _unname(text: str, names: list[str]) -> str:
+    """``text`` with each of ``names`` (whole words, any case) read as "an artist" ("an artist's" before "era" or
+    for a possessive; capitalized at the start)."""
+    pattern = _pattern(names) if text else None
+    if pattern is None:
+        return text
+
+    def swap(match: re.Match[str]) -> str:
+        possessive = match.group(0)[-2:].lower() in ("'s", "\u2019s") or text[
+            match.end() :
+        ].lower().startswith(" era")
+        words = UNNAMED_ARTIST + ("'s" if possessive else "")
+        return words[:1].upper() + words[1:] if match.start() == 0 else words
+
+    return pattern.sub(swap, text)
+
+
+def named_artists(db: Session, snapshot: dict[str, Any], title: str | None = None) -> list[dict[str, str]]:
+    """The artists the snapshot names (by id) whose names stand in its titles or in the share's ``title``, as
+    ``[{artist_id, name}]`` (the library's name, else the snapshot's; at most 50)."""
+    pairs: dict[uuid.UUID, str] = {}
+    _artist_pairs(snapshot, pairs)
+    if not pairs:
+        return []
+    for artist_id, name in db.execute(
+        select(Artist.id, Artist.name).where(in_values(Artist.id, list(pairs)))
+    ):
+        if name and len(name.strip()) >= 2:
+            pairs[artist_id] = name.strip()
+    texts: list[str] = [title] if title else []
+    _titles(snapshot, texts)
+    out = []
+    for artist_id, name in sorted(pairs.items(), key=lambda kv: (-len(kv[1]), str(kv[0]))):
+        pattern = _pattern([name])
+        if pattern is not None and any(pattern.search(t) for t in texts):
+            out.append({"artist_id": str(artist_id), "name": name})
+    return out[:MAX_NAMED_ARTISTS]
+
+
+def _stored_names(snapshot: Any) -> dict[uuid.UUID, str]:
+    found: dict[uuid.UUID, str] = {}
+    for item in (snapshot.get("named_artists") if isinstance(snapshot, dict) else None) or []:
+        target = _uuid_or_none(item.get("artist_id")) if isinstance(item, dict) else None
+        if target is not None and isinstance(item.get("name"), str):
+            found[target] = item["name"]
+    return found
+
+
+def _scrub(node: Any, names: list[str], key: str = "") -> Any:
+    """The snapshot with ``names`` read as "an artist" in the texts :func:`_titles` reads."""
+    if isinstance(node, dict):
+        own = key not in _ENTITY_HOLDERS and not _names_entity(node) and not node.get("hidden")
+        return {k: _unname(v, names) if own and k in _TITLE_KEYS and isinstance(v, str) else _scrub(v, names, str(k))
+                for k, v in node.items()}  # fmt: skip
+    if isinstance(node, list):
+        return [_scrub(v, names, key) for v in node]
+    return node
 
 
 def _named(node: dict[str, Any], kind: str) -> list[Any]:
@@ -455,6 +579,9 @@ def _ids(node: Any, found: dict[str, set[uuid.UUID]]) -> None:
                 target = _uuid_or_none(value) if value else None
                 if target is not None:
                     found[kind].add(target)
+        work = _uuid_or_none(node["composition_id"]) if node.get("composition_id") else None
+        if work is not None:
+            found["composition"].add(work)
         for value in node.values():
             _ids(value, found)
     elif isinstance(node, list):
@@ -464,15 +591,22 @@ def _ids(node: Any, found: dict[str, set[uuid.UUID]]) -> None:
 
 def _hidden_ids(db: Session, viewer: User, found: dict[str, set[uuid.UUID]]) -> dict[str, set[uuid.UUID]]:
     """Of the ids a snapshot names, those ``viewer`` can't see now (gone ones too: their restrictions can't be
-    checked). Nothing is hidden from a person without restrictions."""
+    checked), and the songs none of whose recordings they can see. Nothing is hidden from a person without
+    restrictions."""
     rules = restrictions.of(viewer)
-    hidden: dict[str, set[uuid.UUID]] = {"track": set(), "album": set(), "artist": set()}
+    hidden = _found()
     if not rules.active:
         return hidden
     if found["track"]:
         stmt = select(Track.id).where(in_values(Track.id, list(found["track"])), Track.deleted_at.is_(None),
                                       restrictions.track_clause(rules, Track))  # fmt: skip
         hidden["track"] = found["track"] - set(db.scalars(stmt))
+    if found.get("composition"):
+        rel = RecordingRelationship
+        seen = select(Track.id).where(Track.deleted_at.is_(None), restrictions.track_clause(rules, Track))
+        hidden["composition"] = found["composition"] - set(db.scalars(select(rel.composition_id).where(
+            in_values(rel.composition_id, list(found["composition"])), rel.kind == "recording_of",
+            rel.status == "confirmed", rel.track_id.in_(seen)).distinct()))  # fmt: skip
     with restrictions.scoped(db, viewer):
         for kind, model in (("album", Album), ("artist", Artist)):
             if found[kind]:
@@ -489,6 +623,12 @@ def _hide(node: Any, hidden: dict[str, set[uuid.UUID]], counter: list[int]) -> A
                 kept = {k: v for k, v in node.items() if k in ("position", "kind", "type")
                         or (isinstance(v, bool | int | float) and not k.endswith("_id"))}  # fmt: skip
                 return {**kept, "hidden": True, "label": HIDDEN_LABELS[kind]}
+        work = node.get("composition_id")
+        if work and _uuid_or_none(work) in hidden["composition"]:
+            counter[0] += 1
+            kept = {k: v for k, v in node.items() if k in ("position", "kind", "type")
+                    or (isinstance(v, bool | int | float) and not k.endswith("_id"))}  # fmt: skip
+            return {**kept, "hidden": True, "label": HIDDEN_LABELS["composition"]}
         return {k: _hide(v, hidden, counter) for k, v in node.items()}
     if isinstance(node, list):
         return [_hide(v, hidden, counter) for v in node]
@@ -510,9 +650,16 @@ def view(db: Session, viewer: User, share_id: uuid.UUID) -> dict[str, Any]:
     row = db.scalar(select(TimeMachineShare).where(TimeMachineShare.id == share_id, *_received(viewer)))
     if row is None:
         raise NotFound("Share not found.")
-    found: dict[str, set[uuid.UUID]] = {"track": set(), "album": set(), "artist": set()}
+    found = _found()
     _ids(row.snapshot, found)
+    names = _stored_names(row.snapshot)
+    found["artist"] |= set(names)
+    hidden = _hidden_ids(db, viewer, found)
     counter = [0]
-    snapshot = _hide(row.snapshot, _hidden_ids(db, viewer, found), counter)
-    return {**recipient_out(db, [row])[0], "redactions": row.redactions, "snapshot": snapshot,
+    snapshot = _hide(row.snapshot, hidden, counter)
+    unnamed = [n for a, n in names.items() if a in hidden["artist"]]
+    if unnamed:
+        snapshot = _scrub(snapshot, unnamed)
+    snapshot.pop("named_artists", None)
+    return {**recipient_out(db, [row], viewer)[0], "redactions": row.redactions, "snapshot": snapshot,
             "hidden": counter[0]}  # fmt: skip

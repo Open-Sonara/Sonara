@@ -283,7 +283,7 @@ def timemachine_shared_with_me(
 ) -> dict[str, Any]:
     """What other people shared with you or one of your roles, newest first."""
     rows = shares.shared_with_me(db, user, limit=limit, after=time_cursor(cursor))
-    return obj({"items": shares.recipient_out(db, rows), "next_cursor": next_time_cursor(rows, limit)})
+    return obj({"items": shares.recipient_out(db, rows, user), "next_cursor": next_time_cursor(rows, limit)})
 
 
 @router.get("/shared-with-me/{share_id}")
