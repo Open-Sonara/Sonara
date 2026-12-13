@@ -129,7 +129,7 @@ describe("Time Machine shell", () => {
     );
     const nav = screen.getByRole("navigation", { name: "Time Machine" });
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("aria-current", "page");
-    expect(within(nav).queryByRole("link", { name: "Timeline" })).toBeNull(); // not built yet
+    expect(within(nav).getAllByRole("link", { name: "Timeline" })[0]).toHaveAttribute("href", "/time-machine/timeline");
     permissions = ["library.view"];
     wrap(
       <TimeMachineShell>

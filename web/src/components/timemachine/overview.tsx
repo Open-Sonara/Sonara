@@ -5,7 +5,7 @@
  * (`GET /timemachine/overview`) in the server's order. Each block is shown by the panel registered under its name in
  * the web areas' maps (`overview/w1.tsx`, `w2.tsx`, `w3.tsx`; see `overview/types.ts`); a block without a panel isn't
  * shown, a block that isn't sent is never shown as empty, and a panel that fails is left out instead of taking the
- * page with it. Pin Time Machine to the sidebar here.
+ * page with it. Pin Time Machine to the sidebar here. The panels share the quieter look of `overview/panel.tsx`.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pin, PinOff } from "lucide-react";
@@ -16,6 +16,7 @@ import { ErrorState, ListSkeleton } from "@/components/ui/states";
 import { workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
+import { formatDay } from "@/lib/timemachine/format";
 import { PANELS as W1 } from "./overview/w1";
 import { PANELS as W2 } from "./overview/w2";
 import { PANELS as W3 } from "./overview/w3";
@@ -75,7 +76,12 @@ export function TimeMachineOverview({ panels = OVERVIEW_PANELS }: { panels?: Rec
   return (
     <div className="grid min-w-0 gap-5" data-testid="timemachine-overview">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">Overview</h2>
+        <div className="grid gap-0.5">
+          <h2 className="text-lg font-semibold tracking-tight">Overview</h2>
+          <p className="text-sm text-muted-foreground" data-testid="timemachine-today">
+            Today is {formatDay(data.today, "long")}
+          </p>
+        </div>
         <PinButton pinned={data.pinned} />
       </div>
       {data.blocks.map((b) => {
