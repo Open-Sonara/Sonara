@@ -20,7 +20,7 @@ COLLECTIONS = {
     "top_100": ("Your Top 100 Songs", "Your most played songs, in order."),
     "favorite_artists": ("Your Favorite Artists", "The top songs of the artists you played most."),
     "discovered_genre": ("Your Most Discovered Genre", "Songs from the genre you discovered most music in."),
-    "forgotten_favorites": ("Your Forgotten Favorites", "Songs you loved before and haven't played lately."),
+    "forgotten_favorites": ("Your Faded Favorites", "Songs you loved before and haven't played lately."),
     "year_in_music": ("Your Year in Music", "Your favorites of every month, in order."),
     "late_night": ("Your Late Night Soundtrack", "What you played between 10 pm and 4 am."),
     "discoveries": ("Your Biggest Musical Discoveries", "Songs you first heard in this period, by plays."),

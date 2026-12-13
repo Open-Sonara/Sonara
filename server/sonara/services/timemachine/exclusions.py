@@ -73,9 +73,16 @@ class ExclusionSet:
 
 
 def list_for(db: Session, user: User | uuid.UUID) -> ExclusionSet:
-    """The person's exclusions with artists and albums expanded to their tracks (read-only)."""
+    """The person's exclusions with artists and albums expanded to their tracks (read-only). ``missing_ignored``
+    rows only keep a recording out of Missing recordings (BR), so they aren't here: its plays still count."""
     user_id = user.id if isinstance(user, User) else user
-    rows = list(db.scalars(select(TimeMachineExclusion).where(TimeMachineExclusion.user_id == user_id)))
+    rows = list(
+        db.scalars(
+            select(TimeMachineExclusion).where(
+                TimeMachineExclusion.user_id == user_id, TimeMachineExclusion.reason != "missing_ignored"
+            )
+        )
+    )
     if not rows:
         return ExclusionSet()
     tracks: set[uuid.UUID] = set()

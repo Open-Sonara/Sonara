@@ -426,7 +426,7 @@ def templates(db: Session) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = [
         {"name": "Recently Added", "description": "Tracks added in the last 30 days.", "sort": "added",
          "rules": {"match": "all", "rules": [{"field": "added", "op": "in_last", "value": 30}]}},
-        {"name": "Forgotten Favorites", "description": "Liked tracks you haven't played in 90 days.", "sort": "random",
+        {"name": "Liked, not played lately", "description": "Liked tracks you haven't played in 90 days.", "sort": "random",
          "rules": {"match": "all", "rules": [{"field": "favorite", "op": "eq", "value": True},
                                              {"field": "last_played", "op": "not_in_last", "value": 90}]}},
         {"name": "My 2000s Collection", "description": "Released between 2000 and 2009.", "sort": "year",

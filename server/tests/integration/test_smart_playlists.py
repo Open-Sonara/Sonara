@@ -262,7 +262,7 @@ def test_catalog_and_templates(lib: ApiClient) -> None:
     } <= names
     assert "random" in catalog["sorts"]
     items = lib.get("/api/v1/smart-playlists/templates").json()["items"]
-    assert {t["name"] for t in items} >= {"Recently Added", "Forgotten Favorites", "My 2000s Collection",
+    assert {t["name"] for t in items} >= {"Recently Added", "Liked, not played lately", "My 2000s Collection",
                                           "Hidden Gems", "Gaming Mix", "Late Night", "Workout Mix"}  # fmt: skip
     for template in items:  # every template is a valid rule set
         r = lib.post(
