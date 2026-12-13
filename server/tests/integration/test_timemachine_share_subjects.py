@@ -114,9 +114,9 @@ def test_a_shared_subject_hides_what_the_recipient_cant_access(
     assert uuid.UUID(share["id"])
 
 
-def share_with_kid(admin: ApiClient, db: Session, kind: str, target: str) -> str:
+def share_with_kid(admin: ApiClient, db: Session, kind: str, target: str, title: str | None = None) -> str:
     kid_id = db.scalar(select(User.id).where(User.username == "kid"))
-    made = admin.post(f"{TM}/shares", json={"subject_kind": kind, "subject_id": target,
+    made = admin.post(f"{TM}/shares", json={"subject_kind": kind, "subject_id": target, "title": title,
                                             "recipients": [{"user_id": str(kid_id)}]})  # fmt: skip
     assert made.status_code == 201, made.text
     return str(made.json()["items"][0]["id"])
@@ -124,7 +124,8 @@ def share_with_kid(admin: ApiClient, db: Session, kind: str, target: str) -> str
 
 def test_titles_naming_a_hidden_artist_read_an_artist(library: dict[str, Any], db: Session) -> None:
     """An era Time Machine titled after its top artist, and a Rewind of that era: a recipient who can't see the
-    artist reads "an artist" in the titles, the period's label and the list of shares, and never gets the names."""
+    artist reads "an artist's era" in the titles, the period's label and the list of shares, and never gets the
+    names. Titles the person typed (the share's, the era's) are their own text and stay."""
     admin: ApiClient = library["admin"]
     kid: ApiClient = library["kid"]
     owner: User = library["owner"]
@@ -133,28 +134,46 @@ def test_titles_naming_a_hidden_artist_read_an_artist(library: dict[str, Any], d
         db, owner, era.id, date(2019, 4, 1)
     )  # the parts get the titles Time Machine measures
     db.commit()
-    assert titled.title.startswith("Hidden Artist era"), titled.title
+    assert titled.title == "Hidden Artist era", titled.title
     period = periods.resolve(db, history.scope(db, owner), f"era:{titled.id}")
     report = rewind.save(db, owner, period, f"Rewind: {titled.title}")
     db.commit()
     artist_id = str(library["secret"].artist_links[0].artist_id)
     for kind, target in (("era", str(titled.id)), ("rewind", str(report.id))):
         shown = admin.post(f"{TM}/shares/preview", json={"subject_kind": kind, "subject_id": target}).json()
-        assert shown["snapshot"]["named_artists"] == [{"artist_id": artist_id, "name": "Hidden Artist"}], kind
+        assert shown["snapshot"]["named_artists"] == [
+            {"artist_id": artist_id, "name": "Hidden Artist", "title": "Hidden Artist era", "in_title": True}
+        ], kind
         share_id = share_with_kid(admin, db, kind, target)
         view = kid.get(f"{TM}/shared-with-me/{share_id}").json()
         text = json.dumps(view)
         assert "Hidden Artist" not in text and "named_artists" not in text, text
         # the share's title: the era's, or the Rewind's (its period's label)
-        assert view["title"].startswith("An artist's era"), view
+        assert view["title"] == "An artist's era", view
         if kind == "rewind":
-            assert view["snapshot"]["name"].startswith("Rewind: an artist's era")
-            assert view["snapshot"]["period"]["label"].startswith("An artist's era")
+            assert view["snapshot"]["name"] == "Rewind: an artist's era"
+            assert view["snapshot"]["period"]["label"] == "An artist's era"
         [listed] = [s for s in kid.get(f"{TM}/shared-with-me").json()["items"] if s["id"] == share_id]
         assert listed["title"] == view["title"]
         # the owner's own list keeps the name
         mine = admin.get(f"{TM}/shares").json()["items"]
         assert any(s["id"] == share_id and "Hidden Artist" in s["title"] for s in mine)
+    # a title the owner types for the share is theirs: kept, while the era's generated title is still unnamed
+    share_id = share_with_kid(admin, db, "era", str(titled.id), title="Hidden Artist era, for you")
+    view = kid.get(f"{TM}/shared-with-me/{share_id}").json()
+    assert view["title"] == "Hidden Artist era, for you" and view["snapshot"]["title"] == "An artist's era"
+    [listed] = [s for s in kid.get(f"{TM}/shared-with-me").json()["items"] if s["id"] == share_id]
+    assert listed["title"] == "Hidden Artist era, for you"
+    # an era the person named themselves keeps its name, even when it names the artist
+    renamed = admin.patch(f"{TM}/eras/{titled.id}", json={"title": "Hidden Artist summer"})
+    assert renamed.status_code == 200, renamed.text
+    shown = admin.post(
+        f"{TM}/shares/preview", json={"subject_kind": "era", "subject_id": str(titled.id)}
+    ).json()
+    assert "named_artists" not in shown["snapshot"]
+    share_id = share_with_kid(admin, db, "era", str(titled.id))
+    view = kid.get(f"{TM}/shared-with-me/{share_id}").json()
+    assert view["title"] == "Hidden Artist summer" and view["snapshot"]["title"] == "Hidden Artist summer"
 
 
 def test_a_song_none_of_whose_recordings_the_recipient_sees_is_hidden(
