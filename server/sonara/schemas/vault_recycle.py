@@ -199,5 +199,6 @@ class PrivacyOut(Schema):
     deletions: list[PrivacyDeletionOut]
     history_deletion: str
     watch_deletion: str
+    timemachine_deletion: str
     account_deletion: str
     reapplied: bool

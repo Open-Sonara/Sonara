@@ -110,16 +110,12 @@ def is_fallback(db: Session, artwork_id: uuid.UUID | None) -> bool:
     return db.scalar(select(Artwork.source).where(Artwork.id == artwork_id)) in FALLBACK_SOURCES
 
 
-def store_image(db: Session, data: bytes, *, source: str, content_type: str = "album_artwork") -> Artwork:
-    """Validate, deduplicate and persist an image; returns the (possibly existing) Artwork row. ``content_type``
-    (``album_artwork`` or ``artist_artwork``) is what storage routing rules see."""
+def open_image(data: bytes) -> tuple[Image.Image, str, str]:
+    """Decode and check an uploaded image: ``(image, mime, ext)``. Raises InvalidImage when it is empty, larger than
+    :data:`MAX_IMAGE_BYTES`, unreadable, over :data:`MAX_PIXELS` (decompression bombs), not JPEG, PNG, WebP or GIF,
+    or smaller than 16 px."""
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise InvalidImage("image is empty or too large")
-    digest_bytes = hashlib.sha256(data).digest()
-    existing = db.scalar(select(Artwork).where(Artwork.sha256 == digest_bytes))
-    if existing is not None:
-        return existing
-
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -133,10 +129,24 @@ def store_image(db: Session, data: bytes, *, source: str, content_type: str = "a
     fmt = _FORMATS.get(image.format or "")
     if fmt is None:
         raise InvalidImage(f"unsupported image format {image.format}")
-    mime, ext = fmt
     width, height = image.size
     if width < 16 or height < 16:
         raise InvalidImage("image is too small")
+    return image, fmt[0], fmt[1]
+
+
+def store_image(db: Session, data: bytes, *, source: str, content_type: str = "album_artwork") -> Artwork:
+    """Validate, deduplicate and persist an image; returns the (possibly existing) Artwork row. ``content_type``
+    (``album_artwork`` or ``artist_artwork``) is what storage routing rules see."""
+    if not data or len(data) > MAX_IMAGE_BYTES:
+        raise InvalidImage("image is empty or too large")
+    digest_bytes = hashlib.sha256(data).digest()
+    existing = db.scalar(select(Artwork).where(Artwork.sha256 == digest_bytes))
+    if existing is not None:
+        return existing
+
+    image, mime, ext = open_image(data)
+    width, height = image.size
 
     digest = digest_bytes.hex()
     base = artwork_dir()

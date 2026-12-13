@@ -589,7 +589,8 @@ class TimeMachineRef(UUIDPrimaryKey, Base):
 
 class TimeMachineExclusion(UUIDPrimaryKey, CreatedAt, Base):
     """Something the person keeps out of Time Machine, applied at read time by every experience: a track, artist or
-    album (``ref_id``), a recording (``ref_key``, a recording key) or a date range."""
+    album (``ref_id``), a recording (``ref_key``, a recording key) or a date range. ``label`` keeps what it was called
+    when it was excluded, so the list reads after the target is gone."""
 
     __tablename__ = "timemachine_exclusions"
 
@@ -600,6 +601,9 @@ class TimeMachineExclusion(UUIDPrimaryKey, CreatedAt, Base):
     range_start: Mapped[date | None] = mapped_column(Date)
     range_end: Mapped[date | None] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(String(40), nullable=False, server_default="excluded")
+    label: Mapped[str | None] = mapped_column(
+        String(500)
+    )  # what it was called when excluded (migration 0093)
 
     __table_args__ = (
         CheckConstraint(_in("kind", EXCLUSION_KINDS), name="kind"),

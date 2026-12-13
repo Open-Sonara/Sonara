@@ -195,6 +195,15 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     yield ', "watch": ' + json.dumps(watch_privacy.export(db, user_id), ensure_ascii=False, default=str)
     db.expunge_all()
 
+    # Sonara Time Machine (Phase 41): memories, life chapters, listening eras, exclusions, preferences, images (by
+    # id), shares made, soundtracks, approved substitutions and dismissed forgotten favorites (before the history)
+    from sonara.services.timemachine import privacy as timemachine_privacy
+
+    yield ', "time_machine": ' + json.dumps(
+        timemachine_privacy.export(db, user_id), ensure_ascii=False, default=str
+    )
+    db.expunge_all()
+
     yield ', "track_statistics": ['
     first = True
     last_track: uuid.UUID | None = None
@@ -259,7 +268,8 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
     Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
     consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
     deleting recent history keeps them (they're totals as of a date, not plays in a period). Stored Rewind reports
-    are kept as generated. Recorded as a Sonara Vault operation (``privacy.delete``).
+    are kept as generated. Time Machine's rollups and what it derived go (``timemachine.privacy.history_deleted``);
+    memories and life chapters stay. Recorded as a Sonara Vault operation (``privacy.delete``).
     """
     from sonara.services.vault import protection
 
@@ -285,9 +295,12 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     # Phase 40: recorded, so restoring an older backup doesn't bring the history back
     deletions.history_deleted(db, user, since=since, actor_id=user.id)
     from sonara.services.timemachine import aggregates as timemachine_aggregates
+    from sonara.services.timemachine import privacy as timemachine_privacy
 
-    # Phase 41: Time Machine's rollups go with the history (all of them, or the months from ``since`` on)
+    # Phase 41: Time Machine's rollups go with the history (all of them, or the months from ``since`` on), and so
+    # does what it derived from it (milestones, forgotten favorites, comparisons, proposed listening eras)
     timemachine_aggregates.forget(db, user.id, since=since)
+    timemachine_privacy.history_deleted(db, user.id, since=since)
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

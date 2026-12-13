@@ -107,7 +107,8 @@ BIN_ENTITIES = ("track", "album", "artist", "audio_file", "playlist", "playlist_
                 "collection_profile", "quality_profile", "flow_workflow", "tag", "genre", "followed_artist",
                 "source_subscription")  # fmt: skip
 BIN_STATES = ("trashed", "restored", "purged", "expired")
-DELETION_KINDS = ("user", "listening_history", "watch_data", "entity_purge", "track_purge", "file_purge")
+DELETION_KINDS = ("user", "listening_history", "watch_data", "entity_purge", "track_purge", "file_purge",
+                  "timemachine_data")  # fmt: skip
 
 ALERT_KINDS = ("backup_failed", "backup_overdue", "verification_failed", "verification_overdue", "restore_test_failed",
                "restore_test_overdue", "rpo_violated", "rto_violated", "destination_unavailable", "quota_reached",

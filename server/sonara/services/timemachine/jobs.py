@@ -24,7 +24,8 @@ tries); ``ctx.fail(message)`` fails it; a ``SonaraError`` fails it; other except
 
 **Concurrency.** At most ``timemachine.max_concurrent_jobs`` jobs run at once (session advisory locks ``(41, 1..N)``
 held by a dedicated connection); a job that finds no free slot waits (``waiting_for="slot"``) and is woken when another
-finishes. When Time Machine is off for the server, or for the job's person, a job ends ``cancelled`` without running.
+finishes. When Time Machine is off for the server, or for the job's person, a job ends ``cancelled`` without running
+(except ``delete_data``: deleting a person's data always runs).
 The scheduler's tick calls :func:`reconcile`; the hourly ``timemachine.tick`` calls :func:`tick`.
 
 **Tests.** ``tests/timemachine_helpers.run_jobs_inline(dispatched)`` runs queued ``timemachine.job`` messages
@@ -71,6 +72,7 @@ LOCK_CLASS = 41
 FINAL = ("completed", "failed", "cancelled")
 STOPPED_TOO_OFTEN = "The worker stopped too many times."
 DISABLED = "Time Machine is turned off."
+RUN_WHILE_OFF = ("delete_data",)  # deleting a person's data runs even while Time Machine is off
 
 Handler = Callable[["JobContext"], dict[str, Any] | None]
 
@@ -448,6 +450,8 @@ def _backoff(attempts: int, delay: timedelta | None) -> timedelta:
 def _turned_off(db: Session, job: TimeMachineJob) -> bool:
     from sonara.services.timemachine import config, preferences
 
+    if job.kind in RUN_WHILE_OFF:
+        return False
     if not config.enabled(db):
         return True
     return job.user_id is not None and not preferences.enabled_for(db, job.user_id)
