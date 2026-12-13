@@ -254,6 +254,8 @@ export interface PrivacyExplanation {
   history_deletion: string;
   watch_deletion: string;
   account_deletion: string;
+  /** Phase 41: what deleting your Time Machine data leaves in backups (absent from servers before 1.13). */
+  timemachine_deletion?: string;
   /** Restores apply these deletions again. */
   reapplied: boolean;
 }

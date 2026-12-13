@@ -18,6 +18,7 @@ import { ImportedHistorySection } from "./imported-history";
 import { HistoryImportSection, PublicProfileSection } from "./public-profile";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
+import { TimeMachineDataSection } from "@/components/timemachine/settings/privacy-section";
 
 type Scope = "all" | "1h" | "24h" | "7d" | "28d";
 
@@ -171,6 +172,7 @@ export function PrivacySettingsPage() {
       {canStream && <ImportedHistorySection />}
       <PublicProfileSection />
       <ModuleSharing />
+      {canStream && <TimeMachineDataSection />}
       <DownloadData />
     </div>
   );

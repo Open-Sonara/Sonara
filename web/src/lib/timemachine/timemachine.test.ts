@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled } from "./api";
 import { countLabel, formatDay, formatListening, jobProgressText } from "./format";
-import { activeTimeMachineSection, groupedTimeMachineSections, TIME_MACHINE_SECTIONS, type TimeMachinePageKey, visibleTimeMachineSections } from "./nav";
+import { activeTimeMachineSection, BUILT_PAGES, groupedTimeMachineSections, TIME_MACHINE_SECTIONS, type TimeMachinePageKey, visibleTimeMachineSections } from "./nav";
 import { staleKeys, timeMachineEventHandler, timeMachineKeys } from "./realtime";
 
 const all = new Set<TimeMachinePageKey>(TIME_MACHINE_SECTIONS.map((s) => s.key));
@@ -10,7 +10,10 @@ const listener = { permissions: ["library.stream"] };
 
 describe("time machine nav", () => {
   it("lists only built pages the person may open", () => {
-    expect(visibleTimeMachineSections(listener).map((s) => s.key)).toEqual(["overview"]);
+    // W1's pages are built; each area turns its own on, so compare with the built set rather than a fixed list
+    const visible = visibleTimeMachineSections(listener).map((s) => s.key);
+    expect(visible).toEqual(TIME_MACHINE_SECTIONS.filter((s) => BUILT_PAGES.has(s.key) && !s.permission).map((s) => s.key));
+    expect(visible).toEqual(expect.arrayContaining(["overview", "onThisDay", "timeline", "sessions", "soundtracks", "settings"]));
     expect(visibleTimeMachineSections({ permissions: ["library.view"] })).toEqual([]);
     const everything = visibleTimeMachineSections(listener, all).map((s) => s.key);
     expect(everything).not.toContain("library"); // the historical library also needs vault.use

@@ -41,7 +41,7 @@ beforeEach(() => tm.overview.mockReset());
 
 describe("Overview panel maps", () => {
   it("merges the three areas' maps, W1 holding the foundation's blocks", () => {
-    expect(Object.keys(W1)).toEqual(["coverage", "periods", "jobs"]);
+    expect(Object.keys(W1)).toEqual(["coverage", "periods", "jobs", "on_this_day", "suggested_soundtracks"]);
     expect(OVERVIEW_PANELS).toEqual({ ...W1, ...W2, ...W3 });
     const overview = view([{ name: "on_this_day", data: { years: [2019] } }]);
     expect(block<{ years: number[] }>(overview, "on_this_day")?.years).toEqual([2019]);
