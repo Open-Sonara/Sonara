@@ -8,7 +8,7 @@ versions and related artists, never collapsed; hidden recommendations and exclus
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -371,6 +371,37 @@ def test_an_artist_journey_then_and_now_adds_their_later_releases(
     later = modes["then_and_now"][len(then) :]
     assert f"t:{nostalgia['comeback'].id}" in later  # released after your last listen, never played
     assert not set(later) & set(modes["history"])
+
+
+def test_an_artist_journey_soundtrack_then_and_now_without_periods(
+    nostalgia: dict[str, Any], db: Session
+) -> None:
+    """Without periods, an artist journey soundtrack's ``then_and_now`` reads your earliest year with the artist and
+    the last 90 days, then suggests what they released after it."""
+    from sonara.models import TimeMachineMixEntry, TimeMachineMixSnapshot
+    from sonara.services.timemachine import mixes
+
+    user, stone = nostalgia["user"], nostalgia["lib"]["stone"]
+    made = mixes.generate(db, user, {"strategy": "artist_journey", "artist_id": str(stone.id),
+                                     "journey": "then_and_now", "max_tracks": 20})  # fmt: skip
+    assert isinstance(made, TimeMachineMixSnapshot)
+    today = history.scope(db, user).today
+    recent = f"range:{(today - timedelta(days=89)).isoformat()}..{today.isoformat()}"
+    resolved = made.config["resolved_periods"]
+    assert [p["spec"] for p in resolved] == ["year:2022", recent]
+    assert resolved[1]["label"] == "The last 90 days"
+    rows = list(db.scalars(select(TimeMachineMixEntry).where(TimeMachineMixEntry.snapshot_id == made.id)))
+    played = {r.recording_key for r in rows if r.kind == "memory"}
+    assert played and played <= {f"t:{t.id}" for t in nostalgia["lib"]["rock"]}
+    comeback = next(r for r in rows if r.recording_key == f"t:{nostalgia['comeback'].id}")
+    assert comeback.kind == "recommendation"  # released after your 2022 listening, never played
+    # an artist you haven't played: no periods made up, nothing to read
+    unheard = make_artist(db, "Never Played")
+    make_track(db, "Unheard", artist=unheard)
+    db.commit()
+    quiet = mixes.generate(db, user, {"strategy": "artist_journey", "artist_id": str(unheard.id),
+                                      "journey": "then_and_now"})  # fmt: skip
+    assert isinstance(quiet, TimeMachineMixSnapshot) and quiet.config["resolved_periods"] == []
 
 
 @pytest.mark.parametrize("mode", ["era_discovery", "then_and_now", "historical_library", "extended"])

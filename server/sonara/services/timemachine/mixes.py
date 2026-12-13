@@ -41,7 +41,7 @@ import secrets
 import uuid
 from collections import Counter, deque
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -157,9 +157,30 @@ def _new_seed() -> int:
 
 
 def _resolve(db: Session, sc: HistoryScope, cfg: MixConfig) -> list[Period]:
-    if cfg.strategy == "on_this_day" or not cfg.periods:
+    if cfg.strategy == "on_this_day":
+        return []
+    if not cfg.periods:
+        if cfg.strategy == "artist_journey" and cfg.journey == "then_and_now" and cfg.artist_id is not None:
+            return _then_and_now_periods(db, sc, cfg.artist_id)
         return []
     return periods.resolve_many(db, sc, cfg.periods)
+
+
+THEN_AND_NOW_RECENT_DAYS = 90
+
+
+def _then_and_now_periods(db: Session, sc: HistoryScope, artist_id: uuid.UUID) -> list[Period]:
+    """An artist journey's "then and now" without periods: "then" is your earliest year with the artist (their
+    recordings' first counted plays, from the rollups) and "now" the last 90 days. Worked out at each generation, so
+    a refresh moves "now" along. Nothing when you haven't played them."""
+    keys = [f"t:{t}" for t in strategies._artist_tracks(db, artist_id)]
+    firsts = [r.first_at for r in history.recording_totals(db, sc, keys).values() if r.plays and r.first_at]
+    if not firsts:
+        return []
+    then = periods.resolve(db, sc, f"year:{min(firsts).astimezone(ZoneInfo(sc.tz)).year}")
+    recent = sc.today - timedelta(days=THEN_AND_NOW_RECENT_DAYS - 1)
+    now = periods.resolve(db, sc, f"range:{recent.isoformat()}..{sc.today.isoformat()}")
+    return [then, replace(now, label=f"The last {THEN_AND_NOW_RECENT_DAYS} days")]
 
 
 def _spans(sc: HistoryScope, resolved: Sequence[Period], first_known: date | None) -> list[tuple[date, date]]:
