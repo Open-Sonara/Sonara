@@ -108,6 +108,8 @@ TRANSIENT_TABLES: dict[str, str] = {
     "vault_jobs": "Sonara Vault's own job queue: restoring it would run old backups and restores again.",
     "vault_staging_databases": "Temporary databases of selective restores on the server that made the backup: "
     "their rows would name databases a restored server doesn't have.",
+    "timemachine_jobs": "Time Machine's own job queue: restoring it would run old analyses again (the hourly tick "
+    "queues what the restored history needs).",
 }
 
 

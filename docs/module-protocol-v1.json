@@ -820,6 +820,46 @@
     "vault.protection_blocked": {
       "scope": "system",
       "needs": "events:subscribe"
+    },
+    "timemachine.memory_available": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.anniversary_reached": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.forgotten_favorite_discovered": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.era_detected": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.chapter_created": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.milestone_discovered": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.historical_mix_generated": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.historical_recording_missing": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.history_import_completed": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "timemachine.memory_rediscovered": {
+      "scope": "user",
+      "needs": "statistics:read"
     }
   },
   "capabilities": {
@@ -1309,7 +1349,8 @@
       "quality": "library:read",
       "watch": "library:read",
       "migration": "session",
-      "vault": "session"
+      "vault": "session",
+      "timemachine": "session"
     },
     "module_channels": {
       "playback": "playback:read",

@@ -79,6 +79,14 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("history", "Listening history", "library", "library.stream"),
     Destination("statistics", "Statistics", "library", "library.stream"),
     Destination("rewind", "Rewind", "library", "library.stream"),
+    # Phase 41: hidden while Time Machine is off for the server or the person (destinations(user, db))
+    Destination(
+        "time-machine",
+        "Time Machine",
+        "library",
+        "library.stream",
+        "Your listening through the years: past periods, memories and soundtracks.",
+    ),
     Destination("genres", "Genres", "library", "library.view"),
     Destination("smart-playlists", "Smart playlists", "library", "playlists.create"),
     # Music management center
@@ -180,8 +188,18 @@ DESTINATIONS: tuple[Destination, ...] = (
 _DESTINATIONS = {d.id: d for d in DESTINATIONS}
 
 
-def destinations(user: User) -> list[Destination]:
-    return [d for d in DESTINATIONS if d.permission is None or user.has_permission(d.permission)]
+def destinations(user: User, db: Session | None = None) -> list[Destination]:
+    """The pages ``user`` may open; with ``db``, Time Machine is left out while it's off for the server or them."""
+    found = [d for d in DESTINATIONS if d.permission is None or user.has_permission(d.permission)]
+    if db is not None and not _time_machine_on(db, user):
+        found = [d for d in found if d.id != "time-machine"]
+    return found
+
+
+def _time_machine_on(db: Session, user: User) -> bool:
+    from sonara.services.timemachine import config, preferences
+
+    return config.enabled(db) and preferences.enabled_for(db, user)
 
 
 # --- layouts and panels ---------------------------------------------------------------------------------------
@@ -785,7 +803,7 @@ def _collect(db: Session, user: User) -> list[Item]:
                           added_at=rows[f"genre:{genre.id}"].created_at,
                           actions=["play", "shuffle", "pin", "remove", "open"], _default=7000 + n))  # fmt: skip
 
-    allowed = {d.id: d for d in destinations(user)}
+    allowed = {d.id: d for d in destinations(user, db)}
     for n, key in enumerate(sorted(k for k, r in rows.items() if k.startswith("page:") and r.added)):
         dest = allowed.get(key[5:])
         if dest is None:
@@ -1112,8 +1130,8 @@ def add(db: Session, user: User, key: str) -> None:
         row = _row(db, user, key)
         row.added, row.hidden = True, False
     elif kind == "page":
-        dest = _DESTINATIONS.get(key[5:])
-        if dest is None or (dest.permission is not None and not user.has_permission(dest.permission)):
+        dest = {d.id: d for d in destinations(user, db)}.get(key[5:])
+        if dest is None:
             raise NotFound("Unknown page.")
         row = _row(db, user, key)
         row.added, row.hidden = True, False

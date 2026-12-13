@@ -139,17 +139,23 @@ def _listening_changed(db: Session, user: User) -> None:
 def bulk_set_favorites(db: Session, user_id: uuid.UUID, items: Sequence[tuple[str, uuid.UUID, datetime | None]]
                        ) -> set[tuple[str, uuid.UUID]]:  # fmt: skip
     """Add favorites ``(entity type, id, liked at)`` for one person, keeping the source's dates; favorites the person
-    already has stay as they are. The caller checks the entities exist. Returns the ``(type, id)`` pairs added."""
+    already has stay as they are. The caller checks the entities exist. Returns the ``(type, id)`` pairs added.
+    A favorite without a usable source date gets "now" and ``date_known=False`` (Phase 41: Time Machine never shows
+    the import day as the day it was favorited)."""
     now = utcnow()
     unique: dict[tuple[str, uuid.UUID], datetime] = {}
+    known: set[tuple[str, uuid.UUID]] = set()
     for entity_type, entity_id, created_at in items:
         if entity_type not in ("track", "album", "artist"):
             raise ValueError(f"imports add track, album and artist favorites, not {entity_type!r}")
-        when = created_at if created_at is not None and created_at <= now else now
+        dated = created_at is not None and created_at <= now
+        when = created_at if dated and created_at is not None else now
         key = (entity_type, entity_id)
         unique[key] = min(unique.get(key, when), when)
+        if dated:
+            known.add(key)  # a dated item is always <= now, so the earliest date kept is a known one
     rows = [
-        {"user_id": user_id, "entity_type": t, "entity_id": i, "created_at": c}
+        {"user_id": user_id, "entity_type": t, "entity_id": i, "created_at": c, "date_known": (t, i) in known}
         for (t, i), c in unique.items()
     ]
     added: set[tuple[str, uuid.UUID]] = set()

@@ -748,6 +748,10 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
         "SELECT user_id FROM user_track_statistics WHERE track_id IN (:s, :t)"
         " AND (imported_play_count > 0 OR imported_listened_ms > 0)"
         " UNION SELECT user_id FROM imported_play_statistics WHERE track_id IN (:s, :t)"), params))  # fmt: skip
+    from sonara.services.timemachine import aggregates as timemachine_aggregates
+
+    # Phase 41: the source's plays move to the target: Time Machine rebuilds the months they're in
+    timemachine_aggregates.invalidate_tracks(db, [source_id])
     statements = [
         "UPDATE audio_files SET track_id = :t WHERE track_id = :s",
         "UPDATE playlist_entries SET track_id = :t WHERE track_id = :s",

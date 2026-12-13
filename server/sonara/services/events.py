@@ -54,6 +54,10 @@ TYPES = (
     # and recycle bin entries; to vault.manage holders, personal restores and bin entries to their owner too
     # (services/vault/events.py)
     "vault.job", "vault.point", "vault.alert", "vault.restore", "vault.bin",
+    # Phase 41 (Sonara Time Machine): job state and throttled progress (one per job every 2 s), rollups rebuilt,
+    # soundtracks ready, listening eras detected, memories changed; to the owner only (services/timemachine/events.py)
+    "timemachine.job.updated", "timemachine.job.progress", "timemachine.coverage.updated", "timemachine.mix.ready",
+    "timemachine.era.detected", "timemachine.memory.updated",
 )  # fmt: skip
 # The scope an API key needs per channel. SESSION_ONLY: no key scope grants it (signed-in sessions only).
 SESSION_ONLY = "session"
@@ -63,7 +67,9 @@ CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playl
                   # Phase 38: API keys never reach Sonara Migration, its events included
                   "migration": SESSION_ONLY,
                   # Phase 40: nor Sonara Vault
-                  "vault": SESSION_ONLY}  # fmt: skip
+                  "vault": SESSION_ONLY,
+                  # Phase 41: nor Sonara Time Machine (personal history)
+                  "timemachine": SESSION_ONLY}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

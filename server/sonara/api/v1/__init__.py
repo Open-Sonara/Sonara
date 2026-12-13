@@ -66,6 +66,13 @@ from sonara.api.v1 import (
     system,
     themes,
     tidal_account,
+    timemachine,
+    timemachine_automation,
+    timemachine_eras,
+    timemachine_mixes,
+    timemachine_personal,
+    timemachine_rediscovery,
+    timemachine_vault,
     users,
     vault_automation,
     vault_engine,
@@ -182,6 +189,14 @@ for module in (
     vault_revisions,
     vault_restore,
     vault_automation,
+    # Phase 41 (Sonara Time Machine): /timemachine, one router per area (foundation + BM, BR, BE, BP, BV, BA)
+    timemachine,
+    timemachine_mixes,
+    timemachine_rediscovery,
+    timemachine_eras,
+    timemachine_personal,
+    timemachine_vault,
+    timemachine_automation,
 ):
     router.include_router(module.router)
 router.include_router(storage_jobs.tracks_router)

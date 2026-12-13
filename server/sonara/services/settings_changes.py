@@ -16,7 +16,8 @@ from sonara.services.settings import GROUPS, _Group, all_public_groups, put_grou
 
 _SETUP_STEP_FOR_GROUP = {"audio": "audio", "library": "audio", "background": "background"}
 _SCHEDULED_GROUPS = ("background", "library", "analysis", "lyrics", "backups", "maintenance", "recognition", "inbox",
-                     "storage_cache", "storage_streaming", "collections", "quality", "watch")  # fmt: skip
+                     "storage_cache", "storage_streaming", "collections", "quality", "watch",
+                     "timemachine")  # fmt: skip
 
 
 def validation_failed(exc: ValidationError) -> ValidationFailed:
@@ -79,6 +80,11 @@ def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) ->
 
         vault_config.invalidate()
         dispatch.after_commit(db, vault_config.invalidate)
+    if group == "timemachine":
+        from sonara.services.timemachine import config as timemachine_config
+
+        timemachine_config.invalidate()
+        dispatch.after_commit(db, timemachine_config.invalidate)
     if group == "flow":
         from sonara.services.flow import intake
 

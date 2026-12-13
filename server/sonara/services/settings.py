@@ -1544,6 +1544,18 @@ VAULT_PROTECTION_DEFAULTS: dict[str, str] = {
 ProtectionRequirement = Literal["required", "best_effort", "off"]
 
 
+class TimeMachineSettings(_Group):
+    """Sonara Time Machine (Phase 41, spec §56). ``enabled`` false makes every Time Machine route except a person's
+    preferences answer 409 ``timemachine_disabled``, hides the center and its sidebar destination and stops its
+    background jobs (data is kept). At most ``max_concurrent_jobs`` Time Machine jobs run at once (rollup rebuilds,
+    analyses, large soundtracks). ``allow_sharing``: people may share Time Machine snapshots with other people or roles
+    of this server (no public links)."""
+
+    enabled: bool = True
+    max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    allow_sharing: bool = True
+
+
 class VaultSettings(_Group):
     """Sonara Vault (Phase 40, spec §55). ``timezone``: the zone schedules, retention buckets and reports use when a
     policy doesn't name its own. At most ``max_concurrent_jobs`` Vault jobs run at once. Protected operations store
@@ -1705,6 +1717,7 @@ GROUPS: dict[str, type[_Group]] = {
     "watch": WatchSettings,
     "migration": MigrationSettings,
     "vault": VaultSettings,
+    "timemachine": TimeMachineSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

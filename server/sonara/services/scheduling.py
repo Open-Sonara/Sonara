@@ -40,6 +40,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         QualitySettings,
         RecognitionSettings,
         StorageCacheSettings,
+        TimeMachineSettings,
         VersionSettings,
         VideoSettings,
         WatchSettings,
@@ -59,6 +60,7 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     collections = get_group(db, "collections", CollectionSettings)
     quality = get_group(db, "quality", QualitySettings)
     watch = get_group(db, "watch", WatchSettings)
+    timemachine = get_group(db, "timemachine", TimeMachineSettings)
     # the cache's prefetch runs every prefetch_interval_minutes; without prefetch, cleanup and reconcile run hourly
     cache_interval = storage_cache.prefetch_interval_minutes * 60 if storage_cache.prefetch else 3600
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
@@ -153,6 +155,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         # scheduling… the steps the Vault modules register (services/vault/maintenance.py; Vault jobs are reconciled
         # by the scheduler itself, policies have their own schedules)
         SystemSchedule("vault.maintenance", 86400),
+        # Sonara Time Machine (Phase 41): one hourly pass over people (never one row per person): rollups for dirty
+        # months and a moved watermark, the daily run per local date (services/timemachine/jobs.py; Time Machine jobs
+        # are reconciled by the scheduler itself)
+        SystemSchedule("timemachine.tick", 3600, enabled=timemachine.enabled),
     ]
 
 

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from sonara.services.flow.entities import ENTITIES, KEYS
 from sonara.services.flow.nodes import Field, NodeResult, NodeType, Option, Port, Produced, register
 from sonara.services.modules.manifest import HOOK_EVENTS
+from sonara.services.timemachine import registry as timemachine_registry
 from sonara.services.vault import registry as vault_registry
 from sonara.services.watch import collaborations
 
@@ -194,6 +195,7 @@ QUALITY = "Quality"  # Phase 36
 WATCH = "Watch"  # Phase 37
 MIGRATION = "Migration"  # Phase 38
 VAULT = "Vault"  # Phase 40
+TIME_MACHINE = "Time Machine"  # Phase 41
 # the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
 _CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
@@ -731,6 +733,12 @@ for _event, _label, _group, _payload, _description in (
 for _vault_event in vault_registry.EVENTS.values():
     describe_event(
         _vault_event.name, _vault_event.label, VAULT, dict(_vault_event.payload), _vault_event.description
+    )
+
+# Phase 41 (Sonara Time Machine): the 10 timemachine.* events, described once in the Time Machine registry
+for _tm_event in timemachine_registry.EVENTS.values():
+    describe_event(
+        _tm_event.name, _tm_event.label, TIME_MACHINE, dict(_tm_event.payload), _tm_event.description
     )
 
 

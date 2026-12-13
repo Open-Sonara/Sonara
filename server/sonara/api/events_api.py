@@ -46,7 +46,7 @@ CHANNEL_PERMISSIONS = {"playback": "library.stream", "library": "library.view", 
                        "download": "acquisition.request", "workspace": "library.view",
                        "collection": "collections.use", "quality": "quality.use",
                        "watch": "library.stream", "migration": "migration.use",
-                       "vault": "vault.use"}  # fmt: skip
+                       "vault": "vault.use", "timemachine": "library.stream"}  # fmt: skip
 UNAUTHENTICATED, FORBIDDEN, TOO_MANY = 4401, 4403, 4429
 
 

@@ -6,6 +6,7 @@
   play rules through the statistics service);
 * ``rewind`` — Rewind reports, its playlists, the quiz and the insights other features add to Rewind;
 * ``recommendations`` — discovery, external discovery, Watch relevance and Flow's listening facts;
+* ``timemachine`` — Time Machine (Phase 41: its rollups keep every source and apply this at read time);
 * ``excluded_source_ids`` — migration sources whose events count for none of them.
 
 Imported events are the ones with ``origin`` set; native events always count. Some readers use native events only
@@ -33,8 +34,8 @@ from sonara.models import ListeningEvent, User, UserPreferences
 
 KEY = "history"
 SUBKEY = "imported"
-Scope = Literal["statistics", "rewind", "recommendations"]
-SCOPES: tuple[Scope, ...] = ("statistics", "rewind", "recommendations")
+Scope = Literal["statistics", "rewind", "recommendations", "timemachine"]
+SCOPES: tuple[Scope, ...] = ("statistics", "rewind", "recommendations", "timemachine")
 MAX_EXCLUDED = 200
 _CACHE = "imported_history_prefs"
 # Which use a reader serves when it doesn't say (statistics; Rewind's entry points switch to "rewind")
@@ -79,6 +80,7 @@ class ImportedHistoryPreferences(BaseModel):
     statistics: bool = True
     rewind: bool = True
     recommendations: bool = True
+    timemachine: bool = True
     excluded_source_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_EXCLUDED)
 
     @field_validator("excluded_source_ids")
@@ -91,7 +93,8 @@ class ImportedHistoryPreferences(BaseModel):
 
     @property
     def default(self) -> bool:
-        return self.statistics and self.rewind and self.recommendations and not self.excluded_source_ids
+        return (self.statistics and self.rewind and self.recommendations and self.timemachine
+                and not self.excluded_source_ids)  # fmt: skip
 
 
 DEFAULT = ImportedHistoryPreferences()

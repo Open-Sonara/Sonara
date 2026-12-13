@@ -125,6 +125,13 @@ class ProtectionPending(SonaraError):
         self.operation_id, self.job_id = operation_id, job_id
 
 
+class TimeMachineDisabled(Conflict):
+    """Sonara Time Machine is turned off for the server (settings ``timemachine.enabled``) or by the person
+    (preference ``timemachine.enabled``); only the Time Machine preferences still answer."""
+
+    code = "timemachine_disabled"
+
+
 class SetupAlreadyCompleted(SonaraError):
     status_code, code = 409, "setup_already_completed"
 

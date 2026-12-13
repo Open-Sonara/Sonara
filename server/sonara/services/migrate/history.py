@@ -68,6 +68,7 @@ from sonara.services.migrate.engine import (
     register_category,
 )
 from sonara.services.migrate.records import ListenRecord, TrackRecord
+from sonara.services.timemachine import aggregates as timemachine_aggregates
 
 INSERT_CHUNK = 1000
 DELETE_CHUNK = 5000
@@ -334,6 +335,8 @@ def write_listens(ctx: StageContext, records: list[Any]) -> BatchResult:
         result.skipped += len(items) - len(fresh)
         _match(ctx, fresh + relink, options)
         relinked = _relink(db, user_id, relink, already)
+        if relink:  # Phase 41: Time Machine reads these months raw until its rollups are rebuilt
+            timemachine_aggregates.invalidate_at(db, user_id, [i.started_at for i in relink], queue_job=False)
         result.matched += sum(1 for i in fresh if i.track_id is not None) + relinked
         if not fresh:
             return result
@@ -342,6 +345,8 @@ def write_listens(ctx: StageContext, records: list[Any]) -> BatchResult:
         result.merged += len(merges)
         result.duplicates_prevented += len(merges)
         inserted = _insert(db, user_id, source.id, job.id, new)
+        if inserted:
+            timemachine_aggregates.invalidate_at(db, user_id, [i.started_at for i in new], queue_job=False)
         result.imported += inserted
         result.skipped += len(new) - inserted
         if ambiguous and options.ambiguous == "review":
@@ -613,11 +618,13 @@ def _job_spans(db: Session, job_id: uuid.UUID, user_id: uuid.UUID) -> list[tuple
 def after_history_change(db: Session, user_id: uuid.UUID, *, track_ids: Iterable[uuid.UUID] | None,
                          spans: Sequence[tuple[date, date]], commit: bool = False) -> None:  # fmt: skip
     """What follows imported history being added or removed: per-track statistics rebuilt (chunked), stored Rewind
-    reports of the periods marked stale, smart playlists refreshed."""
+    reports of the periods marked stale, smart playlists refreshed, Time Machine's rollups of the periods marked for
+    rebuilding (its ``aggregate`` job is queued)."""
     from sonara.services import privacy
     from sonara.services.discovery.smart import mark_dirty
     from sonara.services.rewind import report as rewind_report
 
+    timemachine_aggregates.invalidate(db, user_id, spans=spans)
     privacy.rebuild_track_statistics(
         db, user_id, list(track_ids) if track_ids is not None else None, commit=commit
     )
@@ -638,10 +645,11 @@ def relink(db: Session, user_id: uuid.UUID, *, limit: int = 50_000) -> int:
         "                ON x.id = e.external_recording_id "
         "                WHERE e.user_id = :user_id AND e.track_id IS NULL AND x.local_track_id IS NOT NULL "
         "                LIMIT :limit) "
-        "AND er.id = le.external_recording_id RETURNING le.track_id"
-    ), {"user_id": user_id, "limit": limit}).scalars().all()  # fmt: skip
+        "AND er.id = le.external_recording_id RETURNING le.track_id, le.started_at"
+    ), {"user_id": user_id, "limit": limit}).all()  # fmt: skip
     if rows:
-        privacy.rebuild_track_statistics(db, user_id, set(rows))
+        privacy.rebuild_track_statistics(db, user_id, {r[0] for r in rows})
+        timemachine_aggregates.invalidate_at(db, user_id, [r[1] for r in rows])
     return len(rows)
 
 
@@ -740,6 +748,7 @@ def merge_events(db: Session, event_id: uuid.UUID, into_event_id: uuid.UUID) -> 
                .values(event_id=into.id).execution_options(synchronize_session=False))  # fmt: skip
     tracks = {t for t in (event.track_id, into.track_id) if t is not None}
     user_id = event.user_id
+    timemachine_aggregates.invalidate_at(db, user_id, [event.started_at])
     db.delete(event)
     db.flush()
     from sonara.services import privacy

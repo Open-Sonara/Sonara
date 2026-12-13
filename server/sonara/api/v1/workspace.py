@@ -65,7 +65,9 @@ def list_destinations(db: DB, user: CurrentUser) -> Items[DestinationOut]:
     """Pages you may add to the sidebar (only those your permissions allow), and whether they are added."""
     added = {i.key for i in svc.library(db, user, include_hidden=True) if i.kind == "page"}
     return Items(
-        items=[DestinationOut.from_destination(d, f"page:{d.id}" in added) for d in svc.destinations(user)]
+        items=[
+            DestinationOut.from_destination(d, f"page:{d.id}" in added) for d in svc.destinations(user, db)
+        ]
     )
 
 

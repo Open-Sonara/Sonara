@@ -45,6 +45,8 @@ _GROUP_PERMISSIONS = {
     "migration": "migration.manage",
     # Phase 40 (Sonara Vault): time zone, job concurrency, protection rules, recycle bin and revision retention
     "vault": "vault.manage",
+    # Phase 41 (Sonara Time Machine): the server switch, job concurrency and sharing are administrator decisions
+    # (system.manage only)
 }
 
 

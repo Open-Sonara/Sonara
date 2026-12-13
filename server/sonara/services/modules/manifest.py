@@ -280,6 +280,18 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "vault.restore_completed": ("system", "events:subscribe"),
     "vault.restore_failed": ("system", "events:subscribe"),
     "vault.protection_blocked": ("system", "events:subscribe"),
+    # Phase 41 (Sonara Time Machine, services/timemachine/registry.py EVENTS): about one person's own listening
+    # history; payloads carry ids, day-precision dates and counts only (never titles, notes or play timestamps)
+    "timemachine.memory_available": ("user", "statistics:read"),
+    "timemachine.anniversary_reached": ("user", "statistics:read"),
+    "timemachine.forgotten_favorite_discovered": ("user", "statistics:read"),
+    "timemachine.era_detected": ("user", "statistics:read"),
+    "timemachine.chapter_created": ("user", "statistics:read"),
+    "timemachine.milestone_discovered": ("user", "statistics:read"),
+    "timemachine.historical_mix_generated": ("user", "statistics:read"),
+    "timemachine.historical_recording_missing": ("user", "statistics:read"),
+    "timemachine.history_import_completed": ("user", "statistics:read"),
+    "timemachine.memory_rediscovered": ("user", "statistics:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

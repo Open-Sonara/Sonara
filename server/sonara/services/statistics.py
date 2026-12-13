@@ -30,6 +30,7 @@ from sqlalchemy import (
     ColumnElement,
     Date,
     and_,
+    case,
     cast,
     distinct,
     exists,
@@ -37,6 +38,7 @@ from sqlalchemy import (
     false,
     func,
     not_,
+    or_,
     select,
     true,
 )
@@ -145,14 +147,32 @@ def _ever(user: User) -> list[ColumnElement[bool]]:
 
 
 def _where(user: User, p: Period) -> list[ColumnElement[bool]]:
-    conds: list[ColumnElement[bool]] = [*_ever(user), ListeningEvent.started_at < p.end]
+    """The period's events. Events known only to the day (stored at midnight UTC of their date) belong to the period
+    holding that date, wherever the person lives (Phase 41, TD5), not to the one holding the UTC instant."""
+    utc = ZoneInfo("UTC")
+    precise = [ListeningEvent.started_at < p.end]
+    by_date = [ListeningEvent.started_at < _local_midnight(p.last_day + timedelta(days=1), utc)]
     if p.start is not None:
-        conds.append(ListeningEvent.started_at >= p.start)
-    return conds
+        precise.append(ListeningEvent.started_at >= p.start)
+        by_date.append(ListeningEvent.started_at >= _local_midnight(p.first_day, utc))
+    return [*_ever(user), or_(
+        and_(ListeningEvent.time_precision.is_distinct_from("day"), *precise),
+        and_(ListeningEvent.time_precision == "day", *by_date),
+    )]  # fmt: skip
+
+
+def local_time(tz: str) -> Any:
+    """An event's local wall-clock time in ``tz`` (an IANA name). Events known only to the day
+    (``time_precision = 'day'``) keep their stored calendar date (midnight UTC) and are never shifted into another
+    day (Phase 41, TD5): their hour means nothing and hour buckets leave them out."""
+    return case(
+        (ListeningEvent.time_precision == "day", func.timezone("UTC", ListeningEvent.started_at)),
+        else_=func.timezone(tz, ListeningEvent.started_at),
+    )
 
 
 def _local(p: Period) -> Any:
-    return func.timezone(p.tz.key, ListeningEvent.started_at)
+    return local_time(p.tz.key)
 
 
 # --- who a play is credited to ----------------------------------------------------------------------------------
@@ -355,10 +375,29 @@ def top_albums(db: Session, user: User, p: Period, *, limit: int = 50) -> list[d
     return [{"album": r[0], "plays": int(r[1]), "listening_ms": int(r[2])} for r in rows]
 
 
+def effective_genres(scope: Any) -> Any:
+    """``(track_id, genre_id)`` pairs: each track's effective genres (the person's choice when there is one,
+    otherwise every automatic source), for the tracks in ``scope`` (a select of track ids)."""
+    from sonara.models import TrackGenre
+    from sonara.services.metadata.genres import USER_SOURCE
+
+    chosen = aliased(TrackGenre)
+    override = (
+        select(chosen.track_id)
+        .where(chosen.track_id == TrackGenre.track_id, chosen.source == USER_SOURCE)
+        .exists()
+    )
+    return (
+        select(TrackGenre.track_id.label("track_id"), TrackGenre.genre_id.label("genre_id"))
+        .where(TrackGenre.track_id.in_(scope), (TrackGenre.source == USER_SOURCE) | ~override)
+        .distinct()
+        .subquery()
+    )
+
+
 def genres(db: Session, user: User, p: Period, *, limit: int = 50) -> dict[str, Any]:
     """Top genres (a track counts for each of its effective genres) and genre diversity, aggregated in SQL."""
-    from sonara.models import Genre, TrackGenre
-    from sonara.services.metadata.genres import USER_SOURCE
+    from sonara.models import Genre
 
     counted = ListeningEvent.counted.is_(True)
     plays_by_track = (
@@ -368,20 +407,7 @@ def genres(db: Session, user: User, p: Period, *, limit: int = 50) -> dict[str, 
         .group_by(ListeningEvent.track_id)
         .subquery()
     )  # fmt: skip
-    # Effective genres: the user's choice when there is one, otherwise every automatic source.
-    chosen = aliased(TrackGenre)
-    override = (
-        select(chosen.track_id)
-        .where(chosen.track_id == TrackGenre.track_id, chosen.source == USER_SOURCE)
-        .exists()
-    )
-    effective = (
-        select(TrackGenre.track_id, TrackGenre.genre_id)
-        .join(plays_by_track, plays_by_track.c.track_id == TrackGenre.track_id)
-        .where((TrackGenre.source == USER_SOURCE) | ~override)
-        .distinct()
-        .subquery()
-    )
+    effective = effective_genres(select(plays_by_track.c.track_id))
     plays = func.sum(plays_by_track.c.plays)
     listening = func.sum(plays_by_track.c.ms)
     rows = db.execute(
@@ -475,7 +501,7 @@ def busiest_day(db: Session, user: User, p: Period) -> dict[str, Any] | None:
 
 
 def _play_days(db: Session, user: User, p: Period | None, tz: ZoneInfo) -> list[date]:
-    local = func.timezone(tz.key, ListeningEvent.started_at)
+    local = local_time(tz.key)
     stmt = select(cast(local, Date)).where(*_ever(user), ListeningEvent.counted.is_(True)).distinct()
     if p is not None:
         stmt = stmt.where(*_where(user, p))
@@ -642,7 +668,7 @@ def _previous(p: Period) -> Period | None:
 def wrapped_periods(db: Session, user: User, tz: str | None) -> list[dict[str, Any]]:
     """Years and months that have plays, newest first."""
     zone_info = zone(tz)
-    local = func.timezone(zone_info.key, ListeningEvent.started_at)
+    local = local_time(zone_info.key)
     y, m = extract("year", local), extract("month", local)
     rows = db.execute(
         select(y, m, func.count()).where(*_ever(user), ListeningEvent.counted.is_(True)).group_by(y, m)

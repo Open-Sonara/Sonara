@@ -795,9 +795,17 @@ def _repoint(db: Session, source: MigrationSource, mapping: MigrationSourceMappi
     events = db.execute(update(ListeningEvent).where(
         ListeningEvent.migration_source_id == source.id,
         old(ListeningEvent.track_id, ListeningEvent.external_recording_id)).values(track_id=new_track)
-        .returning(ListeningEvent.user_id).execution_options(synchronize_session=False)).all()  # fmt: skip
+        .returning(ListeningEvent.user_id, ListeningEvent.started_at)
+        .execution_options(synchronize_session=False)).all()  # fmt: skip
     moved["listening_events"] = len(events)
     users |= {row.user_id for row in events}
+    from sonara.services.timemachine import aggregates as timemachine_aggregates
+
+    played: dict[uuid.UUID, list[Any]] = {}
+    for row in events:
+        played.setdefault(row.user_id, []).append(row.started_at)
+    for person, instants in played.items():  # Phase 41: Time Machine rebuilds these months
+        timemachine_aggregates.invalidate_at(db, person, instants)
     stats = db.execute(update(ImportedPlayStatistic).where(
         ImportedPlayStatistic.source_id == source.id,
         old(ImportedPlayStatistic.track_id, ImportedPlayStatistic.external_recording_id)).values(track_id=new_track)

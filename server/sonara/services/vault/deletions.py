@@ -463,8 +463,11 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
         deleted += int(getattr(db.execute(delete(ImportedPlayStatistic).where(
             ImportedPlayStatistic.user_id == user_id, ImportedPlayStatistic.created_at <= before)), "rowcount", 0) or 0)  # fmt: skip
     if deleted:
+        from sonara.services.timemachine import aggregates as timemachine_aggregates
+
         rebuild_track_statistics(db, user_id)
         mark_dirty(db, owner_id=user_id)
+        timemachine_aggregates.forget(db, user_id, since=since)  # Phase 41: Time Machine's rollups follow
     return deleted
 
 

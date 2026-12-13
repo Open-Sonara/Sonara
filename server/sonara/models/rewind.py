@@ -22,7 +22,7 @@ class RewindReport(UUIDPrimaryKey, Timestamps, Base):
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     period_key: Mapped[str] = mapped_column(String(32), nullable=False)  # 2026 | 2026-Q4 | 2026-11 | 2026-W47
-    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # week | month | quarter | year
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # week | month | quarter | year | custom
     tz: Mapped[str] = mapped_column(String(64), nullable=False)
     first_day: Mapped[date] = mapped_column(Date, nullable=False)
     last_day: Mapped[date] = mapped_column(Date, nullable=False)
@@ -34,10 +34,13 @@ class RewindReport(UUIDPrimaryKey, Timestamps, Base):
     # When imported history first overlapped this report's period (migration 0080); the report is kept as generated
     # until the person updates it ("Update with imported history"), which clears this.
     stale_at: Mapped[datetime | None]
+    # Phase 41: the name of a saved historical Rewind (kind ``custom``, ``period_key`` "saved:" + 12 hex), e.g.
+    # "Summer 2020 Rewind". Saved reports are never auto-stored, finalized or overwritten.
+    label: Mapped[str | None] = mapped_column(String(120))
 
     __table_args__ = (
         Index("uq_rewind_reports_user_period", "user_id", "period_key", unique=True),
-        CheckConstraint("kind IN ('week', 'month', 'quarter', 'year')", name="kind"),
+        CheckConstraint("kind IN ('week', 'month', 'quarter', 'year', 'custom')", name="kind"),
     )
 
 

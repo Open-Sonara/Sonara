@@ -224,6 +224,10 @@ def _purge_snapshot_entry(
 
 def _fill_text(db: Session, track: Track) -> None:
     """Listening history and playlist slots keep the recording by name once it's gone (VG10, VG21)."""
+    from sonara.services.timemachine import aggregates as timemachine_aggregates
+
+    # Phase 41: the plays lose their track (Time Machine keys them by name from now on): rebuild their months
+    timemachine_aggregates.invalidate_tracks(db, [track.id])
     title = (track.title or "")[:500]
     artist = ", ".join(recycle._artist_names(track))[:500] or None
     album = (track.album.title if track.album is not None else None) or None

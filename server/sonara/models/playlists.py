@@ -152,6 +152,9 @@ class Favorite(Base):
     entity_type: Mapped[str] = mapped_column(String(16), primary_key=True)
     entity_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Phase 41: false when ``created_at`` is only when an import added it (the source gave no date), so Time Machine
+    # never shows it as the day the person favorited it.
+    date_known: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
 
     __table_args__ = (
         Index("ix_favorites_user_type_created", "user_id", "entity_type", "created_at"),

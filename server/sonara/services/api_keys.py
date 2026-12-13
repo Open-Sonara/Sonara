@@ -32,10 +32,13 @@ EVENT_STREAM = "events"
 # Phase 39: Subsonic app passwords and keys are credentials too (signed-in sessions only).
 # Phase 40: Sonara Vault (backups, recovery keys, restores, the recycle bin and revisions) answers signed-in sessions
 # only: an API key never reaches it.
+# Phase 41: Time Machine's personal images and in-instance shares are signed-in sessions only (the rest of
+# /timemachine is read-only for keys with statistics:read, below).
 DENIED: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern)
-    for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)", r"^/vault(/|$)")
-)
+    for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)", r"^/vault(/|$)",
+                    r"^/timemachine/(images|shares|shared-with-me)(/|$)")
+)  # fmt: skip
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
     (re.compile(pattern), read, write)
@@ -51,6 +54,8 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
         (r"^/tracks/[^/]+/version-types/module$", "library:read", "versions:write"),  # modules' service keys
         (r"^/me/history$", "statistics:read", None),
         (r"^/(statistics|rewind)(/|$)", "statistics:read", None),
+        # Phase 41: Sonara Time Machine, read-only for keys (anything that changes it needs a signed-in session)
+        (r"^/timemachine(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),
         (r"^/(acquisition|downloads)(/|$)", "downloads:read", "downloads:write"),
         # Phase 37: acquiring a wishlist item is a download request (before the wishlist's library rule)

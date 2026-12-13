@@ -33,6 +33,10 @@ def update_me(body: MeUpdateIn, db: DB, user: CurrentUser) -> UserOut:
         if user.history_enabled != body.history_enabled:
             hooks.preference_changed(db, user.id, "account", {"history_enabled": user.history_enabled},
                                      {"history_enabled": body.history_enabled})  # fmt: skip
+            from sonara.services.timemachine import coverage as timemachine_coverage
+
+            # Phase 41: Time Machine records collection pauses (coverage says when history wasn't collected)
+            timemachine_coverage.record_pause(db, user.id, enabled=body.history_enabled)
         user.history_enabled = body.history_enabled
     try:
         db.flush()
@@ -116,7 +120,8 @@ def get_activity(db: DB, user: CurrentUser) -> ActivityOut:
 # Preference keys other endpoints own; PUT /me/preferences keeps what's stored for them (a stale copy can't clobber
 # them): PUT /me/module-sharing, search history, PUT /me/collection-preferences and digest frequencies (Phase 35),
 # Quality's personal profile and notification choices (Phase 36, WX14), PUT /watch/preferences (Phase 37),
-# PUT /me/history/imported (Phase 38: what imported listening history counts for).
+# PUT /me/history/imported (Phase 38: what imported listening history counts for), PUT /timemachine/preferences
+# (Phase 41).
 SERVER_MANAGED = (
     "modules",
     "recent_searches",
@@ -126,6 +131,7 @@ SERVER_MANAGED = (
     "quality_notifications",
     "watch",
     "history",
+    "timemachine",
 )
 
 
@@ -174,6 +180,11 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     incoming = quality_playback.keep_mode(prefs.preferences, incoming)  # nor the playback mode (Phase 36)
     prefs.preferences = {**{k: v for k, v in incoming.items() if k not in SERVER_MANAGED}, **kept}
     if "timezone" in body.model_fields_set:
+        if body.timezone != prefs.timezone:
+            from sonara.services.timemachine import aggregates as timemachine_aggregates
+
+            # Phase 41: Time Machine's rollups are per local day: rebuild them in the new time zone
+            timemachine_aggregates.invalidate(db, user.id, everything=True)
         prefs.timezone = body.timezone
     if "theme_id" in body.model_fields_set and body.theme_id != prefs.theme_id:
         # an unchanged choice is kept even if the theme was switched off since (clients may send the whole object)

@@ -21,6 +21,7 @@ from sonara.services.library import scanner
 from sonara.services.migrate import engine as migrate_engine
 from sonara.services.quality import jobs as quality_jobs
 from sonara.services.storage.jobs import common as storage_jobs
+from sonara.services.timemachine import jobs as timemachine_jobs
 from sonara.services.vault import jobs as vault_jobs
 from sonara.services.vault import policies_schedule as vault_schedule
 from sonara.services.vault import recovery_mode
@@ -70,6 +71,7 @@ class Scheduler:
                 quality_jobs.reconcile(db)  # Phase 36: Sonara Quality jobs (cheap when there are none)
                 migrate_engine.reconcile(db)  # Phase 38: Sonara Migration jobs (cheap when there are none)
                 vault_jobs.reconcile(db)  # Phase 40: Sonara Vault jobs (cheap when there are none)
+                timemachine_jobs.reconcile(db)  # Phase 41: Time Machine jobs (cheap when there are none)
                 # Phase 40: Vault policies without a recent successful backup (at most once a minute; one query)
                 vault_schedule.check_overdue(db)
                 compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when none)

@@ -284,6 +284,10 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
         since = since.replace(tzinfo=UTC)
     # Phase 40: recorded, so restoring an older backup doesn't bring the history back
     deletions.history_deleted(db, user, since=since, actor_id=user.id)
+    from sonara.services.timemachine import aggregates as timemachine_aggregates
+
+    # Phase 41: Time Machine's rollups go with the history (all of them, or the months from ``since`` on)
+    timemachine_aggregates.forget(db, user.id, since=since)
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

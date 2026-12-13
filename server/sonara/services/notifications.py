@@ -139,6 +139,16 @@ CATEGORIES: dict[str, Category] = {
             "vault.use",
             digest=True,
         ),
+        # Phase 41: Sonara Time Machine (services/timemachine/notify.py). Opt-in: nothing is sent until the person turns
+        # on Time Machine notifications (CATEGORY_HOOKS wanted); memories of the day, anniversaries and reminders,
+        # at most a few a day, held during the person's Time Machine quiet hours. Private: never sent to modules.
+        Category(
+            "timemachine",
+            "Time Machine",
+            "Memories from earlier years on today's date, musical anniversaries and the memory reminders you set "
+            "(only when you turn on Time Machine notifications).",
+            "library.stream",
+        ),
         Category(
             "account",
             "Account and security",
@@ -248,6 +258,7 @@ CATEGORY_HOOKS: dict[str, str] = {
     "quality": "sonara.services.quality.digest",
     "watch": "sonara.services.watch.notify",
     "vault": "sonara.services.vault.notify",
+    "timemachine": "sonara.services.timemachine.notify",
 }
 # ``data[OUTBOUND]`` is "deferred" while a notification's webhooks and module delivery wait
 OUTBOUND = "outbound"
@@ -367,7 +378,7 @@ def deliver_deferred(db: Session, *, limit: int = DEFERRED_PER_RUN) -> int:
 
 
 # Notifications modules never receive (notification.created), even for people who share their activity.
-PRIVATE_CATEGORIES = frozenset({"account"})
+PRIVATE_CATEGORIES = frozenset({"account", "timemachine"})  # Phase 41: personal history stays private
 
 
 def _to_modules(db: Session, user_id: uuid.UUID, row: Notification) -> None:

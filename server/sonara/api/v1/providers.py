@@ -158,13 +158,14 @@ class ImportedHistoryIn(Schema):
     statistics: bool | None = None
     rewind: bool | None = None
     recommendations: bool | None = None
+    timemachine: bool | None = None
     excluded_source_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
 
 
 @router.get("/me/history/imported")
 def imported_history_preferences(db: DB, user: Listener) -> dict[str, Any]:
-    """What imported listening history counts for (statistics, Rewind, recommendations, sources left out), with the
-    sources you imported history from."""
+    """What imported listening history counts for (statistics, Rewind, recommendations, Time Machine, sources left
+    out), with the sources you imported history from."""
     from sonara.services import imported_history
 
     return imported_history.overview(db, user)
