@@ -514,6 +514,11 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
             cards.append({"type": "new_favorites",
                           "artists": [{"artist": _artist_card(d["artist"]), "plays": d["plays"]} for d in newcomers[:5]]})  # fmt: skip
     cards.extend(version_cards(db, user, p))
+    # Phase 41: Sonara Time Machine's stored milestones inside the period (none while Time Machine is off)
+    from sonara.services.timemachine.milestones import rewind_card as milestones_card
+
+    if (milestones := milestones_card(db, user, p.first_day, p.last_day)) is not None:
+        cards.append(milestones)
     # Phase 35: what the person completed collecting, apart from the listening cards (never "collections": that
     # key is Rewind's playlists)
     from sonara.services.collections.insights import collection_cards

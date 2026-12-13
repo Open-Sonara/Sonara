@@ -1461,6 +1461,18 @@ Personal listening history explored over time (see API.md, "Time Machine"). Mode
 
 The downgrade drops the tables and columns, deletes `custom` Rewind reports, the `timemachine` notifications, settings, scheduled tasks and sidebar item (`page:time-machine`), and removes `timemachine` from webhook and muted categories and from `user_preferences.preferences` (both the key and the imported-history scope).
 
+### Migration 0091 (Time Machine rediscovery)
+
+Migration 0091 (`down_revision` 0089) adds two tables for the rediscovery area. Models in `models/timemachine_rediscovery.py`; both tables are derived (recomputed by the `forgotten`, `milestones` and `missing` jobs) and go with the person (FK users, cascade).
+
+**`timemachine_runs`**: PK (`user_id`, `kind`): the last computation of `kind` (`forgotten`, `milestones`, `missing`; checked). `computed_at`, `data_version` (bigint: `timemachine_state.data_version` it read), `signature` (64: a hash of the time zone, sources, exclusions and the area's thresholds), `algorithm_version`, `summary` (jsonb: counts, whether the run was quiet, for milestones `sessions_through`). No row: never computed, so the next run sends no per-item events; a Migration job that added the person's plays since `computed_at` makes the next run quiet too. A result is stale when `data_version`, `signature` or `algorithm_version` differ or it's older than a day (milestones, missing recordings) or a week (forgotten favorites).
+
+**`timemachine_missing`**: PK (`user_id`, `recording_key` (80)): the whole-history list of recordings played that can't be played now. `track_id`, `external_recording_id` (no foreign keys), `title`, `artist`, `album` (500), `reason` (`deleted`, `file_missing`, `storage_unavailable`, `not_imported`, `unmatched_reference`, `version_missing`; checked), `plays`, `listened_ms` (bigint), `first_at`, `last_at` (first and last counted play), `first_seen_at` (when it was first found missing: newly missing ones are announced), `computed_at`. Indexes (`user_id`, `plays`) and (`user_id`, `reason`). Readers classify the stored rows again (a track may be back).
+
+`timemachine_exclusions.reason` `missing_ignored` rows (written by `POST /timemachine/missing-recordings/{key}/ignore`) keep a recording out of Missing recordings only: `exclusions.list_for` leaves them out, so the recording's plays still count everywhere else.
+
+The downgrade drops both tables.
+
 ### Migration 0093: life chapters, memories, exclusions and deletion records
 
 Migration 0093 (`down_revision` 0089) adds **`timemachine_exclusions.label`** (varchar 500, nullable) and lets **`vault_deletion_records.kind`** be `timemachine_data` (check `ck_vault_deletion_records_kind`): deleting all of a person's Time Machine data (`DELETE /timemachine/data`) is recorded with the subject `{user_id, before}`, so restoring an older recovery point deletes the Time Machine rows created before `before` again (rollups and state are left as restored: they match the restored history). Images live in files under `<data dir>/timemachine/images/<user id>/<image id>.webp`; their folder goes with the account. The downgrade deletes `timemachine_data` records, restores the previous check and drops the column.

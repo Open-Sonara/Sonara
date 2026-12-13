@@ -1,11 +1,9 @@
 """Sonara Time Machine (Phase 41) foundation, without a database: registries agree with the hook, Flow, realtime,
 notification, API key, Celery and settings registries; recording and source keys; event payloads carry ids, codes,
-day dates and counts only; the cross-builder stubs are documented and typed and say who builds them."""
+day dates and counts only."""
 
 from __future__ import annotations
 
-import importlib
-import inspect
 import uuid
 from datetime import date, datetime
 
@@ -15,14 +13,6 @@ from pydantic import ValidationError
 from sonara.services.settings import TimeMachineSettings
 from sonara.services.timemachine import events, keys, registry
 from sonara.services.timemachine.aggregates import watermark
-
-STUBS = {  # module: (owner, public functions)
-    "forgotten": ("BR", ("candidates", "detect_rediscovered")),
-    "milestones": ("BR", ("list_milestones",)),
-    "missing": ("BR", ("list_missing",)),
-    "artists": ("BR", ("journey",)),
-}
-
 
 def test_registries_are_complete_and_consistent() -> None:
     from sonara.api.events_api import CHANNEL_PERMISSIONS, _channels
@@ -139,23 +129,6 @@ def test_event_payloads_keep_ids_codes_days_and_counts() -> None:
     assert cleaned == {"id": str(sid), "kind": "first_listen", "date": "2025-03-01", "day": "2025-03-02",
                        "count": 3, "ok": True, "keys": [f"t:{sid}", keys.snapshot_key("a", "b")], "none": None}  # fmt: skip
     assert len(events.clean({"many": list(range(500))})["many"]) == events.MAX_LIST
-
-
-@pytest.mark.parametrize("module_name", sorted(STUBS))
-def test_cross_builder_stubs_are_documented_typed_and_unbuilt(module_name: str) -> None:
-    owner, names = STUBS[module_name]
-    module = importlib.import_module(f"sonara.services.timemachine.{module_name}")
-    assert module.__doc__ and owner in module.__doc__
-    for name in names:
-        fn = getattr(module, name)
-        assert name in module.__all__ and fn.__doc__, name
-        signature = inspect.signature(fn)
-        assert signature.return_annotation is not inspect.Signature.empty, name
-        assert all(p.annotation is not inspect.Parameter.empty for p in signature.parameters.values()), name
-        args = [None] * sum(1 for p in signature.parameters.values() if p.default is inspect.Parameter.empty
-                            and p.kind is p.POSITIONAL_OR_KEYWORD)  # fmt: skip
-        with pytest.raises(NotImplementedError, match=owner):
-            fn(*args)
 
 
 def test_share_subjects_register_per_kind() -> None:

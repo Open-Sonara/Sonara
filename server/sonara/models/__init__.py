@@ -219,6 +219,7 @@ from sonara.models.timemachine import (
     TimeMachineState,
     TimeMachineSubstitution,
 )
+from sonara.models.timemachine_rediscovery import TimeMachineMissing, TimeMachineRun
 from sonara.models.vault import (
     VaultAlert,
     VaultDeletionRecord,
@@ -458,11 +459,13 @@ __all__ = [
     "TimeMachineLedger",
     "TimeMachineMemory",
     "TimeMachineMilestone",
+    "TimeMachineMissing",
     "TimeMachineMix",
     "TimeMachineMixEntry",
     "TimeMachineMixSnapshot",
     "TimeMachineMonth",
     "TimeMachineRef",
+    "TimeMachineRun",
     "TimeMachineShare",
     "TimeMachineState",
     "TimeMachineSubstitution",
