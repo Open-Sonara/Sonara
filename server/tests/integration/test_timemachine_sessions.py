@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import AudioFile, ListeningEvent, Track, User
 from sonara.services.timemachine import history, identity, sessions
 from tests.helpers import ApiClient, complete_setup, login
@@ -65,7 +65,7 @@ def test_sessions_split_on_gaps_sources_and_devices(db: Session) -> None:
     assert [(s["id"], s["events"]) for s in found] == [(str(ids[0]), 2), (str(ids[2]), 1), (str(ids[3]), 1),
                                                        (str(ids[4]), 1)]  # fmt: skip
     first = found[0]
-    assert first["start"] == at(10, 0).isoformat() and first["end"] == at(10, 8).isoformat()
+    assert first["start"] == utc_iso(at(10, 0)) and first["end"] == utc_iso(at(10, 8))
     assert first["listened_ms"] == 6 * MIN and first["plays"] == 2 and first["recordings"] == 2
     assert first["reconstructed"] is True and first["reason"] == sessions.REASON and first["gap_min"] == 30
     assert first["approximate"] is False and first["truncated"] is False
@@ -107,8 +107,8 @@ def test_a_memory_refers_to_a_real_session(db: Session) -> None:
     data = ref["data"]
     assert (data["day"], data["start"], data["end"]) == (
         "2021-03-01",
-        at(10, 0).isoformat(),
-        at(10, 8).isoformat(),
+        utc_iso(at(10, 0)),
+        utc_iso(at(10, 8)),
     )
     assert (data["plays"], data["listened_ms"], data["approximate"], data["gap_min"]) == (
         2,
@@ -142,7 +142,7 @@ def test_unknown_durations_minutes_and_end_times_are_approximate(db: Session) ->
     unknown = found[str(ids[0])]
     assert unknown["events"] == 2 and unknown["approximate"] is True
     assert unknown["approximate_reasons"] == ["unknown_durations"] and unknown["unknown_durations"] == 2
-    assert unknown["listened_ms"] == 0 and unknown["end"] == at(9, 20).isoformat()
+    assert unknown["listened_ms"] == 0 and unknown["end"] == utc_iso(at(9, 20))
     assert str(ids[2]) in found
     assert found[str(ids[3])]["approximate_reasons"] == ["minute_precision"]
     assert found[str(ids[4])]["approximate_reasons"] == ["end_times"]
@@ -175,7 +175,7 @@ def test_items_keep_repeats_and_refer_to_recordings_that_cannot_play(db: Session
     assert found[4]["reference"]["title"] == "Never Imported" and found[4]["reference"]["album"] == "Outside"
     assert found[5]["reference"]["title"] == "Only A Name"
     assert found[0]["playable"] and found[0]["substitution"]["mode"] == "equivalent"
-    assert found[0]["evidence"]["event_id"] == str(ids[0]) and found[0]["played_at"] == at(20, 0).isoformat()
+    assert found[0]["evidence"]["event_id"] == str(ids[0]) and found[0]["played_at"] == utc_iso(at(20, 0))
     assert [i["position"] for i in found] == list(range(7)) and one["skipped"] == 0
     # skipping unavailable recordings drops the references but keeps the repeats
     set_prefs(db, user, substitution={"mode": "exact", "unavailable": "skip"})
@@ -201,7 +201,7 @@ def test_a_session_crossing_midnight_belongs_to_the_day_it_started(db: Session) 
                       + [Play(datetime(2021, 3, 2, 9, 0, tzinfo=west), a)])  # fmt: skip
     first = sessions.list_sessions(db, scope(db, user), date(2021, 3, 1), date(2021, 3, 1))
     assert [(s["id"], s["day"], s["events"]) for s in first] == [(str(ids[0]), "2021-03-01", 4)]
-    assert first[0]["end"] == (starts[-1] + timedelta(minutes=4)).astimezone(UTC).isoformat()
+    assert first[0]["end"] == utc_iso(starts[-1] + timedelta(minutes=4))
     second = sessions.list_sessions(db, scope(db, user), date(2021, 3, 2), date(2021, 3, 2))
     assert [(s["id"], s["day"]) for s in second] == [(str(ids[4]), "2021-03-02")]
     assert sessions.get(db, scope(db, user), ids[0])["events"] == 4

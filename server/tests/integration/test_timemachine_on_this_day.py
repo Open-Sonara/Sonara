@@ -291,10 +291,8 @@ def test_routes_overview_saving_and_sharing(people: dict[str, Any], db: Session)
     kept = share(db, owner, snap_id, {})
     assert kept["kind"] == "on_this_day" and [e["title"] for e in kept["entries"]] == ["Then", "Also Then",
                                                                                        "Around Then"]  # fmt: skip
-    assert (
-        kept["day"] == today.isoformat()
-        and kept["entries"][0]["played_at"] == noon(last_year, hour=9).isoformat().replace("+00:00", "Z")
-    )
+    assert kept["day"] == today.isoformat()
+    assert kept["entries"][0]["played_at"] == noon(last_year, hour=9).isoformat().replace("+00:00", "Z")
     as_mix = shares.subject("mix_snapshot")
     assert as_mix is not None
     redacted = as_mix(db, owner, snap_id, {"exact_timestamps": True, "durations": True})
