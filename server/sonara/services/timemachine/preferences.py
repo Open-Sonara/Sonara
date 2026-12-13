@@ -1,8 +1,8 @@
 """A person's Time Machine preferences (``user_preferences.preferences["timemachine"]``, a server-managed key: only
 ``PUT /timemachine/preferences`` writes it, ``PUT /me/preferences`` keeps it), decisions §14.
 
-``enabled`` (false: Time Machine answers 409 ``timemachine_disabled`` for this person except these preferences; data
-is kept), ``automated`` (On This Day highlights, daily events, dynamic playlist refreshes), ``notifications``
+``enabled`` (false: Time Machine answers 409 ``timemachine_disabled`` for this person except these preferences,
+deleting their Time Machine data and their own shares; data is kept), ``automated`` (On This Day highlights, daily events, dynamic playlist refreshes), ``notifications``
 (opt-in: the notification category ``timemachine`` sends nothing until this is on), ``notify_hour`` (local hour of
 the daily run), ``quiet_hours`` (in the person's time zone), ``on_this_day_window`` (days around a date for "nearby"
 memories), ``session_gap_min`` (minutes between plays that split reconstructed sessions), ``hemisphere`` (seasons),

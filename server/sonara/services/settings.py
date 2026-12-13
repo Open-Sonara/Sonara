@@ -1546,7 +1546,7 @@ ProtectionRequirement = Literal["required", "best_effort", "off"]
 
 class TimeMachineSettings(_Group):
     """Sonara Time Machine (Phase 41, spec §56). ``enabled`` false makes every Time Machine route except a person's
-    preferences answer 409 ``timemachine_disabled``, hides the center and its sidebar destination and stops its
+    preferences, deleting their Time Machine data and their own shares answer 409 ``timemachine_disabled``, hides the center and its sidebar destination and stops its
     background jobs (data is kept). At most ``max_concurrent_jobs`` Time Machine jobs run at once (rollup rebuilds,
     analyses, large soundtracks). ``allow_sharing``: people may share Time Machine snapshots with other people or roles
     of this server (no public links)."""

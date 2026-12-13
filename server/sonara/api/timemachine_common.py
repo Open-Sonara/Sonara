@@ -5,16 +5,18 @@ encoder. Foundation-owned; builders import, never edit.
 Every Time Machine route needs ``library.stream`` and acts on the caller's own data (another person's ids answer
 404: services check ownership). :data:`TMUser` also refuses with 409 ``timemachine_disabled`` while Time Machine is
 off for the server (settings ``timemachine.enabled``) or for the person (preference ``timemachine.enabled``);
-:data:`TMSettingsUser` (only the preferences routes) answers either way. API keys reach ``/timemachine`` read-only
-with the ``statistics:read`` scope (``services/api_keys.py``); images and shares are refused to keys. Demo guests
-may read and keep personal content (uploads and shares use the demo features ``uploads`` and ``public_sharing``).
+:data:`TMSettingsUser` (the preferences routes, ``DELETE /timemachine/data`` and the owner's own shares: list, open,
+revoke) answers either way. API keys reach ``/timemachine`` read-only with the ``statistics:read`` scope
+(``services/api_keys.py``); images, shares, Shared with me, playlist versions and the historical library's recovery
+points are refused to keys. Demo guests may read and keep personal content (uploads and shares use the demo features
+``uploads`` and ``public_sharing``).
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.encoders import jsonable_encoder
@@ -39,6 +41,12 @@ def check_enabled(db: Any, user: User) -> None:
         raise TimeMachineDisabled(SERVER_OFF, details={"reason": "server"})
     if not preferences.enabled_for(db, user):
         raise TimeMachineDisabled(PERSON_OFF, details={"reason": "person"})
+
+
+def refuse_off(db: Any, user: User) -> NoReturn:
+    """A job couldn't be queued because Time Machine was turned off meanwhile: 409 ``timemachine_disabled``."""
+    check_enabled(db, user)
+    raise TimeMachineDisabled(SERVER_OFF, details={"reason": "server"})
 
 
 def _active_user(db: DB, user: Annotated[User, Depends(require("library.stream"))]) -> User:

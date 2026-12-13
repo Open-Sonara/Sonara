@@ -396,7 +396,8 @@ class TimeMachineComparison(UUIDPrimaryKey, CreatedAt, Base):
 
 class TimeMachineMix(UUIDPrimaryKey, Timestamps, Base):
     """A historical soundtrack definition: strategy, validated configuration, seed and periods. ``playlist_id`` is
-    the linked playlist of a dynamic or saved mix."""
+    the playlist a dynamic mix keeps current; playlists saved from a snapshot are recorded on the snapshot
+    (``saved_playlist_id``)."""
 
     __tablename__ = "timemachine_mixes"
 

@@ -424,10 +424,12 @@ def at(
         instant = instant.replace(tzinfo=UTC)
     base: dict[str, Any] = {"playlist": target.out(), "instant": instant.isoformat()}
     if target.playlist is not None and target.playlist.created_at > instant:
-        return {**base, "exists": False, "reason": "not_created", "version": None, "certain": True, "items": [],
+        return {**base, "exists": False, "reason": "not_created", "version": None, "certain": True,
+                "rules_only": False, "rules": None, "items": [],
                 "total": 0, "hidden": 0, "references": 0, "warnings": [], "notes": []}  # fmt: skip
     if target.deleted and target.bin_entry is not None and target.bin_entry.created_at <= instant:
-        return {**base, "exists": False, "reason": "deleted", "version": None, "certain": True, "items": [],
+        return {**base, "exists": False, "reason": "deleted", "version": None, "certain": True,
+                "rules_only": False, "rules": None, "items": [],
                 "total": 0, "hidden": 0, "references": 0, "warnings": [], "notes": []}  # fmt: skip
     revs = _revisions(db, user, target)
     found = next((i for i, (r, _) in enumerate(revs) if r.created_at > instant), None)

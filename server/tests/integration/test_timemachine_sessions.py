@@ -97,14 +97,25 @@ def test_a_memory_refers_to_a_real_session(db: Session) -> None:
 
     user = make_user(db, "ana", tz="UTC")
     a, b = make_track(db, "Alpha"), make_track(db, "Beta")
-    ids = seed_events(db, user, [Play(at(10, 0), a, played_ms=3 * MIN), Play(at(10, 5), b, played_ms=3 * MIN)])
+    ids = seed_events(
+        db, user, [Play(at(10, 0), a, played_ms=3 * MIN), Play(at(10, 5), b, played_ms=3 * MIN)]
+    )
     memory = memories.create(db, user, {"title": "Morning", "refs": [{"kind": "session", "id": str(ids[0])}]})
     db.commit()
     [ref] = refs.load(db, user, "memory", [memory.id])[memory.id]
     assert ref["kind"] == "session" and ref["status"] == "available"
     data = ref["data"]
-    assert (data["day"], data["start"], data["end"]) == ("2021-03-01", at(10, 0).isoformat(), at(10, 8).isoformat())
-    assert (data["plays"], data["listened_ms"], data["approximate"], data["gap_min"]) == (2, 6 * MIN, False, 30)
+    assert (data["day"], data["start"], data["end"]) == (
+        "2021-03-01",
+        at(10, 0).isoformat(),
+        at(10, 8).isoformat(),
+    )
+    assert (data["plays"], data["listened_ms"], data["approximate"], data["gap_min"]) == (
+        2,
+        6 * MIN,
+        False,
+        30,
+    )
     assert data["sources"] == ["Played in Sonara"] and data["reconstructed"] is True
     shared = refs.share_out(ref, {"exact_timestamps": False, "durations": False, "source_names": False})
     assert shared is not None and shared["sources"] == ["Played in Sonara"] and shared["plays"] == 2
