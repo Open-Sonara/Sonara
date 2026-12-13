@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { CoverageNote } from "@/components/timemachine/shared/coverage-note";
 import { ItemActions, type SavedPlaylist } from "@/components/timemachine/shared/item-actions";
 import { ItemList } from "@/components/timemachine/shared/item-list";
+import { ShareButton } from "@/components/timemachine/sharing/share-dialog";
 import { TimeMachineOff } from "@/components/timemachine/time-machine-shell";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -365,6 +366,7 @@ export function MixPage({ id }: { id: string }) {
             playlistName={label}
             onSave={save}
             saveNote="Saves this snapshot as a new playlist in its order, repeats kept. Recordings never in your library keep their place when Sonara knows them; the rest are left out and listed after saving."
+            extraButtons={<ShareButton subject={{ kind: mix.strategy === "on_this_day" ? "on_this_day" : "mix_snapshot", id: snapshot.id }} name={mix.name} size="sm" />}
           />
           {saved && <SaveReport result={saved} onClose={() => setSaved(null)} />}
           {snapshot.total > snapshot.items.length && <p className="text-xs text-muted-foreground">Showing the first {snapshot.items.length.toLocaleString("en-US")} of {snapshot.total.toLocaleString("en-US")} entries.</p>}

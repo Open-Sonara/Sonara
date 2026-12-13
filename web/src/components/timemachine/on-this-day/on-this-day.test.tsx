@@ -12,9 +12,10 @@ import { OnThisDayPage } from "./on-this-day-page";
 
 let search = new URLSearchParams();
 const permissions = ["library.stream", "playlists.create"];
-const { router, otd, tm, mixes, play } = vi.hoisted(() => ({
+const { router, otd, tm, mixes, play, shares } = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
   otd: { get: vi.fn() },
+  shares: { list: vi.fn() },
   tm: { coverage: vi.fn(), savePreferences: vi.fn() },
   mixes: { saveOnThisDay: vi.fn() },
   play: vi.fn(() => true),
@@ -33,6 +34,10 @@ vi.mock("@/lib/timemachine/on-this-day", async (original) => {
 vi.mock("@/lib/timemachine/mixes", async (original) => {
   const actual = await original<typeof import("@/lib/timemachine/mixes")>();
   return { ...actual, mixesApi: { ...actual.mixesApi, ...mixes } };
+});
+vi.mock("@/lib/timemachine/shares", async (original) => {
+  const actual = await original<typeof import("@/lib/timemachine/shares")>();
+  return { ...actual, sharesApi: { ...actual.sharesApi, ...shares } };
 });
 vi.mock("@/lib/timemachine/api", async (original) => {
   const actual = await original<typeof import("@/lib/timemachine/api")>();
@@ -85,7 +90,8 @@ const answer = (over: Partial<OnThisDay> = {}): OnThisDay => ({
 
 beforeEach(() => {
   search = new URLSearchParams();
-  for (const fn of [otd.get, tm.coverage, tm.savePreferences, mixes.saveOnThisDay, play, ...Object.values(router)]) fn.mockReset();
+  for (const fn of [otd.get, tm.coverage, tm.savePreferences, mixes.saveOnThisDay, play, shares.list, ...Object.values(router)]) fn.mockReset();
+  shares.list.mockResolvedValue({ items: [], next_cursor: null, allow_sharing: true });
   usePlayerStore.setState({ ...initialPlayerData });
   tm.coverage.mockResolvedValue({ sources: [{ key: "native", kind: "native", name: "Sonara", included: true, first_day: "2022-01-10", last_day: "2026-12-13" }], pauses: [] });
 });
@@ -128,6 +134,19 @@ describe("On This Day", () => {
     fireEvent.change(input, { target: { value: "2026-07-04" } });
     await user.click(screen.getByRole("button", { name: "Show" }));
     expect(router.replace).toHaveBeenCalledWith("/time-machine/on-this-day?date=2026-07-04", { scroll: false });
+  });
+
+  it("shares today's On This Day, but not another date's", async () => {
+    otd.get.mockResolvedValue(answer());
+    const { unmount } = wrap(<OnThisDayPage />);
+    expect(await screen.findByTestId("timemachine-share")).toHaveTextContent("Share");
+    unmount();
+    search = new URLSearchParams("date=2026-07-04");
+    otd.get.mockResolvedValue(answer({ day: "2026-07-04" }));
+    wrap(<OnThisDayPage />);
+    expect(await screen.findByTestId("otd-keep")).toBeInTheDocument();
+    await waitFor(() => expect(shares.list).toHaveBeenCalled());
+    expect(screen.queryByTestId("timemachine-share")).toBeNull();
   });
 
   it("offers to turn Time Machine on when it's off", async () => {

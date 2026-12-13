@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { CoverageNote } from "@/components/timemachine/shared/coverage-note";
 import { ItemActions, type SavedPlaylist } from "@/components/timemachine/shared/item-actions";
 import { ItemList } from "@/components/timemachine/shared/item-list";
+import { ShareButton } from "@/components/timemachine/sharing/share-dialog";
 import { TimeMachineOff } from "@/components/timemachine/time-machine-shell";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -268,6 +269,8 @@ export function OnThisDayPage() {
   const runs = data ? missingYears(data, coverage.data) : [];
   const playable = items.filter(isPlayableItem).length;
   const allLabel = data ? `On This Day, ${dateWords(data.day)}` : "On This Day";
+  // what a share of "today's" On This Day holds: today, with your nearby-days setting (keep another date to share it)
+  const shareToday = data !== undefined && data.day === data.today && window === null;
   const saveAll = async (name: string): Promise<SavedPlaylist> => {
     if (!data) throw new Error("not loaded");
     const out = await mixesApi.saveOnThisDay({
@@ -355,7 +358,12 @@ export function OnThisDayPage() {
                   playlistName={allLabel}
                   onSave={saveAll}
                   saveNote={`Saves On This Day as a soundtrack and a new playlist: ${countLabel(playable, "playable recording")} from every year${includeNearby ? " and the days around the date" : ""}. Recordings that can’t be played now keep their place when Sonara knows them, and are left out otherwise.`}
-                  extraButtons={<KeepButton data={data} includeNearby={includeNearby} />}
+                  extraButtons={
+                    <>
+                      <KeepButton data={data} includeNearby={includeNearby} />
+                      {shareToday && <ShareButton subject={{ kind: "on_this_day", id: null }} name={allLabel} size="sm" />}
+                    </>
+                  }
                 />
                 {data.window > 0 && (
                   <div className="flex items-center gap-2">

@@ -44,6 +44,7 @@ import { timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { VERSION_TYPE_LABELS } from "@/lib/watch/sources";
 import { ItemActions } from "../shared/item-actions";
 import { ItemList } from "../shared/item-list";
+import { ShareButton } from "../sharing/share-dialog";
 import { Fact, LoadError, SectionHeading, useJobSettled } from "../w2/common";
 
 function Block({ title, children, testId }: { title: string; children: ReactNode; testId: string }) {
@@ -379,11 +380,14 @@ export function JourneyPage({ artistId }: { artistId: string }) {
         title={name ? `Your history with ${name}` : "Your history with this artist"}
         description="As far as Sonara knows: the listening history it has, from plays in Sonara and the imports you chose."
         actions={
-          <Button variant="outline" asChild>
-            <Link href={`/artists/${artistId}`}>
-              <UserRound aria-hidden /> Artist page
-            </Link>
-          </Button>
+          <>
+            {journey.data && journey.data.plays > 0 && <ShareButton subject={{ kind: "artist_journey", id: artistId }} name={`Your history with ${journey.data.artist.name}`} />}
+            <Button variant="outline" asChild>
+              <Link href={`/artists/${artistId}`}>
+                <UserRound aria-hidden /> Artist page
+              </Link>
+            </Button>
+          </>
         }
       />
       {journey.isPending ? (

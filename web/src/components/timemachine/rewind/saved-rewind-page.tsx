@@ -13,6 +13,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ShareButton } from "@/components/timemachine/sharing/share-dialog";
 import { EmptyState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { retryUnlessDisabled } from "@/lib/timemachine/api";
@@ -158,6 +159,7 @@ export function SavedRewind({ id }: { id: string }) {
             <Button variant="outline" onClick={() => regenerate.mutate()} disabled={busy || !regenerateSpec(r)} data-testid="timemachine-rewind-regenerate">
               <RefreshCw aria-hidden /> {busy ? "Generating…" : "Generate again"}
             </Button>
+            <ShareButton subject={{ kind: "rewind", id }} name={reportTitle(r)} />
             <Button variant="ghost" onClick={() => setDeleting(true)} data-testid="timemachine-rewind-delete">
               <Trash2 aria-hidden /> Delete
             </Button>
