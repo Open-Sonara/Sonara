@@ -12,7 +12,7 @@
  *                 First known listens   /time-machine/first-listens     W2
  *                 Artists               /time-machine/artists           W2  (an artist's journey: /time-machine/artists/[id])
  *                 Missing recordings    /time-machine/missing           W2
- *   Back then     Historical playlists  /time-machine/playlists         W2
+ *   Back then     Historical playlists  /time-machine/playlists         W2  (vault.use: playlist versions are Vault's)
  *                 Historical library    /time-machine/library           W2  (its recovery points: also vault.use)
  *                 Historical Rewind     /time-machine/rewind            W2
  *   Your story    Listening eras        /time-machine/eras              W3
@@ -63,7 +63,7 @@ export const TIME_MACHINE_SECTIONS: readonly TimeMachineSection[] = [
   { key: "firstListens", href: "/time-machine/first-listens", label: "First known listens", group: "listen", owner: "W2" },
   { key: "artists", href: "/time-machine/artists", label: "Artists", group: "listen", owner: "W2" },
   { key: "missing", href: "/time-machine/missing", label: "Missing recordings", group: "listen", owner: "W2" },
-  { key: "playlists", href: "/time-machine/playlists", label: "Historical playlists", group: "then", owner: "W2" },
+  { key: "playlists", href: "/time-machine/playlists", label: "Historical playlists", group: "then", owner: "W2", permission: "vault.use" },
   { key: "library", href: "/time-machine/library", label: "Historical library", group: "then", owner: "W2" },
   { key: "rewind", href: "/time-machine/rewind", label: "Historical Rewind", group: "then", owner: "W2" },
   { key: "eras", href: "/time-machine/eras", label: "Listening eras", group: "story", owner: "W3" },

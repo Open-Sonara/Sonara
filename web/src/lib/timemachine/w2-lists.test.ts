@@ -134,8 +134,12 @@ describe("fixtures", () => {
 describe("W2 pages in the center's nav", () => {
   it("lists every W2 page once it's built, the historical library too (its recovery points need vault.use)", async () => {
     const { visibleTimeMachineSections } = await import("./nav");
-    const w2 = ["forgotten", "firstListens", "artists", "missing", "playlists", "library", "rewind"];
+    const w2 = ["forgotten", "firstListens", "artists", "missing", "library", "rewind"];
     const listener = visibleTimeMachineSections({ permissions: ["library.stream"] }).map((s) => s.key as string);
     expect(listener).toEqual(expect.arrayContaining(w2));
+    // playlist versions are Sonara Vault's: the server refuses them without vault.use, so the entry is hidden too
+    expect(listener).not.toContain("playlists");
+    const withVault = visibleTimeMachineSections({ permissions: ["library.stream", "vault.use"] }).map((s) => s.key as string);
+    expect(withVault).toEqual(expect.arrayContaining([...w2, "playlists"]));
   });
 });
