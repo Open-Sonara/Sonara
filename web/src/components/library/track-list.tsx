@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { MoreHorizontal, Pause, Play } from "lucide-react";
-import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { Artwork } from "@/components/player/artwork";
 import { ListVersionBadge } from "@/components/versions/versions";
@@ -76,6 +76,8 @@ export interface TrackRowProps {
   /** Additional props for the row element (drag and drop). */
   rowProps?: React.HTMLAttributes<HTMLDivElement> & { "data-index"?: number };
   trailingMeta?: ReactNode;
+  /** A short line under the artists (why the track is in a list, what plays instead); it describes the row. */
+  note?: ReactNode;
 }
 
 /** Controls inside a row (links, buttons, the checkbox): a tap on one of them is theirs, not the row's. */
@@ -99,7 +101,9 @@ export function TrackRow({
   className,
   rowProps,
   trailingMeta,
+  note,
 }: TrackRowProps) {
+  const noteId = useId();
   const isCurrent = usePlayerStore((s) => selectCurrentEntry(s)?.track.id === track.id);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -114,6 +118,7 @@ export function TrackRow({
   // How the last press on the row began (touch, pen or mouse) and when: a touch and hold isn't a tap.
   const press = useRef<{ type: string; at: number } | null>(null);
   const { draggable: rowDraggable = true, ...restRowProps } = rowProps ?? {};
+  const describedBy = note ? [restRowProps["aria-describedby"], noteId].filter(Boolean).join(" ") : restRowProps["aria-describedby"];
   // Touch has no double-click (a double tap zooms, or never arrives), and there's no hover to show the Play button.
   const tapPlays = () => phone || press.current?.type === "touch" || press.current?.type === "pen";
 
@@ -162,6 +167,7 @@ export function TrackRow({
             role="listitem"
             tabIndex={0}
             aria-label={`${track.title} by ${track.artists.map((a) => a.name).join(", ")}${offlineBlocked ? ", not available offline" : playable ? "" : ", needs transcoding"}${mark ? `, ${mark.label}` : ""}`}
+            aria-describedby={describedBy}
             data-availability={mark?.kind}
             aria-current={isCurrent ? "true" : undefined}
             data-selected={selected || undefined}
@@ -232,6 +238,11 @@ export function TrackRow({
                   <span className="block truncate text-xs text-muted-foreground">{track.artists.map((a) => a.name).join(", ")}</span>
                 ) : (
                   <ArtistLinks artists={track.artists} className="block text-xs text-muted-foreground" />
+                )}
+                {note && (
+                  <div id={noteId} className="mt-0.5 min-w-0 text-xs text-muted-foreground" data-row-note>
+                    {note}
+                  </div>
                 )}
               </div>
             </div>
