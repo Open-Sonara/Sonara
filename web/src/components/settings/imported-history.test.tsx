@@ -15,7 +15,7 @@ vi.mock("@/lib/migration/history", async (importOriginal) => {
 
 function overview(over: Partial<ImportedHistoryOverview> = {}): ImportedHistoryOverview {
   return {
-    preferences: { statistics: true, rewind: true, recommendations: true, excluded_source_ids: [] },
+    preferences: { statistics: true, rewind: true, recommendations: true, timemachine: true, excluded_source_ids: [] },
     sources: [
       { id: "s1", name: "ListenBrainz", adapter: "listenbrainz", events: 1200, play_counts: 0, excluded: false },
       { id: "s2", name: "Apple Music export", adapter: "apple_export", events: 0, play_counts: 30, excluded: false },
@@ -52,7 +52,7 @@ describe("ImportedHistorySection", () => {
 
   it("turns imported history off for one use", async () => {
     api.get.mockResolvedValue(overview());
-    api.save.mockResolvedValue(overview({ preferences: { statistics: false, rewind: true, recommendations: true, excluded_source_ids: [] } }));
+    api.save.mockResolvedValue(overview({ preferences: { statistics: false, rewind: true, recommendations: true, timemachine: true, excluded_source_ids: [] } }));
     renderSection();
     const statistics = await screen.findByRole("switch", { name: "Count in Statistics" });
     expect(statistics).toBeChecked();
@@ -63,9 +63,20 @@ describe("ImportedHistorySection", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "Count in Statistics" })).not.toBeChecked());
   });
 
+  it("keeps imported history out of Time Machine (Phase 41)", async () => {
+    api.get.mockResolvedValue(overview());
+    api.save.mockResolvedValue(overview({ preferences: { statistics: true, rewind: true, recommendations: true, timemachine: false, excluded_source_ids: [] } }));
+    renderSection();
+    const timeMachine = await screen.findByRole("switch", { name: "Show in Time Machine" });
+    expect(timeMachine).toBeChecked();
+    await userEvent.click(timeMachine);
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith({ timemachine: false }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Show in Time Machine" })).not.toBeChecked());
+  });
+
   it("leaves a source out of everything and brings it back", async () => {
-    api.get.mockResolvedValue(overview({ preferences: { statistics: true, rewind: true, recommendations: true, excluded_source_ids: ["s2"] } }));
-    api.save.mockImplementation(async (changes: { excluded_source_ids: string[] }) => overview({ preferences: { statistics: true, rewind: true, recommendations: true, ...changes } }));
+    api.get.mockResolvedValue(overview({ preferences: { statistics: true, rewind: true, recommendations: true, timemachine: true, excluded_source_ids: ["s2"] } }));
+    api.save.mockImplementation(async (changes: { excluded_source_ids: string[] }) => overview({ preferences: { statistics: true, rewind: true, recommendations: true, timemachine: true, ...changes } }));
     renderSection();
     const lb = await screen.findByRole("switch", { name: "ListenBrainz" });
     expect(lb).toBeChecked();

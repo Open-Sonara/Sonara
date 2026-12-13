@@ -53,6 +53,8 @@ describe("notifications", () => {
   });
 
   it("opens a Sonara Migration job by category, and a Sonara Storage job on its storage page (Phases 38 and 31)", () => {
+    // Sonara Time Machine (Phase 41): category `timemachine` opens the center, whatever ids it carries.
+    expect(notificationTarget({ category: "timemachine", data: { track_id: PID, playlist_id: PID } })).toBe("/time-machine");
     // Sonara Migration (services/migrate/events.notify): category `migration`, no `data.kind`.
     expect(notificationTarget({ category: "migration", data: { job_id: PID, source_id: PID, event: "completed" } })).toBe(`/migration/jobs/${PID}`);
     expect(notificationTarget({ category: "migration", data: { event: "failed" } })).toBe("/migration");

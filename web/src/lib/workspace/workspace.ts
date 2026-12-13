@@ -236,6 +236,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   migration: "/migration",
   // Phase 40: Sonara Vault (its recycle bin and revisions are for everyone with vault.use)
   vault: "/vault",
+  // Phase 41: Sonara Time Machine (hidden by the server while Time Machine is off for the server or the person)
+  "time-machine": "/time-machine",
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",

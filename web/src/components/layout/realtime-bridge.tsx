@@ -12,6 +12,7 @@ import { migrationEventHandler } from "@/lib/migration/realtime";
 import { canUseQuality } from "@/lib/quality/nav";
 import { qualityEventHandler } from "@/lib/quality/realtime";
 import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
+import { timeMachineEventHandler } from "@/lib/timemachine/realtime";
 import { vaultEventHandler } from "@/lib/vault/realtime";
 import { watchEventHandler } from "@/lib/watch/realtime";
 
@@ -35,7 +36,7 @@ export function RealtimeBridge() {
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration", canVault && "vault"].filter(
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration", canVault && "vault", canStream && "timemachine"].filter(
       (c): c is string => Boolean(c),
     );
     // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
@@ -48,6 +49,8 @@ export function RealtimeBridge() {
     const migration = migrationEventHandler(queryClient);
     // Phase 40: Sonara Vault (jobs, recovery points, alerts, restores, the recycle bin); session-only channel.
     const vault = vaultEventHandler(queryClient);
+    // Phase 41: Sonara Time Machine (jobs, coverage, soundtracks, eras, memories); owner only, session-only channel.
+    const timeMachine = timeMachineEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
@@ -58,6 +61,7 @@ export function RealtimeBridge() {
       if (canStream) watch.resync();
       if (canMigrate) migration.resync();
       if (canVault) vault.resync();
+      if (canStream) timeMachine.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -82,6 +86,7 @@ export function RealtimeBridge() {
         else if (type.startsWith("watch.")) watch.handle(event);
         else if (type.startsWith("migration.")) migration.handle(event);
         else if (type.startsWith("vault.")) vault.handle(event);
+        else if (type.startsWith("timemachine.")) timeMachine.handle(event);
       },
     });
     client.start();
@@ -92,6 +97,7 @@ export function RealtimeBridge() {
       watch.stop();
       migration.stop();
       vault.stop();
+      timeMachine.stop();
     };
   }, [userId, canStream, canView, canDownload, canCollect, canQuality, canMigrate, canVault, queryClient]);
 

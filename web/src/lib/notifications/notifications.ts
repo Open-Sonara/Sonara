@@ -19,6 +19,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.category === "quality" || n.data?.kind === "quality") return id("track_id") ? `/tracks/${id("track_id")}` : "/quality";
   // Phase 37: Sonara Watch notifications open the release (WX's release page), else the Watch center.
   if (n.category === "watch" || n.data?.kind === "watch") return id("release_group_id") ? `/watch/releases/${id("release_group_id")}` : "/watch";
+  // Phase 41: Sonara Time Machine notifications (category `timemachine`; opt-in) open the Time Machine center.
+  if (n.category === "timemachine") return "/time-machine";
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
   // An export's "ready" or "failed" notification (`data.kind: "migration_export"`, no job) opens the Exports page.

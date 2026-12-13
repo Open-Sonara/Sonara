@@ -2522,7 +2522,8 @@ export type NotificationCategory =
   | "quality"
   | "watch"
   | "migration"
-  | "vault";
+  | "vault"
+  | "timemachine";
 
 export interface AppNotification {
   id: UUID;

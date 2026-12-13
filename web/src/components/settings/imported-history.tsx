@@ -2,8 +2,8 @@
 
 /**
  * Phase 38 (Sonara Migration, MH): what listening history imported from other services counts for — Statistics,
- * Rewind, recommendations — and which sources are left out of all of them (`GET`/`PUT /me/history/imported`). Shown
- * only to people who have imported history.
+ * Rewind, recommendations, Time Machine (Phase 41) — and which sources are left out of all of them
+ * (`GET`/`PUT /me/history/imported`). Shown only to people who have imported history.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -16,10 +16,11 @@ import { queryKeys } from "@/lib/api/query-keys";
 import { importedHistoryApi, importedHistoryKeys, type ImportedHistoryOverview, type ImportedHistoryPreferences, type ImportedHistorySource } from "@/lib/migration/history";
 import { SettingsSection } from "./settings-section";
 
-const USES: { key: "statistics" | "rewind" | "recommendations"; title: string; description: string }[] = [
+const USES: { key: "statistics" | "rewind" | "recommendations" | "timemachine"; title: string; description: string }[] = [
   { key: "statistics", title: "Count in Statistics", description: "Your listening statistics and the numbers built on them." },
   { key: "rewind", title: "Count in Rewind", description: "Rewinds you’ve already saved change only when you update them." },
   { key: "recommendations", title: "Count for recommendations", description: "Discovery, radio, Watch and the listening facts Sonara Flow uses." },
+  { key: "timemachine", title: "Show in Time Machine", description: "Your past periods, memories and historical soundtracks, with each source’s span." },
 ];
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -47,6 +48,7 @@ export function ImportedHistorySection() {
       queryClient.setQueryData(importedHistoryKeys.overview, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.statsAll });
       void queryClient.invalidateQueries({ queryKey: queryKeys.rewindAll });
+      void queryClient.invalidateQueries({ queryKey: ["timemachine"] });
       toast.success("Saved");
     },
     onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),

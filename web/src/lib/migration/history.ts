@@ -16,6 +16,8 @@ export interface ImportedHistoryPreferences {
   rewind: boolean;
   /** Imported plays count for recommendations, discovery, Watch relevance and Sonara Flow's listening facts. */
   recommendations: boolean;
+  /** Imported plays show in Time Machine (Phase 41): periods, memories, soundtracks and coverage. */
+  timemachine: boolean;
   /** Sources whose imported history counts for none of them. */
   excluded_source_ids: UUID[];
 }

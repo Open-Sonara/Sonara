@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRightLeft, AudioWaveform, BarChart3, DatabaseBackup, Gift, History, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
+import { ArrowRightLeft, AudioWaveform, BarChart3, DatabaseBackup, Gift, History, Hourglass, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -25,6 +25,8 @@ const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permis
   { href: "/recent", label: "Listening history", icon: History },
   { href: "/stats", label: "Statistics", icon: BarChart3, permission: "library.stream" },
   { href: "/rewind", label: "Rewind", icon: Gift, permission: "library.stream" },
+  // Phase 41: Sonara Time Machine (pinnable as the page destination "time-machine")
+  { href: "/time-machine", label: "Time Machine", icon: Hourglass, permission: "library.stream" },
   { href: "/genres", label: "Genres", icon: Tags, permission: "library.view" },
   { href: "/smart-playlists", label: "Smart playlists", icon: Sparkles, permission: "playlists.create" },
   // Phase 35: Sonara Collections (pinnable as the page destination "collections")
