@@ -358,6 +358,36 @@ def test_an_artist_journey_then_and_now_adds_their_later_releases(
     assert not set(later) & set(modes["history"])
 
 
+@pytest.mark.parametrize("mode", ["era_discovery", "then_and_now", "historical_library", "extended"])
+def test_soundtracks_mix_in_the_real_recommendations(
+    mode: str, nostalgia: dict[str, Any], db: Session
+) -> None:
+    """BM's ``include_recommendations`` with every recommendation mode of this area: the suggestions are mixed in as
+    ``recommendation`` (or ``owned_then``) entries with the reason these recommendations give, never as memories."""
+    from sonara.models import TimeMachineMixEntry, TimeMachineMixSnapshot
+    from sonara.services.timemachine import mixes
+
+    user = nostalgia["user"]
+    suggested = {
+        row.key: row
+        for row in recommend.for_period(
+            db, user, periods.resolve(db, history.scope(db, user), "year:2022"), mode
+        )
+        if row.kind != "memory"
+    }
+    assert suggested and all(r.evidence.get("reason") for r in suggested.values())
+    made = mixes.generate(db, user, {"strategy": "most_played", "periods": ["year:2022"], "max_tracks": 20,
+                                     "include_recommendations": True, "recommendation_mode": mode})  # fmt: skip
+    assert isinstance(made, TimeMachineMixSnapshot)
+    rows = list(db.scalars(select(TimeMachineMixEntry).where(TimeMachineMixEntry.snapshot_id == made.id)))
+    mixed = [r for r in rows if r.evidence.get("mixed_in") == "recommendations"]
+    assert mixed and made.counts["recommendations"] + made.counts["owned_then"] == len(mixed)
+    for row in mixed:
+        assert row.recording_key in suggested and row.kind == suggested[row.recording_key].kind
+        assert row.kind in ("recommendation", "owned_then")
+        assert row.evidence["reason_label"] == suggested[row.recording_key].evidence["reason"]
+
+
 def test_extended_memories_keep_versions_apart(nostalgia: dict[str, Any], db: Session) -> None:
     out = run(db, nostalgia["user"], "year:2022", "extended")
     by_title = {title_of(i): i for i in out["items"]}
