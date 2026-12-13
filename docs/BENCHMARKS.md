@@ -122,3 +122,25 @@ SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_tm uv 
 ```
 
 **What the first runs found.** Period statistics of a year took 1.6 s: counting the recordings first known in the period read every recording's all-time totals. They now look only for an earlier play of each recording through the `(user_id, recording_key)` index (0.9 s → 30 ms). Ranking artists, albums and genres checked the same tracks' visibility three times; once is enough. Reads planned before the new summary tables had statistics were twice as slow, so a build that rewrote at least 12 months analyzes them (about a second here) instead of waiting for autovacuum.
+
+**Listening eras, comparisons and nostalgia recommendations.** Measured with `server/benchmarks/timemachine_eras.py` on the same seed (5 000 tracks, one person, 1 000 000 events over 12 years), on a local Postgres shared with other test runs, so the times are pessimistic. Median and, in brackets, the slowest run:
+
+| Measured | Time |
+|---|---:|
+| Era analysis in quarters (read and segmented) | 10.7 s (10.8) |
+| Era analysis in years (read and segmented) | 4.1 s (4.4) |
+| Era analysis stored (49 windows, 1 era) | 9.8 s |
+| Compare two years, all dimensions (uncached) | 1113 ms (3757, the first, cold) |
+| Compare six years, all dimensions (uncached) | 2203 ms (2248) |
+| Compare two years (cached) | 2 ms (2) |
+| Recommendations for a year, `authentic` | 451 ms (666) |
+| Recommendations for a year, `historical_library` | 747 ms (872) |
+| Recommendations for a year, `era_discovery` | 379 ms (737) |
+| Recommendations for a year, `then_and_now` | 435 ms (710) |
+| Recommendations for a year, `extended` | 519 ms (786) |
+
+Seeding took 46 s and the full rebuild 25.5 s on that shared machine. Era analysis runs as a job (about 0.2 s per window; half of it reads each window's recordings, about 15 % is the running merge). An uncached comparison is mostly the foundation's reads (a year's recordings from the summaries, catalog facts for the tracks, coverage); repeated comparisons come from the cache. The test suite also checks that ten years (23 520 plays, 40 quarters, 5 eras) are analysed well under 20 s.
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_tm uv run python -m benchmarks.timemachine_eras --events 1000000
+```
