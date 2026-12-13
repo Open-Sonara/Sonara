@@ -28,9 +28,12 @@ def test_category_hooks_registry_keeps_quality_and_adds_watch() -> None:
     assert notifications.hooks_for("system") is None and notifications.hooks_for("unknown") is None
     # Quality's own rules are what the registry calls, unchanged: a severity threshold and what its digest counts
     assert callable(quality_digest.wanted) and callable(quality_digest.summarizes)
-    # every registered category is a digest category, and every digest category has rules
+    # a category has a digest rule (summarizes) exactly when it has a digest; Time Machine (Phase 41) registers only
+    # its opt-in (wanted) and is never held for a digest
     for category in notifications.CATEGORY_HOOKS:
-        assert notifications.CATEGORIES[category].digest, category
+        hooks = notifications.hooks_for(category)
+        assert notifications.CATEGORIES[category].digest == hasattr(hooks, "summarizes"), category
+    assert not notifications.CATEGORIES["timemachine"].digest
 
 
 def test_watch_digest_holds_only_what_it_counts() -> None:
