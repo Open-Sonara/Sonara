@@ -312,7 +312,7 @@ def _job(ctx: jobs.JobContext) -> dict[str, Any]:
     db, user = ctx.db, ctx.user
     sc = history.scope(db, user)
     if sc.complete_through is None and jobs.active(db, f"aggregate:{user.id}") is not None:
-        # The first count of the history is still running: keep it queued (a wait rolls back) and wait for it.
+        # The first count of the history is still running: wait for it (the wait keeps it queued).
         ctx.checkpoint(step="waiting")
         ctx.wait("rollups", retry_in=FIRST_BUILD_RETRY)
     ctx.step("reading")

@@ -19,8 +19,9 @@ Handlers run with the imported-history scope ``timemachine`` and, for a person's
 restrictions (``restrictions.scoped``). ``ctx.checkpoint`` commits, refreshes the heartbeat, publishes throttled
 ``timemachine.job.progress`` to the owner, and stops the handler when the job was cancelled, another worker took it
 over or the run budget (15 min) is used up (the job is re-enqueued and resumes from ``progress``). ``ctx.wait(reason,
-retry_in=…)`` parks it; ``ctx.retry(message)`` retries with backoff (1 min, 2, 4… at most 6 h, :data:`MAX_ATTEMPTS`
-tries); ``ctx.fail(message)`` fails it; a ``SonaraError`` fails it; other exceptions retry.
+retry_in=…)`` commits the work done so far and parks it; ``ctx.retry(message)`` retries with backoff (1 min, 2, 4…
+at most 6 h, :data:`MAX_ATTEMPTS` tries); ``ctx.fail(message)`` fails it; a ``SonaraError`` fails it; other
+exceptions retry (their work is rolled back).
 
 **Concurrency.** At most ``timemachine.max_concurrent_jobs`` jobs run at once (session advisory locks ``(41, 1..N)``
 held by a dedicated connection); a job that finds no free slot waits (``waiting_for="slot"``) and is woken when another
@@ -368,8 +369,12 @@ class JobContext:
 
     def wait(self, waiting_for: str, *, retry_in: timedelta | None = None,
              retry_at: datetime | None = None) -> NoReturn:  # fmt: skip
-        """Park the job until ``retry_at``/``retry_in`` (None: until :func:`wake`)."""
+        """Park the job until ``retry_at``/``retry_in`` (None: until :func:`wake`). The work done so far is committed
+        first (as :meth:`checkpoint` does), so what the handler stored or queued before waiting (the first count of a
+        history that ``history.scope`` queued, say) stays."""
         when = retry_at or (utcnow() + retry_in if retry_in is not None else None)
+        self.db.flush()
+        self.db.commit()
         raise _Wait(waiting_for[:32], when)
 
     def retry(self, message: str, *, delay: timedelta | None = None) -> NoReturn:

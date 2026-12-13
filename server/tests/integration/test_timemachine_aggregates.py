@@ -115,6 +115,37 @@ def test_first_use_queues_one_job_that_builds_every_month(
     assert jobs.tick(db)["aggregate"] == 0
 
 
+def test_a_job_that_waits_keeps_the_first_count_it_queued(
+    db: Session, listener: tuple[User, Any, Any], dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``ctx.wait`` commits the job's work before parking it: the first count that the handler's first
+    ``history.scope`` queued stays queued, runs, and wakes the waiting job (it used to be rolled back)."""
+    from sonara.services.timemachine import eras
+
+    user, _, _ = listener
+    runs: list[str] = []
+
+    def handler(ctx: jobs.JobContext) -> dict[str, Any]:
+        sc = history.scope(ctx.db, ctx.user)  # the first use: creates the state, queues the count
+        if sc.complete_through is None:
+            runs.append("waited")
+            ctx.wait("rollups", retry_in=timedelta(minutes=5))
+        runs.append("read")
+        return {"read": True}
+
+    monkeypatch.setitem(jobs._handlers, "eras", handler)
+    job = jobs.create(db, "eras", user_id=user.id, job_key=eras.job_key(user.id))
+    db.commit()
+    assert db.get(TimeMachineState, user.id) is None
+    # the job waits, the count runs and wakes it, the job reads
+    assert run_jobs_inline(dispatched) == ["waiting", "completed", "completed"]
+    assert runs == ["waited", "read"]
+    assert [j.kind for j in tm_jobs(db, user)] == ["eras", "aggregate"]
+    db.expire_all()
+    assert job.status == "completed" and job.result == {"read": True} and job.waiting_for is None
+    assert state(db, user).status == "ready"
+
+
 def test_watermark_and_dirty_months(db: Session, listener: tuple[User, Any, Any]) -> None:
     user, _, b = listener
     assert aggregates.watermark(date(2026, 6, 15)) == date(2026, 5, 1)
