@@ -36,6 +36,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from sonara.core.timeutil import utc_iso
 from sonara.models import Playlist, User, VaultRecycleBin, VaultRevision, VaultSnapshot
 from sonara.services.timemachine import items, keys, preferences, registry, stats
 
@@ -86,12 +87,12 @@ class _Target:
         playlist, entry = self.playlist, self.bin_entry
         return {"id": str(self.playlist_id), "name": self.name, "smart": self.smart, "deleted": self.deleted,
                 "kind": playlist.kind if playlist is not None else None,
-                "created_at": playlist.created_at.isoformat() if playlist is not None else None,
+                "created_at": utc_iso(playlist.created_at) if playlist is not None else None,
                 "entries": playlist.entry_count if playlist is not None else None,
-                "deleted_at": entry.created_at.isoformat() if entry is not None else None,
+                "deleted_at": utc_iso(entry.created_at) if entry is not None else None,
                 "bin_entry_id": str(entry.id) if entry is not None else None,
                 "restorable": bool(entry.restorable) if entry is not None else None,
-                "expires_at": entry.expires_at.isoformat() if entry is not None and entry.expires_at else None}  # fmt: skip
+                "expires_at": utc_iso(entry.expires_at) if entry is not None else None}  # fmt: skip
 
 
 def _own_bin_entry(db: Session, user: User, playlist_id: uuid.UUID) -> VaultRecycleBin | None:
@@ -226,7 +227,7 @@ def day_label(day: date) -> str:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    return utc_iso(value)
 
 
 def _version_out(
@@ -236,7 +237,7 @@ def _version_out(
     return {"id": str(revision.id), "kind": "revision", "number": revision.number,
             "name": str(light.get("name") or ""), "entries": int(entries) if entries is not None else None,
             "valid_from": _iso(previous.created_at) if previous is not None else None,
-            "valid_until": revision.created_at.isoformat(), "from_known": previous is not None,
+            "valid_until": utc_iso(revision.created_at), "from_known": previous is not None,
             "source": revision.source, "summary": revision.summary, "significant": revision.significant}  # fmt: skip
 
 
@@ -302,9 +303,9 @@ def list_playlists(
         return {"versions": n, "oldest_version_at": _iso(oldest), "newest_version_at": _iso(newest)}
 
     items_ = [{"id": str(p.id), "name": p.name, "kind": p.kind, "smart": p.kind == "smart",
-               "entries": p.entry_count, "created_at": p.created_at.isoformat(), **versions_of(str(p.id))}
+               "entries": p.entry_count, "created_at": utc_iso(p.created_at), **versions_of(str(p.id))}
               for p in rows]  # fmt: skip
-    deleted = [{"id": e.entity_id, "name": e.label, "bin_entry_id": str(e.id), "deleted_at": e.created_at.isoformat(),
+    deleted = [{"id": e.entity_id, "name": e.label, "bin_entry_id": str(e.id), "deleted_at": utc_iso(e.created_at),
                 "expires_at": _iso(e.expires_at), "restorable": bool(e.restorable), **versions_of(e.entity_id)}
                for e in bin_rows]  # fmt: skip
     return {"items": items_, "total": total, "deleted": deleted,
@@ -422,7 +423,7 @@ def at(
         instant = _end_of_day(day, preferences.zone_name(db, user))
     elif instant.tzinfo is None:
         instant = instant.replace(tzinfo=UTC)
-    base: dict[str, Any] = {"playlist": target.out(), "instant": instant.isoformat()}
+    base: dict[str, Any] = {"playlist": target.out(), "instant": utc_iso(instant)}
     if target.playlist is not None and target.playlist.created_at > instant:
         return {**base, "exists": False, "reason": "not_created", "version": None, "certain": True,
                 "rules_only": False, "rules": None, "items": [],
@@ -500,7 +501,7 @@ def removed(
                     gone.append((previous[0], entry))
             diff = revisions_playlists.playlist_diff(before, state)
             change = diff.get("entries") or {}
-            steps.append({"at": previous[0].isoformat(), "added": int(change.get("added_count") or 0),
+            steps.append({"at": utc_iso(previous[0]), "added": int(change.get("added_count") or 0),
                           "removed": int(change.get("removed_count") or 0), "moved": int(change.get("moved") or 0),
                           "fields": [f["field"] for f in diff.get("fields") or []]})  # fmt: skip
         previous = (replaced_at, state)
@@ -508,7 +509,7 @@ def removed(
     now_tracks = {str(e.get("track_id")) for e in last_state.get("entries") or [] if e.get("track_id")}
     gone.sort(key=lambda pair: pair[0], reverse=True)
     page = gone[offset : offset + limit]
-    rows = [_row(entry, offset + i, removed_at=when.isoformat(),
+    rows = [_row(entry, offset + i, removed_at=utc_iso(when),
                  in_playlist_now=bool(entry.get("track_id")) and str(entry.get("track_id")) in now_tracks)
             for i, (when, entry) in enumerate(page)]  # fmt: skip
     resolved = _resolved(db, user, rows, offset)

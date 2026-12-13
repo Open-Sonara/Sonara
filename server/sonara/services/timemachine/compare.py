@@ -29,7 +29,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import TimeMachineComparison, User
 from sonara.services.timemachine import analytics, history, registry, shares
 from sonara.services.timemachine.history import HistoryScope
@@ -114,7 +114,7 @@ def compare(
     result = _compute(db, user, sc, periods, dims, top)
     live = sc.complete_through is None or any(p.end_day >= sc.complete_through for p in periods)
     expires = now + (LIVE_TTL if live else STABLE_TTL)
-    result.update(computed_at=now.isoformat(), expires_at=expires.isoformat())
+    result.update(computed_at=utc_iso(now), expires_at=utc_iso(expires))
     stored = db.execute(insert(TimeMachineComparison).values(
         user_id=user.id, cache_key=key, result=result, created_at=now, expires_at=expires,
     ).on_conflict_do_update(constraint="uq_timemachine_comparisons_user_key",

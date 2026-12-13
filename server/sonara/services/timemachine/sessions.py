@@ -30,6 +30,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.timeutil import utc_iso
 from sonara.models import MigrationSource, User
 from sonara.services.timemachine import history, identity, items, keys, preferences
 from sonara.services.timemachine.history import EventRow, HistoryScope
@@ -163,8 +164,8 @@ def summarize(events: Sequence[EventRow], *, gap_min: int, truncated: bool,
     devices = sorted({e.device_label for e in events if e.device_label})
     return {
         "id": str(first.id), "day": first.local_day.isoformat(),
-        "start": first.started_at.astimezone(UTC).isoformat(),
-        "end": max(_end(e) for e in events).astimezone(UTC).isoformat(), "approximate": bool(reasons),
+        "start": utc_iso(first.started_at),
+        "end": utc_iso(max(_end(e) for e in events)), "approximate": bool(reasons),
         "approximate_reasons": reasons, "events": len(events), "plays": sum(1 for e in events if e.counted),
         "listened_ms": sum(e.played_ms for e in events if e.duration_known),
         "unknown_durations": sum(1 for e in events if not e.duration_known),

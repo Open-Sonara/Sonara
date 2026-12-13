@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import BadRequest, Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.timeutil import utc_iso
 from sonara.models import (
     Album,
     Track,
@@ -124,7 +125,7 @@ def point_out(db: Session, user: User, point: VaultRecoveryPoint, *, readable: b
     """What Time Machine shows of a point: when, what kind, whether it can be explored and whether it was opened."""
     catalog = _has_catalog(point)
     opened = readable and catalog and _index(db, point) is not None
-    return {"id": str(point.id), "created_at": point.created_at.isoformat(), "kind": point.kind,
+    return {"id": str(point.id), "created_at": utc_iso(point.created_at), "kind": point.kind,
             "has_catalog": catalog, "explorable": catalog and readable, "opened": opened,
             "preparing": job is not None and not opened,
             "job_id": str(job.id) if job is not None and job.created_by_id == user.id and not opened else None}  # fmt: skip
@@ -145,7 +146,7 @@ def list_points(db: Session, user: User, *, limit: int = 50, cursor: str | None 
                       .limit(limit)).all()  # fmt: skip
     jobs = _reindex_jobs(db, [p.id for p, _ in rows])
     out = [point_out(db, user, p, readable=bool(r), job=jobs.get(p.id)) for p, r in rows]
-    next_cursor = (encode_cursor([rows[-1][0].created_at.isoformat(), str(rows[-1][0].id)])
+    next_cursor = (encode_cursor([utc_iso(rows[-1][0].created_at), str(rows[-1][0].id)])
                    if len(rows) == limit else None)  # fmt: skip
     warnings = [] if out or cursor else [registry.warning("no_recovery_points")]
     return {"items": out, "next_cursor": next_cursor, "warnings": warnings}
@@ -589,7 +590,7 @@ def around(
         query = query.where(tuple_(Track.added_at, Track.id) < tuple_(*after))
     page = db.execute(query.order_by(Track.added_at.desc(), Track.id.desc()).limit(limit)).all()
     rows = [items.Row(key=f"t:{tid}", kind="owned_then",
-                      evidence={"kinds": ["owned"], "added_at": added.isoformat(), "approximate": True})
+                      evidence={"kinds": ["owned"], "added_at": utc_iso(added), "approximate": True})
             for tid, added in page]  # fmt: skip
     resolved = items.resolve(db, user, rows)
     warnings = list(resolved.warnings)
@@ -600,11 +601,11 @@ def around(
         nearest = _nearest_point(db, user, instant)
         if nearest is None:
             warnings.append(registry.warning("no_recovery_points"))
-    return {"date": day.isoformat(), "instant": instant.isoformat(), "approximate": True, "label": APPROXIMATE,
+    return {"date": day.isoformat(), "instant": utc_iso(instant), "approximate": True, "label": APPROXIMATE,
             "counts": {"tracks": tracks, "albums": albums, "artists": artists, "added_in_previous_30_days": recent,
                        "added_since": later},
             "items": [item.out() for item in resolved.items],
-            "next_cursor": encode_cursor([page[-1][1].isoformat(), str(page[-1][0])]) if len(page) == limit else None,
+            "next_cursor": encode_cursor([utc_iso(page[-1][1]), str(page[-1][0])]) if len(page) == limit else None,
             "nearest_point": nearest, "warnings": warnings}  # fmt: skip
 
 

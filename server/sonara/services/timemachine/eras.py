@@ -39,6 +39,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.timeutil import utc_iso
 from sonara.models import (
     MigrationJob,
     TimeMachineEra,
@@ -130,8 +131,8 @@ def era_out(era: TimeMachineEra) -> dict[str, Any]:
             "days": (era.end_day - era.start_day).days + 1, "origin": era.origin, "status": era.status,
             "user_edited": era.user_edited, "signals": era.signals or {},
             "analysis_id": str(era.analysis_id) if era.analysis_id else None,
-            "algorithm_version": era.algorithm_version, "created_at": era.created_at.isoformat(),
-            "updated_at": era.updated_at.isoformat()}  # fmt: skip
+            "algorithm_version": era.algorithm_version, "created_at": utc_iso(era.created_at),
+            "updated_at": utc_iso(era.updated_at)}  # fmt: skip
 
 
 def _short(era: TimeMachineEra) -> dict[str, Any]:
@@ -144,7 +145,7 @@ def analysis_out(analysis: TimeMachineEraAnalysis, *, data_version: int | None =
                  ) -> dict[str, Any]:  # fmt: skip
     """An analysis; ``stale`` when the person's history changed since it read it; ``full`` adds every window."""
     result = analysis.result or {}
-    out = {"id": str(analysis.id), "created_at": analysis.created_at.isoformat(), "params": analysis.params,
+    out = {"id": str(analysis.id), "created_at": utc_iso(analysis.created_at), "params": analysis.params,
            "algorithm_version": analysis.algorithm_version, "data_version": analysis.data_version,
            "stale": data_version is not None and data_version != analysis.data_version,
            **{k: result.get(k) for k in ("first_day", "last_day", "windows_total", "qualifying", "eras", "new",

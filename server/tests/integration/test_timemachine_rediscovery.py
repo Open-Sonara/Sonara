@@ -509,7 +509,7 @@ def test_rewind_milestones_card_lists_the_stored_milestones_of_the_period(db: Se
     ]
     assert card["first_artists"] == 1
     first = next(i for i in card["items"] if i["kind"] == "first_event")
-    assert first["occurred_at"] == "2023-04-01T12:00:00+00:00" and first["track_id"] == str(song.id)
+    assert first["occurred_at"] == "2023-04-01T12:00:00Z" and first["track_id"] == str(song.id)
     # one milestones card, stored as JSON: the year's finished Rewind and a historical Rewind saved from Time Machine
     from sonara.services.timemachine import rewind as tm_rewind
 

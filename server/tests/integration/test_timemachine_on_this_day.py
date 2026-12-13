@@ -293,7 +293,7 @@ def test_routes_overview_saving_and_sharing(people: dict[str, Any], db: Session)
                                                                                        "Around Then"]  # fmt: skip
     assert (
         kept["day"] == today.isoformat()
-        and kept["entries"][0]["played_at"] == noon(last_year, hour=9).isoformat()
+        and kept["entries"][0]["played_at"] == noon(last_year, hour=9).isoformat().replace("+00:00", "Z")
     )
     as_mix = shares.subject("mix_snapshot")
     assert as_mix is not None

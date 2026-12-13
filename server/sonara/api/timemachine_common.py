@@ -15,7 +15,7 @@ points are refused to keys. Demo guests may read and keep personal content (uplo
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, Query
@@ -24,6 +24,7 @@ from fastapi.encoders import jsonable_encoder
 from sonara.api.deps import DB, require
 from sonara.core.errors import BadRequest, TimeMachineDisabled
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT, decode_cursor, encode_cursor
+from sonara.core.timeutil import utc_iso
 from sonara.models import TimeMachineJob, User
 from sonara.schemas.timemachine import TimeMachineJobAccepted, TimeMachineJobOut
 from sonara.services.timemachine import config, history, jobs, periods, preferences
@@ -84,9 +85,9 @@ def period_list(db: Any, sc: HistoryScope, specs: str) -> list[Period]:
 
 
 def _utc(value: datetime) -> str:
-    """A time in UTC with a ``Z`` (as :data:`~sonara.schemas.common.UTCDateTime` writes it); a naive time is UTC."""
-    moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-    return moment.isoformat().replace("+00:00", "Z")
+    """A time in UTC with a ``Z`` (as :data:`~sonara.schemas.common.UTCDateTime` writes it); a naive time is UTC.
+    Services that write times into their answers themselves use the same helper (``core.timeutil.utc_iso``)."""
+    return utc_iso(value)
 
 
 def out(value: Any) -> Any:
@@ -129,7 +130,7 @@ def next_time_cursor(rows: list[Any], limit: int) -> str | None:
     if len(rows) < limit or not rows:
         return None
     last = rows[-1]
-    return encode_cursor([last.created_at.isoformat(), str(last.id)])
+    return encode_cursor([utc_iso(last.created_at), str(last.id)])
 
 
 __all__ = ["DEFAULT", "PERSON_OFF", "SERVER_OFF", "Cursor", "Limit", "PeriodSpec", "TMSettingsUser", "TMUser",

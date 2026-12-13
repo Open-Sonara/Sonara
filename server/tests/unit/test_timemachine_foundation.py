@@ -5,11 +5,12 @@ day dates and counts only."""
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from pydantic import ValidationError
 
+from sonara.core.timeutil import utc_iso
 from sonara.services.settings import TimeMachineSettings
 from sonara.services.timemachine import events, keys, registry
 from sonara.services.timemachine.aggregates import watermark
@@ -150,3 +151,13 @@ def test_share_subjects_register_per_kind() -> None:
             shares._subjects["memory"] = previous
     with pytest.raises(ValueError, match="unknown Time Machine share subject"):
         shares.register_subject("nonsense", build)  # type: ignore[arg-type]
+
+
+def test_times_are_written_in_utc_with_z() -> None:
+    """Every Time Machine answer writes times the same way: UTC, ending in ``Z``, and read back unchanged."""
+    moment = datetime(2024, 3, 1, 9, 30, 15, 123456, tzinfo=UTC)
+    assert utc_iso(moment) == "2024-03-01T09:30:15.123456Z"
+    assert utc_iso(moment.astimezone(timezone(timedelta(hours=-5)))) == "2024-03-01T09:30:15.123456Z"
+    assert utc_iso(moment.replace(tzinfo=None)) == "2024-03-01T09:30:15.123456Z"
+    assert utc_iso(None) is None
+    assert datetime.fromisoformat(utc_iso(moment)) == moment

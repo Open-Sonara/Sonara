@@ -51,7 +51,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
 from sonara.core.sql import in_values
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import (
     ExternalRecording,
     Playlist,
@@ -980,7 +980,7 @@ def due_for_refresh(db: Session, user: User, *, today: date | None = None) -> li
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(UTC).isoformat() if value is not None else None
+    return utc_iso(value)
 
 
 def _utc(value: datetime | None) -> datetime | None:

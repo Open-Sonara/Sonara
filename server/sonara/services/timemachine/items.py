@@ -14,13 +14,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
+from sonara.core.timeutil import utc_iso
 from sonara.models import Track, User
 from sonara.services import restrictions
 from sonara.services.timemachine import keys, registry
@@ -80,7 +81,7 @@ class Item:
         return {"position": self.position, "key": self.key, "kind": self.kind,
                 "track": self.track.model_dump(mode="json") if self.track is not None else None,
                 "reference": self.reference, "evidence": self.evidence, "substitution": self.substitution,
-                "played_at": self.played_at.astimezone(UTC).isoformat() if self.played_at else None,
+                "played_at": utc_iso(self.played_at),
                 "playable": self.playable}  # fmt: skip
 
 

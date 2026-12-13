@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import MigrationSource, TimeMachineState
 from sonara.services.timemachine import history, keys, registry
 from sonara.services.timemachine.history import (
@@ -103,7 +103,7 @@ FROM timemachine_days WHERE user_id = :user_id AND day < :ct GROUP BY 1, 2"""), 
         _fold(sources, row[0], row[1], row[2], row[3], list(row[4:]))
     total = {name: sum(s[name] for s in sources.values()) for name in _COUNT_FIELDS}
     return {
-        "version": VERSION, "tz": tz, "computed_at": utcnow().isoformat(),
+        "version": VERSION, "tz": tz, "computed_at": utc_iso(utcnow()),
         "complete_through": ct.isoformat() if ct is not None else None, **total,
         "sources": {key: {**value, "first_day": value["first_day"].isoformat(),
                           "last_day": value["last_day"].isoformat()} for key, value in sources.items()},
@@ -218,7 +218,13 @@ def _gaps(months: dict[date, int], first: date | None, last: date | None) -> lis
 def pauses(db: Session, sc: HistoryScope) -> list[dict[str, Any]]:
     """History-collection pauses recorded since 1.13: ``[{from, to}]`` (ISO instants; ``to`` null while paused)."""
     state = db.get(TimeMachineState, sc.user_id)
-    return list(state.pauses or []) if state is not None else []
+    return [{"from": _instant(p.get("from")), "to": _instant(p.get("to"))} for p in (state.pauses or [])] \
+        if state is not None else []  # fmt: skip
+
+
+def _instant(value: Any) -> str | None:
+    """A stored instant as answers write it (pauses stored before 1.13.0's release may carry an offset)."""
+    return utc_iso(datetime.fromisoformat(str(value))) if value else None
 
 
 def _pause_days(sc: HistoryScope, items: list[dict[str, Any]]) -> list[tuple[date, date]]:
@@ -262,8 +268,7 @@ def summary(db: Session, sc: HistoryScope) -> dict[str, Any]:
     return {
         "pending": not stored, "status": state.status if state is not None else "empty",
         "data_version": sc.data_version, "computed_at": stored.get("computed_at"),
-        "last_built_at": state.last_built_at.astimezone(UTC).isoformat()
-        if state is not None and state.last_built_at is not None else None, "tz": sc.tz,
+        "last_built_at": utc_iso(state.last_built_at) if state is not None else None, "tz": sc.tz,
         "first_day": first.isoformat() if first else None, "last_day": last.isoformat() if last else None,
         "sources": srcs, "counts": counts if stored else None,
         "aggregate_only": {"plays": totals.plays, "recordings": totals.recordings, "sources": totals.sources},
@@ -361,9 +366,9 @@ def record_pause(db: Session, user_id: uuid.UUID, *, enabled: bool, at: datetime
     items = [dict(p) for p in (state.pauses or [])]
     open_ = items and items[-1].get("to") is None
     if not enabled and not open_:
-        items.append({"from": at.isoformat(), "to": None})
+        items.append({"from": utc_iso(at), "to": None})
     elif enabled and open_:
-        items[-1]["to"] = at.isoformat()
+        items[-1]["to"] = utc_iso(at)
     else:
         return
     state.pauses = items

@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, select, text
@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.sql import in_values
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import AudioFile, ExternalRecording, TimeMachineSubstitution, Track, User
 from sonara.services import restrictions
 from sonara.services.timemachine import keys as rkeys
@@ -323,7 +323,7 @@ def approved(db: Session, user: User) -> list[dict[str, Any]]:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(UTC).isoformat() if value is not None else None
+    return utc_iso(value)
 
 
 def candidates(db: Session, user: User, recording_key: str) -> list[dict[str, Any]]:

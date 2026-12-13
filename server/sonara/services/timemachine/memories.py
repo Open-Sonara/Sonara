@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import BadRequest, NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
+from sonara.core.timeutil import utc_iso
 from sonara.models import TimeMachineChapter, TimeMachineImage, TimeMachineMemory, TimeMachineRef, User
 from sonara.services.timemachine import approx, events, images, overview, preferences, refs, shares, stats
 from sonara.services.timemachine.history import HistoryScope
@@ -126,7 +127,7 @@ def list_memories(
     next_cursor = None
     if len(found) == limit and found:
         last_row, last_day = found[-1]
-        values = [last_row.created_at.isoformat(), str(last_row.id)]
+        values = [utc_iso(last_row.created_at), str(last_row.id)]
         next_cursor = encode_cursor(values if order == "created" else [last_day.isoformat(), *values])
     return rows, next_cursor
 

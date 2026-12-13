@@ -32,13 +32,14 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
+from sonara.core.timeutil import utc_iso
 from sonara.models import Album, Artist, Favorite, Genre, Playlist, TimeMachineMilestone, Track, User
 from sonara.services import restrictions
 from sonara.services.timemachine import (
@@ -454,10 +455,10 @@ def out(row: TimeMachineMilestone, tz: str, item: dict[str, Any] | None = None) 
         "id": str(row.id), "kind": row.kind, "title": KIND_TITLES.get(row.kind, row.kind), "label": row.label,
         "subject_kind": row.subject_kind, "subject_id": str(row.subject_id) if row.subject_id else None,
         "day": day.isoformat(),
-        "occurred_at": row.occurred_at.astimezone(UTC).isoformat() if row.precision != "day" else None,
+        "occurred_at": utc_iso(row.occurred_at) if row.precision != "day" else None,
         "precision": row.precision, "first_known": row.kind in FIRST_KNOWN, "source_key": row.source_key,
         "imported": any(s != keys.NATIVE for s in sources), "evidence": row.evidence or {}, "item": item,
-        "notified_at": row.notified_at.astimezone(UTC).isoformat() if row.notified_at else None,
+        "notified_at": utc_iso(row.notified_at),
     }  # fmt: skip
     entity = _library_entity(row)
     if entity is not None and row.subject_id is not None:

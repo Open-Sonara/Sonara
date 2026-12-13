@@ -30,6 +30,7 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select, text, true, update
 from sqlalchemy.orm import Session
 
+from sonara.core.timeutil import utc_iso
 from sonara.models import (
     TimeMachineChapter,
     TimeMachineComparison,
@@ -64,7 +65,10 @@ __all__ = ["delete_all", "export", "history_deleted", "request_delete"]
 
 
 def _iso(value: Any) -> str | None:
-    return value.isoformat() if value is not None else None
+    """A day as ``YYYY-MM-DD``, a time in UTC with ``Z``."""
+    if value is None:
+        return None
+    return utc_iso(value) if isinstance(value, datetime) else value.isoformat()
 
 
 def _id(value: Any) -> str | None:

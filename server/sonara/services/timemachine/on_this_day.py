@@ -32,6 +32,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
+from sonara.core.timeutil import utc_iso
 from sonara.models import Album, Artist, Favorite, Playlist, Track, User, VaultRevision
 from sonara.services import restrictions
 from sonara.services.timemachine import (
@@ -293,7 +294,7 @@ def _evidence(row: RecordingRow, *, nearby: bool) -> dict[str, Any]:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(UTC).isoformat() if value is not None else None
+    return utc_iso(value)
 
 
 def _ranked(rows: dict[str, RecordingRow]) -> list[RecordingRow]:

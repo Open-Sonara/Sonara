@@ -29,7 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import RewindReport, TimeMachineJob, User
 from sonara.services.timemachine import jobs, keys, periods, shares
 from sonara.services.timemachine.periods import Period
@@ -183,7 +183,7 @@ def generate(db: Session, user: User, period: Period) -> dict[str, Any] | TimeMa
     if _large(db, user, period):
         return _job(db, user, period)
     data = _build(db, user, period)
-    return _present(user, data, generated_at=utcnow().isoformat(), saved=False, id=None, label=None)
+    return _present(user, data, generated_at=utc_iso(utcnow()), saved=False, id=None, label=None)
 
 
 # --- saving ---------------------------------------------------------------------------------------------------------
@@ -303,7 +303,7 @@ def _job_handler(ctx: jobs.JobContext) -> dict[str, Any]:
                      replace_id=uuid.UUID(replace) if replace else None,
                      confirm_replace=bool(save_params.get("confirm_replace")))  # fmt: skip
         return {"report_id": str(row.id), "saved": True, "available": True}
-    return {"report": _present(user, data, generated_at=utcnow().isoformat(), saved=False, id=None, label=None),
+    return {"report": _present(user, data, generated_at=utc_iso(utcnow()), saved=False, id=None, label=None),
             "available": bool(data.get("available"))}  # fmt: skip
 
 
@@ -321,9 +321,9 @@ def _headline(row: RewindReport) -> dict[str, Any]:
             "period": historical.get("period"), "first_day": row.first_day.isoformat(),
             "last_day": row.last_day.isoformat(), "tz": row.tz, "available": bool(data.get("available")),
             "plays": int(totals.get("plays") or 0), "minutes": int(totals.get("listening_ms") or 0) // 60_000,
-            "artists": int(totals.get("artists") or 0), "generated_at": row.generated_at.isoformat(),
-            "created_at": row.created_at.isoformat(), "stale": row.stale_at is not None,
-            "stale_at": row.stale_at.isoformat() if row.stale_at else None}  # fmt: skip
+            "artists": int(totals.get("artists") or 0), "generated_at": utc_iso(row.generated_at),
+            "created_at": utc_iso(row.created_at), "stale": row.stale_at is not None,
+            "stale_at": utc_iso(row.stale_at)}  # fmt: skip
 
 
 def _saved_query(user: User) -> Any:
@@ -344,8 +344,8 @@ def get(db: Session, user: User, report_id: uuid.UUID) -> dict[str, Any]:
     """A saved report as the person sees it (their current card choices apply)."""
     row = _own_saved(db, user, report_id)
     return _present(user, dict(row.data or {}), id=str(row.id), label=row.label, saved=True, finalized=True,
-                    generated_at=row.generated_at.isoformat(), created_at=row.created_at.isoformat(),
-                    stale=row.stale_at is not None, stale_at=row.stale_at.isoformat() if row.stale_at else None)  # fmt: skip
+                    generated_at=utc_iso(row.generated_at), created_at=utc_iso(row.created_at),
+                    stale=row.stale_at is not None, stale_at=utc_iso(row.stale_at))  # fmt: skip
 
 
 def delete(db: Session, user: User, report_id: uuid.UUID) -> None:

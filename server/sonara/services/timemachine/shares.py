@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.core.sql import in_values
-from sonara.core.timeutil import utcnow
+from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import Album, Artist, Role, TimeMachineShare, Track, User
 from sonara.services import audit, restrictions
 from sonara.services.timemachine import registry
@@ -157,7 +157,7 @@ def redact_time(value: datetime | str | None, redactions: dict[str, bool]) -> st
     """An instant as shared: ISO-8601, or its month when exact timestamps are removed."""
     if value is None:
         return None
-    text = value.isoformat() if isinstance(value, datetime) else str(value)
+    text = utc_iso(value) if isinstance(value, datetime) else str(value)
     return text[:7] if redactions.get("exact_timestamps") else text
 
 

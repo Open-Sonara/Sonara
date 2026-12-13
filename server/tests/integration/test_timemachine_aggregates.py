@@ -317,8 +317,8 @@ def test_history_pauses_are_recorded(db: Session, listener: tuple[User, Any, Any
     coverage.record_pause(db, user.id, enabled=False, at=datetime(2026, 1, 1, tzinfo=UTC))
     db.commit()
     sc = history.scope(db, user, ensure=False, now=NOW)
-    assert coverage.pauses(db, sc) == [{"from": "2025-08-01T00:00:00+00:00", "to": "2025-09-01T00:00:00+00:00"},
-                                       {"from": "2026-01-01T00:00:00+00:00", "to": None}]  # fmt: skip
+    assert coverage.pauses(db, sc) == [{"from": "2025-08-01T00:00:00Z", "to": "2025-09-01T00:00:00Z"},
+                                       {"from": "2026-01-01T00:00:00Z", "to": None}]  # fmt: skip
     summary = coverage.summary(db, sc)
     assert summary["pauses_known_from"] == coverage.PAUSES_KNOWN_FROM and len(summary["pauses"]) == 2
 

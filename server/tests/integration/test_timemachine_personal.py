@@ -383,6 +383,14 @@ def test_memory_dates_filters_pages_overview_and_reminders(
     rest = admin.get(f"{TM}/memories", params={"limit": 2, "cursor": page["next_cursor"]}).json()
     last = admin.get(f"{TM}/memories", params={"limit": 2, "cursor": rest["next_cursor"]}).json()
     assert [m["title"] for m in page["items"] + rest["items"] + last["items"]] == titles()
+    # newest written first: the cursor carries a UTC time ending in Z and reads back to the same row
+    page = admin.get(f"{TM}/memories", params={"order": "created", "limit": 3}).json()
+    assert page["items"][0]["created_at"].endswith("Z") and page["next_cursor"]
+    rest = admin.get(
+        f"{TM}/memories", params={"order": "created", "limit": 3, "cursor": page["next_cursor"]}
+    ).json()
+    assert [m["title"] for m in page["items"] + rest["items"]] == titles(order="created")
+    assert rest["next_cursor"] is None
     assert admin.get(f"{TM}/memories", params={"cursor": "nonsense"}).status_code == 400
 
     overview = {b["name"]: b for b in admin.get(f"{TM}/overview").json()["blocks"]}["memories"]["data"]

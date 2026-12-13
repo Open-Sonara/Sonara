@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.sql import in_values
+from sonara.core.timeutil import utc_iso
 from sonara.models import Artist, Favorite, TimeMachineForgotten, Track, User, UserRating
 from sonara.services.timemachine import history, items, periods, registry
 from sonara.services.timemachine.history import HistoryScope, RecordingRow
@@ -246,7 +247,7 @@ class Cand:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.astimezone(UTC).isoformat() if value is not None else None
+    return utc_iso(value)
 
 
 @dataclass
