@@ -72,6 +72,9 @@ describe("Time Machine overview", () => {
     expect(within(panel).queryByTestId("timemachine-rebuild")).toBeNull(); // a count is running
     expect(screen.getByTestId("timemachine-years")).toHaveTextContent("2026 · 60 plays");
     expect(screen.getByTestId("timemachine-jobs")).toHaveTextContent("Running · 7 months counted");
+    // each job is a list item (its progress a status inside it), so the list holds only list items
+    const jobs = within(screen.getByTestId("timemachine-jobs"));
+    expect(jobs.getByRole("listitem")).toContainElement(jobs.getByRole("status"));
   });
 
   it("says the history is being counted instead of showing zeros", async () => {

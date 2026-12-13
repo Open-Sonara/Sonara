@@ -285,9 +285,11 @@ function JobsPanel({ data: jobs }: OverviewPanelProps<JobsBlock>) {
     <Panel title="In progress" testId="timemachine-jobs">
       <ul className="grid gap-2 text-sm">
         {jobs.active.map((j) => (
-          <li key={j.job_id} className="grid gap-0.5" role="status">
-            <span className="font-medium">{JOB_KIND_LABELS[j.kind] ?? j.kind}</span>
-            <span className="text-muted-foreground">{jobProgressText(j)}</span>
+          <li key={j.job_id}>
+            <div className="grid gap-0.5" role="status">
+              <span className="font-medium">{JOB_KIND_LABELS[j.kind] ?? j.kind}</span>
+              <span className="text-muted-foreground">{jobProgressText(j)}</span>
+            </div>
           </li>
         ))}
       </ul>
