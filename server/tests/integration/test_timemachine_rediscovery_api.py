@@ -226,6 +226,12 @@ def test_artists_and_journeys(people: dict[str, Any], db: Session) -> None:
     )
     assert data["releases_after_last_listen"] == [] and data["labels"]["discovery_chronology"]
     assert admin.get(f"{TM}/artists/{people['owner'].id}/journey").status_code == 404
+    # the artist page's cheap check: played or not, 404 like the journey
+    has = admin.get(f"{TM}/artists/{alpha}/has-history")
+    assert has.status_code == 200, has.text
+    assert has.json() == {"artist_id": alpha, "has_history": True}
+    assert people["other"].get(f"{TM}/artists/{alpha}/has-history").json()["has_history"] is False
+    assert admin.get(f"{TM}/artists/{people['owner'].id}/has-history").status_code == 404
     beta = db.scalar(select(TrackArtist.artist_id).where(TrackArtist.track_id == people["gone"].id))
     assert beta is not None
     assert admin.get(f"{TM}/artists", params={"period": "year:2018"}).json()["items"][0]["name"] == "Alpha"

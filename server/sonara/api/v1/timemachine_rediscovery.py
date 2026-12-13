@@ -2,7 +2,7 @@
 (``/timemachine/forgotten-favorites``: list, dismiss, restore, exclude, recompute), milestones and first known
 listens (``/timemachine/milestones``, ``/timemachine/first-listens``), missing recordings
 (``/timemachine/missing-recordings``: list, ignore, wishlist) and artists (``/timemachine/artists``,
-``/timemachine/artists/{id}/journey``).
+``/timemachine/artists/{id}/journey``, ``/timemachine/artists/{id}/has-history``).
 
 ``library.stream`` and one's own data only (``TMUser``). API keys with ``statistics:read`` may read; the routes that
 change something need a signed-in session (``services/api_keys.py``). Recording keys in paths are ``t:``/``x:``/``s:``
@@ -188,3 +188,10 @@ def timemachine_artist_journey(artist_id: uuid.UUID, db: DB, user: TMUser) -> di
     """Your history with one artist: first known listen, plays per month, top recordings and albums, peak quarter,
     forgotten favorites, releases since your last listen, and release vs discovery order."""
     return obj(artists.journey(db, user, artist_id))
+
+
+@router.get("/artists/{artist_id}/has-history")
+def timemachine_artist_has_history(artist_id: uuid.UUID, db: DB, user: TMUser) -> dict[str, Any]:
+    """Whether you have played the artist (a journey to show), without building the journey: the artist page's
+    "Your history" link."""
+    return obj(artists.has_history(db, user, artist_id))

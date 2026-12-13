@@ -11,7 +11,8 @@ known play (labelled: the person hasn't listened to them), and the artist's rele
 discovery chronology (first known listen per album). ``modes`` lists recording keys for BM's ``artist_journey``
 strategy (``history``, ``introduction``, ``favorite_era``, ``forgotten``, ``then_and_now``: your most played of theirs,
 then what they released after your span with them, from BE's ``then_and_now`` recommendations). Shared as subject
-``artist_journey``.
+``artist_journey``. :func:`has_history` says whether there is a journey to show without building it (the artist
+page's "Your history" link).
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from sonara.services.timemachine.history import (
 )
 from sonara.services.timemachine.periods import Period
 
-__all__ = ["MAX_TIMELINE_MONTHS", "journey", "share_snapshot", "top_artists"]
+__all__ = ["MAX_TIMELINE_MONTHS", "has_history", "journey", "share_snapshot", "top_artists"]
 
 MAX_TIMELINE_MONTHS = 480  # 40 years
 TOP = 10
@@ -255,6 +256,17 @@ def _then_and_now(db: Session, user: User, sc: HistoryScope, artist: Artist, spa
     later = [row.key for row in recommend.for_period(db, user, within, "then_and_now", limit=TOP * 5)
              if row.evidence.get("artist_id") == str(artist.id) and row.key not in then]  # fmt: skip
     return then + later[:TOP]
+
+
+def has_history(db: Session, user: User, artist_id: uuid.UUID) -> dict[str, Any]:
+    """Whether the person has a counted play of one of the artist's credited recordings they may see (sources and
+    exclusions applied, as in :func:`journey`), read from the rollups (one index probe per recording). NotFound like
+    :func:`journey`."""
+    artist = _artist(db, user, artist_id)
+    sc = history.scope(db, user, ensure=False)
+    keys = [f"t:{t}" for t in _credited(db, sc, artist.id)]
+    played = bool(keys) and bool(history.played_before(db, sc, keys, sc.today + timedelta(days=1)))
+    return {"artist_id": str(artist.id), "has_history": played}
 
 
 def journey(db: Session, user: User, artist_id: uuid.UUID) -> dict[str, Any]:
