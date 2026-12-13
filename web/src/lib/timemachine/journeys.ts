@@ -93,11 +93,14 @@ export const journeysApi = {
   artists: ({ period, limit, offset }: { period?: string | null; limit?: number; offset?: number } = {}) =>
     api.get<ArtistPage>("/timemachine/artists", { query: { period: period || undefined, limit, offset } }),
   journey: (id: string) => api.get<Journey>(`/timemachine/artists/${enc(id)}/journey`),
+  /** Whether the person has a known play of the artist (cheap: the artist page's "Your history" link). */
+  hasHistory: (id: string) => api.get<{ artist_id: string; has_history: boolean }>(`/timemachine/artists/${enc(id)}/has-history`),
 };
 
 export const journeyKeys = {
   artists: (period: string | null) => [...timeMachineKeys.all, "artists", "list", period ?? "all"] as const,
   journey: (id: string) => [...timeMachineKeys.all, "artists", "journey", id] as const,
+  hasHistory: (id: string) => [...timeMachineKeys.all, "artists", "has-history", id] as const,
 };
 
 /** "First known listen: 3 May 2019" (with how precise the date is when it's coarse). */

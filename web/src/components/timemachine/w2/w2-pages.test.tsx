@@ -15,7 +15,7 @@ let built = new Set<string>(["forgotten", "artists", "playlists", "rewind", "fir
 const { tm, forgotten, journeys, missing, discovery, toast } = vi.hoisted(() => ({
   tm: { preferences: vi.fn(), job: vi.fn() },
   forgotten: { list: vi.fn(), dismiss: vi.fn(), restore: vi.fn(), exclude: vi.fn(), recompute: vi.fn(), removeExclusion: vi.fn() },
-  journeys: { journey: vi.fn(), artists: vi.fn(), generate: vi.fn(), get: vi.fn(), eras: vi.fn() },
+  journeys: { journey: vi.fn(), artists: vi.fn(), hasHistory: vi.fn(), generate: vi.fn(), get: vi.fn(), eras: vi.fn() },
   missing: { list: vi.fn(), ignore: vi.fn(), wishlist: vi.fn(), removeExclusion: vi.fn(), candidates: vi.fn(), approve: vi.fn(), addRequirement: vi.fn() },
   discovery: { findSource: vi.fn() },
   toast: { success: vi.fn(), error: vi.fn() },
@@ -38,7 +38,7 @@ vi.mock("@/lib/timemachine/forgotten", async (original) => {
 });
 vi.mock("@/lib/timemachine/journeys", async (original) => {
   const actual = await original<typeof import("@/lib/timemachine/journeys")>();
-  return { ...actual, journeysApi: { journey: journeys.journey, artists: journeys.artists }, journeyMixApi: { generate: journeys.generate, get: journeys.get }, erasApi: { list: journeys.eras } };
+  return { ...actual, journeysApi: { journey: journeys.journey, artists: journeys.artists, hasHistory: journeys.hasHistory }, journeyMixApi: { generate: journeys.generate, get: journeys.get }, erasApi: { list: journeys.eras } };
 });
 vi.mock("@/lib/timemachine/missing", async (original) => {
   const actual = await original<typeof import("@/lib/timemachine/missing")>();
@@ -207,19 +207,20 @@ describe("Artist journey", () => {
 describe("Artist page link", () => {
   it("appears only with known plays and once the section is built", async () => {
     const { ArtistHistoryLink } = await import("../artists/artist-history-link");
-    journeys.journey.mockResolvedValue(journey());
+    journeys.hasHistory.mockResolvedValue({ artist_id: "a1", has_history: true });
     const { unmount } = wrap(<ArtistHistoryLink artistId="a1" />);
     expect(await screen.findByTestId("artist-your-history")).toHaveAttribute("href", "/time-machine/artists/a1");
+    expect(journeys.journey).not.toHaveBeenCalled();
     unmount();
-    journeys.journey.mockResolvedValue(journey({ plays: 0 }));
+    journeys.hasHistory.mockResolvedValue({ artist_id: "a2", has_history: false });
     const second = wrap(<ArtistHistoryLink artistId="a2" />);
-    await waitFor(() => expect(journeys.journey).toHaveBeenCalledWith("a2"));
+    await waitFor(() => expect(journeys.hasHistory).toHaveBeenCalledWith("a2"));
     expect(screen.queryByTestId("artist-your-history")).toBeNull();
     second.unmount();
     built = new Set();
-    journeys.journey.mockClear();
+    journeys.hasHistory.mockClear();
     wrap(<ArtistHistoryLink artistId="a3" />);
-    expect(journeys.journey).not.toHaveBeenCalled();
+    expect(journeys.hasHistory).not.toHaveBeenCalled();
   });
 });
 
