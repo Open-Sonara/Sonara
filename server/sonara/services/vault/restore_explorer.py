@@ -322,23 +322,51 @@ def detail(db: Session, user: User, point_id: uuid.UUID, kind: str, entity_id: s
             files = conn.execute("SELECT * FROM files WHERE track = ? ORDER BY t, id LIMIT 50", (entity_id,))
             item["media"] = [_file_item(f) for f in files]
         if kind == "playlists":
-            entries = item["data"].get("entries") or []
-            ids = [str(e.get("track_id") or e.get("track") or "") for e in entries if isinstance(e, dict)][
-                :1000
-            ]
-            if ids:
-                tparams: list[Any] = ["tracks", *ids]
-                tcond = _visible(who, "tracks", "r", "main", tparams)
-                found = {r["id"] for r in conn.execute(
-                    f"SELECT r.id FROM records r WHERE r.kind = ? AND r.id IN ({','.join('?' * len(ids))}) AND {tcond}",  # noqa: S608
-                    tparams)}  # fmt: skip
-                for entry in entries[:1000]:
-                    if isinstance(entry, dict):
-                        tid = str(entry.get("track_id") or entry.get("track") or "")
-                        entry["in_point"] = tid in found
+            item["data"]["entries"] = playlist_entries(conn, who, item["data"].get("entries") or [])
         item["point"] = point_summary(point)
         item["state"] = "ready"
         return item
+
+
+def entry_dict(entry: Any) -> dict[str, Any]:
+    """A playlist entry of the catalog as an object. The catalog writes entries as ``[track id | null, title,
+    artist]`` arrays (``engine_catalog``); older or hand-made catalogs may hold objects (``track_id`` or ``track``)."""
+    if isinstance(entry, dict):
+        tid = entry.get("track_id") or entry.get("track")
+        return {**entry, "track_id": None if tid is None else str(tid)}
+    if isinstance(entry, (list, tuple)):
+        values = [*entry, None, None, None][:3]
+        return {
+            "track_id": None if values[0] is None else str(values[0]),
+            "title": values[1],
+            "artist": values[2],
+        }
+    return {"track_id": None, "title": None, "artist": None}
+
+
+def playlist_entries(conn: sqlite3.Connection, who: Viewer, raw: list[Any]) -> list[dict[str, Any]]:
+    """A playlist record's entries as objects with ``in_point`` (the point holds the track and the person may see
+    it). An entry whose track the point holds but the person may not see now (restrictions, deletion records) is
+    ``hidden``: its names are left out."""
+    entries = [entry_dict(e) for e in raw]
+    ids = list(dict.fromkeys(e["track_id"] for e in entries if e["track_id"]))
+    present: set[str] = set()
+    visible: set[str] = set()
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        marks = ",".join("?" * len(chunk))
+        present.update(r[0] for r in conn.execute(
+            f"SELECT r.id FROM records r WHERE r.kind = 'tracks' AND r.id IN ({marks})", chunk))  # noqa: S608  # fmt: skip
+        params: list[Any] = ["tracks", *chunk]
+        cond = _visible(who, "tracks", "r", "main", params)
+        visible.update(r[0] for r in conn.execute(
+            f"SELECT r.id FROM records r WHERE r.kind = ? AND r.id IN ({marks}) AND {cond}", params))  # noqa: S608  # fmt: skip
+    for entry in entries:
+        tid = entry["track_id"]
+        entry["in_point"] = tid is not None and tid in visible
+        if tid is not None and tid in present and tid not in visible:
+            entry.update(hidden=True, title=None, artist=None)
+    return entries
 
 
 # --- compare and changes -------------------------------------------------------------------------------------------

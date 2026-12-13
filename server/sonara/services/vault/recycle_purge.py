@@ -26,7 +26,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden
@@ -222,24 +222,46 @@ def _purge_snapshot_entry(
     recycle.publish(db, entry)
 
 
-def _fill_text(db: Session, track: Track) -> None:
-    """Listening history and playlist slots keep the recording by name once it's gone (VG10, VG21)."""
+_FILL_CHUNK = 5000
+# The names a gone recording keeps: its title, primary artists in credit order and album title (as ``_fill_text``
+# always kept them), written only where a snapshot is still empty.
+_FILL_NAMES = """WITH names AS (
+  SELECT t.id, left(coalesce(t.title, ''), 500) AS title,
+         left(nullif((SELECT string_agg(a.name, ', ' ORDER BY ta.position) FROM track_artists ta
+                      JOIN artists a ON a.id = ta.artist_id WHERE ta.track_id = t.id AND ta.role = 'primary'), ''),
+              500) AS artist,
+         left(nullif(al.title, ''), 500) AS album
+  FROM tracks t LEFT JOIN albums al ON al.id = t.album_id WHERE t.id = ANY(:ids))"""
+
+
+def fill_snapshots(db: Session, track_ids: list[uuid.UUID]) -> None:
+    """Before these tracks are deleted for good: their plays and playlist slots keep the recording by name (VG10,
+    VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild (the plays are
+    keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
     from sonara.services.timemachine import aggregates as timemachine_aggregates
 
-    # Phase 41: the plays lose their track (Time Machine keys them by name from now on): rebuild their months
-    timemachine_aggregates.invalidate_tracks(db, [track.id])
-    title = (track.title or "")[:500]
-    artist = ", ".join(recycle._artist_names(track))[:500] or None
-    album = (track.album.title if track.album is not None else None) or None
-    db.execute(update(ListeningEvent).where(ListeningEvent.track_id == track.id).values(
-        title_snapshot=func.coalesce(ListeningEvent.title_snapshot, title),
-        artist_snapshot=func.coalesce(ListeningEvent.artist_snapshot, artist),
-        album_snapshot=func.coalesce(ListeningEvent.album_snapshot, album[:500] if album else None),
-    ).execution_options(synchronize_session=False))  # fmt: skip
-    db.execute(update(PlaylistEntry).where(PlaylistEntry.track_id == track.id).values(
-        title_snapshot=func.coalesce(PlaylistEntry.title_snapshot, title),
-        artist_snapshot=func.coalesce(PlaylistEntry.artist_snapshot, artist),
-    ).execution_options(synchronize_session=False))  # fmt: skip
+    ids = list(dict.fromkeys(track_ids))
+    if not ids:
+        return
+    db.flush()
+    timemachine_aggregates.invalidate_tracks(db, ids)
+    for start in range(0, len(ids), _FILL_CHUNK):
+        chunk = ids[start : start + _FILL_CHUNK]
+        db.execute(text(_FILL_NAMES + """
+UPDATE listening_events e SET title_snapshot = coalesce(e.title_snapshot, n.title),
+  artist_snapshot = coalesce(e.artist_snapshot, n.artist), album_snapshot = coalesce(e.album_snapshot, n.album)
+FROM names n WHERE e.track_id = n.id
+  AND (e.title_snapshot IS NULL OR e.artist_snapshot IS NULL OR e.album_snapshot IS NULL)"""), {"ids": chunk})  # fmt: skip
+        db.execute(text(_FILL_NAMES + """
+UPDATE playlist_entries p SET title_snapshot = coalesce(p.title_snapshot, n.title),
+  artist_snapshot = coalesce(p.artist_snapshot, n.artist)
+FROM names n WHERE p.track_id = n.id AND (p.title_snapshot IS NULL OR p.artist_snapshot IS NULL)"""),
+                   {"ids": chunk})  # fmt: skip
+
+
+def _fill_text(db: Session, track: Track) -> None:
+    """Listening history and playlist slots keep the recording by name once it's gone (VG10, VG21)."""
+    fill_snapshots(db, [track.id])
 
 
 def _held_file(audio: AudioFile) -> bool:

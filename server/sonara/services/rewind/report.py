@@ -817,8 +817,9 @@ def stored_report(db: Session, user: User, kind: str, p: stats.Period) -> Rewind
 
 
 def archive(db: Session, user: User) -> list[dict[str, Any]]:
-    """Stored reports, newest first, with headline numbers for comparing periods."""
-    rows = db.scalars(select(RewindReport).where(RewindReport.user_id == user.id)
+    """Stored reports, newest first, with headline numbers for comparing periods. Time Machine's saved historical
+    Rewinds (kind ``custom``) are listed there, not here."""
+    rows = db.scalars(select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.kind != "custom")
                       .order_by(RewindReport.first_day.desc(), RewindReport.kind))  # fmt: skip
     show = show_personality(user)
     out = []

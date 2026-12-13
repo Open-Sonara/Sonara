@@ -21,7 +21,6 @@ STUBS = {  # module: (owner, public functions)
     "milestones": ("BR", ("list_milestones",)),
     "missing": ("BR", ("list_missing",)),
     "artists": ("BR", ("journey",)),
-    "rewind": ("BV", ("generate", "save")),
 }
 
 

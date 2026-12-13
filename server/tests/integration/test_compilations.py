@@ -23,9 +23,11 @@ from sonara.models import (
     CompilationImport,
     CompilationSource,
     LibraryScan,
+    ListeningEvent,
     RecordingFingerprint,
     Track,
     TrackRecognition,
+    User,
     VirtualTrack,
 )
 from sonara.services import notifications
@@ -224,6 +226,13 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
     assert first is not None and first.primary_artists[0].name == "DJ Someone"
     assert admin.delete(f"/api/v1/compilations/{comp['id']}").status_code == 204
     assert db.get(VirtualTrack, uuid.UUID(second["id"])) is not None
+    # Phase 41: a play of a part removed with the import keeps its title and artist (Time Machine reads them)
+    from tests.timemachine_helpers import Play, seed_events
+
+    owner = db.scalar(select(User).where(User.username == "admin"))
+    assert owner is not None
+    [played] = seed_events(db, owner, [Play(utcnow() - timedelta(days=1), first)])
+    part_title = first.title
     assert (
         admin.delete(
             f"/api/v1/compilations/{other['id']}", params={"remove_virtual_tracks": "true"}
@@ -232,6 +241,9 @@ def test_virtual_tracks(lib: dict[str, Any], db: Session, dispatched: list[Any])
     )
     db.expire_all()
     assert all(db.get(Track, uuid.UUID(t)) is None for t in made)
+    event = db.get(ListeningEvent, played)
+    assert event is not None and event.track_id is None
+    assert (event.title_snapshot, event.artist_snapshot) == (part_title, "DJ Someone")
     # The album made for those parts went with them; the source's album stays.
     assert db.scalar(select(Album).where(Album.title == "Late Set")) is None
     assert db.scalar(select(Album).where(Album.title == "Night Drive Mix")) is not None
