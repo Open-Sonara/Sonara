@@ -16,8 +16,7 @@ describe("time machine nav", () => {
     expect(visible).toEqual(expect.arrayContaining(["overview", "onThisDay", "timeline", "sessions", "soundtracks", "settings"]));
     expect(visibleTimeMachineSections({ permissions: ["library.view"] })).toEqual([]);
     const everything = visibleTimeMachineSections(listener, all).map((s) => s.key);
-    expect(everything).not.toContain("library"); // the historical library also needs vault.use
-    expect(visibleTimeMachineSections({ permissions: ["library.stream", "vault.use"] }, all).map((s) => s.key)).toContain("library");
+    expect(everything).toContain("library"); // around a date for everyone; its recovery points need vault.use (on the page)
     expect(groupedTimeMachineSections(visibleTimeMachineSections(listener, all)).map((g) => g.label)).toEqual(["Explore", "Listen again", "Back then", "Your story", "More"]);
   });
 
