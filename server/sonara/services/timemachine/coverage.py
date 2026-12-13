@@ -262,7 +262,8 @@ def summary(db: Session, sc: HistoryScope) -> dict[str, Any]:
     return {
         "pending": not stored, "status": state.status if state is not None else "empty",
         "data_version": sc.data_version, "computed_at": stored.get("computed_at"),
-        "last_built_at": state.last_built_at if state is not None else None, "tz": sc.tz,
+        "last_built_at": state.last_built_at.astimezone(UTC).isoformat()
+        if state is not None and state.last_built_at is not None else None, "tz": sc.tz,
         "first_day": first.isoformat() if first else None, "last_day": last.isoformat() if last else None,
         "sources": srcs, "counts": counts if stored else None,
         "aggregate_only": {"plays": totals.plays, "recordings": totals.recordings, "sources": totals.sources},
