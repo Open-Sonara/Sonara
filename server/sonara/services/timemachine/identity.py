@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, select, text
@@ -149,7 +149,7 @@ def resolve(
                 missing.append(key)
     if chosen == "related_approved" and missing:
         rows = dict(db.execute(select(TimeMachineSubstitution.recording_key, TimeMachineSubstitution.track_id).where(
-            TimeMachineSubstitution.user_id == user.id, TimeMachineSubstitution.recording_key.in_(missing))).tuples().all())  # fmt: skip
+            TimeMachineSubstitution.user_id == user.id, TimeMachineSubstitution.recording_key.in_(missing))).all())  # fmt: skip
         subs = library_info(db, user, rows.values())
         for key, sub_id in rows.items():
             info = subs.get(sub_id)
@@ -249,7 +249,11 @@ def approve(db: Session, user: User, recording_key: str, track_id: uuid.UUID) ->
     if own == track_id:
         raise ValidationFailed({"track_id": ["that is the recording itself"]})
     original = db.get(Track, own) if own is not None else None
-    if original is not None and track_id not in related_track_ids(db, original):
+    if (
+        original is not None
+        and original.deleted_at is None
+        and track_id not in related_track_ids(db, original)
+    ):
         raise ValidationFailed(
             {"track_id": ["not a version of this recording (only its versions can be approved)"]}
         )
@@ -319,7 +323,7 @@ def approved(db: Session, user: User) -> list[dict[str, Any]]:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    return value.astimezone(UTC).isoformat() if value is not None else None
 
 
 def candidates(db: Session, user: User, recording_key: str) -> list[dict[str, Any]]:

@@ -246,7 +246,7 @@ class Cand:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    return value.astimezone(UTC).isoformat() if value is not None else None
 
 
 @dataclass
@@ -410,9 +410,9 @@ def _historical_favorites(ctx: Context) -> Iterator[Cand]:
     cutoff = _local_end(end, ctx.sc.tz)
     favs = dict(db.execute(select(Favorite.entity_id, Favorite.created_at).where(
         Favorite.user_id == user.id, Favorite.entity_type == "track", Favorite.date_known.is_(True),
-        Favorite.created_at < cutoff)).tuples().all())  # fmt: skip
+        Favorite.created_at < cutoff)).all())  # fmt: skip
     rated = dict(db.execute(select(UserRating.track_id, UserRating.rating).where(
-        UserRating.user_id == user.id, UserRating.rating >= 4)).tuples().all())  # fmt: skip
+        UserRating.user_id == user.id, UserRating.rating >= 4)).all())  # fmt: skip
     rows = _rows(ctx)
     played: set[str] = set()
     for row in rows:
@@ -463,7 +463,8 @@ def _recent_uncertain(ctx: Context, recent_days: int) -> bool:
         return True
     since = ctx.today - timedelta(days=recent_days)
     for pause in coverage.pauses(ctx.db, ctx.sc):
-        end = datetime.fromisoformat(pause["to"]).date() if pause.get("to") else ctx.today
+        end = (datetime.fromisoformat(pause["to"]).astimezone(ZoneInfo(ctx.sc.tz)).date() if pause.get("to")
+               else ctx.today)  # fmt: skip
         if end >= since:
             return True
     bounds = history.first_last(ctx.db, ctx.sc)

@@ -162,8 +162,9 @@ def summarize(events: Sequence[EventRow], *, gap_min: int, truncated: bool,
         reasons.append("end_times")
     devices = sorted({e.device_label for e in events if e.device_label})
     return {
-        "id": str(first.id), "day": first.local_day.isoformat(), "start": first.started_at.isoformat(),
-        "end": max(_end(e) for e in events).isoformat(), "approximate": bool(reasons),
+        "id": str(first.id), "day": first.local_day.isoformat(),
+        "start": first.started_at.astimezone(UTC).isoformat(),
+        "end": max(_end(e) for e in events).astimezone(UTC).isoformat(), "approximate": bool(reasons),
         "approximate_reasons": reasons, "events": len(events), "plays": sum(1 for e in events if e.counted),
         "listened_ms": sum(e.played_ms for e in events if e.duration_known),
         "unknown_durations": sum(1 for e in events if not e.duration_known),
@@ -260,5 +261,6 @@ def replay_items(db: Session, user: User, events: Sequence[EventRow]) -> items.R
         if played is not None:
             evidence["file"] = played.out()
         rows.append(items.Row(e.key, evidence=evidence, title=e.title_snapshot, artist=e.artist_snapshot,
-                              album=e.album_snapshot, substitution=subs.get(e.key), played_at=e.started_at))  # fmt: skip
+                              album=e.album_snapshot, substitution=subs.get(e.key),
+                              played_at=e.started_at.astimezone(UTC)))  # fmt: skip
     return items.resolve(db, user, rows, unavailable=prefs.unavailable)

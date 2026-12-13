@@ -189,7 +189,7 @@ def _playlists(db: Session, user: User, sc: HistoryScope, years: list[_Year]) ->
             continue
     ids = list({pid for pid, _ in parsed})
     names = dict(db.execute(select(Playlist.id, Playlist.name).where(
-        Playlist.owner_id == user.id, in_values(Playlist.id, ids))).tuples().all()) if ids else {}  # fmt: skip
+        Playlist.owner_id == user.id, in_values(Playlist.id, ids))).all()) if ids else {}  # fmt: skip
     for pid, at in parsed:
         if pid not in names:
             continue
@@ -240,7 +240,7 @@ def _first_albums(db: Session, user: User, sc: HistoryScope, years: list[_Year])
         return
     table = Track.__table__
     album_of = dict(db.execute(select(table.c.id, table.c.album_id).where(
-        in_values(table.c.id, track_ids), table.c.album_id.isnot(None))).tuples().all())  # fmt: skip
+        in_values(table.c.id, track_ids), table.c.album_id.isnot(None))).all())  # fmt: skip
     per_year: dict[int, set[uuid.UUID]] = {}
     for y in years:
         keys_ = [k for k, r in y.exact.items() if r.track_id in album_of and r.plays]
@@ -297,7 +297,7 @@ def _evidence(row: RecordingRow, *, nearby: bool) -> dict[str, Any]:
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    return value.astimezone(UTC).isoformat() if value is not None else None
 
 
 def _ranked(rows: dict[str, RecordingRow]) -> list[RecordingRow]:
@@ -305,14 +305,22 @@ def _ranked(rows: dict[str, RecordingRow]) -> list[RecordingRow]:
 
 
 class _Resolver:
-    """Resolves every key once (identity + items), then hands out items per list in that list's order."""
+    """Resolves every key once (identity + items), then hands out items per list in that list's order. ``labels``:
+    the names history knows for recordings (what a reference to a recording outside the library shows)."""
 
-    def __init__(self, db: Session, user: User, wanted: Sequence[str]) -> None:
+    def __init__(self, db: Session, user: User, wanted: Sequence[str],
+                 labels: dict[str, RecordingRow] | None = None) -> None:  # fmt: skip
         prefs = preferences.get(db, user).substitution
         self.skip = prefs.unavailable == "skip"
         unique = list(dict.fromkeys(wanted))
         subs = identity.resolve(db, user, unique, mode=prefs.mode)
-        resolved = items.resolve(db, user, [items.Row(k, substitution=subs.get(k)) for k in unique])
+        named = labels or {}
+        rows = []
+        for k in unique:
+            row = named.get(k)
+            rows.append(items.Row(k, substitution=subs.get(k), title=row.title if row else None,
+                                  artist=row.artist if row else None, album=row.album if row else None))  # fmt: skip
+        resolved = items.resolve(db, user, rows)
         self.items = {i.key: i for i in resolved.items}
         self.hidden = 0
         self.skipped = 0
@@ -330,7 +338,14 @@ class _Resolver:
                 self.skipped += 1
                 continue
             if len(out) < limit:
-                out.append(replace(item, position=len(out), evidence=evidence, played_at=played_at).out())
+                out.append(
+                    replace(
+                        item,
+                        position=len(out),
+                        evidence=evidence,
+                        played_at=played_at.astimezone(UTC) if played_at else None,
+                    ).out()
+                )
         return out
 
 
@@ -392,7 +407,8 @@ def collect(
     wanted = [r.key for y in kept for r in _ranked(y.exact)[:EXACT_ITEMS]]
     wanted += [r.key for y in kept for r in _ranked(y.nearby)[:NEARBY_ITEMS]]
     wanted += [k for y in kept for k in y.extras.get("favorites", {}).get("tracks", [])]
-    resolver = _Resolver(db, user, wanted)
+    labels = {r.key: r for y in kept for r in (*y.nearby.values(), *y.exact.values())}
+    resolver = _Resolver(db, user, wanted, labels)
     out_years = []
     for y in kept:
         exact = _ranked(y.exact)
@@ -483,7 +499,7 @@ def _overview(db: Session, user: User, sc: HistoryScope) -> dict[str, Any] | Non
                 else:
                     best[row.key] = replace(row)
     ranked = _ranked(best)[: FEATURED * 4]
-    resolver = _Resolver(db, user, [r.key for r in ranked])
+    resolver = _Resolver(db, user, [r.key for r in ranked], best)
     featured = resolver.take([(r.key, _evidence(r, nearby=False), None) for r in ranked], limit=FEATURED * 4)
     featured.sort(key=lambda i: (not i["playable"], i["position"]))
     featured = [dict(i, position=n) for n, i in enumerate(featured[:FEATURED])]

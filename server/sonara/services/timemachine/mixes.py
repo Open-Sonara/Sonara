@@ -42,7 +42,7 @@ import uuid
 from collections import Counter, deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -181,7 +181,10 @@ def _small(db: Session, sc: HistoryScope, cfg: MixConfig, resolved: Sequence[Per
     if cfg.strategy == "on_this_day":
         return True
     bounds = history.first_last(db, sc)
-    spans = _spans(sc, resolved, bounds[0] if bounds else None)
+    if bounds is None:
+        return True  # no history: nothing to read
+    spans = [(max(a, bounds[0]), min(b, bounds[1])) for a, b in _spans(sc, resolved, bounds[0])]
+    spans = [(a, b) for a, b in spans if a <= b]  # days outside the person's history hold nothing to read
     if cfg.strategy == "chronological":
         return cfg.include_repeats or sum((b - a).days + 1 for a, b in spans) <= CHRONOLOGICAL_INLINE_DAYS
     raw = {m for a, b in spans for m in history.months_between(a, b) if not sc.month_rollup(m)}
@@ -301,7 +304,7 @@ class _Picker:
         ext = [x for x in (rkeys.external_id(k) for k in keys_) if x is not None]
         if cfg.explicit == "clean_only" and ext:
             ext_explicit = dict(db.execute(select(ExternalRecording.id, ExternalRecording.explicit).where(
-                in_values(ExternalRecording.id, ext))).tuples().all())  # fmt: skip
+                in_values(ExternalRecording.id, ext))).all())  # fmt: skip
         recent: set[str] = set()
         if cfg.exclude_recent_days:
             first = ctx.today - timedelta(days=cfg.exclude_recent_days - 1)
@@ -806,7 +809,7 @@ def _plan(db: Session, user: User, snap: TimeMachineMixSnapshot) -> _Planned:
 
 
 def _description(mix: TimeMachineMix, snap: TimeMachineMixSnapshot, *, dynamic: bool) -> str:
-    when = snap.generated_at.date().isoformat()
+    when = snap.generated_at.astimezone(UTC).date().isoformat()
     if dynamic:
         return f"{UPDATED_BY} ({mix.refresh or 'weekly'}). Last updated {when}."
     return f"Saved from Time Machine: {mix.name} (generated {when})."
@@ -977,7 +980,11 @@ def due_for_refresh(db: Session, user: User, *, today: date | None = None) -> li
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    return value.astimezone(UTC).isoformat() if value is not None else None
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    return value.astimezone(UTC) if value is not None else None
 
 
 def snapshot_summary(snap: TimeMachineMixSnapshot) -> dict[str, Any]:
@@ -1018,7 +1025,7 @@ def list_mixes(db: Session, user: User, *, origin: str | None = None, preset: st
         return []
     ids = [m.id for m in mixes]
     counts = dict(db.execute(select(TimeMachineMixSnapshot.mix_id, func.count()).where(
-        TimeMachineMixSnapshot.mix_id.in_(ids)).group_by(TimeMachineMixSnapshot.mix_id)).tuples().all())  # fmt: skip
+        TimeMachineMixSnapshot.mix_id.in_(ids)).group_by(TimeMachineMixSnapshot.mix_id)).all())  # fmt: skip
     newest = select(TimeMachineMixSnapshot.mix_id, func.max(TimeMachineMixSnapshot.number).label("n")).where(
         TimeMachineMixSnapshot.mix_id.in_(ids)).group_by(TimeMachineMixSnapshot.mix_id).subquery()  # fmt: skip
     latest = {s.mix_id: s for s in db.scalars(select(TimeMachineMixSnapshot).join(
@@ -1051,7 +1058,7 @@ def entry_items(db: Session, user: User, snap: TimeMachineMixSnapshot, *, limit:
                                str(e.substitution.get("reason") or ""))  # fmt: skip
         rows.append(items.Row(e.recording_key, kind="memory" if e.kind == "reference" else e.kind,
                               evidence=dict(e.evidence or {}), title=e.title, artist=e.artist, album=e.album,
-                              substitution=sub, played_at=e.played_at))  # fmt: skip
+                              substitution=sub, played_at=_utc(e.played_at)))  # fmt: skip
         positions.append(e.position)
     resolved = items.resolve(db, user, rows, unavailable="reference")
     out = []
@@ -1191,6 +1198,8 @@ overview.register("suggested_soundtracks", _suggested_block, order=30)
 def _month(value: Any) -> str | None:
     if value is None:
         return None
+    if isinstance(value, datetime):
+        value = value.astimezone(UTC)
     text_ = value.isoformat() if isinstance(value, datetime | date) else str(value)
     return text_[:7]
 
