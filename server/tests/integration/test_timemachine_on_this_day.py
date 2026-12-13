@@ -175,7 +175,12 @@ def test_what_else_happened_that_day_in_the_persons_time_zone(
                       source="system", actor_id=None, created_at=that_day),
     ])  # fmt: skip
     db.commit()
-    # without Milestones there are no first artists, and the answer says so
+
+    # without Milestones (its stub raises NotImplementedError) there are no first artists, and the answer says so
+    def unavailable(*args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError("built by the rediscovery area")
+
+    monkeypatch.setattr(milestones, "list_milestones", unavailable)
     found = collect(db, user, date(2024, 5, 10), window=0)
     assert found["tz"] == WEST and found["milestones_available"] is False
     [year] = found["years"]
