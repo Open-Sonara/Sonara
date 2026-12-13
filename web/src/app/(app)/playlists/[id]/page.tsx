@@ -52,6 +52,7 @@ import { usePlayerStore } from "@/stores/player-store";
 import { SmartPlaylistPanel } from "@/components/smart/smart-playlist-panel";
 import { RevisionList } from "@/components/vault/recovery/revision-list";
 import { useVaultAccess } from "@/components/vault/recovery/shared";
+import { EarlierVersionsLink } from "@/components/timemachine/playlists/earlier-versions-link";
 import type { RevisionRestoreResult } from "@/lib/vault/revisions";
 
 const PAGE_SIZE = 200;
@@ -457,6 +458,7 @@ export default function PlaylistPage() {
               Sonara keeps the playlist as it was before each change. Compare a revision with now, put back tracks that went missing, or make a copy from it. The playlist as it is
               now is kept as a revision first, so you can undo a restore.
             </p>
+            <EarlierVersionsLink playlistId={id} />
             <RevisionList
               entityType={smart ? "smart_playlist" : "playlist"}
               entityId={id}
