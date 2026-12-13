@@ -1427,7 +1427,7 @@ Personal listening history explored over time (see API.md, "Time Machine"). Mode
 
 **Mixes**
 
-**`timemachine_mixes`**: soundtrack definitions. `name` (200), `strategy` (`most_played`, `most_listened`, `historical_favorites`, `first_discoveries`, `forgotten_favorites`, `representative`, `chronological`, `deep_cuts`, `artist_journey`, `custom`, `on_this_day`), `config` (jsonb), `seed` (bigint), `period` (jsonb list of period specs), `origin` (`user`, `flow`, `preset`, `on_this_day`), `preset` (40), `dynamic`, `refresh` (`daily`, `weekly`, `monthly` or null), `playlist_id` (FK playlists, set null: the linked playlist), `algorithm_version`, timestamps.
+**`timemachine_mixes`**: soundtrack definitions. `name` (200), `strategy` (`most_played`, `most_listened`, `historical_favorites`, `first_discoveries`, `forgotten_favorites`, `representative`, `chronological`, `deep_cuts`, `artist_journey`, `custom`, `on_this_day`), `config` (jsonb), `seed` (bigint), `period` (jsonb list of period specs), `origin` (`user`, `flow`, `preset`, `on_this_day`), `preset` (40), `dynamic`, `refresh` (`daily`, `weekly`, `monthly` or null), `playlist_id` (FK playlists, set null: the playlist a dynamic mix keeps current), `algorithm_version`, timestamps.
 
 **`timemachine_mix_snapshots`**: one generation, frozen. `mix_id` (FK cascade), `number` (unique per mix), `generated_at`, `config`, `seed`, `algorithm_version`, `data_version`, `coverage`, `counts` (jsonb), `saved_playlist_id` (FK playlists, set null).
 

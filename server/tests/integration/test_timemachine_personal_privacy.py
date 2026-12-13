@@ -37,10 +37,12 @@ from sonara.models import (
     TimeMachineLedger,
     TimeMachineMemory,
     TimeMachineMilestone,
+    TimeMachineMissing,
     TimeMachineMix,
     TimeMachineMixSnapshot,
     TimeMachineMonth,
     TimeMachineRef,
+    TimeMachineRun,
     TimeMachineShare,
     TimeMachineState,
     TimeMachineSubstitution,
@@ -136,6 +138,9 @@ def personal_data(admin: ApiClient, db: Session, owner: User) -> dict[str, Any]:
         TimeMachineEraAnalysis(user_id=owner.id, algorithm_version=1),
         TimeMachineSubstitution(user_id=owner.id, recording_key="s:abc", track_id=track.id),
         TimeMachineLedger(user_id=owner.id, kind="on_this_day", subject_key="x", period_key="2025-01-03"),
+        TimeMachineRun(user_id=owner.id, kind="missing", computed_at=utcnow(), data_version=0),
+        TimeMachineMissing(user_id=owner.id, recording_key="s:abc", title="Gone", artist="Alpha", plays=2,
+                           reason="not_imported", first_seen_at=utcnow(), computed_at=utcnow()),
     ])  # fmt: skip
     db.commit()
     rebuild_now(db, owner)
@@ -148,7 +153,7 @@ def counts(db: Session, user_id: uuid.UUID) -> dict[str, int]:
     for model in (TimeMachineMemory, TimeMachineChapter, TimeMachineRef, TimeMachineImage, TimeMachineExclusion,
                   TimeMachineShare, TimeMachineEra, TimeMachineEraAnalysis, TimeMachineMix, TimeMachineMixSnapshot,
                   TimeMachineMilestone, TimeMachineForgotten, TimeMachineComparison, TimeMachineSubstitution,
-                  TimeMachineLedger, TimeMachineMonth, TimeMachineState):  # fmt: skip
+                  TimeMachineLedger, TimeMachineMonth, TimeMachineState, TimeMachineRun, TimeMachineMissing):  # fmt: skip
         found[model.__tablename__] = int(db.scalar(select(func.count()).select_from(model)
                                                    .where(model.user_id == user_id)) or 0)  # fmt: skip
     return found
@@ -283,6 +288,9 @@ def derived(db: Session, owner: User, track_id: uuid.UUID) -> dict[str, uuid.UUI
                              dismissed_at=utcnow(), score=0.7, evidence={"plays": 3}, uncertain=True),
         TimeMachineComparison(user_id=owner.id, cache_key="k", result={"a": 1}, expires_at=utcnow() + timedelta(days=1)),
         TimeMachineEraAnalysis(user_id=owner.id, algorithm_version=1, result={"eras": 1}),
+        TimeMachineRun(user_id=owner.id, kind="missing", computed_at=utcnow(), data_version=0),
+        TimeMachineMissing(user_id=owner.id, recording_key="s:abc", title="Gone", artist="Alpha", plays=2,
+                           reason="not_imported", first_seen_at=utcnow(), computed_at=utcnow()),
     ])  # fmt: skip
     db.commit()
     return {"proposed": proposed.id, "kept": kept.id, "edited": edited.id}
@@ -316,12 +324,28 @@ def test_deleting_listening_history_takes_what_time_machine_derived_from_it(
     assert db.scalar(select(func.count()).select_from(TimeMachineEraAnalysis)) == 0
     forgotten = list(db.scalars(select(TimeMachineForgotten).where(TimeMachineForgotten.user_id == owner.id)))
     assert [(f.state, f.evidence, f.score, f.uncertain) for f in forgotten] == [("dismissed", {}, 0, False)]
+    # the missing-recordings list and the computation markers go: the next read computes them again
+    assert db.scalar(select(func.count()).select_from(TimeMachineMissing)) == 0
+    assert (
+        db.scalar(select(func.count()).select_from(TimeMachineRun).where(TimeMachineRun.user_id == owner.id))
+        == 0
+    )
 
     # everything: the session the memory refers to is gone; the memory and its reference stay, read from the snapshot
     assert admin.delete(f"{API}/me/history").status_code == 204
     db.expire_all()
     assert db.scalar(select(func.count()).select_from(TimeMachineMilestone)) == 0
     assert db.get(TimeMachineEra, eras["kept"]).signals == {}  # type: ignore[union-attr]
+    # what stays reads fine without its measurements: the dismissed favorite, the kept era, the export
+    dismissed = admin.get(f"{TM}/forgotten-favorites", params={"state": "dismissed"})
+    assert dismissed.status_code == 200, dismissed.text
+    assert [i["key"] for i in dismissed.json()["items"]] in ([], [f"t:{track.id}"])
+    listed = admin.get(f"{TM}/eras")
+    assert listed.status_code == 200, listed.text
+    assert {e["title"] for e in listed.json()["items"]} >= {"Accepted", "Edited"}
+    kept = admin.get(f"{TM}/eras/{eras['kept']}")
+    assert kept.status_code == 200, kept.text
+    assert admin.get(f"{API}/me/export").status_code == 200
     [ref] = admin.get(f"{TM}/memories/{memory.json()['id']}").json()["refs"]
     assert (ref["status"], ref["status_label"], ref["from_snapshot"]) == (
         "gone",

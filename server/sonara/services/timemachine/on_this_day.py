@@ -204,19 +204,16 @@ def _playlists(db: Session, user: User, sc: HistoryScope, years: list[_Year]) ->
             )
 
 
-def _first_artists(db: Session, user: User, years: list[_Year]) -> bool:
-    """Artists first known on each year's date (stored ``first_artist`` milestones). False until Milestones is
-    available."""
+def _first_artists(db: Session, user: User, years: list[_Year]) -> None:
+    """Artists first known on each year's date (stored ``first_artist`` milestones: none until the milestones were
+    computed)."""
     from sonara.services.timemachine import milestones
 
     found: dict[date, list[Any]] = {}
-    try:
-        for y in years:
-            rows = milestones.list_milestones(db, user, first=y.on, last=y.on, kinds=["first_artist"])
-            if rows:
-                found[y.on] = rows
-    except NotImplementedError:
-        return False
+    for y in years:
+        rows = milestones.list_milestones(db, user, first=y.on, last=y.on, kinds=["first_artist"])
+        if rows:
+            found[y.on] = rows
     ids = [m.subject_id for rows in found.values() for m in rows if m.subject_id is not None]
     with restrictions.scoped(db, user):
         visible = (
@@ -227,7 +224,6 @@ def _first_artists(db: Session, user: User, years: list[_Year]) -> bool:
                 "precision": m.precision} for m in found.get(y.on, []) if m.subject_id in visible]  # fmt: skip
         if out:
             y.extras["artists"] = out
-    return True
 
 
 def _first_albums(db: Session, user: User, sc: HistoryScope, years: list[_Year]) -> None:
@@ -388,8 +384,7 @@ def collect(
     """Memories for the local date ``day`` (default ``sc.today``) in every earlier year with data, newest year first:
     ``{day, window, tz, today, first_known, years: [{year, date, years_ago, mapped_from_leap_day, exact: {plays,
     events, listened_ms, unknown_durations, recordings, items}, nearby: {from, to, plays, …, items} | null, albums,
-    artists, sessions, playlists, favorites: {items, albums, artists}}], hidden, skipped, milestones_available,
-    warnings}``. ``exact.items``: the date's recordings by plays (at most 50; counts cover all), ``nearby.items``:
+    artists, sessions, playlists, favorites: {items, albums, artists}}], hidden, skipped, warnings}``. ``exact.items``: the date's recordings by plays (at most 50; counts cover all), ``nearby.items``:
     within ``window`` days (default the ``on_this_day_window`` preference; at most 20)."""
     day = day or sc.today
     if window is None:
@@ -398,11 +393,9 @@ def collect(
     if years:
         _favorites(db, user, sc, years)
         _playlists(db, user, sc, years)
-        milestones_available = _first_artists(db, user, years)
+        _first_artists(db, user, years)
         _first_albums(db, user, sc, years)
         _sessions(db, sc, years)
-    else:
-        milestones_available = False
     kept = [y for y in years if y.has_plays or y.extras]
     wanted = [r.key for y in kept for r in _ranked(y.exact)[:EXACT_ITEMS]]
     wanted += [r.key for y in kept for r in _ranked(y.nearby)[:NEARBY_ITEMS]]
@@ -437,8 +430,7 @@ def collect(
         warnings.append(registry.warning("restricted_hidden"))
     return {"day": day.isoformat(), "window": window, "tz": sc.tz, "today": sc.today.isoformat(),
             "first_known": first_known.isoformat() if first_known else None, "years": out_years,
-            "hidden": resolver.hidden, "skipped": resolver.skipped, "milestones_available": milestones_available,
-            "warnings": warnings}  # fmt: skip
+            "hidden": resolver.hidden, "skipped": resolver.skipped, "warnings": warnings}  # fmt: skip
 
 
 # --- for soundtracks ------------------------------------------------------------------------------------------------
@@ -530,6 +522,11 @@ def _share_item(item: dict[str, Any], redactions: dict[str, bool]) -> dict[str, 
             "evidence": _redact_evidence(item.get("evidence") or {}, redactions)}  # fmt: skip
 
 
+def _share_album(album: dict[str, Any]) -> dict[str, Any]:
+    """An album as a share names it: ``album_id`` (recipients see it through their own restrictions)."""
+    return {"album_id": album["id"], "title": album["title"], "artist": album["artist"]}
+
+
 def _share_counts(group: dict[str, Any], redactions: dict[str, bool]) -> dict[str, Any]:
     out: dict[str, Any] = {"plays": group["plays"], "recordings": group["recordings"]}
     if not redactions.get("durations"):
@@ -574,11 +571,13 @@ def _share(
                       "items": [_share_item(i, redactions) for i in y["exact"]["items"]]},
             "nearby": {"from": nearby["from"], "to": nearby["to"], **_share_counts(nearby, redactions),
                        "items": [_share_item(i, redactions) for i in nearby["items"]]} if nearby else None,
-            "albums": y["albums"], "artists": [{"artist_id": a["artist_id"], "name": a["name"]} for a in y["artists"]],
+            "albums": [_share_album(a) for a in y["albums"]],
+            "artists": [{"artist_id": a["artist_id"], "name": a["name"]} for a in y["artists"]],
             "sessions": [_share_session(s, redactions) for s in y["sessions"]],
             "playlists": [{"name": p["name"], "created": p["created"], "changes": p["changes"]} for p in y["playlists"]],
             "favorites": {"items": [_share_item(i, redactions) for i in y["favorites"]["items"]],
-                          "albums": y["favorites"]["albums"], "artists": y["favorites"]["artists"]},
+                          "albums": [_share_album(a) for a in y["favorites"]["albums"]],
+                          "artists": [{"artist_id": a["id"], "name": a["name"]} for a in y["favorites"]["artists"]]},
         })  # fmt: skip
     return {"kind": "on_this_day", "day": found["day"], "years": years,
             "warnings": [w["code"] for w in found["warnings"]]}  # fmt: skip

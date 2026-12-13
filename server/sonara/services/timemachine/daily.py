@@ -5,8 +5,7 @@ their last run, at or after their ``notify_hour``, outside their Time Machine qu
 quiet hours runs when they end). People with Time Machine automation on and some history get the whole run; people
 with only notifications on (automation off, or no history yet) get their memory reminders.
 
-Steps, each on its own (one failing or not available yet doesn't stop the others; a step done is not repeated when
-the job resumes):
+Steps, each on its own (one failing doesn't stop the others; a step done is not repeated when the job resumes):
 
 1. ``reminders``: memories whose ``remind_on`` is today (or in the last 7 days, when runs were missed), one
    notification each (at most 10 a day), when notifications are on, even with automation off.
@@ -18,8 +17,8 @@ the job resumes):
    ``timemachine.anniversary_reached`` a day (the step runs once a day), each once a year (the ledger), and one
    anniversary notification.
 4. ``rediscovered``: forgotten favorites played again (``forgotten.detect_rediscovered``).
-5. ``refresh``: dynamic mixes due today by their cadence (daily; weekly: 7 days after the last snapshot; monthly: a
-   new month), at most 20 a run (``mixes.refresh_dynamic``).
+5. ``refresh``: dynamic mixes due today by their cadence (``mixes.due_for_refresh``: daily; weekly: 7 days after the
+   last snapshot; monthly: a new month), at most 20 a run (``mixes.refresh_dynamic``).
 
 Nothing runs while the person has a migration import or sync applying (the job moves the person's last run back, so
 the next tick queues it again). Notifications carry dates and counts only (no titles or names): they can reach the
@@ -34,7 +33,7 @@ from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.models import (
@@ -43,8 +42,6 @@ from sonara.models import (
     MigrationJob,
     TimeMachineMemory,
     TimeMachineMilestone,
-    TimeMachineMix,
-    TimeMachineMixSnapshot,
     TimeMachineState,
     Track,
     User,
@@ -109,8 +106,6 @@ def _run_step(ctx: jobs.JobContext, name: str, fn: Callable[[], dict[str, Any]],
     try:
         with db.begin_nested():
             results[name] = fn()
-    except NotImplementedError:
-        results[name] = {"status": "not_available"}
     except Exception:
         logger.exception("time machine daily step failed", extra={"step": name, "job_id": str(ctx.job.id)})
         results[name] = {"status": "failed"}
@@ -143,7 +138,7 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
             ("on_this_day", lambda: _on_this_day(db, user, sc, day)),
             ("anniversaries", lambda: _anniversaries(db, user, sc, day, tz)),
             ("rediscovered", lambda: _rediscovered(db, user)),
-            ("refresh", lambda: _refresh(ctx, day, tz)),
+            ("refresh", lambda: _refresh(ctx, day)),
         ]
     for name, fn in steps:
         if name not in done:
@@ -190,15 +185,6 @@ def _reminders(db: Session, user: User, day: date, tz: Any) -> dict[str, Any]:
 # --- 2. On This Day -----------------------------------------------------------------------------------------------
 
 
-def _recording_keys(year: int, items: Sequence[Any]) -> set[str]:
-    """The recordings of a year's exact-date plays (an item without a key counts on its own)."""
-    out: set[str] = set()
-    for n, item in enumerate(items):
-        key = item.get("key") if isinstance(item, dict) else getattr(item, "key", None)
-        out.add(str(key) if key else f"{year}#{n}")
-    return out
-
-
 def _on_this_day(db: Session, user: User, sc: history.HistoryScope, day: date) -> dict[str, Any]:
     from sonara.services.timemachine import on_this_day
 
@@ -207,18 +193,21 @@ def _on_this_day(db: Session, user: User, sc: history.HistoryScope, day: date) -
     found = on_this_day.collect(db, user, sc, day)
     years: list[int] = []
     recordings: set[str] = set()
+    unlisted = 0
     for entry in found.get("years") or []:
-        exact = list(entry.get("exact") or [])
-        if not exact:
+        exact = entry.get("exact") or {}
+        if not exact.get("recordings"):  # a year with nearby plays, favorites or playlists only
             continue
         years.append(int(entry["year"]))
-        recordings |= _recording_keys(int(entry["year"]), exact)
+        listed = {str(item["key"]) for item in exact.get("items") or [] if item.get("key")}
+        recordings |= listed  # a recording played on this date in several years counts once
+        unlisted += max(0, int(exact["recordings"]) - len(listed))  # past the listed ones: counted per year
     if not years:
         return {"years": 0}
     years.sort(reverse=True)
     if not notify.claim(db, user.id, "memory_available", "day", day.isoformat()):
         return {"status": "done"}
-    count = len(recordings)
+    count = len(recordings) + unlisted
     events.emit(
         db, user.id, "timemachine.memory_available", {"date": day, "years": years, "recordings": count}
     )
@@ -372,45 +361,16 @@ def _rediscovered(db: Session, user: User) -> dict[str, Any]:
 # --- 5. dynamic mixes ---------------------------------------------------------------------------------------------
 
 
-def refresh_due(refresh: str | None, last: date | None, day: date) -> bool:
-    """Whether a dynamic mix with cadence ``refresh`` whose last snapshot is from the local day ``last`` is due."""
-    if refresh not in ("daily", "weekly", "monthly"):
-        return False
-    if last is None:
-        return True
-    if refresh == "daily":
-        return last < day
-    if refresh == "weekly":
-        return last <= day - timedelta(days=7)
-    return (last.year, last.month) < (day.year, day.month)
-
-
-def _refresh(ctx: jobs.JobContext, day: date, tz: Any) -> dict[str, Any]:
+def _refresh(ctx: jobs.JobContext, day: date) -> dict[str, Any]:
     from sonara.services.timemachine import mixes as mix_service
 
     db, user = ctx.db, ctx.user
-    latest = (select(TimeMachineMixSnapshot.mix_id, func.max(TimeMachineMixSnapshot.generated_at).label("at"))
-              .where(TimeMachineMixSnapshot.user_id == user.id)
-              .group_by(TimeMachineMixSnapshot.mix_id).subquery())  # fmt: skip
-    rows = db.execute(
-        select(TimeMachineMix.id, TimeMachineMix.refresh, latest.c.at)
-        .outerjoin(latest, latest.c.mix_id == TimeMachineMix.id)
-        .where(TimeMachineMix.user_id == user.id, TimeMachineMix.dynamic.is_(True),
-               TimeMachineMix.refresh.is_not(None))
-        .order_by(latest.c.at.asc().nulls_first(), TimeMachineMix.id)
-    ).all()  # fmt: skip
     refreshed = failed = 0
-    for mix_id, refresh, at in rows:
-        if refreshed + failed >= REFRESH_PER_RUN:
-            break
-        last = at.astimezone(tz).date() if at is not None else None
-        if not refresh_due(refresh, last, day):
-            continue
+    for mix in mix_service.due_for_refresh(db, user, today=day)[:REFRESH_PER_RUN]:
+        mix_id = mix.id
         try:
             with db.begin_nested():
                 mix_service.refresh_dynamic(db, user, mix_id)
-        except NotImplementedError:
-            raise
         except Exception:
             logger.exception("time machine dynamic mix refresh failed", extra={"mix_id": str(mix_id)})
             failed += 1

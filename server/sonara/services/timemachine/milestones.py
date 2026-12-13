@@ -7,7 +7,7 @@ applied:
 * ``first_event``: the first known counted play; ``plays_100`` … ``plays_100000``: the Nth counted play,
   chronologically (day totals find the day, that day's events the exact play);
 * ``top_day``: the day with the most counted plays (the earliest of equal days); ``longest_session``: the longest
-  reconstructed session (BM's ``sessions.list_sessions``; kept as it is while sessions aren't available);
+  reconstructed session (``sessions.list_sessions``, read year by year);
 * ``first_artist`` (one per artist credited on a played library recording, ``subject_key`` the artist id) and
   ``first_genre`` (one per top-level genre): the first known play of each;
 * ``first_favorite``: the oldest favorite whose date is known; ``first_playlist``: the oldest playlist the person
@@ -32,7 +32,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -279,9 +279,9 @@ def _session_time(value: Any) -> datetime:
 
 def _sessions(db: Session, sc: HistoryScope, bounds: tuple[date, date], run: rediscovery.Run,
               existing: TimeMachineMilestone | None, found: list[_Found]) -> dict[str, Any]:  # fmt: skip
-    """``longest_session`` from BM's reconstructed sessions: all history the first time (or after an import or a
-    scope change), then from the day before the previous run on. Returns the summary to keep (``sessions_through``),
-    or ``{"sessions": "unavailable"}`` when sessions aren't built (the stored milestone is kept)."""
+    """``longest_session`` from the reconstructed sessions: all history the first time (or after an import or a
+    scope change), then from the day before the previous run on. Returns the summary to keep
+    (``sessions_through``)."""
     from sonara.services.timemachine import sessions
 
     previous = (run.previous.summary or {}) if run.previous is not None else {}
@@ -298,23 +298,18 @@ def _sessions(db: Session, sc: HistoryScope, bounds: tuple[date, date], run: red
         else max(bounds[0], date.fromisoformat(through) - timedelta(days=1))
     )
     end = max(bounds[1], sc.today)
-    try:
-        year = start.year
-        while year <= end.year:
-            for s in sessions.list_sessions(
-                db, sc, max(start, date(year, 1, 1)), min(end, date(year, 12, 31))
-            ):
-                minutes = (_session_time(s["end"]) - _session_time(s["start"])).total_seconds() / 60
-                if minutes > best_minutes:
-                    best, best_minutes = s, minutes
-            year += 1
-    except NotImplementedError:
-        return {"sessions": "unavailable"}
+    for year in range(start.year, end.year + 1):
+        for s in sessions.list_sessions(db, sc, max(start, date(year, 1, 1)), min(end, date(year, 12, 31))):
+            minutes = (_session_time(s["end"]) - _session_time(s["start"])).total_seconds() / 60
+            if minutes > best_minutes:
+                best, best_minutes = s, minutes
     if best is not None:
         started = _session_time(best["start"])
+        # a session keeps one source: its plays' source key (``sources`` is ``[{key, name}]``)
+        source_keys = [str(src["key"]) for src in best.get("sources") or []]
         found.append(_Found("longest_session", "session", "total", started, "minute" if best.get("approximate")
                             else "second", uuid.UUID(str(best["id"])), KIND_TITLES["longest_session"],
-                            (best.get("sources") or [None])[0] if len(best.get("sources") or []) == 1 else None,
+                            source_keys[0] if len(source_keys) == 1 else None,
                             {"minutes": round(best_minutes, 1), "plays": int(best.get("plays") or 0),
                              "end": _session_time(best["end"]).isoformat(),
                              "day": history.local_day(started, None, sc.tz).isoformat()}))  # fmt: skip
@@ -340,7 +335,6 @@ def compute(db: Session, user: User, *, now: datetime | None = None,
         summary["artists"] = _from_recordings(db, sc, bounds, found)
         summary.update(_sessions(db, sc, bounds, run, existing.get(("longest_session", "total")), found))
     _from_library(db, user, sc, found)
-    keep_sessions = summary.get("sessions") == "unavailable"
     changed: list[TimeMachineMilestone] = []
     for f in found:
         row = existing.pop((f.kind, f.subject_key), None)
@@ -355,9 +349,7 @@ def compute(db: Session, user: User, *, now: datetime | None = None,
         row.evidence, row.algorithm_version = f.evidence, ALGORITHM_VERSION
         if moved:
             changed.append(row)
-    for (kind, _), row in existing.items():
-        if kind == "longest_session" and keep_sessions:
-            continue
+    for row in existing.values():
         db.delete(row)
     db.flush()
     sent = 0
@@ -452,16 +444,35 @@ def list_milestones(
 
 
 def out(row: TimeMachineMilestone, tz: str, item: dict[str, Any] | None = None) -> dict[str, Any]:
-    """One milestone for the API: its kind's title, label, local day, precision (``occurred_at`` only when the time
-    is known), whether it's a "first known" one and whether imported history reached it."""
+    """One milestone for the API (JSON-ready: Rewind stores it in its report): its kind's title, label, local day,
+    precision (``occurred_at``, in UTC, only when the time is known), whether it's a "first known" one and whether
+    imported history reached it. A subject in the library is also named by ``track_id``, ``album_id`` or
+    ``artist_id`` (shares apply their recipients' restrictions to those)."""
     day = local_day(row, tz)
     sources = (row.evidence or {}).get("sources") or ([row.source_key] if row.source_key else [])
-    return {"id": str(row.id), "kind": row.kind, "title": KIND_TITLES.get(row.kind, row.kind), "label": row.label,
-            "subject_kind": row.subject_kind, "subject_id": str(row.subject_id) if row.subject_id else None,
-            "day": day.isoformat(), "occurred_at": row.occurred_at if row.precision != "day" else None,
-            "precision": row.precision, "first_known": row.kind in FIRST_KNOWN, "source_key": row.source_key,
-            "imported": any(s != keys.NATIVE for s in sources), "evidence": row.evidence or {}, "item": item,
-            "notified_at": row.notified_at}  # fmt: skip
+    out: dict[str, Any] = {
+        "id": str(row.id), "kind": row.kind, "title": KIND_TITLES.get(row.kind, row.kind), "label": row.label,
+        "subject_kind": row.subject_kind, "subject_id": str(row.subject_id) if row.subject_id else None,
+        "day": day.isoformat(),
+        "occurred_at": row.occurred_at.astimezone(UTC).isoformat() if row.precision != "day" else None,
+        "precision": row.precision, "first_known": row.kind in FIRST_KNOWN, "source_key": row.source_key,
+        "imported": any(s != keys.NATIVE for s in sources), "evidence": row.evidence or {}, "item": item,
+        "notified_at": row.notified_at.astimezone(UTC).isoformat() if row.notified_at else None,
+    }  # fmt: skip
+    entity = _library_entity(row)
+    if entity is not None and row.subject_id is not None:
+        out[f"{entity}_id"] = str(row.subject_id)
+    return out
+
+
+def _library_entity(row: TimeMachineMilestone) -> str | None:
+    """``track``, ``album`` or ``artist`` when the milestone's subject is that library entity."""
+    if row.subject_kind in ("track", "album", "artist"):
+        return row.subject_kind
+    if row.subject_kind == "favorite":
+        entity = (row.evidence or {}).get("entity_type")
+        return entity if entity in ("track", "album", "artist") else None
+    return None
 
 
 def _items(db: Session, user: User, rows: Sequence[TimeMachineMilestone]) -> dict[uuid.UUID, dict[str, Any]]:

@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -80,7 +80,7 @@ class Item:
         return {"position": self.position, "key": self.key, "kind": self.kind,
                 "track": self.track.model_dump(mode="json") if self.track is not None else None,
                 "reference": self.reference, "evidence": self.evidence, "substitution": self.substitution,
-                "played_at": self.played_at.isoformat() if self.played_at else None,
+                "played_at": self.played_at.astimezone(UTC).isoformat() if self.played_at else None,
                 "playable": self.playable}  # fmt: skip
 
 

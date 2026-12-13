@@ -25,6 +25,7 @@ from sonara.models import (
     MigrationJob,
     Playlist,
     RecordingRelationship,
+    TimeMachineComparison,
     TimeMachineExclusion,
     TimeMachineForgotten,
     TimeMachineMilestone,
@@ -261,14 +262,42 @@ def test_rediscovery_in_imported_history_only_sends_no_event(
     assert names(sent, "timemachine.memory_rediscovered") == []
 
 
-def test_excluding_keeps_the_recording_out_of_time_machine(db: Session) -> None:
+def test_excluding_keeps_the_recording_out_of_time_machine(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sonara.services.timemachine import events
+
+    changed: list[uuid.UUID] = []
+    monkeypatch.setattr(events, "coverage_updated", lambda db_, user_id, **_: changed.append(user_id))
     user = make_user(db, "excluder")
     song = make_track(db, "Out", artist="India")
     seed_events(db, user, [Play(at(2013, 4, 1 + i), song) for i in range(12)])
     forgotten.compute(db, user)
+    rebuild_now(db, user)
+    db.add(
+        TimeMachineComparison(
+            user_id=user.id, cache_key="k", result={}, expires_at=utcnow() + timedelta(days=1)
+        )
+    )
+    db.flush()
+    changed.clear()  # the rebuild's own
     row = forgotten.exclude(db, user, f"t:{song.id}")
     db.commit()
-    assert (row.kind, row.reason, row.ref_key) == ("recording", "excluded", f"t:{song.id}")
+    # through the exclusions API: labelled, the stored comparisons cleared, the coverage refetched
+    assert (row.kind, row.reason, row.ref_key, row.label) == (
+        "recording",
+        "excluded",
+        f"t:{song.id}",
+        "Out — India",
+    )
+    assert db.scalar(select(TimeMachineComparison).where(TimeMachineComparison.user_id == user.id)) is None
+    assert changed == [user.id]
+    # ignoring it in Missing recordings later keeps it excluded (one row)
+    assert rediscovery.add_exclusion(db, user, f"t:{song.id}", "missing_ignored").id == row.id
+    assert row.reason == "excluded"
+    assert db.scalars(select(TimeMachineExclusion).where(TimeMachineExclusion.user_id == user.id)).all() == [
+        row
+    ]
     assert forgotten.candidates(db, user) == []
     sc = history.scope(db, user, ensure=False)
     assert history.recordings(db, sc, date(2013, 1, 1), date(2013, 12, 31)) == []
@@ -343,7 +372,18 @@ def test_milestones_are_stored_with_provenance_and_move_earlier_keeping_their_id
     assert genre.label == "Rockish" and genre.occurred_at == at(2020, 1, 2)
     assert rows[("first_favorite", "total")].subject_id == a.id
     assert rows[("first_playlist", "total")].label == "Mine"
-    assert ("longest_session", "total") not in rows and summary["sessions"] == "unavailable"  # BM's stub
+    # the longest reconstructed session: January 2nd's 60 plays, three minutes each, a minute apart
+    longest = rows[("longest_session", "total")]
+    assert (
+        longest.occurred_at == at(2020, 1, 2)
+        and longest.precision == "second"
+        and longest.source_key == "native"
+    )
+    assert (
+        longest.evidence["minutes"] == 62.0
+        and longest.evidence["plays"] == 60
+        and summary["sessions_through"]
+    )
     assert summary["quiet"] and names(sent, "timemachine.milestone_discovered") == []
     # copy and day precision on the way out
     out = milestones.out(rows[("first_event", "total")], "UTC")
@@ -362,7 +402,7 @@ def test_milestones_are_stored_with_provenance_and_move_earlier_keeping_their_id
     # filters
     assert [m.kind for m in milestones.list_milestones(db, user, kinds=["plays_100"])] == ["plays_100"]
     in_jan = milestones.list_milestones(db, user, first=date(2020, 1, 1), last=date(2020, 1, 31))
-    assert {m.kind for m in in_jan} == {"first_artist", "first_genre", "top_day"}
+    assert {m.kind for m in in_jan} == {"first_artist", "first_genre", "top_day", "longest_session"}
 
 
 def test_milestone_events_only_for_plays_of_the_last_two_days(
@@ -393,17 +433,22 @@ def test_longest_session_from_bm_sessions(db: Session, monkeypatch: pytest.Monke
     user = make_user(db, "sessions")
     song = make_track(db, "Long", artist="Romeo")
     ids = seed_events(db, user, [Play(at(2022, 1, 1), song), Play(at(2022, 6, 1), song)])
+    native = [{"key": "native", "name": "Played in Sonara"}]
 
     def fake(
         db: Session, sc: Any, first: date, last: date, *, gap_min: int | None = None
     ) -> list[dict[str, Any]]:
+        # the shape of ``sessions.list_sessions`` (times in ISO text, sources as {key, name}), longer than two
+        # plays could make
         out = []
         if first <= date(2022, 1, 1) <= last:
-            out.append({"id": ids[0], "day": "2022-01-01", "start": at(2022, 1, 1), "end": at(2022, 1, 1, 15),
-                        "approximate": False, "plays": 40, "sources": ["native"]})  # fmt: skip
+            out.append({"id": str(ids[0]), "day": "2022-01-01", "start": at(2022, 1, 1).isoformat(),
+                        "end": at(2022, 1, 1, 15).isoformat(), "approximate": False, "plays": 40,
+                        "sources": native})  # fmt: skip
         if first <= date(2022, 6, 1) <= last:
-            out.append({"id": ids[1], "day": "2022-06-01", "start": at(2022, 6, 1), "end": at(2022, 6, 1, 13),
-                        "approximate": False, "plays": 10, "sources": ["native"]})  # fmt: skip
+            out.append({"id": str(ids[1]), "day": "2022-06-01", "start": at(2022, 6, 1).isoformat(),
+                        "end": at(2022, 6, 1, 13).isoformat(), "approximate": False, "plays": 10,
+                        "sources": native})  # fmt: skip
         return out
 
     monkeypatch.setattr(sessions, "list_sessions", fake)
@@ -456,8 +501,24 @@ def test_rewind_milestones_card_lists_the_stored_milestones_of_the_period(db: Se
     assert not any(c["type"] == "milestones" for c in report.build(db, user, kind, p)["cards"])
     milestones.compute(db, user)
     card = next(c for c in report.build(db, user, kind, p)["cards"] if c["type"] == "milestones")
-    assert sorted(i["kind"] for i in card["items"]) == ["first_event", "plays_100", "top_day"]
+    assert sorted(i["kind"] for i in card["items"]) == [
+        "first_event",
+        "longest_session",
+        "plays_100",
+        "top_day",
+    ]
     assert card["first_artists"] == 1
+    first = next(i for i in card["items"] if i["kind"] == "first_event")
+    assert first["occurred_at"] == "2023-04-01T12:00:00+00:00" and first["track_id"] == str(song.id)
+    # one milestones card, stored as JSON: the year's finished Rewind and a historical Rewind saved from Time Machine
+    from sonara.services.timemachine import rewind as tm_rewind
+
+    stored = report.get(db, user, "2023")
+    assert stored["stored"] is True and [c["type"] for c in stored["cards"]].count("milestones") == 1
+    saved = tm_rewind.save(db, user, periods.resolve(db, history.scope(db, user), "year:2023"), "Card year")
+    db.flush()
+    db.expire_all()
+    assert [c["type"] for c in saved.data["cards"]].count("milestones") == 1
 
 
 # --- missing recordings ---------------------------------------------------------------------------------------------

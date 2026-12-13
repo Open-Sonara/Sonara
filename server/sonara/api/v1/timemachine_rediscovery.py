@@ -67,7 +67,7 @@ def timemachine_forgotten_recompute(db: DB, user: TMUser) -> TimeMachineJobAccep
     """Recompute your forgotten favorites now (a ``forgotten`` job; the active one when it's already queued)."""
     job = forgotten.recompute(db, user)
     if job is None:
-        raise ValidationFailed({"timemachine": ["Time Machine is turned off."]})
+        tc.refuse_off(db, user)
     return accepted(job)
 
 

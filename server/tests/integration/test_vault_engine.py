@@ -630,3 +630,37 @@ def test_a_large_listing_streams_in_bounded_memory(
     assert summary["lines"] == 100_000 and summary["categories"]["audio"]["bytes"] == 100_000 * 30_000_000
     assert sum(1 for _ in target.open(encoding="utf-8")) == 100_000
     assert peak < 64 * 1024 * 1024, f"the listing held {peak / 1024 / 1024:.0f} MB"
+
+
+def test_time_machine_images_are_kept_with_the_originals(db: Session, tmp_path: Path) -> None:
+    """Phase 41: the images of memories and life chapters (``<data dir>/timemachine/images``) are listed with the
+    kept originals, read from their folder, and a whole-server recovery puts them back where their rows point."""
+    from sonara.core.config import get_settings
+    from sonara.services.timemachine import images
+    from sonara.services.vault import engine_media
+
+    folder = images.images_dir() / str(uuid.uuid4())
+    folder.mkdir(parents=True)
+    (folder / "picture.webp").write_bytes(b"RIFF\x10\x00\x00\x00WEBPVP8 ")
+    try:
+        target = tmp_path / "listing.jsonl"
+        summary = engine_media.write_listing(db, target, engine_media.Selection(frozenset({"originals"})))
+        listed = [json.loads(line) for line in target.open(encoding="utf-8")]
+        [item] = [
+            i for i in listed if i.get("base") == "timemachine/images" and i["rel"].startswith(folder.name)
+        ]
+        assert (item["c"], item["t"], item["path"], item["size"]) == (
+            "originals",
+            "file",
+            f"timemachine/images/{folder.name}/picture.webp",
+            16,
+        )
+        assert summary["categories"]["originals"]["assets"] >= 1
+        found = engine_media.Sources(db, {"media": summary}).local_path(item)
+        assert found is not None and found.resolve() == (folder / "picture.webp").resolve()
+        # whole-server recovery writes "file" entries under the data folder by their path
+        assert (get_settings().data_dir / item["path"]).resolve() == (folder / "picture.webp").resolve()
+    finally:
+        for child in folder.iterdir():
+            child.unlink()
+        folder.rmdir()

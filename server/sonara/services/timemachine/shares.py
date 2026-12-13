@@ -5,7 +5,8 @@ own subject as a snapshot, redacted (NotFound for another person's). Kinds are `
 ``mix_snapshot``/``on_this_day``, BR ``artist_journey``, BE ``era``/``comparison``, BV ``rewind``, BP ``memory``).
 A snapshot names its subject in ``title`` and refers to library tracks with ``track_id`` (a dict with ``track_id`` and
 its ``title``/``artist``/``album``, or an ``items.Item.out()`` dict whose ``track`` has an ``id``), albums with
-``album_id`` and artists with ``artist_id``, so recipients see them through their own restrictions.
+``album_id`` and artists with ``artist_id`` (or a nested ``album``/``artist`` object with an ``id``, as Rewind's cards
+do), so recipients see them through their own restrictions.
 
 **Redactions** (true = removed; all true unless the person turns one off): ``exact_timestamps`` (dates and times
 read as months), ``notes`` (personal notes), ``chapter_names`` (life chapter names read "A life chapter"),
@@ -438,15 +439,22 @@ def recipient_out(db: Session, rows: list[TimeMachineShare]) -> list[dict[str, A
             for r in rows]  # fmt: skip
 
 
+_ENTITY_KINDS = ("track", "album", "artist")
+
+
+def _named(node: dict[str, Any], kind: str) -> list[Any]:
+    """The ids a snapshot object gives for ``kind``: its ``<kind>_id`` and the ``id`` of a nested ``<kind>`` object."""
+    nested = node.get(kind)
+    return [node.get(f"{kind}_id"), nested.get("id") if isinstance(nested, dict) else None]
+
+
 def _ids(node: Any, found: dict[str, set[uuid.UUID]]) -> None:
     if isinstance(node, dict):
-        nested = node.get("track")
-        for kind, value in (("track", node.get("track_id")), ("album", node.get("album_id")),
-                            ("artist", node.get("artist_id")),
-                            ("track", nested.get("id") if isinstance(nested, dict) else None)):  # fmt: skip
-            target = _uuid_or_none(value) if value else None
-            if target is not None:
-                found[kind].add(target)
+        for kind in _ENTITY_KINDS:
+            for value in _named(node, kind):
+                target = _uuid_or_none(value) if value else None
+                if target is not None:
+                    found[kind].add(target)
         for value in node.values():
             _ids(value, found)
     elif isinstance(node, list):
@@ -475,13 +483,10 @@ def _hidden_ids(db: Session, viewer: User, found: dict[str, set[uuid.UUID]]) -> 
 
 def _hide(node: Any, hidden: dict[str, set[uuid.UUID]], counter: list[int]) -> Any:
     if isinstance(node, dict):
-        for kind in ("track", "album", "artist"):
-            value = node.get(f"{kind}_id")
-            nested = node.get("track") if kind == "track" else None
-            ids = [value, nested.get("id") if isinstance(nested, dict) else None]
-            if any(v and _uuid_or_none(v) in hidden[kind] for v in ids):
+        for kind in _ENTITY_KINDS:
+            if any(v and _uuid_or_none(v) in hidden[kind] for v in _named(node, kind)):
                 counter[0] += 1
-                kept = {k: v for k, v in node.items() if k in ("position", "kind")
+                kept = {k: v for k, v in node.items() if k in ("position", "kind", "type")
                         or (isinstance(v, bool | int | float) and not k.endswith("_id"))}  # fmt: skip
                 return {**kept, "hidden": True, "label": HIDDEN_LABELS[kind]}
         return {k: _hide(v, hidden, counter) for k, v in node.items()}

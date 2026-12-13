@@ -176,7 +176,7 @@ def _rollup_label(db: Session, user: User, key: str) -> str | None:
     return _label(row[0], row[1]) if row is not None else None
 
 
-def _target(db: Session, user: User, values: dict[str, Any]) -> dict[str, Any]:
+def _target(db: Session, user: User, values: dict[str, Any], known: str | None = None) -> dict[str, Any]:
     from sonara.services.timemachine import approx
 
     kind = values.get("kind")
@@ -198,7 +198,7 @@ def _target(db: Session, user: User, values: dict[str, Any]) -> dict[str, Any]:
             key_kind, _ = keys.parse(key)
         except ValueError:
             raise ValidationFailed({"key": ["a recording key (t:, x: or s:)"]}) from None
-        label = _rollup_label(db, user, key)
+        label = _rollup_label(db, user, key) or known
         if key_kind == "t":
             track_id = keys.track_id(key)
             track = _visible(db, user, Track, track_id) if track_id is not None else None
@@ -244,14 +244,23 @@ def _changed(db: Session, user: User) -> None:
         events.coverage_updated(db, user.id, data_version=state.data_version, status=state.status)
 
 
-def create(db: Session, user: User, values: dict[str, Any]) -> tuple[TimeMachineExclusion, bool]:
+def create(
+    db: Session,
+    user: User,
+    values: dict[str, Any],
+    *,
+    known: tuple[str | None, str | None] | None = None,
+) -> tuple[TimeMachineExclusion, bool]:
     """Exclude a track, artist, album, recording (by key) or date range from Time Machine: ``(row, created)``. The
     same exclusion again returns the existing row (its ``reason`` updated). ValidationFailed for targets the person
-    can't see, unknown recordings or more than :data:`MAX_EXCLUSIONS`."""
+    can't see, unknown recordings or more than :data:`MAX_EXCLUSIONS`. ``known`` is the title and artist a row Time
+    Machine computed (a forgotten favorite, a missing recording) knows a recording by: its label when the rollups no
+    longer name the recording. A new exclusion, or a changed reason, clears the stored comparisons and sends
+    ``timemachine.coverage.updated``."""
     reason = values.get("reason") or "excluded"
     if reason not in registry.EXCLUSION_REASONS:
         raise ValidationFailed({"reason": [f"one of {', '.join(registry.EXCLUSION_REASONS)}"]})
-    found = _target(db, user, values)
+    found = _target(db, user, values, _label(*known) if known else None)
     stmt = select(TimeMachineExclusion).where(TimeMachineExclusion.user_id == user.id,
                                               TimeMachineExclusion.kind == found["kind"])  # fmt: skip
     for column in ("ref_id", "ref_key", "range_start", "range_end"):
@@ -260,9 +269,12 @@ def create(db: Session, user: User, values: dict[str, Any]) -> tuple[TimeMachine
         stmt = stmt.where(attr.is_(None) if value is None else attr == value)
     existing = db.scalar(stmt.limit(1))
     if existing is not None:
-        if existing.reason != reason:
+        if (
+            existing.reason != reason
+        ):  # what Time Machine leaves out changes ("missing_ignored" plays still count)
             existing.reason = reason
             db.flush()
+            _changed(db, user)
         return existing, False
     count = db.scalar(select(func.count()).select_from(TimeMachineExclusion)
                       .where(TimeMachineExclusion.user_id == user.id)) or 0  # fmt: skip

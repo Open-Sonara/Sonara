@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -136,9 +135,7 @@ def test_leap_days(db: Session) -> None:
     assert on_this_day.target_day(date(2024, 2, 29), 2020) == (date(2020, 2, 29), False)
 
 
-def test_what_else_happened_that_day_in_the_persons_time_zone(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_what_else_happened_that_day_in_the_persons_time_zone(db: Session) -> None:
     user = make_user(db, "cal", tz=WEST)
     fresh_artist = make_artist(db, "Newcomer")
     fresh = make_album(db, "Fresh", fresh_artist)
@@ -176,13 +173,9 @@ def test_what_else_happened_that_day_in_the_persons_time_zone(
     ])  # fmt: skip
     db.commit()
 
-    # without Milestones (its stub raises NotImplementedError) there are no first artists, and the answer says so
-    def unavailable(*args: Any, **kwargs: Any) -> Any:
-        raise NotImplementedError("built by the rediscovery area")
-
-    monkeypatch.setattr(milestones, "list_milestones", unavailable)
+    # before the milestones were computed there are no first artists
     found = collect(db, user, date(2024, 5, 10), window=0)
-    assert found["tz"] == WEST and found["milestones_available"] is False
+    assert found["tz"] == WEST and "milestones_available" not in found
     [year] = found["years"]
     assert year["date"] == "2023-05-10" and titles(year["exact"]) == ["Fresh One", "Old Two"]
     assert [a["title"] for a in year["albums"]] == ["Fresh"]  # "Old" was played before
@@ -197,23 +190,13 @@ def test_what_else_happened_that_day_in_the_persons_time_zone(
     ]
     assert [s["events"] for s in year["sessions"]] == [2] and year["sessions"][0]["day"] == "2023-05-10"
     assert year["artists"] == []
-    # with Milestones (a fake of BR's list_milestones): the artists first known that day
-    milestone = uuid.uuid4()
-    asked: list[tuple[Any, ...]] = []
-
-    def fake(db: Session, user: User, *, first: date | None = None, last: date | None = None,
-             kinds: Any = None) -> list[Any]:  # fmt: skip
-        asked.append((first, last, tuple(kinds or ())))
-        return (
-            [SimpleNamespace(id=milestone, subject_id=fresh_artist.id, precision="second")]
-            if first == day
-            else []
-        )
-
-    monkeypatch.setattr(milestones, "list_milestones", fake)
+    # with the milestones computed: the artists first known that day (in the person's time zone)
+    milestones.compute(db, user)
+    db.commit()
+    [first] = milestones.list_milestones(db, user, first=day, last=day, kinds=["first_artist"])
+    assert first.subject_id == fresh_artist.id
     found = collect(db, user, date(2024, 5, 10), window=0)
-    assert found["milestones_available"] is True and (day, day, ("first_artist",)) in asked
-    assert found["years"][0]["artists"] == [{"milestone_id": str(milestone), "artist_id": str(fresh_artist.id),
+    assert found["years"][0]["artists"] == [{"milestone_id": str(first.id), "artist_id": str(fresh_artist.id),
                                              "name": "Newcomer", "precision": "second"}]  # fmt: skip
 
 

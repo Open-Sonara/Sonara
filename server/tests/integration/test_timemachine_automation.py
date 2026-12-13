@@ -310,9 +310,13 @@ def test_the_daily_run_sends_memories_once_and_three_anniversaries_a_day(
     listener: tuple[User, Any],
 ) -> None:  # fmt: skip
     ana, song = listener
-    fakes.years = [{"year": 2021, "exact": [{"key": f"t:{song.id}"}], "nearby": []},
-                   {"year": 2016, "exact": [{"key": f"t:{song.id}"}, {"key": "s:" + "a" * 32}], "nearby": []},
-                   {"year": 2019, "exact": [], "nearby": [{"key": f"t:{song.id}"}]}]  # fmt: skip
+    fakes.years = [  # on_this_day.collect's shape: counts and the listed items of the exact date and nearby days
+        {"year": 2021, "exact": {"recordings": 1, "items": [{"key": f"t:{song.id}"}]}, "nearby": None},
+        {"year": 2016, "exact": {"recordings": 2, "items": [{"key": f"t:{song.id}"}, {"key": "s:" + "a" * 32}]},
+         "nearby": None},
+        {"year": 2019, "exact": {"recordings": 0, "items": []},
+         "nearby": {"recordings": 1, "items": [{"key": f"t:{song.id}"}]}},
+    ]  # fmt: skip
     first = milestone(db, ana, "first_event", datetime(2016, 6, 15, 18, tzinfo=UTC), subject_kind="track",
                       subject_key=f"t:{song.id}", subject_id=song.id)  # fmt: skip
     five = milestone(db, ana, "first_genre", datetime(2021, 6, 15, 18, tzinfo=UTC), subject_kind="genre")
@@ -521,7 +525,10 @@ def test_the_tick_queues_the_daily_run_at_the_notify_hour_outside_quiet_hours(
     assert jobs.tick(db, now=at(9, day=16))["daily"] == 0
     db.commit()
     assert db.get(TimeMachineState, ana.id).last_daily_on == DAY  # type: ignore[union-attr]
-    assert run_jobs_inline(dispatched) == ["completed"]  # other builders' steps answer "not available" here
+    assert set(run_jobs_inline(dispatched)) == {"completed"}  # the run, and what the real steps queued
+    assert daily_jobs(db)[0].status == "completed"
+    assert sorted(j.kind for j in db.scalars(select(TimeMachineJob))) == ["daily", "forgotten", "milestones",
+                                                                          "missing"]  # fmt: skip
     # a notify hour inside the quiet hours: the run waits for their end
     set_prefs(db, ana, notify_hour=7, quiet_hours={"enabled": True, "start": "06:00", "end": "08:30"})
     assert jobs.tick(db, now=at(7, day=16))["daily"] == 0

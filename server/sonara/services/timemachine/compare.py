@@ -186,6 +186,13 @@ def _share(
             dim["values"] = [
                 {k: v for k, v in value.items() if k != "minutes_per_day"} for value in dim["values"]
             ]
+        if name in ("artists", "albums"):  # library ids by the key recipients' restrictions are checked by
+            id_key = "artist_id" if name == "artists" else "album_id"
+            dim["items"] = [{**i, id_key: i.get("key")} for i in dim.get("items", [])]
+            dim["differences"] = [{**d, "rising": [{**m, id_key: m.get("key")} for m in d.get("rising", [])],
+                                   "falling": [{**m, id_key: m.get("key")} for m in d.get("falling", [])]}
+                                  for d in dim.get("differences", [])]  # fmt: skip
+            dim["trends"] = [{**t, id_key: t.get("key")} for t in dim.get("trends", [])]
         if name == "recordings":
             dim["items"] = [{"key": i.get("key"), "track_id": (i.get("track") or {}).get("id"),
                              "title": (i.get("track") or {}).get("title") or (i.get("reference") or {}).get("title"),

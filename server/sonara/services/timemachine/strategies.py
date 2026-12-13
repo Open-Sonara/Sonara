@@ -484,13 +484,15 @@ def _forgotten(ctx: Context, *, keys: list[str] | None = None) -> list[Cand]:
 
 
 def _stored_forgotten(ctx: Context, keys: list[str] | None) -> list[Cand] | None:
-    """The stored candidates played in the spans, by score; None until Forgotten Favorites is available."""
-    from sonara.services.timemachine import forgotten
+    """The stored candidates played in the spans, by score. Forgotten Favorites is computed now when it never was and
+    the history is small (``forgotten.ensure``); None while it has never been computed (its job is queued: the
+    thresholds apply meanwhile). Computed and none found: none."""
+    from sonara.services.timemachine import forgotten, rediscovery
 
-    try:
-        stored = forgotten.candidates(ctx.db, ctx.user, limit=MAX_TRACKS)
-    except NotImplementedError:
+    forgotten.ensure(ctx.db, ctx.user, ctx.sc)
+    if rediscovery.last_run(ctx.db, ctx.user.id, "forgotten") is None:
         return None
+    stored = forgotten.candidates(ctx.db, ctx.user, limit=MAX_TRACKS)
     wanted = set(keys) if keys is not None else None
     stored = [s for s in stored if not ctx.sc.exclusions.excludes_key(s.recording_key)
               and (wanted is None or s.recording_key in wanted)]  # fmt: skip
@@ -672,17 +674,12 @@ def _on_this_day(ctx: Context) -> Iterator[Cand]:
 
 def _recommended(ctx: Context, mode: str, *, limit: int) -> list[Cand]:
     """Suggestions for the periods from nostalgia recommendations (``recommend.for_period``), labeled as
-    suggestions. None (with a note) until that area is available."""
+    suggestions."""
     from sonara.services.timemachine import recommend
 
     out: list[Cand] = []
     for period in ctx.periods:
-        try:
-            rows = recommend.for_period(ctx.db, ctx.user, period, mode, limit=limit)
-        except NotImplementedError:
-            ctx.note("recommendations_unavailable", "Suggestions aren't available in this version yet.")
-            return []
-        for row in rows:
+        for row in recommend.for_period(ctx.db, ctx.user, period, mode, limit=limit):
             out.append(_from_row(row))
     return out
 

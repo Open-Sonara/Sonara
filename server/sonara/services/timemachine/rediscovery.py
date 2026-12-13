@@ -261,17 +261,24 @@ def hidden_tracks(db: Session, sc: HistoryScope, track_ids: Iterable[uuid.UUID |
 # --- exclusions -----------------------------------------------------------------------------------------------------
 
 
-def add_exclusion(db: Session, user: User, key: str, reason: str) -> TimeMachineExclusion:
+def add_exclusion(
+    db: Session, user: User, key: str, reason: str, *, title: str | None = None, artist: str | None = None
+) -> TimeMachineExclusion:
     """Keep the recording ``key`` out (an exclusion of kind ``recording`` with ``reason`` ``excluded`` or
-    ``missing_ignored``); the existing one when it's there. BP's exclusions API lists and deletes them."""
+    ``missing_ignored``) through BP's exclusions (``exclusions.create``: the label saved, the stored comparisons
+    cleared, ``timemachine.coverage.updated`` sent); ``title`` and ``artist`` are what the computed row knows the
+    recording by. The existing one when it's there: a recording excluded from Time Machine stays excluded when it is
+    also ignored in Missing recordings."""
+    from sonara.services.timemachine import exclusions
+
     if reason not in registry.EXCLUSION_REASONS:
         raise ValueError(f"unknown exclusion reason {reason!r}")
-    existing = db.scalar(select(TimeMachineExclusion).where(
-        TimeMachineExclusion.user_id == user.id, TimeMachineExclusion.kind == "recording",
-        TimeMachineExclusion.ref_key == key, TimeMachineExclusion.reason == reason))  # fmt: skip
-    if existing is not None:
-        return existing
-    row = TimeMachineExclusion(user_id=user.id, kind="recording", ref_key=key, reason=reason)
-    db.add(row)
-    db.flush()
+    if reason == "missing_ignored":
+        excluded = db.scalar(select(TimeMachineExclusion).where(
+            TimeMachineExclusion.user_id == user.id, TimeMachineExclusion.kind == "recording",
+            TimeMachineExclusion.ref_key == key, TimeMachineExclusion.reason == "excluded"))  # fmt: skip
+        if excluded is not None:
+            return excluded
+    row, _ = exclusions.create(db, user, {"kind": "recording", "key": key, "reason": reason},
+                               known=(title, artist))  # fmt: skip
     return row

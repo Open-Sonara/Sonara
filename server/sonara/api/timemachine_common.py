@@ -5,16 +5,18 @@ encoder. Foundation-owned; builders import, never edit.
 Every Time Machine route needs ``library.stream`` and acts on the caller's own data (another person's ids answer
 404: services check ownership). :data:`TMUser` also refuses with 409 ``timemachine_disabled`` while Time Machine is
 off for the server (settings ``timemachine.enabled``) or for the person (preference ``timemachine.enabled``);
-:data:`TMSettingsUser` (only the preferences routes) answers either way. API keys reach ``/timemachine`` read-only
-with the ``statistics:read`` scope (``services/api_keys.py``); images and shares are refused to keys. Demo guests
-may read and keep personal content (uploads and shares use the demo features ``uploads`` and ``public_sharing``).
+:data:`TMSettingsUser` (the preferences routes, ``DELETE /timemachine/data`` and the owner's own shares: list, open,
+revoke) answers either way. API keys reach ``/timemachine`` read-only with the ``statistics:read`` scope
+(``services/api_keys.py``); images, shares, Shared with me, playlist versions and the historical library's recovery
+points are refused to keys. Demo guests may read and keep personal content (uploads and shares use the demo features
+``uploads`` and ``public_sharing``).
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
-from typing import Annotated, Any, cast
+from datetime import UTC, datetime
+from typing import Annotated, Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.encoders import jsonable_encoder
@@ -39,6 +41,12 @@ def check_enabled(db: Any, user: User) -> None:
         raise TimeMachineDisabled(SERVER_OFF, details={"reason": "server"})
     if not preferences.enabled_for(db, user):
         raise TimeMachineDisabled(PERSON_OFF, details={"reason": "person"})
+
+
+def refuse_off(db: Any, user: User) -> NoReturn:
+    """A job couldn't be queued because Time Machine was turned off meanwhile: 409 ``timemachine_disabled``."""
+    check_enabled(db, user)
+    raise TimeMachineDisabled(SERVER_OFF, details={"reason": "server"})
 
 
 def _active_user(db: DB, user: Annotated[User, Depends(require("library.stream"))]) -> User:
@@ -75,14 +83,20 @@ def period_list(db: Any, sc: HistoryScope, specs: str) -> list[Period]:
     return periods.resolve_many(db, sc, specs)
 
 
+def _utc(value: datetime) -> str:
+    """A time in UTC with a ``Z`` (as :data:`~sonara.schemas.common.UTCDateTime` writes it); a naive time is UTC."""
+    moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return moment.isoformat().replace("+00:00", "Z")
+
+
 def out(value: Any) -> Any:
-    """A service result (dicts, dataclasses, lists of them) as JSON-ready data."""
-    return jsonable_encoder(value)
+    """A service result (dicts, dataclasses, lists of them) as JSON-ready data; times are written in UTC."""
+    return jsonable_encoder(value, custom_encoder={datetime: _utc})
 
 
 def obj(value: Any) -> dict[str, Any]:
     """:func:`out` for a result that encodes to a JSON object (a route's answer)."""
-    return cast(dict[str, Any], jsonable_encoder(value))
+    return cast(dict[str, Any], out(value))
 
 
 def job_out(job: TimeMachineJob) -> TimeMachineJobOut:

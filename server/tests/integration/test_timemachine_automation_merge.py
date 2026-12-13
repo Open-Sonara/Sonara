@@ -1,7 +1,5 @@
-"""Sonara Time Machine automation against the other builders' real functions (Phase 41, builder BA). Each test
-skips while a function it needs is still a stub (``NotImplementedError``: its builder's work isn't merged) and runs
-as soon as it is: the daily run with BM's On This Day and BR's milestones and rediscovery, and the Flow actions with
-BM's soundtracks, playlists and equivalents."""
+"""Sonara Time Machine automation against the other areas' real functions (Phase 41): the daily run with the real On
+This Day, milestones and rediscovery, and the Flow actions with the real soundtracks, playlists and equivalents."""
 
 from __future__ import annotations
 
@@ -15,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from sonara.models import TimeMachineJob, TimeMachineMixSnapshot, User
 from sonara.services import hooks
-from sonara.services.timemachine import jobs
+from sonara.services.timemachine import jobs, milestones
 from tests.helpers import ApiClient, complete_setup
 from tests.integration.flow_action_helpers import one_action
 from tests.timemachine_helpers import (
@@ -35,12 +33,6 @@ Dispatched = list[tuple[str, dict[str, Any]]]
 DAY = date(2026, 6, 15)
 
 
-def needs(result: dict[str, Any], *steps: str) -> None:
-    for step in steps:
-        if result.get(step) == {"status": "not_available"}:
-            pytest.skip(f"the daily run's {step} step needs another builder's work (not merged yet)")
-
-
 def test_the_daily_run_with_the_real_on_this_day_and_milestones(
     db: Session, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -54,7 +46,9 @@ def test_the_daily_run_with_the_real_on_this_day_and_milestones(
                           Play(datetime(2026, 6, 1, 18, tzinfo=UTC), song)])  # fmt: skip
     rebuild_now(db, ana, now=datetime(2026, 6, 15, 19, tzinfo=UTC))
     set_prefs(db, ana, notifications=True)
-    run_jobs_inline(dispatched)  # whatever the rebuild queued (milestones, once BR's job exists)
+    run_jobs_inline(dispatched)  # whatever the rebuild queued
+    milestones.compute(db, ana)  # the first known listen, ten years before the run's date
+    db.commit()
     seen.clear()
     job = jobs.create(db, "daily", user_id=ana.id, job_key=f"daily:{ana.id}", origin="system",
                       params={"date": DAY.isoformat(), "previous": None})  # fmt: skip
@@ -65,13 +59,16 @@ def test_the_daily_run_with_the_real_on_this_day_and_milestones(
     assert done is not None
     result = dict(done.result or {})
     assert {"status": "failed"} not in result.values(), result
-    needs(result, "on_this_day")
     assert result["on_this_day"] == {"years": 1, "recordings": 1}
     available = [p for name, p in seen if name == "timemachine.memory_available"]
     assert available == [{"date": "2026-06-15", "years": [2016], "recordings": 1}]
-    needs(result, "anniversaries", "rediscovered")
     reached = [p for name, p in seen if name == "timemachine.anniversary_reached"]
-    assert len(reached) <= 3 and all(p["years"] == 10 for p in reached)
+    assert 1 <= len(reached) <= 3 and all(p["years"] == 10 for p in reached)
+    assert reached[0]["kind"] == "first_event" and reached[0]["date"] == "2016-06-15"
+    assert isinstance(result["rediscovered"]["rediscovered"], int) and result["refresh"] == {
+        "refreshed": 0,
+        "failed": 0,
+    }
 
 
 @pytest.fixture
@@ -81,8 +78,6 @@ def admin(client: TestClient) -> ApiClient:
 
 def act(api: ApiClient, dispatched: Dispatched, type_name: str, **config: Any) -> dict[str, Any]:
     step = one_action(api, dispatched, type_name, **config)
-    if step["state"] == "failed" and step["error"]["code"] == "unavailable":
-        pytest.skip(f"{type_name} needs another builder's work (not merged yet)")
     assert step["state"] in ("completed", "waiting"), step
     return step
 
@@ -98,12 +93,12 @@ def test_flow_soundtracks_with_the_real_generator(
                            for n, song in enumerate(songs) for _ in range(n + 1)])  # fmt: skip
     step = act(admin, dispatched, "action.timemachine.generate_soundtrack", strategy="most_played",
                periods="year:2016", max_tracks=5, save=True, wait=True)  # fmt: skip
-    if step["state"] == "waiting":
-        run_jobs_inline(dispatched)
-        pytest.skip("the soundtrack ran as a job: covered by the job-waiting test with a fake")
+    assert step["state"] == "completed", step  # one month of history: generated inline
     out = step["output"]
     snapshot = db.get(TimeMachineMixSnapshot, out["snapshot_id"])
     assert snapshot is not None and snapshot.user_id == user.id and out["playlist_id"]
+    assert {k: out["counts"][k] for k in ("added", "unmatched", "skipped")} == {"added": 5, "unmatched": 0,
+                                                                                "skipped": 0}  # fmt: skip
     equivalent = act(admin, dispatched, "condition.timemachine.has_equivalent", recording=f"t:{songs[0].id}")
     assert equivalent["output"]["result"] is True and equivalent["output"]["track_id"] == str(songs[0].id)
     # an artist's journey through the whole history (no periods): the Artist Anniversary template relies on it

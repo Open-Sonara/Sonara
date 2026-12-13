@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import TimeMachineForgotten, TrackArtist, User
+from sonara.models import Composition, RecordingRelationship, TimeMachineForgotten, TrackArtist, User
 from tests.helpers import ApiClient, complete_setup, login
 from tests.timemachine_helpers import (
     PASSWORD,
@@ -157,6 +157,41 @@ def test_missing_recordings_routes(people: dict[str, Any], db: Session) -> None:
     assert wished.json()["wishlist"]["status"] in ("interested", "added")
     assert admin.post(f"{TM}/missing-recordings/{key}/ignore").json()["ignored"] is True
     assert admin.get(f"{TM}/missing-recordings").json()["total"] == 0
+    # written through the exclusions API: listed there with its label, and its plays still count
+    [ignored] = admin.get(f"{TM}/exclusions", params={"reason": "missing_ignored"}).json()["items"]
+    assert (ignored["kind"], ignored["key"], ignored["label"]) == ("recording", key, "Gone — Alpha")
+    assert admin.get(f"{TM}/exclusions", params={"reason": "excluded"}).json()["items"] == []
+
+
+def test_approving_an_alternative_from_the_missing_list(people: dict[str, Any], db: Session) -> None:
+    """The ``approve_alternative`` action posts its body to the substitutions route as it is, and the version it
+    names is one the substitutions accept."""
+    admin: ApiClient = people["admin"]
+    owner = people["owner"]
+    cover = make_track(db, "Song (Live)", artist="Gamma")
+    original = make_track(db, "Song", artist="Gamma")
+    work = Composition(title="Song", title_normalized="song")
+    db.add(work)
+    db.flush()
+    for track in (cover, original):
+        db.add(RecordingRelationship(track_id=track.id, kind="recording_of", composition_id=work.id,
+                                     status="confirmed"))  # fmt: skip
+    seed_events(db, owner, [Play(at(2019, 5, 1), cover)])
+    cover.available = False
+    db.commit()
+    key = f"t:{cover.id}"
+    [item] = [i for i in admin.get(f"{TM}/missing-recordings").json()["items"] if i["key"] == key]
+    assert item["missing"]["reason"] == "version_missing"
+    [action] = [a for a in item["actions"] if a["action"] == "approve_alternative"]
+    assert action["method"] == "POST" and action["body"] == {
+        "recording_key": key,
+        "track_id": str(original.id),
+    }
+    made = admin.post(API + action["path"], json=action["body"])
+    assert made.status_code == 201, made.text
+    assert made.json()["track_id"] == str(original.id) and made.json()["approved_at"].endswith("Z")
+    listed = admin.get(f"{TM}/substitutions").json()["items"]
+    assert [(s["recording_key"], s["track"]["id"]) for s in listed] == [(key, str(original.id))]
 
 
 def test_artists_and_journeys(people: dict[str, Any], db: Session) -> None:

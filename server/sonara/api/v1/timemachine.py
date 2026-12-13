@@ -31,7 +31,7 @@ from sonara.api.timemachine_common import (
     timemachine_router,
     visible_job,
 )
-from sonara.core.errors import BadRequest, ValidationFailed
+from sonara.core.errors import BadRequest
 from sonara.models import TimeMachineJob
 from sonara.schemas.timemachine import (
     TimeMachineJobAccepted,
@@ -186,5 +186,5 @@ def timemachine_rebuild(db: DB, user: TMUser) -> TimeMachineJobAccepted:
     raw events until each month is rebuilt)."""
     job = aggregates.request_full_rebuild(db, user.id, actor_id=user.id)
     if job is None:
-        raise ValidationFailed({"timemachine": ["Time Machine is turned off."]})
+        tc.refuse_off(db, user)
     return accepted(job)

@@ -36,7 +36,16 @@ from sonara.models import (
     VaultRevision,
 )
 from sonara.services import hooks
-from sonara.services.timemachine import events, forgotten, items, mixes, presets, recommend, strategies
+from sonara.services.timemachine import (
+    events,
+    forgotten,
+    items,
+    mixes,
+    presets,
+    recommend,
+    rediscovery,
+    strategies,
+)
 from tests.timemachine_helpers import (
     Play,
     forget_rollups,
@@ -71,11 +80,6 @@ def lib(db: Session) -> dict[str, Any]:
     seed_events(db, user, plays)
     rebuild_now(db, user)
     return {"user": user, "tracks": tracks, "artists": artists, "albums": albums}
-
-
-def unavailable(*args: Any, **kwargs: Any) -> Any:
-    """Another area's function as its stub answers before that area is merged."""
-    raise NotImplementedError("built by another area")
 
 
 def snap_of(result: Any) -> TimeMachineMixSnapshot:
@@ -289,11 +293,13 @@ def test_forgotten_favorites_use_the_stored_candidates_then_thresholds(
     plays += [Play(at(2018, 3, 1 + n), recent) for n in range(12)] + [Play(today - timedelta(days=3), recent)]
     seed_events(db, user, plays)
     rebuild_now(db, user)
-    # until Forgotten Favorites is there (its stub raises NotImplementedError), the thresholds apply (min 10 plays,
-    # a year since the last)
-    monkeypatch.setattr(forgotten, "candidates", unavailable)
+    # never computed for a large history: its computation is queued and the thresholds apply meanwhile (min 10
+    # plays, a year since the last)
+    monkeypatch.setattr(rediscovery, "small_history", lambda db, user_id: False)
     snap = snap_of(mixes.generate(db, user, {"strategy": "forgotten_favorites", "periods": ["year:2018"]}))
     assert keys_of(db, snap) == [t(loved)]
+    assert rediscovery.active_job(db, "forgotten", user.id) is not None
+    assert rediscovery.last_run(db, user.id, "forgotten") is None
     lower = snap_of(mixes.generate(db, user, {"strategy": "forgotten_favorites", "periods": ["year:2018"],
                                               "forgotten": {"min_plays": 5}}))  # fmt: skip
     assert keys_of(db, lower) == [t(loved), t(liked)]
@@ -301,7 +307,17 @@ def test_forgotten_favorites_use_the_stored_candidates_then_thresholds(
                                               "forgotten": {"min_plays": 5}}))  # fmt: skip
     assert keys_of(db, again) == [t(recent)]
     assert entries_of(db, again)[0].evidence["reason"] == "rediscovered"
-    # with Forgotten Favorites there, its stored candidates (by score; dismissed ones never) are used
+    # once computed, Forgotten Favorites' stored candidates are used: the page and the soundtrack agree
+    forgotten.compute(db, user)
+    computed = snap_of(
+        mixes.generate(db, user, {"strategy": "forgotten_favorites", "periods": ["year:2018"]})
+    )
+    assert keys_of(db, computed) == [t(loved)] and entries_of(db, computed)[0].evidence["forgotten_id"]
+    # computed and none left (dismissed): none, never the thresholds again
+    forgotten.dismiss(db, user, t(loved))
+    none = mixes.generate(db, user, {"strategy": "forgotten_favorites", "periods": ["year:2018"]})
+    assert keys_of(db, snap_of(none)) == []
+    # stored candidates by score (dismissed ones never), uncertain ones flagged
     rows = [TimeMachineForgotten(id=uuid.uuid4(), user_id=user.id, recording_key=t(liked), track_id=liked.id,
                                  score=0.9, uncertain=True),
             TimeMachineForgotten(id=uuid.uuid4(), user_id=user.id, recording_key=t(loved), track_id=loved.id,
@@ -323,11 +339,6 @@ def test_recommendations_are_labeled_suggestions_from_the_eras_area(
         "max_tracks": 10,
         "include_recommendations": True,
     }
-    # until the eras area's suggestions are there (its stub raises NotImplementedError): none, and a note says so
-    monkeypatch.setattr(recommend, "for_period", unavailable)
-    snap = snap_of(mixes.generate(db, user, config))
-    assert snap.counts["recommendations"] == 0 and len(keys_of(db, snap)) == 10
-    assert any(n["code"] == "recommendations_unavailable" for n in snap.coverage["notes"])
     suggestion = make_track(db, "Suggested", artist="New Artist")
     seen: list[str] = []
 

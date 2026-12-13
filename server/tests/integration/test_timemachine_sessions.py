@@ -90,6 +90,40 @@ def test_sessions_split_on_gaps_sources_and_devices(db: Session) -> None:
         sessions.get(db, scope(db, user), day_only)
 
 
+def test_a_memory_refers_to_a_real_session(db: Session) -> None:
+    """BP's session references read this module's sessions (``sessions.get(db, sc, id, gap_min=)``): the day, times,
+    counts and the sources by name are kept with the reference and in its share."""
+    from sonara.services.timemachine import memories, refs
+
+    user = make_user(db, "ana", tz="UTC")
+    a, b = make_track(db, "Alpha"), make_track(db, "Beta")
+    ids = seed_events(
+        db, user, [Play(at(10, 0), a, played_ms=3 * MIN), Play(at(10, 5), b, played_ms=3 * MIN)]
+    )
+    memory = memories.create(db, user, {"title": "Morning", "refs": [{"kind": "session", "id": str(ids[0])}]})
+    db.commit()
+    [ref] = refs.load(db, user, "memory", [memory.id])[memory.id]
+    assert ref["kind"] == "session" and ref["status"] == "available"
+    data = ref["data"]
+    assert (data["day"], data["start"], data["end"]) == (
+        "2021-03-01",
+        at(10, 0).isoformat(),
+        at(10, 8).isoformat(),
+    )
+    assert (data["plays"], data["listened_ms"], data["approximate"], data["gap_min"]) == (
+        2,
+        6 * MIN,
+        False,
+        30,
+    )
+    assert data["sources"] == ["Played in Sonara"] and data["reconstructed"] is True
+    shared = refs.share_out(ref, {"exact_timestamps": False, "durations": False, "source_names": False})
+    assert shared is not None and shared["sources"] == ["Played in Sonara"] and shared["plays"] == 2
+    # a gap that doesn't start a session there: refused like any session that isn't one
+    with pytest.raises(ValidationFailed):
+        memories.create(db, user, {"title": "No", "refs": [{"kind": "session", "id": str(ids[1])}]})
+
+
 def test_unknown_durations_minutes_and_end_times_are_approximate(db: Session) -> None:
     user = make_user(db, "ben", tz="UTC")
     a = make_track(db, "Alpha")

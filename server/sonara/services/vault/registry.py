@@ -136,7 +136,8 @@ CATEGORIES: dict[str, Category] = {
         Category("videos", "Music videos", "Music video files and uploads (captions are in the database).",
                  media=True),
         Category("originals", "Kept originals", "The inbox quarantine, the duplicates backup folder and the "
-                 "compilations archive (copies of originals only).", media=True),
+                 "compilations archive (copies of originals only), and the images added to Time Machine memories "
+                 "and life chapters.", media=True),
         Category("extensions", "Extensions", "Installed module and theme files (registry downloads can be fetched "
                  "again; local uploads can't).", media=True),
     )

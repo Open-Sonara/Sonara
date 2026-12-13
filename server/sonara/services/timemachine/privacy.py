@@ -6,15 +6,16 @@
   (without the snapshots), soundtrack definitions, approved substitutions and dismissed forgotten favorites.
 * ``DELETE /timemachine/data`` → the ``delete_data`` job (:func:`delete_all`): every Time Machine row of the person
   (memories, chapters, references, images and their files, listening eras and analyses, soundtracks and their
-  snapshots, milestones, forgotten favorites, comparisons, shares they made, exclusions, approved substitutions, the
-  notification ledger, rollups and state) and their other finished Time Machine jobs. Preferences stay, so do
+  snapshots, milestones, forgotten favorites, the missing-recordings list and the computation markers
+  (``timemachine_runs``), comparisons, shares they made, exclusions, approved substitutions, the notification ledger,
+  rollups and state) and their other finished Time Machine jobs. Preferences stay, so do
   playlists saved from soundtracks (ordinary playlists) and the listening history itself. Recorded as a Vault
   deletion (``timemachine_data``) so restoring an older backup deletes it again. The job runs even while Time
   Machine is off.
 * :func:`history_deleted` — listening history was deleted (``privacy._delete_history``, or Vault re-applying that
   deletion): besides the rollups (``aggregates.forget``), what Time Machine derived from it goes: milestones (all, or
   those from ``since`` on), forgotten-favorite candidates (dismissed ones stay dismissed, their evidence cleared),
-  comparison caches, era analyses and proposed listening eras (eras the person accepted, edited or made stay; their
+  the missing-recordings list and the computation markers (the next read computes them again), comparison caches, era analyses and proposed listening eras (eras the person accepted, edited or made stay; their
   measured signals are cleared when everything was deleted). What the person wrote stays; a reference to a session
   that is gone reads "No longer in your history". Saved soundtracks keep their entries, like stored Rewind reports.
 """
@@ -43,10 +44,12 @@ from sonara.models import (
     TimeMachineLedger,
     TimeMachineMemory,
     TimeMachineMilestone,
+    TimeMachineMissing,
     TimeMachineMix,
     TimeMachineMixSnapshot,
     TimeMachineMonth,
     TimeMachineRef,
+    TimeMachineRun,
     TimeMachineShare,
     TimeMachineState,
     TimeMachineSubstitution,
@@ -215,6 +218,8 @@ def delete_all(db: Session, user_id: uuid.UUID, *, before: datetime | None = Non
         ("ledger", TimeMachineLedger, TimeMachineLedger.created_at),
         ("forgotten", TimeMachineForgotten, TimeMachineForgotten.computed_at),
         ("milestones", TimeMachineMilestone, TimeMachineMilestone.created_at),
+        ("missing", TimeMachineMissing, TimeMachineMissing.computed_at),
+        ("runs", TimeMachineRun, TimeMachineRun.computed_at),
         ("comparisons", TimeMachineComparison, TimeMachineComparison.created_at),
         ("eras", TimeMachineEra, TimeMachineEra.created_at),
         ("era_analyses", TimeMachineEraAnalysis, TimeMachineEraAnalysis.created_at),
@@ -308,6 +313,10 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
         TimeMachineForgotten.user_id == user_id, TimeMachineForgotten.state == "dismissed",
     ).values(evidence={}, score=0, uncertain=False, uncertain_reason=None)
         .execution_options(synchronize_session=False)))  # fmt: skip
+    counts["missing"] = _count(
+        db.execute(delete(TimeMachineMissing).where(TimeMachineMissing.user_id == user_id))
+    )
+    counts["runs"] = _count(db.execute(delete(TimeMachineRun).where(TimeMachineRun.user_id == user_id)))
     counts["comparisons"] = _count(db.execute(delete(TimeMachineComparison)
                                               .where(TimeMachineComparison.user_id == user_id)))  # fmt: skip
     counts["eras"] = _count(db.execute(delete(TimeMachineEra).where(

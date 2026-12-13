@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -61,9 +60,7 @@ def _generate(api: ApiClient, period: str) -> Any:
     return api.post(f"{TM}/rewind/generate", json={"period": period})
 
 
-def test_generate_titles_coverage_and_provenance(
-    ana: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_generate_titles_coverage_and_provenance(ana: dict[str, Any], db: Session) -> None:
     api: ApiClient = ana["api"]
     r = _generate(api, "month:2025-03")
     assert r.status_code == 200, r.text
@@ -88,16 +85,17 @@ def test_generate_titles_coverage_and_provenance(
     assert api.put(f"{API}/me/history/imported", json={"timemachine": False}).status_code == 200
     assert _generate(api, "month:2025-03").json()["totals"]["plays"] == 10
 
-    # once Time Machine's milestones exist, the card lists those of the period
+    # once Time Machine's milestones exist, one card lists those of the period (Time Machine's own card)
     from sonara.services.timemachine import milestones
 
-    found = [SimpleNamespace(id=uuid.uuid4(), kind="plays_100", label="Your 100th play",
-                             occurred_at=datetime(2025, 3, 5, tzinfo=UTC), precision="second")]  # fmt: skip
-    seen: list[Any] = []
-    monkeypatch.setattr(milestones, "list_milestones", lambda db, user, **kw: seen.append(kw) or found)
-    card = next(c for c in _generate(api, "month:2025-03").json()["cards"] if c["type"] == "milestones")
-    assert card["items"][0]["label"] == "Your 100th play" and card["count"] == 1
-    assert str(seen[0]["first"]) == "2025-03-01" and str(seen[0]["last"]) == "2025-03-31"
+    milestones.compute(db, ana["user"])
+    db.commit()
+    cards = _generate(api, "month:2025-03").json()["cards"]
+    [card] = [c for c in cards if c["type"] == "milestones"]
+    assert card["title"] == "Milestones" and card["first_artists"] == 1
+    first = next(i for i in card["items"] if i["kind"] == "first_event")
+    assert first["day"] == "2025-03-01" and first["occurred_at"].startswith("2025-03-01T")
+    assert not [c for c in _generate(api, "month:2025-04").json()["cards"] if c["type"] == "milestones"]
 
 
 def test_decades_and_long_periods_run_as_jobs(

@@ -166,7 +166,10 @@ def _session(db: Session, user: User, index: int, item: dict[str, Any]) -> tuple
     except NotFound:
         raise _bad(index, "session not found") from None
     data = jsonable_encoder({k: found.get(k) for k in ("day", "start", "end", "approximate", "plays", "listened_ms",
-                                                       "unknown_durations", "sources")})  # fmt: skip
+                                                       "unknown_durations")})  # fmt: skip
+    # the sources by name, as they read then ("Played in Sonara", an imported source's name)
+    data["sources"] = [str(s.get("name") or s.get("key")) if isinstance(s, dict) else str(s)
+                       for s in found.get("sources") or []]  # fmt: skip
     data["gap_min"] = gap
     return "session", event_id, None, data
 
