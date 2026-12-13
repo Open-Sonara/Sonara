@@ -290,6 +290,17 @@ Backups, versioning and recovery for the whole server, in the Vault center (`/va
 - Whole-server recovery from the command line without Sonara's database, and recovery mode until an administrator approves going back to normal.
 - Reports, notifications with digests, Flow conditions and actions, sixteen automation templates and `vault.*` events for modules.
 
+## Phase 41 — Sonara Time Machine (§56)
+Your own listening explored through the years, in the Time Machine center (`/time-machine`), over the listening history Sonara and Migration already keep: past periods and their statistics, a timeline, On This Day, historical soundtracks, sessions, rediscovery, listening eras, taste evolution, life chapters and memories, and historical playlists, library and Rewind. Released in 1.13.0.
+- Daily and monthly summaries of each person's history, counted in the background and kept in step with imports, merges, deletions and time zone changes, and coverage on every answer (sources, gaps, pauses, imported totals), so missing history never reads as silence.
+- Periods from a day to a decade, seasons, "years ago", eras and life chapters; period statistics, a timeline from years down to a day's hours, On This Day, and listening sessions rebuilt from plays.
+- Historical soundtracks with eleven strategies, seeds, frozen snapshots, dynamic playlists and ten presets; the exact recording or a version the person approved, never a collapsed version.
+- Forgotten favorites, milestones and first known listens, artist journeys, and missing recordings with the actions a person may take.
+- Listening eras found and named from measured listening only, taste evolution across periods, and nostalgia suggestions labelled as suggestions.
+- Life chapters and memories with approximate dates, references and private images; exclusions, the export, and deleting Time Machine data so that it stays deleted after a Vault restore.
+- Historical playlists and library from Vault's revisions and recovery points, and Historical Rewind for any period up to ten years.
+- Sharing with people and roles on the same server, with previews and redactions; a daily run, opt-in notifications with quiet hours, Flow conditions and actions, eleven automation templates and `timemachine.*` events for modules.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
