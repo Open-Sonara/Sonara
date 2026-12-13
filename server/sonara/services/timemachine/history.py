@@ -19,6 +19,7 @@ tracks, albums or artists leave restricted ones out and count them (``hidden``).
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
@@ -185,8 +186,16 @@ class HistoryScope:
 
     @property
     def cache_key(self) -> str:
-        """Part of every cache key over this person's history."""
-        return f"{self.user_id}:{self.tz}:{self.data_version}:{registry.ALGORITHM_VERSIONS['aggregate']}"
+        """Part of every cache key over this person's history. Besides the data version (moved on by each build), it
+        holds what changes as soon as history does, before the next build: the months waiting to be counted again
+        (an import, a merge or a deletion marks them) and the watermark (a full recount drops it)."""
+        through = self.complete_through.isoformat() if self.complete_through is not None else "-"
+        dirty = (hashlib.sha256(",".join(sorted(m.isoformat() for m in self.dirty)).encode()).hexdigest()[:16]
+                 if self.dirty else "-")  # fmt: skip
+        return (
+            f"{self.user_id}:{self.tz}:{self.data_version}:{registry.ALGORITHM_VERSIONS['aggregate']}:"
+            f"{through}:{dirty}"
+        )
 
 
 def scope(db: Session, user: User, *, ensure: bool = True, now: datetime | None = None) -> HistoryScope:

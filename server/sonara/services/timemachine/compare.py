@@ -24,13 +24,13 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utc_iso, utcnow
-from sonara.models import TimeMachineComparison, User
+from sonara.models import ListeningEvent, TimeMachineComparison, User
 from sonara.services.timemachine import analytics, history, registry, shares
 from sonara.services.timemachine.history import HistoryScope
 from sonara.services.timemachine.periods import Period
@@ -64,7 +64,25 @@ def _dimensions(dimensions: Sequence[str] | None) -> list[str]:
     return list(dict.fromkeys(dimensions))
 
 
-def _cache_key(sc: HistoryScope, periods: Sequence[Period], dimensions: Sequence[str], top: int) -> str:
+def _unbuilt_mark(db: Session, sc: HistoryScope) -> list[Any] | None:
+    """Before the first count (or once a full recount was asked for) no month can be marked to count again, so new or
+    deleted plays wouldn't change the cache key: there, the number of plays and the latest one recorded are part of it
+    (one index-only count). ``None`` once the history is counted."""
+    if sc.complete_through is not None:
+        return None
+    count, latest = db.execute(
+        select(func.count(), func.max(ListeningEvent.created_at)).where(ListeningEvent.user_id == sc.user_id)
+    ).one()
+    return [int(count), latest.isoformat() if latest is not None else None]
+
+
+def _cache_key(
+    sc: HistoryScope,
+    periods: Sequence[Period],
+    dimensions: Sequence[str],
+    top: int,
+    unbuilt: list[Any] | None = None,
+) -> str:
     ex = sc.exclusions
     exclusions = hashlib.sha256(json.dumps(
         [sorted(map(str, ex.track_ids)), sorted(map(str, ex.external_ids)), sorted(ex.snapshot_keys),
@@ -73,7 +91,7 @@ def _cache_key(sc: HistoryScope, periods: Sequence[Period], dimensions: Sequence
         "periods": [[p.spec, p.start_day.isoformat(), p.end_day.isoformat()] for p in periods],
         "dimensions": list(dimensions), "top": top, "today": sc.today.isoformat(), "scope": sc.cache_key,
         "sources": [sc.sources.imported, sorted(sc.sources.excluded)], "exclusions": exclusions,
-        "restrictions": sc.restrictions.out(), "algorithm": VERSION,
+        "restrictions": sc.restrictions.out(), "algorithm": VERSION, "unbuilt": unbuilt,
     }  # fmt: skip
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
@@ -104,7 +122,7 @@ def compare(
     dims = _dimensions(dimensions)
     top = max(1, min(int(top), 50))
     sc = history.scope(db, user)
-    key = _cache_key(sc, periods, dims, top)
+    key = _cache_key(sc, periods, dims, top, _unbuilt_mark(db, sc))
     now = utcnow()
     row = db.scalar(select(TimeMachineComparison).where(TimeMachineComparison.user_id == user.id,
                                                         TimeMachineComparison.cache_key == key,
@@ -112,7 +130,9 @@ def compare(
     if row is not None:
         return {**row.result, "id": str(row.id), "cached": True}
     result = _compute(db, user, sc, periods, dims, top)
-    live = sc.complete_through is None or any(p.end_day >= sc.complete_through for p in periods)
+    # read from raw events (recent days, or months waiting to be counted again): more plays may still arrive there
+    live = (sc.complete_through is None or any(p.end_day >= sc.complete_through for p in periods)
+            or any(p.start_day.replace(day=1) <= month <= p.end_day for month in sc.dirty for p in periods))  # fmt: skip
     expires = now + (LIVE_TTL if live else STABLE_TTL)
     result.update(computed_at=utc_iso(now), expires_at=utc_iso(expires))
     stored = db.execute(insert(TimeMachineComparison).values(

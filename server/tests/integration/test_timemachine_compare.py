@@ -24,17 +24,19 @@ from sonara.models import (
     RecommendationHide,
     RecordingRelationship,
     ReleaseGroup,
+    TimeMachineComparison,
     Track,
     TrackLanguage,
     User,
 )
 from sonara.services.discovery import library_index
-from sonara.services.timemachine import compare, history, periods, recommend, shares
+from sonara.services.timemachine import aggregates, compare, history, periods, recommend, shares
 from tests.helpers import ApiClient, complete_setup, login
 from tests.timemachine_eras_helpers import add_plays, library, make_genre, monthly, seed_two_eras, tag
 from tests.timemachine_helpers import (
     PASSWORD,
     Play,
+    forget_rollups,
     make_album,
     make_artist,
     make_track,
@@ -119,6 +121,50 @@ def test_comparing_two_years(people: dict[str, Any], db: Session) -> None:
     fresh = admin.post(
         f"{TM}/compare", json={"periods": ["year:2022", "year:2025"], "dimensions": ALL}
     ).json()
+    assert fresh["cached"] is False and fresh["periods"][1]["totals"]["plays"] == 193
+
+
+def test_a_cached_comparison_isnt_used_once_history_changes_before_the_next_build(
+    people: dict[str, Any], db: Session
+) -> None:
+    admin: ApiClient = people["admin"]
+    owner: User = people["owner"]
+    body = {"periods": ["year:2022", "year:2025"], "dimensions": ["artists", "frequency"]}
+    first = admin.post(f"{TM}/compare", json=body).json()
+    assert first["cached"] is False and first["periods"][1]["totals"]["plays"] == 192
+    assert admin.post(f"{TM}/compare", json=body).json()["cached"] is True
+    # an import marks the month for the next build; until that build runs the answer is read from the plays
+    add_plays(db, owner, [Play(datetime(2025, 12, 20, 20, tzinfo=UTC), people["lib"]["synth"][0])])
+    fresh = admin.post(f"{TM}/compare", json=body).json()
+    assert fresh["cached"] is False and fresh["periods"][1]["totals"]["plays"] == 193
+    stored = db.scalar(
+        select(TimeMachineComparison).where(TimeMachineComparison.id == uuid.UUID(fresh["id"]))
+    )
+    assert stored is not None and stored.expires_at - stored.created_at == compare.LIVE_TTL
+    # a full recount drops the watermark: a cached answer isn't used either
+    rebuild_now(db, owner)
+    built = admin.post(f"{TM}/compare", json=body).json()
+    assert built["cached"] is False and built["periods"][1]["totals"]["plays"] == 193
+    aggregates.invalidate(db, owner.id, everything=True, queue_job=False)
+    db.commit()
+    again = admin.post(f"{TM}/compare", json=body).json()
+    assert again["cached"] is False and again["periods"][1]["totals"]["plays"] == 193
+
+
+def test_before_the_first_count_new_plays_miss_a_cached_comparison(
+    people: dict[str, Any], db: Session
+) -> None:
+    admin: ApiClient = people["admin"]
+    owner: User = people["owner"]
+    forget_rollups(db, owner)  # nothing counted yet: an import has no month to mark
+    body = {"periods": ["year:2022", "year:2025"], "dimensions": ["artists", "frequency"]}
+    first = admin.post(f"{TM}/compare", json=body).json()
+    assert first["cached"] is False and first["periods"][1]["totals"]["plays"] == 192
+    assert admin.post(f"{TM}/compare", json=body).json()["cached"] is True
+    assert history.scope(db, owner, ensure=False).complete_through is None
+    seed_events(db, owner, [Play(datetime(2025, 12, 20, 20, tzinfo=UTC), people["lib"]["synth"][0])])
+    db.commit()
+    fresh = admin.post(f"{TM}/compare", json=body).json()
     assert fresh["cached"] is False and fresh["periods"][1]["totals"]["plays"] == 193
 
 
