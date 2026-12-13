@@ -7,7 +7,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from sonara.schemas.common import Schema, UTCDateTime
 
@@ -33,6 +33,12 @@ class TimeMachineJobOut(Schema):
     created_at: UTCDateTime
     started_at: UTCDateTime | None
     finished_at: UTCDateTime | None
+
+    @field_validator("params")
+    @classmethod
+    def _public_params(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Internal keys (``_flow_origin``: the Flow step a job was started from) stay on the server."""
+        return {k: v for k, v in value.items() if not str(k).startswith("_")}
 
 
 class TimeMachineJobAccepted(Schema):

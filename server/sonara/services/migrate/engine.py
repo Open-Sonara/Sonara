@@ -1581,6 +1581,11 @@ def _finalize(db: Session, job: MigrationJob) -> str:
         hours = settings(db).upload_retention_hours
         uploads.release(db, list(source.upload_ids or []), utcnow() + timedelta(hours=hours))
     db.flush()
+    # Sonara Time Machine (Phase 41): one history_import_completed per person whose history changed, the rollup
+    # rebuild queued (outside the import's context: a summary, never per item; TX7)
+    from sonara.services.timemachine import imports as timemachine_imports
+
+    timemachine_imports.import_completed(db, job)
     payload = {"imported": int(totals.get("imported", 0)), "matched": int(totals.get("matched", 0)),
                "skipped": int(totals.get("skipped", 0))}  # fmt: skip
     if job.kind == "sync" and state != "failed":
