@@ -1449,7 +1449,7 @@ Personal listening history explored over time (see API.md, "Time Machine"). Mode
 
 **`timemachine_shares`**: in-instance shares of frozen, redacted snapshots. `subject_kind` (`mix_snapshot`, `era`, `memory`, `artist_journey`, `comparison`, `rewind`, `on_this_day`), `subject_id`, `recipient_user_id` (FK users, cascade) or `recipient_role` (40) (check: exactly one), `redactions`, `snapshot` (jsonb), `title` (200), `created_at`, `revoked_at`. Indexes on `recipient_user_id` and (`user_id`, `created_at`).
 
-**`timemachine_ledger`**: memory notifications and anniversaries sent or held. `kind`, `subject_key` (120), `period_key` (32, e.g. the year), `due_at` (held during quiet hours), `sent_at`, `created_at`. Unique (`user_id`, `kind`, `subject_key`, `period_key`); partial index on `due_at` `WHERE sent_at IS NULL AND due_at IS NOT NULL`.
+**`timemachine_ledger`**: memory notifications and anniversaries sent or held. `kind`, `subject_key` (120), `period_key` (32, e.g. the year), `due_at` (held during quiet hours), `sent_at`, `created_at`, `notification` (jsonb, since migration 0095: a held notification's `title`, `body` and `data` until the hourly tick delivers it; cleared then, or when it's dropped). Unique (`user_id`, `kind`, `subject_key`, `period_key`); partial index on `due_at` `WHERE sent_at IS NULL AND due_at IS NOT NULL`. Kinds: `memories_today`, `anniversary`, `reminder` and `flow` (notifications), `memory_available`, `anniversaries` and `anniversary_reached` (once-a-day and once-a-year events, never delivered).
 
 ### Columns on existing tables
 
@@ -1464,3 +1464,7 @@ The downgrade drops the tables and columns, deletes `custom` Rewind reports, the
 ### Migration 0093: life chapters, memories, exclusions and deletion records
 
 Migration 0093 (`down_revision` 0089) adds **`timemachine_exclusions.label`** (varchar 500, nullable) and lets **`vault_deletion_records.kind`** be `timemachine_data` (check `ck_vault_deletion_records_kind`): deleting all of a person's Time Machine data (`DELETE /timemachine/data`) is recorded with the subject `{user_id, before}`, so restoring an older recovery point deletes the Time Machine rows created before `before` again (rollups and state are left as restored: they match the restored history). Images live in files under `<data dir>/timemachine/images/<user id>/<image id>.webp`; their folder goes with the account. The downgrade deletes `timemachine_data` records, restores the previous check and drops the column.
+
+### Migration 0095 (Time Machine held notifications)
+
+Migration 0095 (`down_revision` 0089) adds the nullable jsonb column `timemachine_ledger.notification`: what a notification held during quiet hours will say (`title`, `body`, `data`), so the hourly tick can deliver it when they end. Nothing else changes; the downgrade drops the column (held notifications are then dropped too).

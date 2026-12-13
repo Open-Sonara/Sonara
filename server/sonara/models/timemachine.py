@@ -642,7 +642,8 @@ class TimeMachineShare(UUIDPrimaryKey, CreatedAt, Base):
 
 class TimeMachineLedger(UUIDPrimaryKey, CreatedAt, Base):
     """Memory notifications and anniversaries already sent or held (``due_at`` during quiet hours): one row per kind,
-    subject and period, so nothing fires twice."""
+    subject and period, so nothing fires twice. ``notification`` (migration 0095) holds a notification's title, body
+    and data while it waits for the end of the person's quiet hours; it is cleared when it is sent or dropped."""
 
     __tablename__ = "timemachine_ledger"
 
@@ -652,6 +653,7 @@ class TimeMachineLedger(UUIDPrimaryKey, CreatedAt, Base):
     period_key: Mapped[str] = mapped_column(String(32), nullable=False)
     due_at: Mapped[datetime | None]
     sent_at: Mapped[datetime | None]
+    notification: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     __table_args__ = (
         UniqueConstraint(

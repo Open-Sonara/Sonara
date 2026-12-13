@@ -112,7 +112,7 @@ def test_first_use_queues_one_job_that_builds_every_month(
     [job] = tm_jobs(db, user)
     assert job.status == "completed" and job.result["full"] is True and job.result["months"] >= 18
     assert not aggregates.needing_work(db)  # nothing left: the hourly tick stays quiet
-    assert jobs.tick(db) == {"aggregate": 0, "daily": 0}
+    assert jobs.tick(db)["aggregate"] == 0
 
 
 def test_watermark_and_dirty_months(db: Session, listener: tuple[User, Any, Any]) -> None:
@@ -244,10 +244,14 @@ def test_the_tick_queues_people_who_need_work_and_reconcile_requeues_lost_jobs(
     user, _, _ = listener
     rebuild_now(db, user, now=NOW)
     later = NOW + timedelta(days=40)
-    assert jobs.tick(db, now=later) == {"aggregate": 1, "daily": 0}
+    assert jobs.tick(db, now=later) == {"aggregate": 1, "daily": 0, "delivered": 0}
     db.commit()
     assert sent(dispatched) == 1
-    assert jobs.tick(db, now=later) == {"aggregate": 0, "daily": 0}  # an active job: not queued twice
+    assert jobs.tick(db, now=later) == {
+        "aggregate": 0,
+        "daily": 0,
+        "delivered": 0,
+    }  # active: not queued twice
     # a lost message (queued for a while, never picked up) is sent again
     [job] = tm_jobs(db, user)
     job.created_at = job.created_at - timedelta(hours=1)

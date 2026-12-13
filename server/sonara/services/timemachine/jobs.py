@@ -73,6 +73,7 @@ FINAL = ("completed", "failed", "cancelled")
 STOPPED_TOO_OFTEN = "The worker stopped too many times."
 DISABLED = "Time Machine is turned off."
 RUN_WHILE_OFF = ("delete_data",)  # deleting a person's data runs even while Time Machine is off
+FLOW_ORIGIN = "_flow_origin"  # params key: the Sonara Flow step a job was started from (recursion limits)
 
 Handler = Callable[["JobContext"], dict[str, Any] | None]
 
@@ -185,6 +186,7 @@ def create_or_get(
         raise ValueError(f"unknown Time Machine job kind {kind!r}")
     if origin not in registry.JOB_ORIGINS:
         raise ValueError(f"unknown Time Machine job origin {origin!r}")
+    params = _with_flow_origin(params)
     values = {"id": uuid.uuid4(), "kind": kind, "status": "queued", "job_key": job_key, "origin": origin,
               "user_id": user_id, "created_by_id": actor_id, "params": params or {},
               "priority": max(-100, min(100, priority))}  # fmt: skip
@@ -205,6 +207,18 @@ def create_or_get(
         _enqueue(db, job.id)
     _changed(db, job)
     return job, True
+
+
+def _with_flow_origin(params: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A job started from a Sonara Flow step keeps the step's origin (``params["_flow_origin"]``): its events carry
+    it, so Flow's recursion limits hold across the job (a workflow on ``historical_mix_generated`` that generates a
+    soundtrack stops at the chain limit)."""
+    from sonara.services.collections.jobs import flow_origin
+
+    raw = flow_origin()
+    if raw is None:
+        return params
+    return {**(params or {}), FLOW_ORIGIN: raw}
 
 
 def create(db: Session, kind: str, **kwargs: Any) -> TimeMachineJob:
@@ -500,6 +514,14 @@ def _as_person(db: Session, job: TimeMachineJob) -> Iterator[None]:
             yield
 
 
+@contextlib.contextmanager
+def _inside_flow_origin(job: TimeMachineJob) -> Iterator[None]:
+    from sonara.services.collections.jobs import inside_origin
+
+    with inside_origin((job.params or {}).get(FLOW_ORIGIN)):
+        yield
+
+
 def _run_claimed(job_id: uuid.UUID, worker: str) -> str:
     from sonara.db.session import session_scope
 
@@ -529,7 +551,7 @@ def _run_claimed(job_id: uuid.UUID, worker: str) -> str:
                 raise _Fail(
                     f"Time Machine {job.kind.replace('_', ' ')} jobs aren't available in this version."
                 )
-            with _as_person(db, job):
+            with _as_person(db, job), _inside_flow_origin(job):
                 result = fn(ctx)
         except _Stop as stop:
             db.rollback()
@@ -638,39 +660,43 @@ def reconcile(db: Session) -> int:
 
 def tick(db: Session, *, now: datetime | None = None) -> dict[str, int]:
     """The hourly ``timemachine.tick`` (one schedule, never one row per person): queue an ``aggregate`` job for
-    people whose rollups need work (dirty months, a watermark behind, another time zone or algorithm), and a
-    ``daily`` job for people whose local date changed since their last daily run, once their local hour reached
-    ``notify_hour`` outside their quiet hours, with ``automated`` on and some history (only once a ``daily`` handler
-    is registered). People with Time Machine off are skipped. Returns the counts queued."""
+    people whose rollups need work (dirty months, a watermark behind, another time zone or algorithm), send the
+    Time Machine notifications held for the end of quiet hours (``notify.deliver_due``), and queue a ``daily`` job
+    for people whose daily run is due (``daily.due``: their local date changed since their last run, at or after
+    their ``notify_hour``, outside their quiet hours) when they have automation on and some history, or
+    notifications on (memory reminders). People with Time Machine off are skipped. Returns the counts."""
     from sonara.models import TimeMachineState
-    from sonara.services.timemachine import aggregates, config, preferences
+    from sonara.services.timemachine import aggregates, config, notify, preferences
 
     if not config.enabled(db):
-        return {"aggregate": 0, "daily": 0}
+        return {"aggregate": 0, "daily": 0, "delivered": 0}
     load_modules()
     now = now or utcnow()
-    queued = {"aggregate": 0, "daily": 0}
+    queued = {"aggregate": 0, "daily": 0, "delivered": 0}
     for user_id in aggregates.needing_work(db, now=now):
         if preferences.enabled_for(db, user_id):
             aggregates.queue(db, user_id, origin="system")
             queued["aggregate"] += 1
+    queued["delivered"] = notify.deliver_due(db, now=now)
     if handler_for("daily") is None:
         return queued
-    states = list(db.scalars(select(TimeMachineState).where(TimeMachineState.last_built_at.is_not(None))))
-    for state in states:
-        if not int((state.coverage or {}).get("events") or 0):
-            continue
+    from sonara.services.timemachine import daily
+
+    for state in list(db.scalars(select(TimeMachineState))):
         prefs = preferences.get(db, state.user_id)
-        if not prefs.enabled or not prefs.automated:
+        history = state.last_built_at is not None and int((state.coverage or {}).get("events") or 0) > 0
+        if not daily.wants_run(prefs, has_history=history):
             continue
         local = now.astimezone(ZoneInfo(preferences.zone_name(db, state.user_id)))
-        if state.last_daily_on is not None and state.last_daily_on >= local.date():
+        if not daily.due(prefs, local, state.last_daily_on):
             continue
-        if local.hour < prefs.notify_hour or preferences.in_quiet_hours(db, state.user_id, now):
-            continue
-        state.last_daily_on = local.date()
-        create(db, "daily", user_id=state.user_id, job_key=f"daily:{state.user_id}", origin="system",
-               params={"date": local.date().isoformat()})  # fmt: skip
-        queued["daily"] += 1
+        previous = state.last_daily_on
+        _, created = create_or_get(
+            db, "daily", user_id=state.user_id, job_key=f"daily:{state.user_id}", origin="system",
+            params={"date": local.date().isoformat(), "previous": previous.isoformat() if previous else None},
+        )  # fmt: skip
+        if created:  # else an earlier run is still active: the next tick tries again
+            state.last_daily_on = local.date()
+            queued["daily"] += 1
     db.flush()
     return queued
