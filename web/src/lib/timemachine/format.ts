@@ -15,6 +15,18 @@ export function formatDay(day: string | null | undefined, style: "medium" | "lon
   return new Intl.DateTimeFormat(undefined, { dateStyle: style }).format(date);
 }
 
+/**
+ * An instant (ISO-8601 in UTC, ending in `Z`, as every Time Machine answer writes it) as the calendar day it was where
+ * the reader is ("Mar 1, 2025"), through the same `Intl` formatting as `formatDate`; "—" for nothing or a malformed
+ * value. Never cut an instant's text at its "T": that's the UTC day.
+ */
+export function formatInstantDay(iso: string | null | undefined, style: "medium" | "long" = "medium"): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat(undefined, { dateStyle: style }).format(date);
+}
+
 /** A count with grouping ("1,234 plays"). */
 export function countLabel(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;

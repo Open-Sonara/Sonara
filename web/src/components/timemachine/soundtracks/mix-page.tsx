@@ -32,7 +32,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { invalidatePlaylist, useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
 import { COVERAGE_STATE_LABELS, isCoverageState } from "@/lib/timemachine/coverage";
-import { countLabel, formatDay, JOB_STATUS_LABELS } from "@/lib/timemachine/format";
+import { countLabel, formatDay, formatInstantDay, JOB_STATUS_LABELS } from "@/lib/timemachine/format";
 import { countsLine, isJobAccepted, jobMixId, type Mix, mixesApi, mixKeys, ORIGIN_LABELS, REFRESH_LABELS, type SavedMixPlaylist, skippedReason, snapshotNotes, type Snapshot, type SnapshotWithItems, strategyLabel } from "@/lib/timemachine/mixes";
 import type { TimeMachineJob, TimeMachineWarning } from "@/lib/timemachine/types";
 
@@ -296,7 +296,7 @@ export function MixPage({ id }: { id: string }) {
               {strategyLabel(mix.strategy)} · {periodsText}
             </p>
             <p className="text-xs text-muted-foreground">
-              {ORIGIN_LABELS[mix.origin] ?? mix.origin} · made {formatDay(mix.created_at.slice(0, 10))} · {countLabel(mix.snapshots, "snapshot")}
+              {ORIGIN_LABELS[mix.origin] ?? mix.origin} · made {formatInstantDay(mix.created_at)} · {countLabel(mix.snapshots, "snapshot")}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -341,7 +341,7 @@ export function MixPage({ id }: { id: string }) {
                 {snapshot.number === latestNumber ? " (latest)" : ""}
               </h3>
               <p className="text-xs text-muted-foreground" data-testid="mix-snapshot-meta">
-                Made {formatDay(snapshot.generated_at.slice(0, 10), "long")} · seed <span className="font-mono">{snapshot.seed}</span> · {countsLine(snapshot.counts)}
+                Made {formatInstantDay(snapshot.generated_at, "long")} · seed <span className="font-mono">{snapshot.seed}</span> · {countsLine(snapshot.counts)}
               </p>
             </div>
             {(snapshots.data?.items.length ?? 0) > 1 && (
@@ -351,7 +351,7 @@ export function MixPage({ id }: { id: string }) {
                     {...control}
                     value={String(snapshot.number)}
                     onValueChange={(v) => setNumber(Number(v))}
-                    options={(snapshots.data?.items ?? []).map((s) => ({ value: String(s.number), label: `${s.number}${s.number === latestNumber ? " (latest)" : ""} · ${formatDay(s.generated_at.slice(0, 10))}` }))}
+                    options={(snapshots.data?.items ?? []).map((s) => ({ value: String(s.number), label: `${s.number}${s.number === latestNumber ? " (latest)" : ""} · ${formatInstantDay(s.generated_at)}` }))}
                   />
                 )}
               </FormField>

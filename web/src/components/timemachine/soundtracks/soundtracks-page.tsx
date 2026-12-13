@@ -21,7 +21,7 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import { errorMessage } from "@/lib/api/errors";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
-import { formatDay } from "@/lib/timemachine/format";
+import { formatInstantDay } from "@/lib/timemachine/format";
 import { countsLine, jobMixId, type Mix, mixesApi, mixKeys, mixPath, ORIGIN_LABELS, type Preset, REFRESH_LABELS, strategyLabel } from "@/lib/timemachine/mixes";
 
 function MixRow({ mix, making }: { mix: Mix; making: boolean }) {
@@ -41,7 +41,7 @@ function MixRow({ mix, making }: { mix: Mix; making: boolean }) {
       </p>
       {latest ? (
         <p className="text-xs text-muted-foreground">
-          Made {formatDay(latest.generated_at.slice(0, 10))} · {countsLine(latest.counts)}
+          Made {formatInstantDay(latest.generated_at)} · {countsLine(latest.counts)}
         </p>
       ) : (
         !making && <p className="text-xs text-muted-foreground">Not made yet</p>

@@ -26,7 +26,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
-import { countLabel, formatDay, JOB_KIND_LABELS, jobProgressText } from "@/lib/timemachine/format";
+import { countLabel, formatInstantDay, JOB_KIND_LABELS, jobProgressText } from "@/lib/timemachine/format";
 import { changedPreferences, ERA_WINDOWS, hourText, MAX_CONCURRENT_JOBS, PREFERENCE_RANGES, serverSettingsApi, serverSettingsKey, SUBSTITUTION_MODES, type TimeMachineServerSettings, UNAVAILABLE_CHOICES, validatePreferences } from "@/lib/timemachine/settings";
 import type { JobSnapshot, TimeMachineJob, TimeMachinePreferences } from "@/lib/timemachine/types";
 import { useTimeZone } from "../sessions/sessions-page";
@@ -267,7 +267,7 @@ function JobRow({ job }: { job: TimeMachineJob }) {
       <div className="grid gap-0.5">
         <span className="font-medium">{kind}</span>
         <span className="text-xs text-muted-foreground">
-          {jobProgressText(job as unknown as JobSnapshot)} · {formatDay(job.created_at.slice(0, 10))}
+          {jobProgressText(job as unknown as JobSnapshot)} · {formatInstantDay(job.created_at)}
           {job.error && ` · ${job.error}`}
         </span>
       </div>

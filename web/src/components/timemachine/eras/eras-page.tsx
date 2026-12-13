@@ -22,7 +22,7 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import { errorMessage } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
 import { analysisProgressText, ERA_STATUS_LABELS, ERA_WINDOW_LABELS, eraKeys, erasApi, eraSpan, localToday, sortEras, titleBasisText, windowReasonText, type Era, type EraList, type EraStatus } from "@/lib/timemachine/eras";
-import { countLabel, formatDay } from "@/lib/timemachine/format";
+import { countLabel, formatDay, formatInstantDay } from "@/lib/timemachine/format";
 import { TimeMachineOff } from "../time-machine-shell";
 import { EraFormDialog, MergeErasDialog, SplitEraDialog, useEraActions, useEraRefresh } from "./era-dialogs";
 import { EraStrip } from "./era-strip";
@@ -126,7 +126,7 @@ function AnalysisPanel({ list }: { list: EraList }) {
       ) : a ? (
         <div className="grid gap-1.5 text-sm">
           <p>
-            Last analyzed on {formatDay(a.created_at.slice(0, 10), "long")}: {countLabel(a.windows_total ?? 0, "window")} of your history in {windowWord},{" "}
+            Last analyzed on {formatInstantDay(a.created_at, "long")}: {countLabel(a.windows_total ?? 0, "window")} of your history in {windowWord},{" "}
             {(a.qualifying ?? 0).toLocaleString("en-US")} with enough listening, {countLabel(a.eras ?? 0, "era")} found
             {a.new ? ` (${a.new.toLocaleString("en-US")} new)` : ""}.
           </p>

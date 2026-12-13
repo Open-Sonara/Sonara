@@ -27,7 +27,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission, ROLE_LABELS, roleLabel } from "@/lib/auth/permissions";
-import { formatDay } from "@/lib/timemachine/format";
+import { formatInstantDay } from "@/lib/timemachine/format";
 import {
   ALL_REDACTED,
   bytesText,
@@ -180,7 +180,7 @@ function ExistingShares({ subject }: { subject: ShareSubject }) {
               {s.recipient.kind === "role" ? <Users className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : <UserPlus className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
               <span className="grid min-w-0 flex-1">
                 <span className="truncate text-sm font-medium">{who}</span>
-                <span className="text-xs text-muted-foreground">Since {formatDay(s.created_at.slice(0, 10))} · a copy as it was then</span>
+                <span className="text-xs text-muted-foreground">Since {formatInstantDay(s.created_at)} · a copy as it was then</span>
               </span>
               <Button type="button" variant="ghost" size="sm" onClick={() => revoke.mutate(s.id)} disabled={revoke.isPending} aria-label={`Stop sharing with ${who}`} data-testid="timemachine-share-revoke">
                 <UserMinus aria-hidden /> Stop sharing

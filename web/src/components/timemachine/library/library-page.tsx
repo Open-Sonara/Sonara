@@ -24,7 +24,7 @@ import { useVaultAccess } from "@/components/vault/recovery/shared";
 import { errorMessage } from "@/lib/api/errors";
 import { invalidatePlaylist, useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { retryUnlessDisabled } from "@/lib/timemachine/api";
-import { countLabel, formatDay } from "@/lib/timemachine/format";
+import { countLabel, formatDay, formatInstantDay } from "@/lib/timemachine/format";
 import {
   historicalLibraryApi,
   historicalLibraryKeys,
@@ -158,7 +158,7 @@ function RecordRow({ point, record, onOpen }: { point: RecoveryPointSummary; rec
         <Button variant="ghost" size="sm" onClick={() => onOpen(record)}>
           Show tracks
         </Button>
-        <MakePlaylist point={point} source={RECORD_SOURCE[record.kind]} entityId={record.id} name={`${record.name ?? "Playlist"} (${formatDay(point.created_at.slice(0, 10))})`} label="Make a playlist" />
+        <MakePlaylist point={point} source={RECORD_SOURCE[record.kind]} entityId={record.id} name={`${record.name ?? "Playlist"} (${formatInstantDay(point.created_at)})`} label="Make a playlist" />
       </div>
     </li>
   );
@@ -244,9 +244,9 @@ function Opened({ point }: { point: RecoveryPointSummary }) {
             <div className="flex flex-wrap items-start gap-2">
               <ItemActions items={shownTracks} label={listLabel} contextId={`library-point:${point.id}`} save={false} />
               {record ? (
-                <MakePlaylist point={point} source={RECORD_SOURCE[record.kind]} entityId={record.id} name={`${record.name ?? "Playlist"} (${formatDay(point.created_at.slice(0, 10))})`} label="Make a playlist of these" />
+                <MakePlaylist point={point} source={RECORD_SOURCE[record.kind]} entityId={record.id} name={`${record.name ?? "Playlist"} (${formatInstantDay(point.created_at)})`} label="Make a playlist of these" />
               ) : (
-                <MakePlaylist point={point} source="tracks" ids={pointTrackIds(shownTracks)} name={`Library, ${formatDay(point.created_at.slice(0, 10))}`} label="Make a playlist of these" />
+                <MakePlaylist point={point} source="tracks" ids={pointTrackIds(shownTracks)} name={`Library, ${formatInstantDay(point.created_at)}`} label="Make a playlist of these" />
               )}
             </div>
           )}

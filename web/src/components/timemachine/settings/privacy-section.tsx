@@ -21,7 +21,7 @@ import { ToneBadge } from "@/components/ui/tone-badge";
 import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled, timeMachineKeys } from "@/lib/timemachine/api";
-import { formatDay } from "@/lib/timemachine/format";
+import { formatInstantDay } from "@/lib/timemachine/format";
 import { timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { EXCLUSION_KIND_LABELS, EXCLUSION_REASON_LABELS, exclusionKeys, exclusionsApi, exclusionText, isApproxDate, timeMachineDataApi } from "@/lib/timemachine/settings";
 
@@ -111,7 +111,7 @@ function Exclusions() {
                 <div className="grid min-w-0 gap-0.5">
                   <span className="min-w-0 break-words font-medium">{text}</span>
                   <span className="text-xs text-muted-foreground">
-                    {EXCLUSION_KIND_LABELS[x.kind]} · {EXCLUSION_REASON_LABELS[x.reason]} · since {formatDay(x.created_at.slice(0, 10))}
+                    {EXCLUSION_KIND_LABELS[x.kind]} · {EXCLUSION_REASON_LABELS[x.reason]} · since {formatInstantDay(x.created_at)}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">

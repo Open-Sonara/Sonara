@@ -13,14 +13,14 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { isApiError } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled } from "@/lib/timemachine/api";
-import { formatDay } from "@/lib/timemachine/format";
+import { formatInstantDay } from "@/lib/timemachine/format";
 import { REDACTION_LABELS, REDACTIONS, shareKeys, sharesApi, subjectLabel, type SharedView } from "@/lib/timemachine/shares";
 import { TimeMachineOff } from "../time-machine-shell";
 import { SnapshotView } from "./snapshot-view";
 import { useTimeMachineSharing } from "./use-sharing";
 
 function day(at: string): string {
-  return formatDay(at.slice(0, 10), "long");
+  return formatInstantDay(at, "long");
 }
 
 export function SharedWithMeList() {

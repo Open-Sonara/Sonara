@@ -18,7 +18,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled, timeMachineKeys } from "@/lib/timemachine/api";
-import { formatDay } from "@/lib/timemachine/format";
+import { formatDay, formatInstantDay } from "@/lib/timemachine/format";
 import { imageSrc } from "@/lib/timemachine/images";
 import { downloadText, memoriesApi, memoryExport, memoryKeys, memoryTitle } from "@/lib/timemachine/memories";
 import { TimeMachineOff } from "../time-machine-shell";
@@ -133,8 +133,8 @@ export function MemoryDetail({ id }: { id: string }) {
         </section>
       )}
       <p className="text-xs text-muted-foreground">
-        Written on {formatDay(m.created_at.slice(0, 10), "long")}
-        {m.updated_at !== m.created_at ? `, last changed on ${formatDay(m.updated_at.slice(0, 10), "long")}` : ""}.
+        Written on {formatInstantDay(m.created_at, "long")}
+        {m.updated_at !== m.created_at ? `, last changed on ${formatInstantDay(m.updated_at, "long")}` : ""}.
       </p>
       {editing && <MemoryFormDialog open={editing} onOpenChange={setEditing} memory={m} />}
       <ConfirmDialog

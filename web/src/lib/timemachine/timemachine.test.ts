@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { disabledReason, retryUnlessDisabled } from "./api";
-import { countLabel, formatDay, formatListening, jobProgressText } from "./format";
+import { countLabel, formatDay, formatInstantDay, formatListening, jobProgressText } from "./format";
 import { activeTimeMachineSection, BUILT_PAGES, groupedTimeMachineSections, TIME_MACHINE_SECTIONS, type TimeMachinePageKey, visibleTimeMachineSections } from "./nav";
 import { staleKeys, timeMachineEventHandler, timeMachineKeys } from "./realtime";
 
@@ -74,6 +74,11 @@ describe("time machine words", () => {
     expect(formatDay("2025-03-01")).toBe(new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(2025, 2, 1)));
     expect(formatDay(null)).toBe("—");
     expect(formatDay("2025-3-1")).toBe("—");
+    // an instant is the day it was where the reader is, not the UTC day its text starts with
+    const late = "2025-03-01T23:30:00Z";
+    expect(formatInstantDay(late, "long")).toBe(new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(new Date(late)));
+    expect(formatInstantDay(null)).toBe("—");
+    expect(formatInstantDay("not a time")).toBe("—");
   });
 
   it("says counts, listening time and job progress", () => {
