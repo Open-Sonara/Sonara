@@ -256,10 +256,12 @@ def timemachine_shares(
     limit: Limit = DEFAULT,
     cursor: Cursor = None,
 ) -> dict[str, Any]:
-    """The shares you made, newest first (``active``: only current or only revoked ones)."""
+    """The shares you made, newest first (``active``: only current or only revoked ones), and whether this server
+    allows sharing now (``allow_sharing``)."""
     rows = shares.list_mine(db, user, subject_kind=subject_kind, subject_id=subject_id, active=active, limit=limit,
                             after=time_cursor(cursor))  # fmt: skip
-    return obj({"items": shares.owner_out(db, rows), "next_cursor": next_time_cursor(rows, limit)})
+    return obj({"items": shares.owner_out(db, rows), "next_cursor": next_time_cursor(rows, limit),
+                "allow_sharing": shares.sharing_on(db)})  # fmt: skip
 
 
 @router.get("/shares/{share_id}")
