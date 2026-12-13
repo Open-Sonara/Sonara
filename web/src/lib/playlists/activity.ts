@@ -96,6 +96,11 @@ export function activitySentence(item: Pick<PlaylistActivity, "action" | "actor"
       if (d.mode === "entries") return count > 0 ? `${who} put back ${tracks} from ${which}` : `${who} restored ${which} (no tracks were missing)`;
       return count > 0 ? `${who} restored ${which} (${tracks} put back)` : `${who} restored ${which}`;
     }
+    case "timemachine_updated": {
+      // Sonara Time Machine (Phase 41): a dynamic historical playlist refreshed from its soundtrack (no actor).
+      const count = num(d.count);
+      return count > 0 ? `Time Machine updated it (${count === 1 ? "1 track" : `${count} tracks`})` : "Time Machine updated it";
+    }
     default:
       return `${who} changed the playlist`;
   }

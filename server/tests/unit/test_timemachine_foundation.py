@@ -17,10 +17,6 @@ from sonara.services.timemachine import events, keys, registry
 from sonara.services.timemachine.aggregates import watermark
 
 STUBS = {  # module: (owner, public functions)
-    "mixes": ("BM", ("generate", "save_playlist", "refresh_dynamic")),
-    "sessions": ("BM", ("list_sessions", "get")),
-    "identity": ("BM", ("resolve",)),
-    "on_this_day": ("BM", ("collect",)),
     "forgotten": ("BR", ("candidates", "detect_rediscovered")),
     "milestones": ("BR", ("list_milestones",)),
     "missing": ("BR", ("list_missing",)),

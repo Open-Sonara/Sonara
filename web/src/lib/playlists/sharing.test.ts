@@ -151,6 +151,12 @@ describe("activity sentences", () => {
     expect(say("restored", {})).toBe("Zoey restored an earlier revision");
   });
 
+  it("says when Time Machine updated a dynamic historical playlist", () => {
+    expect(say("timemachine_updated", { count: 25, mix_id: "m" }, null)).toBe("Time Machine updated it (25 tracks)");
+    expect(say("timemachine_updated", { count: 1 }, null)).toBe("Time Machine updated it (1 track)");
+    expect(say("timemachine_updated", {}, null)).toBe("Time Machine updated it");
+  });
+
   it("handles deleted users and the signed-in user", () => {
     expect(say("description_changed", {}, null)).toBe("A former user changed the description");
     expect(say("tracks_added", { count: 1, tracks: [{ title: "Alpha" }] }, sam, "s")).toBe("You added a track — Alpha");
