@@ -256,12 +256,25 @@ def test_rollback_returns_files_and_removes_tracks(
     fill(root)
     run_id = start(admin, dispatched, "run", env["settle"])
     imported = items(admin, run_id=run_id, status="imported")
+    # Phase 41: a play of a track the rollback removes keeps its title and artist (Time Machine reads them)
+    from datetime import UTC, datetime
+
+    from sonara.models import ListeningEvent, User
+    from tests.timemachine_helpers import Play, seed_events
+
+    owner = db.scalar(select(User).where(User.username == "admin"))
+    gone = db.get(Track, imported[0]["track_id"])
+    assert owner is not None and gone is not None
+    gone_title, gone_artist = gone.title, ", ".join(a.name for a in gone.primary_artists)
+    [played] = seed_events(db, owner, [Play(datetime(2025, 1, 2, tzinfo=UTC), gone)])
     r = admin.post(f"/api/v1/inbox/runs/{run_id}/rollback")
     assert r.status_code == 200 and r.json() == {"rolled_back": 5, "kept": 0}
     assert (root / "Band - Album A" / "01.mp3").exists() and (root / "track01.mp3").exists()
     assert not (env["main"] / "Band" / "Album A" / "01 - Song One.mp3").exists()
     db.expire_all()
     assert all(db.get(Track, i["track_id"]) is None for i in imported)
+    event = db.get(ListeningEvent, played)
+    assert event is not None and (event.title_snapshot, event.artist_snapshot) == (gone_title, gone_artist)
     assert admin.get(f"/api/v1/inbox/runs/{run_id}").json()["status"] == "rolled_back"
     assert admin.post(f"/api/v1/inbox/runs/{run_id}/rollback").status_code == 200  # nothing left to undo
     assert inbox.run_pending() == {"idle": 1}  # rolled-back files wait until they change

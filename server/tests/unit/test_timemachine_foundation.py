@@ -29,7 +29,6 @@ STUBS = {  # module: (owner, public functions)
     "eras": ("BE", ("get_era",)),
     "compare": ("BE", ("compare",)),
     "chapters": ("BP", ("get_chapter",)),
-    "rewind": ("BV", ("generate", "save")),
 }
 
 

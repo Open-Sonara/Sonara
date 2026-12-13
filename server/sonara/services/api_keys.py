@@ -37,7 +37,9 @@ EVENT_STREAM = "events"
 DENIED: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern)
     for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)", r"^/vault(/|$)",
-                    r"^/timemachine/(images|shares|shared-with-me)(/|$)")
+                    r"^/timemachine/(images|shares|shared-with-me)(/|$)",
+                    # Vault's playlist versions, recycle bin and recovery points (as /vault): signed-in sessions only
+                    r"^/timemachine/(playlists|library/points)(/|$)")
 )  # fmt: skip
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(

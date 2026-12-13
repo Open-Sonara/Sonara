@@ -734,6 +734,9 @@ def delete_import(
             artists = list(
                 db.scalars(select(TrackArtist.artist_id).where(TrackArtist.track_id.in_(made)).distinct())
             )
+            from sonara.services.vault import recycle_purge
+
+            recycle_purge.fill_snapshots(db, made)  # plays and playlist slots keep them by name (Phase 41)
             db.execute(delete(Track).where(Track.id.in_(made)))
             db.flush()
             # The album and artists made for the chapters go too once nothing else uses them.

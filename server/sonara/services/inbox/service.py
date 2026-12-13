@@ -2160,9 +2160,13 @@ def _forget_import(db: Session, item: InboxItem) -> None:
                 album_ids = [track.album_id] if track.album_id else []
                 artist_ids = list(set(role_ids(track, "primary")) | set(role_ids(track, "featured")))
                 from sonara.services import hooks
+                from sonara.services.vault import recycle_purge
 
                 hooks.emit(db, "track.removed", {"track_id": str(track.id), "title": track.title,
                                                  "reason": "import_undone"})  # fmt: skip
+                recycle_purge.fill_snapshots(
+                    db, [track.id]
+                )  # plays and playlist slots keep it by name (Phase 41)
                 db.delete(track)
                 db.flush()
                 prune_entities(db, album_ids=album_ids, artist_ids=artist_ids)

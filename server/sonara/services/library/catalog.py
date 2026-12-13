@@ -587,14 +587,26 @@ def refresh_virtual(db: Session, source_track_ids: list[uuid.UUID]) -> None:
 
 def prune_orphans(db: Session) -> None:
     """Remove tracks without audio files, then albums and artists nothing references. A track in the recycle bin
-    (Phase 40) is never removed here (only a purge removes it), so the albums and artists it references stay too."""
-    removed = db.execute(
-        text(
-            "DELETE FROM tracks t WHERE NOT EXISTS (SELECT 1 FROM audio_files af WHERE af.track_id = t.id)"
-            " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id)"  # parts of a compilation
-            " AND t.deleted_at IS NULL RETURNING t.id, t.title"
+    (Phase 40) is never removed here (only a purge removes it), so the albums and artists it references stay too.
+    Plays and playlist slots of a removed track keep it by name (Phase 41, TI13)."""
+    from sonara.services.vault import recycle_purge
+
+    orphan = (
+        "NOT EXISTS (SELECT 1 FROM audio_files af WHERE af.track_id = t.id)"
+        " AND NOT EXISTS (SELECT 1 FROM virtual_tracks v WHERE v.track_id = t.id)"  # parts of a compilation
+        " AND t.deleted_at IS NULL"
+    )
+    candidates = list(db.scalars(text(f"SELECT t.id FROM tracks t WHERE {orphan}")))  # noqa: S608 - fixed SQL
+    if not candidates:
+        removed: list[Any] = []
+    else:
+        recycle_purge.fill_snapshots(db, candidates)
+        removed = list(
+            db.execute(
+                text(f"DELETE FROM tracks t WHERE t.id = ANY(:ids) AND {orphan} RETURNING t.id, t.title"),  # noqa: S608
+                {"ids": candidates},
+            ).all()
         )
-    ).all()
     if removed:
         from sonara.services import hooks
 
