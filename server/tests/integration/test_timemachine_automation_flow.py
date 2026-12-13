@@ -510,7 +510,14 @@ def test_memory_reminders(admin: ApiClient, db: Session, dispatched: list[Any], 
     assert (memory.title, memory.note, memory.date_start, memory.date_precision) == (
         "Concert night", "With friends", date(2016, 6, 10), "day")  # fmt: skip
     [ref] = db.scalars(select(TimeMachineRef).where(TimeMachineRef.owner_id == memory.id))
-    assert (ref.owner_kind, ref.ref_kind, ref.ref_key) == ("memory", "recording", song)
+    # written by the memories service: a track key refers to the track, with its title for later
+    assert (ref.owner_kind, ref.ref_kind, ref.ref_id, ref.ref_key) == (
+        "memory",
+        "track",
+        ana["song"].id,
+        song,
+    )
+    assert ref.ref_data["title"] == ana["song"].title
     assert (
         check(admin, dispatched, "memory_reminder", note="Listen again", remind_on=today.isoformat())[
             "remind_on"
@@ -521,6 +528,8 @@ def test_memory_reminders(admin: ApiClient, db: Session, dispatched: list[Any], 
     assert failed(admin, dispatched, "memory_reminder", title="Late", remind_on=yesterday) == "config_invalid"
     # like the memories API: a memory needs a title, a note or a recording (a date alone isn't one)
     assert failed(admin, dispatched, "memory_reminder", about="2016-06-10") == "config_invalid"
+    # and a recording it can find (the memories service checks it)
+    assert failed(admin, dispatched, "memory_reminder", recording=f"x:{uuid.uuid4()}") == "config_invalid"
 
 
 def test_wishlist_actions_never_download(

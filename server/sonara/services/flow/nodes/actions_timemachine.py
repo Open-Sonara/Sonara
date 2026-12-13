@@ -41,9 +41,7 @@ from sonara.models import (
     TimeMachineEra,
     TimeMachineForgotten,
     TimeMachineJob,
-    TimeMachineMemory,
     TimeMachineMixSnapshot,
-    TimeMachineRef,
     Track,
     User,
     WishlistItem,
@@ -269,6 +267,13 @@ def _numbers(values: dict[str, Any] | None) -> dict[str, Any]:
     return {
         str(k): v for k, v in (values or {}).items() if isinstance(v, int | float) and not isinstance(v, bool)
     }
+
+
+def _saved(saved: dict[str, Any]) -> dict[str, Any]:
+    """The counts of ``mixes.save_playlist``'s answer (its ``skipped`` lists the references nothing could add)."""
+    skipped = saved.get("skipped")
+    return _numbers({"added": saved.get("added"), "unmatched": saved.get("unmatched"),
+                     "skipped": len(skipped) if isinstance(skipped, list) else skipped})  # fmt: skip
 
 
 def _job(ctx: RunContext, user: User, value: Any) -> TimeMachineJob:
@@ -737,10 +742,7 @@ class _MixAction(_JobAction):
             name = expr.to_text(config.get("name")).strip()[:200] or None
             saved = mixes.save_playlist(ctx.db, user, snapshot.id, name=name)
             out["playlist_id"] = str(saved.get("playlist_id")) if saved.get("playlist_id") else None
-            out["counts"] = {
-                **out["counts"],
-                **_numbers({k: saved.get(k) for k in ("added", "unmatched", "skipped")}),
-            }
+            out["counts"] = {**out["counts"], **_saved(saved)}
         return NodeResult(output=out)
 
 
@@ -872,7 +874,7 @@ class CreatePlaylist(_Action):
             name = expr.to_text(config.get("name")).strip()[:200] or None
             saved = mixes.save_playlist(ctx.db, user, snapshot.id, name=name)
         return NodeResult(output={"playlist_id": str(saved.get("playlist_id")) if saved.get("playlist_id") else None,
-                                  **_numbers({k: saved.get(k) for k in ("added", "unmatched", "skipped")})})  # fmt: skip
+                                  **_saved(saved)})  # fmt: skip
 
 
 # --- actions: forgotten favorites, Rewind, comparisons ------------------------------------------------------------
@@ -1023,7 +1025,7 @@ class MemoryReminder(_Action):
         return day
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
-        from sonara.services.timemachine import events
+        from sonara.services.timemachine import memories
 
         user = _owner(ctx)
         remind_on = self._remind_on(ctx, config)
@@ -1033,18 +1035,11 @@ class MemoryReminder(_Action):
         note = expr.to_text(config.get("note")).strip()[:10_000] or None
         if title is None and note is None and key is None:  # the rule of the memories API
             raise StepError("config_invalid", "Give the memory a title, a note or a recording.", retry=False)
-        memory = TimeMachineMemory(user_id=user.id, title=title, note=note,
-                                   date_start=about, date_end=about, date_precision="day" if about else None,
-                                   tags=[], remind_on=remind_on)  # fmt: skip
-        ctx.db.add(memory)
-        ctx.db.flush()
-        if key is not None:
-            ctx.db.add(TimeMachineRef(user_id=user.id, owner_kind="memory", owner_id=memory.id, position=0,
-                                      ref_kind="recording", ref_key=key, ref_data={}))  # fmt: skip
-            ctx.db.flush()
-        events.publish(
-            ctx.db, user.id, "timemachine.memory.updated", {"memory_id": memory.id, "action": "created"}
-        )
+        values: dict[str, Any] = {"title": title, "note": note, "remind_on": remind_on,
+                                  "date": about.isoformat() if about else None,
+                                  "refs": [{"kind": "recording", "key": key}] if key is not None else []}  # fmt: skip
+        with service_errors():  # the memories API's own checks (a recording the owner can't see, the limit…)
+            memory = memories.create(ctx.db, user, values)
         return NodeResult(output={"memory_id": str(memory.id), "remind_on": remind_on.isoformat()})
 
 

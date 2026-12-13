@@ -97,6 +97,8 @@ def test_flow_soundtracks_with_the_real_generator(
     out = step["output"]
     snapshot = db.get(TimeMachineMixSnapshot, out["snapshot_id"])
     assert snapshot is not None and snapshot.user_id == user.id and out["playlist_id"]
+    assert {k: out["counts"][k] for k in ("added", "unmatched", "skipped")} == {"added": 5, "unmatched": 0,
+                                                                                "skipped": 0}  # fmt: skip
     equivalent = act(admin, dispatched, "condition.timemachine.has_equivalent", recording=f"t:{songs[0].id}")
     assert equivalent["output"]["result"] is True and equivalent["output"]["track_id"] == str(songs[0].id)
     # an artist's journey through the whole history (no periods): the Artist Anniversary template relies on it
