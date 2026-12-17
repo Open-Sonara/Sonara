@@ -217,7 +217,7 @@ def test_a_step_that_fails_stops_nothing(db: Session, monkeypatch: pytest.Monkey
     found = db.get(Blend, blend_id)
     assert found is not None and found.name == "Our Blend"
     h.set_settings(db, enabled=False)
-    assert tick.run() == {}
+    assert tick.run() == {"guests.expire": 0}  # guests were told when they're deleted; nothing else runs
     with pytest.raises(ValueError, match="name"):
         tick.register("", _daily)
 
