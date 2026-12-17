@@ -22,7 +22,9 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   // Phase 41: Sonara Time Machine notifications (category `timemachine`; opt-in) open the Time Machine center.
   if (n.category === "timemachine") return "/time-machine";
   // Phase 42: Sonara Blend notifications (category `blend`) open the Blend, else the list. Before `playlist_id`: the
-  // playlist a Blend keeps for you isn't what they are about.
+  // playlist a Blend keeps for you isn't what they are about. An invitation (`data.event: "invitation"`) opens it among
+  // your invitations, where you decide: you aren't in that Blend yet.
+  if (n.category === "blend" && n.data?.event === "invitation") return id("blend_id") ? `/blends/invitations?blend=${id("blend_id")}` : "/blends/invitations";
   if (n.category === "blend") return id("blend_id") ? `/blends/${id("blend_id")}` : "/blends";
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.

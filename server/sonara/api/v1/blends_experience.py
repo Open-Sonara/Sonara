@@ -209,24 +209,38 @@ def blend_challenges(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: Cursor = None,
 ) -> dict[str, Any]:
-    """The challenges of the Blend, newest first, and the kinds there are."""
+    """The challenges of the Blend, newest first, and the kinds there are. ``modules``: whether the Blend uses an extension
+    that writes questions (for the kind ``module``, and quizzes with ``modules``)."""
     blend, granted = access.get_blend(db, user, blend_id)
     items, following = challenges.listing(
         db, blend, user, granted, status=status, limit=limit, after=time_cursor(cursor)
     )
     kinds = [{**label.out(code), "quiz": code in challenges.QUIZZES} for code, label in challenges.KINDS.items()]  # fmt: skip
-    return {"items": items, "next_cursor": _next(following), "kinds": kinds}
+    return {"items": items, "next_cursor": _next(following), "kinds": kinds,
+            "modules": challenges.uses_modules(db, blend)}  # fmt: skip
 
 
-@router.post("/{blend_id}/challenges", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{blend_id}/challenges",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        202: {"description": "Extensions are asked for questions first: the job that makes the challenge"}
+    },
+)
 def blend_challenge_create(
-    blend_id: uuid.UUID, body: ChallengeIn, db: DB, user: BlendUser, limiter: Limiter
+    blend_id: uuid.UUID, body: ChallengeIn, db: DB, user: BlendUser, limiter: Limiter, response: Response
 ) -> dict[str, Any]:
-    """Make a quiz or goal for everyone in the Blend (participants)."""
+    """Make a quiz or goal for everyone in the Blend (participants). With questions from extensions it takes a moment: 202
+    with ``{job}``, whose ``result`` has the ``challenge_id`` (and ``warnings`` when an extension didn't answer)."""
     refuse_demo(user)
     blend, granted = _participant(db, user, blend_id)
     _limit_challenges(limiter, user)
-    challenge = challenges.create(db, blend, user, granted.member_id, body.wanted())
+    wanted = body.wanted()
+    if wanted.asks_modules:
+        response.status_code = status.HTTP_202_ACCEPTED
+        job = challenges.ask_modules(db, blend, user, granted.member_id, wanted)
+        return accepted(job, user, granted).model_dump(mode="json")
+    challenge = challenges.create(db, blend, user, granted.member_id, wanted)
     return challenges.get(db, blend, user, challenge.id, granted)
 
 

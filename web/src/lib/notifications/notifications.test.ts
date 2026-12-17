@@ -58,6 +58,10 @@ describe("notifications", () => {
     // Sonara Blend (Phase 42): the Blend, not the playlist it keeps; without one (an invitation) the list.
     expect(notificationTarget({ category: "blend", data: { blend_id: PID, playlist_id: PID } })).toBe(`/blends/${PID}`);
     expect(notificationTarget({ category: "blend", data: { kind: "invitation", playlist_id: PID } })).toBe("/blends");
+    // An invitation opens among your invitations, where you decide (you aren't in that Blend yet).
+    expect(notificationTarget({ category: "blend", data: { event: "invitation", blend_id: PID, invitation_id: PID } })).toBe(`/blends/invitations?blend=${PID}`);
+    expect(notificationTarget({ category: "blend", data: { event: "invitation" } })).toBe("/blends/invitations");
+    expect(notificationTarget({ category: "blend", data: { event: "member_joined", blend_id: PID } })).toBe(`/blends/${PID}`);
     // Sonara Migration (services/migrate/events.notify): category `migration`, no `data.kind`.
     expect(notificationTarget({ category: "migration", data: { job_id: PID, source_id: PID, event: "completed" } })).toBe(`/migration/jobs/${PID}`);
     expect(notificationTarget({ category: "migration", data: { event: "failed" } })).toBe("/migration");

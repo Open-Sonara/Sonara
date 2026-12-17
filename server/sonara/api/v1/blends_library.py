@@ -9,9 +9,9 @@ is never in an answer.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import File, Query, UploadFile
+from fastapi import File, Query, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -456,6 +456,24 @@ def blends_artwork(blend_id: uuid.UUID, db: DB, user: BlendUser) -> dict[str, An
     """The Blend's cover: what kind it is, and whether it's being drawn."""
     blend, granted = access.get_blend(db, user, blend_id, "view")
     return _cover_out(db, blend, granted)
+
+
+@router.get("/{blend_id}/artwork/preview")
+def blends_artwork_preview(
+    blend_id: uuid.UUID,
+    db: DB,
+    user: BlendUser,
+    limiter: Limiter,
+    layout: Literal["mosaic", "initials", "artists", "gradient"] | None = None,
+    show_title: bool | None = None,
+    design_id: uuid.UUID | None = None,
+) -> Response:
+    """A small PNG of the cover Sonara would draw with a layout or one of your designs, before you choose it (who may
+    change the cover). The same picture everybody would get; nothing is stored."""
+    blend, _ = access.get_blend(db, user, blend_id, "configure")
+    _limit_changes(limiter, user)
+    data = artwork.preview(db, blend, actor=user, layout=layout, show_title=show_title, design_id=design_id)
+    return Response(content=data, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
 
 @router.put("/{blend_id}/artwork")

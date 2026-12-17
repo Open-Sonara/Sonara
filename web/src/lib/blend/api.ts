@@ -6,7 +6,8 @@
 import { api } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import type { ISODateTime, UUID } from "@/lib/api/types";
-import type { BlendCreate, BlendDetail, BlendJob, BlendOptions, BlendPage, BlendPreferences, BlendTracks, BlendUpdate } from "./types";
+import type { BlendPlaylist } from "./items";
+import type { BlendCreate, BlendDetail, BlendJob, BlendOptions, BlendPage, BlendPreferences, BlendUpdate } from "./types";
 
 const BASE = "/blends";
 
@@ -21,8 +22,8 @@ export const blendsApi = {
   remove: (id: UUID) => api.delete<void>(`${BASE}/${id}`),
   archive: (id: UUID) => api.post<BlendDetail>(`${BASE}/${id}/archive`),
   restore: (id: UUID, expiresAt?: ISODateTime) => api.post<BlendDetail>(`${BASE}/${id}/restore`, expiresAt ? { expires_at: expiresAt } : {}),
-  /** The whole playlist as it stands, as you may hear it. */
-  tracks: (id: UUID) => api.get<BlendTracks>(`${BASE}/${id}/tracks`),
+  /** The whole playlist as it stands, as you may hear it (`snapshot` null before the first one). */
+  tracks: (id: UUID) => api.get<BlendPlaylist>(`${BASE}/${id}/tracks`),
   options: () => api.get<BlendOptions>(`${BASE}/options`),
   preferences: () => api.get<BlendPreferences>(`${BASE}/preferences`),
   savePreferences: (changes: Partial<BlendPreferences>) => api.put<BlendPreferences>(`${BASE}/preferences`, changes),

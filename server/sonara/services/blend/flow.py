@@ -16,12 +16,12 @@ import math
 import re
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
@@ -33,16 +33,27 @@ from sonara.models import (
     BlendEntry,
     BlendFeedback,
     BlendLedgerEntry,
+    BlendMember,
     BlendRecap,
     BlendSnapshot,
     BlendSuggestion,
     ExternalRecording,
-    Track,
     User,
 )
 from sonara.services import restrictions
-from sonara.services.blend import access, config, generate, items, ledger, registry, service, signals
+from sonara.services.blend import (
+    access,
+    config,
+    feedback,
+    generate,
+    items,
+    ledger,
+    recordings,
+    registry,
+    service,
+)
 from sonara.services.blend.notify import NOTICE
+from sonara.services.blend.recordings import Recording
 from sonara.services.timemachine import keys
 
 __all__ = [
@@ -147,9 +158,7 @@ def _stored(db: Session, blend_id: uuid.UUID, key: str) -> Any | None:
         .where(BlendSuggestion.blend_id == blend_id, BlendSuggestion.recording_key == key)
         .order_by(BlendSuggestion.created_at.desc())
         .limit(1),
-        select(BlendFeedback)
-        .where(BlendFeedback.blend_id == blend_id, BlendFeedback.recording_key == key)
-        .limit(1),
+        select(BlendFeedback).where(feedback.counting(blend_id), BlendFeedback.recording_key == key).limit(1),
     ):
         found = db.scalar(query)
         if found is not None:
@@ -272,22 +281,6 @@ def track_of_event(db: Session, data: Mapping[str, Any], viewer: User | None) ->
 # --- what actions do ------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _Recording:
-    key: str
-    track_id: uuid.UUID | None
-    external_recording_id: uuid.UUID | None
-    title: str | None
-    artist: str | None
-    album: str | None
-    duration_ms: int | None
-
-    def columns(self) -> dict[str, Any]:
-        return {"recording_key": self.key, "track_id": self.track_id, "artist": self.artist, "title": self.title,
-                "external_recording_id": self.external_recording_id, "album": self.album,
-                "duration_ms": self.duration_ms}  # fmt: skip
-
-
 def named_key(value: Any) -> str | None:
     """A recording key from what a workflow names: a key (``t:…``, ``x:…``, ``s:…``), a track's id, or an entity."""
     if isinstance(value, Mapping):
@@ -304,23 +297,10 @@ def named_key(value: Any) -> str | None:
     return text
 
 
-def _recording(db: Session, user: User, blend: Blend, key: str) -> _Recording:
-    """The recording a key names, if the person may see it."""
-    missing = NotFound("This track doesn't exist or you can't see it.")
-    stored = _stored(db, blend.id, key)
-    shown = replace(items.EntryRow.of(stored), reason=None) if stored is not None else None
-    if stored is not None and shown is not None and items.resolve_one(db, user, blend, shown) is not None:
-        return _Recording(key, stored.track_id, stored.external_recording_id, stored.title, stored.artist,
-                          stored.album, stored.duration_ms)  # fmt: skip
-    track_id = keys.track_id(key)
-    if track_id is not None:
-        with restrictions.scoped(db, user):
-            track = db.scalar(select(Track).where(Track.id == track_id))
-            if track is None:
-                raise missing
-            return _Recording(key, track.id, None, track.title, ", ".join(a.name for a in track.display_artists),
-                              track.album.title if track.album else None, track.duration_ms)  # fmt: skip
-    raise missing
+def _recording(db: Session, user: User, blend: Blend, key: str) -> Recording:
+    """The recording a key names: one the Blend knows or a library track, if the person may see it (NotFound)."""
+    with restrictions.scoped(db, user):  # a step has no request that would have set them
+        return recordings.find(db, user, blend, key, library=True)
 
 
 def visible_track(db: Session, user: User, blend: Blend, key: str) -> uuid.UUID | None:
@@ -361,28 +341,16 @@ def add_track(
     from sonara.services.blend import curation
 
     what = _recording(db, user, blend, key)
-    if db.scalar(
-        select(exists().where(BlendCurated.blend_id == blend.id, BlendCurated.recording_key == key))
-    ):
+    same = recordings.variants(db, [key])
+    if any(row.recording_key in same for row in curation.stored(db, blend)):
         return "already"
-    there = db.execute(
-        select(func.count(), func.max(BlendCurated.position)).where(
-            BlendCurated.blend_id == blend.id, BlendCurated.kind == "added"
-        )
-    ).one()
-    most = config.settings(db).max_tracks
-    if there[0] >= most:
-        raise Conflict(f"People can add at most {most} tracks to a Blend.", details={"maximum": most})
-    row = BlendCurated(blend_id=blend.id, kind="added", position=(there[1] if there[1] is not None else -1) + 1,
-                       member_id=member_id, hide_name=hide_name, **what.columns())  # fmt: skip
-    db.add(row)
-    db.flush()
-    if key not in {r.key for r in curation.rows(db, blend)}:
-        db.delete(row)
-        db.flush()
-        raise Conflict("This track can't be in the Blend now: its rules or what participants said keep it out.",
-                       details={"reason": "track_blocked"})  # fmt: skip
-    curation.apply(db, blend)
+    try:
+        curation.refuse(db, blend, key)
+    except Conflict as exc:
+        raise Conflict(exc.message, details={"reason": "track_blocked"}) from exc
+    added, skipped = curation.add(db, blend, db.get(BlendMember, member_id), [what], hide_name=hide_name)
+    if not added:
+        raise Conflict(skipped[0].reason)
     return "added"
 
 
@@ -391,31 +359,11 @@ def remove_track(db: Session, blend: Blend, key: str) -> bool:
     or pinned, or a generated one, which a later playlist may choose again. False when it isn't in it."""
     from sonara.services.blend import curation
 
-    taken = db.execute(
-        delete(BlendCurated)
-        .where(BlendCurated.blend_id == blend.id, BlendCurated.recording_key == key)
-        .returning(BlendCurated.id)
-    ).all()
-    left = []
-    if blend.current_snapshot_id is not None:
-        left = list(
-            db.execute(
-                update(BlendEntry)
-                .where(
-                    BlendEntry.snapshot_id == blend.current_snapshot_id,
-                    BlendEntry.recording_key == key,
-                    BlendEntry.removed_at.is_(None),
-                )
-                .values(removed_at=utcnow())
-                .returning(BlendEntry.id)
-            ).all()
-        )
-    if taken:
-        curation.apply(db, blend)
-    elif left:
-        db.flush()
-        signals.send(db, blend, "playlist_changed", snapshot_id=blend.current_snapshot_id)
-    return bool(taken or left)
+    try:
+        curation.remove(db, blend, key)
+    except NotFound:
+        return False
+    return True
 
 
 def save_snapshot(

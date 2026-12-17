@@ -3,8 +3,10 @@ chose, quiet hours and digests, and what happens to a text when somebody leaves 
 
 from __future__ import annotations
 
+import json
 import uuid
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -13,11 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import Blend, BlendLedgerEntry, Notification, User
+from sonara.models import Blend, BlendLedgerEntry, BlendSuggestion, Notification, User
 from sonara.services import notifications, webhooks
-from sonara.services.blend import notify, registry, service, signals, tick
+from sonara.services.blend import access, notify, registry, service, signals, suggestions, tick
+from sonara.services.flow.entities import Entities
 from tests import blend_automation_helpers as a
 from tests import blend_helpers as h
+from tests import blend_voting_helpers as v
 from tests.helpers import complete_setup, login
 
 pytestmark = pytest.mark.integration
@@ -76,6 +80,153 @@ def test_nobody_is_named_who_does_not_want_it(db: Session, group: dict[str, Any]
         text = a.words(db, group[reader])
         assert "A participant suggests: “One”" in text
         assert who.display_name not in text and str(row.member_id) not in text and str(who.id) not in text
+
+
+# What happens through one person (or to them), by the kind of notification it leads to. ``hide``: they leave their name off
+# this one thing, where that can be chosen.
+Happens = Callable[[Session, Blend, User, bool], None]
+
+
+def _suggested(db: Session, blend: Blend, who: User, hide: bool) -> None:
+    v.suggest(db, blend, who, h.song(db, "One"), hide_name=hide)
+
+
+def _decided(how: str) -> Happens:
+    def happen(db: Session, blend: Blend, who: User, hide: bool) -> None:
+        if how in ("by vote", "against", "in time"):
+            # nobody decides in time: the host (a suggester who votes has said yes, and that is turned down at the end)
+            rule = "host" if how == "in time" else "majority"
+            blend.voting = {**blend.voting, "rule": rule, "open_days": 1}
+        row = v.suggest(db, blend, who, h.song(db, "One"), hide_name=hide)
+        others = [m for m in access.members(db, blend.id, need="vote") if m.user_id != who.id]
+        owner = next(m for m in others if m.role == "owner")
+        if how == "by hand":
+            suggestions.approve(db, blend, row, owner)
+        elif how == "turned down":
+            suggestions.reject(db, blend, row, owner)
+        else:
+            for member in others if how != "in time" else ():
+                if row.status == "pending":
+                    v.say(db, blend, member, row.recording_key, "approve" if how == "by vote" else "reject")
+            v.run_tick(db, now=utcnow() + timedelta(days=2) if how == "in time" else None)
+        db.commit()
+        assert row.status == {"by hand": "approved", "by vote": "approved", "in time": "expired"}.get(
+            how, "rejected"
+        )
+
+    return happen
+
+
+def _signal(name: str, **data: Any) -> Happens:
+    def happen(db: Session, blend: Blend, who: User, hide: bool) -> None:
+        member = h.member(db, blend, who)
+        given = {k: member.id if value == "member" else value for k, value in data.items()}
+        _send(db, blend, name, actor_id=who.id, **given)
+
+    return happen
+
+
+def _invites(db: Session, blend: Blend, who: User, hide: bool) -> None:
+    fay = h.make_user(db, "fay")
+    row = a.invitation(db, blend, fay, h.member(db, blend, who))
+    _send(db, blend, "invited", invitation_id=row.id, user_id=fay.id, actor_id=who.id)
+
+
+def _workflow_says(db: Session, blend: Blend, who: User, hide: bool) -> None:
+    notify.send(
+        db, blend, "message", subject="x", data={"text": "Hi", "sender_id": h.member(db, blend, who).id}
+    )
+    db.commit()
+
+
+def _plays(name: str) -> Happens:
+    def happen(db: Session, blend: Blend, who: User, hide: bool) -> None:
+        row = a.discovery(db, blend, h.song(db, "One")) if name == "discovery_created" else None
+        key = f"t:{h.song(db, 'Two').id}"
+        data: dict[str, Any] = {"discovery_ids": (row.id,)} if row else {
+            "recording_key": key, "track_id": uuid.UUID(key[2:]), **({"participants": 4} if name == "shared_favorite" else {})
+        }  # fmt: skip
+        _send(db, blend, name, actor_id=who.id, **data)
+
+    return happen
+
+
+def _ends(db: Session, blend: Blend, who: User, hide: bool) -> None:
+    blend.created_at, blend.expires_at = utcnow() - timedelta(days=90), utcnow() + timedelta(days=2)
+    db.commit()
+    tick.run(only="notify.expiring")
+
+
+HAPPENS: dict[str, list[Happens]] = {
+    "suggestion": [_suggested],
+    "vote_result": [_decided(how) for how in ("by hand", "turned down", "by vote", "against", "in time")],
+    "message": [_workflow_says],
+    "invitation": [_invites],
+    "member_joined": [_signal("member_joined", member_id="member", participants=5)],
+    "refreshed": [_signal("generated", job_id=None, snapshot_id=uuid.uuid4(), tracks=3, new_tracks=1)],
+    "discoveries": [_plays("discovery_created")],
+    "shared_favorite": [_plays("shared_favorite")],
+    "available": [_plays("track_available")],
+    "compatibility": [_signal("compatibility_reached", threshold=50, score=51)],
+    "recap": [_signal("recap_ready", recap_id=uuid.uuid4(), kind="year", period_key="2026")],
+    "problem": [_signal("generation_failed", job_id=None, code="no_tracks")],
+    "ownership": [_signal("owner_changed", member_id="member", previous_member_id="member"),
+                  _signal("role_changed", member_id="member", before="participant", after="curator")],
+    "expiring": [_ends, _signal("milestone", kind="age", value=1, day=date(2026, 5, 1))],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("how", ["anonymous", "attribution", "hide_name"])
+@pytest.mark.parametrize("kind", list(registry.NOTIFICATION_KINDS))
+def test_a_hidden_name_is_in_nothing_that_is_sent(
+    db: Session, group: dict[str, Any], monkeypatch: pytest.MonkeyPatch, kind: str, how: str
+) -> None:
+    """Not in anybody's notification, not in a hook event, not in what a workflow reads of it, and not in what open
+    websites are sent: neither the name nor an id that leads to it."""
+    if how == "hide_name" and kind not in ("suggestion", "vote_result"):
+        return  # nothing to leave a name off
+    if how == "attribution" and kind == "member_joined":
+        return  # they're in the list of participants by name; only what they do there isn't named
+    blend, who = group["blend"], group["ben"]
+    if how != "hide_name":
+        h.share(db, blend, who, **({"anonymous": True} if how == "anonymous" else {"attribution": False}))
+    everyone = [group[n] for n in ("ana", "cleo", "dora", "eve")]
+    for person in everyone:
+        h.set_preferences(db, person, notify=dict.fromkeys(registry.NOTIFICATION_KINDS, True))
+    member = h.member(db, blend, who)
+    secret = (who.display_name, who.username, str(who.id), str(member.id))
+    for number, happen in enumerate(HAPPENS[kind]):
+        with h.recorded_events(monkeypatch) as events:
+            happen(db, blend, who, how == "hide_name")
+        others = [*everyone, *db.scalars(select(User).where(User.username == "fay"))]
+        for person in others:
+            text = a.words(db, person)
+            assert not [word for word in secret if word.casefold() in text.casefold()], (kind, number, text)
+            for name, payload, to in events.hooks:
+                assert not [w for w in secret if w.casefold() in json.dumps(payload).casefold()], (
+                    name,
+                    payload,
+                )
+                if to != person.id:
+                    continue
+                values = Entities(db, person)
+                read = [values.get("blend", blend.id), values.named_by("blend_track", payload),
+                        values.get("blend_track", payload.get("suggestion_id"))]  # fmt: skip
+                known = json.dumps(read, default=str).casefold()
+                assert not [w for w in secret if w.casefold() in known], (name, known)
+        for _, name, payload in events.realtime:
+            if (
+                name != "blend.member.joined"
+            ):  # whose place is new; the list says whose it is, or that nobody may know
+                assert not [w for w in secret if w.casefold() in str(payload).casefold()], (name, payload)
+        db.execute(BlendSuggestion.__table__.delete())
+        db.commit()
+    if kind != "ownership":  # that one goes to nobody but the new owner, here the person themselves
+        assert any(a.told(db, person, kind) for person in others) or kind == "vote_result", kind
+
+
+def test_every_kind_is_looked_at_for_names() -> None:
+    assert set(HAPPENS) == set(registry.NOTIFICATION_KINDS)
 
 
 def test_people_who_may_not_see_a_track_are_not_told(db: Session, group: dict[str, Any]) -> None:

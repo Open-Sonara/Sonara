@@ -1,6 +1,7 @@
 "use client";
 
 import { Library } from "lucide-react";
+import { BlendDiscoverRow } from "@/components/blend/discover-row";
 import { ExternalDiscover } from "@/components/discovery/external-discover";
 import { DiscoverGrid } from "@/components/discovery/recommendations";
 import { PageHeader } from "@/components/layout/page-header";
@@ -21,6 +22,8 @@ export default function DiscoverPage() {
         <DiscoverGrid />
       </section>
       <div className="mt-6 grid min-w-0 gap-8">
+        {/* Phase 42: your Blends and invitations, only while there are any */}
+        {canStream && <BlendDiscoverRow />}
         <ModuleDiscoverySections />
         {canStream && <ExternalDiscover />}
       </div>

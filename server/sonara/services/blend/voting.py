@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
@@ -83,7 +83,6 @@ logger = logging.getLogger(__name__)
 APPROVAL_RULES = ("majority", "unanimous", "host")  # a proposal needs votes for it
 REMOVAL_RULES = ("any", "threshold")  # votes against take a track out
 HELD = "votes_held"  # ledger: this Blend has votes or exclusions for the next tick to publish
-_SETTLING = "sonara_blend_settling"  # in ``Session.info`` while :func:`settle` says that votes changed
 
 Verdict = Literal["approved", "rejected", "vetoed"]
 
@@ -526,47 +525,17 @@ def settle(
     changed = sorted(set(recordings.canonical(db, keys).values()))
     if not changed or blend.status not in service.OPEN:
         return
-    db.info[_SETTLING] = True
-    try:
-        for key in changed:
-            signals.send(db, blend, "feedback_changed", recording_key=key, anonymous=anonymous,
-                         actor_id=None if anonymous else actor_id)  # fmt: skip
-    finally:
-        db.info.pop(_SETTLING, None)
-    _follow(db, blend, changed, now)
-
-
-def _follow(db: Session, blend: Blend, changed: Collection[str], now: datetime) -> None:
     from sonara.services.blend import curation, suggestions
 
+    for key in changed:
+        signals.send(db, blend, "feedback_changed", recording_key=key, anonymous=anonymous,
+                     actor_id=None if anonymous else actor_id)  # fmt: skip
     service.mark_dirty(db, [blend.id], "feedback", now=now)
     who = voters(db, blend)
     found = standings(db, blend, changed, now=now, who=who)
     suggestions.decide_by_vote(db, blend, keys=changed, now=now)
     curation.apply(db, blend)
     _everyone_likes(db, blend, found, who, now)
-
-
-@signals.on("feedback_changed", order=600)
-def _settle_others(db: Session, blend: Blend, data: signals.FeedbackChanged) -> None:
-    """Votes written without :func:`feedback.give` (the page for guests writes its own rows) have the same consequences:
-    at once, or with the next tick when they are anonymous."""
-    if db.info.get(_SETTLING) or blend.status not in service.OPEN:
-        return
-    changed = sorted(set(recordings.canonical(db, [data.recording_key]).values()))
-    if not data.anonymous:
-        db.refresh(blend, with_for_update=True)  # whoever wrote the row may not have locked the Blend
-        _follow(db, blend, changed, utcnow())
-        return
-    for key in changed:
-        hold(db, blend, key)
-    db.execute(  # a row of this very transaction, which nobody has seen yet: it counts from the tick on
-        update(BlendFeedback)
-        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.anonymous.is_(True),
-               BlendFeedback.held.is_(False), BlendFeedback.created_at == func.now(),
-               in_values(BlendFeedback.recording_key, recordings.variants(db, changed)))
-        .values(held=True, updated_at=BlendFeedback.updated_at)
-    )  # fmt: skip
 
 
 def _everyone_likes(
@@ -624,10 +593,10 @@ def _more_than_before(db: Session, blend: Blend, discovery_id: uuid.UUID, likes:
     return True
 
 
-def hold(db: Session, blend: Blend, key: str = "") -> None:
-    """Something in this Blend waits for the next tick. The note never says whose, and the Blend's own row stays as it is:
-    its ``updated_at`` is shown. ``key``: a recording to look at again then, for a vote that isn't stored as held."""
-    ledger.once(db, blend.id, HELD, key)
+def hold(db: Session, blend: Blend) -> None:
+    """Something in this Blend waits for the next tick. The note never says what or whose, and the Blend's own row stays as
+    it is: its ``updated_at`` is shown."""
+    ledger.once(db, blend.id, HELD)
 
 
 @signals.on("updated", order=50)
@@ -662,8 +631,9 @@ def _each(db: Session, blends: Iterable[Blend], step: str, work: Any) -> int:
 
 @tick.step("votes.publish", order=43)
 def _publish(db: Session, now: datetime) -> int:
-    """From now on the votes and exclusions people gave without their name count, with everything that follows."""
-    from sonara.services.blend import exclusions, feedback
+    """From now on the votes and exclusions people gave without their name count, with everything that follows, and so do
+    the ratings of guests without a name."""
+    from sonara.services.blend import exclusions, feedback, guests
 
     since = (
         select(func.min(BlendLedgerEntry.created_at))
@@ -679,13 +649,10 @@ def _publish(db: Session, now: datetime) -> int:
     ).all()
 
     def publish(blend: Blend) -> None:
-        noted = db.scalars(
-            delete(BlendLedgerEntry)
-            .where(BlendLedgerEntry.blend_id == blend.id, BlendLedgerEntry.kind == HELD)
-            .returning(BlendLedgerEntry.subject_key)
-        ).all()
-        keys = {*feedback.publish(db, blend), *(key for key in noted if key)}
-        if exclusions.publish(db, blend) and not keys:
+        ledger.forget(db, blend.id, HELD)
+        keys = feedback.publish(db, blend)
+        others = [exclusions.publish(db, blend), guests.publish_ratings(db, blend)]
+        if any(others) and not keys:  # the same reason for all of them: another one would tell what it was
             service.mark_dirty(db, [blend.id], "feedback", now=now)
         settle(db, blend, keys, anonymous=True, now=now)
 

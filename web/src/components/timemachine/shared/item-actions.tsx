@@ -53,7 +53,8 @@ export interface ItemActionsProps {
   disabled?: boolean;
 }
 
-function SaveDialog({
+/** The "Save as playlist" dialog (also Blend's, `components/blend/shared/item-actions.tsx`). */
+export function SaveDialog({
   open,
   onOpenChange,
   initialName,
@@ -61,6 +62,7 @@ function SaveDialog({
   leftOut,
   note,
   save,
+  testIdPrefix = "timemachine",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -69,6 +71,7 @@ function SaveDialog({
   leftOut: number;
   note?: string;
   save: (name: string) => Promise<SavedPlaylist>;
+  testIdPrefix?: string;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -103,7 +106,7 @@ function SaveDialog({
         >
           <DialogHeader>
             <DialogTitle>Save as playlist</DialogTitle>
-            <DialogDescription data-testid="timemachine-save-description">{description}</DialogDescription>
+            <DialogDescription data-testid={`${testIdPrefix}-save-description`}>{description}</DialogDescription>
           </DialogHeader>
           <FormField label="Name" error={error}>
             {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={PLAYLIST_NAME_MAX + 20} />}
@@ -112,7 +115,7 @@ function SaveDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={mutation.isPending} data-testid="timemachine-save-submit">
+            <Button type="submit" disabled={mutation.isPending} data-testid={`${testIdPrefix}-save-submit`}>
               {mutation.isPending ? "Saving…" : "Save playlist"}
             </Button>
           </DialogFooter>

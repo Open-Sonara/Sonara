@@ -232,6 +232,7 @@ def _expire_guests(db: Session, now: datetime) -> int:
         members.erase(db, blend, member, now=now)
         signals.send(db, blend, "member_left", member_id=member.id, participants=members.count(db, blend))
         service.mark_dirty(db, [blend.id], "leave", now=now)
+        members.clean_up_later(db, blend, member)
         touched += 1
     return touched
 

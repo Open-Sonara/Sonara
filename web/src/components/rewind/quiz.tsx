@@ -105,9 +105,10 @@ export function QuizStart({ initialPeriod }: { initialPeriod: string | null }) {
 
 /**
  * Plays a question's clip without saying what it is: the server cuts just those seconds (no tags) and serves them
- * through the quiz, so nothing here names the track. No media session; it stops on its own.
+ * through the quiz, so nothing here names the track. No media session; it stops on its own. Phase 42: Blend challenges
+ * play their questions' clips with it too.
  */
-function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
+export function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);

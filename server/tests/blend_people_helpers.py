@@ -2,8 +2,8 @@
 ``blend_helpers``.
 
 * ``neighbours(monkeypatch)``: what the other areas are asked when someone joins, leaves or changes their privacy. The real
-  ``kept.release``, ``taste.ensure``, ``taste.drop_unused`` and ``curation.apply`` run, and their calls are remembered:
-  ``calls.released``, ``calls.ensured``…; ``guests.revoke`` is still a stand-in that remembers ``calls.revoked``.
+  ``kept.release``, ``taste.ensure``, ``taste.drop_unused``, ``curation.apply`` and ``guests.revoke`` run, and their calls
+  are remembered: ``calls.released``, ``calls.ensured``, ``calls.dropped``, ``calls.applied``, ``calls.revoked``.
 * ``everything_of(db, blend, member, other)``: a row in every table that holds something of ``member``; ``left_of(db, member)``: the
   tables that still do.
 * ``choices(history=False, anonymous=True)``: choices in the shape requests send them in.
@@ -30,7 +30,6 @@ from sonara.models import (
     BlendCurated,
     BlendExclusion,
     BlendFeedback,
-    BlendGuest,
     BlendInfluence,
     BlendMember,
     BlendNote,
@@ -39,7 +38,6 @@ from sonara.models import (
     User,
 )
 from sonara.services.blend import registry
-from sonara.services.blend.taste.document import GuestInput
 
 
 def choices(*, anonymous: bool = False, history_from: str | None = None, **switches: bool) -> dict[str, Any]:
@@ -69,10 +67,11 @@ class Calls:
 
 
 def neighbours(monkeypatch: pytest.MonkeyPatch) -> Calls:
-    from sonara.services.blend import curation, guests, kept, members, service, signals, taste
+    from sonara.services.blend import curation, guests, kept, taste
 
     calls = Calls()
-    release_, ensure_, drop_unused_, apply_ = kept.release, taste.ensure, taste.drop_unused, curation.apply
+    release_, ensure_, drop_unused_ = kept.release, taste.ensure, taste.drop_unused
+    apply_, revoke_ = curation.apply, guests.revoke
 
     def release(db: Session, member: BlendMember, *, remove: bool) -> Any:
         calls.released.append((member.id, remove))
@@ -93,11 +92,7 @@ def neighbours(monkeypatch: pytest.MonkeyPatch) -> Calls:
 
     def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None = None) -> None:
         calls.revoked.append(member.id)
-        entered = db.scalar(select(BlendGuest.taste).where(BlendGuest.member_id == member.id))
-        members.erase(db, blend, member, status="removed")
-        signals.send(db, blend, "member_removed", member_id=member.id, participants=members.count(db, blend))
-        if entered and GuestInput.model_validate(entered) != GuestInput():
-            service.mark_dirty(db, [blend.id], "leave")
+        revoke_(db, blend, member, actor=actor)
 
     monkeypatch.setattr(kept, "release", release)
     monkeypatch.setattr(taste, "ensure", ensure)

@@ -267,8 +267,11 @@ def _snapshot(db: Session, blend: Blend, settings: config.BlendConfig, now: date
 @signals.on("generated", order=50)
 def _after_generation(db: Session, blend: Blend, data: signals.Generated) -> None:
     """A generation reads votes and added tracks when it starts. What changed while it ran holds for its playlist too,
-    before anybody sees it (kept playlists are written after this)."""
-    _line_up(db, blend, utcnow())
+    before anybody sees it (kept playlists are written after this). It's all dated with the playlist's own beginning: what
+    was vetoed meanwhile was never in it (``appearances``)."""
+    snapshot = db.get(BlendSnapshot, data.snapshot_id)
+    began = snapshot.current_from if snapshot is not None else None
+    _line_up(db, blend, began or utcnow())
 
 
 # --- what may come in ---------------------------------------------------------------------------------------------------
