@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -31,7 +31,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import demo
-from sonara.services.blend import consent, generate, items, jobs, naming, registry, taste
+from sonara.services.blend import consent, generate, items, jobs, naming, registry, signals, taste, tick
 from sonara.services.vault import deletions
 from tests import blend_helpers as h
 from tests import blend_people_helpers as p
@@ -539,6 +539,64 @@ def test_purged_demo_guests_leave_their_blends(trio: dict[str, Any], db: Session
     row = db.get(BlendMember, inside)
     assert row is not None and row.status == "left" and p.left_of(db, inside) == {}
     assert h.member(db, owned, trio["dan"]).role == "owner"
+
+
+def test_every_way_out_is_announced(trio: dict[str, Any], db: Session) -> None:
+    """Other areas delete what they stored about someone (recaps, challenges, reconstructions) when they hear
+    ``member_left`` or ``member_removed``. By then the row leads to nobody, whichever way the person went."""
+    api, url, blend = trio["api"], trio["url"], trio["blend"]
+    people = {n: h.make_user(db, n) for n in ("eve", "fay", "gus")}
+    ids = {n: h.join(db, blend, u).id for n, u in people.items()}
+    ids |= {n: h.member(db, blend, trio[n]).id for n in ("ana", "ben", "cleo")}
+    people["gus"].kind = demo.GUEST_KIND
+    db.commit()
+    seen_as: list[tuple[str, uuid.UUID, str, uuid.UUID | None]] = []
+
+    def hear(db: Session, blend: Blend, data: Any) -> None:
+        row = db.get(BlendMember, data.member_id, populate_existing=True)
+        assert row is not None
+        seen_as.append((type(data).__name__, data.member_id, row.status, row.user_id))
+
+    signals.on("member_left", "member_removed", order=200)(hear)
+
+    def heard(who: str, name: str = "MemberLeft", status: str = "left") -> None:
+        assert seen_as == [(name, ids[who], status, None)], who
+        seen_as.clear()
+
+    ok(api["ben"].post(f"{url}/leave"), 204)
+    heard("ben")
+    ok(api["ana"].delete(f"{url}/members/{ids['cleo']}"), 204)
+    heard("cleo", "MemberRemoved", "removed")
+    assert demo.purge(db) == 1
+    db.commit()
+    heard("gus")
+    _delete_account(trio, "ana")  # the owner: Eve takes over
+    heard("ana")
+    assert h.member(db, blend, people["eve"]).role == "owner"
+    # an owner whose account went without any of this, as after a restore
+    db.execute(update(BlendMember).where(BlendMember.id == ids["eve"]).values(user_id=None))
+    db.execute(update(Blend).values(dirty_since=None, dirty_reasons=[]))
+    db.commit()
+    assert tick.run(only="blends.ownerless") == {"blends.ownerless": 1}
+    heard("eve")
+    assert h.member(db, blend, people["fay"]).role == "owner"
+    db.refresh(blend)
+    assert blend.dirty_reasons == ["leave"]  # what the playlist took from Eve goes as well
+
+
+def test_every_change_of_choices_is_announced(trio: dict[str, Any], db: Session) -> None:
+    """``consent_changed`` is also sent for what isn't a switch, and becoming a viewer is ``role_changed``: those take
+    things back too."""
+    ben, today = h.member(db, trio["blend"], trio["ben"]).id, utcnow().date().isoformat()
+    for changes in ({"anonymous": True}, {"history_from": today}, {"attribution": False}, {}):
+        with h.recorded_signals() as seen:
+            ok(_put(trio, "ben", **changes))
+        assert [s.member_id for s in seen.of("consent_changed")] == [ben], changes
+    with h.recorded_signals() as seen:
+        ok(trio["api"]["ana"].patch(f"{trio['url']}/members/{ben}", json={"role": "viewer"}))
+    assert [(s.member_id, s.before, s.after) for s in seen.of("role_changed")] == [
+        (ben, "participant", "viewer")
+    ]
 
 
 # --- deleted history ------------------------------------------------------------------------------------------------------

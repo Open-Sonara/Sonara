@@ -194,18 +194,19 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
     rests on plays that are gone. Does nothing for people without a Blend."""
     from sonara.services.blend import members, taste
 
-    db.execute(delete(BlendTasteProfile).where(BlendTasteProfile.user_id == user_id))
     rows = db.scalars(
         select(BlendMember)
         .where(BlendMember.user_id == user_id, BlendMember.status == "active")
         .order_by(BlendMember.blend_id)
     ).all()
-    if not rows:
-        return
-    # the Blends first, in this order, like everything that changes what's stored in one
+    # the Blends first, in this order, like everything that changes what's stored in one: someone who leaves a Blend at
+    # the same moment holds its row and deletes their profiles after it
     db.scalars(
         select(Blend.id).where(Blend.id.in_([m.blend_id for m in rows])).order_by(Blend.id).with_for_update()
     ).all()
+    db.execute(delete(BlendTasteProfile).where(BlendTasteProfile.user_id == user_id))
+    if not rows:
+        return
     # days are in each person's or Blend's time zone: one more to be sure
     first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
     for member in rows:

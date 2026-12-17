@@ -199,15 +199,17 @@ def erase(
 def succeed(db: Session, blend: Blend, *, now: datetime | None = None) -> BlendMember | None:
     """Give a Blend whose owner is gone a new one: the longest-serving administrator, else curator, else participant,
     with an active account that may run Blends. With nobody like that the Blend is deleted (None). An owner whose row
-    leads to nobody is ended first."""
-    for gone in db.scalars(
+    leads to nobody (the account went without :func:`on_user_deleted`, or a restore left it so) is ended first, and that
+    is said like any other ending (``member_left``): handlers delete what they stored about the person."""
+    lost = db.scalars(
         select(BlendMember).where(
             BlendMember.blend_id == blend.id,
             BlendMember.role == "owner",
             BlendMember.status == "active",
             BlendMember.user_id.is_(None),
         )
-    ).all():
+    ).all()
+    for gone in lost:
         erase(db, blend, gone, now=now)
         gone.role = "participant"
     db.flush()
@@ -228,6 +230,10 @@ def succeed(db: Session, blend: Blend, *, now: datetime | None = None) -> BlendM
     blend.version += 1
     db.flush()
     signals.send(db, blend, "owner_changed", member_id=heir.id, reason="account")
+    for gone in lost:
+        signals.send(db, blend, "member_left", member_id=gone.id, participants=count(db, blend))
+    if lost:
+        service.mark_dirty(db, [blend.id], "leave", now=now)
     return heir
 
 
