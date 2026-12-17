@@ -22,6 +22,8 @@ const JOB_RESULTS: Record<string, (id: string) => Key> = {
   reconstruct: blendKeys.snapshots,
   recap: blendKeys.history,
   influence: blendKeys.history,
+  /** A challenge whose questions extensions write (integration part 1): the challenges are under the history. */
+  challenge: blendKeys.history,
   artwork: blendKeys.detail,
 };
 
