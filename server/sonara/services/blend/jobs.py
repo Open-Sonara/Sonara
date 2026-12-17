@@ -56,7 +56,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import BlendArchived, BlendRefreshTooSoon, NotFound, SonaraError
 from sonara.core.timeutil import utc_iso, utcnow
-from sonara.models import Blend, BlendJob, User
+from sonara.models import Blend, BlendGuest, BlendJob, BlendMember, User
 from sonara.services.blend import config, refresh, registry
 from sonara.worker import dispatch
 
@@ -333,6 +333,14 @@ def _lock_blend(db: Session, blend_id: uuid.UUID | None) -> Blend | None:
     return db.scalar(
         select(Blend).where(Blend.id == blend_id).with_for_update().execution_options(populate_existing=True)
     )
+
+
+def _read_people_again(db: Session) -> None:
+    """Have the session read memberships, accounts and guests again when they're next used. It keeps what it has loaded, also
+    after a commit, and somebody may have turned a switch off, left or been deactivated since. (Nothing may be unwritten.)"""
+    for row in list(db.identity_map.values()):
+        if isinstance(row, BlendMember | BlendGuest | User):
+            db.expire(row)
 
 
 def _lock_job(db: Session, job_id: uuid.UUID) -> BlendJob | None:
@@ -628,6 +636,7 @@ class JobContext:
         else:
             events.job_progress(self.db, job)
         self.db.commit()
+        _read_people_again(self.db)
         self._check()
         if time.monotonic() - self._started > RUN_BUDGET_S:
             raise _HandOff()
@@ -650,6 +659,7 @@ class JobContext:
         blend = _lock_blend(self.db, self.job.blend_id)
         if blend is None:
             raise _Gone()
+        _read_people_again(self.db)
         self._check()
         return blend
 
