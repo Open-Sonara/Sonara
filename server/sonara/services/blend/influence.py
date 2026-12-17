@@ -120,13 +120,16 @@ def start(db: Session, blend: Blend, **kwargs: Any) -> tuple[BlendJob, bool]:
 
 @jobs.handler("influence")
 def run(ctx: jobs.JobContext) -> dict[str, Any]:
-    """Look at every participant who allows it, one after the other, and bring their rows up to date."""
-    from sonara.services.blend import evolution
+    """Look at every participant who allows it, one after the other, and bring their rows up to date. Once a day is also
+    when modules are asked for their statistics: before the first person, while nothing is open."""
+    from sonara.services.blend import evolution, module_cards
 
     db, blend = ctx.db, ctx.blend
     now = utcnow()
     evolution.note_shared(db, blend, now=now)
     ctx.step("influence")
+    module_cards.refresh(ctx)
+    blend = ctx.blend
     listeners = taste.allowing(db, blend, "statistics", "tracks")
     listeners += [
         m for m in taste.allowing(db, blend, "statistics", "history") if m.id not in {x.id for x in listeners}

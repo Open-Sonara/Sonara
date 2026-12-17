@@ -24,7 +24,6 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select, union_all
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -81,7 +80,7 @@ def note_shared(db: Session, blend: Blend, *, now: datetime | None = None) -> in
         if {"statistics", "history"} <= theirs.sharing:
             shift = _shift(theirs)
             if shift:
-                _put(db, blend.id, "taste_shift", str(member_id), month_key(day_of(blend, now)), shift)
+                ledger.put(db, blend.id, "taste_shift", member_id, month_key(day_of(blend, now)), data=shift)
     db.flush()
     return found
 
@@ -157,19 +156,6 @@ def _shift(theirs: MemberTaste) -> dict[str, Any]:
         changes = [[key, round(x, 3), round(y, 3)] for key, x, y in moved if abs(y - x) >= least][:10]
         out[dimension] = {"distance": round(jensen_shannon(a, b), 3), "changes": changes}
     return out
-
-
-def _put(db: Session, blend_id: uuid.UUID, kind: str, subject: str, period: str, data: dict[str, Any]) -> None:  # fmt: skip
-    """Write a ledger row whose facts may still change (the current month's)."""
-    stmt = insert(BlendLedgerEntry).values(
-        id=uuid.uuid4(), blend_id=blend_id, kind=kind, subject_key=subject, period_key=period, data=data
-    )
-    db.execute(
-        stmt.on_conflict_do_update(
-            index_elements=["blend_id", "kind", "subject_key", "period_key"],
-            set_={"data": stmt.excluded.data},
-        )
-    )
 
 
 # --- milestones ------------------------------------------------------------------------------------------------------
