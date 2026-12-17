@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound
 from sonara.core.timeutil import utcnow
+from sonara.db.base import Base
 from sonara.models import (
+    Artwork,
     AuditLog,
     Blend,
     BlendCollection,
@@ -169,8 +171,134 @@ def test_a_deleted_blend_comes_back_whole(
     assert (_count(db, BlendInvitation), _count(db, BlendGuest)) == (0, 0)
     assert db.scalar(select(BlendMember.status).where(BlendMember.kind == "guest")) == "left"
     assert (h.member(db, back, ben).playlist_id, h.member(db, back, ben).keep_playlist) == (None, False)
-    assert "leave" in back.dirty_reasons or _count(db, BlendJob) == 1
+    # its playlist is out of date: one refresh is queued (and taste profiles for who is in it)
+    assert back.dirty_since is not None
+    assert _count(db, BlendJob, BlendJob.blend_id == blend_id, BlendJob.kind == "generate") == 1
     assert db.get(VaultRecycleBin, entry.id).state == "restored"  # type: ignore[union-attr]
+
+
+def _held(db: Session, snapshot: Any) -> dict[str, tuple[int, int]]:
+    """Per table of a recycle bin snapshot: how many rows it holds, and how many of those are in the database now."""
+    found = {}
+    for name in snapshot.counts():
+        keys = list(Base.metadata.tables[name].primary_key.columns)
+        wanted = {tuple(str(row[c.name]) for c in keys) for row in snapshot.rows(name)}
+        there = {tuple(str(v) for v in row) for row in db.execute(select(*keys))}
+        found[name] = (len(wanted), len(wanted & there))
+    return found
+
+
+def _covers(db: Session, dispatched: list[Any]) -> list[uuid.UUID]:
+    """The cover jobs that were queued (other Blend jobs, as taste profiles, aren't run here)."""
+    db.commit()
+    ids = [uuid.UUID(m[1]["job_id"]) for m in dispatched if m[0] == "blend.job"]
+    return [i for i in ids if db.scalar(select(BlendJob.kind).where(BlendJob.id == i)) == "artwork"]
+
+
+def test_a_blend_with_everything_in_it_through_the_bin(
+    db: Session, blend: Blend, people: dict[str, User], dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row in each of a Blend's tables, a guest, a kept copy that shows its drawn cover, a linked collection, a design,
+    a job queued and one drawing the cover when the Blend is deleted. The bin holds all of it but the guest, the links
+    and the jobs. The drawn cover goes with the Blend, from the kept copy too, and the job that was drawing stores
+    nothing. What the bin held comes back; the cover is drawn again, the kept copy stays an ordinary playlist, the
+    collection is shared with who is in the Blend, the vote that waits is still only Dan's and nothing of the guest's
+    is there."""
+    from sonara.services.blend import access, appearances, artwork, cover, exclusions, feedback, jobs, recaps
+    from tests import blend_people_helpers as pp
+
+    ana, ben, cleo, dan = (people[n] for n in ("ana", "ben", "cleo", "dan"))
+    b, c, d = (h.member(db, blend, p) for p in (ben, cleo, dan))
+    blend_id = blend.id
+    # a note, a veto, suggestions, picks, scores, influence, a quiz Cleo played
+    pp.everything_of(db, blend, c, d, h.song(db, "Everything"))
+    song = h.song(db, "Later")
+    later = recordings.Recording(lh.key_of(song), song.id, None, song.title)
+    # a vote without a name: it counts from the next tick (the ledger notes it)
+    assert not feedback.give(db, blend, d, later, "reaction", "love", anonymous=True)
+    exclusions.add(db, blend, b, ben, "recording", lh.key_of(song))
+    lh.discovery(db, blend, lh.new_recording(db, "Far away"))
+    assert appearances.absorb(db, blend) == 1
+    recaps.build(db, blend, "lifetime", "all")
+    made = library.create(db, blend, "curated", actor=ana).collection.id
+    robin = lh.guest(db, blend, "Robin").id
+    copy = h.keep(db, blend, ben, [song]).id
+    content = {"format": cover.FORMAT, "version": 1, "name": "Stripes", "description": "",
+               "design": {"layout": {"kind": "row", "tiles": 3, "gap": 10}, "text": {"position": "top"}}}  # fmt: skip
+    design = artwork.save_design(db, ana, content)
+    locked, granted = access.get_blend(db, ana, blend_id, "configure", lock=True)
+    artwork.choose(db, locked, actor=ana, granted=granted, design_id=design.id)
+    db.commit()
+    [drawing] = _covers(db, dispatched)
+    dispatched.clear()
+    assert jobs.run(drawing, worker_id="test") == "completed"
+    db.expire_all()
+    blend = db.get_one(Blend, blend_id)
+    drawn = blend.artwork_id
+    assert drawn is not None
+    # a copy from before kept copies showed their tracks' covers
+    db.get_one(Playlist, copy).artwork_id = drawn
+    queued, _ = recaps.start(db, blend, "month", utcnow().strftime("%Y-%m"), origin="user", actor_id=ana.id)
+    redraw = artwork.refresh(db, blend, force=True)
+    assert redraw is not None
+    db.commit()
+    queued_id, redraw_id = queued.id, redraw.id
+    assert (_count(db, BlendInvitation), _count(db, BlendGuest)) == (2, 1)  # the Blend's link and the guest's
+
+    # the Blend is deleted while its cover is drawn
+    draw = cover.draw
+    outcome: dict[str, Any] = {}
+
+    def deleted_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        outcome["entry"] = _remove(db, db.get_one(Blend, blend_id), ana)
+        return draw(*args, **kwargs)
+
+    monkeypatch.setattr(cover, "draw", deleted_meanwhile)
+    assert jobs.run(redraw_id, worker_id="test") == "gone"
+    monkeypatch.setattr(cover, "draw", draw)
+    assert jobs.run(queued_id, worker_id="test") in ("gone", "skipped")
+    entry = outcome["entry"]
+    db.expire_all()
+    assert _count(db, BlendJob, BlendJob.blend_id == blend_id) == 0
+    assert db.get(Artwork, drawn) is None and _count(db, Artwork, Artwork.source == "generated") == 0
+    kept_copy = db.get_one(Playlist, copy)
+    assert (kept_copy.kind, kept_copy.artwork_id) == ("custom", None)
+    assert lh.shares(db, made) == {}
+
+    # what the bin holds: a row in every one of the Blend's tables but these
+    stored = db.get(VaultSnapshot, entry.snapshot_id)
+    assert stored is not None
+    kept = rowgraph.load(stored)
+    tables = {name for name in Base.metadata.tables if name.startswith("blend")}
+    held = {name for name, rows in kept.counts().items() if rows}
+    # consents are people's own and outlive the Blend; taste profiles are people's, never a Blend's
+    left_out = {"blend_jobs", "blend_invitations", "blend_guests", "blend_consents", "blend_taste_profiles"}
+    assert tables - held == left_out
+    # of the guest only the membership that ended: nothing they gave, not their name
+    assert all(str(robin) not in json.dumps(kept.rows(name)) for name in held - {"blend_members"})
+    [guest_row] = [r for r in kept.rows("blend_members") if r["id"] == str(robin)]
+    assert guest_row["status"] == "left" and "Robin" not in json.dumps({n: kept.rows(n) for n in held})
+
+    back = _bring_back(db, entry, ana)
+    # everything it held is there again
+    assert {name: rows for name, rows in _held(db, kept).items() if rows[0] != rows[1]} == {}
+    assert lh.active(db, blend_id) == {p.id for p in (ana, ben, cleo, dan)}
+    # but no guest, link or old job, and Ben's copy stays his ordinary playlist
+    assert (_count(db, BlendGuest), _count(db, BlendInvitation)) == (0, 0)
+    assert not {queued_id, redraw_id} & set(db.scalars(select(BlendJob.id)))
+    assert (h.member(db, back, ben).playlist_id, db.get_one(Playlist, copy).kind) == (None, "custom")
+    # the collection is the Blend's and shared with who is in it, the vote that waits is Dan's alone
+    assert [f.collection.id for f in library.links(db, blend_id)] == [made]
+    assert set(lh.shares(db, made)) == {ben.id, cleo.id, dan.id}
+    waiting = db.scalar(select(BlendFeedback).where(BlendFeedback.recording_key == later.recording_key))
+    assert waiting is not None and (waiting.member_id, waiting.held, waiting.anonymous) == (d.id, True, True)
+    # the cover is drawn again with the design that came back
+    assert back.artwork_id is None
+    [redrawn] = _covers(db, dispatched)
+    assert jobs.run(redrawn, worker_id="test") == "completed"
+    db.expire_all()
+    again = db.get_one(Blend, blend_id).artwork_id
+    assert again is not None and again != drawn and db.get_one(Artwork, again).source == "generated"
 
 
 def _guests_who_took_part(db: Session, blend: Blend) -> tuple[BlendMember, BlendMember, BlendRecap]:
