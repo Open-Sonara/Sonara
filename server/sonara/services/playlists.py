@@ -896,7 +896,7 @@ def merge(
     sources = [get_visible(db, source_id, user) for source_id in source_ids]
     if delete_sources:
         for source in sources:
-            if source.owner_id != user.id or source.kind == "source_managed":
+            if source.owner_id != user.id or source.kind in ("source_managed", "blend"):
                 raise ValidationFailed(
                     {"delete_sources": [f"“{source.name}” isn't yours to delete; merge without deleting"]}
                 )

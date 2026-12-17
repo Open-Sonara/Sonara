@@ -175,7 +175,7 @@ def get_blend(
     handles archived Blends itself, such as restoring one).
 
     ``lock``: ``SELECT … FOR UPDATE`` on the Blend's row, taken before the membership is read. Everything that changes
-    who is in a Blend, its settings or its playlist locks it first, in this order: Blend, then members, jobs,
+    who is in a Blend, its settings or its playlist locks it first, in this order: Blend, then jobs, members,
     snapshots."""
     query = select(Blend).where(Blend.id == blend_id)
     if lock:

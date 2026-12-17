@@ -38,7 +38,10 @@ def test_blends_are_in_everyones_library(two: dict[str, Any], db: Session) -> No
     a, b, key = two["a"], two["b"], two["key"]
     (item,) = [i for i in a.get("/api/v1/me/library").json()["items"] if i["key"] == key]
     assert (item["kind"], item["title"], item["subtitle"]) == ("blend", "Road trip", "Blend · 2 participants")
-    assert {"play", "pin", "move", "remove"} <= set(item["actions"]) and key not in _keys(two["admin"])
+    assert {"pin", "move", "remove", "open"} == set(item["actions"]) and key not in _keys(two["admin"])
+    h.snapshot(db, two["blend"], [h.entry(h.song(db, "Highway"))])
+    (item,) = [i for i in a.get("/api/v1/me/library").json()["items"] if i["key"] == key]
+    assert {"play", "shuffle"} <= set(item["actions"])  # nothing to play before
     assert key in _keys(a, filter="playlists") and key not in _keys(a, filter="albums")
 
     # each person has folders of their own
@@ -62,9 +65,11 @@ def test_blends_are_in_everyones_library(two: dict[str, Any], db: Session) -> No
     assert a.put("/api/v1/me/library/pins", params={"key": key}).status_code == 204
     assert a.delete("/api/v1/me/library/items", params={"key": key}).status_code == 204
     assert key not in _keys(a) and key in _keys(b)
+    page = f"/api/v1/blends/{two['blend'].id}"
+    assert a.get(page).json()["me"]["in_library"] is False and b.get(page).json()["me"]["in_library"] is True
     assert h.member(db, two["blend"], two["ana"]).status == "active"
     assert a.put("/api/v1/me/library/items", params={"key": key}).status_code == 204
-    assert key in _keys(a)
+    assert key in _keys(a) and a.get(page).json()["me"]["in_library"] is True
     assert two["admin"].put("/api/v1/me/library/items", params={"key": key}).status_code == 404
 
 

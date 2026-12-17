@@ -36,6 +36,10 @@ def test_its_owner_names_and_files_it_but_the_blend_fills_it(kept: dict[str, Any
     shown = api.get(url).json()
     assert shown["kind"] == "blend" and shown["access"]["can_edit"] and shown["is_owner"]
     assert not any(shown["access"][right] for right in ("can_share", "can_add", "can_remove", "can_reorder"))
+    (shelf,) = [
+        i for i in api.get("/api/v1/me/library").json()["items"] if i["id"] == str(kept["playlist"].id)
+    ]
+    assert "share" not in shelf["actions"] and {"play", "rename", "delete"} <= set(shelf["actions"])
     folder = api.post("/api/v1/playlist-folders", json={"name": "F"}).json()["id"]
     assert api.patch(url, json={"name": "Ours", "folder_id": folder}).status_code == 200
     entry = db.scalar(select(PlaylistEntry.id).where(PlaylistEntry.playlist_id == kept["playlist"].id))
@@ -55,6 +59,11 @@ def test_its_owner_names_and_files_it_but_the_blend_fills_it(kept: dict[str, Any
     assert kept["playlist"].visibility == "private" and kept["playlist"].entry_count == 1
     copy = api.post(f"{url}/duplicate", json={}).json()
     assert copy["kind"] == "custom"  # a copy is theirs
+    # merging it somewhere and deleting it on the way would turn the Blend's switch off without saying so
+    merge = f"/api/v1/playlists/{copy['id']}/merge"
+    body = {"playlist_ids": [str(kept["playlist"].id)], "delete_sources": True}
+    assert api.post(merge, json=body).status_code == 422
+    assert api.post(merge, json={**body, "delete_sources": False}).status_code == 200
 
 
 def test_other_ways_to_change_it(kept: dict[str, Any], db: Session) -> None:

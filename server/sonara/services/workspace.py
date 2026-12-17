@@ -735,12 +735,14 @@ def _blend_items(db: Session, user: User, rows: dict[str, UserSidebarItem]) -> l
     for n, blend in enumerate(blends):
         people = counts[blend.id]["participants"]
         row = rows.get(f"blend:{blend.id}")
+        # nothing to play before the first playlist
+        play = ["play", "shuffle"] if blend.current_snapshot_id is not None else []
         items.append(Item(key=f"blend:{blend.id}", kind="blend", id=blend.id, title=blend.name,
                           subtitle=f"Blend · {people} participant{'' if people == 1 else 's'}",
                           description=blend.description or None, artwork_url=artwork_url(blend.artwork_id),
                           cover_urls=[u for u in map(artwork_url, covers.get(blend.id, [])) if u],
                           folder_id=row.folder_id if row is not None else None, added_at=blend.created_at,
-                          actions=["play", "shuffle", "pin", "move", "remove", "open"], _default=4000 + n))  # fmt: skip
+                          actions=[*play, "pin", "move", "remove", "open"], _default=4000 + n))  # fmt: skip
     return items
 
 
@@ -787,6 +789,8 @@ def _collect(db: Session, user: User) -> list[Item]:
         actions = ["play", "shuffle", "pin", "open"]
         if own:
             actions += ["rename", "edit", "move", "share", "delete"]
+            if out.kind == "blend":  # Phase 42: one a Blend keeps is for its owner alone
+                actions.remove("share")
         else:
             actions += ["remove"]
         if creator:
@@ -1248,6 +1252,12 @@ def add_divider(db: Session, user: User, *, before: str | None = None, after: st
     return _resolve(db, user, key)
 
 
+def is_hidden(db: Session, user: User, key: str) -> bool:
+    """Whether someone took an entry out of their library that would be in it otherwise (its page offers it again)."""
+    row = db.get(UserSidebarItem, (user.id, key))
+    return row is not None and row.hidden
+
+
 def _unhide(db: Session, user: User, key: str) -> None:
     row = db.get(UserSidebarItem, (user.id, key))
     if row is not None:
@@ -1259,7 +1269,7 @@ def remove(db: Session, user: User, key: str) -> None:
 
     Shortcuts are removed; saved albums, artists and playlists are unsaved (artists are unfollowed too);
     playlists shared with you, Blends, Liked Songs and the wishlist are hidden (add them back any time from "Add library
-    shortcut"; you stay in a Blend). Your own playlists and folders are deleted or moved instead.
+    shortcut", a Blend from its page: you stay in it). Your own playlists and folders are deleted or moved instead.
     """
     from sonara.services import playback
 

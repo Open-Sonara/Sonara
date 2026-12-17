@@ -33,7 +33,8 @@ from sonara.core.ratelimit import RateLimiter
 from sonara.core.timeutil import utc_iso
 from sonara.models import Artist, Blend, BlendJob, BlendSnapshot, Genre, User
 from sonara.schemas.blend import BlendJobAccepted, BlendJobOut
-from sonara.services import demo
+from sonara.schemas.library import artwork_url
+from sonara.services import demo, workspace
 from sonara.services.blend import access, config, consent, jobs, naming, registry, service
 from sonara.services.blend.access import Access
 from sonara.services.blend.items import Resolved
@@ -212,8 +213,8 @@ def blends_out(
             "status": b.status,
             "mode": b.mode,
             "weighting": b.weighting,
-            "artwork_id": str(b.artwork_id) if b.artwork_id else None,
-            "cover_artwork_ids": [str(a) for a in covers.get(b.id, [])],
+            "artwork_url": artwork_url(b.artwork_id),
+            "cover_urls": [artwork_url(a) for a in covers.get(b.id, [])],
             **counts[b.id],
             "people": faces.get(b.id, [])[:8],
             "role": granted[b.id].role,
@@ -298,6 +299,7 @@ def blend_out(
             "consent_outdated": consent.outdated(blend, member),
             "keep_playlist": member.keep_playlist,
             "playlist_id": str(member.playlist_id) if member.playlist_id else None,
+            "in_library": not workspace.is_hidden(db, user, f"blend:{blend.id}"),
         },
     }  # fmt: skip
 

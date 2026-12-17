@@ -78,6 +78,7 @@ def test_one_blend_as_its_participants_see_it(trio: dict[str, Any], db: Session)
     ]
     assert body["access"]["configure"] and body["access"]["delete"] and body["me"]["role"] == "owner"
     assert body["snapshot"] is None and not body["has_playlist"] and body["job"] is None
+    assert body["artwork_url"] is None and body["cover_urls"] == []
     assert body["settings"]["mode"] == "balanced" and "inputs_hash" not in body["settings"]["artwork"]
     assert "cleo" not in ana.get(trio["url"]).text.lower()
     his = _ok(ben.get(trio["url"]))
