@@ -24,12 +24,7 @@ from sonara.models import (
 from sonara.services.blend.taste import analysis, bridging, gate
 from sonara.services.blend.taste.document import GuestArtist, GuestInput, MemberTaste, TasteProfile
 from tests import blend_helpers as h
-from tests.blend_taste_helpers import Dispatched, compare, current, key, people_are_read_again
-
-
-@pytest.fixture(autouse=True)
-def _read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    people_are_read_again(monkeypatch)
+from tests.blend_taste_helpers import Dispatched, compare, current, key
 
 
 def _titles(section: dict[str, Any]) -> list[str]:

@@ -19,14 +19,9 @@ from sonara.services.blend.extensions import Answer
 from sonara.services.blend.taste import compatibility
 from sonara.services.blend.taste.document import GuestInput, GuestTrack
 from tests import blend_helpers as h
-from tests.blend_taste_helpers import Dispatched, compare, current, key, people_are_read_again, points
+from tests.blend_taste_helpers import Dispatched, compare, current, key, points
 
 WHOLE = (None, None)
-
-
-@pytest.fixture(autouse=True)
-def _read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    people_are_read_again(monkeypatch)
 
 
 @pytest.fixture
