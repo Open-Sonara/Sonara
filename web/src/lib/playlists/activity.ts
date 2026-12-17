@@ -101,6 +101,11 @@ export function activitySentence(item: Pick<PlaylistActivity, "action" | "actor"
       const count = num(d.count);
       return count > 0 ? `Time Machine updated it (${count === 1 ? "1 track" : `${count} tracks`})` : "Time Machine updated it";
     }
+    case "blend_updated": {
+      // Sonara Blend (Phase 42): the copy someone keeps of a Blend's playlist followed it (no actor).
+      const count = num(d.count);
+      return count > 0 ? `Sonara Blend updated it (${count === 1 ? "1 track" : `${count} tracks`})` : "Sonara Blend updated it";
+    }
     default:
       return `${who} changed the playlist`;
   }
