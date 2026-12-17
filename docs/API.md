@@ -4813,7 +4813,7 @@ A design (`content`, also what a `blend_artwork` template holds) is data only: n
 
 Limits (429): asking for music 60 an hour per person, changing collections and covers 60 a minute per person.
 
-**Blends in the Vault.** Backups hold Blends without their jobs and without taste profiles. A deleted Blend goes to its owner's recycle bin (`entity_type` `blend`), without invitations and guests: what guests entered is deleted with the Blend. The Explorer lists Blends (kind `blends`) for their owners; people with `vault.manage` see them there and in the recycle bin too, without who runs them (`owner_id`, `owner`, `deleted_by` are null). After any restore:
+**Blends in the Vault.** Backups hold Blends without their jobs and without taste profiles. A deleted Blend goes to its owner's recycle bin (`entity_type` `blend`), without invitations and guests: what guests entered is deleted with the Blend. The Explorer lists Blends (kind `blends`) for their owners; people with `vault.manage` see them there and in the recycle bin too, without who runs them (`owner_id`, `owner`, `deleted_by` are null). A restore of a Blend is shown only to who started it. After any restore:
 
 - Whoever left, was removed or has no active account here anymore is a former participant, without votes, exclusions and notes. Whoever changed what they share since shares nothing and is anonymous until they confirm their choices. If the owner is gone, the next person who may run it has it.
 - No guest comes back: Sonara keeps no record of guests who left, so a restored server ends every guest's part, with their name, entries, ratings and votes. Guest links and other open invitations end too.

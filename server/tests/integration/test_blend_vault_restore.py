@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from sonara.core.config import get_settings
+from sonara.db import session as db_session
 from sonara.models import (
     Blend,
     BlendCurated,
@@ -28,13 +30,23 @@ from sonara.models import (
     User,
     VaultStagingDatabase,
 )
-from sonara.services.blend import access, config, consent, library, service
-from sonara.services.vault import engine_catalog, restore_index, restore_staging
+from sonara.services.blend import access, config, consent, library, members, service
+from sonara.services.vault import config as vault_config
+from sonara.services.vault import (
+    deletions,
+    engine_catalog,
+    paths,
+    recovery_instance,
+    restore_index,
+    restore_staging,
+)
 from tests import blend_helpers as h
 from tests import blend_library_helpers as lh
 from tests.helpers import ApiClient, login
 from tests.integration import recycle_helpers
-from tests.vault_helpers import builtin_destination, make_point, run_jobs_inline
+from tests.integration.test_vault_recovery_cli import _cli, _installation
+from tests.integration.test_vault_restore_explorer import catalog_point
+from tests.vault_helpers import builtin_destination, make_point, run_jobs_inline, temp_database
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("journal")]
 journal = recycle_helpers.journal
@@ -117,9 +129,12 @@ def test_the_catalog_names_blends_and_nobody_in_them(
 
 @pytest.mark.usefixtures("vault_dir")
 def test_the_explorer_shows_a_blend_to_its_owner_and_never_whose_it_is(
-    db: Session, app: Any, blend: Blend, people: dict[str, User], dispatched: list[Any]
+    db: Session, app: Any, blend: Blend, people: dict[str, User], dispatched: list[Any], tmp_path: Path
 ) -> None:
-    point = make_point(db, builtin_destination(db))
+    listing = tmp_path / "catalog.jsonl"
+    engine_catalog.write_catalog(db, listing)
+    records = [json.loads(line) for line in listing.read_text(encoding="utf-8").splitlines()]
+    point = catalog_point(db, builtin_destination(db), records)
     url = f"{API}/vault/recovery-points/{point.id}/contents"
     ana, ben, root = (_api(app, n) for n in ("ana", "ben", "root"))
     assert ana.get(url).json()["state"] == "preparing"
@@ -234,6 +249,11 @@ def test_a_blend_that_is_there_gets_its_settings_and_playlists_back(
     assert state() == ("Road trip", "balanced", [first, second, third], 4)
 
     # undoing the merge takes out the playlist it had added; undoing the other one puts the settings back
+    # an administrator doesn't see who restored it: that says who runs it
+    root = _api(app, "root")
+    assert root.get(f"{API}/vault/restores/{merged['id']}").status_code == 404
+    assert root.get(f"{API}/vault/restores").json()["items"] == []
+    assert len(api.get(f"{API}/vault/restores").json()["items"]) >= 2
     for restore in (merged, replaced):
         assert api.post(f"{API}/vault/restores/{restore['id']}/undo").status_code == 202
         run_jobs_inline(dispatched)
@@ -323,3 +343,53 @@ def test_a_kept_playlist_no_blend_keeps_anymore_comes_back_as_an_ordinary_one(
     assert db.get(Playlist, bens).kind == "custom"  # type: ignore[union-attr]
     assert db.get(Playlist, cleos).kind == "blend"  # type: ignore[union-attr]
     assert h.member(db, blend, cleo).playlist_id == cleos
+
+
+def test_the_server_rebuilt_on_the_command_line(
+    db: Session,
+    blend: Blend,
+    people: dict[str, User],
+    vault_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``sonara vault restore`` into an empty database: what people decided after the backup was made holds there, no guest
+    comes back and no link works."""
+    ana, ben, cleo, dan = (people[n].id for n in ("ana", "ben", "cleo", "dan"))
+    blend_id = blend.id
+    gone, there = (lh.guest(db, blend, name).id for name in ("Robin", "Uli"))
+    destination = builtin_destination(db)
+    point = make_point(db, destination)
+    lh.leaves(db, blend, people["ben"])
+    members.erase(db, blend, db.get_one(BlendMember, gone))
+    consent.change(
+        db, blend, h.member(db, blend, people["cleo"]), consent.Choices(sharing=config.Sharing(tracks=False))
+    )
+    db.commit()
+    assert deletions.mirror(db)["written"] == 2  # the records are kept with the backups
+    db.commit()
+    deletions.journal_path().unlink(missing_ok=True)  # the old server is lost
+    repo = paths.repo_dir()
+
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path / "data")
+    monkeypatch.setattr(recovery_instance, "running_services", lambda: [])
+    with temp_database() as url, _installation(monkeypatch, url):
+        code, out, err = _cli(capsys, "restore", "--repo", str(repo), "--point", str(point.id), "--yes",
+                              "--work-dir", str(tmp_path / "work"))  # fmt: skip
+        assert code == 0, out + err
+        with db_session.session_scope() as new:
+            back = new.get(Blend, blend_id)
+            assert back is not None and back.name == "Road trip"
+            rows = {m.id: m for m in new.scalars(select(BlendMember))}
+            assert {m.user_id for m in rows.values() if m.status == "active"} == {ana, cleo, dan}
+            assert ben not in {m.user_id for m in rows.values() if m.sharing}
+            assert rows[gone].status == rows[there].status == "left"
+            asked = next(m for m in rows.values() if m.user_id == cleo)
+            assert asked.sharing == {} and consent.outdated(back, asked)
+            assert _count(new, BlendGuest) == 0 and _count(new, BlendNote) == 0
+            assert _count(new, BlendFeedback) == 3  # Ana's, Cleo's and Dan's
+            assert _count(new, BlendInvitation, BlendInvitation.revoked_at.is_(None)) == 0
+            assert _count(new, BlendSnapshot) == 2
+            done = vault_config.recovery(new).checklist["deletions"]
+            assert done["status"] == "done" and done["imported"] == 2 and done["blends"]["guests"] == 2

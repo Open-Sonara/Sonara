@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, Forbidden, NotFound
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    AuditLog,
     Blend,
     BlendCollection,
     BlendConsent,
@@ -227,6 +228,9 @@ def test_a_purged_blend_is_gone(db: Session, app: Any, blend: Blend, people: dic
     entry = _remove(db, blend, people["ana"])
     purged = _api(app, "ana").post(f"{API}/vault/recycle-bin/{entry.id}/purge", json={"confirm": 1})
     assert purged.status_code == 200, purged.text
+    # the audit log says that Ana deleted something for good, not that it was a Blend of theirs
+    told = db.scalar(select(AuditLog).where(AuditLog.action == "vault.bin.purge"))
+    assert told is not None and (told.actor_id, told.target_id) == (people["ana"].id, None)
     db.expire_all()
     assert str(blend_id) in deletions.hidden_subjects(db)["blend"]
     assert _count(db, VaultSnapshot, VaultSnapshot.entity_type == "blend") == 0

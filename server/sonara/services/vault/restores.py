@@ -29,7 +29,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
@@ -85,8 +85,13 @@ def _may_type(user: User, spec: Spec) -> bool:
 
 
 def _visible(db: Session, user: User, restore_id: uuid.UUID) -> VaultRestore:
+    """One's own, or anyone's with ``vault.manage``, except a restore of a Blend: who started it runs the Blend, and may
+    take part in it without their name."""
     restore = db.get(VaultRestore, restore_id)
-    if restore is None or (not _manager(user) and restore.requested_by_id != user.id):
+    if restore is None:
+        raise NotFound("Restore not found.")
+    about_blend = any(i.get("type") == "blend" for i in (restore.selection or {}).get("items") or [])
+    if restore.requested_by_id != user.id and (about_blend or not _manager(user)):
         raise NotFound("Restore not found.")
     return restore
 
@@ -586,8 +591,9 @@ def get(db: Session, user: User, restore_id: uuid.UUID) -> VaultRestore:
 def list_restores(db: Session, user: User, *, cursor: tuple[datetime, uuid.UUID] | None, limit: int,
                   state: str | None = None) -> tuple[list[VaultRestore], str | None]:  # fmt: skip
     query = select(VaultRestore)
-    if not _manager(user):
-        query = query.where(VaultRestore.requested_by_id == user.id)
+    own = VaultRestore.requested_by_id == user.id
+    about_blend = VaultRestore.selection.contains({"items": [{"type": "blend"}]})
+    query = query.where(or_(own, ~about_blend) if _manager(user) else own)  # as _visible
     if state:
         query = query.where(VaultRestore.state == state)
     if cursor is not None:
