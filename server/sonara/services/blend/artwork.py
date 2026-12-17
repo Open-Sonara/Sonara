@@ -69,6 +69,7 @@ __all__ = [
     "designs",
     "discard",
     "drawing",
+    "preview",
     "refresh",
     "save_design",
     "state",
@@ -191,18 +192,14 @@ def _genre(db: Session, blend: Blend) -> str | None:
     )
 
 
-def drawing(db: Session, blend: Blend) -> Plan | None:
-    """What the cover should look like now (None: it isn't drawn). Reads only what the design needs."""
-    settings = config.load(blend)
-    design = design_of(db, blend, settings.artwork)
-    if design is None:
-        return None
+def _parts(db: Session, blend: Blend, design: cover.Design) -> cover.Parts:
+    """What the Blend has for this design: only what it needs is read."""
     needs = {*design.sources, design.gradient.source}
     covers = _pictures(db, blend, Album) if "covers" in needs else []
     artists = _pictures(db, blend, Artist) if "artists" in needs else []
     people, others = _people(db, blend) if needs & {"initials", "participants"} else ((), 0)
     vivid = [str((a.dominant_colors or {}).get("vivid") or "") for a in covers[:3]]
-    parts = cover.Parts(
+    return cover.Parts(
         title=blend.name,
         covers=[a.sha256.hex() for a in covers],
         artists=[a.sha256.hex() for a in artists],
@@ -211,7 +208,15 @@ def drawing(db: Session, blend: Blend) -> Plan | None:
         cover_colors=[c for c in vivid if len(c) == 7],
         genre=_genre(db, blend) if needs & {"genre", "covers"} else None,
     )
-    drawn = cover.compose(design, parts, show_title=settings.artwork.show_title)
+
+
+def drawing(db: Session, blend: Blend) -> Plan | None:
+    """What the cover should look like now (None: it isn't drawn). Reads only what the design needs."""
+    settings = config.load(blend)
+    design = design_of(db, blend, settings.artwork)
+    if design is None:
+        return None
+    drawn = cover.compose(design, _parts(db, blend, design), show_title=settings.artwork.show_title)
     chosen = (  # a design somebody chose is drawn as it is
         [e.model_dump(mode="json") for e in settings.rules.extensions]
         if settings.artwork.mode == "generated"
@@ -222,6 +227,45 @@ def drawing(db: Session, blend: Blend) -> Plan | None:
         more = json.dumps([digest, chosen, str(blend.current_snapshot_id)], sort_keys=True)
         digest = hashlib.sha256(more.encode()).hexdigest()
     return Plan(drawn, digest, bool(chosen))
+
+
+PREVIEW_EDGE = 480  # pixels of a preview's side
+
+
+def preview(
+    db: Session,
+    blend: Blend,
+    *,
+    actor: User,
+    layout: str | None = None,
+    show_title: bool | None = None,
+    design_id: uuid.UUID | None = None,
+) -> bytes:
+    """A small PNG of what Sonara would draw with these choices, before they're saved (``configure`` was checked): one of
+    ``actor``'s designs, a built-in ``layout``, else what the Blend has chosen. It's the picture everybody would get (only
+    what every participant may see, initials only of people with a visible name). Nothing is stored, and no module is
+    asked: a module's cover is drawn by the job."""
+    settings = config.load(blend).artwork
+    if design_id is not None:
+        try:
+            design = cover.Design.model_validate(_own(db, actor, design_id).design)
+        except ValueError as exc:  # made by a newer Sonara
+            raise ValidationFailed(
+                {"design_id": ["This design can't be drawn by this version of Sonara."]}
+            ) from exc
+    elif layout is not None:
+        if layout not in cover.LAYOUTS:
+            raise ValidationFailed({"layout": [f"one of {', '.join(cover.LAYOUTS)}"]})
+        design = cover.LAYOUTS[layout]
+    else:
+        design = design_of(db, blend, settings) or cover.LAYOUTS[settings.layout]
+    title = settings.show_title if show_title is None else show_title
+    drawn = cover.compose(design, _parts(db, blend, design), show_title=title)
+    image = Image.open(io.BytesIO(cover.draw(drawn, functools.partial(_open, db))))
+    image.thumbnail((PREVIEW_EDGE, PREVIEW_EDGE))
+    out = io.BytesIO()
+    image.save(out, "PNG", optimize=True)
+    return out.getvalue()
 
 
 # --- drawing it -----------------------------------------------------------------------------------------------------

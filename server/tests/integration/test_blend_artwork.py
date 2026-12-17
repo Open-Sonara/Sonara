@@ -184,6 +184,35 @@ def test_who_may_change_it(db: Session, app: Any, blend: Blend, people: dict[str
     assert refused.status_code == 409 and refused.json()["error"]["details"]["reason"] == "not_drawn"
 
 
+def test_a_preview_before_choosing(db: Session, app: Any, blend: Blend, people: dict[str, User]) -> None:
+    """What a layout or a design would look like, before it's chosen: the picture everybody would get, nothing stored."""
+    url = f"{API}/blends/{blend.id}/artwork/preview"
+    ana = _api(app, "ana")
+    shown = ana.get(url, params={"layout": "initials", "show_title": "false"})
+    assert shown.status_code == 200 and shown.headers["content-type"] == "image/png"
+    assert "no-store" in shown.headers["cache-control"]
+    with Image.open(io.BytesIO(shown.content)) as image:
+        assert image.size == (artwork.PREVIEW_EDGE, artwork.PREVIEW_EDGE)
+    people["cleo"].restrictions = {"hide_explicit": True}
+    db.commit()
+    plan = cover.compose(cover.LAYOUTS["mosaic"], artwork._parts(db, blend, cover.LAYOUTS["mosaic"]))
+    assert len(plan.tiles) == 2  # Green is explicit: not for Cleo, so for nobody, in a preview too
+    assert ana.get(url, params={"layout": "mosaic"}).status_code == 200
+    mine = artwork.save_design(db, people["ana"], _manifest()["content"])
+    bens = artwork.save_design(db, people["ben"], _manifest()["content"])
+    db.commit()
+    assert ana.get(url, params={"design_id": str(mine.id)}).status_code == 200
+    assert ana.get(url, params={"design_id": str(bens.id)}).status_code == 404
+    assert ana.get(url, params={"layout": "hearts"}).status_code == 422
+    db.expire_all()
+    stored = db.get(Blend, blend.id)
+    assert stored is not None and stored.artwork_id is None and config.load(stored).artwork.mode == "auto"
+    # only who may change the cover, and nobody outside the Blend
+    h.make_user(db, "eve")
+    assert _api(app, "ben").get(url).status_code == 403
+    assert _api(app, "eve").get(url).status_code == 404
+
+
 def test_the_audit_log_doesnt_name_an_anonymous_owner(
     db: Session, app: Any, blend: Blend, people: dict[str, User]
 ) -> None:

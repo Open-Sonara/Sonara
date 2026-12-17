@@ -5129,6 +5129,7 @@ When something a Blend waited for arrives (by request, import or scan), its disc
 - `POST /blends/{id}/artwork` (`configure`; multipart `file`: JPEG, PNG, WebP or GIF, at most 20 MB) → the same, mode `uploaded`. Sonara turns it upright, makes it at most 1600 pixels and leaves out what cameras write into files.
 - `DELETE /blends/{id}/artwork` (`configure`) → the same: back to the mosaic. The picture is deleted.
 - `POST /blends/{id}/artwork/refresh` (`configure`) → **202** BlendJob: draw it again now. 409 `details.reason: "not_drawn"` for the mosaic and uploads.
+- `GET /blends/{id}/artwork/preview?layout=&show_title=&design_id=` (`configure`) → a PNG (at most 480 pixels, `Cache-Control: private, no-store`) of what Sonara would draw with these choices, before they are saved: one of your designs (`design_id`, 404 when it isn't yours), a built-in `layout`, or without either what the Blend has chosen; `show_title` defaults to the Blend's. The same picture everybody would get; nothing is stored. Counts against the limit for changing covers.
 - `GET /blends/artwork/designs` → `{ items: [{ id, name, description, template_id, content, created_at }] }`: your designs (at most 50). `POST` `{ content, name? }` → **201**, the design; `DELETE /blends/artwork/designs/{design}` → `{ deleted: true }` (Blends that use it keep their copy).
 
 A design (`content`, also what a `blend_artwork` template holds) is data only: no pictures, addresses or code. Unknown fields answer 422.
