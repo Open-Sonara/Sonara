@@ -596,14 +596,15 @@ def test_a_guest_without_a_name_who_goes(db: Session, apis: dict[str, Any], way:
         db.refresh(world.blend)
         assert world.blend.dirty_reasons == ["leave"]
         assert db.scalar(select(BlendFeedback)) is None
-        (job,) = db.scalars(select(BlendJob).where(BlendJob.blend_id == world.blend.id)).all()
-        assert job.kind == "member_cleanup"  # what a job that was running writes about them goes too
+        queued = sorted(db.scalars(select(BlendJob.kind).where(BlendJob.blend_id == world.blend.id)))
+        assert "member_cleanup" in queued  # what a job that was running writes about them goes too
         with h.recorded_signals() as later:
             v.run_tick(db)
         assert later.sent == []
         found.append((
             {path: world.plain(text) for path, text in world.answers("ana").items()},
             [world.plain(f"{name} {data}") for name, data in told.sent],
+            queued,  # the jobs others can see in the Blend's list
         ))  # fmt: skip
     assert found[0] == found[1]
 

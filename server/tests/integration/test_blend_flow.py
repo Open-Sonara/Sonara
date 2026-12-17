@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -68,6 +68,11 @@ def group(db: Session, client: TestClient, app: Any) -> dict[str, Any]:
     h.set_settings(db, manual_cooldown_minutes=0)
     api = {n: login(TestClient(app), n, h.PASSWORD) for n in people}
     return {"blend": blend, "api": api, "admin": admin, **people}
+
+
+def _jobs() -> Select[tuple[BlendJob]]:
+    """The jobs a workflow can start. Taste profiles and compatibility are built for whoever joins, whatever runs."""
+    return select(BlendJob).where(BlendJob.kind.not_in(("profile", "compatibility")))
 
 
 def act(
@@ -326,7 +331,7 @@ def test_a_workflow_cant_do_more_than_its_owners_role(
             assert "Secret" not in json.dumps(step["execution"])
     db.expire_all()
     assert db.get(Blend, blend.id).status == "active" and playlist(db, blend) == ["One"]
-    assert not db.scalars(select(BlendJob)).all() and not a.told(db, group["ana"])
+    assert not db.scalars(_jobs()).all() and not a.told(db, group["ana"])
 
 
 def test_the_role_counts_when_the_step_runs(
@@ -391,7 +396,9 @@ def test_generating_and_waiting_for_it(
         "flow", "flow", group["ana"].id)  # fmt: skip
     again = act(group, "ana", dispatched, "generate", wait=True)
     assert again["state"] == "waiting"
-    assert h.run_jobs_inline(dispatched) == ["completed"]
+    h.run_jobs_inline(dispatched)  # (a first playlist asks for discoveries too)
+    db.refresh(job)
+    assert job.status == "completed"
     wake(dispatched)
     ex = execution(group["api"]["ana"], again["execution"]["id"])
     out = steps(ex)["act"]["output"]
@@ -421,7 +428,7 @@ def test_asking_too_soon_waits(
     h.snapshot(db, blend, [h.entry(h.song(db, "Old"))])
     step = act(group, "ana", dispatched, "generate")
     assert step["state"] == "waiting"
-    assert db.scalar(select(func.count()).select_from(BlendJob)) == 0
+    assert db.scalars(_jobs()).all() == []
     db.execute(update(Blend).values(last_generated_at=utcnow() - timedelta(minutes=11)))
     db.commit()
     wake(dispatched)
@@ -699,7 +706,7 @@ def test_a_rewind(
     monkeypatch.setitem(jobs._handlers, "recap", build)
     step = act(group, "eve", dispatched, "recap", kind="year", period="2025", wait=True)
     assert step["state"] == "waiting"
-    job = db.scalar(select(BlendJob))
+    job = db.scalar(_jobs())
     assert job is not None and job.job_key == f"recap:{blend.id}:year:2025" and job.origin == "flow"
     h.run_jobs_inline(dispatched)
     wake(dispatched)
@@ -777,7 +784,7 @@ def test_test_runs_change_nothing(db: Session, group: dict[str, Any], dispatched
         ]
     db.expire_all()
     assert db.get(Blend, blend.id).status == "active" and playlist(db, blend) == ["One"]
-    assert not db.scalars(select(BlendJob)).all() and not a.told(db, group["ben"])
+    assert not db.scalars(_jobs()).all() and not a.told(db, group["ben"])
     assert not [e for e in db.scalars(select(AuditLog)) if e.action.startswith("blend.")]
     assert db.scalar(select(func.count()).select_from(BlendSnapshot)) == 1
 
@@ -833,6 +840,9 @@ def test_the_specs_example_from_event_to_notification(
     )
     db.add_all([BlendCollection(blend_id=blend.id, collection_id=favorites, role="shared_favorites"),
                 BlendCollection(blend_id=blend.id, collection_id=watchlist, role="watchlist")])  # fmt: skip
+    # the workflow is what files it (a Blend that fills its shared favorites itself has the outside recording there
+    # as soon as everybody likes it, until Sonara Collections finds it in the library)
+    blend.library = {**(blend.library or {}), "fill_shared_favorites": False}
     db.commit()
     monkeypatch.setattr(acquire, "request", lambda db, blend, discovery, user: asked.append(user.username) or
                         acquire.Requested("requested"))  # fmt: skip

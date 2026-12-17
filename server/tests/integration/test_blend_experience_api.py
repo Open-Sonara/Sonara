@@ -223,7 +223,7 @@ def test_a_quiz_from_start_to_end(group: dict[str, Any], db: Session) -> None:
     assert _ok(g["ana"].post(f"{one}/close"))["status"] == "closed"
     assert g["dan"].post(f"{one}/start").status_code == 409
     listed = _ok(g["dan"].get(url, params={"status": "closed"}))
-    assert [c["id"] for c in listed["items"]] == [made["id"]] and len(listed["kinds"]) == 8
+    assert [c["id"] for c in listed["items"]] == [made["id"]] and len(listed["kinds"]) == 9
     assert _ok(g["dan"].get(url, params={"status": "open"}))["items"] == []
     _ok(g["ana"].delete(one), 204)
     assert g["ana"].get(one).status_code == 404
