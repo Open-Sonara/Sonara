@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import func, or_, select, tuple_, update
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import BlendFull, Conflict, Forbidden, NotFound, ValidationFailed
@@ -120,17 +120,11 @@ def participant_counts(db: Session, blend_ids: Iterable[uuid.UUID]) -> dict[uuid
     ids = list(blend_ids)
     if not ids:
         return {}
-    present = or_(
-        (BlendMember.kind == "user") & User.is_active.is_(True),
-        (BlendMember.kind == "guest")
-        & BlendGuest.revoked_at.is_(None)
-        & (BlendGuest.expires_at > func.now()),
-    )
     rows = db.execute(
         select(BlendMember.blend_id, BlendMember.role, func.count())
         .outerjoin(User, User.id == BlendMember.user_id)
         .outerjoin(BlendGuest, BlendGuest.member_id == BlendMember.id)
-        .where(BlendMember.blend_id.in_(ids), BlendMember.status == "active", present)
+        .where(BlendMember.blend_id.in_(ids), BlendMember.status == "active", access.present())
         .group_by(BlendMember.blend_id, BlendMember.role)
     ).all()
     out = {i: {"participants": 0, "guests": 0, "viewers": 0} for i in ids}

@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 
-from sqlalchemy import ColumnElement, and_, exists, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import BlendArchived, Forbidden, NotFound
@@ -36,6 +36,7 @@ __all__ = [
     "member_ids",
     "member_of",
     "members",
+    "present",
     "user_ids",
     "visible",
 ]
@@ -135,6 +136,17 @@ def visible(user: User) -> ColumnElement[bool]:
         return Blend.id.is_(None)
     return exists().where(
         and_(BlendMember.blend_id == Blend.id, BlendMember.user_id == user.id, BlendMember.status == "active")
+    )
+
+
+def present() -> ColumnElement[bool]:
+    """SQL: whether someone with an active membership counts as there now: an active account, or a guest whose access is
+    valid. The query joins ``users`` and ``blend_guests`` (outer joins) to ``blend_members``."""
+    return or_(
+        (BlendMember.kind == "user") & User.is_active.is_(True),
+        (BlendMember.kind == "guest")
+        & BlendGuest.revoked_at.is_(None)
+        & (BlendGuest.expires_at > func.now()),
     )
 
 

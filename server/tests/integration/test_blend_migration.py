@@ -3,6 +3,7 @@ and upgrading again works. Takes a while (it walks the schema down and up), so i
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterator
 
@@ -29,6 +30,31 @@ def at_head(migrated_db: str, db_clean: None) -> Iterator[None]:
         yield
     finally:
         upgrade_to_head()
+
+
+def test_the_tables_allow_exactly_what_the_models_say(at_head: None) -> None:
+    """The migration keeps its own copy of every vocabulary: it must be the models' one."""
+    from sqlalchemy import CheckConstraint
+
+    from sonara.db.base import Base
+
+    compared = 0
+    with get_engine().connect() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not table.name.startswith("blend"):
+                continue
+            stored = {
+                str(row[0]): set(re.findall(r"'([^']*)'", str(row[1])))
+                for row in conn.execute(
+                    text("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                         "WHERE conrelid = CAST(:t AS regclass) AND contype = 'c'"), {"t": table.name})
+            }  # fmt: skip
+            for constraint in table.constraints:
+                if isinstance(constraint, CheckConstraint):
+                    words = set(re.findall(r"'([^']*)'", str(constraint.sqltext)))
+                    assert stored[str(constraint.name)] == words, f"{table.name}: {constraint.name}"
+                    compared += 1
+    assert compared > 30
 
 
 def test_down_and_up_again_with_blends_in_use(at_head: None) -> None:

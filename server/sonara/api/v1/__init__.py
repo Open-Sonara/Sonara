@@ -3,6 +3,15 @@ from fastapi import APIRouter
 from sonara.api.v1 import (
     acquisition,
     auth,
+    blends,
+    blends_automation,
+    blends_experience,
+    blends_generation,
+    blends_guests,
+    blends_library,
+    blends_people,
+    blends_taste,
+    blends_voting,
     catalog,
     categories,
     collection_profiles,
@@ -197,6 +206,18 @@ for module in (
     timemachine_personal,
     timemachine_vault,
     timemachine_automation,
+    # Phase 42 (Sonara Blend): /blends, one router per area (BT, BG, BS, BQ, BV, BX, BL, BA + foundation). ``blends`` is
+    # last: its ``/{blend_id}`` would answer the others' fixed paths (``/blends/taste``, ``/blends/people``) otherwise.
+    blends_taste,
+    blends_generation,
+    blends_people,
+    blends_guests,
+    blends_voting,
+    blends_experience,
+    blends_library,
+    blends_automation,
+    blends,
 ):
     router.include_router(module.router)
+router.include_router(blends_guests.public_router)
 router.include_router(storage_jobs.tracks_router)

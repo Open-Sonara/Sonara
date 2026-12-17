@@ -372,7 +372,7 @@ def make_blend(
                            now=now)  # fmt: skip
     for n, person in enumerate(people, start=1):
         _add(db, blend, person, role="participant", choices=_choices(sharing, False, None),
-             joined_at=(now or utcnow()) + timedelta(seconds=n))  # fmt: skip
+             joined_at=(now or utcnow()) + timedelta(microseconds=n))  # fmt: skip
     blend.dirty_since, blend.dirty_reasons = None, []
     db.commit()
     return blend

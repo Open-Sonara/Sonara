@@ -899,7 +899,7 @@ def _stopped(
         db.rollback()
         return "lost"
     if stop is None:
-        job.result = {**(job.result or {}), **result}
+        job.result = {**{k: v for k, v in (job.result or {}).items() if k != "code"}, **result}
         _finish(db, job, "completed", blend=blend)
     elif isinstance(stop, _Cancelled | _Gone) or job.cancel_requested:
         _finish(db, job, "cancelled", blend=blend, error=getattr(stop, "message", None))
@@ -909,6 +909,7 @@ def _stopped(
         _finish(db, job, "failed", blend=blend, error=stop.message, code=stop.code)
     elif isinstance(stop, _Retry):
         job.failures += 1
+        job.result = {**(job.result or {}), "code": stop.code}
         if job.failures >= MAX_FAILURES:
             _finish(db, job, "failed", blend=blend, error=stop.message, code=stop.code)
         else:

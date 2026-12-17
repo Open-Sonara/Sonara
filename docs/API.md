@@ -1119,7 +1119,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **Public profile** (signed-in sessions only)
 - `GET /me/public-profile` → `{ handle, now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_until, private_session }`. Everything is off by default; explicit tracks are hidden by default.
-- `PUT /me/public-profile` body (any subset; the read-only `private_until` and `private_session` are ignored, so a GET response can be sent back) `{ handle (3–32 of a-z 0-9 - _, starting with a letter or digit), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Handles are unique (case-insensitive) and never default to the login name.
+- `PUT /me/public-profile` body (any subset; the read-only `private_until` and `private_session` are ignored, so a GET response can be sent back) `{ handle (3–32 of a-z 0-9 - _, starting with a letter or digit), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Sonara remembers when your private sessions were (from 1.14 on), only to keep plays started in them out of Blends unless you allow them there. Handles are unique (case-insensitive) and never default to the login name.
 
 **Public endpoints** (no sign-in; 240 requests per minute per address; `404` unless shared)
 - `GET /public/users/{handle}/now-playing` → Now Playing without device, volume or links into the app; explicit tracks (unless allowed), hidden artists and private sessions show as not playing.
@@ -4666,6 +4666,107 @@ Actions:
 - `action.timemachine.notify` "Send Time Machine notification": `title`, `message`, `once_per` (`day`, `week`, `month`, `year` in the owner's time zone, or `run`), `key` (to tell several notifications of one workflow apart) → `status` (`sent`, `held`, `duplicate`, `off`, `unavailable`, `importing`, `limited`), `notification_id`, `due_at`. Opt-in, quiet hours and the ledger as above; never fails because notifications are off.
 
 A step that starts a Time Machine job (a large soundtrack, forgotten favorites) continues at once with `job_id`, or waits for the job with `wait` (always when saving a soundtrack), without holding a worker, for up to `wait_timeout` (60 s to 24 h; then `timeout`; a failed or cancelled job fails the step with `job_failed`). Jobs a workflow starts have origin `flow` and keep the run's origin, so the events they cause count toward Flow's recursion limits; `params` keys starting with `_` are internal and left out of TimeMachineJob.
+
+---
+
+## Blends 🚧 (`library.stream`)
+
+Sonara Blend (Phase 42) makes shared playlists from the music taste of several people, with their consent. Routes are under `/blends`. Joining, looking, voting and leaving need `library.stream`; creating and running Blends (generating, inviting, changing settings, managing people) also needs **`blend.use`** (administrators, library managers and users; restricted accounts and demo guests don't have it). While Blend is off for the server every route answers **409 `blends_disabled`**; nothing is deleted.
+
+**Who sees what.** A Blend exists only for the people in it: everyone else gets 404, also server administrators (they have [the administration list](#administration-of-blends)). What someone may do follows from their role, the parts of the role matrix the owner changed (`settings.permissions`), their own server permissions and the Blend's status; `access` in every Blend answer says it: `{ view, vote, suggest, curate, approve, generate, invite, guest_links, configure, manage_members, manage_admins, transfer, delete }`. Roles: `owner` (exactly one), `administrator`, `curator`, `participant`, `viewer` (listens along; nothing about them is used) and `guest`. A missing right answers 403 (`details: { need, role }`); changes in an archived or ended Blend answer 409 `blend_archived`.
+
+**Consent.** Nothing about a person is read for a Blend before they accept, nor more than their switches allow: `artists`, `tracks`, `genres`, `history`, `statistics`, `attribution` (their name beside tracks), `historical` (more than 12 months ago), `compatibility`, `explicit_preference`, `private_sessions` (off), `modules` (off); plus `anonymous` and `history_from` (a day; earlier listening doesn't count). Creating and joining always send complete choices: `choices: { sharing: { …every switch… }, anonymous, history_from? }`; one left out answers 422. The switches belong to the person: no role, permission or setting overrides them, and they apply whenever something is read. When a Blend asks for more than before (`settings.sharing_request`), people keep what they share until they confirm (`me.consent_outdated`).
+
+**Names.** People appear by name only as they chose: anonymous participants are "Participant", and reasons mention someone only while their `attribution` switch is on. In small groups where leaving out one name would give it away, reasons that rest on tastes name nobody but you. API keys never get names.
+
+**Tracks.** Lists use recording keys and items as in [Time Machine](#time-machine--librarystream), each with `availability: { code (local | remote | external | unavailable), label }`, `playable`, `reason: { code, text, people: [{ member_id, name, color, you }] }`, `section` and `pinned`. Tracks your restrictions hide are left out and counted (`hidden`, warning `restricted_hidden`).
+
+**Jobs.** Taste profiles, comparisons and playlists are made by jobs on the Celery queue `blend`, at most `max_concurrent_jobs` at once. Routes that start one answer **202** `{ "job": BlendJob }`. BlendJob: `{ id, blend_id, kind, label, status, trigger, origin (user | system | flow), yours, step, waiting_for, progress, result, error, cancel_requested, can_cancel, next_attempt_at, created_at, started_at, finished_at }`; `kind`: `profile`, `compatibility`, `generate`, `discover`, `reconstruct`, `recap`, `influence`, `artwork`, `member_cleanup`; `status`: `queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`, `superseded` (something newer was asked for; a new job follows). A Blend has at most one generation at a time, however many people ask. When one fails, the last playlist stays and `last_error` `{ code, message, hint, at }` says what to do.
+
+**Events.** Realtime channel `blend` (signed-in sessions with `library.stream`, the people in the Blend only; never API keys): `blend.created`, `blend.updated`, `blend.deleted`, `blend.member.joined`, `blend.member.left`, `blend.playlist.updated`, `blend.track.suggested`, `blend.track.approved`, `blend.feedback.updated` (at most every 5 s per Blend; anonymous votes are announced later, with others), `blend.compatibility.updated`, `blend.discovery.created`, `blend.snapshot.created`, `blend.generation.started`, `blend.generation.completed`, `blend.generation.failed`, `blend.invitation.updated` (to the invited person), `blend.job.updated`: ids, versions and states only, hints to refetch. Hook events (scope `user`, one copy per participant with the same `occurrence_id`; modules need `playlists:read`; Sonara Flow triggers under "Blends"), payloads with ids, codes, counts and days only: `blend.created`, `blend.member_joined`, `blend.member_left`, `blend.refreshed`, `blend.generation_failed`, `blend.track_suggested`, `blend.track_approved`, `blend.shared_favorite`, `blend.compatibility_reached`, `blend.discovery_liked`, `blend.track_unavailable`, `blend.track_available`, `blend.milestone_reached`, `blend.recap_ready`.
+
+**API keys.** Keys with `playlists:read` may read `/blends`, `/blends/options`, `/blends/{id}`, `/blends/{id}/tracks`, `/blends/{id}/snapshots` and `/blends/{id}/snapshots/{snapshot}`, without anyone's name. Everything else is 403 (`details.api_key: true`).
+
+**Errors.** 409 `blends_disabled`, `blend_archived`, `blend_consent_required` (`details.consent_version`), `blend_full`, `blend_owner_must_transfer`, `blend_refresh_too_soon` (`details.retry_at`), `guests_disabled`; 404 `blend_invitation_invalid`. Rate limits (429): joining 30 in 10 minutes per address, invitations 50 an hour per person, votes 120 a minute per person, guests 60 a minute each and 240 per address.
+
+**Settings.** `GET` / `PUT /settings/blend` (`system.manage`): `{ enabled (true), max_participants (10; 2–50, guests included), max_tracks (200; 10–500), max_blends_per_person (20; 1–200), min_interval_hours (1; between automatic refreshes), manual_cooldown_minutes (5; 0: none), max_concurrent_jobs (1; 1–4), refreshes_per_tick (5), snapshots_kept (30; 5–365), allow_links (true), invitation_max_days (30), guests_enabled (false), guests_per_blend (10), guest_max_days (30), external_discovery (true), advanced_analysis (true; off compares genres and artists only, for small machines) }`.
+
+### Blends and their settings
+
+- `GET /blends?status=open|archived|all&limit=&cursor=` → `{ items: [Blend], next_cursor }`: the Blends you're in, newest first (`archived`: ended ones too). Blend: `{ id, name, description, type, status (active | paused | archived | expired), mode, weighting, artwork_id, cover_artwork_ids (up to 4, for a mosaic while it has no cover), participants, guests, viewers, people: [{ name, color, you, role }] (up to 8, the owner first), role, access, generating, has_playlist, created_at, updated_at, expires_at, archived_at, last_generated_at, next_refresh_at }`. `participants` counts guests, not viewers; `color` is 0–11 (null for anonymous people).
+- `POST /blends` (`blend.use`) `{ name, type, choices, description?, timezone?, expires_at?, allow_guests?, settings? }` → **201** BlendDetail. `settings` holds what differs from the type's defaults. You're its owner and first participant; the first playlist is made when someone joins or when you ask for it. 409 with `details.limit` when you own `max_blends_per_person` already. Audited (`blend.create`).
+- `GET /blends/{id}` → BlendDetail: Blend + `{ version, timezone, allow_guests, guests_available, settings, labels: { genres: { id: name }, artists: { id: name } }, roles (the role matrix: { role: { need: allowed } }), capacity, min_participants, snapshot: { id, number, kind, trigger, created_at, warnings } | null, outdated: [reasons the playlist is out of date], job: BlendJob | null (the generation in progress), last_error, me: { member_id, role, color, anonymous, joined_at, consent_outdated, keep_playlist, playlist_id } }`.
+- `PATCH /blends/{id}` any of `{ expected_version, name, type, description, timezone, expires_at (null: no end), allow_guests, paused, settings }` → BlendDetail (`configure`; only the owner changes `settings.permissions`). `paused: true` stops automatic refreshes. In `settings`, objects are merged into what's there (`{ "rules": { "artist_max": 2 } }` changes only that), lists and values replace; 422 with a message per field (`rules.length.value`). 409 `conflict` (`details.current_version`) when `expected_version` isn't the Blend's `version` anymore. New rules make the playlist out of date and refresh it. Audited (`blend.update`, the names of the fields).
+- `DELETE /blends/{id}` → 204 (the owner): with its playlists, votes and history. Playlists people kept become ordinary ones. Audited (`blend.delete`).
+- `POST /blends/{id}/archive` → BlendDetail (the owner): it stays readable, nothing changes or refreshes until it's restored. `POST /blends/{id}/restore` `{ expires_at? }` → BlendDetail; one that ended gets `expires_at` as its new end (a Temporary Blend needs one, else 422). Audited.
+- `GET /blends/options` → `{ types: [{ id, label, description, min_participants, max_participants, defaults }], statuses, modes, weightings, pools, availability, orders, cadences, veto_rules, roles, needs, switches: [{ …, default }], compatibility_categories, notification_kinds: [{ …, default }], triggers, job_kinds, colors, limits: { max_participants, max_tracks, … }, timezone, can_create }`: every choice with its words; lists are `[{ id, label, description }]`.
+
+`settings` of a Blend (defaults; each type changes some, see `options.types[].defaults`):
+
+```jsonc
+{
+  "mode": "balanced", "weighting": "equal",
+  "rules": {
+    "length": { "unit": "tracks", "value": 50 },            // 10 to 500 tracks, or "minutes": 30 to 1440
+    "familiarity": 70, "allow_unfamiliar": true,
+    "pools": { "shared_favorites": 3, "own_favorites": 3, "recent": 2, "forgotten": 1, "similar_artists": 2,
+               "related_recordings": 1, "discoveries": 2, "bridges": 1, "exploration": 0 },   // mode "custom"
+    "artist_max": 3, "album_max": 2,
+    "versions": { "one_per_work": true, "choice": "collective", "exclude": [] },
+    "content": { "explicit": "any", "genres": { "include": [], "exclude": [] },
+                 "languages": { "include": [], "exclude": [] }, "decades": [], "artists_exclude": [] },
+    "max_track_age_days": null, "no_repeat_days": 14, "turnover": { "min": 0, "max": 100 },
+    "availability": "everyone", "order": "smooth",
+    "sound": { "energy_min": null, "danceability_min": null, "bpm_min": null, "bpm_max": null },
+    "bridges": true, "nostalgia": null, "external_discoveries": false, "extensions": []
+  },
+  "voting": { "enabled": true, "rule": "none", "threshold": { "unit": "votes", "value": 2 },
+              "applies_to": "suggestions", "open_days": 7, "anonymous_vetoes": true },
+  "refresh": { "cadence": "weekly", "weekday": 0, "day": 1, "hour": 6,   // in the Blend's time zone
+               "on_join": true, "on_leave": true, "on_taste_change": true, "on_new_music": false },
+  "permissions": { "administrator": { "guest_links": true, "configure": true },
+                   "curator": { "generate": true, "invite": false },
+                   "participant": { "vote": true, "suggest": true, "curate": false, "approve": false,
+                                    "generate": false, "invite": false },
+                   "guest": { "vote": true } },
+  "sharing_request": { "artists": true, "…": true },       // the switches the host proposes
+  "library": { "fill_shared_favorites": true, "fill_discoveries": true, "fill_archive": true },
+  "artwork": { "mode": "auto", "layout": "mosaic", "show_title": true, "template_id": null }
+}
+```
+
+The settings a module's extension was given (`rules.extensions[].config`) are shown only to people with `configure`.
+
+### Your Blend preferences
+
+- `GET /blends/preferences` → `{ allow_invites (true), sharing (what the dialog starts with when you join), notify: { invitation, member_joined, refreshed, discoveries, suggestion, shared_favorite, vote_result, compatibility, recap, available, expiring, problem, ownership }, quiet_hours: { enabled, start, end }, modules }`.
+- `PUT /blends/preferences` any subset (`sharing` and `notify` switch by switch) → the same. No Blend you're in changes. Stored in `preferences.blend`, which `PUT /me/preferences` can't change.
+
+### Blend jobs
+
+- `GET /blends/{id}/jobs?limit=20` (1–100) → `{ items: [BlendJob] }`, newest first. Work on one participant's data (`profile`, `member_cleanup`) isn't listed.
+- `POST /blends/{id}/jobs/{job}/cancel` → BlendJob: at once when it hasn't started, else at its next step (`cancel_requested`). Whoever asked for it, or people who may `generate`.
+
+### Administration of Blends
+
+- `GET /blends/administration?limit=&cursor=` (`system.manage`) → `{ items: [{ id, name, owner, status, participants, snapshots, created_at, last_generated_at }], next_cursor }`: that they exist, nothing in them.
+- `DELETE /blends/administration/{id}` (`system.manage`) → 204. Audited (`blend.delete`).
+
+### Taste and compatibility
+
+### Making playlists, discoveries and past playlists
+
+### People, invitations and privacy
+
+### Guests
+
+### Voting, suggestions and curating
+
+### Statistics, history, Blend Rewind and challenges
+
+### Collections, missing music and covers
+
+### Notifications, Flow and extensions
 
 ---
 

@@ -39,7 +39,13 @@ DENIED: tuple[re.Pattern[str], ...] = tuple(
     for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)", r"^/vault(/|$)",
                     r"^/timemachine/(images|shares|shared-with-me)(/|$)",
                     # Vault's playlist versions, recycle bin and recovery points (as /vault): signed-in sessions only
-                    r"^/timemachine/(playlists|library/points)(/|$)")
+                    r"^/timemachine/(playlists|library/points)(/|$)",
+                    # Phase 42: what a Blend knows about people, and who may do what in it. Keys read only what the rule
+                    # below names, without anyone's name; this keeps the rest out of reach if that rule ever grows.
+                    r"^/blends/(invitations|people|taste|preferences|extensions|administration)(/|$)",
+                    r"^/blends/[^/]+/(members|invitations|guests|join|leave|consent|privacy|transfer|feedback|votes|"
+                    r"suggestions|exclusions|compatibility|analysis|statistics|influence|history|recaps|discoveries|"
+                    r"challenges|notifications|extensions|jobs)(/|$)")
 )  # fmt: skip
 # (path pattern, read scope, write scope); first match wins. Paths are under /api/v1.
 SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
@@ -59,6 +65,8 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
         # Phase 41: Sonara Time Machine, read-only for keys (anything that changes it needs a signed-in session)
         (r"^/timemachine(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),
+        # Phase 42: Sonara Blend, read-only: the options, the list, one Blend, its playlist and its past playlists
+        (r"^/blends(/options|/[0-9a-fA-F-]{36}(/tracks|/snapshots(/[0-9a-fA-F-]{36})?)?)?$", "playlists:read", None),
         (r"^/(acquisition|downloads)(/|$)", "downloads:read", "downloads:write"),
         # Phase 37: acquiring a wishlist item is a download request (before the wishlist's library rule)
         (r"^/me/wishlist/[^/]+/acquire$", "downloads:read", "downloads:write"),

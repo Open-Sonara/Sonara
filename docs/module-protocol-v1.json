@@ -860,6 +860,62 @@
     "timemachine.memory_rediscovered": {
       "scope": "user",
       "needs": "statistics:read"
+    },
+    "blend.created": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.member_joined": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.member_left": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.refreshed": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.generation_failed": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.track_suggested": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.track_approved": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.shared_favorite": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.compatibility_reached": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.discovery_liked": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.track_unavailable": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.track_available": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.milestone_reached": {
+      "scope": "user",
+      "needs": "playlists:read"
+    },
+    "blend.recap_ready": {
+      "scope": "user",
+      "needs": "playlists:read"
     }
   },
   "capabilities": {
@@ -1350,7 +1406,8 @@
       "watch": "library:read",
       "migration": "session",
       "vault": "session",
-      "timemachine": "session"
+      "timemachine": "session",
+      "blend": "session"
     },
     "module_channels": {
       "playback": "playback:read",

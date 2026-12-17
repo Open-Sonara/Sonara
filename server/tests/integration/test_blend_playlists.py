@@ -114,7 +114,9 @@ def test_playing_from_a_blend(kept: dict[str, Any], db: Session) -> None:
     queue = api.put("/api/v1/playback/queue", json={"track_ids": [str(track.id)], "context": context})
     assert queue.status_code == 200, queue.text
     assert api.get("/api/v1/playback/queue").json()["context"] == context
-    bad = api.put("/api/v1/playback/queue", json={"track_ids": [str(track.id)], "context": {"type": "blender"}})
+    bad = api.put(
+        "/api/v1/playback/queue", json={"track_ids": [str(track.id)], "context": {"type": "blender"}}
+    )
     assert bad.status_code == 422
     h.plays(db, kept["ana"], track, blend=blend)
     event = db.scalar(select(ListeningEvent))

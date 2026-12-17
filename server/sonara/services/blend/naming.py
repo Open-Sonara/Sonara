@@ -26,10 +26,11 @@ from sqlalchemy.orm import Session
 from sonara.models import Blend, BlendGuest, BlendMember, User
 from sonara.services.blend import access, config
 
-__all__ = ["People", "Person", "attribution", "join_names", "people"]
+__all__ = ["NOT_LISTED", "People", "Person", "attribution", "faces", "join_names", "people"]
 
 A_PARTICIPANT = "a participant"
 FORMER = "a former participant"
+NOT_LISTED = "Participant"
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,30 @@ def _switches(sharing: config.Sharing) -> frozenset[str]:
     from sonara.services.blend import registry
 
     return frozenset(name for name in registry.SWITCHES if sharing.on(name))
+
+
+def faces(db: Session, blend_ids: Iterable[uuid.UUID], viewer: User) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Who is in several Blends, for lists of Blends (one query): ``{name, color, you, role}`` each, the owner first, then
+    in the order they joined. Anonymous people are "Participant" without a color."""
+    ids = list(blend_ids)
+    out: dict[uuid.UUID, list[dict[str, Any]]] = {i: [] for i in ids}
+    if not ids:
+        return out
+    rows = db.execute(
+        select(BlendMember, User.display_name, BlendGuest.display_name)
+        .outerjoin(User, User.id == BlendMember.user_id)
+        .outerjoin(BlendGuest, BlendGuest.member_id == BlendMember.id)
+        .where(BlendMember.blend_id.in_(ids), BlendMember.status == "active", access.present())
+        .order_by((BlendMember.role == "owner").desc(), BlendMember.joined_at, BlendMember.id)
+    ).all()
+    for member, name, guest_name in rows:
+        you = member.user_id is not None and member.user_id == viewer.id
+        hidden = member.anonymous and not you
+        listed = NOT_LISTED if hidden else name if member.user_id is not None else guest_name
+        out[member.blend_id].append({
+            "name": "You" if you else listed or NOT_LISTED,
+            "color": None if hidden else member.color, "you": you, "role": member.role})  # fmt: skip
+    return out
 
 
 def attribution(

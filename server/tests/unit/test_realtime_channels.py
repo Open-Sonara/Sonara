@@ -57,3 +57,30 @@ def test_migration_channel_is_for_signed_in_sessions_only() -> None:
 def test_migration_routes_take_no_api_key_scope(path: str) -> None:
     assert needed_scope("GET", path) is None
     assert needed_scope("POST", path) is None
+
+
+def test_blend_channel_is_for_signed_in_people_only() -> None:
+    """Phase 42: the Blend channel follows library.stream (people without blend.use join Blends too) and is never offered
+    to an API key."""
+    assert "blend" in _channels({"library.stream"}, None)
+    assert "blend" not in _channels({"library.view"}, None)
+    assert "blend" not in _channels({"library.stream", "blend.use"}, list(API_SCOPES))
+
+
+def test_blends_are_read_only_for_api_keys_and_people_are_out_of_reach() -> None:
+    blend = "/api/v1/blends/0190a0b0-0000-7000-8000-000000000001"
+    for path in ("/api/v1/blends", "/api/v1/blends/options", blend, f"{blend}/tracks", f"{blend}/snapshots"):
+        assert needed_scope("GET", path) == "playlists:read" and needed_scope("POST", path) is None
+    for path in (
+        "taste",
+        "people",
+        "invitations",
+        "invitations/abc",
+        "preferences",
+        "extensions",
+        "administration",
+    ):
+        assert needed_scope("GET", f"/api/v1/blends/{path}") is None
+    for path in ("members", "consent", "privacy", "votes", "statistics", "influence", "history", "recaps", "jobs",
+                 "discoveries", "collections", "artwork", "something-new"):  # fmt: skip
+        assert needed_scope("GET", f"{blend}/{path}") is None
