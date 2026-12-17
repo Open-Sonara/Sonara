@@ -200,5 +200,6 @@ class PrivacyOut(Schema):
     history_deletion: str
     watch_deletion: str
     timemachine_deletion: str
+    blend_deletion: str  # when they leave a Blend (Phase 42)
     account_deletion: str
     reapplied: bool

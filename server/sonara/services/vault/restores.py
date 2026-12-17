@@ -11,11 +11,12 @@ point stays deleted.
 
 Selection: ``{"items": [{"type", "id"}], "options": {"include_tracks": bool}}`` with types from
 ``restore_apply.SPECS`` (``recording``, ``album``, ``playlist``, ``playlist_folder``, ``collection``,
-``quality_profile``, ``collection_profile``, ``workflow``, ``settings`` (id: the settings group), ``audio_file``).
+``quality_profile``, ``collection_profile``, ``workflow``, ``blend``, ``settings`` (id: the settings group),
+``audio_file``).
 Target: ``{"library_root_id": …}`` puts restored media into that library instead of the original one.
 
 Permissions are checked when the preview is made, when it is worked out (per entity: owners from the point) and
-again when it is applied: personal entities (playlists, folders, collections, workflows) need ``vault.use`` and to be
+again when it is applied: personal entities (playlists, folders, collections, workflows, Blends) need ``vault.use`` and to be
 the owner (or ``vault.manage``); library entities (recordings, albums, profiles, media) ``vault.restore``;
 settings ``vault.manage``.
 """
@@ -55,6 +56,7 @@ PREVIEW_TTL = timedelta(hours=1)
 MAX_ITEMS = 500
 ACTIONS = {"missing_only": "skip", "keep_current": "add_missing_rows", "merge": "merge", "use_backup": "replace",
            "copy": "copy", "ask": "ask"}  # fmt: skip
+NOT_COPYABLE = "It can't be copied: the people in it agreed to take part in this one only."
 _SCRUBBED = ("***", "[redacted]", "<redacted>", "redacted", "[scrubbed]", "<secret>")
 SETTINGS_REFUSED = ("service_keys", "vault_recovery", "setup", "instance", "update_state")
 
@@ -191,8 +193,8 @@ def preview(
 def _owner_ok(user: User, spec: Spec, owner: str | None) -> bool:
     if spec.scope != "personal" or _manager(user):
         return True
-    if owner is None:  # a library-wide collection
-        return _restorer(user)
+    if owner is None:  # a library-wide collection; a Blend nobody runs
+        return _restorer(user) and spec.owner_sql is None
     return owner == str(user.id)
 
 
@@ -220,7 +222,9 @@ def plan_entity(db: Session, stage: Connection | None, user: User, item: dict[st
         plan.status, plan.reason = "not_in_point", "It isn't in this recovery point."
         return plan
     plan.label = str(row.get(spec.label_column) or "")[:300]
-    plan.owner_id = str(row[spec.owner_column]) if spec.owner_column and row.get(spec.owner_column) else None
+    plan.owner_id = restore_apply.owner_of(stage, spec, row)
+    if spec.owner_sql is not None and restore_apply._exists(db, spec.table, entity_id):
+        plan.owner_id = restore_apply.owner_of(db, spec, row)  # a Blend may have been handed over since
     if hidden and (entity_id in hidden.get(spec.entity_type, set()) or f"{spec.entity_type}:{entity_id}"
                    in hidden.get(spec.entity_type, set()) or (plan.owner_id and plan.owner_id in hidden.get("user", set()))):  # fmt: skip
         plan.status, plan.reason = "not_in_point", "It was permanently deleted after this recovery point."
@@ -250,7 +254,7 @@ def plan_entity(db: Session, stage: Connection | None, user: User, item: dict[st
     if details:
         snap = restore_apply.capture(stage, spec, entity_id)
         restore_apply.with_dependencies(db, stage, restore_apply.schema(db), spec, snap, plan)
-        plan.rows = {name: len(data.rows) for name, data in snap.tables.items() if data.rows}
+        plan.rows = restore_apply.row_counts(spec, snap)
         if kind == "playlist":
             track_ids = {str(r["track_id"]) for r in snap.rows("playlist_entries") if r.get("track_id")}
             missing = [t for t in sorted(track_ids) if not restore_apply._exists(db, "tracks", t)]
@@ -327,7 +331,9 @@ def _compute_preview(ctx: jobs.JobContext, restore: VaultRestore, actor: User) -
             conn.close()
     policy = restore.conflict_policy
     for plan in plans:
-        if plan.status in ("exists", "matches"):
+        if plan.status in ("exists", "matches") and policy == "copy" and not SPECS[plan.type].copyable:
+            plan.action, plan.reason = "skip", NOT_COPYABLE
+        elif plan.status in ("exists", "matches"):
             plan.action = ACTIONS[policy]
         elif plan.status == "missing":
             plan.action = "restore"
@@ -483,6 +489,8 @@ def start(
             raise BadRequest(
                 "Unknown decision.", details={"key": key, "choices": list(restore_apply.POLICY_ACTIONS)}
             )
+        if value == "copy" and not SPECS[key.split(":", 1)[0]].copyable:
+            raise BadRequest(NOT_COPYABLE, details={"key": key, "reason": "not_copyable"})
         clean[key] = value
     if restore.conflict_policy == "ask":
         undecided = [k for k in conflicts if k not in clean]
@@ -844,7 +852,7 @@ def _apply_one(ctx: jobs.JobContext, restore: VaultRestore, actor: User, item: d
     policy = restore.conflict_policy
     action = (restore.decisions or {}).get(key, "skip") if policy == "ask" else policy
     if plan.status == "missing":
-        action = "copy" if action == "copy" else "use_backup"
+        action = "copy" if action == "copy" and spec.copyable else "use_backup"
     assert stage is not None
     try:
         result = restore_apply.apply_entity(db, stage, spec, plan, action, restore.id)

@@ -81,6 +81,7 @@ __all__ = [
     "remove",
     "save",
     "sync_shares",
+    "take_back",
     "unlink",
     "visible",
 ]
@@ -286,7 +287,7 @@ def _changed(db: Session, blend: Blend, actor: User) -> None:
 def unlink(db: Session, blend: Blend, collection_id: uuid.UUID, *, actor: User) -> Collection:
     """The Blend doesn't use the collection anymore: it stays with its owner, and the shares the Blend gave end."""
     found = linked(db, blend, collection_id)
-    _take_back(db, found)
+    take_back(db, found)
     db.delete(found.row)
     db.flush()
     _changed(db, blend, actor)
@@ -300,7 +301,8 @@ def _set(found: Linked, name: str, value: Any) -> None:
     found.row.settings = {**(found.row.settings or {}), name: value}
 
 
-def _take_back(db: Session, found: Linked) -> None:
+def take_back(db: Session, found: Linked) -> None:
+    """End the shares the Blend gave for one of its collections."""
     sharing.share_with_group(db, found.collection, {}, found.shared_with)
     _set(found, SHARED_WITH, [])
     db.flush()
@@ -357,7 +359,7 @@ def on_owner_changed(db: Session, blend: Blend, new_owner: User) -> int:
             collections.transfer(db, found.collection, new_owner)
             moved += 1
         else:
-            _take_back(db, found)
+            take_back(db, found)
             db.delete(found.row)
     db.flush()
     sync_shares(db, blend)
@@ -584,7 +586,7 @@ def _owner_changed(db: Session, blend: Blend, data: signals.OwnerChanged) -> Non
 @signals.on("deleted", order=150)
 def _deleted(db: Session, blend: Blend, data: signals.Deleted) -> None:
     for found in links(db, blend.id):
-        _take_back(db, found)
+        take_back(db, found)
 
 
 @signals.on("shared_favorite", order=300)

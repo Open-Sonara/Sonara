@@ -570,7 +570,12 @@ def reapply_purge(db: Session, kind: str, subject: dict[str, Any]) -> int:
         entity_id = uid(subject.get("entity_id"))
         if spec is not None and entity_id is not None:
             row = db.get(spec.model, entity_id)
-            if row is not None:
+            if row is not None and spec.entity_type == "blend":  # its kept playlists and collections stay
+                from sonara.services.blend import vault as blend_vault
+
+                blend_vault.drop(db, row)
+                deleted += 1
+            elif row is not None:
                 db.delete(row)
                 db.flush()
                 deleted += 1

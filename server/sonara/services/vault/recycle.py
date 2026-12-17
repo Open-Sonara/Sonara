@@ -141,9 +141,8 @@ def bin_delete(
         raise Conflict(f"This {spec.noun} is too large for the recycle bin, so it wasn't deleted.",
                        details={"reason": "too_large"}) from exc  # fmt: skip
     relationships = dict(spec.relationships(db, row)) if spec.relationships else {}
-    relationships.update(
-        personal=owner_id is not None, rows=snapshot.counts(), referrers=len(snapshot.referrers)
-    )
+    rows = {t: n for t, n in snapshot.counts().items() if spec.counted is None or t in spec.counted}
+    relationships.update(personal=owner_id is not None, rows=rows, referrers=len(snapshot.referrers))
     entry = _new_entry(db, entity_type=entity_type, entity_id=str(row.id), label=spec.label(row), owner_id=owner_id,
                        actor_id=actor_id, reason=reason, operation_id=operation_id, group_id=group_id,
                        relationships=relationships)  # fmt: skip
@@ -578,6 +577,12 @@ def _visible(user: User) -> Any:
     return or_(*clauses)
 
 
+def _names_people(user: User) -> Any:
+    """Entries that say whose they are: nobody but its owner learns who runs a Blend (they may take part without their
+    name, and ``GET /blends/administration`` doesn't say it then either)."""
+    return or_(VaultRecycleBin.entity_type != "blend", VaultRecycleBin.owner_id == user.id)
+
+
 def list_entries(db: Session, user: User, *, entity_type: str | None = None, owner_id: uuid.UUID | None = None,
                  deleted_by_id: uuid.UUID | None = None, since: datetime | None = None, until: datetime | None = None,
                  state: str | None = None, q: str | None = None, group_id: uuid.UUID | None = None,
@@ -591,9 +596,9 @@ def list_entries(db: Session, user: User, *, entity_type: str | None = None, own
     if entity_type:
         stmt = stmt.where(VaultRecycleBin.entity_type == entity_type)
     if owner_id:
-        stmt = stmt.where(VaultRecycleBin.owner_id == owner_id)
+        stmt = stmt.where(VaultRecycleBin.owner_id == owner_id, _names_people(user))
     if deleted_by_id:
-        stmt = stmt.where(VaultRecycleBin.deleted_by_id == deleted_by_id)
+        stmt = stmt.where(VaultRecycleBin.deleted_by_id == deleted_by_id, _names_people(user))
     if since:
         stmt = stmt.where(VaultRecycleBin.created_at >= since)
     if until:
@@ -637,18 +642,21 @@ def _media_out(fact: dict[str, Any]) -> dict[str, Any]:
                                      "note", "trash_path", "restored_path")}  # fmt: skip
 
 
-def entries_out(db: Session, entries: list[VaultRecycleBin]) -> list[dict[str, Any]]:
-    """The API view of entries (names of owners and of who deleted them; children counts of groups)."""
+def entries_out(db: Session, entries: list[VaultRecycleBin], user: User) -> list[dict[str, Any]]:
+    """The API view of entries for ``user`` (names of owners and of who deleted them, except of a Blend; children counts
+    of groups)."""
     names = _names(db, [u for e in entries for u in (e.owner_id, e.deleted_by_id)])
     children = _children_counts(db, [e.id for e in entries])
     out = []
     for entry in entries:
         spec = ENTITIES.get(entry.entity_type)
+        told = entry.entity_type != "blend" or entry.owner_id == user.id  # as _names_people
+        owner_id, deleted_by_id = (entry.owner_id, entry.deleted_by_id) if told else (None, None)
         out.append({
             "id": entry.id, "entity_type": entry.entity_type, "entity_id": entry.entity_id, "label": entry.label,
-            "owner_id": entry.owner_id, "owner": names.get(entry.owner_id) if entry.owner_id else None,
-            "personal": _personal(entry), "deleted_by_id": entry.deleted_by_id,
-            "deleted_by": names.get(entry.deleted_by_id) if entry.deleted_by_id else None, "reason": entry.reason,
+            "owner_id": owner_id, "owner": names.get(owner_id) if owner_id else None,
+            "personal": _personal(entry), "deleted_by_id": deleted_by_id,
+            "deleted_by": names.get(deleted_by_id) if deleted_by_id else None, "reason": entry.reason,
             "operation_id": entry.operation_id, "state": entry.state, "restorable": entry.restorable,
             "blocker": entry.blocker, "deleted_at": entry.created_at, "expires_at": entry.expires_at,
             "restored_at": entry.restored_at, "purged_at": entry.purged_at, "group_id": entry.group_id,
@@ -664,12 +672,12 @@ def detail(db: Session, user: User, entry_id: uuid.UUID) -> dict[str, Any]:
     """One entry with its original relationships, its media and (groups) its entries."""
     entry = get_entry(db, user, entry_id)
     refresh_eligibility(db, entry)
-    base = entries_out(db, [entry])[0]
+    base = entries_out(db, [entry], user)[0]
     children: list[dict[str, Any]] = []
     if entry.entity_type in GROUP_TYPES or base["children"]:
         rows = list(db.scalars(select(VaultRecycleBin).where(VaultRecycleBin.group_id == entry.id)
                                .order_by(VaultRecycleBin.created_at, VaultRecycleBin.label).limit(500)))  # fmt: skip
-        children = entries_out(db, rows)
+        children = entries_out(db, rows, user)
     return {**base, "relationships": dict(entry.relationships or {}),
             "media": [_media_out(f) for f in entry.media or []], "entries": children}  # fmt: skip
 

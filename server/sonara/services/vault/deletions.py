@@ -13,7 +13,8 @@ destination as ``deletions/<id>.json``) so a restore of an older point doesn't b
   say) is never catalogued again.
 * Hooks for the services that delete personal data: :func:`user_deleted` (``accounts.delete_user``),
   :func:`history_deleted` (``privacy.delete_history``), :func:`watch_data_deleted` (``privacy.delete_watch_data``),
-  :func:`timemachine_data_deleted` (``DELETE /timemachine/data``).
+  :func:`timemachine_data_deleted` (``DELETE /timemachine/data``). People who leave a Blend or change what they share
+  with one are recorded by ``services/blend/vault.py``.
   Demo guests and module service accounts are never recorded (VG4).
 * :func:`explain` — the privacy page (``GET /vault/privacy``): which recovery points still hold deleted data and
   until when. It never claims that data left a backup that still exists.
@@ -22,6 +23,8 @@ Subjects never hold secrets, names or absolute paths:
 
 * ``user`` ``{user_id}``; ``listening_history`` ``{user_id, since, before}`` (``since`` null: everything);
   ``watch_data`` ``{user_id, scope, before}``; ``timemachine_data`` ``{user_id, before}``;
+* ``blend_membership`` ``{blend_id, user_id, before}`` (they left, or were removed) and ``blend_data``
+  ``{blend_id, user_id, before}`` (they changed what they share: an older state asks them again);
 * ``entity_purge`` ``{entity_type, entity_id}`` (a recycle bin entry purged or expired);
 * ``track_purge`` ``{track_id, files: [file]}``, ``file_purge`` ``{track_id, ...file}`` where a file is
   ``{audio_file_id, root_id, relative_path, size, sha256, mtime, etag, left_in_place}``.
@@ -82,6 +85,7 @@ __all__ = [
     "journal_path",
     "mirror",
     "points_summary",
+    "public_subject",
     "purged_files",
     "read_journal",
     "reapply",
@@ -429,6 +433,10 @@ def _apply(db: Session, item: dict[str, Any], skipped: list[dict[str, Any]]) -> 
         from sonara.services.timemachine import privacy as timemachine_privacy
 
         return sum(timemachine_privacy.delete_all(db, user_id, before=at).values())
+    if kind in ("blend_membership", "blend_data"):
+        from sonara.services.blend import vault as blend_vault
+
+        return blend_vault.reapply(db, kind, subject, at)
     if kind in ("entity_purge", "track_purge", "file_purge"):
         from sonara.services.vault import recycle_purge
 
@@ -448,9 +456,11 @@ def _apply_user(
     if ADMIN_ROLE in user.role_codes and user.is_active and _active_admin_count(db, excluding=user.id) == 0:
         skipped.append({"kind": "user", "id": item["id"], "reason": "last_administrator"})
         return 0
+    from sonara.services.blend import vault as blend_vault
     from sonara.services.migrate import cleanup as migrate_cleanup
     from sonara.services.timemachine import images as timemachine_images
 
+    blend_vault.user_gone(db, user.id)  # Phase 42: their Blends go to someone who is in them
     _forget_bin(db, user.id)
     migrate_cleanup.on_user_deleted(db, user, None)
     timemachine_images.on_user_deleted(db, user.id)
@@ -482,7 +492,9 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
         timemachine_aggregates.forget(db, user_id, since=since)  # Phase 41: Time Machine's rollups follow
         timemachine_privacy.history_deleted(db, user_id, since=since)  # and what it derived from the history
     from sonara.services import private_sessions
+    from sonara.services.blend import vault as blend_vault
 
+    deleted += blend_vault.forget_influence(db, user_id, since=since, before=before)  # Phase 42
     private_sessions.history_deleted(
         db, user_id, since=since, now=before
     )  # Phase 42: when they listened privately
@@ -517,6 +529,15 @@ def hidden_subjects(db: Session) -> dict[str, set[str]]:
                 if file.get("root_id") and file.get("relative_path"):
                     hidden["file"].add(f"{file['root_id']}:{file['relative_path']}")
     return dict(hidden)
+
+
+def public_subject(kind: str, subject: dict[str, Any] | None) -> dict[str, Any]:
+    """A record's subject for the administrators' list. Who is in a Blend is nobody's business there: such a record
+    only says which Blend it is about."""
+    subject = dict(subject or {})
+    if kind in ("blend_membership", "blend_data"):
+        subject.pop("user_id", None)
+    return subject
 
 
 # --- the scanner's check ------------------------------------------------------------------------------------------
@@ -702,13 +723,14 @@ def retention_text(summary: dict[str, Any], *, what: str, done: bool) -> str:
 
 
 def explain(db: Session, user: User) -> dict[str, Any]:
-    """The privacy page for ``user``: their recorded deletions (listening history, Watch data) with the recovery
-    points that still hold the deleted data, and what deleting their history or account now would leave in
-    backups."""
+    """The privacy page for ``user``: their recorded deletions (listening history, Watch data, Time Machine data, Blends
+    they left) with the recovery points that still hold the deleted data, and what deleting their history or account,
+    or leaving a Blend, would leave in backups now."""
     now = points_summary(db)
     records = list(db.scalars(
         select(VaultDeletionRecord)
-        .where(VaultDeletionRecord.kind.in_(("listening_history", "watch_data", "timemachine_data")),
+        .where(VaultDeletionRecord.kind.in_(("listening_history", "watch_data", "timemachine_data",
+                                             "blend_membership")),
                VaultDeletionRecord.subject["user_id"].astext == str(user.id))
         .order_by(VaultDeletionRecord.created_at.desc()).limit(50)
     ))  # fmt: skip
@@ -716,8 +738,8 @@ def explain(db: Session, user: User) -> dict[str, Any]:
     for row in records:
         summary = points_summary(db, before=row.created_at)
         subject = row.subject or {}
-        what = {"watch_data": "your Watch data", "timemachine_data": "your Time Machine data"}.get(
-            row.kind, "your listening history")  # fmt: skip
+        what = {"watch_data": "your Watch data", "timemachine_data": "your Time Machine data",
+                "blend_membership": "what you shared, voted and wrote in a Blend you left"}.get(row.kind, "your listening history")  # fmt: skip
         deletions.append({"id": str(row.id), "kind": row.kind, "created_at": _iso(row.created_at),
                           "scope": subject.get("scope"), "since": subject.get("since"), "points": summary,
                           "text": retention_text(summary, what=what, done=True)})  # fmt: skip
@@ -728,6 +750,9 @@ def explain(db: Session, user: User) -> dict[str, Any]:
         "history_deletion": retention_text(now, what="your listening history", done=False),
         "watch_deletion": retention_text(now, what="your Watch data", done=False),
         "timemachine_deletion": retention_text(now, what="your Time Machine data", done=False),
+        "blend_deletion": retention_text(
+            now, what="what you shared, voted and wrote in a Blend you leave", done=False
+        ),
         "account_deletion": retention_text(now, what="the account and its data", done=False),
         "reapplied": True,
     }

@@ -408,11 +408,18 @@ def restore(
 
 def delete(db: Session, blend: Blend, *, actor: User | None = None) -> None:
     """Delete a Blend with everything in it. People's own record of their consent stays with them (closed). The
-    signal ``deleted`` goes out first, so kept playlists and collections can be settled."""
+    signal ``deleted`` goes out first, so kept playlists and collections can be settled. Someone who deletes one
+    (``actor``) can bring it back from the owner's recycle bin; a Blend nobody can run anymore just goes."""
     from sonara.services import workspace
     from sonara.services.blend import kept
+    from sonara.services.vault import recycle
 
     blend_id = blend.id
+    if actor is not None:
+        from sonara.services.blend import vault
+
+        vault.end_guests(db, blend)  # nothing about them is kept
+        recycle.bin_delete(db, "blend", blend, actor_id=actor.id)
     people = [
         u
         for u in db.scalars(

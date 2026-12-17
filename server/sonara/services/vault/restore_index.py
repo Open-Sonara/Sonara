@@ -2,7 +2,7 @@
 
 The point's catalog (gzip JSON lines, one record per line with ``"k"`` = kind) and the files lists of its chain are
 read once by the ``reindex`` job into an SQLite file in the manifest cache
-(``cache/<destination id>/index-<point id>.v1.sqlite``; written as ``.partial`` and renamed when complete). Requests
+(``cache/<destination id>/index-<point id>.v<version>.sqlite``; written as ``.partial`` and renamed when complete). Requests
 open it read-only and page with keyset cursors, so browsing a 50,000-track point needs neither the whole catalog in
 memory nor any media download.
 
@@ -16,7 +16,7 @@ Catalog records the index understands (other keys are kept in ``data`` and shown
 * albums: ``artist_id`` (or ``album_artist_id``).
 
 Kinds (``k`` aliases in :data:`KIND_ALIASES`): artists, albums, tracks, playlists, folders, collections, workflows,
-profiles, settings, users; a ``counts`` record goes to ``meta``.
+blends, profiles, settings, users; a ``counts`` record goes to ``meta``.
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ from sonara.services.vault import jobs, paths, restore_points
 
 logger = logging.getLogger("sonara.vault.restore")
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2  # 2: Blends (Phase 42)
 BATCH = 1000
-KINDS = ("artists", "albums", "tracks", "playlists", "folders", "collections", "workflows", "profiles", "settings",
-         "users")  # fmt: skip
-PERSONAL_KINDS = ("playlists", "folders", "collections", "workflows")
+KINDS = ("artists", "albums", "tracks", "playlists", "folders", "collections", "workflows", "blends", "profiles",
+         "settings", "users")  # fmt: skip
+PERSONAL_KINDS = ("playlists", "folders", "collections", "workflows", "blends")
 LIBRARY_KINDS = ("artists", "albums", "tracks")
 KIND_ALIASES = {
     "artist": "artists", "artists": "artists",
@@ -53,6 +53,7 @@ KIND_ALIASES = {
     "playlist_folder": "folders", "folder": "folders", "folders": "folders", "playlist_folders": "folders",
     "collection": "collections", "collections": "collections",
     "flow_workflow": "workflows", "workflow": "workflows", "workflows": "workflows",
+    "blend": "blends", "blends": "blends",
     "quality_profile": "profiles", "collection_profile": "profiles", "monitoring_profile": "profiles",
     "profile": "profiles", "profiles": "profiles",
     "settings": "settings", "settings_group": "settings", "setting": "settings",
@@ -61,7 +62,7 @@ KIND_ALIASES = {
 # the entity type a kind's records are restored and hidden as (deletion records, recycle bin)
 ENTITY_TYPES = {"artists": "artist", "albums": "album", "tracks": "track", "playlists": "playlist",
                 "folders": "playlist_folder", "collections": "collection", "workflows": "flow_workflow",
-                "settings": "settings", "users": "user"}  # fmt: skip
+                "blends": "blend", "settings": "settings", "users": "user"}  # fmt: skip
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -373,7 +374,7 @@ def _reindex(ctx: jobs.JobContext) -> dict[str, Any]:
 
 
 def _clean_indexes(db: Session) -> dict[str, Any]:
-    """Remove cached indexes (and catalogs) of points that no longer exist or can't be read."""
+    """Remove cached indexes of points that no longer exist or can't be read, and those an older version built."""
     from sqlalchemy import select
 
     cache = paths.area("cache")
@@ -387,7 +388,7 @@ def _clean_indexes(db: Session) -> dict[str, Any]:
             continue
         for path in folder.glob("index-*.sqlite*"):
             point_id = path.name[len("index-") :].split(".", 1)[0]
-            if point_id not in live:
+            if point_id not in live or f".v{INDEX_VERSION}.sqlite" not in path.name:
                 path.unlink(missing_ok=True)
                 removed += 1
     return {"removed": removed}

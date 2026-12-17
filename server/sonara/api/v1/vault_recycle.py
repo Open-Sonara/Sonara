@@ -59,8 +59,8 @@ from sonara.services.vault import config, deletions, recycle, recycle_purge
 router = vault_router()
 
 
-def _entries(db: DB, rows: list[Any]) -> list[BinEntryOut]:
-    return [BinEntryOut.model_validate(item) for item in recycle.entries_out(db, rows)]
+def _entries(db: DB, rows: list[Any], user: User) -> list[BinEntryOut]:
+    return [BinEntryOut.model_validate(item) for item in recycle.entries_out(db, rows, user)]
 
 
 @router.get("/recycle-bin")
@@ -79,7 +79,7 @@ def recycle_bin(db: DB, user: VaultUser, entity_type: str | None = Query(default
     rows = recycle.list_entries(db, user, entity_type=entity_type, owner_id=owner_id, deleted_by_id=deleted_by_id,
                                 since=since, until=until, state=state, q=q, group_id=group_id, limit=limit,
                                 cursor=time_cursor(cursor))  # fmt: skip
-    return BinEntryPage(items=_entries(db, rows), next_cursor=next_time_cursor(rows, limit))
+    return BinEntryPage(items=_entries(db, rows, user), next_cursor=next_time_cursor(rows, limit))
 
 
 @router.post("/recycle-bin/trash")
@@ -94,7 +94,7 @@ def recycle_bin_trash(body: BinTrashIn, db: DB, user: VaultUser, ip: ClientIP) -
                           "entries": [str(e.id) for e in entries[:50]]})  # fmt: skip
     job_id = recycle.moving_job(db)
     job = db.get(VaultJob, job_id) if job_id else None
-    return BinTrashOut(entries=_entries(db, entries), job=job_out(job) if job is not None else None)
+    return BinTrashOut(entries=_entries(db, entries, user), job=job_out(job) if job is not None else None)
 
 
 @router.post("/recycle-bin/restore")
@@ -172,11 +172,14 @@ def recycle_bin_purge(entry_id: uuid.UUID, body: BinPurgeIn, db: DB, user: Vault
 def deletion_records(db: DB, user: VaultManager, kind: str | None = Query(default=None, max_length=24),
                      limit: Limit = DEFAULT, cursor: Cursor = None) -> DeletionRecordPage:  # fmt: skip
     """Recorded permanent deletions (``vault.manage``), newest first. Subjects hold ids, scopes and library-relative
-    paths only."""
+    paths only; records about a Blend don't say whose they are."""
     if kind is not None and kind not in DELETION_KINDS:
         raise BadRequest("Unknown kind.", details={"kinds": list(DELETION_KINDS)})
     rows = recycle_purge.deletion_records(db, kind=kind, limit=limit, cursor=time_cursor(cursor))
-    return DeletionRecordPage(items=[DeletionRecordOut.model_validate(r) for r in rows],
+    items = [DeletionRecordOut.model_validate(r) for r in rows]
+    for item in items:
+        item.subject = deletions.public_subject(item.kind, item.subject)
+    return DeletionRecordPage(items=items,
                               next_cursor=next_time_cursor(rows, limit))  # fmt: skip
 
 
