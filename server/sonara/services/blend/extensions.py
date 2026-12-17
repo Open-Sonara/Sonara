@@ -812,7 +812,7 @@ def _ask(
 
 def run(db: Session, blend: Blend, kind: str, payload: Mapping[str, Any]) -> list[Answer]:
     """Ask the extensions of ``kind`` the Blend's owner chose (``rules.extensions``); none chosen: an empty list at once.
-    Call it from jobs only (it talks to modules), with everything committed. ``payload``: see the table above; real member
+    Call it from jobs only (it talks to modules), with everything committed. ``payload``: see the list above; real member
     ids and recording keys, which this function replaces by references, leaving out who has the ``modules`` switch off.
     ``blend`` should be as fresh as the last checkpoint: people's switches are read again here."""
     if kind not in PAYLOADS:
