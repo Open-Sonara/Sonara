@@ -611,10 +611,12 @@ def set_weight(
 
 
 def transferable(member: BlendMember, user: User | None) -> bool:
-    """Whether the Blend can be handed to them: they take part and may run Blends on this server."""
+    """Whether the Blend can be handed to them: they take part under their name and may run Blends on this server.
+    Nobody without their name: whether it works would say something about their account, and so about who they are."""
     return (
         member.status == "active"
         and member.role in _SUCCESSION
+        and not member.anonymous
         and user is not None
         and user.is_active
         and user.has_permission(access.PERMISSION)
@@ -622,8 +624,8 @@ def transferable(member: BlendMember, user: User | None) -> bool:
 
 
 def transfer(db: Session, blend: Blend, to: BlendMember, *, actor: User) -> None:
-    """Hand the Blend over to an active administrator, curator or participant who may run Blends (also an archived
-    one); it takes effect at once. The old owner stays as an administrator. Sends ``owner_changed``."""
+    """Hand the Blend over to an active administrator, curator or participant who shows their name and may run Blends
+    (also an archived one); it takes effect at once. The old owner stays as an administrator. Sends ``owner_changed``."""
     _there(db, blend, to)
     mine = access.member_of(db, blend.id, actor)
     if mine is None:
@@ -636,7 +638,11 @@ def transfer(db: Session, blend: Blend, to: BlendMember, *, actor: User) -> None
         raise ValidationFailed({"member_id": ["You already own this Blend."]})
     if not transferable(to, db.get(User, to.user_id) if to.user_id is not None else None):
         raise ValidationFailed(
-            {"member_id": ["Only someone who takes part and may run Blends on this server can take it over."]}
+            {
+                "member_id": [
+                    "Only someone who takes part under their name and may run Blends here can take it over."
+                ]
+            }
         )
     mine.role = "administrator"
     db.flush()  # one owner at a time (uq_blend_members_owner)

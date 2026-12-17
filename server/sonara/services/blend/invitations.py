@@ -67,7 +67,7 @@ __all__ = [
 ]
 
 DEFAULT_HOURS = 7 * 24
-MAX_OPEN = 100  # open invitations of one Blend
+MAX_OPEN = 100  # open invitations of one Blend (links for guests have their own limit: guests.py)
 DECLINED_FOR = timedelta(days=30)  # who said no isn't notified of invitations to the same Blend for this long
 TOKEN_PREFIX = "sbi_"  # noqa: S105 - what the token starts with, not a token
 MAX_TOKEN = 200
@@ -219,7 +219,9 @@ def _need(role: str) -> str:
 
 def _check_open(db: Session, blend: Blend, *, now: datetime) -> None:
     waiting = db.scalars(
-        select(BlendInvitation.id).where(BlendInvitation.blend_id == blend.id, _waiting(now)).limit(MAX_OPEN)
+        select(BlendInvitation.id)
+        .where(BlendInvitation.blend_id == blend.id, BlendInvitation.for_guests.is_(False), _waiting(now))
+        .limit(MAX_OPEN)
     ).all()
     if len(waiting) >= MAX_OPEN:
         raise Conflict(f"This Blend has {MAX_OPEN} open invitations. Take some back first.")

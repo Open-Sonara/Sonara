@@ -613,7 +613,8 @@ class AdminBlend:
 def administration(
     db: Session, *, limit: int = 50, before: tuple[datetime, uuid.UUID] | None = None
 ) -> list[AdminBlend]:
-    """Every Blend of the server, newest first (``system.manage``; checked by the router)."""
+    """Every Blend of the server, newest first (``system.manage``; checked by the router). ``owner``: None when they take
+    part without their name, which holds for administrators as well."""
     query = select(Blend)
     if before is not None:
         query = query.where(tuple_(Blend.created_at, Blend.id) < before)
@@ -624,9 +625,10 @@ def administration(
         for row in db.execute(
             select(BlendMember.blend_id, User.username, User.display_name)
             .join(User, User.id == BlendMember.user_id)
-            .where(BlendMember.blend_id.in_(ids), BlendMember.role == "owner", BlendMember.status == "active")
+            .where(BlendMember.blend_id.in_(ids), BlendMember.role == "owner", BlendMember.status == "active",
+                   BlendMember.anonymous.is_(False))
         )
-    }
+    }  # fmt: skip
     snapshots = {
         row[0]: row[1]
         for row in db.execute(

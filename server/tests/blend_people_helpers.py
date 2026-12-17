@@ -30,6 +30,7 @@ from sonara.models import (
     BlendCurated,
     BlendExclusion,
     BlendFeedback,
+    BlendGuest,
     BlendInfluence,
     BlendMember,
     BlendNote,
@@ -40,7 +41,7 @@ from sonara.models import (
     User,
 )
 from sonara.services.blend import registry
-from sonara.services.blend.taste.document import TasteProfile
+from sonara.services.blend.taste.document import GuestInput, TasteProfile
 
 
 def choices(*, anonymous: bool = False, history_from: str | None = None, **switches: bool) -> dict[str, Any]:
@@ -106,9 +107,11 @@ def neighbours(monkeypatch: pytest.MonkeyPatch) -> Calls:
 
     def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None = None) -> None:
         calls.revoked.append(member.id)
+        entered = db.scalar(select(BlendGuest.taste).where(BlendGuest.member_id == member.id))
         members.erase(db, blend, member, status="removed")
         signals.send(db, blend, "member_removed", member_id=member.id, participants=members.count(db, blend))
-        service.mark_dirty(db, [blend.id], "leave")
+        if entered and GuestInput.model_validate(entered) != GuestInput():
+            service.mark_dirty(db, [blend.id], "leave")
 
     monkeypatch.setattr(kept, "release", release)
     monkeypatch.setattr(taste, "ensure", ensure)

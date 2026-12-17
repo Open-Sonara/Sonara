@@ -29,7 +29,18 @@ from sonara.models import (
     Playlist,
     User,
 )
-from sonara.services.blend import access, generate, invitations, items, jobs, naming, registry, service, tick
+from sonara.services.blend import (
+    access,
+    generate,
+    invitations,
+    items,
+    jobs,
+    members,
+    naming,
+    registry,
+    service,
+    tick,
+)
 from tests import blend_helpers as h
 from tests import blend_people_helpers as p
 from tests.blend_people_helpers import choices, error, ok
@@ -379,6 +390,30 @@ def test_too_many_invitations(world: dict[str, Any], monkeypatch: pytest.MonkeyP
     error(world["api"]["ana"].post(f"{world['url']}/invitations", json={}), 409)
 
 
+def test_links_for_guests_are_not_invitations(
+    world: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They're rows of the same table with routes of their own: not in this list, its limit or its routes."""
+    ana, blend, url = world["api"]["ana"], world["blend"], f"{world['url']}/invitations"
+    maker = h.member(db, blend, world["ana"]).id
+    rows = [
+        BlendInvitation(blend_id=blend.id, token_hash=hash_token(f"guest-{n}"), role="guest", for_guests=True,
+                        created_by_member_id=maker, expires_at=utcnow() + timedelta(days=1), max_uses=None)
+        for n in range(3)
+    ]  # fmt: skip
+    db.add_all(rows)
+    db.commit()
+    monkeypatch.setattr(invitations, "MAX_OPEN", 2)
+    ok(_invite(world, "cleo"), 201)
+    _link(world)
+    error(ana.post(url, json={}), 409)
+    assert [i["role"] for i in ok(ana.get(url))["items"]] == ["participant", "participant"]
+    error(ana.delete(f"{url}/{rows[0].id}"), 404)
+    error(ana.post(f"{url}/{rows[0].id}/resend"), 404)
+    error(world["api"]["cleo"].get(f"{BLENDS}/invitations/guest-0"), 404, INVALID)
+    error(_join(world["api"]["cleo"], world["url"], "guest-0"), 404, INVALID)
+
+
 def test_inviting_and_joining_are_limited(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     from sonara.api.v1 import blends_people
 
@@ -697,9 +732,15 @@ def test_who_cant_take_a_blend_over(world: dict[str, Any], db: Session) -> None:
     guest = h.guest(db, blend)
     off = h.join(db, blend, world["dan"])
     h.deactivate(db, world["dan"])
+    unnamed = h.join(db, blend, h.make_user(db, "eve"), anonymous=True)
     mine = h.member(db, blend, world["ana"])
-    for member in (viewer, kid, guest, off, mine):
-        error(ana.post(url, json={"member_id": str(member.id)}), 422)
+    messages = set()
+    for member in (viewer, kid, guest, off, unnamed):
+        messages.add(error(ana.post(url, json={"member_id": str(member.id)}), 422)["message"])
+    assert len(messages) == 1  # doesn't say what is missing
+    error(ana.post(url, json={"member_id": str(mine.id)}), 422)
+    shown = {e["member_id"]: e["can"]["take_over"] for e in ok(ana.get(f"{world['url']}/members"))["items"]}
+    assert [i for i, yes in shown.items() if yes] == [str(h.member(db, blend, world["ben"]).id)]
     error(ana.post(url, json={"member_id": str(uuid.uuid4())}), 404)
     error(ana.post(url, json={}), 422)
 
@@ -727,6 +768,19 @@ def _reason(db: Session, blend: Blend, viewer: User) -> str:
     rows = [items.EntryRow.of(e) for e in generate.current(db, blend)]
     shown = items.resolve(db, viewer, blend, rows, people=naming.people(db, blend, viewer)).items
     return str(shown[0].reason)
+
+
+def test_an_owner_without_their_name_isnt_named_to_administrators(world: dict[str, Any], db: Session) -> None:
+    """Not even when the Blend came to them because the last owner's account was deleted."""
+    listed = ok(world["admin"].get(f"{BLENDS}/administration"))["items"]
+    assert [(b["name"], b["owner"], b["participants"]) for b in listed] == [("Road trip", "Ana", 2)]
+    ok(world["api"]["ben"].put(
+        f"{world['url']}/privacy", json={**choices(anonymous=True), "consent_version": 1}))  # fmt: skip
+    members.on_user_deleted(db, world["ana"])
+    db.commit()
+    assert h.member(db, world["blend"], world["ben"]).role == "owner"
+    body = world["admin"].get(f"{BLENDS}/administration")
+    assert ok(body)["items"][0]["owner"] is None and "ben" not in body.text.lower()
 
 
 def test_removing_someone(world: dict[str, Any], db: Session, calls: p.Calls) -> None:
