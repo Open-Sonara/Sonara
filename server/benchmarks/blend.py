@@ -9,9 +9,11 @@ Seeds a library (by default 100,000 tracks by 8,000 artists, each artist at home
 three quarters of the tracks and a song in two recordings now and then) and ten people with ``COPY``: the first with N
 listening events over 12 years, the others with 60 to 50,000. Everyone has their own three favorite genres, so tastes differ.
 Time Machine counts everyone's history first. Then measures, in this process and against the database only (no HTTP):
-building profiles, reading them, comparing people, the analysis with its bridges, and what the pages read. Reads: two
-warm-up runs, then the median and slowest of 7. Redis isn't measured (what is kept there is kept in memory), realtime
-events aren't sent. Prints a Markdown table.
+building profiles, reading them, comparing people, the analysis with its bridges, and what the pages read; then the
+playlist: for Blends of 2, 5 and 10 people with 50 and 200 tracks, the first playlist and a refresh, each as the worker
+runs the ``generate`` job (``jobs.run``: profiles checked, discoveries, the plan, storing it with what follows), and
+the plan alone. Reads: two warm-up runs, then the median and slowest of 7. Redis isn't measured (what is kept there is
+kept in memory), realtime events aren't sent. Prints a Markdown table.
 """
 
 from __future__ import annotations
@@ -200,10 +202,18 @@ def main() -> int:
 
     realtime.publish = lambda *_, **__: None  # type: ignore[assignment]  # (Redis isn't part of what's measured)
     dispatch.sender = lambda *_: None  # (no worker either: the jobs' work is called here)
+    import fakeredis
+    import redis
+
+    from sonara.core.redis import get_redis
     from sonara.services.blend.taste import analysis, guest
 
     kept = Kept()
     analysis.get_redis = guest.get_redis = lambda: kept  # type: ignore[assignment,attr-defined,return-value]
+    # everything else that uses Redis (notifications, Connect, the generation's progress) keeps it in memory too
+    memory = fakeredis.FakeRedis(decode_responses=True)
+    redis.Redis.from_url = lambda *_, **__: memory  # type: ignore[method-assign,assignment]
+    get_redis.cache_clear()
 
     seeded, people = once(lambda: seed(args.events, args.tracks, rng))
     rows: list[tuple[str, str]] = [("Seeding (not part of Blend)", f"{seeded:.0f} s")]
@@ -211,6 +221,9 @@ def main() -> int:
         rows += profiles(db, people)
         for size in (2, 5, 10):
             rows += blend(db, people[:size], kept)
+        for size in (2, 5, 10):
+            for length in (50, 200):
+                rows += generation(db, people[:size], length)
     print(f"\n{args.tracks:,} tracks; one person with {args.events:,} listening events, nine with "
           f"{min(PLAYS):,} to {max(PLAYS):,}\n")  # fmt: skip
     print("| Measured | Time |")
@@ -295,6 +308,52 @@ def blend(db: Any, ids: list[uuid.UUID], kept: Kept) -> list[tuple[str, str]]:
         (f"{name}page: compatibility", "{:.0f} ms ({:.0f})".format(*timed(lambda: compatibility.out(db, row, users[0])))),
         (f"{name}page: what you have in common", "{:.0f} ms ({:.0f})".format(*timed(lambda: analysis.shared(db, row, users[0])))),
     ]  # fmt: skip
+
+
+def generation(db: Any, ids: list[uuid.UUID], length: int) -> list[tuple[str, str]]:
+    """The first playlist of a Blend of these people and a refresh, as the worker makes them, and the plan alone."""
+    from sonara.core.timeutil import utcnow
+    from sonara.models import BlendJob, BlendMember, User
+    from sonara.services.blend import config, consent, generate, generate_plan, jobs, service
+
+    users = [db.get(User, i) for i in ids]
+    choices = consent.Choices(sharing=config.Sharing())
+    row = service.create(db, users[0], name=f"{len(ids)} people, {length} tracks", type_="group", choices=choices,
+                         settings={"rules": {"length": {"unit": "tracks", "value": length}}}, timezone="UTC")  # fmt: skip
+    for n, user in enumerate(users[1:], start=1):
+        member = BlendMember(blend_id=row.id, user_id=user.id, role="participant", color=n)
+        db.add(member)
+        db.flush()
+        consent.record(db, row, member, choices)
+    db.commit()
+
+    def made() -> tuple[float, int]:
+        row.last_generated_at = row.last_generated_at and utcnow() - timedelta(hours=1)  # (no cooldown here)
+        job = jobs.request_refresh(db, row, "manual", actor=users[0])
+        assert job is not None
+        db.commit()
+        spent, status = once(lambda: jobs.run(job.id, worker_id="bench"))
+        db.expire_all()
+        done = db.get(BlendJob, job.id)
+        if status != "completed":
+            raise SystemExit(f"The generation ended {status}: {done.error if done else None}")
+        return spent, int((done.result or {}).get("tracks") or 0)
+
+    first, tracks = made()
+    again, _ = made()
+    settings = config.load(row)
+    entries = generate.current(db, row)
+    plans = sorted(
+        once(lambda n=n: generate_plan.make(db, row, settings, entries, seed=n, now=utcnow()))[0]
+        for n in range(3)
+    )
+    db.rollback()
+    name = f"{len(ids)} people, {length} tracks: "
+    return [
+        (f"{name}first playlist (the job; {tracks} tracks)", f"{first:.1f} s"),
+        (f"{name}refresh (the job)", f"{again:.1f} s"),
+        (f"{name}the plan alone (median of 3)", f"{plans[1]:.1f} s"),
+    ]
 
 
 if __name__ == "__main__":
