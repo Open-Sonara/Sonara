@@ -17,8 +17,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import BlendCompatibility, BlendDiscovery, BlendEntry, BlendFeedback, Track
-from sonara.services.blend import extensions, generate_extensions, generate_plan, registry, voting
+from sonara.models import BlendCompatibility, BlendCurated, BlendDiscovery, BlendEntry, Track
+from sonara.services.blend import config, extensions, generate_extensions, generate_plan, registry, voting
 from sonara.services.blend.curation import CuratedRow
 from sonara.services.blend.taste import analysis
 from sonara.services.blend.taste.document import GuestInput, TrackAffinity
@@ -337,12 +337,12 @@ def test_vetoes_and_exclusions(db: Session, table: Desk, pair: dict[str, Any]) -
         artists=frozenset({pop.artists[0].id}),
         genres=frozenset({pair["rap"].genre.id}),
     )
-    table.states = {keys(first.rows)[4]: votes("vetoed"), keys(first.rows)[5]: votes("rejected")}
+    table.states = {keys(first.rows)[4]: votes("vetoed")}
     theirs = pop.tracks[pop.artists[0].id]
     added = next(t for t in pair["rock"].all if f"t:{t.id}" not in gone)
     table.rows = [pinned(added, kind="added", position=0), pinned(theirs[0])]
     made = plan(db, blend)
-    assert not set(keys(made.rows[1:])) & {*gone, *keys(first.rows)[4:6]}
+    assert not set(keys(made.rows[1:])) & {*gone, keys(first.rows)[4]}
     assert "rap music" not in by_genre(made.rows, pop, pair["rock"], pair["rap"], pair["jazz"])
     assert not {f"t:{t.id}" for t in theirs} & set(keys(made.rows))  # not even a pin
     assert made.rows[0].key == f"t:{added.id}"
@@ -358,14 +358,40 @@ def test_more_and_less_like_this(db: Session, table: Desk, pair: dict[str, Any])
         return {a.id: sum(rows.count(f"t:{t.id}") for t in pop.tracks[a.id]) for a in pop.artists}
 
     before = counts()
-    one, other = (f"t:{pop.tracks[a.id][0].id}" for a in (wanted, unwanted))
-    for key in (one, other):
-        db.add(BlendFeedback(blend_id=blend.id, member_id=pair["a"], recording_key=key, aspect="steer",
-                             value="more" if key == one else "less"))  # fmt: skip
-    db.commit()
-    table.states = {one: votes(more=2), other: votes(less=2)}
+    one, other = (pop.tracks[a.id][0] for a in (wanted, unwanted))
+    table.states = {f"t:{one.id}": votes(more=2), f"t:{other.id}": votes(less=2)}
+    assert counts() == before  # (the Blend never showed them)
+    db.add(BlendCurated(blend_id=blend.id, recording_key=f"t:{one.id}", track_id=one.id, title=one.title, kind="added",
+                        position=0))  # fmt: skip
+    h.snapshot(db, blend, [h.entry(other, "curated")], at=utcnow() - timedelta(days=90), current=False)
     after = counts()
     assert after[wanted.id] >= before[wanted.id] and after[unwanted.id] < before[unwanted.id]
+
+
+def test_a_wish_counts_once_for_a_recording_with_two_keys(
+    db: Session, table: Desk, pair: dict[str, Any]
+) -> None:
+    """What was outside when people said "less like this" and came into the library since has the same votes twice."""
+    blend, pop = pair["blend"], pair["pop"]
+    track = pop.tracks[pop.artists[0].id][0]
+    outside = external(db, track.title, pop.artists[0].name)
+    outside.local_track_id = track.id
+    db.flush()
+
+    def factor(*shown: str) -> float:
+        h.snapshot(db, blend, [h.entry(k, "shared_favorite", title=track.title) for k in shown])
+        table.states = {k: votes(less=1, eligible=4) for k in shown}
+        maker = generate_plan._Maker(
+            db, blend, config.load(blend), [], seed=1, now=utcnow(), step=generate_plan._no_step
+        )
+        steer = maker._steering()
+        facts = maker.catalog.get(f"t:{track.id}")
+        assert facts is not None
+        return steer(facts)
+
+    once = factor(f"t:{track.id}")
+    assert 0.3 < once < 1
+    assert factor(f"t:{track.id}", f"x:{outside.id}") == once
 
 
 def test_pins_survive_turnover(db: Session, table: Desk, pair: dict[str, Any]) -> None:
@@ -430,6 +456,9 @@ def test_approval_before_discoveries_come_in(db: Session, table: Desk, pair: dic
     assert discoveries(voting=rule) == set()
     table.states = {f"t:{jazz.all[3].id}": votes("approved", approvals=2)}
     assert discoveries(voting=rule) == {f"t:{jazz.all[3].id}"}
+    # where people vote on everything, discoveries come in like the rest, also when nobody decided about them in time
+    table.states = {key: votes("rejected") for key in found}
+    assert discoveries(voting={**rule, "applies_to": "everything"}) == free
 
 
 def test_a_discovery_turned_down_leaves(db: Session, table: Desk, pair: dict[str, Any]) -> None:

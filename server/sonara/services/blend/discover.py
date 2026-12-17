@@ -36,7 +36,6 @@ from sonara.models import (
     Artist,
     Blend,
     BlendDiscovery,
-    BlendFeedback,
     BlendJob,
     BlendLedgerEntry,
     BlendMember,
@@ -522,31 +521,27 @@ class _Finder:
         return ids
 
 
+def _spoken(state: voting.VoteState | None) -> bool:
+    """Whether anybody said something about it that counts by now."""
+    return state is not None and any(
+        (state.likes, state.loves, state.dislikes, state.skips, state.more, state.less, state.vetoes,
+         state.approvals, state.rejections)
+    )  # fmt: skip
+
+
 def _trim(db: Session, blend: Blend, now: datetime) -> int:
     """Forget old discoveries nobody did anything with, so there is room for new ones."""
-    said = (
-        select(BlendFeedback.id)
-        .where(
-            BlendFeedback.blend_id == blend.id, BlendFeedback.recording_key == BlendDiscovery.recording_key
-        )
-        .exists()
-    )
-    idle = [BlendDiscovery.blend_id == blend.id, BlendDiscovery.status == "new",
-            BlendDiscovery.everyone_liked_at.is_(None), ~said]  # fmt: skip
-    newest = (
-        select(BlendDiscovery.id)
-        .where(*idle)
+    idle = db.execute(
+        select(BlendDiscovery.id, BlendDiscovery.recording_key, BlendDiscovery.first_shown_at)
+        .where(BlendDiscovery.blend_id == blend.id, BlendDiscovery.status == "new",
+               BlendDiscovery.everyone_liked_at.is_(None))
         .order_by(BlendDiscovery.first_shown_at.desc(), BlendDiscovery.score.desc(), BlendDiscovery.id)
-        .limit(KEPT)
-    )
-    gone = list(
-        db.scalars(
-            select(BlendDiscovery.id).where(
-                *idle,
-                or_(BlendDiscovery.first_shown_at < now - KEPT_FOR, BlendDiscovery.id.not_in(newest)),
-            )
-        )
-    )
+    ).all()  # fmt: skip
+    if len(idle) <= KEPT and not any(row.first_shown_at < now - KEPT_FOR for row in idle):
+        return 0
+    states = voting.state(db, blend, [row.recording_key for row in idle])
+    silent = [row for row in idle if not _spoken(states.get(row.recording_key))]
+    gone = [row.id for n, row in enumerate(silent) if n >= KEPT or row.first_shown_at < now - KEPT_FOR]
     if gone:
         db.execute(delete(BlendDiscovery).where(BlendDiscovery.id.in_(gone)))
     return len(gone)

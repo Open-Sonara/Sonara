@@ -94,8 +94,8 @@ class Candidate:
 
 @dataclass
 class Sources:
-    """What the pools work from. ``want``: how many tracks the playlist takes; ``approved``: discoveries need approval,
-    and these have it (None: they don't)."""
+    """What the pools work from. ``want``: how many tracks the playlist takes; ``waiting``: discoveries people have to
+    approve first."""
 
     db: Session
     blend: Blend
@@ -105,7 +105,7 @@ class Sources:
     want: int
     seed: int
     nostalgic: bool = False
-    approved: frozenset[str] | None = None
+    waiting: frozenset[str] = frozenset()
 
     @property
     def each(self) -> int:
@@ -351,7 +351,7 @@ def _discoveries(sources: Sources) -> Iterator[tuple[str, Origin]]:
     sources.catalog.load(r.recording_key for r in rows)
     here = {v.id for v in sources.voices}
     for row in rows:
-        if sources.approved is not None and row.recording_key not in sources.approved:
+        if row.recording_key in sources.waiting:
             continue
         if not sources.nobody_knows(row.recording_key):
             continue

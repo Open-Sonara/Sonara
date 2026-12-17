@@ -18,7 +18,6 @@ from sonara.core.timeutil import utcnow
 from sonara.models import (
     Blend,
     BlendDiscovery,
-    BlendFeedback,
     BlendJob,
     DiscoveryCandidate,
     DiscoveryFeedback,
@@ -361,7 +360,7 @@ def test_people_who_leave_meanwhile(
     assert str(ben_id) not in str([r.sources for r in rows])
 
 
-def test_old_ones_go(db: Session, duo: dict[str, Any], dispatched: Dispatched) -> None:
+def test_old_ones_go(db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched) -> None:
     blend, now = duo["blend"], utcnow()
 
     def add(name: str, days: int, **values: Any) -> BlendDiscovery:
@@ -378,8 +377,7 @@ def test_old_ones_go(db: Session, duo: dict[str, Any], dispatched: Dispatched) -
     add("requested", 400, status="requested")
     add("loved", 90, everyone_liked_at=now)
     add("recent", 3)
-    db.add(BlendFeedback(blend_id=blend.id, member_id=h.member(db, blend, duo["ana"]).id, aspect="reaction",
-                         recording_key=voted.recording_key, value="like"))  # fmt: skip
+    table.states = {voted.recording_key: voting.VoteState(likes=1, eligible=2)}
     db.commit()
     look(db, blend, dispatched)
     left = {r.title for r in found(db, blend)}

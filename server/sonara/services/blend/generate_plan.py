@@ -25,12 +25,13 @@ from sqlalchemy.orm import Session
 
 from sonara.models import (
     Blend,
+    BlendCurated,
     BlendDiscovery,
     BlendEntry,
-    BlendFeedback,
     BlendGuest,
     BlendMember,
     BlendSnapshot,
+    BlendSuggestion,
     Track,
     User,
 )
@@ -127,11 +128,10 @@ class Plan:
 
 
 def needs_approval(settings: config.BlendConfig, what: str) -> bool:
-    """Whether ``what`` (``discoveries`` or ``everything`` generated) needs people's approval: the voting rule asks for
-    one and covers it. A Blend that votes on everything votes on discoveries too."""
+    """Whether the voting rule asks for an approval of ``discoveries`` before they come in, or of ``everything`` while
+    it's in the playlist (discoveries then come in like the rest and are voted on there)."""
     rules = settings.voting
-    covers = ("everything",) if what == "everything" else ("discoveries", "everything")
-    return rules.enabled and rules.rule in APPROVAL_RULES and rules.applies_to in covers
+    return rules.enabled and rules.rule in APPROVAL_RULES and rules.applies_to == what
 
 
 def who_shares(db: Session, blend: Blend) -> str:
@@ -276,7 +276,7 @@ class _Maker:
     def _candidates(self) -> list[Candidate]:
         self.sources = Sources(
             self.db, self.blend, self.catalog, self.voices, self.tastes, self._room().wanted, self.seed,
-            nostalgic=self.strategy.nostalgic, approved=self._approved_discoveries(),
+            nostalgic=self.strategy.nostalgic, waiting=self._waiting(),
         )  # fmt: skip
         found = {c.key: c for c in generate_pools.gather(self.sources, self.strategy.pools)}
         self._keep_current(found)
@@ -293,10 +293,8 @@ class _Maker:
         scored = []
         for c in allowed:
             state = states.get(c.key) or voting.VoteState()
-            if state.state in ("vetoed", "rejected") or (
-                needs_vote and c.current and self._unapproved(c, state)
-            ):
-                continue
+            if state.state == "vetoed" or (needs_vote and c.current and self._unapproved(c, state)):
+                continue  # (what was voted down is in ``blocked``; a proposal nobody decided about isn't)
             c.fits = self._fits(c)
             c.parts = generate_fairness.credit(c.fits)
             c.value = self._worth(c)
@@ -356,18 +354,15 @@ class _Maker:
     def _chance(self, key: str) -> float:
         return 1 - VARIETY + 2 * VARIETY * seed_for(self.seed, key) / MAX_SEED
 
-    def _approved_discoveries(self) -> frozenset[str] | None:
+    def _waiting(self) -> frozenset[str]:
+        """Discoveries that may not come in yet, because people have to approve them first."""
         if not needs_approval(self.settings, "discoveries"):
-            return None
-        keys = list(
-            self.db.scalars(
-                select(BlendDiscovery.recording_key).where(
-                    BlendDiscovery.blend_id == self.blend.id, BlendDiscovery.status != "rejected"
-                )
-            )
-        )
+            return frozenset()
+        keys = self.db.scalars(
+            select(BlendDiscovery.recording_key).where(BlendDiscovery.blend_id == self.blend.id)
+        ).all()
         return frozenset(
-            k for k, s in voting.state(self.db, self.blend, keys).items() if s.state == "approved"
+            k for k, s in voting.state(self.db, self.blend, keys).items() if s.state != "approved"
         )
 
     def _keep_current(self, found: dict[str, Candidate]) -> None:
@@ -440,25 +435,19 @@ class _Maker:
         return 1 - STALE_COST * min(1.0, days / STALE_DAYS)
 
     def _steering(self) -> Callable[[Facts], float]:
-        """ "More like this" and "less like this" move the artists and genres of the tracks they were said about."""
-        keys = list(
-            self.db.scalars(
-                select(BlendFeedback.recording_key)
-                .where(BlendFeedback.blend_id == self.blend.id, BlendFeedback.aspect == "steer",
-                       BlendFeedback.recording_key.is_not(None))
-                .distinct()
-                .order_by(BlendFeedback.recording_key)
-            )
-        )  # fmt: skip
-        if not keys:
+        """ "More like this" and "less like this" move the artists and genres of the tracks they were said about. Only
+        ``voting`` knows which votes count by now, so it's asked about everything the Blend has shown."""
+        states = voting.state(self.db, self.blend, self._shown())
+        wishes = {k: (s.more - s.less) / max(1, s.eligible) for k, s in states.items() if s.more != s.less}
+        if not wishes:
             return lambda facts: 1.0
-        self.catalog.load(keys)
+        self.catalog.load(sorted(wishes))
         artists: defaultdict[str, float] = defaultdict(float)
         genres: defaultdict[str, list[float]] = defaultdict(list)
-        for key, state in sorted(voting.state(self.db, self.blend, keys).items()):
+        # (one recording may have been shown under two keys, with the same votes)
+        for key, wish in sorted({self.catalog.canonical(k): w for k, w in wishes.items()}.items()):
             facts = self.catalog.get(key)
-            wish = (state.more - state.less) / max(1, state.eligible)
-            if facts is None or not wish:
+            if facts is None:
                 continue
             for artist_id in facts.by:
                 artists[artist_id] += wish
@@ -472,6 +461,19 @@ class _Maker:
             return max(0.3, 1 + 0.4 * _between(by) + 0.25 * _between(near))
 
         return factor
+
+    def _shown(self) -> list[str]:
+        """Every recording of the Blend's playlists, discoveries, suggestions and additions."""
+        listed = (
+            select(BlendEntry.recording_key)
+            .join(BlendSnapshot, BlendSnapshot.id == BlendEntry.snapshot_id)
+            .where(BlendSnapshot.blend_id == self.blend.id)
+        )
+        others = [
+            select(table.recording_key).where(table.blend_id == self.blend.id)
+            for table in (BlendDiscovery, BlendSuggestion, BlendCurated)
+        ]
+        return sorted(self.db.scalars(listed.union(*others)))
 
     # --- picking ------------------------------------------------------------------------------------------------------
 
@@ -554,7 +556,7 @@ class _Maker:
         if self.filters.check(facts, current=out.current) is not None:
             return None
         state = voting.state(self.db, self.blend, [key]).get(key) or voting.VoteState()
-        if state.state in ("vetoed", "rejected"):
+        if state.state == "vetoed":
             return None
         out.fits = {v.id: v.fit(facts) for v in self.voices}
         out.parts = generate_fairness.credit(out.fits)
