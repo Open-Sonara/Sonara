@@ -5153,6 +5153,7 @@ Limits (429): asking for music 60 an hour per person, changing collections and c
 - No guest comes back: Sonara keeps no record of guests who left, so a restored server ends every guest's part the way it ends when they leave, with their name, entries, ratings and votes, and what Rewinds and challenges made of them. Guest links and other open invitations end too.
 - A Blend that still exists only gets its settings and missing playlists back, never people, votes or consent (`use_backup`, `merge`, `keep_current`). It can't be copied (409 `not_copyable`): people agreed to the one they joined. Undo takes out only the playlists that were added and puts the settings back.
 - The playlist is out of date; nothing is generated while recovery mode is on.
+- From the recycle bin everything the Blend had comes back except its jobs, links and guests. A job that was running when it was deleted ends without saving anything. A cover the Blend drew went with it, also from kept playlists that showed it, and is drawn again (an upload comes back as it was). Playlists people kept stay ordinary ones, and linked collections are shared with who is in the Blend now.
 
 ### Notifications, Flow and extensions
 
