@@ -1,6 +1,6 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -13,6 +13,7 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   quality_profile: "Quality profile",
   migration_plan: "Migration plan",
   backup_policy: "Backup policy",
+  blend_artwork: "Blend cover",
 };
 
 /** Plural headings for the kind filter. */
@@ -28,6 +29,7 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "quality_profile", label: "Quality profiles" },
   { value: "migration_plan", label: "Migration plans" },
   { value: "backup_policy", label: "Backup policies" },
+  { value: "blend_artwork", label: "Blend covers" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -46,6 +48,7 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   quality_profile: "quality.use",
   migration_plan: "migration.use",
   backup_policy: "vault.manage",
+  blend_artwork: "blend.use",
 };
 
 /** What applying a template of this kind creates. */
@@ -60,6 +63,7 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   quality_profile: "Applying adds the profile to your personal quality profiles, assigned to nothing, for you to review.",
   migration_plan: "Applying creates a draft migration plan in the Migration center. Nothing is imported: you choose the source, preview and approve it first.",
   backup_policy: "Applying adds the backup policy to Sonara Vault, switched off and without destinations or libraries. Nothing is backed up until you choose where it backs up and turn it on.",
+  blend_artwork: "Applying keeps the design with your Blend cover designs. No cover changes until you choose it in one of your Blends.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -132,6 +136,29 @@ export function describeInboxRules(content: Record<string, unknown>): string[] {
   });
 }
 
+const COVER_LAYOUTS: Record<string, string> = { grid: "a grid", row: "side by side", circles: "circles", plain: "no pictures" };
+const COVER_SOURCES: Record<string, string> = { covers: "album covers", artists: "artists", initials: "the participants’ initials" };
+const COVER_COLORS: Record<string, string> = { covers: "from the album covers", genre: "from the main genre", participants: "the participants’ colors" };
+
+/** A Blend cover design (Phase 42, `services/blend/cover.py`) in words; what it leaves out is Sonara’s default. */
+export function describeBlendCover(content: Record<string, unknown>): { label: string; value: string }[] {
+  const design = record(content.design);
+  const layout = record(design.layout);
+  const gradient = record(design.gradient);
+  const text = record(design.text);
+  const kind = String(layout.kind ?? "grid");
+  const sources = (Array.isArray(design.sources) ? design.sources.map(String) : ["covers"]).map((s) => COVER_SOURCES[s] ?? s);
+  const tiles = typeof layout.tiles === "number" ? layout.tiles : 4;
+  const fixed = Array.isArray(gradient.colors) ? gradient.colors.map(String) : [];
+  return [
+    ...(content.description ? [{ label: "Description", value: String(content.description) }] : []),
+    { label: "Layout", value: kind === "plain" ? "Only colors and the name" : `${tiles === 1 ? "One picture" : `Up to ${tiles} pictures`}, ${COVER_LAYOUTS[kind] ?? kind}` },
+    ...(kind === "plain" ? [] : [{ label: "Pictures", value: sources.join(", or else ") }]),
+    { label: "Colors", value: gradient.source === "fixed" ? fixed.join(", ") : (COVER_COLORS[String(gradient.source ?? "covers")] ?? String(gradient.source)) },
+    { label: "Name", value: text.show === false ? "Not shown" : `At the ${String(text.position ?? "bottom")}, ${String(text.align ?? "left")}` },
+  ];
+}
+
 /** Where to find what applying created, and how to say it. */
 export function appliedLink(result: TemplateApplyResult): { href: string; label: string; message: string } {
   const name = result.name ? `“${result.name}”` : "it";
@@ -164,6 +191,8 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
     }
     case "backup_policy":
       return { href: "/vault/policies", label: "Open Vault policies", message: `Added the backup policy ${name}, switched off. Choose its destinations and review it before you turn it on.` };
+    case "blend_artwork":
+      return { href: "/blends", label: "Open your Blends", message: `Added the cover design ${name}. Choose it in the settings of one of your Blends.` };
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }
