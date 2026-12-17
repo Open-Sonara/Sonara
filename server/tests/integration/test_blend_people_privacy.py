@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -299,6 +299,27 @@ def test_sharing_less_takes_back_what_was_stored(trio: dict[str, Any], db: Sessi
     _scores(db, blend, ben, ana, date(2026, 5, 2))
     ok(_put(trio, "ben", history=False, history_from=utcnow().date().isoformat()))
     assert not {"scores", "influence"} & set(p.left_of(db, ben_id))
+
+
+def test_which_switches_take_stored_numbers_back(trio: dict[str, Any], db: Session) -> None:
+    """Every switch, turned off alone: what was worked out from listening goes, unless the switch isn't about that."""
+    blend = trio["blend"]
+    ana, ben = h.member(db, blend, trio["ana"]), h.member(db, blend, trio["ben"])
+    all_on = dict.fromkeys(registry.SWITCHES, True)
+    keeps = {
+        "attribution",
+        "explicit_preference",
+        "modules",
+    }  # a name, a version preference, who else may read
+    for switch in registry.SWITCHES:
+        ok(_put(trio, "ben", **all_on))
+        db.execute(delete(BlendCompatibility))
+        db.execute(delete(BlendInfluence))
+        _scores(db, blend, ben, ana, date(2026, 5, 1))
+        ok(_put(trio, "ben", **{**all_on, switch: False}))
+        db.expire_all()
+        left = {"scores", "influence"} & set(p.left_of(db, ben.id))
+        assert left == ({"scores", "influence"} if switch in keeps else set()), switch
 
 
 def test_a_blend_of_two_has_no_score_of_its_own(trio: dict[str, Any], db: Session) -> None:
