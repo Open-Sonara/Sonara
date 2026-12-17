@@ -74,6 +74,7 @@ BUILTIN_MODULES = [
     "sonara.services.flow.nodes.actions_migrate",  # Sonara Migration (Phase 38; no nodes until MC builds them)
     "sonara.services.flow.nodes.actions_vault",  # Sonara Vault (Phase 40)
     "sonara.services.flow.nodes.actions_timemachine",  # Sonara Time Machine (Phase 41)
+    "sonara.services.flow.nodes.actions_blend",  # Sonara Blend (Phase 42)
     "sonara.services.flow.nodes.modules",  # module-provided triggers and actions (register_dynamic)
 ]
 

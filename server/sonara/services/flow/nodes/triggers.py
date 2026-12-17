@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sonara.services.blend import registry as blend_registry
-from sonara.services.flow.entities import ENTITIES, KEYS
+from sonara.services.flow.entities import ENTITIES, KEYS, named_together
 from sonara.services.flow.nodes import Field, NodeResult, NodeType, Option, Port, Produced, register
 from sonara.services.modules.manifest import HOOK_EVENTS
 from sonara.services.timemachine import registry as timemachine_registry
@@ -178,6 +178,24 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
                   ("followup_pending", "boolean", "follow-up automation not reviewed"),
                   ("storage_permits", "boolean", "storage quota permits it"),
                   ("finished_at", "date", "finished")),
+    # Phase 42 (Sonara Blend): ``services/blend/flow.py`` (counts, never who)
+    "blend": (("id", "text", "id"), ("name", "text", "name"), ("type", "text", "type"), ("status", "text", "status"),
+              ("open", "boolean", "open"), ("mode", "text", "mode"), ("weighting", "text", "weighting"),
+              ("role", "text", "your role"), ("participants", "number", "participants"),
+              ("guests", "number", "guests"), ("viewers", "number", "viewers"), ("tracks", "number", "tracks"),
+              ("outdated", "boolean", "playlist out of date"), ("failed", "text", "why the last playlist failed"),
+              ("compatibility", "number", "musical compatibility (0-100)"),
+              ("last_generated_at", "date", "last playlist"), ("expires_at", "date", "ends"),
+              ("days_left", "number", "days left")),
+    "blend_track": (("id", "text", "id"), ("recording_key", "text", "recording key"),
+                    ("title", "text", "title"), ("artist", "text", "artist"), ("track_id", "text", "track id"),
+                    ("discovery_id", "text", "discovery id"), ("participants", "number", "participants who may vote"),
+                    ("likes", "number", "likes"), ("dislikes", "number", "dislikes"),
+                    ("all_liked", "boolean", "liked by everyone"), ("state", "text", "voting result"),
+                    ("available", "boolean", "can be played"), ("in_playlist", "boolean", "in the playlist"),
+                    ("discovery_status", "text", "discovery status"),
+                    ("missing_recording_id", "text", "missing recording id"),
+                    ("quality_compliance", "text", "quality profile compliance")),
 }  # fmt: skip
 
 
@@ -805,12 +823,21 @@ def _humanize(event_type: str) -> str:
 
 def _produces(payload: dict[str, str], *, resolves: bool = True) -> list[Produced]:
     out: list[Produced] = []
+    offered: set[str] = set()
+
+    def offer(entity: str) -> None:
+        if not resolves or entity in offered or entity not in ENTITIES:
+            return
+        offered.add(entity)
+        for path, value_type, label in ENTITY_PRODUCES.get(entity, (("id", "text", "id"),)):
+            out.append(Produced(f"{entity}.{path}", value_type, f"{ENTITIES[entity].label} {label}"))
+
     for key, kind in payload.items():
         out.append(Produced(key, kind, key.replace(".", " ").replace("_", " ").capitalize()))
-        entity = KEYS.get(key)
-        if resolves and entity and entity in ENTITIES:
-            for path, value_type, label in ENTITY_PRODUCES.get(entity, (("id", "text", "id"),)):
-                out.append(Produced(f"{entity}.{path}", value_type, f"{ENTITIES[entity].label} {label}"))
+        if key in KEYS:
+            offer(KEYS[key])
+    for entity in named_together(payload):
+        offer(entity)
     out.append(Produced("event.id", "text", "Event id"))
     out.append(Produced("event.at", "date", "Event time"))
     return out

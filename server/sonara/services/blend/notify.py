@@ -87,7 +87,7 @@ PERIODS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 SLACK = timedelta(minutes=10)  # the step runs hourly: don't make a day 25 hours long for a few minutes
 ENDING_SOON = timedelta(days=3)
 KEEP_NOTICES = timedelta(days=400)  # ledger rows of notifications (nothing recurs after that)
-_NOTICE = "notice:"
+NOTICE = "notice:"
 
 __all__ = [
     "CATEGORY",
@@ -509,7 +509,7 @@ def send(
     notification carries: that depends on who reads it. Someone who may not see the recording it's about isn't told."""
     if kind not in _writers:
         raise ValueError(f"unknown Blend notification {kind!r}")
-    if not ledger.once(db, blend.id, f"{_NOTICE}{kind}", subject, period):
+    if not ledger.once(db, blend.id, f"{NOTICE}{kind}", subject, period):
         return 0
     told = [u for u in access.user_ids(db, blend.id) if u != actor_id] if to is None else to
     reached = 0
@@ -539,7 +539,7 @@ def send(
             update(BlendLedgerEntry)
             .where(
                 BlendLedgerEntry.blend_id == blend.id,
-                BlendLedgerEntry.kind == f"{_NOTICE}{kind}",
+                BlendLedgerEntry.kind == f"{NOTICE}{kind}",
                 BlendLedgerEntry.subject_key == str(subject),
                 BlendLedgerEntry.period_key == str(period),
             )
@@ -739,7 +739,7 @@ def _digests(db: Session, now: datetime) -> int:
     of it was. When someone gets notifications at once again, what was held is told with the next run."""
     rows = db.scalars(
         select(BlendLedgerEntry)
-        .where(BlendLedgerEntry.kind.startswith(_NOTICE), BlendLedgerEntry.data.has_key("held"))
+        .where(BlendLedgerEntry.kind.startswith(NOTICE), BlendLedgerEntry.data.has_key("held"))
         .order_by(BlendLedgerEntry.created_at, BlendLedgerEntry.id)
         .with_for_update(skip_locked=True)
     ).all()
@@ -762,7 +762,7 @@ def _digests(db: Session, now: datetime) -> int:
     db.flush()
     db.execute(
         delete(BlendLedgerEntry)
-        .where(BlendLedgerEntry.kind.startswith(_NOTICE), BlendLedgerEntry.created_at < now - KEEP_NOTICES)
+        .where(BlendLedgerEntry.kind.startswith(NOTICE), BlendLedgerEntry.created_at < now - KEEP_NOTICES)
         .execution_options(synchronize_session=False)
     )
     return sent
@@ -780,7 +780,7 @@ def _digest(db: Session, member_id: uuid.UUID, notices: list[BlendLedgerEntry], 
         return None
     counts: Counter[str] = Counter()
     for row in notices:
-        kind = row.kind.removeprefix(_NOTICE)
+        kind = row.kind.removeprefix(NOTICE)
         counts[kind] += wanted(db, member.user_id, {"event": kind, "blend_id": blend.id})
     lines = [_count(counts[kind], one, many) for kind, one, many in LINES if counts[kind]]
     if not lines:

@@ -93,6 +93,17 @@ kinds and their keys:
   plan_id, mode, media_mode, approved, automation_policy, records, imported, matched, merged, skipped, rejected,
   failed, duplicates_prevented, review_items, match_rate (0-100), rollback_available, followup_pending, created_at,
   started_at, finished_at; lazily: storage_permits (``services/migrate/flow.py``).
+* ``blend`` (``blend_id``; Sonara Blend, Phase 42): a Blend its viewer is in; nothing for anyone else and for system
+  workflows — id, name, type, status, open (neither archived nor over), mode, weighting, role (the viewer's),
+  participants, guests, viewers (how many), outdated (something changed since the last playlist), failed (why the last
+  playlist couldn't be made), snapshot_id, last_generated_at, next_refresh_at, expires_at, days_left; lazily: tracks (how
+  many), compatibility (0-100, None when there isn't enough to say).
+* ``blend_track`` (``discovery_id``, ``suggestion_id``, or ``blend_id`` with ``recording_key``): a track of a Blend, when
+  its viewer may see it — id, blend_id, recording_key, discovery_id, suggestion_id, track_id (also once a discovery from
+  outside arrived), external_recording_id, title, artist, available (the viewer can play it), availability,
+  discovery_status, suggestion_status; lazily: participants (who may vote), likes, dislikes, all_liked, state (of the
+  vote: none, open, approved, rejected or vetoed), in_playlist, missing_recording_id, quality_compliance. Counts only:
+  never who (``services/blend/flow.py``).
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -100,7 +111,7 @@ Secrets are never part of an entity: no tokens, passwords, webhook addresses or 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -148,6 +159,8 @@ from sonara.models import (
 from sonara.services import imported_history, restrictions
 
 Loader = Callable[[Session, uuid.UUID, User | None], dict[str, Any] | None]
+# the same from an event's data, for things without an id of their own
+DataLoader = Callable[[Session, Mapping[str, Any], User | None], dict[str, Any] | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +169,8 @@ class EntityKind:
     loader: Loader
     keys: tuple[str, ...]
     label: str
+    together: tuple[str, ...] = ()  # payload keys that name one together, when none of ``keys`` is there
+    from_data: DataLoader | None = None
 
 
 ENTITIES: dict[str, EntityKind] = {}
@@ -163,17 +178,26 @@ ENTITIES: dict[str, EntityKind] = {}
 KEYS: dict[str, str] = {}
 
 
-def entity(kind: str, *, keys: tuple[str, ...] = (), label: str | None = None) -> Callable[[Loader], Loader]:
-    """Register a loader for ``kind``; ``keys`` are the payload keys holding its id (default ``<kind>_id``)."""
+def entity(kind: str, *, keys: tuple[str, ...] = (), label: str | None = None, together: tuple[str, ...] = (),
+           from_data: DataLoader | None = None) -> Callable[[Loader], Loader]:  # fmt: skip
+    """Register a loader for ``kind``; ``keys`` are the payload keys holding its id (default ``<kind>_id``).
+    ``together`` and ``from_data``: payload keys that name one only together, and the loader that reads them."""
 
     def decorator(loader: Loader) -> Loader:
         names = keys or (f"{kind}_id",)
-        ENTITIES[kind] = EntityKind(kind, loader, names, label or kind.replace("_", " ").capitalize())
+        ENTITIES[kind] = EntityKind(kind, loader, names, label or kind.replace("_", " ").capitalize(), together,
+                                    from_data)  # fmt: skip
         for key in names:
             KEYS[key] = kind
         return loader
 
     return decorator
+
+
+def named_together(data: Mapping[str, Any]) -> list[str]:
+    """The kinds an event's data names with several keys together (a Blend's track: the Blend and its recording)."""
+    return [kind for kind, spec in ENTITIES.items()
+            if spec.together and all(data.get(key) for key in spec.together)]  # fmt: skip
 
 
 def as_uuid(value: Any) -> uuid.UUID | None:
@@ -195,7 +219,7 @@ class Entities:
     def __init__(self, db: Session, viewer: User | None) -> None:
         self.db = db
         self.viewer = viewer
-        self._cache: dict[tuple[str, uuid.UUID], dict[str, Any] | None] = {}
+        self._cache: dict[tuple[str, Any], dict[str, Any] | None] = {}
 
     def get(self, kind: str, entity_id: Any) -> dict[str, Any] | None:
         spec = ENTITIES.get(kind)
@@ -205,6 +229,16 @@ class Entities:
         cache_key = (kind, key)
         if cache_key not in self._cache:
             self._cache[cache_key] = spec.loader(self.db, key, self.viewer)
+        return self._cache[cache_key]
+
+    def named_by(self, kind: str, data: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The entity several keys of ``data`` name together (``EntityKind.together``)."""
+        spec = ENTITIES.get(kind)
+        if spec is None or spec.from_data is None or not all(data.get(key) for key in spec.together):
+            return None
+        cache_key = (kind, tuple(str(data[key]) for key in spec.together))
+        if cache_key not in self._cache:
+            self._cache[cache_key] = spec.from_data(self.db, data, self.viewer)
         return self._cache[cache_key]
 
 
@@ -1201,3 +1235,26 @@ def _migration(db: Session, job_id: uuid.UUID, viewer: User | None) -> dict[str,
 
     job = migrate_flow.job_for(db, viewer, job_id)
     return None if job is None else migrate_flow.job_values(db, job)
+
+
+@entity("blend", keys=("blend_id",), label="Blend")
+def _blend(db: Session, blend_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """A Blend (Phase 42): only the people in it see it, never system workflows."""
+    from sonara.services.blend import flow as blend_flow
+
+    return blend_flow.blend_values(db, blend_id, viewer)
+
+
+def _blend_track_of(db: Session, data: Mapping[str, Any], viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.blend import flow as blend_flow
+
+    return blend_flow.track_of_event(db, data, viewer)
+
+
+@entity("blend_track", keys=("discovery_id", "suggestion_id"), label="Blend track",
+        together=("blend_id", "recording_key"), from_data=_blend_track_of)  # fmt: skip
+def _blend_track(db: Session, row_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """A discovery or a suggestion of a Blend, or a track named by its Blend and recording key."""
+    from sonara.services.blend import flow as blend_flow
+
+    return blend_flow.track_values(db, row_id, viewer)
