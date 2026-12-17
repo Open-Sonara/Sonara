@@ -26,6 +26,9 @@ Conflict policies (``CONFLICT_POLICIES``), for an entity that exists live (same 
 * ``copy``: the backup comes back as a new entity with new ids (rowgraph ``copy`` mode) beside the live one;
 * ``ask``: the person chooses one of the above (or ``skip``) per conflicting entity when starting.
 
+A Blend (Phase 42) is the exception: people agreed to take part in it, so a restore never changes who is in one that
+still exists, or copies one (``services/blend/vault.py``).
+
 Every policy that changes an existing live entity takes a ``restore_safety`` rowgraph snapshot of it first (owner:
 the restore), so :func:`undo` can put it back. Each entity is applied in its own transaction.
 """
@@ -79,6 +82,8 @@ class Spec:
     owner_column: str | None = None
     skip: tuple[str, ...] = ()
     identity: bool = False
+    owner_sql: str | None = None  # for types without an owner column: whose it is (``:i``: the id)
+    copyable: bool = True
 
 
 SPECS: dict[str, Spec] = {
@@ -105,6 +110,16 @@ SPECS: dict[str, Spec] = {
         "personal",
         owner_column="owner_id",
         skip=("flow_approvals", "flow_executions", "flow_triggers"),
+    ),
+    "blend": Spec(
+        "blend",
+        "blends",
+        "blend",
+        "personal",
+        skip=("blend_jobs", "blend_invitations", "blend_guests"),
+        owner_sql="SELECT user_id FROM blend_members WHERE blend_id = CAST(:i AS uuid) AND role = 'owner' "
+        "AND status = 'active'",
+        copyable=False,
     ),
     "settings": Spec("settings", "", "settings", "config"),
     "audio_file": Spec("audio_file", "audio_files", "audio_file", "media", "relative_path"),
@@ -353,8 +368,10 @@ class Plan:
     reason: str | None = None
 
     def out(self) -> dict[str, Any]:
-        return {k: v for k, v in self.__dict__.items() if v not in (None, {}, [], "")} | {"key": self.key,
-                                                                                     "status": self.status}  # fmt: skip
+        """For the preview. Who runs a Blend isn't said: they may take part in it without their name."""
+        told = {k: v for k, v in self.__dict__.items() if k != "owner_id" or self.type != "blend"}
+        return {k: v for k, v in told.items() if v not in (None, {}, [], "")} | {"key": self.key,
+                                                                                 "status": self.status}  # fmt: skip
 
 
 def _row(conn: Connection, table: str, entity_id: str) -> dict[str, Any] | None:
@@ -391,6 +408,25 @@ def _match_album(db: Session, row: dict[str, Any], artist_id: str | None) -> str
         if found is not None:
             return str(found)
     return None
+
+
+def owner_of(bind: Session | Connection, spec: Spec, row: dict[str, Any]) -> str | None:
+    """Whose entity a (staged or live) root row is, None when it's nobody's."""
+    if spec.owner_sql is not None:
+        value = bind.execute(text(spec.owner_sql), {"i": str(row["id"])}).scalar()
+    else:
+        value = row.get(spec.owner_column) if spec.owner_column else None
+    return str(value) if value is not None else None
+
+
+def row_counts(spec: Spec, snap: Snapshot) -> dict[str, int]:
+    """The rows per table a preview shows (a Blend's: not how many votes or exclusions there are)."""
+    found = {name: len(data.rows) for name, data in snap.tables.items() if data.rows}
+    if spec.type != "blend":
+        return found
+    from sonara.services.blend import vault as blend_vault
+
+    return blend_vault.counts(found)
 
 
 def _exists(db: Session, table: str, entity_id: str) -> bool:
@@ -541,7 +577,9 @@ def _append_entries(live: Any, snap: Snapshot, playlist_id: str) -> None:
 
 def _after_insert(db: Session, spec: Spec, entity_id: str) -> None:
     """Fix-ups after an entity is in: workflows come back disabled and waiting for review (their triggers are
-    rebuilt from the current version, so webhook tokens are new); playlists' counters are recomputed."""
+    rebuilt from the current version, so webhook tokens are new); playlists' counters are recomputed; a kept playlist
+    of a Blend that doesn't keep it anymore becomes an ordinary one, and a Blend's collection is shared with who is in
+    the Blend now."""
     if spec.type == "workflow":
         from sonara.models import FlowWorkflow, FlowWorkflowVersion
 
@@ -565,6 +603,13 @@ def _after_insert(db: Session, spec: Spec, entity_id: str) -> None:
     elif spec.type == "playlist":
         db.execute(text("UPDATE playlists p SET entry_count = (SELECT count(*) FROM playlist_entries e "
                         "WHERE e.playlist_id = p.id) WHERE p.id = CAST(:i AS uuid)"), {"i": entity_id})  # fmt: skip
+        from sonara.services.blend import vault as blend_vault
+
+        blend_vault.settle_playlists(db)
+    elif spec.type == "collection":
+        from sonara.services.blend import vault as blend_vault
+
+        blend_vault.after_collection_restore(db, uuid.UUID(entity_id))
 
 
 def apply_entity(db: Session, stage: Connection, spec: Spec, plan: Plan, action: str,
@@ -576,6 +621,15 @@ def apply_entity(db: Session, stage: Connection, spec: Spec, plan: Plan, action:
     snap = capture(stage, spec, plan.id)
     if not snap.rows(spec.table):
         return {"outcome": "failed", "reason": "It isn't in the recovery point."}
+    if spec.type in ("blend", "collection"):  # Phase 42: what people in a Blend decided since stays decided
+        from sonara.services.blend import vault as blend_vault
+
+        there = plan.status == "exists"
+        if spec.type == "blend":
+            return blend_vault.apply(db, live, snap, exists_here=there, action=action, restore_id=restore_id)
+        blend_vault.before_collection_restore(
+            db, snap, live=there and action != "copy", copy=action == "copy"
+        )
     with_dependencies(db, stage, live, spec, snap, None)
     target_id = plan.id
     result: dict[str, Any] = {}
@@ -689,6 +743,10 @@ def _copy_path(db: Session, row: dict[str, Any]) -> str:
 
 def undo_snapshot(db: Session, spec: Spec, snapshot_row: Any) -> dict[str, Any]:
     """Put one safety snapshot back: the entity as it was before the restore (doesn't commit)."""
+    if spec.type == "blend":
+        from sonara.services.blend import vault as blend_vault
+
+        return blend_vault.undo(db, snapshot_row)
     snap = rowgraph.load(snapshot_row)
     entity_id = str(snapshot_row.entity_id)
     _delete_root(db, spec, entity_id)

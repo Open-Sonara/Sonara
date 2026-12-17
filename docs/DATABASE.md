@@ -1523,7 +1523,7 @@ Shared playlists from the music taste of several people, with their consent (see
 
 **`blend_notes`**: `member_id` (FK, cascade), `recording_key`, `text` (1000), timestamps. Unique (`blend_id`, `recording_key`, `member_id`).
 
-**`blend_discoveries`**: music new to every participant. Recording columns, `source` (`library` or a provider's name), `reason`, `sources`, `score`, `status` (`new`, `added`, `requested`, `available`, `rejected`), `first_shown_at`, `resolved_track_id` (no foreign key: the library track once it arrived), `everyone_liked_at`. Unique (`blend_id`, `recording_key`); partial index on `external_recording_id` for rows still waiting for a track.
+**`blend_discoveries`**: music new to every participant. Recording columns, `source` (`library` or a provider's name), `reason`, `sources`, `score`, `status` (`new`, `added`, `requested`, `available`, `rejected`), `first_shown_at`, `resolved_track_id` (no foreign key: the library track once it arrived), `missing_recording_id` (migration 0100, no foreign key: Collections' missing recording, once somebody asked for it), `everyone_liked_at`. Unique (`blend_id`, `recording_key`); partial index on `external_recording_id` for rows still waiting for a track.
 
 **Over time**
 
@@ -1541,7 +1541,9 @@ Shared playlists from the music taste of several people, with their consent (see
 
 **Library and jobs**
 
-**`blend_collections`**: PK (`blend_id`, `collection_id`), both cascade; `role` (`shared_favorites`, `discoveries`, `watchlist`, `albums`, `artists`, `genre`, `archive`, `curated`), `settings`, `created_at`.
+**`blend_collections`**: PK (`blend_id`, `collection_id`), both cascade; `role` (`shared_favorites`, `discoveries`, `watchlist`, `albums`, `artists`, `genre`, `archive`, `curated`), `settings` (jsonb: `shared_with`, the accounts the Blend shared it with; `full`, something didn't fit; `filled_at` of the archive), `created_at`.
+
+**`blend_artwork_designs`** (migration 0100): designs for covers. Either a person's own (`user_id`, FK users, cascade) or the copy one Blend is drawn by (`blend_id`, FK blends, cascade; at most one, `blends.artwork.template_id`); check: exactly one of the two. `name` (100), `description`, `design` (jsonb, validated by `services/blend/cover.py`: data only, no pictures or addresses), `ref` (64: the template it came from), `created_at`. The drawn cover is an `artwork` row with `source` `generated`, an uploaded one `user` (`blends.artwork_id`); both are deleted with their files once nothing shows them, and `blends.artwork.inputs_hash` is what the cover was drawn from.
 
 **`blend_jobs`**: durable jobs; Celery (task `blend.job`, queue `blend`) carries only the id. `blend_id` and `user_id` (FK cascade; at least one; `user_id` alone for `profile` jobs), `kind` (`profile`, `compatibility`, `generate`, `preview` (migration 0095: a playlist only to look at; its result is kept in Redis for 30 minutes, not here), `discover`, `reconstruct`, `recap`, `influence`, `artwork`, `member_cleanup`), `status` (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`, `superseded`: a newer request replaced it while it ran), `job_key` (at most one active job per key), `origin` (`user`, `system`, `flow`), `priority`, `step`, `progress`, `params`, `result`, `error`, `generation_version` (what `blends.generation_version` was when a generation started), `attempts` (claims), `failures` (runs that failed: three and the job gives up), `waiting_for`, `next_attempt_at`, `worker_id`, `heartbeat_at`, `cancel_requested`, `requested_by_id` (FK users, set null), `created_at`, `started_at`, `finished_at`. **Left out of backups.** Advisory locks use class 44: (44, 1…4) job slots, (44, signed `zlib.crc32("blend:" + id)`) one Blend, (44, signed `zlib.crc32("taste:" + user id)`) one person's profile.
 
@@ -1552,7 +1554,7 @@ Shared playlists from the music taste of several people, with their consent (see
 - **`playlists.kind`** also allows `blend`: a member's own kept copy of a Blend's playlist, rewritten after each generation; its tracks can't be changed by hand.
 - **`user_sidebar_items.folder_id`** (FK playlist_folders, set null; partial index): the folder a Blend was put in. Playlists and folders keep their own columns.
 - **`listening_events`**: partial index `ix_listening_events_blend` (`context_id`, `started_at`) `WHERE context_type = 'blend'` (the playback context of a Blend, with its id); partial index `ix_listening_events_playlist` (`context_id`, `started_at`) `WHERE context_type = 'playlist'` (plays from the playlist a Blend keeps for someone; migration 0099).
-- **`collections.origin`**, **`monitoring_targets.origin`** and **`collection_requirements.source`** also allow `blend`; **`vault_recycle_bin.entity_type`** `blend`; **`vault_deletion_records.kind`** `blend_membership` and `blend_data`.
+- **`collections.origin`**, **`monitoring_targets.origin`** and **`collection_requirements.source`** also allow `blend`; **`vault_recycle_bin.entity_type`** `blend`; **`vault_deletion_records.kind`** `blend_membership` (someone left or was removed) and `blend_data` (someone changed what they share), both with the subject `{blend_id, user_id, before}`; applied again after a restore. The recycle bin keeps a deleted Blend without `blend_jobs`, `blend_invitations` and `blend_guests`.
 - **`user_preferences.preferences["blend"]`**: Blend preferences (server-managed: `PUT /me/preferences` doesn't write it).
 - **`system_settings`** row `blend` (the settings group), created on first save; `scheduled_tasks` row `blend.tick` (every 15 minutes).
 - The permission `blend.use` (administrators, library managers and users) and the notification category `blend` are new values in existing columns.

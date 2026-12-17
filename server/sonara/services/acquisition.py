@@ -1151,6 +1151,11 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         collection_missing.on_tracks_imported(
             db, [track_id], job_id=job.id
         )  # verified against what was wanted
+        from sonara.services.blend import acquire as blend_acquire
+
+        blend_acquire.on_tracks_imported(
+            db, [track_id]
+        )  # Phase 42: a worker looks whether a Blend waited for it
         storage_routing.after_import(db, audio)  # replication rules that run on import
         audio_id = audio.id
         db.commit()

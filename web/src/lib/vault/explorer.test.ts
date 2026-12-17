@@ -79,6 +79,7 @@ describe("explorer logic", () => {
   it("maps Explorer kinds to restore types, and says why artists and accounts aren't", () => {
     expect(restoreType({ kind: "tracks" })).toBe("recording");
     expect(restoreType({ kind: "folders" })).toBe("playlist_folder");
+    expect(restoreType({ kind: "blends", type: "duo" })).toBe("blend");
     expect(restoreType({ kind: "profiles", type: "quality_profile" })).toBe("quality_profile");
     expect(restoreType({ kind: "profiles", type: "monitoring_profile" })).toBeNull();
     expect(restoreType({ kind: "media", type: "audio" })).toBe("audio_file");
@@ -97,6 +98,11 @@ describe("explorer logic", () => {
     expect(restoreBlock(mine, user)).toBeNull();
     expect(restoreBlock(theirs, restorer)).toMatch(/owner or a Vault manager/);
     expect(restoreBlock(theirs, manager)).toBeNull();
+    const blend = explorerItem({ kind: "blends", owner_id: "other", name: "Road trip", type: "duo" });
+    expect(kindVisible("blends", { restore: false, manage: false })).toBe(true);
+    expect(restoreBlock(blend, restorer)).toMatch(/owner or a Vault manager/);
+    expect(restoreBlock({ ...blend, owner_id: me }, user)).toBeNull();
+    expect(itemDetails({ ...blend, artists: undefined, album: undefined, duration_ms: undefined, year: undefined })).toBe("Duo");
     // a library-wide collection belongs to no one
     expect(restoreBlock(explorerItem({ kind: "collections", owner_id: null }), user)).toMatch(/whole library/);
     expect(restoreBlock(explorerItem({ kind: "settings", id: "playback", owner_id: null }), restorer)).toMatch(/Vault managers/);

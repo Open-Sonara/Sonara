@@ -166,9 +166,13 @@ def _keyset(cursor: str | None, alias: str, params: list[Any]) -> str:
     return f"({alias}.sort > ? OR ({alias}.sort = ? AND {alias}.id > ?))"
 
 
-def _item(row: sqlite3.Row, *, full: bool = False) -> dict[str, Any]:
+def _item(row: sqlite3.Row, who: Viewer, *, full: bool = False) -> dict[str, Any]:
     data = json.loads(row["data"])
-    item: dict[str, Any] = {"kind": row["kind"], "id": row["id"], "name": row["name"], "owner_id": row["owner"],
+    owner = row["owner"]
+    if row["kind"] == "blends" and owner != str(who.user.id):  # only its people know who runs a Blend
+        owner = None
+        data.pop("owner_id", None)
+    item: dict[str, Any] = {"kind": row["kind"], "id": row["id"], "name": row["name"], "owner_id": owner,
                             "deleted": bool(row["deleted"])}  # fmt: skip
     if row["subkind"]:
         item["type"] = row["subkind"]
@@ -246,8 +250,8 @@ def contents(
             where.append("r.search LIKE ? ESCAPE '\\'")
             params.append(_like(q[:200]))
         if owner_id is not None:
-            where.append("r.owner = ?")
-            params.append(str(owner_id))
+            where.append("r.owner = ? AND (r.kind <> 'blends' OR r.owner = ?)")
+            params.extend([str(owner_id), str(user.id)])
         if album_id:
             where.append("r.album_id = ?")
             params.append(album_id)
@@ -263,7 +267,7 @@ def contents(
         params.append(limit)
         rows = conn.execute(f"SELECT * FROM records r WHERE {' AND '.join(where)} ORDER BY r.sort, r.id LIMIT ?",  # noqa: S608
                             params).fetchall()  # fmt: skip
-        answer["items"] = [_item(row) for row in rows]
+        answer["items"] = [_item(row, who) for row in rows]
         if len(rows) == limit:
             answer["next_cursor"] = encode_cursor([rows[-1]["sort"], rows[-1]["id"]])
         return answer
@@ -317,7 +321,7 @@ def detail(db: Session, user: User, point_id: uuid.UUID, kind: str, entity_id: s
         ).fetchone()
         if row is None:
             raise NotFound("Not found in this recovery point.")
-        item = _item(row, full=True)
+        item = _item(row, who, full=True)
         if kind == "tracks":
             files = conn.execute("SELECT * FROM files WHERE track = ? ORDER BY t, id LIMIT 50", (entity_id,))
             item["media"] = [_file_item(f) for f in files]
@@ -421,7 +425,7 @@ def compare(
         if kind is not None and change is not None:
             sql, params = _change_query(who, kind, change, cursor=cursor, limit=limit)
             rows = conn.execute(sql, params).fetchall()
-            answer["items"] = [_item(r) | {"change": change} for r in rows]
+            answer["items"] = [_item(r, who) | {"change": change} for r in rows]
             if len(rows) == limit:
                 answer["next_cursor"] = encode_cursor([rows[-1]["sort"], rows[-1]["id"]])
         return answer

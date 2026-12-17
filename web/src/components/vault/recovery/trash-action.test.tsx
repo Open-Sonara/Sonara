@@ -140,6 +140,12 @@ describe("PrivacyNote", () => {
     expect(await screen.findByText(/Deleting your Time Machine data removes it now/)).toBeTruthy();
   });
 
+  it("says what leaving a Blend leaves in backups", async () => {
+    binFake.on("GET", "/vault/privacy", privacy());
+    wrap(<PrivacyNote kind="blend_deletion" />);
+    expect(await screen.findByText(/in a Blend you leave is deleted/)).toBeTruthy();
+  });
+
   it("asks about someone else's account only with vault.manage", async () => {
     binFake.on("GET", "/vault/privacy", privacy());
     const { unmount } = wrap(<PrivacyNote kind="account_deletion" userId={BIN_IDS.other} />);

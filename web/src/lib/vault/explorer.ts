@@ -12,7 +12,7 @@ import { vaultKeys } from "./realtime";
 const enc = encodeURIComponent;
 
 /** The kinds a point's index holds (`restore_index.KINDS`), plus `media` (the files it holds). */
-export const EXPLORER_KINDS = ["tracks", "albums", "artists", "playlists", "folders", "collections", "workflows", "profiles", "settings", "users"] as const;
+export const EXPLORER_KINDS = ["tracks", "albums", "artists", "playlists", "folders", "collections", "workflows", "blends", "profiles", "settings", "users"] as const;
 export type ExplorerKind = (typeof EXPLORER_KINDS)[number];
 export type ExplorerListKind = ExplorerKind | "media";
 export const EXPLORER_SECTIONS = ["deleted", "configuration", "operations"] as const;
@@ -26,6 +26,7 @@ export const KIND_LABELS: Record<ExplorerListKind, string> = {
   folders: "Playlist folders",
   collections: "Collections",
   workflows: "Workflows",
+  blends: "Blends",
   profiles: "Profiles",
   settings: "Settings",
   users: "Accounts",
@@ -69,7 +70,7 @@ export interface ExplorerItem {
   owner_id: string | null;
   /** The catalog recorded it as deleted at the time of the point. */
   deleted: boolean;
-  /** Profiles: `quality_profile`, `collection_profile`, `monitoring_profile`; playlists: `manual` or `smart`. */
+  /** Profiles: `quality_profile`, `collection_profile`, `monitoring_profile`; playlists: `manual` or `smart`; Blends (Phase 42): `duo` or `group`. */
   type?: string;
   artists?: unknown;
   album?: unknown;
@@ -302,6 +303,7 @@ export function itemDetails(item: ExplorerItem): string {
   if (typeof item.track_count === "number") parts.push(item.track_count === 1 ? "1 track" : `${item.track_count.toLocaleString("en-US")} tracks`);
   if (item.type && item.kind === "profiles") parts.push(PROFILE_LABELS[item.type] ?? item.type);
   if (item.type === "smart" && item.kind === "playlists") parts.push("Smart playlist");
+  if (item.kind === "blends" && item.type === "duo") parts.push("Duo");
   if (item.explicit) parts.push("Explicit");
   return parts.join(" · ");
 }
@@ -330,6 +332,8 @@ export function restoreType(item: Pick<ExplorerItem, "kind" | "type"> | { kind: 
       return "collection";
     case "workflows":
       return "workflow";
+    case "blends":
+      return "blend";
     case "settings":
       return "settings";
     case "profiles":
@@ -359,7 +363,7 @@ export interface RestoreViewer {
 /**
  * Why the person can't restore an item (null when they can), following the server's rules (`restores._may_type`
  * and `_owner_ok`): library items and files need `vault.restore`, settings `vault.manage`, and personal things
- * (playlists, folders, collections, workflows) are one's own unless one manages Vault.
+ * (playlists, folders, collections, workflows, Blends) are one's own unless one manages Vault.
  */
 export function restoreBlock(item: Pick<ExplorerItem, "kind" | "type" | "owner_id">, viewer: RestoreViewer): string | null {
   const type = restoreType(item);

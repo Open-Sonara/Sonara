@@ -324,6 +324,46 @@ def restore(db: Session, user: User, collection: Collection) -> Collection:
     return collection
 
 
+def transfer(
+    db: Session, collection: Collection, new_owner: User, *, actor: User | None = None
+) -> Collection:
+    """Give a collection to someone else (Sonara Blend: the Blend it was made for has a new owner). Its recordings,
+    shares and history stay; the new owner's own share ends, since they own it now.
+
+    Nothing starts in the new owner's name: monitoring and acquisition are turned off until they choose, and a profile
+    of the old owner's doesn't come along. The limit of collections per person isn't applied (nobody asked them), and
+    system collections have no owner to change."""
+    from sonara.models import CollectionProfile, CollectionShare
+
+    if collection.scope == "system":
+        raise Conflict("Collections for everyone don't belong to anyone.", details={"scope": "system"})
+    if collection.owner_id == new_owner.id:
+        return collection
+    from sonara.services.collections import lifecycle, requirements
+
+    lifecycle.on_transferred(db, collection)
+    for share in db.scalars(select(CollectionShare).where(CollectionShare.collection_id == collection.id,
+                                                          CollectionShare.user_id == new_owner.id)):  # fmt: skip
+        db.delete(share)
+    db.flush()
+    left = db.scalar(
+        select(func.count())
+        .select_from(CollectionShare)
+        .where(CollectionShare.collection_id == collection.id)
+    )
+    collection.owner_id, collection.created_by_id = new_owner.id, new_owner.id
+    collection.scope = "shared" if left else "personal"
+    collection.monitoring, collection.acquisition_mode = "disabled", "disabled"
+    profile = db.get(CollectionProfile, collection.profile_id) if collection.profile_id else None
+    if profile is not None and profile.scope != "system":
+        collection.profile_id = None
+    collection.updated_at = utcnow()
+    db.flush()
+    _changed(db, actor, collection, "updated", ["owner", "monitoring", "acquisition_mode"])
+    requirements.on_definition_changed(db, collection, created=False)
+    return collection
+
+
 def delete(db: Session, user: User, collection: Collection) -> dict[str, Any]:
     """Delete the definition (its requirements and shares go with it; history stays, unlinked). Media is never
     touched: a cleanup of recordings is a separate, previewed action (``lifecycle``). Returns what was removed."""

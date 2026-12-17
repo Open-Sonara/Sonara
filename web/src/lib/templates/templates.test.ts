@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appliedLink, describeInboxRules, describeLayout, describeWidget, parseKindFilter, templateKindLabel } from "./templates";
+import { appliedLink, describeBlendCover, describeInboxRules, describeLayout, describeWidget, parseKindFilter, templateKindLabel } from "./templates";
 
 describe("templates", () => {
   it("names the kinds and reads the kind filter", () => {
@@ -7,6 +7,8 @@ describe("templates", () => {
     expect(templateKindLabel("organization")).toBe("Folder template");
     expect(templateKindLabel("backup_policy")).toBe("Backup policy");
     expect(parseKindFilter("backup_policy")).toBe("backup_policy");
+    expect(templateKindLabel("blend_artwork")).toBe("Blend cover");
+    expect(parseKindFilter("blend_artwork")).toBe("blend_artwork");
     expect(templateKindLabel("something_new")).toBe("Something new");
     expect(parseKindFilter("layout")).toBe("layout");
     expect(parseKindFilter("nope")).toBe("all");
@@ -39,6 +41,23 @@ describe("templates", () => {
     expect(describeInboxRules({})).toEqual([]);
   });
 
+  it("describes a Blend cover design", () => {
+    const design = { layout: { kind: "circles", tiles: 9 }, sources: ["initials", "covers"], gradient: { source: "fixed", colors: ["#112233", "#445566"] }, text: { position: "top", align: "center" } };
+    expect(describeBlendCover({ description: "For parties", design })).toEqual([
+      { label: "Description", value: "For parties" },
+      { label: "Layout", value: "Up to 9 pictures, circles" },
+      { label: "Pictures", value: "the participants’ initials, or else album covers" },
+      { label: "Colors", value: "#112233, #445566" },
+      { label: "Name", value: "At the top, center" },
+    ]);
+    expect(describeBlendCover({ design: { layout: { kind: "plain" }, sources: [], text: { show: false } } })).toEqual([
+      { label: "Layout", value: "Only colors and the name" },
+      { label: "Colors", value: "from the album covers" },
+      { label: "Name", value: "Not shown" },
+    ]);
+    expect(describeBlendCover({}).find((r) => r.label === "Layout")?.value).toBe("Up to 4 pictures, a grid");
+  });
+
   it("links to what applying created", () => {
     expect(appliedLink({ kind: "layout", layout_id: "l1", name: "Nocturne layout" })).toMatchObject({ href: "/settings/workspace", message: "Saved “Nocturne layout” as a layout. Switch to it in Settings → Sidebar and layout." });
     expect(appliedLink({ kind: "smart_playlist", playlist_id: "p1", name: "Fresh" }).href).toBe("/playlists/p1");
@@ -51,5 +70,6 @@ describe("templates", () => {
       label: "Open Vault policies",
       message: "Added the backup policy “Nightly”, switched off. Choose its destinations and review it before you turn it on.",
     });
+    expect(appliedLink({ kind: "blend_artwork", name: "Stripes" })).toMatchObject({ href: "/blends", message: "Added the cover design “Stripes”. Choose it in the settings of one of your Blends." });
   });
 });

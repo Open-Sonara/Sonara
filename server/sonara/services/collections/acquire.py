@@ -659,14 +659,15 @@ def _active_job(db: Session, m: MissingRecording) -> DownloadJob | None:
 
 
 def request(db: Session, user: User | None, missing: MissingRecording, *, automatic: bool = False,
-            collection: Collection | None = None, confirmed: bool = False,
-            allow_search: bool = True) -> dict[str, Any]:  # fmt: skip
+            collection: Collection | None = None, confirmed: bool = False, allow_search: bool = True,
+            unnamed: bool = False) -> dict[str, Any]:  # fmt: skip
     """Request one missing recording (wishlist entry, approval or download per permissions and mode).
 
     ``automatic``: the scheduled pass (or a workflow) asks for ``collection``: its effective mode and the limiter
     apply, and the owner's permissions. Otherwise ``user`` asks: their permission decides (no
     ``acquisition.request``: a wishlist entry). ``confirmed``: a person accepted a candidate that wasn't close enough
-    to go ahead by itself. Returns ``{id, status, message, outcome, job_id}``."""
+    to go ahead by itself. ``unnamed``: the collections that want the recording don't say who asked (Sonara Blend:
+    the person may be anonymous there). Returns ``{id, status, message, outcome, job_id}``."""
     from sonara.services import acquisition
     from sonara.services.collections import priority
     from sonara.services.external_discovery import wishlist
@@ -780,7 +781,7 @@ def request(db: Session, user: User | None, missing: MissingRecording, *, automa
     m.download_job_id, m.deferred_reason, m.next_retry_at = job.id, None, None
     m.failure = {k: v for k, v in (m.failure or {}).items() if k == "rejected_track_ids"} or None
     if not automatic and user is not None:
-        m.decision, m.decided_by_id, m.decided_at = "approved", user.id, utcnow()
+        m.decision, m.decided_by_id, m.decided_at = "approved", None if unnamed else user.id, utcnow()
     if job.state in ("completed", "skipped") and job.result_track_id is not None:
         if m.status not in ("completed", "review"):
             missing_service.verify_result(db, m, job.result_track_id, job_id=job.id)
@@ -792,7 +793,7 @@ def request(db: Session, user: User | None, missing: MissingRecording, *, automa
     db.flush()
     targets = [collection] if collection is not None else missing_service.wanting_collections(db, m.id)[:20]
     for target in targets:
-        history.record(db, target, "acquisition_requested", actor_id=None if automatic else requester.id,
+        history.record(db, target, "acquisition_requested", actor_id=None if automatic or unnamed else requester.id,
                        details={"missing_recording_id": str(m.id), "title": m.title, "artist": m.artist_name,
                                 "job_id": str(job.id), "automatic": automatic})  # fmt: skip
     if job.state == "awaiting_approval":

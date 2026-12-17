@@ -136,6 +136,10 @@ describe("words", () => {
     expect(subjectText({ kind: "user", subject: { user_id: "0193a2b4-0000" } })).toBe("Account 0193a2b4");
     expect(subjectText({ kind: "listening_history", subject: { user_id: "0193a2b4-0000", since: "2026-11-01T00:00:00Z" } })).toBe("Account 0193a2b4, plays since 2026-11-01");
     expect(subjectText({ kind: "watch_data", subject: { user_id: "0193a2b4-0000", scope: "history" } })).toBe("Account 0193a2b4, monitoring history");
+    expect(subjectText({ kind: "timemachine_data", subject: { user_id: "0193a2b4-0000" } })).toBe("Account 0193a2b4");
+    // who left a Blend or changed what they share isn't said
+    expect(subjectText({ kind: "blend_membership", subject: { blend_id: "0193a2b4-0000", before: "2026-11-01T00:00:00Z" } })).toBe("Blend 0193a2b4");
+    expect(subjectText({ kind: "blend_data", subject: { blend_id: "0193a2b4-0000" } })).toBe("Blend 0193a2b4");
     expect(subjectText({ kind: "entity_purge", subject: { entity_type: "playlist", entity_id: "abcdef123456" } })).toBe("playlist abcdef12");
     expect(subjectText({ kind: "track_purge", subject: { track_id: "abcdef123456", files: [{}, {}] } })).toBe("Recording abcdef12, 2 files");
     expect(subjectText({ kind: "file_purge", subject: { relative_path: "Artist/Album/01.flac", audio_file_id: "x" } })).toBe("Artist/Album/01.flac");

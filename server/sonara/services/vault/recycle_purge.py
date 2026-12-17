@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, Forbidden
 from sonara.core.paths import safe_join
 from sonara.core.timeutil import utcnow
+from sonara.db.base import Base
 from sonara.models import (
     AudioFile,
     ListeningEvent,
@@ -234,10 +235,19 @@ _FILL_NAMES = """WITH names AS (
   FROM tracks t LEFT JOIN albums al ON al.id = t.album_id WHERE t.id = ANY(:ids))"""
 
 
+# Sonara Blend's tables with a recording in them (Phase 42, ``models.blend.RecordingColumns``): shown as a reference once the
+# track is gone. Read from the models, so a table added later is filled in by itself.
+_BLEND_ROWS = tuple(
+    t.name
+    for t in Base.metadata.sorted_tables
+    if t.name.startswith("blend_") and {"track_id", "title", "artist", "album"} <= set(t.c.keys())
+)
+
+
 def fill_snapshots(db: Session, track_ids: list[uuid.UUID]) -> None:
-    """Before these tracks are deleted for good: their plays and playlist slots keep the recording by name (VG10,
-    VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild (the plays are
-    keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
+    """Before these tracks are deleted for good: their plays, playlist slots and rows of Blends keep the recording by
+    name (VG10, VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild
+    (the plays are keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
     from sonara.services.timemachine import aggregates as timemachine_aggregates
 
     ids = list(dict.fromkeys(track_ids))
@@ -257,6 +267,12 @@ UPDATE playlist_entries p SET title_snapshot = coalesce(p.title_snapshot, n.titl
   artist_snapshot = coalesce(p.artist_snapshot, n.artist)
 FROM names n WHERE p.track_id = n.id AND (p.title_snapshot IS NULL OR p.artist_snapshot IS NULL)"""),
                    {"ids": chunk})  # fmt: skip
+        for table in _BLEND_ROWS:
+            db.execute(text(_FILL_NAMES + """
+UPDATE {table} b SET title = coalesce(b.title, n.title), artist = coalesce(b.artist, n.artist),
+  album = coalesce(b.album, n.album)
+FROM names n WHERE b.track_id = n.id AND (b.title IS NULL OR b.artist IS NULL OR b.album IS NULL)""".replace("{table}", table)),
+                       {"ids": chunk})  # fmt: skip
 
 
 def _fill_text(db: Session, track: Track) -> None:
@@ -559,7 +575,12 @@ def reapply_purge(db: Session, kind: str, subject: dict[str, Any]) -> int:
         entity_id = uid(subject.get("entity_id"))
         if spec is not None and entity_id is not None:
             row = db.get(spec.model, entity_id)
-            if row is not None:
+            if row is not None and spec.entity_type == "blend":  # its kept playlists and collections stay
+                from sonara.services.blend import vault as blend_vault
+
+                blend_vault.drop(db, row)
+                deleted += 1
+            elif row is not None:
                 db.delete(row)
                 db.flush()
                 deleted += 1

@@ -236,6 +236,9 @@ def create(
     _check_owned(db, user, limits)
     chosen = config.apply(config.defaults(type_, limits), dict(settings or {}))
     config.check(db, chosen, type_=type_, expires_at=expires_at, now=now)
+    from sonara.services.blend import artwork
+
+    artwork.check(db, None, chosen.artwork)
     blend = Blend(
         name=clean_name(name),
         description=description.strip()[:2000],
@@ -322,6 +325,10 @@ def update_settings(
         elif "expires_at" not in touched:  # an end that has passed meanwhile isn't this change's problem
             touched.discard("expires_at")
         config.check(db, after, type_=type_, expires_at=expires_at, now=now, only=touched, before=before)
+    if "artwork" in changed:
+        from sonara.services.blend import artwork
+
+        artwork.check(db, blend, after.artwork)
     if "type" in changed and type_ == "duo":
         there = participant_counts(db, [blend.id])[blend.id]["participants"]
         if there > 2:
@@ -408,11 +415,18 @@ def restore(
 
 def delete(db: Session, blend: Blend, *, actor: User | None = None) -> None:
     """Delete a Blend with everything in it. People's own record of their consent stays with them (closed). The
-    signal ``deleted`` goes out first, so kept playlists and collections can be settled."""
+    signal ``deleted`` goes out first, so kept playlists and collections can be settled. Someone who deletes one
+    (``actor``) can bring it back from the owner's recycle bin; a Blend nobody can run anymore just goes."""
     from sonara.services import workspace
     from sonara.services.blend import kept
+    from sonara.services.vault import recycle
 
     blend_id = blend.id
+    if actor is not None:
+        from sonara.services.blend import vault
+
+        vault.end_guests(db, blend)  # nothing about them is kept
+        recycle.bin_delete(db, "blend", blend, actor_id=actor.id)
     people = [
         u
         for u in db.scalars(
