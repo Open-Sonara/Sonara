@@ -67,6 +67,7 @@ SUGGESTION_KINDS = ("track", "version")
 SUGGESTION_STATUSES = ("pending", "approved", "rejected", "withdrawn", "expired")
 FEEDBACK_ASPECTS = ("reaction", "steer", "veto", "approval")
 FEEDBACK_VALUES = ("like", "love", "dislike", "skip", "more", "less", "veto", "approve", "reject")
+NEXT_VALUES = (*FEEDBACK_VALUES, "cleared")  # what a held change of a vote turns it into
 EXCLUSION_KINDS = ("recording", "work", "artist", "genre", "language", "version_type", "explicit")
 DISCOVERY_STATUSES = ("new", "added", "requested", "available", "rejected")
 INFLUENCE_KINDS = ("first_play", "liked", "personal_favorite", "later_play", "artist_growth", "genre_growth")
@@ -128,7 +129,8 @@ class Blend(UUIDPrimaryKey, Timestamps, Base):
 
     ``version`` guards edits of the settings (``expected_version``); ``generation_version`` grows with every request
     for a new playlist, so a running generation knows it is out of date. ``consent_version`` grows when the Blend asks
-    participants to share more than before: people with an older one keep their old switches until they confirm."""
+    participants to share more than before: people with an older one keep their old switches until they confirm.
+    ``curation_version`` guards the order of the tracks people added."""
 
     __tablename__ = "blends"
 
@@ -152,6 +154,7 @@ class Blend(UUIDPrimaryKey, Timestamps, Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     generation_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     consent_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    curation_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     dirty_since: Mapped[datetime | None]
     dirty_reasons: Mapped[list[str]] = mapped_column(
         ARRAY(String(16)), nullable=False, server_default=text("'{}'::character varying[]")
@@ -412,7 +415,8 @@ class BlendEntry(UUIDPrimaryKey, RecordingColumns, Base):
 
 
 class BlendCurated(UUIDPrimaryKey, RecordingColumns, CreatedAt, Base):
-    """A track people added by hand (``added``, ordered by ``position``) or pinned (``pinned``)."""
+    """A track people added by hand (``added``, ordered by ``position``) or pinned (``pinned``). ``suggested``: it was a
+    suggestion that was approved (``member_id`` suggested it)."""
 
     __tablename__ = "blend_curated"
 
@@ -422,6 +426,7 @@ class BlendCurated(UUIDPrimaryKey, RecordingColumns, CreatedAt, Base):
     note: Mapped[str | None] = mapped_column(Text)
     member_id: Mapped[uuid.UUID | None] = _member(cascade=False)
     hide_name: Mapped[bool] = _false()
+    suggested: Mapped[bool] = _false()
 
     __table_args__ = (
         CheckConstraint(_in("kind", CURATED_KINDS), name="kind"),
@@ -466,7 +471,11 @@ class BlendSuggestion(UUIDPrimaryKey, RecordingColumns, CreatedAt, Base):
 
 
 class BlendFeedback(UUIDPrimaryKey, RecordingColumns, Timestamps, Base):
-    """One person's word on one recording, for this Blend only (never a favorite, rating or hide)."""
+    """One person's word on one recording, for this Blend only (never a favorite, rating or hide).
+
+    Anonymous ones wait for the next tick, so the moment doesn't tell who it was: ``held`` is a vote nobody but its
+    author sees yet, ``next_value`` what one that counts already changes to (``cleared``: it goes away). Whoever reads
+    votes leaves out ``held`` ones and takes ``value``; ``services/blend/feedback.py`` does."""
 
     __tablename__ = "blend_feedback"
 
@@ -475,6 +484,8 @@ class BlendFeedback(UUIDPrimaryKey, RecordingColumns, Timestamps, Base):
     aspect: Mapped[str] = mapped_column(String(16), nullable=False)
     value: Mapped[str] = mapped_column(String(16), nullable=False)
     anonymous: Mapped[bool] = _false()
+    held: Mapped[bool] = _false()
+    next_value: Mapped[str | None] = mapped_column(String(16))
 
     __table_args__ = (
         CheckConstraint(
@@ -483,6 +494,7 @@ class BlendFeedback(UUIDPrimaryKey, RecordingColumns, Timestamps, Base):
             "(aspect = 'approval' AND value IN ('approve', 'reject'))",
             name="value",
         ),
+        CheckConstraint(_in("next_value", NEXT_VALUES), name="next_value"),
         Index(
             "uq_blend_feedback_member_recording",
             "blend_id",
@@ -497,7 +509,9 @@ class BlendFeedback(UUIDPrimaryKey, RecordingColumns, Timestamps, Base):
 
 
 class BlendExclusion(UUIDPrimaryKey, CreatedAt, Base):
-    """Something that stays out of the playlist: the Blend's own rule (``member_id`` null) or one person's."""
+    """Something that stays out of the playlist: the Blend's own rule (``member_id`` null) or one person's. Those count
+    from the next tick on (``held``) and until the one after they're taken back (``withdrawn``): see
+    :class:`BlendFeedback`."""
 
     __tablename__ = "blend_exclusions"
 
@@ -509,6 +523,8 @@ class BlendExclusion(UUIDPrimaryKey, CreatedAt, Base):
     label: Mapped[str | None] = mapped_column(String(300))
     until: Mapped[date | None] = mapped_column(Date)  # the last day it counts; null: always
     anonymous: Mapped[bool] = _false()
+    held: Mapped[bool] = _false()
+    withdrawn: Mapped[bool] = _false()
 
     __table_args__ = (
         CheckConstraint(_in("kind", EXCLUSION_KINDS), name="kind"),
