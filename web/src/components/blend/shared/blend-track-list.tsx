@@ -12,7 +12,7 @@
  * note, not part of the row's description: votes, "counts with the next update") and `trailing` (before the row's own
  * controls). What the person's library restrictions hide is counted under the list, never shown.
  */
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type HTMLAttributes, type ReactNode } from "react";
 import type { MenuKit } from "@/components/library/menu-kit";
 import { TrackRow } from "@/components/library/track-list";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "@/components/library/track-selection";
@@ -42,6 +42,9 @@ export interface BlendTrackListProps<T extends BlendItem = BlendItem> {
   trailing?: (item: T) => ReactNode;
   /** More rows for a playable track's menus. */
   menuExtra?: (item: T, kit: MenuKit) => ReactNode;
+  /** More attributes and handlers for each row's element, playable or not (reordering: `draggable`, `onDragStart`,
+   * `onKeyDown`, a `data-*` to find the row again). A playable row's own handlers (Enter plays) run first. */
+  rowProps?: (item: T, index: number) => HTMLAttributes<HTMLDivElement>;
   /** The first row's number (default 1), e.g. to go on after the section above. */
   numberFrom?: number;
   /** Mark tracks that came with the current playlist "New" (default true). */
@@ -103,6 +106,7 @@ function ReferenceRow({
   spacer,
   feedback,
   trailing,
+  rowProps,
 }: {
   item: BlendItem;
   number: number;
@@ -111,6 +115,7 @@ function ReferenceRow({
   spacer: boolean;
   feedback?: ReactNode;
   trailing?: ReactNode;
+  rowProps?: HTMLAttributes<HTMLDivElement>;
 }) {
   const id = useId();
   const reference = item.reference;
@@ -118,8 +123,10 @@ function ReferenceRow({
   const artist = reference?.artist || item.track?.artists.map((a) => a.name).join(", ") || "Unknown artist";
   const album = reference?.album || item.track?.album?.title || null;
   const reason = unplayableReason(item) ?? "Can’t be played right now";
+  const { className: extraClass, ...extra } = rowProps ?? {};
   return (
     <div
+      {...extra}
       role="listitem"
       tabIndex={0}
       aria-label={`${title} by ${artist}, you can’t play it: ${reason}`}
@@ -130,6 +137,7 @@ function ReferenceRow({
         "grid min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-muted-foreground outline-none focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring",
         "grid-cols-[auto_2rem_minmax(0,1fr)_auto]",
         showAlbum && "md:grid-cols-[auto_2rem_minmax(0,1.5fr)_minmax(0,1fr)_auto]",
+        extraClass,
       )}
     >
       <div className="flex items-center">{spacer && <span className="block size-4" aria-hidden />}</div>
@@ -168,6 +176,7 @@ export function BlendTrackList<T extends BlendItem = BlendItem>({
   feedback,
   trailing,
   menuExtra,
+  rowProps,
   numberFrom = 1,
   markNew = true,
   showAlbum = true,
@@ -242,6 +251,7 @@ export function BlendTrackList<T extends BlendItem = BlendItem>({
                 trailingMeta={trailing?.(item)}
                 note={note ?? undefined}
                 below={below}
+                rowProps={rowProps?.(item, index)}
               />
             );
           }
@@ -255,6 +265,7 @@ export function BlendTrackList<T extends BlendItem = BlendItem>({
               spacer={enabled}
               feedback={below}
               trailing={trailing?.(item)}
+              rowProps={rowProps?.(item, index)}
             />
           );
         })}

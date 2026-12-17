@@ -111,6 +111,27 @@ describe("BlendTrackList", () => {
     );
   });
 
+  it("gives rows that can and can't be played the same extra attributes, keeping a reference row's own", () => {
+    const keys: string[] = [];
+    render(
+      <BlendTrackList
+        items={[blendItem(0), blendReference(1)]}
+        label="Playlist"
+        blendId={BLEND}
+        rowProps={(item, index) => {
+          keys.push(item.key);
+          return { "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown", className: `row-${index}` } as const;
+        }}
+      />,
+    );
+    const rows = within(screen.getByRole("list", { name: "Playlist" })).getAllByRole("listitem");
+    expect(keys).toEqual(["t:t0", blendReference(1).key]);
+    for (const row of rows) expect(row).toHaveAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+    expect(rows[1]).toHaveClass("row-1");
+    expect(rows[1]).toHaveAttribute("aria-label", "Gone 1 by Someone 1, you can’t play it: Not in your library");
+    expect(rows[1]).toHaveAttribute("data-testid", "blend-reference-row");
+  });
+
   it("shows the empty state and the hidden count when nothing is left to show", () => {
     render(<BlendTrackList items={[]} label="Playlist" blendId={BLEND} hidden={1} empty={<p>No playlist yet.</p>} />);
     expect(screen.getByText("No playlist yet.")).toBeInTheDocument();
