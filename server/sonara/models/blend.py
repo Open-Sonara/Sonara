@@ -74,12 +74,12 @@ INFLUENCE_KINDS = ("first_play", "liked", "personal_favorite", "later_play", "ar
 CERTAINTIES = ("confirmed", "inferred")
 RECAP_KINDS = ("month", "year", "lifetime")
 CHALLENGE_KINDS = ("who_added", "who_plays_most", "shared_favorite", "original_recording", "guess_song",
-                   "predict_like", "like_together", "explore_genre")  # fmt: skip
+                   "predict_like", "module", "like_together", "explore_genre")  # fmt: skip
 CHALLENGE_STATUSES = ("open", "closed")
 COLLECTION_ROLES = ("shared_favorites", "discoveries", "watchlist", "albums", "artists", "genre", "archive",
                     "curated")  # fmt: skip
-JOB_KINDS = ("profile", "compatibility", "generate", "discover", "reconstruct", "recap", "influence", "artwork",
-             "member_cleanup")  # fmt: skip
+JOB_KINDS = ("profile", "compatibility", "generate", "discover", "reconstruct", "recap", "influence", "challenge",
+             "artwork", "member_cleanup")  # fmt: skip
 JOB_STATUSES = ("queued", "running", "waiting", "completed", "failed", "cancelled", "superseded")
 ACTIVE_JOB_STATUSES = ("queued", "running", "waiting")
 JOB_ORIGINS = ("user", "system", "flow")

@@ -381,6 +381,9 @@ FAILURE_HINTS: dict[str, str] = {
     "import can add listening from before Sonara.",
     "too_few_people": "Pick another time, or look for music you enjoyed instead of what you shared.",
     "nothing_found_then": "Pick a longer time, or look for something else.",
+    # a challenge with questions from modules (BI)
+    "no_questions": "Try again later, or pick one of the challenges Sonara has questions for itself.",
+    "not_a_participant": "Somebody who takes part in the Blend can make the challenge.",
 }
 
 # The module of this package that registers each kind's handler, and its builder.
@@ -392,6 +395,7 @@ JOB_OWNERS: dict[str, str] = {
     "reconstruct": "reconstruct",  # BX
     "recap": "recaps",  # BX
     "influence": "influence",  # BX
+    "challenge": "challenges",  # BI
     "artwork": "artwork",  # BL
     "member_cleanup": "members",  # BS
 }
@@ -404,6 +408,7 @@ JOB_LABELS: dict[str, str] = {
     "reconstruct": "Reconstructing a past playlist",
     "recap": "Making a Blend Rewind",
     "influence": "Looking at what you discovered through each other",
+    "challenge": "Making a challenge",
     "artwork": "Drawing the cover",
     "member_cleanup": "Removing a former participant's data",
 }

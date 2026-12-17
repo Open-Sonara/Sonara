@@ -12,6 +12,14 @@ withdrawn or it isn't true anymore, and is **skipped** for a viewer who may not 
 
 Music in questions is only what every participant may see in the library, so a choice never gives away something that is
 hidden from the person playing (audit BP20).
+
+Questions of the kind ``module`` were written by a module (:func:`from_modules`): their words are the module's, plain text,
+and their choices are texts, people or tracks. ``members`` are the people among the choices, or everyone the module was told
+about when there are none, since the question may rest on any of them; ``about`` is what it was told about them (``told``)::
+
+    {"kind": "module", "module": "<module id>", "extension": "<key>", "prompt": "…", "explanation": None,
+     "members": ["<member id>", …], "about": {"<member id>": {…}}, "answer": 0,
+     "choices": [{"member": "<member id>"}, {"track": "<track id>"}, {"text": "…"}]}
 """
 
 from __future__ import annotations
@@ -21,12 +29,14 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
+from sonara.core.text import plain_text
 from sonara.models import (
     Artist,
     Blend,
@@ -34,21 +44,23 @@ from sonara.models import (
     BlendFeedback,
     BlendMember,
     Composition,
+    Module,
     RecordingRelationship,
     Track,
     TrackArtist,
     User,
 )
 from sonara.services import restrictions
-from sonara.services.blend import feedback, naming, numbers, taste
+from sonara.services.blend import access, feedback, naming, numbers, taste, told
 from sonara.services.blend.appearances import shown
+from sonara.services.blend.extensions import Answer, Candidate
 from sonara.services.blend.naming import People, join_names
 from sonara.services.library.text import fold
 from sonara.services.matching import core_title
 from sonara.services.rewind import quiz
 from sonara.services.timemachine import keys
 
-__all__ = ["ABOUT", "Asked", "make", "mentioned", "write"]
+__all__ = ["ABOUT", "Asked", "candidates", "from_modules", "make", "mentioned", "write"]
 
 # What the people in a question must allow besides ``attribution`` and ``statistics``
 ABOUT: dict[str, tuple[str, ...]] = {
@@ -59,6 +71,7 @@ ABOUT: dict[str, tuple[str, ...]] = {
     "guess_song": (),
     "predict_like": (),
     "explore_genre": ("genres",),
+    "module": ("modules",),
 }
 CHOICES = 4
 CLEAR_LEAD = 1.25  # "plays it most" needs this much more than the next one
@@ -368,6 +381,76 @@ def make(
     return out
 
 
+# --- questions from modules -----------------------------------------------------------------------------------------------
+
+
+def candidates(db: Session, blend: Blend) -> list[Candidate]:
+    """What modules may write questions about: the library tracks the Blend has had in its playlist that everyone may see,
+    with what is known about them and how much the people like them."""
+    maker = _Maker(db, blend, "module", "normal", random.Random())  # noqa: S311 - a quiz, not security
+    tracks = maker.played_here()
+    songs = maker.songs(tracks)
+    likes: dict[uuid.UUID, dict[uuid.UUID, float]] = defaultdict(dict)
+    for member_id, theirs in taste.for_blend(db, blend, purpose="module").items():
+        for key, affinity in theirs.affinity().items():
+            if (track_id := keys.track_id(key)) in songs:
+                likes[track_id][member_id] = affinity.score
+    out = []
+    for track_id, facts in numbers.facts(db, songs).items():
+        bpm, energy, danceability, loudness = facts.features or (None, None, None, None)
+        out.append(Candidate(
+            key=tracks[track_id], weights=likes[track_id], artist_id=next(iter(facts.artists), None), genres=facts.genres,
+            decade=facts.year, language=next(iter(facts.languages), None),
+            version_type=next(iter(facts.version_types), None), bpm=bpm, energy=energy, danceability=danceability,
+            loudness=loudness))  # fmt: skip
+    return out
+
+
+def from_modules(db: Session, blend: Blend, answers: Sequence[Answer], count: int) -> list[dict[str, Any]]:
+    """Up to ``count`` stored questions from what modules answered (``extensions.run``), the extensions taking turns. Left
+    out: what is about people who have withdrawn something since, or music not everyone may see, and questions where two
+    choices would read the same."""
+    maker = _Maker(db, blend, "module", "normal", random.Random())  # noqa: S311 - a quiz, not security
+    asked = [(a, q) for a in answers for q in a.data or ()]
+    songs = maker.songs(i for _, q in asked for o in q["options"] if (i := keys.track_id(o.get("key") or "")))
+    members = access.members(db, blend.id)
+    turns = []
+    for answer in answers:
+        allowing = told.kept(answer.about, members) & {str(i) for i in maker.may}
+        found = (_from_module(answer, q, songs, allowing) for q in answer.data or ())
+        turns.append([q for q in found if q is not None])
+    mixed = [q for turn in zip_longest(*turns) for q in turn if q is not None]
+    return mixed[:count]
+
+
+def _from_module(
+    answer: Answer, question: dict[str, Any], songs: dict[uuid.UUID, Song], allowing: Collection[str]
+) -> dict[str, Any] | None:
+    choices: list[dict[str, str]] = []
+    reads: set[str] = set()
+    for option in question["options"]:
+        if "member_id" in option:
+            choices.append({"member": str(option["member_id"])})
+            reads.add(choices[-1]["member"])
+        elif "key" in option:
+            track_id = keys.track_id(option["key"])
+            if track_id not in songs:
+                return None
+            choices.append({"track": str(track_id)})
+            reads.add(fold(songs[track_id].label))
+        else:
+            choices.append({"text": option["text"]})
+            reads.add(fold(option["text"]) or option["text"])
+    members = [c["member"] for c in choices if "member" in c] or sorted(answer.about)
+    if len(reads) < len(choices) or not members or not set(members).issubset(allowing):
+        return None
+    return {
+        "kind": "module", "module": answer.module_id, "extension": answer.key, "prompt": question["prompt"],
+        "explanation": question["explanation"], "members": members, "about": {i: answer.about[i] for i in members},
+        "choices": choices, "answer": question["correct"],
+    }  # fmt: skip
+
+
 # --- writing them for somebody -------------------------------------------------------------------------------------------
 
 
@@ -385,7 +468,13 @@ class _Writer:
 
     def __init__(self, db: Session, blend: Blend, viewer: User, people: People, asked: Sequence[dict[str, Any]]) -> None:  # fmt: skip
         self.people = people
-        self.may = {kind: mentioned(people, kind) for kind in MAKERS}
+        self.may = {kind: mentioned(people, kind) for kind in (*MAKERS, "module")}
+        modules = {str(q["module"]) for q in asked if q.get("kind") == "module"}
+        self.modules: dict[str, str] = (
+            {row[0]: plain_text(row[1], 100) for row in db.execute(
+                select(Module.id, Module.name).where(Module.id.in_(modules)))}
+            if modules else {}
+        )  # fmt: skip
         self.songs = _songs(db, viewer, _ids(asked, "track"))
         artists = numbers.artist_cards(db, viewer, _ids(asked, "artist"))
         self.artists = {i: str(card["name"]) for i, card in artists.items()}
@@ -420,7 +509,7 @@ class _Writer:
 
     def asked(self, q: dict[str, Any]) -> Asked:
         kind = q.get("kind")
-        if q.get("void") or kind not in MAKERS:
+        if q.get("void") or kind not in self.may:
             return Asked(None, True)
         members = [uuid.UUID(str(m)) for m in q.get("members") or []]
         if not self.may[str(kind)].issuperset(members) or not self._true(q, members):
@@ -428,13 +517,16 @@ class _Writer:
         return Asked(self._write(q), False)
 
     def _true(self, q: dict[str, Any], members: list[uuid.UUID]) -> bool:
-        """Whether what somebody did is still so: they can take a track out again or change their vote."""
+        """Whether what somebody did is still so: they can take a track out again or change their vote. What a module wrote
+        rests on what it was told about people, as long as they allow that."""
         if q["kind"] == "who_added":
             adder = uuid.UUID(q["choices"][q["answer"]]["member"])
             return (uuid.UUID(q["track"]), adder) in self.added
         if q["kind"] == "predict_like":
             vote = self.votes.get((uuid.UUID(q["track"]), members[0]))
             return vote in (("dislike",) if q["answer"] else ("like", "love"))
+        if q["kind"] == "module":
+            return told.now(q["about"], self.people).issuperset(q["about"])
         return True
 
     def _name(self, raw: str) -> str:
@@ -445,13 +537,15 @@ class _Writer:
         return self.people.present[uuid.UUID(raw)].you
 
     def _label(self, choice: dict[str, Any]) -> str | None:
+        if "text" in choice:
+            return str(choice["text"])
         if "member" in choice:
             return self._name(choice["member"])
         song = self.songs.get(uuid.UUID(choice["track"]))
         return song.label if song is not None else None
 
     def _write(self, q: dict[str, Any]) -> dict[str, Any] | None:
-        kind, right = q["kind"], q["choices"][q["answer"]]
+        kind, right, source = q["kind"], q["choices"][q["answer"]], None
         song = self.songs.get(uuid.UUID(q["track"])) if q.get("track") else None
         if q.get("track") and song is None:
             return None
@@ -488,12 +582,18 @@ class _Writer:
             elif kind == "original_recording":
                 prompt = "Which of these is the original recording?"
                 explanation = f"The original is {labels[q['answer']]}."
+            elif kind == "module":
+                prompt = q["prompt"]
+                it = "you" if "member" in right and self._you(right["member"]) else labels[q["answer"]]
+                explanation = q.get("explanation") or f"The answer is {it}."
+                source = {"module_id": q["module"], "module_name": self.modules.get(q["module"])}
             else:
                 prompt = "Which song is this?"
                 explanation = f"It was {labels[q['answer']]}."
         return {
             "type": kind, "prompt": prompt, "media": {"clip": q["clip"]} if q.get("clip") else {},
             "choices": [{"label": label} for label in labels], "answer": q["answer"], "explanation": explanation,
+            "source": source,
         }  # fmt: skip
 
     def _names(self, members: Iterable[str]) -> list[str]:
