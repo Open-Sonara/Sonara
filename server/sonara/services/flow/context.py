@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from sonara.models import User
-from sonara.services.flow.entities import ENTITIES, KEYS, Entities, LazyDict
+from sonara.services.flow.entities import ENTITIES, KEYS, Entities, LazyDict, named_together
 from sonara.services.flow.expr import LazyMapping
 
 
@@ -135,6 +135,8 @@ class TriggerMapping(LazyMapping):
                     return self.entities.get(key, self.data[name])
             if key in self.data:  # an entity given by id under its own name ({"track": "<id>"})
                 return self.entities.get(key, self.data[key])
+            if ENTITIES[key].together:
+                return self.entities.named_by(key, self.data)
             if key == "library":  # an imported track's library
                 track = self.get("track")
                 if isinstance(track, Mapping):
@@ -144,6 +146,7 @@ class TriggerMapping(LazyMapping):
     def keys(self) -> list[str]:
         names = set(self.data)
         names.update(KEYS[k] for k in self.data if k in KEYS)
+        names.update(named_together(self.data))
         return sorted(names)
 
 

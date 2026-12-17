@@ -2187,7 +2187,7 @@ Visual automation (Phase 29): workflows are graphs of triggers, logic, transform
 `GET /flow/nodes` → `{ nodes: [NodeType], fields: [Field], operators: { type: [op] }, filters: [name] }`.
 
 - **NodeType** = `{ type, category, group, label, description, icon, inputs, outputs: [{ id, label, optional? }], fields: [{ key, label, type, required, expressions, help, default, options, min, max, placeholder, secret, show_if }], produces: [{ path, type, label }], permission, scopes, destructive, idempotent, emits, available, unavailable_reason, module, dry_run }`. Every node type is listed; those you can't use have `available: false` and a reason.
-- **Node field types**: `text`, `textarea`, `number`, `boolean`, `select`, `multiselect` (`options`), `duration` (seconds), `cron`, `datetime`, `template`, `condition` (a condition tree), `variable_name`, `key_value`, `list` (of values or templates); pickers whose value is an id: `track`, `album`, `artist`, `playlist`, `playlist_folder`, `user`, `role`, `library_root`, `device`, `genre`, `mood`, `version_type`, `event`, `workflow`, `notification_webhook` (a stored webhook, never its address), `subscription` (one of the person's subscriptions, `GET /subscriptions`), `storage_location` (a storage location, `GET /storage/locations`), `collection` (a collection the person can see, `GET /collections`) and `collection_profile` (a collection profile they can use, `GET /collection-profiles`) (Phase 35), `vault_policy`, `vault_destination` and `vault_recovery_point` (`GET /vault/choices/{policy|destination|recovery_point}`, Phase 40); and `users`, a list of people (ids, or templates that give one; at most 100), such as an Approval's `users`. People pickers search `GET /flow/people`.
+- **Node field types**: `text`, `textarea`, `number`, `boolean`, `select`, `multiselect` (`options`), `duration` (seconds), `cron`, `datetime`, `template`, `condition` (a condition tree), `variable_name`, `key_value`, `list` (of values or templates); pickers whose value is an id: `track`, `album`, `artist`, `playlist`, `playlist_folder`, `user`, `role`, `library_root`, `device`, `genre`, `mood`, `version_type`, `event`, `workflow`, `notification_webhook` (a stored webhook, never its address), `subscription` (one of the person's subscriptions, `GET /subscriptions`), `storage_location` (a storage location, `GET /storage/locations`), `collection` (a collection the person can see, `GET /collections`) and `collection_profile` (a collection profile they can use, `GET /collection-profiles`) (Phase 35), `vault_policy`, `vault_destination` and `vault_recovery_point` (`GET /vault/choices/{policy|destination|recovery_point}`, Phase 40), `blend` (a Blend the person is in, `GET /blends`, Phase 42); and `users`, a list of people (ids, or templates that give one; at most 100), such as an Approval's `users`. People pickers search `GET /flow/people`.
 - **Ports**: triggers have no input; other nodes have `in`. Actions also have an optional `error` output. `logic.switch` lists only `default` in the catalogue: its `case:<key>` outputs come from its `cases`, a list of `{ key, label?, value }` (chosen when `value` matches the node's `value` field by its `operator`) or `{ key, label?, condition }` (chosen when the condition holds); a list of keys or a `{ key: value }` mapping are accepted too. The first matching case wins. Per-node retry lives in `config.retry = { attempts, backoff_s }` on any node.
 - **Field** (conditions) = `{ id, label, group, type, operators, entity, subject, options? }`; types `text`, `number`, `boolean`, `date`, `duration` (seconds), `bytes`, `list`, `enum`. Text comparisons ignore case. `entity` is the kind of item the field's values name, for a picker (`playlist`, `library_root`, `version_type`; `null` for plain values); `subject` is what the field reads (`track`, `library`, `user`; `null` for system values); `options` are the known values of enums and of some lists. The fields are listed under Condition fields below.
 - Node types shipped by the core: triggers `trigger.<event>` (one per hook event, with an optional `filter` condition evaluated before anything is recorded), `trigger.schedule`, `trigger.manual`, `trigger.webhook`; logic `logic.if`, `logic.switch`, `logic.filter`, `logic.foreach`, `logic.parallel`, `logic.merge`, `logic.wait`, `logic.wait_until`, `logic.approval`, `logic.stop`, `logic.subflow`, `logic.storage.free_space`; `variable.set`; transforms `transform.template`, `transform.pick`, `transform.list`, `transform.math`, `transform.date`; actions `action.notify.in_app`, `action.flow.run_workflow`, and the built-in actions listed under **Actions** below. Modules add `trigger.module.<module id>.<trigger id>` and `module.<module id>.<action id>` (see Module-provided nodes).
@@ -4689,7 +4689,7 @@ Sonara Blend (Phase 42) makes shared playlists from the music taste of several p
 
 **Errors.** 409 `blends_disabled`, `blend_archived`, `blend_consent_required` (`details.consent_version`), `blend_full`, `blend_owner_must_transfer`, `blend_refresh_too_soon` (`details.retry_at`), `guests_disabled`; 404 `blend_invitation_invalid`. Rate limits (429): joining 30 in 10 minutes per address, invitations 50 an hour per person, votes 120 a minute per person, guests 60 a minute each and 240 per address.
 
-**Settings.** `GET` / `PUT /settings/blend` (`system.manage`): `{ enabled (true), max_participants (10; 2–50, guests included), max_tracks (200; 10–500), max_blends_per_person (20; 1–200), min_interval_hours (1; between automatic refreshes), manual_cooldown_minutes (5; 0: none), max_concurrent_jobs (1; 1–4), refreshes_per_tick (5), snapshots_kept (30; 5–365), allow_links (true), invitation_max_days (30), guests_enabled (false), guests_per_blend (10), guest_max_days (30), external_discovery (true), advanced_analysis (true; off compares genres and artists only, for small machines) }`.
+**Settings.** `GET` / `PUT /settings/blend` (`system.manage`): `{ enabled (true), max_participants (10; 2–50, guests included), max_tracks (200; 10–500), max_blends_per_person (20; 1–200), min_interval_hours (1; between automatic refreshes), manual_cooldown_minutes (5; 0: none), max_concurrent_jobs (1; 1–4), refreshes_per_tick (5), snapshots_kept (30; 5–365), allow_links (true), invitation_max_days (30), guests_enabled (false), guests_per_blend (10), guest_max_days (30), external_discovery (true), advanced_analysis (true; off compares genres and artists only, for small machines), digest_frequency (off, daily or weekly; off: Blend notifications always come at once) }`.
 
 ### Blends and their settings
 
@@ -4739,7 +4739,7 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 
 ### Your Blend preferences
 
-- `GET /blends/preferences` → `{ allow_invites (true), sharing (what the dialog starts with when you join), notify: { invitation, member_joined, refreshed, discoveries, suggestion, shared_favorite, vote_result, compatibility, recap, available, expiring, problem, ownership }, quiet_hours: { enabled, start, end }, modules }`.
+- `GET /blends/preferences` → `{ allow_invites (true), sharing (what the dialog starts with when you join), notify: { invitation, member_joined, refreshed, discoveries, suggestion, shared_favorite, vote_result, compatibility, recap, available, expiring, problem, ownership, message }, quiet_hours: { enabled, start, end }, modules }`.
 - `PUT /blends/preferences` any subset (`sharing` and `notify` switch by switch) → the same. No Blend you're in changes. Stored in `preferences.blend`, which `PUT /me/preferences` can't change.
 
 ### Blend jobs
@@ -4797,6 +4797,56 @@ Links also close when the person who made them leaves, is removed or may not mak
 ### Collections, missing music and covers
 
 ### Notifications, Flow and extensions
+
+**Notifications** (category `blend`) come through the ordinary notification routes. Their `data` is `{ event, blend_id, … }` with ids, codes, counts and days only; `event` is a kind of `GET /blends/options` (`notification_kinds`) or `digest`. Texts are written for whoever reads them: people who may not see a recording aren't told about it, and participants are named only as they chose. When someone leaves, turns `attribution` off or becomes anonymous, texts that named them are written again without the name. Each thing is told once; unread notifications of the same kind and Blend merge (`count`).
+
+| `event` | To whom | More in `data` |
+|---|---|---|
+| `invitation` | the invited person, if they accept invitations | `invitation_id`, `member_id` (who invites, when named) |
+| `member_joined` | everyone else | `member_id` (when named) |
+| `refreshed` | everyone but whoever asked for it | `snapshot_id`, `tracks`, `new_tracks` |
+| `discoveries` | everyone (one per batch) | `count` (what this person may see) |
+| `suggestion` | everyone else | `suggestion_id`, `member_id` (when named) |
+| `vote_result` | whoever suggested it; everyone when a vote decided | `suggestion_id`, `result` (`approved`, `rejected`, `expired`), `by_vote` |
+| `shared_favorite`, `available` | everyone | `recording_key`, `track_id` |
+| `compatibility` | everyone | `threshold` |
+| `recap` | everyone | `recap_id`, `recap_kind`, `period_key` |
+| `expiring` | everyone, up to 3 days before the end (short Blends: in the last quarter) | `day` |
+| `problem` | the owner and administrators, once per cause | `code` |
+| `ownership` | the new owner, also in a muted Blend | |
+| `message` | everyone (a participant's Sonara Flow workflow says something) | `member_id` (when named), `recording_key`, `track_id` |
+| `digest` | people who get Blend notifications as a digest | `frequency`, `count` |
+
+- `GET /blends/{id}/notifications` → `{ muted, kinds: { <kind>: true | false | null }, defaults: { <kind>: bool } }`: what you chose for this Blend; null follows your preferences (`defaults`). `kinds` holds the ones you can choose here: not `invitation` and `ownership`, and `problem` only for the owner and administrators. Nobody else sees it.
+- `PUT /blends/{id}/notifications` `{ muted?, kinds?: { <kind>: true | false | null } }` → the same. Also works while the Blend is archived. 422 for a kind you can't choose here.
+- `GET /blends/digest` → `{ frequency (instant, daily or weekly: how they come now), chosen (null: the server's default), server_default, available (false: digests are off on this server), muted }`.
+- `PUT /blends/digest` `{ frequency: "instant" | "daily" | "weekly" | null }` → the same. A digest is one notification per Blend, a day or a week after the first thing it counts. Invitations, messages, endings, problems and ownership always come at once. Quiet hours (in the preferences) hold webhooks, not what Sonara itself shows.
+
+**Sonara Flow.** The entities `blend` (from an event's `blend_id`) and `blend_track` (from `discovery_id`, `suggestion_id`, or `blend_id` with `recording_key`) give conditions their fields: `blend.type`, `.status`, `.mode`, `.role` (yours), `.participants`, `.tracks`, `.outdated`, `.compatibility` (only while you share yours), `.days_left`; `blend_track.all_liked`, `.likes`, `.dislikes`, `.participants` (how many may vote), `.state`, `.available`, `.in_playlist`, `.discovery_status`, `.track_id`, `.quality_compliance`. They have values in a personal workflow whose owner is in the Blend and may see the recording; in system workflows, and after the owner left, they're empty. Counts never say who. Every `blend.*` event reaches each participant's workflows once; a system workflow gets one copy per participant, so it should ask for a distinct `occurrence_id`. The picker field type `blend` lists `GET /blends`; exporting a workflow removes its value and lists it in `needs_setup`.
+
+Actions need `blend.use` and run in personal workflows only, as the workflow's owner: their role in the Blend and the recordings they may see are checked when the step runs. Test runs say what would happen without doing it. What a workflow changes in a Blend doesn't start the same workflow again.
+
+| Action | Needs in the Blend | Does |
+|--------|--------------------|------|
+| `action.blend.generate` | `generate` | makes a new playlist (`wait` for it or not); one that was asked for too soon is asked for again within the hour, else `blend_refresh_too_soon` |
+| `action.blend.refresh` | `generate` | the same, only when something changed since the last one (`status` `up_to_date` otherwise) |
+| `action.blend.add_track` | `curate` | adds a track at once (`added`, `already`); `track_blocked` when the rules, a veto or somebody's exclusion keep it out |
+| `action.blend.remove_track` | `curate` | takes a track out at once; a later playlist may have a generated one again |
+| `action.blend.create_snapshot` | `curate` | keeps a copy of the playlist; one that hasn't changed isn't copied twice (`created` false) |
+| `action.blend.add_to_collection` | `view` | adds a track to a linked collection of the Blend or another one; needs `collections.use` and the right to edit that collection |
+| `action.blend.request_acquisition` | `suggest` | asks for a discovery that isn't in the library, with the owner's permission, limits and approvals |
+| `action.blend.notify` | `suggest` | a message to everyone (`message`), once per key and period (`duplicate`), at most 10 a day per Blend (`limited`) |
+| `action.blend.recap` | `view` | makes the recap of a month, a year or everything |
+| `action.blend.update_settings` | `configure` | changes `mode`, `weighting`, `length`, `familiarity`, `artist_max`, `order`, `cadence` and `paused`; never roles, privacy or who takes part |
+| `action.blend.archive` | `delete` | archives the Blend; audited with `workflow_id`, like changed settings |
+
+**Extensions** from modules (manifest section `blend_extensions: [{ key, kind, label, description?, fields, timeout_ms }]`, permission `blend:extend`; contract in `docs/module-protocol-v1.json`, `blend_extensions`). Kinds: `compatibility`, `strategy`, `voting`, `artwork` (one of each per Blend), `rule`, `statistics`, `challenge`, and `taste_profile`, which each person turns on for themselves.
+
+- `GET /blends/extensions` → `{ kinds: [{ id, label, description, single, personal }], items: [{ module_id, module_name, key, kind, label, description, fields, on }] }`: what enabled modules with the permission offer. `fields`: the settings form, like a module's `config_schema`, never secret. `on` (for `taste_profile`; null for the others): whether you turned that module on, with `modules` in `PUT /blends/preferences`; your taste profile is then built again.
+- `GET /blends/{id}/extensions` → `{ items: [{ module_id, module_name (null: not installed anymore), key, kind, label, description, available, failed, reason, config }], can_change }`: what this Blend uses. `failed`: the module didn't answer for the playlist as it is, so Sonara's own way was used. `reason` (`removed`, `disabled`, `permission`, `settings`, null) and `config` only for people with `configure`.
+- Choosing them: `PATCH /blends/{id}` with `settings.rules.extensions: [{ module_id, key, config }]` (the whole list, at most 10). 422 with messages under `rules.extensions.<n>` and `rules.extensions.<n>.config.<field>` for an extension no enabled module offers, one chosen twice, a second one of a kind a Blend uses once, a `taste_profile`, or settings that don't fit. Choices that were there before and don't change aren't checked again, so a module that is turned off for a while keeps nobody from changing the rest.
+
+Modules are asked by background jobs only, within the extension's `timeout_ms` (500 to 10,000; 5,000 unless it says otherwise). They get the participants who have `modules` on, as references (`m1`) with the parts of their taste their other switches allow, in proportions: no names, accounts, roles, titles, numbers of plays, and not which Blend it is (compatibility also needs `compatibility`; statistics `statistics`; challenges `statistics` and `attribution`, and nobody anonymous). An answer that doesn't fit is dropped whole. When a module doesn't answer, was turned off or answers something that doesn't fit, Sonara's own way is used and the playlist has the warning `module_failed:<key>`. Votes of people who don't allow extensions still count, by the Blend's own rule.
 
 ---
 

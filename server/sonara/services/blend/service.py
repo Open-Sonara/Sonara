@@ -321,7 +321,7 @@ def update_settings(
             touched.add("expires_at")
         elif "expires_at" not in touched:  # an end that has passed meanwhile isn't this change's problem
             touched.discard("expires_at")
-        config.check(db, after, type_=type_, expires_at=expires_at, now=now, only=touched)
+        config.check(db, after, type_=type_, expires_at=expires_at, now=now, only=touched, before=before)
     if "type" in changed and type_ == "duo":
         there = participant_counts(db, [blend.id])[blend.id]["participants"]
         if there > 2:

@@ -857,3 +857,64 @@ for _id, _label, _type, _key, _opts in (
     field(_id, _label, group=MIGRATION, type=_type, options=_opts, subject="migration")(  # type: ignore[arg-type]
         _entity_value("migration", _key)
     )
+
+
+# --- Sonara Blend (Phase 42) ----------------------------------------------------------------------------------------
+#
+# The ``blend`` and ``blend_track`` entities (``services/blend/flow.py``) of runs started by a ``blend.*`` event, as the
+# workflow's owner sees them: counts, never who likes or plays something. System workflows read nothing here.
+
+BLEND = "Blend"
+
+
+def _blend_options() -> dict[str, tuple[tuple[str, str], ...]]:
+    from sonara.services.blend import registry
+
+    def named(values: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+        return tuple((code, label.label) for code, label in values.items())
+
+    return {
+        "type": named(registry.TYPES), "status": named(registry.STATUSES), "mode": named(registry.MODES),
+        "role": tuple((code, label.label) for code, label in registry.ROLES.items() if code != "guest"),
+        "state": (("none", "No votes yet"), ("open", "Voting is open"), ("approved", "Approved"),
+                  ("rejected", "Rejected"), ("vetoed", "Vetoed")),
+        "discovery_status": _labelled(registry.DISCOVERY_STATUSES, {"new": "New", "added": "Added to the Blend",
+                                                                    "requested": "Requested",
+                                                                    "available": "In the library now",
+                                                                    "rejected": "Rejected"}),
+    }  # fmt: skip
+
+
+_BLEND_OPTIONS = _blend_options()
+
+for _id, _label, _type, _key, _opts in (
+    ("blend.type", "Blend type", "enum", "type", _BLEND_OPTIONS["type"]),
+    ("blend.status", "Blend status", "enum", "status", _BLEND_OPTIONS["status"]),
+    ("blend.mode", "Blend mode", "enum", "mode", _BLEND_OPTIONS["mode"]),
+    ("blend.role", "Your role in the Blend", "enum", "role", _BLEND_OPTIONS["role"]),
+    ("blend.participants", "Participants of the Blend", "number", "participants", None),
+    ("blend.tracks", "Tracks in the Blend's playlist", "number", "tracks", None),
+    ("blend.outdated", "Blend's playlist is out of date", "boolean", "outdated", None),
+    ("blend.compatibility", "Musical compatibility (0 to 100)", "number", "compatibility", None),
+    ("blend.days_left", "Days until the Blend ends", "number", "days_left", None),
+):  # fmt: skip
+    field(_id, _label, group=BLEND, type=_type, options=_opts, subject="blend")(  # type: ignore[arg-type]
+        _entity_value("blend", _key)
+    )
+for _id, _label, _type, _key, _opts, _entity in (
+    ("blend_track.all_liked", "Every participant likes the track", "boolean", "all_liked", None, None),
+    ("blend_track.likes", "Participants who like the track", "number", "likes", None, None),
+    ("blend_track.dislikes", "Participants who don't like the track", "number", "dislikes", None, None),
+    ("blend_track.participants", "Participants who may vote", "number", "participants", None, None),
+    ("blend_track.state", "Voting result of the track", "enum", "state", _BLEND_OPTIONS["state"], None),
+    ("blend_track.available", "Blend track can be played", "boolean", "available", None, None),
+    ("blend_track.in_playlist", "Track is in the Blend's playlist", "boolean", "in_playlist", None, None),
+    ("blend_track.discovery_status", "Status of the discovery", "enum", "discovery_status",
+     _BLEND_OPTIONS["discovery_status"], None),
+    ("blend_track.track_id", "Blend track", "text", "track_id", None, "track"),
+    ("blend_track.quality_compliance", "Blend track's quality profile compliance", "enum", "quality_compliance",
+     _COMPLIANCE, None),
+):  # fmt: skip
+    field(_id, _label, group=BLEND, type=_type, options=_opts, entity=_entity, subject="blend_track")(  # type: ignore[arg-type]
+        _entity_value("blend_track", _key)
+    )

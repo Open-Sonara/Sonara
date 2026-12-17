@@ -148,7 +148,9 @@ export type FlowFieldType =
   /** Sonara Vault (Phase 40): a backup policy, a backup destination, or a recovery point (vault.manage). */
   | "vault_policy"
   | "vault_destination"
-  | "vault_recovery_point";
+  | "vault_recovery_point"
+  /** Sonara Blend (Phase 42): a Blend the person is in. */
+  | "blend";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

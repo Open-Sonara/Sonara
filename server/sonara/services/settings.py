@@ -1567,7 +1567,8 @@ class BlendSettings(_Group):
     for people without an account, at most ``guests_per_blend`` guests for at most ``guest_max_days``.
     ``external_discovery``: Blends may look for new music at the configured discovery providers.
     ``advanced_analysis`` off compares genres and artists only, without loading the whole library's sound index (for small
-    machines)."""
+    machines). ``digest_frequency`` "daily" or "weekly": people get the routine Blend notifications as one per Blend and
+    period unless they choose otherwise ("off": at once, for everyone)."""
 
     enabled: bool = True
     max_participants: int = Field(default=10, ge=2, le=50)
@@ -1585,6 +1586,7 @@ class BlendSettings(_Group):
     guest_max_days: int = Field(default=30, ge=1, le=365)
     external_discovery: bool = True
     advanced_analysis: bool = True
+    digest_frequency: Literal["off", "daily", "weekly"] = "off"
 
 
 class VaultSettings(_Group):

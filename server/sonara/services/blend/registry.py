@@ -522,6 +522,7 @@ NOTIFICATION_KINDS: dict[str, Label] = {
     "expiring": Label("Ending soon", "The Blend ends in a few days."),
     "problem": Label("Problems", "A playlist couldn't be made (owner and administrators)."),
     "ownership": Label("Ownership", "A Blend was handed over to you."),
+    "message": Label("Messages from workflows", "What a participant's Sonara Flow workflow tells the Blend."),
 }
 NOTIFICATIONS_OFF = ("refreshed", "member_joined")  # off until a person turns them on
 

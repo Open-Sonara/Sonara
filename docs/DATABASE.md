@@ -1529,7 +1529,7 @@ Shared playlists from the music taste of several people, with their consent (see
 
 **`blend_influence`**: what a participant took up through the Blend. `listener_id` (FK blend_members, cascade), `introducer_ids` (uuid[] of members), `kind` (`first_play`, `liked`, `personal_favorite`, `later_play`, `artist_growth`, `genre_growth`), `certainty` (`confirmed`, `inferred`), `subject_key` (120: the recording key, `artist:<id>` or `genre:<id>`), recording columns (nullable), `artist_id`, `genre_id`, `occurred_on`, `evidence`, `created_at`. Unique (`blend_id`, `listener_id`, `kind`, `subject_key`).
 
-**`blend_ledger`**: things that happen once. `kind` (32), `subject_key` (120), `period_key` (32), `data`, `created_at`; unique together with `blend_id`.
+**`blend_ledger`**: things that happen once. `kind` (32), `subject_key` (120), `period_key` (32), `data`, `created_at`; unique together with `blend_id`. Notifications that were sent are the kinds `notice:<kind>` (`data.held`: the member ids who get it with their next digest; never a text), deleted after 400 days; a workflow's message has a hash of its key as `subject_key`.
 
 **`blend_recaps`**: `kind` (`month`, `year`, `lifetime`), `period_key` (`2027-01`, `2027`, `all`), `data`, `finalized`, `algorithm_version`, `generated_at`. Unique (`blend_id`, `kind`, `period_key`).
 
