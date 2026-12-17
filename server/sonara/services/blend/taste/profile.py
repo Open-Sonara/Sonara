@@ -87,6 +87,7 @@ ATTEMPTS = 3
 ROUNDS = 5
 PEOPLE_PER_STEP = 200
 ANCHOR = "anchor"  # an extra key of ``data``: the shares the Blends were last told about
+GIVEN = "given"  # another: the mark of what modules knew when it was built
 _ANCHORED = {"artists": 200, "genres": 60}
 
 Variant = tuple[date | None, bool]
@@ -147,10 +148,11 @@ def _marks(db: Session, user: User) -> _Marks:
 
 def cache_key(
     db: Session, user: User, since: date | None, with_private: bool, *, marks: _Marks | None = None,
-    now: datetime | None = None,
+    now: datetime | None = None, given: str = "",
 ) -> str:  # fmt: skip
     """What a profile rests on, as 32 characters for what was said, decided and counted, and 32 for how far the plays have
-    gone. Cheap: counts and latest dates only."""
+    gone. Cheap: counts and latest dates only. ``given``: the :func:`mark_of` what modules know about them. Only the job asks
+    modules; whoever else needs the key takes the mark the profile was built with (``data[GIVEN]``)."""
     from sonara.services.timemachine import history
 
     now = now or utcnow()
@@ -158,7 +160,7 @@ def cache_key(
     sc = rd.sc
     ex = sc.exclusions
     first = _digest({
-        "said": (marks or _marks(db, user)).said, "variant": [since, with_private], "algorithm": ALGORITHM,
+        "said": (marks or _marks(db, user)).said, "given": given, "variant": [since, with_private], "algorithm": ALGORITHM,
         "document": document.VERSION, "scope": sc.cache_key, "source": rd.source, "time_machine": rd.time_machine,
         "warnings": rd.warnings, "sources": [sc.sources.imported, sorted(sc.sources.excluded)],
         "restrictions": sc.restrictions.out(),
@@ -183,6 +185,15 @@ def cache_key(
         else [year, week],
     })  # fmt: skip
     return first + second
+
+
+def mark_of(given: builder.Given) -> str:
+    """What modules know about someone, as a part of the cache key (empty when they know nothing)."""
+    return _digest(given) if given else ""
+
+
+def _given(row: BlendTasteProfile | None) -> str:
+    return str((row.data or {}).get(GIVEN) or "") if row is not None else ""
 
 
 def _needs(row: BlendTasteProfile | None, key: str, now: datetime) -> bool:
@@ -415,17 +426,25 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
     return {"built": built}
 
 
+def asked_modules(db: Session, user: User) -> builder.Given:
+    """What the modules a person turned on for themselves know about their taste. None are asked in this version of the job;
+    ``extensions.for_person(db, user)`` goes in here, through ``builder.from_modules``."""
+    return {}
+
+
 def _round(ctx: jobs.JobContext, user: User, *, force: bool) -> tuple[int, set[uuid.UUID]]:
     """Build everything that is out of date now: how many profiles, and the Blends to tell because a taste moved."""
     db = ctx.db
     told: set[uuid.UUID] = set()
     built = 0
     ctx.checkpoint(step="profile")
+    given = asked_modules(db, user)  # (nothing is uncommitted or locked here: a module may take its time)
     wanted = set(variants_in_use(db, [user.id])[user.id])
     if ctx.params.get("own"):
         wanted.add(_PLAIN)
-    for v in sorted(_out_of_date(db, user, wanted, everything=force), key=lambda v: (v[0] or date.min, v[1])):
-        moved_far = _build_one(ctx, user, v)
+    old = _out_of_date(db, user, wanted, everything=force, given=mark_of(given))
+    for v in sorted(old, key=lambda v: (v[0] or date.min, v[1])):
+        moved_far = _build_one(ctx, user, v, given)
         if moved_far is None:
             continue
         built += 1
@@ -442,7 +461,9 @@ def _round(ctx: jobs.JobContext, user: User, *, force: bool) -> tuple[int, set[u
     return built, told
 
 
-def _out_of_date(db: Session, user: User, wanted: set[Variant], *, everything: bool) -> list[Variant]:
+def _out_of_date(
+    db: Session, user: User, wanted: set[Variant], *, everything: bool, given: str = ""
+) -> list[Variant]:
     """Which variants to build. One that was only marked stale and rests on the same as before is fine again."""
     now = utcnow()
     rows = _rows(db, [user.id])
@@ -453,7 +474,7 @@ def _out_of_date(db: Session, user: User, wanted: set[Variant], *, everything: b
         if everything or row is None or not row.data:
             out.append(v)
             continue
-        key = cache_key(db, user, *v, marks=marks, now=now)
+        key = cache_key(db, user, *v, marks=marks, now=now, given=given)
         if row.status == "ready" and row.algorithm_version == ALGORITHM and row.cache_key == key:
             row.stale_since = None
         elif stale(row) or _needs(row, key, now):
@@ -475,7 +496,7 @@ def _lock_row(db: Session, user_id: uuid.UUID, v: Variant) -> BlendTasteProfile 
     )
 
 
-def _build_one(ctx: jobs.JobContext, user: User, v: Variant) -> bool | None:
+def _build_one(ctx: jobs.JobContext, user: User, v: Variant, given: builder.Given) -> bool | None:
     """Build and store one variant. Returns whether the taste moved far from what Blends were told last, or None when
     nothing was stored (the row went away meanwhile)."""
     db = ctx.db
@@ -492,8 +513,8 @@ def _build_one(ctx: jobs.JobContext, user: User, v: Variant) -> bool | None:
         ctx.checkpoint()
         try:
             with ctx.as_person(user):
-                key = cache_key(db, user, *v)
-                profile = builder.build(db, user, since=v[0], with_private=v[1])
+                key = cache_key(db, user, *v, given=mark_of(given))
+                profile = builder.build(db, user, since=v[0], with_private=v[1], given=given)
         except Exception as exc:
             db.rollback()
             _failed(db, user.id, v, token, exc)
@@ -508,6 +529,7 @@ def _build_one(ctx: jobs.JobContext, user: User, v: Variant) -> bool | None:
         data = profile.to_json()
         far = moved(before.get(ANCHOR), profile) > SIGNIFICANT
         data[ANCHOR] = _anchor(profile) if far or not before.get(ANCHOR) else before[ANCHOR]
+        data[GIVEN] = mark_of(given)
         row.data, row.cache_key, row.status, row.error = data, key, "ready", None
         row.confidence, row.plays = profile.confidence, profile.basis.plays or 0
         row.algorithm_version, row.built_at = ALGORITHM, utcnow()
@@ -623,7 +645,7 @@ def refresh(db: Session, now: datetime) -> int:
             row = rows.get((user_id, v))
             if _gave_up(row, now):
                 continue
-            key = cache_key(db, user, *v, marks=marks, now=now)
+            key = cache_key(db, user, *v, marks=marks, now=now, given=_given(row))
             if row is None or not row.data or _needs(row, key, now):
                 needed = True
                 if row is not None and row.stale_since is None:

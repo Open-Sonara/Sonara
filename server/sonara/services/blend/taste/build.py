@@ -18,11 +18,13 @@ play in a nearly empty history isn't "a lot". How much a profile can say at all 
 from __future__ import annotations
 
 import bisect
+import gc
 import math
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -80,13 +82,16 @@ __all__ = [
     "artists_named",
     "build",
     "decade_of",
+    "from_modules",
     "language_of",
     "reading",
 ]
 
+Given = dict[str, dict[str, float]]  # {dimension: {value: share}}
+GIVEN = 6.0  # what a module knows about someone's dimension counts as much as two interests they entered
 TRACK_CAP = 0.1  # of a window's plays, for one recording
 USUAL_AT_LEAST = {"now": 4.0, "year": 8.0, "earlier": 10.0}  # plays that count as "a lot" in a small history
-MAX_READ = 20_000  # recordings per window whose genres and artists are looked up (the most played)
+MAX_READ = 6_000  # recordings per window whose genres and artists are looked up (the most played): the shares are of these
 MAX_REFERENCES = 5_000  # recordings outside the library, all windows together
 MAX_CONSIDERED = 2_000  # affinities looked at more closely (the document keeps 1,500)
 MEASURED_PLAYS = 20  # for habits
@@ -200,11 +205,15 @@ class _Row:
         if last is not None and (self.last_on is None or last > self.last_on):
             self.last_on = last
 
-    def merge(self, other: _Row) -> None:
-        for name in ("plays", "skipped", "events", "listened_ms", "measured", "completed", "repeated"):
-            setattr(self, name, getattr(self, name) + getattr(other, name))
-        self.imported = self.imported or other.imported
-        self.seen(other.first_on, other.last_on)
+    def plus(self, other: _Row) -> _Row:
+        """Both together, as a new one."""
+        out = _Row(
+            self.plays + other.plays, self.skipped + other.skipped, self.events + other.events,
+            self.listened_ms + other.listened_ms, self.measured + other.measured, self.completed + other.completed,
+            self.repeated + other.repeated, self.first_on, self.last_on, self.imported or other.imported,
+        )  # fmt: skip
+        out.seen(other.first_on, other.last_on)
+        return out
 
     @property
     def felt(self) -> float:
@@ -224,19 +233,19 @@ class _Plays:
     artists: dict[str, str] = field(default_factory=dict)  # the artist text of unmatched plays (``s:`` keys)
     private_days: dict[str, set[date]] = field(default_factory=dict)
     days: dict[tuple[date, str], list[int]] = field(default_factory=dict)  # (day, source) → _DAY
+    ids: dict[str, uuid.UUID] = field(default_factory=dict)  # key → track, as far as it was read along
 
-    def total(self) -> Rows:
-        out: Rows = {}
-        for rows in self.windows.values():
-            for key, row in rows.items():
-                out.setdefault(key, _Row()).merge(row)
-        return out
+    def track_id(self, key: str) -> uuid.UUID | None:
+        return self.ids.get(key) or keys.track_id(key)
 
-    def in_year(self) -> Rows:
+    def together(self, *names: str) -> Rows:
+        """Several windows as one. Rows of a recording that is in one window only are that window's own: don't change
+        them."""
         out: Rows = {}
-        for name in ("now", "year"):
+        for name in names:
             for key, row in self.windows[name].items():
-                out.setdefault(key, _Row()).merge(row)
+                have = out.get(key)
+                out[key] = row if have is None else have.plus(row)
         return out
 
 
@@ -244,7 +253,7 @@ def _on(at: datetime | None, tz: str) -> date | None:
     """The local day of a first or last play. Plays known only by their day are stored at midnight UTC."""
     if at is None:
         return None
-    only_day = at.astimezone(UTC).time() == time(0)
+    only_day = not at.second and not at.microsecond and at.astimezone(UTC).time() == time(0)
     return history.local_day(at, "day" if only_day else None, tz)
 
 
@@ -265,7 +274,9 @@ def _read(db: Session, user: User, rd: Reading, *, with_private: bool) -> _Plays
                 r.plays, r.skipped, r.events, r.listened_ms, first_on=_on(r.first_at, rd.sc.tz),
                 last_on=_on(r.last_at, rd.sc.tz), imported=bool(r.sources - {keys.NATIVE}),
             )  # fmt: skip
-            if r.key.startswith("s:") and r.artist:
+            if r.track_id is not None:
+                out.ids[r.key] = r.track_id
+            elif r.key.startswith("s:") and r.artist:
                 out.artists[r.key] = r.artist
     first = rd.year_start if rd.floor is None else max(rd.year_start, rd.floor)
     for day in history.days(db, rd.sc, first, rd.sc.today):
@@ -414,7 +425,8 @@ def _library_keys(db: Session, out: _Plays) -> None:
         for rows in out.windows.values():
             row = rows.pop(f"x:{ref}", None)
             if row is not None:
-                rows.setdefault(f"t:{track_id}", _Row()).merge(row)
+                have = rows.get(f"t:{track_id}")
+                rows[f"t:{track_id}"] = row if have is None else have.plus(row)
 
 
 # --- what is known about recordings ---------------------------------------------------------------------------------
@@ -452,6 +464,7 @@ DIMENSIONS = (
     "version_types",
 )
 _ABOUT = ("genres", "subgenres", "decades", "languages", "moods", "keys")
+_FROM_MODULES = ("artists", "genres", "decades", "languages", "moods")
 _SOUND = ("bpm", "energy", "danceability", "loudness")
 
 
@@ -494,6 +507,7 @@ class Catalog:
         self._facts = analytics.Catalog(db)
         self._known: dict[uuid.UUID, Known] = {}
         self._roots: dict[uuid.UUID, uuid.UUID] = {}
+        self._split: dict[frozenset[uuid.UUID], tuple[list[str], list[str]]] = {}
         self._moods: dict[uuid.UUID, str] | None = None
 
     def root(self, genre_id: uuid.UUID) -> uuid.UUID:
@@ -508,11 +522,13 @@ class Catalog:
 
     def genres(self, ids: Iterable[uuid.UUID]) -> tuple[list[str], list[str]]:
         """``(top-level genres, subgenres)`` of a recording's genres."""
-        found = set(ids)
-        return (
-            sorted({str(self.root(g)) for g in found}),
-            sorted({str(g) for g in found if self.root(g) != g}),
-        )
+        found = frozenset(ids)
+        if found not in self._split:  # (many recordings have the same)
+            self._split[found] = (
+                sorted({str(self.root(g)) for g in found}),
+                sorted({str(g) for g in found if self.root(g) != g}),
+            )
+        return self._split[found]
 
     def mood(self, mood_id: uuid.UUID) -> str | None:
         """The slug of a mood (None for listening activities, such as "driving")."""
@@ -714,6 +730,19 @@ def _is_uuid(value: str) -> bool:
 # --- putting it together --------------------------------------------------------------------------------------------
 
 
+@contextmanager
+def _no_garbage_collection() -> Iterator[None]:
+    """A hundred thousand recordings are a million small objects without cycles; looking for cycles among them again and
+    again took a third of the time. What isn't needed anymore is still freed at once."""
+    on = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if on:
+            gc.enable()
+
+
 def build(
     db: Session,
     user: User,
@@ -721,8 +750,30 @@ def build(
     since: date | None = None,
     with_private: bool = False,
     now: datetime | None = None,
+    given: Mapping[str, Mapping[str, float]] | None = None,
 ) -> TasteProfile:
-    """The person's profile. The caller is in their scope (``jobs.as_person``)."""
+    """The person's profile. The caller is in their scope (``jobs.as_person``). ``given``: what modules know about them
+    (:func:`from_modules`); it counts with what they said, never as plays, and adds no confidence."""
+    with _no_garbage_collection():
+        return _build(db, user, since=since, with_private=with_private, now=now, given=given or {})
+
+
+def from_modules(answers: Iterable[Any]) -> Given:
+    """The answers of ``extensions.for_person`` as one: each module counts the same, one that failed doesn't count."""
+    out: Given = {}
+    for answer in answers:
+        for dimension, values in (answer.data or {}).items():
+            if dimension in _FROM_MODULES:
+                into = out.setdefault(dimension, {})
+                for value, share in values.items():
+                    into[value] = into.get(value, 0.0) + float(share)
+    return out
+
+
+def _build(
+    db: Session, user: User, *, since: date | None, with_private: bool, now: datetime | None,
+    given: Mapping[str, Mapping[str, float]],
+) -> TasteProfile:  # fmt: skip
     rd = reading(db, user, since=since, with_private=with_private, now=now)
     catalog = Catalog(db)
     hidden = {
@@ -732,22 +783,22 @@ def build(
     }
     plays = _read(db, user, rd, with_private=with_private)
     opinions = _opinions(db, user, catalog)
-    known = _look_up(db, rd, catalog, plays, opinions, hidden)
+    known, looked = _look_up(db, rd, catalog, plays, opinions, hidden)
 
-    total = plays.total()
+    total, recent = plays.together("now", "year", "earlier"), plays.together("now", "year")
     first_on = min((r.first_on for r in total.values() if r.first_on is not None), default=None)
     last_on = max((r.last_on for r in total.values() if r.last_on is not None), default=None)
     counted = {name: sum(r.plays for r in rows.values()) for name, rows in plays.windows.items()}
     profile = TasteProfile(
-        windows={name: _window(rows, known) for name, rows in plays.windows.items()},
-        chosen=_chosen(db, catalog, opinions, known, hidden),
-        affinities=_affinities(db, plays, total, opinions, known),
+        windows={name: _window(rows, known, looked) for name, rows in plays.windows.items()},
+        chosen=_chosen(db, catalog, opinions, known, hidden, given),
+        affinities=_affinities(db, plays, total, recent, opinions, known),
         likes=opinions.likes,
         dislikes=opinions.dislikes,
         versions=_versions(db, user),
-        habits=_habits(rd, plays, known, first_on),
+        habits=_habits(rd, plays, recent, known, first_on),
         discovered=_discovered(db, user, rd, plays, total, first_on, set(opinions.dislikes.tracks)),
-        forgotten=_forgotten(db, user, rd, plays, total, set(opinions.dislikes.tracks)),
+        forgotten=_forgotten(db, user, rd, plays, total, recent, set(opinions.dislikes.tracks)),
         basis=Basis(
             source=rd.source, plays=sum(counted.values()), plays_year=counted["now"] + counted["year"],
             likes=opinions.likes.count, first_on=first_on, last_on=last_on,
@@ -761,31 +812,31 @@ def build(
 
 def _look_up(
     db: Session, rd: Reading, catalog: Catalog, plays: _Plays, opinions: _Opinions, hidden: set[str]
-) -> dict[str, Known]:
-    """What the library knows about the recordings that count most in each window and about every liked one. On the way
+) -> tuple[dict[str, Known], set[str]]:
+    """What the library knows about the recordings that count most in each window and about every liked one, and which
+    recordings that is about: one that wasn't looked at says nothing, one that nothing is known about does. On the way
     everything that must not count is dropped from ``plays`` and ``opinions``: tracks that are gone or the person may not
     see, and everything by artists they hide on their public profile."""
     said = [*opinions.likes.tracks, *opinions.ratings]
     played = {k for rows in plays.windows.values() for k in rows}
-    tracks = [t for k in {*played, *said} if (t := keys.track_id(k)) is not None]
-    asked = [RecordingRow(f"t:{t}", t, None) for t in tracks]
-    visible = set(history.visible_rows(db, rd.sc, asked).tracks)
+    ids = {k: t for k in {*played, *said} if (t := plays.track_id(k)) is not None}
+    visible = set(history.visible_rows(db, rd.sc, [RecordingRow(k, t, None) for k, t in ids.items()]).tracks)
     if hidden and visible:
         visible -= _credited_to(db, visible, hidden)
 
     strongest: set[str] = set()
     for rows in plays.windows.values():
         strongest.update(sorted(rows, key=lambda k: (-rows[k].plays, k))[:MAX_READ])
-    wanted = [t for k in {*strongest, *said} if (t := keys.track_id(k)) in visible and t is not None]
-    known = {f"t:{track_id}": facts for track_id, facts in catalog.tracks(wanted).items()}
-    total = plays.total()
+    wanted = {k: t for k in {*strongest, *said} if (t := ids.get(k)) is not None and t in visible}
+    found = catalog.tracks(wanted.values())
+    known = {k: found[t] for k, t in wanted.items() if t in found}
     outside = sorted(
-        (k for k in {*strongest, *said} if not k.startswith("t:")),
-        key=lambda k: (-total[k].plays if k in total else 0, k),
+        (k for k in {*strongest, *said} if k not in ids),
+        key=lambda k: (-sum(rows[k].plays for rows in plays.windows.values() if k in rows), k),
     )[:MAX_REFERENCES]
-    ids = [x for k in outside if (x := keys.external_id(k)) is not None]
+    references = [x for k in outside if (x := keys.external_id(k)) is not None]
     named = {k: plays.artists[k] for k in outside if k in plays.artists}
-    for key, facts in catalog.references(ids, named).items():
+    for key, facts in catalog.references(references, named).items():
         if hidden.isdisjoint(facts.artists):
             known[key] = facts
         else:
@@ -793,7 +844,7 @@ def _look_up(
                 rows.pop(key, None)
 
     for rows in plays.windows.values():
-        for key in [k for k in rows if k.startswith("t:") and keys.track_id(k) not in visible]:
+        for key in [k for k in rows if k in ids and ids[k] not in visible]:
             del rows[key]
     opinions.likes.tracks = [k for k in opinions.likes.tracks if k in known]
     opinions.liked &= set(opinions.likes.tracks)
@@ -811,7 +862,7 @@ def _look_up(
         )
         gone = {str(i) for i in theirs}
         opinions.likes.albums = [a for a in opinions.likes.albums if a not in gone]
-    return known
+    return known, {*wanted, *outside}
 
 
 def _credited_to(db: Session, track_ids: set[uuid.UUID], artists: set[str]) -> set[uuid.UUID]:
@@ -872,7 +923,7 @@ class Mix:
         return window
 
 
-def _window(rows: Rows, known: Mapping[str, Known]) -> Window:
+def _window(rows: Rows, known: Mapping[str, Known], looked: Collection[str]) -> Window:
     plays = sum(r.plays for r in rows.values())
     window = Window(plays, sum(r.listened_ms for r in rows.values()), len(rows))
     if not plays:
@@ -880,13 +931,15 @@ def _window(rows: Rows, known: Mapping[str, Known]) -> Window:
     cap = max(1.0, plays * TRACK_CAP)
     mix = Mix()
     for key, row in rows.items():
-        mix.add(known.get(key), min(float(row.plays), cap))
+        if key in looked:
+            mix.add(known.get(key), min(float(row.plays), cap))
     return mix.into(window)
 
 
 def _chosen(
-    db: Session, catalog: Catalog, opinions: _Opinions, known: Mapping[str, Known], hidden: set[str]
-) -> Window:
+    db: Session, catalog: Catalog, opinions: _Opinions, known: Mapping[str, Known], hidden: set[str],
+    given: Mapping[str, Mapping[str, float]],
+) -> Window:  # fmt: skip
     """Shares over what they said: liked and well-rated tracks, liked albums and artists (with the genres of some of
     their tracks), and interests."""
     mix = Mix()
@@ -919,6 +972,15 @@ def _chosen(
         mix.value("decades", [decade], 3.0)
     for language in opinions.languages:
         mix.value("languages", [language], 3.0)
+    for dimension, shares in given.items():
+        for value, share in shares.items():
+            if dimension != "genres":
+                mix.value(dimension, [value.lower() if dimension == "languages" else value], GIVEN * share)
+            elif _is_uuid(value):
+                tops, subs = catalog.genres([uuid.UUID(value)])
+                mix.value("genres", tops, GIVEN * share)
+                if subs:
+                    mix.value("subgenres", subs, GIVEN * share)
     for a in hidden:  # (a liked album may hold tracks of an artist they hide)
         mix.weights["artists"].pop(a, None)
     return mix.into(Window())
@@ -956,10 +1018,9 @@ def _strengths(rows: Rows, at_least: float) -> dict[str, float]:
 
 
 def _affinities(
-    db: Session, plays: _Plays, total: Rows, opinions: _Opinions, known: Mapping[str, Known]
+    db: Session, plays: _Plays, total: Rows, recent: Rows, opinions: _Opinions, known: Mapping[str, Known]
 ) -> list[TrackAffinity]:
     strengths = {name: _strengths(rows, USUAL_AT_LEAST[name]) for name, rows in plays.windows.items()}
-    recent = plays.in_year()
     not_for_me, disliked = set(opinions.dislikes.artists), set(opinions.dislikes.tracks)
     out: list[TrackAffinity] = []
     for key in {**total, **dict.fromkeys(opinions.liked), **opinions.ratings}:
@@ -997,7 +1058,9 @@ def _versions(db: Session, user: User) -> VersionTaste:
     return VersionTaste(found.mode, list(found.preferred_types), list(found.excluded_types), found.explicit)
 
 
-def _habits(rd: Reading, plays: _Plays, known: Mapping[str, Known], first_on: date | None) -> Habits:
+def _habits(
+    rd: Reading, plays: _Plays, year: Rows, known: Mapping[str, Known], first_on: date | None
+) -> Habits:
     """Over the last 12 months. Finished plays and skips only from sources that know how long something was played (an
     import of bare plays would read as "never finishes anything"); what was new or played again only when earlier
     listening is known."""
@@ -1019,7 +1082,6 @@ def _habits(rd: Reading, plays: _Plays, known: Mapping[str, Known], first_on: da
     active = sum(1 for n in per_day.values() if n > 0)
     if active:
         out.plays_per_day = round(sum(per_day.values()) / active, 2)
-    year = plays.in_year()
     total = sum(r.plays for r in year.values())
     if total < MEASURED_PLAYS:
         return out
@@ -1082,11 +1144,10 @@ def _discovered(
 
 
 def _forgotten(
-    db: Session, user: User, rd: Reading, plays: _Plays, total: Rows, disliked: set[str]
+    db: Session, user: User, rd: Reading, plays: _Plays, total: Rows, recent: Rows, disliked: set[str]
 ) -> list[Forgotten]:
     """What they used to play a lot and haven't played for a year: Time Machine's own list when it has one (it knows what
     they dismissed, and where recent listening may be missing), else from the windows."""
-    recent = plays.in_year()
     old = {
         k: total[k]
         for k in plays.windows["earlier"]

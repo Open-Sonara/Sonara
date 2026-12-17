@@ -187,8 +187,12 @@ def test_compatibility_of_a_blend(duo: dict[str, Any], db: Session, dispatched: 
     _error(ana.get(f"{BLENDS}/{uuid.uuid4()}/compatibility"), 404)
 
 
-def test_the_analysis_of_a_blend(duo: dict[str, Any], db: Session) -> None:
+def test_the_analysis_of_a_blend(duo: dict[str, Any], db: Session, dispatched: Dispatched) -> None:
     ana, url = duo["api"]["ana"], f"{duo['url']}/analysis"
+    analysis.forget(db, blend_id=duo["blend"].id)
+    first = _ok(ana.get(url))
+    assert first["reason"]["code"] == "waiting" and first["waiting"] and first["sections"] == {}
+    h.run_jobs_inline(dispatched)  # (opening the page asked for it)
     body = _ok(ana.get(url))
     assert body["reason"] is None and tuple(body["sections"]) == analysis.SECTIONS
     assert [r["item"]["track"]["title"] for r in body["sections"]["tracks"]["items"]] == ["Both"]
@@ -197,7 +201,9 @@ def test_the_analysis_of_a_blend(duo: dict[str, Any], db: Session) -> None:
     _error(duo["admin"].get(url), 404)
 
 
-def test_a_restricted_viewer_first_does_not_narrow_it_for_others(duo: dict[str, Any], db: Session) -> None:
+def test_a_restricted_viewer_does_not_narrow_it_for_others(
+    duo: dict[str, Any], db: Session, dispatched: Dispatched
+) -> None:
     """The findings are the same whoever asks first (their session only sees their part of the library)."""
     from sonara.models import Track
 
@@ -205,6 +211,7 @@ def test_a_restricted_viewer_first_does_not_narrow_it_for_others(duo: dict[str, 
         track.explicit = True
     duo["ben"].restrictions = {"hide_explicit": True}
     db.commit()
+    compare(db, dispatched, duo["blend"])
     url = f"{duo['url']}/analysis"
     his = _ok(duo["api"]["ben"].get(url))["sections"]["known"]
     assert his["items"] == [] and his["hidden"] == 1

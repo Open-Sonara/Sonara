@@ -135,11 +135,12 @@ class Category:
 
 @dataclass(frozen=True)
 class Pair:
-    """The comparison of two people."""
+    """The comparison of two people. ``module``: the key of the extension that scored them instead of Sonara."""
 
     score: float | None
     reason: str | None
     categories: dict[str, Category] = field(default_factory=dict)
+    module: str | None = None
 
 
 def _score(similarity: float) -> int:
@@ -381,6 +382,33 @@ def compare(a: MemberTaste, b: MemberTaste) -> Pair:
     return Pair(score, reason, categories)
 
 
+def by_module(
+    compared: Mapping[tuple[uuid.UUID, uuid.UUID], Pair],
+    tastes: Mapping[uuid.UUID, MemberTaste],
+    answers: Iterable[Any],
+) -> dict[tuple[uuid.UUID, uuid.UUID], Pair]:
+    """The comparisons with the scores of the module a Blend's owner chose for it (the answers of
+    ``extensions.run(…, "compatibility", {})``). Pairs it doesn't mention (it only gets people who allow extensions), categories
+    it doesn't mention and everything when it failed keep Sonara's own scores. A module sees all that a person shares, so
+    its scores rest on every switch they have on: turning one off takes them back."""
+    out = dict(compared)
+    for answer in answers:
+        for given in (answer.data or {}).get("pairs") or ():
+            x, y = sorted(given["members"])
+            own = out.get((x, y))
+            if own is None:
+                continue
+            uses = (tuple(sorted(tastes[x].sharing)), tuple(sorted(tastes[y].sharing)))
+            categories = dict(own.categories)
+            for code, score in given["categories"].items():
+                if code in categories:
+                    categories[code] = Category(score, None if score is not None else "too_little", "estimated", uses,
+                                                categories[code].shared)  # fmt: skip
+            overall = given["overall"]
+            out[(x, y)] = Pair(overall, None if overall is not None else "too_little", categories, answer.key)
+    return out
+
+
 def _overall(scores: Mapping[str, int | None], confidence: float) -> tuple[float | None, str | None]:
     """A pair's score from its categories, or why there is none."""
     found = {c: s for c, s in scores.items() if s is not None and c in WEIGHTS}
@@ -436,7 +464,9 @@ def _stored(pair: Pair, a: MemberTaste, b: MemberTaste) -> tuple[dict[str, Any],
         "confidence": round(min(a.confidence, b.confidence), 2),
         "since": [str(t.profile.since) if t.profile.since else None for t in (a, b)],
         "imported": a.profile.basis.imported or b.profile.basis.imported,
-    }
+        **({"module": pair.module, "overall": pair.score, "uses": [sorted(a.sharing), sorted(b.sharing)]}
+           if pair.module else {}),
+    }  # fmt: skip
     return categories, basis
 
 
@@ -476,7 +506,7 @@ def _store(
         return False
     note = None
     if last is not None:
-        if last.algorithm_version != ALGORITHM:
+        if last.algorithm_version != ALGORITHM or (last.basis or {}).get("module") != basis.get("module"):
             note = NOTE_ALGORITHM
         elif basis.get("imported") and not (last.basis or {}).get("imported"):
             note = NOTE_IMPORTED
@@ -500,8 +530,10 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
 
     db = ctx.db
     pairs = 0
+    warnings: list[str] = []
     for _ in range(ROUNDS):
         ctx.checkpoint(step="compatibility")
+        _queue.fresh(db)
         people = [m.user_id for m in _allowed(db, ctx.blend).values() if m.user_id is not None]
         waited = int(ctx.progress.get("waited") or 0)
         pending = taste.ensure(db, people)
@@ -509,6 +541,7 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
         if pending and waited < WAITS:
             ctx.checkpoint(waited=waited + 1)
             ctx.wait("profiles", retry_in=WAIT)
+        _queue.fresh(db)
         tastes = for_blend(db, ctx.blend, purpose="compatibility", today=_today(ctx.blend, utcnow()))
         ready = {i: t for i, t in tastes.items() if not t.missing}
         compared: dict[tuple[uuid.UUID, uuid.UUID], Pair] = {}
@@ -521,11 +554,22 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
             logger.exception("could not prepare the analysis of a Blend")
             db.rollback()
         ctx.checkpoint()
+        answers = asked_modules(
+            db, ctx.blend
+        )  # (nothing is uncommitted or locked here: a module may take its time)
+        compared = by_module(compared, ready, answers)
+        warnings = [a.warning for a in answers if a.warning]
         blend = ctx.lock_blend()
         pairs = _record(db, blend, ready, compared)
         if not _queue.asked_again(ctx):
             break
-    return {"pairs": pairs}
+    return {"pairs": pairs, **({"warnings": warnings} if warnings else {})}
+
+
+def asked_modules(db: Session, blend: Blend) -> list[Any]:
+    """The scores of the module the Blend's owner chose for this. None is asked in this version of the job;
+    ``extensions.run(db, blend, "compatibility", {})`` goes in here."""
+    return []
 
 
 def _record(
@@ -534,6 +578,7 @@ def _record(
 ) -> int:  # fmt: skip
     """Store today's points and tell about the Blend's new score. The Blend's row is locked: whoever changed their mind
     while the tastes were compared is left out here (and compared again by the job their change asked for)."""
+    _queue.fresh(db)
     day = _today(blend, utcnow())
     members = _allowed(db, blend)
     same = {i for i, t in tastes.items() if i in members and _unchanged(t, members[i])}
@@ -645,7 +690,11 @@ def _seen(row: BlendCompatibility, members: Mapping[uuid.UUID, BlendMember]) -> 
     score, reason = _overall(
         {c: v["score"] for c, v in categories.items()}, float(basis.get("confidence") or 0)
     )
-    if score is None and any(v["reason"] == "changed" for v in categories.values()):
+    if basis.get("module"):  # its own overall score, while everything it may rest on is still shared
+        uses = basis.get("uses") or ((), ())
+        same = _still(a, uses[0], since[0]) and _still(b, uses[1], since[1])
+        score, reason = (basis.get("overall"), basis.get("reason")) if same else (None, "changed")
+    elif score is None and any(v["reason"] == "changed" for v in categories.values()):
         reason = "changed"
     return Score(a.id, b.id, score, row.day, categories, reason, row.note, bool(basis.get("imported")))
 

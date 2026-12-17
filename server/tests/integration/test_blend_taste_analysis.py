@@ -7,10 +7,12 @@ import uuid
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.models import (
     Blend,
+    BlendJob,
     CompositionGenre,
     Playlist,
     RecordingArtistCredit,
@@ -38,7 +40,9 @@ def _who(row: dict[str, Any]) -> list[str]:
 
 
 def _look(db: Session, blend: Blend, user: User) -> dict[str, Any]:
+    """What this person sees once the job has prepared it."""
     db.expire_all()
+    analysis.prepare(db, blend)
     return analysis.shared(db, blend, user)
 
 
@@ -250,6 +254,7 @@ def test_too_little_is_said_instead_of_found(db: Session, dispatched: Dispatched
     blend = h.make_blend(db, ana, ben)
     found = _look(db, blend, ana)
     assert found["reason"]["code"] == "waiting" and found["sections"] == {} and found["waiting"]
+    assert found["counted"] == 0
     h.store_profile(db, ana, h.make_profile(plays=3, genres={h.genre(db, "Rock"): 1}))
     h.store_profile(db, ben)
     assert _look(db, blend, ana)["reason"]["code"] == "too_little"
@@ -311,22 +316,104 @@ def test_a_guest_counts_with_what_they_chose(db: Session, trio: dict[str, Any]) 
 # --- keeping it -----------------------------------------------------------------------------------------------------
 
 
-def test_the_comparison_prepares_it_and_a_change_drops_it(
+def _open(db: Session, blend: Blend, user: User) -> dict[str, Any]:
+    """The page as it is, with nothing prepared first."""
+    db.expire_all()
+    found = analysis.shared(db, blend, user)
+    db.commit()
+    return found
+
+
+def _asked(db: Session, blend: Blend) -> int:
+    """Comparisons that are waiting to run."""
+    return len(db.scalars(select(BlendJob).where(BlendJob.blend_id == blend.id, BlendJob.kind == "compatibility",
+                                                 BlendJob.status == "queued")).all())  # fmt: skip
+
+
+def test_only_the_job_looks_for_it(
     db: Session, dispatched: Dispatched, trio: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     blend, ana, ben, cleo = (trio[k] for k in ("blend", "ana", "ben", "cleo"))
     current(db, ana, ben, cleo)
-    assert set(compare(db, dispatched, blend)) == {"completed"}
+    h.run_jobs_inline(dispatched)
     calls: list[int] = []
     real = analysis._found
     monkeypatch.setattr(analysis, "_found", lambda *a: calls.append(1) or real(*a))
-    first = _look(db, blend, ana)
-    assert _look(db, blend, cleo)["counted"] == 3 and calls == []  # the same findings for everyone
-    h.share(db, blend, ben, genres=False)
-    assert _look(db, blend, ana) != first and calls == [1]
+    analysis.forget(db, blend_id=blend.id)
+    nothing = _open(db, blend, ana)
+    assert nothing["reason"]["code"] == "waiting" and nothing["counted"] is None and nothing["sections"] == {}
+    assert calls == [] and _asked(db, blend) == 1
+    _open(db, blend, cleo)
+    assert _asked(db, blend) == 1  # however many look
+    assert set(h.run_jobs_inline(dispatched)) == {"completed"} and calls == [1]
+    first = _open(db, blend, ana)
+    assert first["counted"] == 3 and _open(db, blend, cleo)["counted"] == 3 and calls == [1]
+    assert _asked(db, blend) == 0
+
     analysis.forget(db, user_id=ana.id)
-    _look(db, blend, ana)
-    assert calls == [1, 1]
+    assert _open(db, blend, ana)["reason"]["code"] == "waiting" and calls == [1]
+
+
+def test_a_changed_switch_hides_it_until_the_job_is_through(
+    db: Session, dispatched: Dispatched, trio: dict[str, Any]
+) -> None:
+    blend, ana, ben, cleo = (trio[k] for k in ("blend", "ana", "ben", "cleo"))
+    current(db, ana, ben, cleo)
+    compare(db, dispatched, blend)
+    first = _open(db, blend, ana)
+    assert "Ben" in str(first["sections"]["genres"])
+    h.share(db, blend, ben, genres=False)
+    gap = _open(db, blend, ana)
+    assert gap["reason"]["code"] == "waiting" and gap["sections"] == {}
+    current(db, ana, ben, cleo)
+    compare(db, dispatched, blend)
+    after = _open(db, blend, ana)
+    assert after["sections"] and "Ben" not in str(after["sections"]["genres"])
+    h.share(db, blend, ben, genres=True)
+    assert _open(db, blend, ana)["sections"] == {}  # what was found before isn't used again either
+
+
+def test_a_switch_that_changes_while_it_is_prepared(
+    db: Session, dispatched: Dispatched, trio: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found with more than someone shares by now: not kept."""
+    blend, ben = trio["blend"], trio["ben"]
+    real = analysis._found
+
+    def meanwhile(*args: Any) -> Any:
+        found = real(*args)
+        h.share(db, blend, ben, genres=False)
+        return found
+
+    monkeypatch.setattr(analysis, "_found", meanwhile)
+    analysis.prepare(db, blend)
+    assert _open(db, blend, trio["ana"])["reason"]["code"] == "waiting"
+
+
+def test_new_profiles_keep_the_last_findings_until_the_job_is_through(
+    db: Session, dispatched: Dispatched, trio: dict[str, Any]
+) -> None:
+    blend, ana, ben, cleo = (trio[k] for k in ("blend", "ana", "ben", "cleo"))
+    current(db, ana, ben, cleo)
+    compare(db, dispatched, blend)
+    h.store_profile(db, cleo, h.make_profile(tracks={trio["two"]: 0.9}))
+    current(db, ana, ben, cleo)
+    seen = _open(db, blend, ana)
+    assert _titles(seen["sections"]["tracks"])[0] == "Everyone" and _asked(db, blend) == 1
+    h.run_jobs_inline(dispatched)
+    assert _titles(_open(db, blend, ana)["sections"]["tracks"])[0] == "Two"
+
+
+def test_a_closed_blend_reads_nobody(db: Session, dispatched: Dispatched, trio: dict[str, Any]) -> None:
+    blend, ana = trio["blend"], trio["ana"]
+    current(db, ana, trio["ben"], trio["cleo"])
+    compare(db, dispatched, blend)
+    blend.status = "archived"
+    db.commit()
+    assert _open(db, blend, ana)["sections"]  # what was found is still there
+    analysis.forget(db, blend_id=blend.id)
+    found = _open(db, blend, ana)
+    assert found["reason"]["code"] == "closed" and not found["waiting"] and _asked(db, blend) == 0
 
 
 def test_a_failing_analysis_does_not_stop_the_scores(

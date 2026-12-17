@@ -1,11 +1,15 @@
 """What tastes have in common and where they meet (decisions §6.6; builder BT). Nothing here uses other people's
 listening than the participants' own, and that only as ``taste.for_blend`` gave it.
 
-**In two steps.** :func:`_found` looks at the participants' profiles and the library and finds what is the same for
-everyone, as ids. It's kept for some hours in Redis, under a fingerprint of everyone's switches and profiles, so a switch or a new
-profile counts from the next look on. :func:`shared` turns it into an answer for one person: tracks through
-``items.resolve``, names in their own restrictions, people as ``naming`` allows. In a small group where one person isn't
-named nobody but the viewer is mentioned, and what divides people is left out.
+**In two steps.** :func:`prepare` looks at the participants' profiles and the library and finds what is the same for
+everyone, as ids. It takes seconds in a large library, so only the ``compatibility`` job does it; what it found is kept in
+Redis. :func:`shared` turns that into an answer for one person: tracks through ``items.resolve``, names in their own
+restrictions, people as ``naming`` allows. In a small group where one person isn't named nobody but the viewer is
+mentioned, and what divides people is left out.
+
+What is kept is only used while everyone in the Blend and all their switches are exactly as they were then: after any change
+of those the page says that the tastes are being read, until the job is through. Newer profiles or another day ask for the
+job too, and the last findings stay until it's done.
 
 **What may be said.**
 
@@ -32,7 +36,7 @@ from math import sqrt
 from statistics import fmean
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.redis import get_redis
@@ -49,8 +53,9 @@ from sonara.models import (
     UserTrackStatistics,
 )
 from sonara.services import restrictions
-from sonara.services.blend import access, config, registry
+from sonara.services.blend import config, jobs, registry
 from sonara.services.blend.naming import People
+from sonara.services.blend.taste import _queue
 from sonara.services.blend.taste.bridging import ENJOYED, Bridge, bridges, similar_artists
 from sonara.services.blend.taste.build import Catalog
 from sonara.services.blend.taste.document import MAX_AFFINITIES, VERSION, MemberTaste
@@ -72,7 +77,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 ALGORITHM = 1
-KEPT_S = 6 * 3600
+KEPT_S = 7 * 86400
+ASK_EVERY_S = 60
 MIN_CONFIDENCE = 0.3  # about 20 plays or 5 likes
 SURE = 0.5  # for what sets people apart: 50 plays or 10 likes
 MIN_KNOWN = 0.5  # of someone's music, before "hardly any" means something
@@ -88,6 +94,7 @@ REASONS = {
     "few_people": "This needs at least two participants who share their taste.",
     "too_little": "There isn't enough music to compare yet.",
     "waiting": "The participants' taste is still being read. This takes a few minutes.",
+    "closed": "This Blend isn't active anymore, so its participants' taste isn't read.",
 }
 
 
@@ -356,55 +363,92 @@ def _key(blend_id: uuid.UUID) -> str:
     return f"blend:analysis:{blend_id}"
 
 
-def _fingerprint(db: Session, blend: Blend) -> str:
-    """Everything the analysis rests on: who takes part, their switches, the profiles that are read and the day."""
-    members = [m for m in access.members(db, blend.id) if m.role != "viewer"]
-    users = [m.user_id for m in members if m.user_id is not None]
-    p, g = BlendTasteProfile, BlendGuest
+def _hash(*values: Any) -> str:
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _fingerprint(db: Session, blend: Blend) -> tuple[str, str]:
+    """``(who, what)``: who takes part with which switches, and the profiles and the day the findings rest on. Read from the
+    database, whatever the session remembers."""
+    m, g, p = BlendMember, BlendGuest, BlendTasteProfile
+    members = db.execute(
+        select(m.id, m.user_id, m.sharing, m.history_from, m.consented_at.is_not(None), g.taste)
+        .outerjoin(User, User.id == m.user_id)
+        .outerjoin(g, g.member_id == m.id)
+        .where(
+            m.blend_id == blend.id, m.status == "active", m.role != "viewer",
+            or_(User.is_active.is_(True), and_(m.kind == "guest", g.revoked_at.is_(None), g.expires_at > utcnow())),
+        )
+        .order_by(m.id)
+    ).all()  # fmt: skip
     profiles = db.execute(
         select(p.user_id, p.since, p.with_private, p.built_at, p.status, p.stale_since.is_not(None))
-        .where(p.user_id.in_(users))
+        .where(p.user_id.in_([row[1] for row in members if row[1] is not None]))
         .order_by(p.user_id, p.since, p.with_private)
     ).all()
-    guests = db.execute(
-        select(g.member_id, g.taste).where(g.member_id.in_([m.id for m in members if m.kind == "guest"]))
-        .order_by(g.member_id)
-    ).all()  # fmt: skip
-    material = [
-        ALGORITHM, VERSION, registry.ALGORITHM_VERSIONS["profile"], config.settings(db).advanced_analysis,
-        utcnow().date().isoformat(),
-        [[str(m.id), m.sharing, m.history_from, m.consented_at is not None] for m in sorted(members, key=lambda m: m.id)],
-        [[str(v) for v in row] for row in profiles], [[str(i), taste] for i, taste in guests],
-    ]  # fmt: skip
-    raw = json.dumps(material, sort_keys=True, default=str)
-    return hashlib.sha256(raw.encode()).hexdigest()
+    who = _hash(
+        ALGORITHM, VERSION, config.settings(db).advanced_analysis, [tuple(row[:5]) for row in members]
+    )
+    what = _hash(
+        registry.ALGORITHM_VERSIONS["profile"], utcnow().date(), [tuple(row) for row in profiles],
+        [row[5] for row in members if row[1] is None],
+    )  # fmt: skip
+    return who, what
 
 
-def _kept(blend: Blend, fingerprint: str) -> dict[str, Any] | None:
+def _kept(blend: Blend, who: str) -> dict[str, Any] | None:
+    """What was found for exactly these people with these switches: ``{what, found}``."""
     try:
         raw = get_redis().get(_key(blend.id))
-        if raw:
-            found = json.loads(raw)
-            if isinstance(found, dict) and found.get("fingerprint") == fingerprint:
-                kept = found["found"]
-                return kept if isinstance(kept, dict) else None
+        kept = json.loads(raw) if raw else None
+        if isinstance(kept, dict) and kept.get("who") == who and isinstance(kept.get("found"), dict):
+            return kept
     except Exception:
         logger.debug("no kept analysis", exc_info=True)
     return None
 
 
-def prepare(db: Session, blend: Blend) -> dict[str, Any]:
-    """What the analysis found for this Blend, kept or looked up now (and then kept)."""
-    fingerprint = _fingerprint(db, blend)
-    found = _kept(blend, fingerprint)
-    if found is not None:
-        return found
+def prepare(db: Session, blend: Blend) -> None:
+    """Find what these tastes have in common and keep it, unless that was done already. For jobs: no request does this."""
+    who, what = _fingerprint(db, blend)
+    kept = _kept(blend, who)
+    if kept is not None and kept.get("what") == what:
+        return
+    _queue.fresh(db)  # (no switch as it was before ``who`` was read)
     with whole_library(db):
         found = _found(db, for_blend(db, blend, purpose="analysis"))
+    if _fingerprint(db, blend)[0] != who:
+        return  # a switch changed meanwhile; that change asked for the next comparison
     try:
-        get_redis().set(_key(blend.id), json.dumps({"fingerprint": fingerprint, "found": found}), ex=KEPT_S)
+        get_redis().set(_key(blend.id), json.dumps({"who": who, "what": what, "found": found}), ex=KEPT_S)
     except Exception:
-        logger.debug("could not keep an analysis", exc_info=True)
+        logger.warning("could not keep an analysis", exc_info=True)
+
+
+def _ask(db: Session, blend: Blend) -> None:
+    """Have the job prepare it; at most once a minute per Blend, however often the page is opened."""
+    from sonara.services.blend.taste import compatibility
+
+    try:
+        if not get_redis().set(f"{_key(blend.id)}:asked", "1", nx=True, ex=ASK_EVERY_S):
+            return
+    except Exception:
+        logger.debug("could not note that an analysis was asked for", exc_info=True)
+    compatibility.request(db, blend.id)
+
+
+def _ready(db: Session, blend: Blend, people: People) -> dict[str, Any]:
+    """What was found last, if it may still be shown, else why there is nothing. Asks for the job where it's needed."""
+    who, what = _fingerprint(db, blend)
+    kept = _kept(blend, who)
+    if kept is None and people.contributing < 2:
+        return {"reason": "few_people", "counted": None, "waiting": False}
+    open_ = blend.status in jobs.OPEN_BLEND
+    if open_ and (kept is None or kept.get("what") != what):
+        _ask(db, blend)
+    if kept is None:
+        return {"reason": "waiting" if open_ else "closed", "counted": None, "waiting": open_}
+    found: dict[str, Any] = kept["found"]
     return found
 
 
@@ -484,7 +528,7 @@ def shared(db: Session, blend: Blend, viewer: User, *, people: People | None = N
     from sonara.services.blend.naming import people as load_people
 
     people = people if people is not None else load_people(db, blend, viewer)
-    found = prepare(db, blend)
+    found = _ready(db, blend, people)
     answer: dict[str, Any] = {
         "participants": people.contributing,
         "counted": found["counted"],

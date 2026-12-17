@@ -130,6 +130,55 @@ def test_only_what_changed_is_built_again(
     assert profile.refresh(db, utcnow() + profile.PLAYS_AGAIN + timedelta(minutes=1)) >= 1
 
 
+def test_what_modules_know_counts_and_is_noticed_once(
+    db: Session, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Modules are asked by the job only; the hourly check compares with what they knew then."""
+    from sqlalchemy import text
+
+    from sonara.services.blend.extensions import Answer
+
+    _, ana, _, _ = _duo(db)
+    ensure(db, dispatched, ana)
+    plain = rows(db, ana)[PLAIN]
+    before, built_at, confidence = dict(plain.data or {}), plain.built_at, plain.confidence
+    jazz = h.genre(db, "Jazz")
+    bebop, zed = h.genre(db, "Bebop thing", jazz), h.make_artist(db, "Zed")
+    db.commit()
+    knows: list[Answer] = [Answer("m:p", "Elsewhere", {"artists": {str(zed.id): 1.0}, "genres": {str(bebop.id): 1.0},
+                                                       "decades": {"1950": 1.0}, "languages": {"fr": 1.0}, "moods": {"calm": 1.0}}),
+                           Answer("n:p", "Broken", warning="module_failed:n:p")]  # fmt: skip
+    calm: list[bool] = []
+
+    def ask(session: Session, _: User) -> build.Given:
+        calm.append(session.scalar(text("SELECT pg_current_xact_id_if_assigned() IS NULL")) is True)
+        return build.from_modules(knows)
+
+    monkeypatch.setattr(profile, "asked_modules", ask)
+    taste.mark_stale(db, ana.id)
+    ensure(db, dispatched, ana)
+    row = rows(db, ana)[PLAIN]
+    found = TasteProfile.from_json(row.data or {})
+    assert calm == [True] and row.built_at != built_at and row.confidence == confidence
+    assert found.chosen.of("artists") == {str(zed.id): 1.0} and found.chosen.of("genres") == {
+        str(jazz.id): 1.0
+    }
+    assert found.chosen.of("subgenres") == {str(bebop.id): 1.0} and found.chosen.of("moods") == {"calm": 1.0}
+    assert found.chosen.of("decades") == {"1950": 1.0} and found.chosen.of("languages") == {"fr": 1.0}
+    assert found.window("now").of("artists") == TasteProfile.from_json(before).window("now").of("artists")
+    assert "module_failed" not in str(row.data)  # other participants see a profile's warnings
+
+    assert profile.refresh(db, utcnow()) == 0  # asks nobody and finds nothing to do
+    built_at = row.built_at
+    taste.mark_stale(db, ana.id)
+    ensure(db, dispatched, ana)
+    assert rows(db, ana)[PLAIN].built_at == built_at  # the same answer: nothing to build
+    knows.clear()
+    taste.mark_stale(db, ana.id)
+    ensure(db, dispatched, ana)
+    assert TasteProfile.from_json(rows(db, ana)[PLAIN].data or {}).chosen.of("artists") == {}
+
+
 def test_the_hourly_steps_are_registered() -> None:
     from sonara.services.blend import jobs
 

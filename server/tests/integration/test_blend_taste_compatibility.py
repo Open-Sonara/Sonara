@@ -8,13 +8,14 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import Blend, BlendCompatibility, BlendJob, User
+from sonara.models import Blend, BlendCompatibility, BlendJob, BlendMember, User
 from sonara.services import restrictions
 from sonara.services.blend import members, signals
+from sonara.services.blend.extensions import Answer
 from sonara.services.blend.taste import compatibility
 from sonara.services.blend.taste.document import GuestInput, GuestTrack
 from tests import blend_helpers as h
@@ -392,6 +393,60 @@ def test_a_long_history_has_fewer_points(db: Session, dispatched: Dispatched) ->
     weekly = compatibility.history(db, blend, today - timedelta(days=99), today)
     assert 14 <= len(weekly) <= 16 and weekly[-1].score == 0
     assert len(compatibility.history(db, blend, today - timedelta(days=30), today)) == 31
+
+
+def _scored(*pairs: tuple[BlendMember, BlendMember, int | None, dict[str, int | None]]) -> list[Answer]:
+    data = {"overall": 1, "categories": {}, "pairs": [{"members": (a.id, b.id), "overall": score, "categories": categories}
+                                                      for a, b, score, categories in pairs]}  # fmt: skip
+    return [Answer("bench:score", "Other scores", data)]
+
+
+def test_scores_of_a_module_count_while_everything_is_shared_as_it_was(
+    db: Session, dispatched: Dispatched, trio: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blend, ana, ben, cleo = trio["blend"], *trio["people"]
+    a, b, c = (h.member(db, blend, p) for p in (ana, ben, cleo))
+    before = _pair(db, trio, "ana", "ben")
+    own = before.score
+    _days_ago(db, blend, 1)
+    asked: list[bool] = []
+
+    def scores(session: Session, _: Blend) -> list[Answer]:
+        asked.append(session.scalar(text("SELECT pg_current_xact_id_if_assigned() IS NULL")) is True)
+        return _scored((b, a, 12, {"artists": 10}), (a, c, None, {}))
+
+    monkeypatch.setattr(compatibility, "asked_modules", scores)
+    compare(db, dispatched, blend)
+    assert asked == [True]  # nothing uncommitted, nothing locked
+    point = _pair(db, trio, "ana", "ben")
+    assert point.score == 12 != own and point.note == compatibility.NOTE_ALGORITHM
+    seen = _out(db, blend, ana)
+    ours, other = seen["pairs"][0], seen["pairs"][1]
+    artists = next(x for x in ours["categories"] if x["id"] == "artists")
+    assert (ours["score"], artists["score"]) == (12, 10)
+    assert artists["shared"]["items"]  # what they have in common is still true
+    assert other["score"] is None and other["reason"]["code"] == "too_little"  # it couldn't say
+    assert seen["compared"] == 3  # Ben and Cleo: not in its answer, so Sonara's own score
+    assert "bench" not in str(seen)
+
+    h.share(db, blend, ben, statistics=False)  # the module may have used it
+    pair = _out(db, blend, ana)["pairs"]
+    ours = next(p for p in pair if {"You", "Ben"} == {x["name"] for x in p["people"]})
+    assert ours["score"] is None and ours["reason"]["code"] == "changed"
+
+
+def test_a_module_that_fails_changes_nothing(
+    db: Session, dispatched: Dispatched, trio: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own = _pair(db, trio, "ana", "ben").score
+    failed = Answer("bench:score", "Other scores", warning="module_failed:bench:score")
+    monkeypatch.setattr(compatibility, "asked_modules", lambda *_: [failed])
+    compare(db, dispatched, trio["blend"])
+    assert _pair(db, trio, "ana", "ben").score == own
+    job = db.scalars(
+        select(BlendJob).where(BlendJob.kind == "compatibility").order_by(BlendJob.created_at.desc())
+    ).first()
+    assert job is not None and (job.result or {}).get("warnings") == ["module_failed:bench:score"]
 
 
 def test_deleting_a_blend_or_leaving_takes_the_points_along(db: Session, trio: dict[str, Any]) -> None:
