@@ -794,6 +794,11 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     from sonara.services.migrate import merges as migrate_merges
 
     migrate_merges.on_track_merge(db, source_id, target_id)  # Phase 38: source mappings, imported play counts
+    from sonara.services.blend import merges as blend_merges
+
+    blend_merges.on_track_merge(
+        db, source_id, target_id
+    )  # Phase 42: votes, vetoes, pins, playlists of Blends
     if imported:
         from sonara.services import privacy
 

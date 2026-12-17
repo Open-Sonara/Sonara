@@ -84,7 +84,7 @@ MAX_FILE = 4 * 1024 * 1024
 MAX_REQUIREMENTS = 20_000
 INLINE_ENTRIES = 300
 SET_KINDS = ("recording_set", "custom")
-HAND_SOURCES = ("user", "import", "rule", "flow", "module")
+HAND_SOURCES = ("user", "import", "rule", "flow", "module", "blend")
 _SIGNED = re.compile(r"[?&](x-amz-|signature=|sig=|token=|expires=|x-goog-|se=|sv=|key=)", re.IGNORECASE)
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 

@@ -1201,6 +1201,11 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
         from sonara.services.collections import missing as collection_missing
 
         collection_missing.on_tracks_imported(db, [audio.track_id])  # missing recordings it verifiably is
+        from sonara.services.blend import acquire as blend_acquire
+
+        blend_acquire.on_tracks_imported(
+            db, [audio.track_id]
+        )  # Phase 42: a worker looks whether a Blend waited
     own = db.get(Track, audio.track_id) if audio.track_id is not None else None
     own_title = (
         own.title if own is not None and not junk_title(own.title) else None

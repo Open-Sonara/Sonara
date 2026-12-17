@@ -12,6 +12,7 @@ new share get a notification (category ``collections``).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sqlalchemy import select
@@ -106,6 +107,51 @@ def set_shares(
         events.publish(db, collection, "collection.updated", {"change": "shared", "changed": ["shares"]})
         _notify_new(db, user, collection, [r for r in rows if r.user_id and (r.user_id, None) not in before])
     return shares(db, user, collection)
+
+
+def share_with_group(
+    db: Session, collection: Collection, wanted: Mapping[uuid.UUID, str], managed: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Keep a collection shared with a group that changes (the people in a Sonara Blend): ``wanted`` maps each person
+    to ``view`` or ``edit``; ``managed`` are the people earlier calls shared it with. Those of them who aren't wanted
+    anymore lose their share. Shares the owner made stay as they are, also for someone in the group. Returns who it is
+    shared with through the group now (the next call's ``managed``).
+
+    It also works on archived collections (people who left must lose their access), tells nobody, and adds no more than
+    :data:`MAX_SHARES` shares in all. The caller decides who may be in ``wanted``."""
+    db.execute(select(Collection.id).where(Collection.id == collection.id).with_for_update())
+    rows = list(db.scalars(select(CollectionShare).where(CollectionShare.collection_id == collection.id)
+                           .execution_options(populate_existing=True)))  # fmt: skip
+    by_person = {r.user_id: r for r in rows if r.user_id is not None}
+    before, now = set(managed), set()
+    count, changed = len(rows), False
+    for user_id in before - set(wanted):
+        share = by_person.pop(user_id, None)
+        if share is not None:
+            db.delete(share)
+            count, changed = count - 1, True
+    for user_id, level in sorted(wanted.items(), key=lambda item: str(item[0])):
+        if user_id == collection.owner_id or collection.scope == "system":
+            continue
+        share = by_person.get(user_id)
+        if share is None:
+            if count >= MAX_SHARES:
+                continue
+            db.add(CollectionShare(collection_id=collection.id, user_id=user_id, access=level))
+            count, changed = count + 1, True
+        elif user_id not in before:
+            continue  # the owner shared it with them
+        elif share.access != level:
+            share.access, changed = level, True
+        now.add(user_id)
+    if not changed:
+        return now
+    if collection.scope != "system":
+        collection.scope = "shared" if count else "personal"
+    db.flush()
+    history.record(db, collection, "shared", details={"people": len(now), "scope": collection.scope})
+    events.publish(db, collection, "collection.updated", {"change": "shared", "changed": ["shares"]})
+    return now
 
 
 def _notify_new(db: Session, user: User, collection: Collection, added: list[CollectionShare]) -> None:

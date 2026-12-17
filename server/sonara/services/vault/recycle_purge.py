@@ -234,10 +234,15 @@ _FILL_NAMES = """WITH names AS (
   FROM tracks t LEFT JOIN albums al ON al.id = t.album_id WHERE t.id = ANY(:ids))"""
 
 
+# Sonara Blend's rows that name a track (Phase 42): shown as a reference once it's gone
+_BLEND_ROWS = ("blend_entries", "blend_curated", "blend_suggestions", "blend_feedback", "blend_discoveries",
+               "blend_influence")  # fmt: skip
+
+
 def fill_snapshots(db: Session, track_ids: list[uuid.UUID]) -> None:
-    """Before these tracks are deleted for good: their plays and playlist slots keep the recording by name (VG10,
-    VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild (the plays are
-    keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
+    """Before these tracks are deleted for good: their plays, playlist slots and rows of Blends keep the recording by
+    name (VG10, VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild
+    (the plays are keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
     from sonara.services.timemachine import aggregates as timemachine_aggregates
 
     ids = list(dict.fromkeys(track_ids))
@@ -257,6 +262,12 @@ UPDATE playlist_entries p SET title_snapshot = coalesce(p.title_snapshot, n.titl
   artist_snapshot = coalesce(p.artist_snapshot, n.artist)
 FROM names n WHERE p.track_id = n.id AND (p.title_snapshot IS NULL OR p.artist_snapshot IS NULL)"""),
                    {"ids": chunk})  # fmt: skip
+        for table in _BLEND_ROWS:
+            db.execute(text(_FILL_NAMES + """
+UPDATE {table} b SET title = coalesce(b.title, n.title), artist = coalesce(b.artist, n.artist),
+  album = coalesce(b.album, n.album)
+FROM names n WHERE b.track_id = n.id AND (b.title IS NULL OR b.artist IS NULL OR b.album IS NULL)""".replace("{table}", table)),
+                       {"ids": chunk})  # fmt: skip
 
 
 def _fill_text(db: Session, track: Track) -> None:
