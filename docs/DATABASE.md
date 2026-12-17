@@ -1523,7 +1523,7 @@ Shared playlists from the music taste of several people, with their consent (see
 
 **`blend_notes`**: `member_id` (FK, cascade), `recording_key`, `text` (1000), timestamps. Unique (`blend_id`, `recording_key`, `member_id`).
 
-**`blend_discoveries`**: music new to every participant. Recording columns, `source` (`library` or a provider's name), `reason`, `sources`, `score`, `status` (`new`, `added`, `requested`, `available`, `rejected`), `first_shown_at`, `resolved_track_id` (no foreign key: the library track once it arrived), `missing_recording_id` (migration 0100, no foreign key: Collections' missing recording, once somebody asked for it), `everyone_liked_at`. Unique (`blend_id`, `recording_key`); partial index on `external_recording_id` for rows still waiting for a track.
+**`blend_discoveries`**: music new to every participant. Recording columns, `source` (`library` or a provider's name), `reason`, `sources`, `score`, `status` (`new`, `added`, `requested`, `available`, `rejected`), `first_shown_at`, `resolved_track_id` (no foreign key: the library track once it arrived), `missing_recording_id` (migration 0100, no foreign key: Collections' missing recording, once somebody asked for it), `everyone_liked_at`. Unique (`blend_id`, `recording_key`); partial index on `external_recording_id` for rows still waiting for a track. `sources.members` names whose taste a discovery was found for; when someone leaves or is removed they come out of it, and a discovery found for them alone that is still `new`, that nobody voted on and that not everyone liked is deleted.
 
 **Over time**
 

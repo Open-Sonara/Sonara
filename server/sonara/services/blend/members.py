@@ -41,6 +41,7 @@ from sonara.models import (
     BlendChallengePlay,
     BlendCompatibility,
     BlendCurated,
+    BlendDiscovery,
     BlendExclusion,
     BlendFeedback,
     BlendGuest,
@@ -143,8 +144,8 @@ def drop_derived(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID, *, sinc
 
 def clear(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID) -> int:
     """Delete everything in the Blend that is one person's own: votes, vetoes, exclusions, notes, answers to
-    challenges, suggestions nobody decided on, scores with others and influence. Returns how many rows went. The one
-    place that knows all these tables; running it again changes nothing."""
+    challenges, suggestions nobody decided on, scores with others, influence and the discoveries found for them alone.
+    Returns how many rows went. The one place that knows all these tables; running it again changes nothing."""
     gone = drop_derived(db, blend_id, member_id)
     for model in (BlendFeedback, BlendNote, BlendChallengePlay, BlendExclusion, BlendGuest):
         gone += _rows(db.execute(delete(model).where(model.member_id == member_id)))
@@ -155,6 +156,43 @@ def clear(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID) -> int:
             )
         )
     )
+    return gone + _found_for(db, blend_id, member_id)
+
+
+def _found_for(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID) -> int:
+    """Discoveries stop naming someone who is gone. One found for them alone (their artists, their genres) that nobody
+    did anything with goes, or their taste would go on filling the playlist after them: one somebody added, asked for,
+    turned down, liked or voted on stays the Blend's. Returns how many went."""
+    mine = str(member_id)
+    rows = db.scalars(
+        select(BlendDiscovery)
+        .where(BlendDiscovery.blend_id == blend_id, BlendDiscovery.sources["members"].contains([mine]))
+        .with_for_update()
+    ).all()
+    if not rows:
+        return 0
+    spoken = set(
+        db.scalars(
+            select(BlendFeedback.recording_key).where(
+                BlendFeedback.blend_id == blend_id,
+                BlendFeedback.recording_key.in_([r.recording_key for r in rows]),
+            )
+        )
+    )
+    gone = 0
+    for row in rows:
+        others = [m for m in row.sources.get("members") or [] if m != mine]
+        if (
+            not others
+            and row.status == "new"
+            and row.everyone_liked_at is None
+            and row.recording_key not in spoken
+        ):
+            db.delete(row)
+            gone += 1
+        else:
+            row.sources = {**row.sources, "members": others}
+    db.flush()
     return gone
 
 

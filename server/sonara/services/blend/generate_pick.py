@@ -128,7 +128,8 @@ class Picker:
         self.picks: list[Pick] = []
         self.pools: Counter[str] = Counter()
         self.versions: Versions = versions or (lambda c, pool: [c])
-        self._familiar = 0
+        self._turns: Counter[uuid.UUID | None] = Counter()  # picks made on each person's turn
+        self._known: Counter[uuid.UUID | None] = Counter()  # of them music somebody knows
         self._kept = 0
         self._candidates = list(candidates)
         self._turn = 0
@@ -146,7 +147,6 @@ class Picker:
         self.tally.add(pick.candidate.parts)
         self.picks.append(pick)
         self._kept += pick.candidate.current
-        self._familiar += pick.candidate.known
         if pick.pool is not None:
             self.pools[pick.pool] += 1
 
@@ -213,23 +213,28 @@ class Picker:
 
     def _one(self, queues: _Queues, member_id: uuid.UUID | None, allowed: int | None) -> bool:
         """One pick for this person. False: there is nothing left for them."""
-        for familiar in self._classes():
+        for familiar in self._classes(member_id):
             for pool in self._pools(queues, familiar):
                 while (candidate := queues.next(member_id, pool, familiar)) is not None:
                     if candidate.current and allowed is not None and self._kept >= allowed:
                         continue  # (a later round may take it)
                     if self._accept(candidate, pool):
+                        self._turns[member_id] += 1
+                        self._known[member_id] += candidate.known
                         return True
         return False
 
-    def _classes(self) -> tuple[bool, ...]:
-        """Music somebody knows or not, whichever is further behind first; at 0 and 100 percent only one of them."""
+    def _classes(self, member_id: uuid.UUID | None) -> tuple[bool, ...]:
+        """Music somebody knows or not, whichever is further behind first in this person's picks (counted over the whole
+        playlist, a person whose turns came at the wrong moments got only one kind), rounded to the nearest track so
+        the parts add up to the playlist's; at 0 and 100 percent only one."""
         part = self.strategy.familiarity
         if part >= 1:
             return (True,)
         if part <= 0:
             return (False,)
-        return (True, False) if self._familiar < part * (len(self.picks) + 1) else (False, True)
+        behind = self._known[member_id] + 0.5 <= part * (self._turns[member_id] + 1)
+        return (True, False) if behind else (False, True)
 
     def _pools(self, queues: _Queues, familiar: bool) -> list[str]:
         """The pools of one kind, the one furthest behind its part first."""

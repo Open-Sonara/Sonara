@@ -4736,6 +4736,8 @@ Sonara Blend (Phase 42) makes shared playlists from the music taste of several p
 }
 ```
 
+`rules.familiarity` holds for each person's part of the playlist: of the tracks picked for someone, that share is music somebody in the Blend knows (where there is enough), so a newcomer's or a guest's own favorites come in too.
+
 The settings a module's extension was given (`rules.extensions[].config`) are shown only to people with `configure`.
 
 ### Your Blend preferences
@@ -4923,7 +4925,7 @@ Playlists are made by the job `generate`: at once when someone joins, after chan
 **Joining and leaving**
 
 - `POST /blends/{id}/join` `{ consent_version, choices, token?, viewer? (false) }` → BlendDetail. Without `token` the invitation addressed to you is used. `choices` as in [Consent](#blends--librarystream): every switch, `anonymous`, `history_from?` (a day up to today: only your listening from then on counts). `viewer: true`: you only listen along and nothing about you is used, whatever `choices` says. 404 `not_found` when nobody invited you (the same as for a Blend that doesn't exist), 404 `blend_invitation_invalid`, 409 `blend_consent_required` (`details.consent_version`: the Blend asks for something else by now, look again), 409 `blend_full`, 409 `conflict` (you're in it). The last place goes to one person, and a link for one lets one person in. Audited (`blend.join`).
-- `POST /blends/{id}/leave` `{ keep_playlist? (true: your kept copy stays as an ordinary playlist), remove_tracks? (false: tracks you added stay, without your name) }` → 204, also in an archived Blend. At once deleted: your votes, vetoes, exclusions, notes, answers to challenges, suggestions nobody decided on, your scores with others, what you took up or brought to others, your switches, your notifications about this Blend, your open invitations to others, and your taste profile when no other Blend uses it. The owner gets 409 `blend_owner_must_transfer`. Joining again starts anew. Audited (`blend.leave`).
+- `POST /blends/{id}/leave` `{ keep_playlist? (true: your kept copy stays as an ordinary playlist), remove_tracks? (false: tracks you added stay, without your name) }` → 204, also in an archived Blend. At once deleted: your votes, vetoes, exclusions, notes, answers to challenges, suggestions nobody decided on, your scores with others, what you took up or brought to others, your switches, your notifications about this Blend, your open invitations to others, discoveries found for your taste alone that are still new and nobody voted on (others stop naming you), and your taste profile when no other Blend uses it. The owner gets 409 `blend_owner_must_transfer`. Joining again starts anew. Audited (`blend.leave`).
 
 **My privacy** is always your own; nobody else can read or change it, whatever their role.
 
