@@ -13,7 +13,7 @@ from sonara.core.errors import NotFound
 from sonara.models import BlendMember, User
 from sonara.schemas.blend_automation import BlendDigestIn, BlendNotificationsIn
 from sonara.services import notifications
-from sonara.services.blend import access, notify
+from sonara.services.blend import access, extensions, notify
 
 router = blends_router()
 
@@ -33,6 +33,13 @@ def blends_digest_set(body: BlendDigestIn, db: DB, user: BlendUser) -> dict[str,
     once; while digests are off on the server, everything does."""
     notifications.set_frequency(db, user, notify.CATEGORY, body.frequency)
     return notify.digest_choice(db, user)
+
+
+@router.get("/extensions")
+def blends_extensions(db: DB, user: BlendUser) -> dict[str, Any]:
+    """What enabled modules offer for Blends. Those of the kind ``taste_profile`` are ``personal``: you turn them on for
+    yourself (``modules`` in your Blend preferences; ``on``), everything else is chosen in a Blend's settings."""
+    return extensions.listing(db, user)
 
 
 # --- one Blend ------------------------------------------------------------------------------------------------------
@@ -61,3 +68,11 @@ def blend_notifications_set(
     member = _mine(db, user, blend_id)
     notify.choose(db, member, muted=body.muted, kinds=body.kinds)
     return notify.choices(db, member)
+
+
+@router.get("/{blend_id}/extensions")
+def blend_extensions(blend_id: uuid.UUID, db: DB, user: BlendUser) -> dict[str, Any]:
+    """The extensions this Blend uses, whether each can be used now, and whether Sonara's own way was used instead for
+    the playlist as it is (``failed``). Settings and reasons only for people who may configure the Blend."""
+    blend, granted = access.get_blend(db, user, blend_id, "view")
+    return extensions.used(db, blend, configure=granted.configure)

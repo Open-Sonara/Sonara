@@ -700,7 +700,7 @@ Playlists made from the taste of several people on one server, with what each of
 | 42bv: voting and curation — votes, vetoes, exclusions, suggestions, added and pinned tracks, notes | ⬜ | |
 | 42bx: experience — plays from a Blend, statistics, influence, milestones, history and reconstructions, recaps, challenges | ⬜ | |
 | 42bl: library — linked collections, getting discoveries, artwork, Vault | ⬜ | |
-| 42ba: automation — notifications and digests, Flow nodes and templates, module extensions | ⬜ | |
+| 42ba: automation — notifications (fourteen kinds in each reader's own words, choices per Blend and muting, digests of one notification per Blend and day or week (server setting `digest_frequency`), Blends that end soon, names taken out of sent notifications when someone leaves or turns `attribution` off; `GET/PUT /blends/{id}/notifications`, `/blends/digest`), Sonara Flow (the entities `blend` and `blend_track` with 19 fields, the field type `blend`, eleven `action.blend.*` nodes checked against the owner's role when they run, five workflow templates for Sonara-Templates), module extensions (manifest section `blend_extensions`, permission `blend:extend`, eight kinds asked from jobs with references instead of people and recordings, strict answers, Sonara's own way and a warning when a module fails, taste profiles each person turns on for themselves; `GET /blends/extensions`, `/blends/{id}/extensions`) | ✅ | The jobs that ask the extensions are other parts of this phase |
 | 42w1: website — the center, creating and joining, participants, privacy, settings | ⬜ | |
 | 42w2: website — playlist, votes and suggestions, discoveries, collections, artwork | ⬜ | |
 | 42w3: website — compatibility, history and recaps, challenges, my taste | ⬜ | |

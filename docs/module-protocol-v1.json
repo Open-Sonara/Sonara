@@ -186,6 +186,11 @@
       "description": "Act as a migration adapter (the manifest's migration_adapters): Sonara Migration sends a migration source's settings, credentials included, with each migration call and imports the records it returns, one way into Sonara, after a person approved a preview.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "blend:extend": {
+      "description": "Take part in Sonara Blend (the manifest's blend_extensions) where a Blend's owner or administrator chooses it: Sonara sends the musical taste, as proportions without names, recordings or numbers of plays, of the participants who allow extensions. Extensions of one person's taste profile are asked only for people who turned the module on for themselves.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -2350,6 +2355,346 @@
     "bundle_only": "only Sonara bundles carry these categories: a module adapter declares them unsupported",
     "secrets": "config_schema fields with secret: true are kept encrypted with the source's credential and sent only in these calls; never logged, returned or exported",
     "privacy": "listening history and personal data are read only for the person who owns the source (or the people an administrator mapped); nothing is written back to the source"
+  },
+  "blend_extensions": {
+    "needs": "blend:extend",
+    "version": 1,
+    "keys": [
+      "key",
+      "kind",
+      "label",
+      "description",
+      "fields",
+      "timeout_ms"
+    ],
+    "key_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "field_types": [
+      "string",
+      "integer",
+      "number",
+      "boolean"
+    ],
+    "max_extensions": 16,
+    "max_fields": 10,
+    "timeout_ms": {
+      "minimum": 500,
+      "maximum": 10000,
+      "default": 5000
+    },
+    "path": "/sonara/v1/blend/{key}/{operation}",
+    "request_fields": [
+      "version",
+      "kind",
+      "blend",
+      "config"
+    ],
+    "blend_fields": [
+      "type",
+      "mode"
+    ],
+    "one_per_blend": [
+      "compatibility",
+      "strategy",
+      "voting",
+      "artwork"
+    ],
+    "kinds": {
+      "compatibility": {
+        "operation": "score",
+        "request": [
+          "participants"
+        ],
+        "response": [
+          "overall",
+          "categories",
+          "pairs"
+        ],
+        "pair_fields": [
+          "members",
+          "overall",
+          "categories"
+        ],
+        "categories": [
+          "artists",
+          "tracks",
+          "genres",
+          "subgenres",
+          "eras",
+          "sound",
+          "languages",
+          "habits",
+          "recordings",
+          "discovery"
+        ],
+        "scores": "0 to 100; null: not enough to say"
+      },
+      "taste_profile": {
+        "operation": "profile",
+        "request": [],
+        "response": [
+          "artists",
+          "genres",
+          "decades",
+          "languages",
+          "moods"
+        ],
+        "request_fields": [
+          "version",
+          "kind"
+        ],
+        "item_fields": [
+          "id",
+          "musicbrainz_id",
+          "name",
+          "weight"
+        ],
+        "personal": true,
+        "header": "X-Sonara-User: the person's id, only of people who turned the module on for themselves",
+        "fields": "none in the manifest: a person's settings belong in the module's own settings panel"
+      },
+      "strategy": {
+        "operation": "rank",
+        "request": [
+          "participants",
+          "recordings",
+          "length"
+        ],
+        "response": [
+          "scores"
+        ],
+        "scores": "recording ref: 0 to 1; a recording left out counts as 0"
+      },
+      "rule": {
+        "operation": "filter",
+        "request": [
+          "recordings",
+          "length"
+        ],
+        "response": [
+          "exclude"
+        ]
+      },
+      "voting": {
+        "operation": "decide",
+        "request": [
+          "recordings",
+          "voters"
+        ],
+        "response": [
+          "keep"
+        ],
+        "recording_fields": [
+          "ref",
+          "counts"
+        ],
+        "votes": [
+          "like",
+          "love",
+          "dislike",
+          "skip",
+          "more",
+          "less",
+          "veto",
+          "approve",
+          "reject"
+        ],
+        "keep": "recording ref: true or false; recordings left out follow the Blend's own rule",
+        "counted": "only votes of participants who allow extensions; the others' go through the Blend's own rule, and a track stays when both agree"
+      },
+      "statistics": {
+        "operation": "cards",
+        "request": [
+          "participants"
+        ],
+        "response": [
+          "cards"
+        ],
+        "card_fields": [
+          "label",
+          "value",
+          "detail",
+          "member"
+        ],
+        "max_cards": 12
+      },
+      "challenge": {
+        "operation": "questions",
+        "request": [
+          "participants",
+          "recordings",
+          "count"
+        ],
+        "response": [
+          "questions"
+        ],
+        "question_fields": [
+          "prompt",
+          "options",
+          "correct",
+          "explanation"
+        ],
+        "option": "one of text, member (a ref) and recording (a ref)",
+        "max_options": 6,
+        "max_questions": 20
+      },
+      "artwork": {
+        "operation": "draw",
+        "request": [
+          "participants",
+          "size",
+          "colors"
+        ],
+        "response": [
+          "png"
+        ],
+        "png": "base64 of a square PNG; Sonara draws it again and keeps the pixels only",
+        "size": {
+          "minimum": 256,
+          "maximum": 2048
+        },
+        "max_json_response_bytes": 1000000
+      }
+    },
+    "recordings": {
+      "fields": [
+        "ref",
+        "artist",
+        "genres",
+        "decade",
+        "language",
+        "version_type",
+        "in_library",
+        "sound",
+        "weights"
+      ],
+      "max": 500
+    },
+    "participants": {
+      "fields": [
+        "ref",
+        "confidence",
+        "artists",
+        "albums",
+        "genres",
+        "subgenres",
+        "decades",
+        "languages",
+        "moods",
+        "keys",
+        "version_types",
+        "recordings",
+        "sound",
+        "habits"
+      ],
+      "parts": {
+        "compatibility": [
+          "artists",
+          "albums",
+          "genres",
+          "subgenres",
+          "decades",
+          "languages",
+          "moods",
+          "keys",
+          "version_types",
+          "recordings",
+          "sound",
+          "habits"
+        ],
+        "strategy": [
+          "artists",
+          "albums",
+          "genres",
+          "subgenres",
+          "decades",
+          "languages",
+          "moods",
+          "keys",
+          "version_types",
+          "sound",
+          "habits"
+        ],
+        "rule": [],
+        "voting": [],
+        "statistics": [
+          "artists",
+          "albums",
+          "genres",
+          "subgenres",
+          "decades",
+          "languages",
+          "moods",
+          "keys",
+          "version_types",
+          "sound",
+          "habits"
+        ],
+        "challenge": [
+          "artists",
+          "albums",
+          "genres",
+          "subgenres",
+          "decades",
+          "languages",
+          "moods",
+          "keys",
+          "version_types",
+          "recordings",
+          "sound"
+        ],
+        "artwork": [
+          "genres",
+          "subgenres",
+          "decades",
+          "languages",
+          "moods",
+          "sound"
+        ]
+      },
+      "top": {
+        "artists": 100,
+        "albums": 50,
+        "genres": 30,
+        "subgenres": 50,
+        "decades": 15,
+        "languages": 15,
+        "moods": 30,
+        "keys": 24,
+        "version_types": 20,
+        "recordings": 200
+      },
+      "switches": {
+        "compatibility": [
+          "modules",
+          "compatibility"
+        ],
+        "strategy": [
+          "modules"
+        ],
+        "rule": [
+          "modules"
+        ],
+        "voting": [
+          "modules"
+        ],
+        "statistics": [
+          "modules",
+          "statistics"
+        ],
+        "challenge": [
+          "modules",
+          "attribution",
+          "statistics"
+        ],
+        "artwork": [
+          "modules"
+        ]
+      }
+    },
+    "max_json_response_bytes": 300000,
+    "refs": "m1 (people), r1 (recordings), a1 (artists) and b1 (albums) mean something in one request only",
+    "failure": "no answer in time, an error or an answer that doesn't fit: nothing of it is used, Sonara uses its own way and the Blend shows that the extension didn't answer",
+    "privacy": "only participants who allow extensions are sent, and only what their other choices allow; no names, accounts, roles, titles or numbers of plays, and not which Blend it is"
   },
   "block_types": [
     "heading",

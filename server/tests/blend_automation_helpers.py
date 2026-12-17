@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import hmac
+import json
+import socket
 import uuid
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from sonara.core import outbound
+from sonara.core.crypto import encrypt_secret
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Blend,
@@ -23,11 +29,14 @@ from sonara.models import (
     BlendSnapshot,
     BlendSuggestion,
     ExternalRecording,
+    Module,
+    ModulePermission,
     Notification,
     Track,
     User,
 )
 from sonara.services.blend import access, curation, jobs, service, signals, voting
+from sonara.services.modules import client
 from tests import blend_helpers as h
 
 
@@ -168,3 +177,94 @@ def generates(monkeypatch: pytest.MonkeyPatch, *tracks: Track) -> list[uuid.UUID
     jobs.load_modules()
     monkeypatch.setitem(jobs._handlers, "generate", run)
     return made
+
+
+# --- module extensions ----------------------------------------------------------------------------------------------
+
+MODULE_ID = "community.example.blender"
+
+
+class FakeBlendModule:
+    """A module with Blend extensions behind fake DNS. It checks every signature, keeps every request (``calls``: path,
+    body, user) and answers with ``answers[key]``: an object, a function of the request body, a status code, or an
+    exception to raise."""
+
+    def __init__(self) -> None:
+        self.secret = "s" * 40
+        self.calls: list[dict[str, Any]] = []
+        self.answers: dict[str, Any] = {}
+
+    def resolve(self, host: str, port: int, **_: Any) -> list[Any]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.18.0.9", port))]
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        body = json.loads(request.content) if request.content else {}
+        if path == "/sonara/v1/activate":
+            self.secret = body["secret"]
+        expected = client.signature(self.secret, request.headers["x-sonara-timestamp"], request.method, path,
+                                    request.content)  # fmt: skip
+        assert hmac.compare_digest(expected, request.headers["x-sonara-signature"]), "bad signature"
+        if not path.startswith("/sonara/v1/blend/"):
+            return httpx.Response(200, json={"status": "ok"})
+        key = path.split("/")[4]
+        self.calls.append({"path": path, "body": body, "user": request.headers.get("x-sonara-user"),
+                           "raw": request.content.decode(), "headers": dict(request.headers)})  # fmt: skip
+        answer = self.answers.get(key, {})
+        if callable(answer):
+            answer = answer(body)
+        if isinstance(answer, Exception):
+            raise answer
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={"error": "down"})
+        if isinstance(answer, bytes):
+            return httpx.Response(200, content=answer)
+        return httpx.Response(200, json=answer)
+
+
+@pytest.fixture
+def blender(monkeypatch: pytest.MonkeyPatch) -> FakeBlendModule:
+    fake = FakeBlendModule()
+    monkeypatch.setattr(outbound, "resolver", fake.resolve)
+    monkeypatch.setattr(outbound, "transport", httpx.MockTransport(fake.handle))
+    return fake
+
+
+def extension(kind: str, key: str | None = None, **spec: Any) -> dict[str, Any]:
+    key = key or f"my_{kind}"
+    return {
+        "key": key,
+        "kind": kind,
+        "label": f"My {kind}",
+        "description": "",
+        "fields": {},
+        "timeout_ms": 2000,
+        **spec,
+    }
+
+
+def install(db: Session, *specs: dict[str, Any], module_id: str = MODULE_ID, status: str = "enabled",
+            granted: bool = True, secret: str = "s" * 40) -> Module:  # fmt: skip
+    """An installed module with these Blend extensions, as reviewing and enabling it would leave it."""
+    module = Module(id=module_id, name="Blender", version="1.0.0", sonara_api_version="1", minimum_sonara_version="1.14.0",
+                    runtime="container", entrypoint="http://blender:8080", status=status,
+                    manifest={"blend_extensions": list(specs)}, secret_encrypted=encrypt_secret(secret))  # fmt: skip
+    db.add(module)
+    db.flush()
+    db.add(
+        ModulePermission(
+            module_id=module_id, permission="blend:extend", status="granted" if granted else "denied"
+        )
+    )
+    db.commit()
+    return module
+
+
+def choose(
+    db: Session, blend: Blend, *choices: tuple[str, dict[str, Any]] | str, module_id: str = MODULE_ID
+) -> None:
+    """Let the Blend use these extensions (by key, with settings), unchecked."""
+    chosen = [(c, {}) if isinstance(c, str) else c for c in choices]
+    blend.rules = {**blend.rules, "extensions": [
+        {"module_id": module_id, "key": key, "config": settings} for key, settings in chosen]}  # fmt: skip
+    db.commit()

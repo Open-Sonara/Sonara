@@ -22,6 +22,7 @@ from sonara.models import AuditLog, Blend, BlendConsent, BlendJob, User
 from sonara.services import api_keys
 from sonara.services.blend import jobs, registry, service
 from tests import blend_helpers as h
+from tests.blend_automation_helpers import extension, install
 from tests.helpers import ApiClient, complete_setup, login
 
 pytestmark = pytest.mark.integration
@@ -160,7 +161,7 @@ def test_the_servers_settings_act_at_once(trio: dict[str, Any]) -> None:
 def test_settings_name_what_they_are_about(trio: dict[str, Any], db: Session) -> None:
     ska = h.genre(db, "Ska")
     artist = h.make_artist(db, "Loud Band")
-    db.commit()
+    install(db, extension("rule", "k", fields={"token": {"type": "string", "title": "Token"}}), module_id="m")
     rules = {"content": {"genres": {"exclude": [str(ska.id)]}, "artists_exclude": [str(artist.id)]},
              "extensions": [{"module_id": "m", "key": "k", "config": {"token": "s3cret"}}]}  # fmt: skip
     body = _ok(trio["api"]["ana"].patch(trio["url"], json={"settings": {"rules": rules}}))

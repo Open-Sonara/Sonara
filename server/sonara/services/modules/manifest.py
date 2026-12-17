@@ -101,6 +101,10 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "migration:adapter": ("Act as a migration adapter (the manifest's migration_adapters): Sonara Migration sends a "
                           "migration source's settings, credentials included, with each migration call and imports "
                           "the records it returns, one way into Sonara, after a person approved a preview.", (), ()),
+    "blend:extend": ("Take part in Sonara Blend (the manifest's blend_extensions) where a Blend's owner or administrator "
+                     "chooses it: Sonara sends the musical taste, as proportions without names, recordings or numbers of "
+                     "plays, of the participants who allow extensions. Extensions of one person's taste profile are asked "
+                     "only for people who turned the module on for themselves.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
 MODULE_ONLY_SCOPES = ("analysis:write", "automation:events", "versions:write")
@@ -424,6 +428,18 @@ MIGRATION_OPERATIONS = ("test", "capabilities", "users", "records")
 MAX_MIGRATION_ADAPTERS, MAX_MIGRATION_LIMITATIONS = 10, 20
 MIGRATION_ADAPTER_MAX = 160  # "module:<module id>:<key>" fits migration_sources.adapter
 WATCH_INTERVAL_MINUTES = (60, 10_080, 360)  # minimum, maximum, default
+# Sonara Blend (Phase 42): the manifest's "blend_extensions", what the module adds to Blends (permission blend:extend).
+# Sonara calls POST /sonara/v1/blend/<key>/<operation>, signed, from background jobs only; each kind has one operation.
+# What is sent and what may come back: services/blend/extensions.py.
+BLEND_PERMISSION = "blend:extend"
+BLEND_EXTENSION_KEY = r"^[a-z][a-z0-9_]{1,31}$"
+BLEND_EXTENSION_KEYS = ("key", "kind", "label", "description", "fields", "timeout_ms")
+BLEND_KINDS: dict[str, str] = {
+    "compatibility": "score", "taste_profile": "profile", "strategy": "rank", "rule": "filter", "voting": "decide",
+    "statistics": "cards", "challenge": "questions", "artwork": "draw",
+}  # fmt: skip
+BLEND_TIMEOUT_MS = (500, 10_000, 5_000)  # minimum, maximum, default
+MAX_BLEND_EXTENSIONS, MAX_BLEND_EXTENSION_FIELDS = 16, 10
 
 
 class _Strict(BaseModel):
@@ -926,6 +942,38 @@ class MigrationAdapterSpec(_Strict):
         return value
 
 
+class BlendExtensionSpec(_Strict):
+    """Something the module adds to Blends (Sonara Blend): which part (``kind``), the form a Blend's owner fills in
+    (``fields``, like config_schema but never secret: they're kept with the Blend's settings) and how long Sonara waits for
+    an answer. A ``taste_profile`` has no fields: each person turns it on for themselves, and their settings belong in the
+    module's own settings panel."""
+
+    key: str = Field(pattern=BLEND_EXTENSION_KEY)
+    kind: Literal[
+        "compatibility", "taste_profile", "strategy", "rule", "voting", "statistics", "challenge", "artwork"
+    ]
+    label: str = Field(min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    fields: dict[str, ConfigField] = Field(default_factory=dict, max_length=MAX_BLEND_EXTENSION_FIELDS)
+    timeout_ms: int = Field(default=BLEND_TIMEOUT_MS[2], ge=BLEND_TIMEOUT_MS[0], le=BLEND_TIMEOUT_MS[1])
+
+    @field_validator("fields")
+    @classmethod
+    def _fields(cls, value: dict[str, ConfigField]) -> dict[str, ConfigField]:
+        for name, spec in value.items():
+            if not re.fullmatch(CONFIG_KEY, name):
+                raise ValueError(f"field {name!r}: lower case letters, digits and _")
+            if spec.secret:
+                raise ValueError(f"field {name!r}: a Blend's settings are never secret (use config_schema)")
+        return value
+
+    @model_validator(mode="after")
+    def _personal(self) -> BlendExtensionSpec:
+        if self.kind == "taste_profile" and self.fields:
+            raise ValueError("a taste_profile has no fields (people's settings belong in a settings panel)")
+        return self
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -974,6 +1022,9 @@ class Manifest(_Strict):
     migration_adapters: list[MigrationAdapterSpec] = Field(
         default_factory=list, max_length=MAX_MIGRATION_ADAPTERS
     )  # Phase 38
+    blend_extensions: list[BlendExtensionSpec] = Field(
+        default_factory=list, max_length=MAX_BLEND_EXTENSIONS
+    )  # Phase 42
 
     @field_validator("id")
     @classmethod
@@ -1056,7 +1107,21 @@ class Manifest(_Strict):
                 raise ValueError("version_types: a slug is used twice")
         self._watch_targets()
         self._migration_adapters()
+        self._blend_extensions()
         return self
+
+    def _blend_extensions(self) -> None:
+        """blend_extensions and the blend:extend permission go together; static modules can't have them."""
+        if not self.blend_extensions:
+            if BLEND_PERMISSION in self.permissions:
+                raise ValueError(f"permissions: {BLEND_PERMISSION} needs blend_extensions")
+            return
+        if self.runtime == "static":
+            raise ValueError("blend_extensions: a static module has no service to ask")
+        if BLEND_PERMISSION not in self.permissions:
+            raise ValueError(f"blend_extensions need the {BLEND_PERMISSION} permission")
+        if len({e.key for e in self.blend_extensions}) != len(self.blend_extensions):
+            raise ValueError("blend_extensions: a key is used twice")
 
     def _migration_adapters(self) -> None:
         """migration_adapters, the migration:adapter permission and the migration_integration capability go

@@ -593,10 +593,12 @@ def check(
     expires_at: datetime | None = None,
     now: datetime | None = None,
     only: set[str] | None = None,
+    before: BlendConfig | None = None,
 ) -> None:
-    """Raise ValidationFailed for what :func:`problems` finds and for genres, artists and version types this server
-    doesn't have. ``only``: just these parts (``{"rules", "voting"}``), so a genre that was deleted long ago doesn't keep
-    anyone from changing something else."""
+    """Raise ValidationFailed for what :func:`problems` finds and for genres, artists, version types and extensions this
+    server doesn't have. ``only``: just these parts (``{"rules", "voting"}``), so a genre that was deleted long ago doesn't
+    keep anyone from changing something else. ``before``: the settings until now (extensions that were chosen already and
+    don't change aren't checked again)."""
     found = problems(config, type_=type_, limits=settings(db), expires_at=expires_at, now=now)
     content = config.rules.content
     genres = {*content.genres.include, *content.genres.exclude}
@@ -620,6 +622,12 @@ def check(
             found.setdefault("rules.versions.exclude", []).append(
                 f"Unknown version type: {', '.join(unknown)}."
             )
+    if config.rules.extensions:
+        from sonara.services.blend import extensions
+
+        found.update(
+            extensions.problems(db, config.rules.extensions, before.rules.extensions if before else ())
+        )
     if only is not None:
         found = {name: messages for name, messages in found.items() if name.split(".", 1)[0] in only}
     if found:

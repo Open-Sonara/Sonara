@@ -123,6 +123,13 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> BlendPreferences
         db.flush()
     row.preferences = {**(row.preferences or {}), KEY: result.model_dump(mode="json")}
     db.flush()
+    if sorted(result.modules) != sorted(
+        current["modules"]
+    ):  # what a module said about them comes or goes with it
+        from sonara.services.blend import taste
+
+        taste.mark_stale(db, user.id)
+        taste.ensure(db, [user.id])
     return result
 
 

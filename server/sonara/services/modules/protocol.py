@@ -423,6 +423,10 @@ def describe() -> dict[str, Any]:
         # with the source's settings and secret fields; records are turned into Sonara's normalized records (text
         # cleaned, unknown fields dropped); a record that doesn't fit is an item failure, never a job failure.
         "migration_adapters": _migration_adapters(),
+        # Sonara Blend (Phase 42): what a module adds to Blends (manifest "blend_extensions"; permission blend:extend).
+        # Sonara calls POST /sonara/v1/blend/<key>/<operation> from background jobs, with references instead of people
+        # and recordings; an answer that doesn't fit is dropped whole and Sonara's own way is used.
+        "blend_extensions": _blend_extensions(),
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),
         "theme_colors": sorted(mf.THEME_COLORS),
@@ -494,6 +498,86 @@ def _migration_adapters() -> dict[str, Any]:
         "only in these calls; never logged, returned or exported",
         "privacy": "listening history and personal data are read only for the person who owns the source (or the "
         "people an administrator mapped); nothing is written back to the source",
+    }  # fmt: skip
+
+
+def _blend_extensions() -> dict[str, Any]:
+    from sonara.services.blend import extensions as bx
+    from sonara.services.blend import registry
+
+    low, high, usual = mf.BLEND_TIMEOUT_MS
+    smallest, largest = bx.IMAGE_SIZES
+    kinds: dict[str, dict[str, Any]] = {
+        "compatibility": {
+            "request": ["participants"], "response": ["overall", "categories", "pairs"],
+            "pair_fields": ["members", "overall", "categories"], "categories": list(registry.COMPATIBILITY_CATEGORIES),
+            "scores": "0 to 100; null: not enough to say",
+        },
+        "strategy": {
+            "request": ["participants", "recordings", "length"], "response": ["scores"],
+            "scores": "recording ref: 0 to 1; a recording left out counts as 0",
+        },
+        "rule": {"request": ["recordings", "length"], "response": ["exclude"]},
+        "voting": {
+            "request": ["recordings", "voters"], "response": ["keep"], "recording_fields": ["ref", "counts"],
+            "votes": list(bx.VOTES),
+            "keep": "recording ref: true or false; recordings left out follow the Blend's own rule",
+            "counted": "only votes of participants who allow extensions; the others' go through the Blend's own rule, and "
+            "a track stays when both agree",
+        },
+        "statistics": {
+            "request": ["participants"], "response": ["cards"], "card_fields": ["label", "value", "detail", "member"],
+            "max_cards": bx.MAX_CARDS,
+        },
+        "challenge": {
+            "request": ["participants", "recordings", "count"], "response": ["questions"],
+            "question_fields": ["prompt", "options", "correct", "explanation"],
+            "option": "one of text, member (a ref) and recording (a ref)", "max_options": bx.MAX_OPTIONS,
+            "max_questions": bx.MAX_QUESTIONS,
+        },
+        "artwork": {
+            "request": ["participants", "size", "colors"], "response": ["png"],
+            "png": "base64 of a square PNG; Sonara draws it again and keeps the pixels only",
+            "size": {"minimum": smallest, "maximum": largest}, "max_json_response_bytes": bx.MAX_IMAGE_ANSWER_BYTES,
+        },
+        "taste_profile": {
+            "request": [], "response": ["artists", "genres", "decades", "languages", "moods"],
+            "request_fields": ["version", "kind"],
+            "item_fields": ["id", "musicbrainz_id", "name", "weight"], "personal": True,
+            "header": "X-Sonara-User: the person's id, only of people who turned the module on for themselves",
+            "fields": "none in the manifest: a person's settings belong in the module's own settings panel",
+        },
+    }  # fmt: skip
+    return {
+        "needs": mf.BLEND_PERMISSION,
+        "version": bx.VERSION,
+        "keys": list(mf.BLEND_EXTENSION_KEYS),
+        "key_pattern": mf.BLEND_EXTENSION_KEY,
+        "field_types": _literal(mf.ConfigField, "type"),
+        "max_extensions": mf.MAX_BLEND_EXTENSIONS,
+        "max_fields": mf.MAX_BLEND_EXTENSION_FIELDS,
+        "timeout_ms": {"minimum": low, "maximum": high, "default": usual},
+        "path": "/sonara/v1" + bx.PATH,
+        "request_fields": ["version", "kind", "blend", "config"],
+        "blend_fields": ["type", "mode"],
+        "one_per_blend": list(bx.SINGLE),
+        "kinds": {kind: {"operation": operation, **kinds[kind]} for kind, operation in mf.BLEND_KINDS.items()},
+        "recordings": {
+            "fields": ["ref", "artist", "genres", "decade", "language", "version_type", "in_library", "sound", "weights"],
+            "max": bx.MAX_CANDIDATES,
+        },
+        "participants": {
+            "fields": ["ref", "confidence", *bx.PARTS["compatibility"]],
+            "parts": {kind: list(parts) for kind, parts in bx.PARTS.items()},
+            "top": bx.TOP,
+            "switches": {kind: ["modules", *sorted(bx.NEEDS.get(kind, ()))] for kind in bx.PARTS},
+        },
+        "max_json_response_bytes": bx.MAX_ANSWER_BYTES,
+        "refs": "m1 (people), r1 (recordings), a1 (artists) and b1 (albums) mean something in one request only",
+        "failure": "no answer in time, an error or an answer that doesn't fit: nothing of it is used, Sonara uses its own "
+        "way and the Blend shows that the extension didn't answer",
+        "privacy": "only participants who allow extensions are sent, and only what their other choices allow; no names, "
+        "accounts, roles, titles or numbers of plays, and not which Blend it is",
     }  # fmt: skip
 
 
