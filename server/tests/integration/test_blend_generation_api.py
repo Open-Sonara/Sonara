@@ -37,7 +37,7 @@ from sonara.services.blend import (
     tick,
 )
 from tests import blend_helpers as h
-from tests.blend_generation_helpers import Desk, desk, external, fan, keys, scene
+from tests.blend_generation_helpers import external, fan, keys, scene
 from tests.blend_generation_helpers import generate as run
 from tests.helpers import ApiClient, login
 
@@ -49,12 +49,7 @@ RULES = {"length": {"unit": "tracks", "value": 12}, "artist_max": 4}
 
 
 @pytest.fixture
-def table(monkeypatch: pytest.MonkeyPatch) -> Desk:
-    return desk(monkeypatch)
-
-
-@pytest.fixture
-def trio(app: Any, db: Session, table: Desk) -> dict[str, Any]:
+def trio(app: Any, db: Session) -> dict[str, Any]:
     """Ana (owner), Ben and Cleo with a playlist of three: something all like, one of Ben's, one of Cleo's."""
     people = {n: h.make_user(db, n) for n in ("ana", "ben", "cleo", "dan")}
     blend = h.make_blend(

@@ -41,14 +41,14 @@ from sonara.services.blend import (
     registry,
     service,
     tick,
-    voting,
 )
-from sonara.services.blend.taste import analysis
 from tests import blend_helpers as h
-from tests.blend_generation_helpers import Desk, desk, fan, keys, pinned, scene
+from tests.blend_automation_helpers import FakeBlendModule, blender, choose, extension, install
+from tests.blend_generation_helpers import Desk, add, desk, fan, keys, scene, vote
 from tests.blend_generation_helpers import generate as run
 
 pytestmark = pytest.mark.integration
+__all__ = ["blender"]
 
 Dispatched = list[tuple[str, dict[str, Any]]]
 RULES = {"length": {"unit": "tracks", "value": 12}, "artist_max": 4}
@@ -56,11 +56,12 @@ RULES = {"length": {"unit": "tracks", "value": 12}, "artist_max": 4}
 
 @pytest.fixture
 def table(monkeypatch: pytest.MonkeyPatch) -> Desk:
+    """Only for the tests of waiting for profiles: everything else is the real code."""
     return desk(monkeypatch)
 
 
 @pytest.fixture
-def duo(db: Session, table: Desk) -> dict[str, Any]:
+def duo(db: Session) -> dict[str, Any]:
     ana, ben = h.make_user(db, "ana"), h.make_user(db, "ben")
     rock, rap = scene(db, "rock", artists=5, each=5), scene(db, "rap", artists=5, each=5)
     h.store_profile(db, ana, fan(rock))
@@ -143,32 +144,56 @@ def test_titles_are_kept_with_the_entries(db: Session, duo: dict[str, Any], disp
 
 
 def test_extensions_are_asked_before_anything_is_locked(
-    db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched
+    db: Session,
+    duo: dict[str, Any],
+    blender: FakeBlendModule,
+    dispatched: Dispatched,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A module may take seconds, and one that fails costs nobody their playlist (``desk`` refuses open changes)."""
+    """A module may take seconds, and one that fails costs nobody their playlist (``extensions.run`` refuses to talk to
+    one while anything is open)."""
     blend = duo["blend"]
-    blend.rules = {**(blend.rules or {}), "extensions": [{"module_id": "mood", "key": "late", "config": {}}]}
-    db.commit()
-    table.answers = {"strategy": [extensions.Answer("late", "Late hours", warning="module_failed:late")]}
+    install(db, extension("rule", "late"), extension("strategy", "calm"), extension("voting", "jury"))
+    choose(db, blend, "late", "calm", "jury")
+    h.share(db, blend, duo["ana"], modules=True)
+    blender.answers = {"late": {"exclude": []}, "calm": 503, "jury": {"keep": {}}}
+    asked, real = [], extensions.run
+
+    def spy(db: Session, blend: Blend, kind: str, payload: Any) -> Any:
+        asked.append(kind)
+        return real(db, blend, kind, payload)
+
+    monkeypatch.setattr(extensions, "run", spy)
     job = run(db, blend, dispatched)
-    assert job.status == "completed" and [kind for kind, _ in table.asked] == ["rule", "strategy"]
+    assert job.status == "completed", job.error
+    assert [kind for kind in asked if kind in ("voting", "rule", "strategy")] == [
+        "voting",
+        "rule",
+        "strategy",
+    ]
     shot = db.get_one(BlendSnapshot, blend.current_snapshot_id)
-    assert "module_failed:late" in {w["code"] for w in shot.warnings}
+    assert "module_failed:calm" in {w["code"] for w in shot.warnings}
+    assert {c["path"].split("/")[4] for c in blender.calls} >= {
+        "late",
+        "calm",
+    }  # (and the jury: no votes to send)
 
 
 def test_accounts_deleted_meanwhile(
-    db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+    db: Session, duo: dict[str, Any], dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A checkpoint makes a job read people again, and someone may be gone by then: nothing goes on using their row."""
     blend, rock = duo["blend"], duo["rock"]
     cleo = h.make_user(db, "cleo", role="restricted", hide_explicit=True)
     h.join(db, blend, cleo)
-    h.store_profile(db, cleo, fan(rock))
-    table.versions = {}
+    lives = []
     for artist in rock.artists:
         song = rock.tracks[artist.id][0]
-        live = h.song(db, f"{song.title} (Live)", artist=artist, genres=[rock.genre])
-        table.versions[h.work(db, song.title, song, live).id] = analysis.VersionChoice(live.id)
+        live = h.song(db, f"{song.title} (Live)", artist=artist, genres=[rock.genre], versions=["live"])
+        h.work(db, song.title, song, live)
+        lives.append(live)
+    for user in (duo["ana"], cleo):  # (they would rather hear these live: ``analysis.group_version``)
+        h.store_profile(db, user, fan(rock, mode="prefer_types", preferred_types=["live"]))
     blend.rules = {**(blend.rules or {}), "familiarity": 100}
     db.commit()
     checkpoint, lock, cleo_id = jobs.JobContext.checkpoint, jobs.JobContext.lock_blend, cleo.id
@@ -195,7 +220,7 @@ def test_accounts_deleted_meanwhile(
     monkeypatch.setattr(jobs.JobContext, "lock_blend", locked)
     job = run(db, blend, dispatched)
     assert job.status == "completed", job.error
-    assert {f"t:{v.track_id}" for v in table.versions.values()} & set(keys(entries(db, blend)))
+    assert {f"t:{live.id}" for live in lives} & set(keys(entries(db, blend)))
     searches = db.scalars(select(BlendJob).where(BlendJob.kind == "discover")).all()
     assert [j.status for j in searches] == ["completed"]
     preview = previews.start(db, blend, duo["ana"], {"mode": "comfort"})
@@ -232,17 +257,22 @@ def test_someone_leaves_meanwhile(
 
 
 def test_a_veto_meanwhile(
-    db: Session, duo: dict[str, Any], dispatched: Dispatched, table: Desk, monkeypatch: pytest.MonkeyPatch
+    db: Session, duo: dict[str, Any], dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    blend = duo["blend"]
-    wanted = [f"t:{t.id}" for t in duo["rock"].all]
+    """Votes are read again under the lock (``generate._still_wanted``): what was vetoed since the plan stays out."""
+    blend, ben_id = duo["blend"], duo["ben"].id
+    blend.voting = {**blend.voting, "rule": "any", "applies_to": "everything"}
+    db.commit()
+    tracks = [t.id for t in duo["rock"].all]
+    wanted = [f"t:{t}" for t in tracks]
 
     def veto(other: Session, row: Blend) -> None:
-        table.blocked = voting.Blocked(recordings=frozenset(wanted))
+        for track in tracks:
+            vote(other, row, other.get_one(User, ben_id), other.get_one(Track, track), "veto")
 
     _meanwhile(monkeypatch, blend.id, veto)
     job = run(db, blend, dispatched)
-    assert job.status == "completed"
+    assert job.status == "completed", job.error
     rows = entries(db, blend)
     assert rows and not set(keys(rows)) & set(wanted)
     assert (
@@ -250,6 +280,48 @@ def test_a_veto_meanwhile(
         == len(rows)
         == job.result["tracks"]
     )
+
+
+def test_a_voting_module_is_asked_once_and_holds_under_the_lock(
+    db: Session,
+    duo: dict[str, Any],
+    blender: FakeBlendModule,
+    dispatched: Dispatched,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What a voting extension said still holds when the playlist is stored (``generate._still_wanted``), without asking
+    it again; a vote that came in meanwhile from someone it doesn't speak for counts by the Blend's rule."""
+    blend, ana, ben = duo["blend"], duo["ana"], duo["ben"]
+    blend.voting = {**blend.voting, "rule": "majority", "applies_to": "everything", "open_days": 7}
+    blend.rules = {**(blend.rules or {}), "turnover": {"min": 0, "max": 0}, "no_repeat_days": 0}
+    db.commit()
+    music = [*duo["rock"].all[:6], *duo["rap"].all[:6]]
+    h.snapshot(db, blend, [h.entry(t) for t in music], at=utcnow() - timedelta(days=8))
+    kept, ben_id = music[0], ben.id
+    vote(db, blend, ana, kept, "reject")
+    vote(db, blend, ben, kept, "approve")
+    install(db, extension("voting", "jury"))
+    choose(db, blend, "jury")
+    h.share(db, blend, ana, modules=True)
+    blender.answers["jury"] = lambda body: {"keep": {r["ref"]: True for r in body["recordings"]}}
+    asked, real = [], extensions.run
+
+    def spy(db: Session, blend: Blend, kind: str, payload: Any) -> Any:
+        asked.append(kind)
+        return real(db, blend, kind, payload)
+
+    monkeypatch.setattr(extensions, "run", spy)
+    job = run(db, blend, dispatched)
+    assert job.status == "completed", job.error
+    assert f"t:{kept.id}" in keys(entries(db, blend)) and asked.count("voting") == 1
+
+    def rejects(other: Session, row: Blend) -> None:
+        vote(other, row, other.get_one(User, ben_id), other.get_one(Track, kept.id), "reject")
+
+    _meanwhile(monkeypatch, blend.id, rejects)
+    job = run(db, blend, dispatched)
+    assert job.status == "completed", job.error
+    assert f"t:{kept.id}" not in keys(entries(db, blend)) and asked.count("voting") == 2
 
 
 def test_taken_out_meanwhile(
@@ -269,20 +341,23 @@ def test_taken_out_meanwhile(
 
 
 def test_something_added_meanwhile(
-    db: Session, duo: dict[str, Any], dispatched: Dispatched, table: Desk, monkeypatch: pytest.MonkeyPatch
+    db: Session, duo: dict[str, Any], dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    blend = duo["blend"]
-    song = h.song(db, "Just added")
+    """What someone adds while a playlist is made is in it (curation lines it up as the playlist comes in)."""
+    blend, ana_id, song_id = duo["blend"], duo["ana"].id, h.song(db, "Just added").id
 
-    def add(other: Session, row: Blend) -> None:
-        table.rows = [pinned(song, kind="added", position=0)]
+    def adds(other: Session, row: Blend) -> None:
+        add(other, row, other.get_one(User, ana_id), other.get_one(Track, song_id), position=0)
 
-    _meanwhile(monkeypatch, blend.id, add)
+    _meanwhile(monkeypatch, blend.id, adds)
     run(db, blend, dispatched)
-    assert table.applied == [blend.id]
-    table.applied.clear()
+    rows = entries(db, blend)
+    assert rows[0].title == "Just added" and rows[0].section == "curated"
+    assert [r.title for r in rows].count("Just added") == 1
     run(db, blend, dispatched)
-    assert table.applied == [] and entries(db, blend)[0].title == "Just added"  # it knew already
+    assert [r.title for r in entries(db, blend)].count("Just added") == 1 and entries(db, blend)[
+        0
+    ].section == "curated"
 
 
 def test_cancelling(
@@ -524,7 +599,7 @@ def test_new_music_in_the_library(db: Session, duo: dict[str, Any], dispatched: 
     assert _tick(db, "generation.new_music") == 0  # the library is the same as then
 
 
-def test_the_first_playlist_brings_discoveries(db: Session, table: Desk, dispatched: Dispatched) -> None:
+def test_the_first_playlist_brings_discoveries(db: Session, dispatched: Dispatched) -> None:
     """The mode "discovery" has new music to choose from at once."""
     ana, ben = h.make_user(db, "ana"), h.make_user(db, "ben")
     rock = scene(db, "rock", artists=6, each=6)

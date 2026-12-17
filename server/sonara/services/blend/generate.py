@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import Blend, BlendEntry, BlendMember, BlendSnapshot
-from sonara.services.blend import config, curation, generate_plan, jobs, registry, service, taste, voting
+from sonara.services.blend import config, generate_plan, jobs, registry, service, taste, voting
 from sonara.services.blend.generate_filters import Filters
 from sonara.services.blend.jobs import JobContext
 from sonara.services.timemachine.strategies import seed_for
@@ -117,8 +117,7 @@ def _store(
 ) -> dict[str, Any]:
     """The plan as the Blend's playlist (its row is locked: nothing that matters changes anymore)."""
     db, now = ctx.db, utcnow()
-    decided = (curation.rows(db, blend), voting.blocked(db, blend))
-    rows = _still_wanted(db, blend, settings, plan, decided[1], now)
+    rows = _still_wanted(db, blend, settings, plan, now)
     if not rows:
         ctx.fail("No track fits this Blend's rules and can be played by the people in it.", code="no_tracks")
     for row in rows:
@@ -138,18 +137,18 @@ def _store(
         select(BlendMember).where(BlendMember.blend_id == blend.id, BlendMember.status == "active")
     ):
         member.taste_mark = plan.marks.get(member.id) or None
+    # (what people added, pinned, vetoed or left out meanwhile is put in line by ``curation`` on ``generated``)
     service.record_generated(db, blend, snapshot, job=ctx.job, tracks=len(rows), new_tracks=new, now=now)
-    if decided[0] != plan.hand:
-        curation.apply(db, blend)  # someone added or pinned something while this one was being made
     prune(db, blend, config.settings(db).snapshots_kept)
     return {"snapshot_id": str(snapshot.id), "tracks": len(rows), "new": new}
 
 
 def _still_wanted(
-    db: Session, blend: Blend, settings: config.BlendConfig, plan: generate_plan.Plan, blocked: voting.Blocked,
-    now: datetime,
-) -> list[generate_plan.Row]:  # fmt: skip
-    """The planned rows without what was vetoed, excluded or taken out by hand since the plan was made."""
+    db: Session, blend: Blend, settings: config.BlendConfig, plan: generate_plan.Plan, now: datetime
+) -> list[generate_plan.Row]:
+    """The planned rows without what was vetoed, excluded or taken out by hand since the plan was made. What a voting
+    extension decided holds for the generated part, without asking it again; what people added or pinned answers to
+    the Blend's own rule, as ``curation`` applies it."""
     removed = set(
         db.scalars(
             select(BlendEntry.recording_key).where(
@@ -160,13 +159,16 @@ def _still_wanted(
         else ()
     )
     by_hand = {r.key for r in plan.hand}
-    check = Filters(settings.rules, blocked, now)
+    plain = voting.blocked(db, blend)
+    held = plain if plan.votes is None else voting.blocked(db, blend, delegated=plan.votes)
+    checks = {False: Filters(settings.rules, held, now), True: Filters(settings.rules, plain, now)}
     out = []
     for row in plan.rows:
-        facts = plan.facts.get(row.key)
-        if row.key in removed and row.key not in by_hand:
+        facts, mine = plan.facts.get(row.key), row.key in by_hand
+        if row.key in removed and not mine:
             continue
-        if row.key in blocked.recordings or (facts is not None and check.content(facts) is not None):
+        check = checks[mine]
+        if row.key in check.blocked.recordings or (facts is not None and check.content(facts) is not None):
             continue
         out.append(row)
     return out

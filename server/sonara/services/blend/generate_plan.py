@@ -13,7 +13,7 @@ import hashlib
 import json
 import logging
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -25,13 +25,11 @@ from sqlalchemy.orm import Session
 
 from sonara.models import (
     Blend,
-    BlendCurated,
     BlendDiscovery,
     BlendEntry,
     BlendGuest,
     BlendMember,
     BlendSnapshot,
-    BlendSuggestion,
     Track,
     User,
 )
@@ -40,6 +38,8 @@ from sonara.services.blend import (
     access,
     config,
     curation,
+    extensions,
+    feedback,
     generate_extensions,
     generate_fairness,
     generate_order,
@@ -113,7 +113,7 @@ class Row:
 class Plan:
     """``participants``: for each contributing member the part of the playlist they should get (``weight``) and got
     (``share``). ``marks``: their taste as it was (``taste.marks``). ``hand``: what people had added and pinned when the
-    plan was made. ``facts``: what is known about its recordings."""
+    plan was made. ``facts``: what is known about its recordings. ``votes``: what a voting extension decided."""
 
     rows: list[Row] = field(default_factory=list)
     participants: list[dict[str, Any]] = field(default_factory=list)
@@ -125,6 +125,7 @@ class Plan:
     marks: dict[uuid.UUID, str] = field(default_factory=dict)
     hand: list[curation.CuratedRow] = field(default_factory=list)
     facts: dict[str, Facts] = field(default_factory=dict)
+    votes: voting.Delegated | None = None  # what a voting extension decided, held to again under the lock
 
 
 def needs_approval(settings: config.BlendConfig, what: str) -> bool:
@@ -197,7 +198,9 @@ class _Maker:
         self.tastes = taste.for_blend(db, blend, purpose="generation", today=self.now.date())
         self.voices = voices(self.tastes.values(), self.catalog)
         self.hand = curation.rows(db, blend)
-        self.blocked = voting.blocked(db, blend)
+        self.votes = self._ask_voting()
+        self.plain = voting.blocked(db, blend)  # what people added or pinned answers to the Blend's own rule
+        self.blocked = self.plain if self.votes is None else voting.blocked(db, blend, delegated=self.votes)
         if not self.tastes and not self.hand:
             raise Cannot("no_participants", "Nobody here shares what they like, so there's nothing to go by.")
         for t in self.tastes.values():
@@ -207,6 +210,7 @@ class _Maker:
         self.since = {self.catalog.canonical(e.recording_key): e.first_added_at for e in self.entries}
         self.strategy = self._strategy()
         self.filters = Filters(self.rules, self.blocked, self.now, away=self._away(), then=self._then())
+        self.by_rule = Filters(self.rules, self.plain, self.now)
         self.step(step="sources", percent=20)
 
         equal = self.strategy.equal
@@ -317,6 +321,22 @@ class _Maker:
         )  # fmt: skip
         return out
 
+    def _ask_voting(self) -> voting.Delegated | None:
+        """What a voting extension of the Blend decides from the votes (``voting.Delegated``), asked once with everything
+        committed and nothing locked. None: there is none, nobody it may hear about, or it failed (with a warning: the
+        Blend's own rule decides)."""
+        if not self.rules.extensions:
+            return None
+        found: voting.Delegated | None = None
+        for answer in extensions.run(
+            self.db, self.blend, "voting", voting.for_extension(self.db, self.blend)
+        ):
+            if answer.warning is not None:
+                self.warn(answer.warning)
+            elif found is None and answer.data is not None:
+                found = voting.delegated(self.db, answer.data)
+        return found
+
     def _ask_extensions(self, candidates: list[Candidate]) -> None:
         """What the Blend's extensions leave out and how they rate the rest. They may take seconds, so everything is
         committed first and nothing is locked."""
@@ -411,8 +431,10 @@ class _Maker:
     def _unapproved(self, candidate: Candidate, state: voting.VoteState) -> bool:
         """Where people vote on everything, a generated track stays while the vote is open and leaves with the next
         playlist unless it was approved."""
-        if state.state in ("approved", "open"):
-            return False
+        if state.state in ("approved", "open") or (
+            self.votes is not None and candidate.key in self.votes.kept
+        ):
+            return False  # (what a voting extension kept is settled by ``blocked``)
         since = self.since.get(candidate.key)
         return since is None or since + timedelta(days=self.settings.voting.open_days) <= self.now
 
@@ -424,45 +446,22 @@ class _Maker:
         return 1 - STALE_COST * min(1.0, days / STALE_DAYS)
 
     def _steering(self) -> Callable[[Facts], float]:
-        """ "More like this" and "less like this" move the artists and genres of the tracks they were said about. Only
-        ``voting`` knows which votes count by now, so it's asked about everything the Blend has shown."""
-        states = voting.state(self.db, self.blend, self._shown())
-        wishes = {k: (s.more - s.less) / max(1, s.eligible) for k, s in states.items() if s.more != s.less}
-        if not wishes:
+        """ "More like this" and "less like this" move the artists and genres of the tracks they were said about
+        (``feedback.steering``: the votes that count now, each person's voice once, also after the playlist they were
+        said in is gone)."""
+        said = feedback.steering(self.db, self.blend)
+        artists = {str(i): v for i, v in said.artists.items() if v}
+        genres = {str(i): v for i, v in said.genres.items() if v}
+        if not artists and not genres:
             return lambda facts: 1.0
-        self.catalog.load(sorted(wishes))
-        artists: defaultdict[str, float] = defaultdict(float)
-        genres: defaultdict[str, list[float]] = defaultdict(list)
-        # (one recording may have been shown under two keys, with the same votes)
-        for key, wish in sorted({self.catalog.canonical(k): w for k, w in wishes.items()}.items()):
-            facts = self.catalog.get(key)
-            if facts is None:
-                continue
-            for artist_id in facts.by:
-                artists[artist_id] += wish
-            for genre_id in facts.genres:
-                genres[genre_id].append(wish)
 
         def factor(facts: Facts) -> float:
             by = max((artists[a] for a in facts.by if a in artists), key=abs, default=0.0)
-            like = [sum(genres[g]) / len(genres[g]) for g in facts.genres if g in genres]
+            like = [genres[g] for g in facts.genres if g in genres]
             near = sum(like) / len(facts.genres) if like else 0.0
             return max(0.3, 1 + 0.4 * _between(by) + 0.25 * _between(near))
 
         return factor
-
-    def _shown(self) -> list[str]:
-        """Every recording of the Blend's playlists, discoveries, suggestions and additions."""
-        listed = (
-            select(BlendEntry.recording_key)
-            .join(BlendSnapshot, BlendSnapshot.id == BlendEntry.snapshot_id)
-            .where(BlendSnapshot.blend_id == self.blend.id)
-        )
-        others = [
-            select(table.recording_key).where(table.blend_id == self.blend.id)
-            for table in (BlendDiscovery, BlendSuggestion, BlendCurated)
-        ]
-        return sorted(self.db.scalars(listed.union(*others)))
 
     # --- picking ------------------------------------------------------------------------------------------------------
 
@@ -480,7 +479,7 @@ class _Maker:
             facts = self.catalog.get(row.key)
             key = self.catalog.canonical(row.key)
             if (
-                (facts is not None and self.filters.content(facts) is not None)
+                (facts is not None and self.by_rule.content(facts) is not None)
                 or key in limits.keys
                 or key in self.pins
             ):
@@ -640,6 +639,7 @@ class _Maker:
             marks={i: marks.mark(t) for i, t in self.tastes.items()},
             hand=self.hand,
             facts={r.key: f for r in rows if (f := self.catalog.get(r.key)) is not None},
+            votes=self.votes,
         )  # fmt: skip
 
     def _nothing(self) -> Cannot:
