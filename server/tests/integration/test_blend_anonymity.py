@@ -118,10 +118,7 @@ def _logged(caplog: pytest.LogCaptureFixture) -> Iterator[list[str]]:
 
 
 @pytest.fixture
-def apis(client: TestClient, app: Any, db: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    from sonara.services.blend.taste import profile
-
-    monkeypatch.setattr(profile, "own", lambda db, user: None)  # nobody has a taste profile yet (builder BT)
+def apis(client: TestClient, app: Any, db: Session) -> dict[str, Any]:
     complete_setup(client)
     people = {name: h.make_user(db, name) for name in NAMES}
     return {"app": app, "people": people,

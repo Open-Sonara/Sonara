@@ -28,13 +28,25 @@ from sonara.models import (
     User,
 )
 from sonara.services import accounts
-from sonara.services.blend import challenges, guests, influence, jobs, members, period, recaps, reconstruct
+from sonara.services.blend import (
+    access,
+    artwork,
+    challenges,
+    config,
+    cover,
+    guests,
+    influence,
+    jobs,
+    members,
+    period,
+    recaps,
+    reconstruct,
+)
 from sonara.services.blend.challenges import Wanted
 from sonara.services.blend.taste.document import GuestInput
 from tests import blend_experience_helpers as x
 from tests import blend_helpers as h
 from tests.blend_automation_helpers import FakeBlendModule, blender, choose, extension, install
-from tests.blend_people_helpers import neighbours
 
 __all__ = ["blender"]
 
@@ -54,11 +66,9 @@ def _answer(body: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.fixture
-def five(db: Session, blender: FakeBlendModule, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Ana (owner), Ben (who goes), Cleo, Dora (who left) and a guest (who goes). Everyone with an account played the same
+def five(db: Session, blender: FakeBlendModule) -> SimpleNamespace:
+    """Ana (owner), Ben (who goes), Cleo, Dora (who leaves before the cleanup) and a guest (who goes). Everyone with an account played the same
     tracks in 2019 and, from the Blend, last month."""
-    neighbours(monkeypatch)
-    h.guest_taste(monkeypatch)
     ana, ben, cleo, dora = (h.make_user(db, n) for n in ("ana", "ben", "cleo", "dora"))
     blend = x.make_blend(db, ana, ben, cleo, dora, age=100)
     rows = {u.username: h.member(db, blend, u) for u in (ana, ben, cleo, dora)}
@@ -133,21 +143,13 @@ def _stored(db: Session) -> str:
     return json.dumps(out, default=str)
 
 
-@pytest.mark.parametrize(
-    ("kind", "place"), [(k, n) for k, most in PLACES.items() for n in range(1, most + 1)]
-)
-def test_people_who_go_between_two_steps(
-    five: SimpleNamespace, db: Session, monkeypatch: pytest.MonkeyPatch, kind: str, place: int
-) -> None:
-    t = five
-    ben, guest = str(t.ids["ben"]), str(t.guest)
-    job = START[kind](t)
-    seen = 0
+def _between(monkeypatch: pytest.MonkeyPatch, t: SimpleNamespace, place: int) -> list[int]:
+    """Ben and the guest go at the ``place``-th commit or lock of the job. Returns how many it passed (one number)."""
+    seen = [0]
 
     def passed(ctx: jobs.JobContext) -> None:
-        nonlocal seen
-        seen += 1
-        if seen == place:
+        seen[0] += 1
+        if seen[0] == place:
             assert not x.writing(ctx.db)  # nothing is locked here
             _go(t)
 
@@ -163,11 +165,48 @@ def test_people_who_go_between_two_steps(
 
     monkeypatch.setattr(jobs.JobContext, "checkpoint", after)
     monkeypatch.setattr(jobs.JobContext, "lock_blend", before)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("kind", "place"), [(k, n) for k, most in PLACES.items() for n in range(1, most + 1)]
+)
+def test_people_who_go_between_two_steps(
+    five: SimpleNamespace, db: Session, monkeypatch: pytest.MonkeyPatch, kind: str, place: int
+) -> None:
+    t = five
+    ben, guest = str(t.ids["ben"]), str(t.guest)
+    job = START[kind](t)
+    seen = _between(monkeypatch, t, place)
     done = x.finish(db, job)
-    assert seen >= place
+    assert seen[0] >= place
     assert done.status == "completed", done.error
     assert db.get(User, t.ben.id) is None and db.scalars(select(BlendGuest)).all() == []
     stored = _stored(db)
     assert ben not in stored and guest not in stored
     if kind != "member_cleanup":
         assert str(t.ids["ana"]) in stored  # the others' is there
+
+
+@pytest.mark.parametrize("place", [1, 2, 3])
+def test_a_cover_drawn_while_people_go_shows_who_is_there(
+    five: SimpleNamespace, db: Session, monkeypatch: pytest.MonkeyPatch, place: int
+) -> None:
+    """The cover with everyone's initials (and a module that may draw it): it is drawn again for who's there when Ben and
+    the guest go between two of its steps."""
+    t = five
+    stay = db.scalars(select(User).where(User.username.in_(("ana", "cleo", "dora")))).all()
+    there = sorted(cover.initials(u.display_name) for u in stay)
+    blend, granted = access.get_blend(db, t.ana, t.blend.id, "configure", lock=True)
+    artwork.choose(db, blend, actor=t.ana, granted=granted, mode="generated", layout="initials")
+    job = artwork.refresh(db, blend, force=True)
+    assert job is not None
+    seen = _between(monkeypatch, t, place)
+    done = x.finish(db, job)
+    assert seen[0] >= place
+    assert done.status == "completed", done.error
+    assert db.get(User, t.ben.id) is None and db.scalars(select(BlendGuest)).all() == []
+    db.refresh(blend)
+    plan = artwork.drawing(db, blend)
+    assert plan is not None and sorted(tile.letters for tile in plan.drawing.tiles) == there
+    assert blend.artwork_id is not None and config.load(blend).artwork.inputs_hash == plan.digest
