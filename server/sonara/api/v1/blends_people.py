@@ -99,7 +99,7 @@ def blends_invitation(token: str, db: DB, user: BlendUser, limiter: Limiter, ip:
 
 @router.post("/invitations/{invitation_id}/decline", status_code=204)
 def blends_invitation_decline(invitation_id: uuid.UUID, db: DB, user: BlendUser) -> Response:
-    """Say no. Whoever invited you isn't told, and this Blend can't invite you again for 30 days."""
+    """Say no. Whoever invited you isn't told, and you aren't notified of invitations to this Blend for 30 days."""
     refuse_demo(user)
     invitations.decline(db, user, invitation_id)
     return Response(status_code=204)
@@ -116,8 +116,8 @@ def blends_privacy_preview(body: PreviewIn, db: DB, user: BlendUser) -> dict[str
 
 @router.get("/{blend_id}/invitations")
 def blends_invitations_list(blend_id: uuid.UUID, db: DB, user: BlendUser) -> dict[str, Any]:
-    """The open invitations you may look after: your own, and everybody's when you manage people. One that was accepted
-    or declined is gone from here; which of the two isn't said."""
+    """The invitations waiting for an answer you may look after: your own, and everybody's when you manage people. One
+    that was declined, or accepted by someone who takes part without their name, waits here like the others."""
     blend, granted = access.get_blend(db, user, blend_id, "invite")
     limits = config.settings(db)
     rows = invitations.pending(db, blend, granted)

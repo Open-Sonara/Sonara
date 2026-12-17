@@ -6,10 +6,14 @@ account here. Being invited shares nothing: people take part only when they join
 over, links are still allowed on the server, and whoever made it is still in the Blend, with an active account, and may
 still invite with that role. To the person using it all of these are one answer: the invitation doesn't work.
 
-**Neutral answers.** Whoever can't be invited (unknown, turned off, no music access, doesn't want to be invited, already in
-the Blend, invited by someone else, or declined lately) gives the same answer and isn't in :func:`find_people`. So nobody
-learns that an anonymous participant is in the Blend, or that someone declined: an invitation that was accepted or declined
-is gone from the list, and only the invited person is told (``invitation_closed``).
+**Neutral answers.** Whoever can't be invited (unknown, turned off, no music access, doesn't want to be invited, in the Blend
+under their name, or with an invitation waiting) gives the same answer and isn't in :func:`find_people`.
+
+**What the inviting side never learns**: that someone declined, or takes part without their name. For them all of these
+look like an invitation nobody has answered yet. An invitation stays in their list until it runs out or is taken back
+(:func:`_waiting`), unless the person joined under their name (``uses`` is 1 then). Inviting someone who is in the Blend
+without their name works like inviting anybody: the row is real, the person just isn't told (:func:`_quiet`) and finds it
+should they leave. The same for 30 days after they declined. Otherwise trying out names would find out who "Participant" is.
 
 **Links** hold 32 random bytes; only their SHA-256 is stored, so a link is shown once, when it's made or renewed. They never
 make an account. Links for guests (``for_guests``) are builder BQ's (``guests.py``) and don't work here.
@@ -23,7 +27,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import (
@@ -64,7 +68,7 @@ __all__ = [
 
 DEFAULT_HOURS = 7 * 24
 MAX_OPEN = 100  # open invitations of one Blend
-DECLINED_FOR = timedelta(days=30)  # who said no isn't asked again by the same Blend for this long
+DECLINED_FOR = timedelta(days=30)  # who said no isn't notified of invitations to the same Blend for this long
 TOKEN_PREFIX = "sbi_"  # noqa: S105 - what the token starts with, not a token
 MAX_TOKEN = 200
 _NOT_IN = "This Blend doesn't exist or you're not in it."
@@ -77,7 +81,7 @@ def _neutral() -> ValidationFailed:
 
 
 def _open() -> Any:
-    """SQL: not settled (it may still have run out or be used up)."""
+    """SQL: for the person invited, not settled (it may still have run out or be used up)."""
     return (
         BlendInvitation.accepted_at.is_(None)
         & BlendInvitation.declined_at.is_(None)
@@ -85,28 +89,60 @@ def _open() -> Any:
     )
 
 
+def _waiting(now: datetime) -> Any:
+    """SQL: for the side that invites, waiting for an answer. Says nothing about one that was declined, or accepted by
+    someone who takes part without their name: those wait like any other."""
+    return (
+        BlendInvitation.revoked_at.is_(None)
+        & (BlendInvitation.expires_at > now)
+        & (BlendInvitation.max_uses.is_(None) | (BlendInvitation.uses < BlendInvitation.max_uses))
+    )
+
+
+def _unanswered(row: BlendInvitation) -> bool:
+    """:func:`_open` for a row at hand."""
+    return row.accepted_at is None and row.declined_at is None and row.revoked_at is None
+
+
 # --- who can be invited -----------------------------------------------------------------------------------------------
 
 
-def _taken(db: Session, blend: Blend, user_ids: list[uuid.UUID], *, now: datetime) -> set[uuid.UUID]:
-    """Those of these people who are in the Blend, have an open invitation to it or declined one lately."""
-    inside = db.scalars(
+def _named(db: Session, blend: Blend, user_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Those of these people who are in the Blend for everyone in it to see."""
+    rows = db.scalars(
         select(BlendMember.user_id).where(
             BlendMember.blend_id == blend.id,
             BlendMember.status == "active",
+            BlendMember.anonymous.is_(False),
             BlendMember.user_id.in_(user_ids),
         )
     )
+    return {i for i in rows if i is not None}
+
+
+def _taken(db: Session, blend: Blend, user_ids: list[uuid.UUID], *, now: datetime) -> set[uuid.UUID]:
+    """Those of these people who are in the Blend under their name or have an invitation to it waiting."""
     asked = db.scalars(
         select(BlendInvitation.invited_user_id).where(
-            BlendInvitation.blend_id == blend.id,
-            BlendInvitation.invited_user_id.in_(user_ids),
-            or_(
-                _open() & (BlendInvitation.expires_at > now), BlendInvitation.declined_at > now - DECLINED_FOR
-            ),
+            BlendInvitation.blend_id == blend.id, BlendInvitation.invited_user_id.in_(user_ids), _waiting(now)
         )
     )
-    return {i for i in (*inside, *asked) if i is not None}
+    return _named(db, blend, user_ids) | {i for i in asked if i is not None}
+
+
+def _quiet(db: Session, blend: Blend, person: User, *, now: datetime) -> bool:
+    """Whether someone isn't told of an invitation: they're in the Blend (without their name), or said no lately. Nobody
+    else may learn of it."""
+    declined = db.scalar(
+        select(BlendInvitation.id)
+        .where(
+            BlendInvitation.blend_id == blend.id,
+            BlendInvitation.invited_user_id == person.id,
+            BlendInvitation.declined_at > now - DECLINED_FOR,
+        )
+        .limit(1)
+    )
+    return declined is not None or access.member_of(db, blend.id, person) is not None
 
 
 def _reachable(db: Session, people: list[User]) -> list[User]:
@@ -183,9 +219,7 @@ def _need(role: str) -> str:
 
 def _check_open(db: Session, blend: Blend, *, now: datetime) -> None:
     waiting = db.scalars(
-        select(BlendInvitation.id)
-        .where(BlendInvitation.blend_id == blend.id, _open(), BlendInvitation.expires_at > now)
-        .limit(MAX_OPEN)
+        select(BlendInvitation.id).where(BlendInvitation.blend_id == blend.id, _waiting(now)).limit(MAX_OPEN)
     ).all()
     if len(waiting) >= MAX_OPEN:
         raise Conflict(f"This Blend has {MAX_OPEN} open invitations. Take some back first.")
@@ -203,32 +237,38 @@ def invite(
     hours: int | None = None,
     now: datetime | None = None,
 ) -> BlendInvitation:
-    """Invite one person (``granted.invite`` was checked). They're told; nothing about them is read."""
+    """Invite one person (``granted.invite`` was checked). They're told, unless they said no lately or are in the Blend
+    without their name (the answer is the same then); nothing about them is read."""
     now = now or utcnow()
     _check_role(granted, role)
     ends = _until(db, hours, now=now)
     service.check_room(db, blend, role)
     _check_open(db, blend, now=now)
     person = db.get(User, person_id)
-    if person is None or not _reachable(db, [person]):
+    if person is None or person.id == user.id or not _reachable(db, [person]):
+        raise _neutral()
+    if person.id in _named(db, blend, [person.id]):
         raise _neutral()
     for old in db.scalars(
         select(BlendInvitation).where(
-            BlendInvitation.blend_id == blend.id, BlendInvitation.invited_user_id == person.id, _open()
+            BlendInvitation.blend_id == blend.id,
+            BlendInvitation.invited_user_id == person.id,
+            _open() | _waiting(now),
         )
     ).all():
-        if problem(db, blend, old, now=now) is None:
+        if problem(db, blend, old, now=now, answers=False) is None:
             raise _neutral()
-        _close(db, blend, old, "expired" if old.expires_at <= now else "revoked", now=now)
-    if person.id in _taken(db, blend, [person.id], now=now):
-        raise _neutral()
+        _end(db, blend, old, "expired" if old.expires_at <= now else "revoked", now=now)
     row = BlendInvitation(
         blend_id=blend.id, invited_user_id=person.id, role=role, message=_message(message),
         created_by_member_id=granted.member_id, expires_at=ends, max_uses=1,
     )  # fmt: skip
     db.add(row)
     db.flush()
-    signals.send(db, blend, "invited", actor_id=user.id, invitation_id=row.id, user_id=person.id, role=role)
+    if not _quiet(db, blend, person, now=now):
+        signals.send(
+            db, blend, "invited", actor_id=user.id, invitation_id=row.id, user_id=person.id, role=role
+        )
     return row
 
 
@@ -276,23 +316,23 @@ def _manages(granted: access.Access, invitation: BlendInvitation) -> bool:
 def pending(
     db: Session, blend: Blend, granted: access.Access, *, now: datetime | None = None
 ) -> list[BlendInvitation]:
-    """The open invitations of a Blend someone may look after, newest first (no links for guests)."""
+    """The invitations of a Blend that wait for an answer, for someone who may look after them, newest first (no links
+    for guests). See the module for what it doesn't tell."""
     rows = db.scalars(
         select(BlendInvitation)
-        .where(BlendInvitation.blend_id == blend.id, BlendInvitation.for_guests.is_(False), _open(),
-               BlendInvitation.expires_at > (now or utcnow()),
-               or_(BlendInvitation.max_uses.is_(None), BlendInvitation.uses < BlendInvitation.max_uses))
+        .where(BlendInvitation.blend_id == blend.id, BlendInvitation.for_guests.is_(False), _waiting(now or utcnow()))
         .order_by(BlendInvitation.created_at.desc(), BlendInvitation.id)
-    )  # fmt: skip
-    return [row for row in rows if _manages(granted, row)]
+    ).all()  # fmt: skip
+    named = _named(db, blend, [r.invited_user_id for r in rows if r.invited_user_id is not None])
+    return [row for row in rows if _manages(granted, row) and row.invited_user_id not in named]
 
 
 def find(db: Session, blend: Blend, granted: access.Access, invitation_id: uuid.UUID) -> BlendInvitation:
-    """One open invitation someone may look after, locked (NotFound otherwise)."""
+    """One of :func:`pending`, locked (NotFound otherwise)."""
     row = db.scalar(
         select(BlendInvitation)
         .where(BlendInvitation.id == invitation_id, BlendInvitation.blend_id == blend.id,
-               BlendInvitation.for_guests.is_(False), _open())
+               BlendInvitation.for_guests.is_(False), _waiting(utcnow()))
         .with_for_update()
     )  # fmt: skip
     if row is None or not _manages(granted, row):
@@ -315,9 +355,18 @@ def _close(db: Session, blend: Blend, row: BlendInvitation, status: str, *, now:
         )
 
 
+def _end(db: Session, blend: Blend, row: BlendInvitation, status: str, *, now: datetime) -> None:
+    """End an invitation for both sides. One the person answered already ends only for the side that invites."""
+    if _unanswered(row):
+        _close(db, blend, row, status, now=now)
+    else:
+        row.revoked_at = now
+        db.flush()
+
+
 def revoke(db: Session, blend: Blend, row: BlendInvitation, *, now: datetime | None = None) -> None:
     """Take an invitation back."""
-    _close(db, blend, row, "revoked", now=now or utcnow())
+    _end(db, blend, row, "revoked", now=now or utcnow())
 
 
 def renew(
@@ -330,9 +379,10 @@ def renew(
     hours: int | None = None,
     now: datetime | None = None,
 ) -> tuple[BlendInvitation, str | None]:
-    """Send an invitation again: the time starts anew and the person is told once more. A link gets a new address (the
-    old one isn't known anymore and stops working), and its uses start from nothing. It's the inviter's from now on, so
-    it needs the same rights as making it."""
+    """Send an invitation again: the time starts anew and the person is told once more (unless :func:`_quiet`; then what
+    they answered stays, and the answer here is the same). A link gets a new address (the old one isn't known anymore and
+    stops working), and its uses start from nothing. It's the inviter's from now on, so it needs the same rights as
+    making it."""
     now = now or utcnow()
     _check_role(granted, row.role)
     if row.token_hash is not None and not config.settings(db).allow_links:
@@ -344,16 +394,14 @@ def renew(
     if row.token_hash is not None:
         token = TOKEN_PREFIX + new_token()
         row.token_hash, row.uses = hash_token(token), 0
+    person = db.get(User, row.invited_user_id) if row.invited_user_id is not None else None
+    tell = person is not None and not _quiet(db, blend, person, now=now)
+    if tell:  # they declined long ago, or left since
+        row.accepted_at, row.declined_at = None, None
     db.flush()
-    if row.invited_user_id is not None:
+    if person is not None and tell:
         signals.send(
-            db,
-            blend,
-            "invited",
-            actor_id=user.id,
-            invitation_id=row.id,
-            user_id=row.invited_user_id,
-            role=row.role,
+            db, blend, "invited", actor_id=user.id, invitation_id=row.id, user_id=person.id, role=row.role
         )
     return row, token
 
@@ -362,9 +410,11 @@ def withdraw_from(db: Session, blend: Blend, member: BlendMember, *, now: dateti
     """Someone leaves the Blend: the invitations they made end with their membership (:func:`problem` would refuse them
     anyway; the invited people shouldn't see them any longer)."""
     for row in db.scalars(
-        select(BlendInvitation).where(BlendInvitation.created_by_member_id == member.id, _open())
+        select(BlendInvitation).where(
+            BlendInvitation.created_by_member_id == member.id, _open() | _waiting(now)
+        )
     ).all():
-        _close(db, blend, row, "revoked", now=now)
+        _end(db, blend, row, "revoked", now=now)
 
 
 def close_links(db: Session, blend: Blend, *, now: datetime | None = None) -> int:
@@ -382,13 +432,15 @@ def close_links(db: Session, blend: Blend, *, now: datetime | None = None) -> in
 # --- using them -------------------------------------------------------------------------------------------------------
 
 
-def problem(db: Session, blend: Blend, row: BlendInvitation, *, now: datetime | None = None) -> str | None:
+def problem(
+    db: Session, blend: Blend, row: BlendInvitation, *, now: datetime | None = None, answers: bool = True
+) -> str | None:
     """Why an invitation doesn't work now (None: it does). For this server's own use: whoever holds it only hears
-    that it doesn't."""
+    that it doesn't. ``answers=False``: for the side that invites, which doesn't learn what the person answered."""
     now = now or utcnow()
-    if row.revoked_at is not None or row.declined_at is not None:
+    if row.revoked_at is not None or (answers and row.declined_at is not None):
         return "closed"
-    if row.accepted_at is not None or (row.max_uses is not None and row.uses >= row.max_uses):
+    if (answers and row.accepted_at is not None) or (row.max_uses is not None and row.uses >= row.max_uses):
         return "used"
     if row.expires_at <= now:
         return "expired"
@@ -462,11 +514,16 @@ def mine(db: Session, user: User) -> list[tuple[Blend, BlendInvitation]]:
         .order_by(BlendInvitation.created_at.desc(), BlendInvitation.id)
         .limit(200)
     ).all()
-    return [(blend, row) for row, blend in rows if problem(db, blend, row) is None]
+    inside = set(
+        db.scalars(
+            select(BlendMember.blend_id).where(BlendMember.user_id == user.id, BlendMember.status == "active")
+        )
+    )
+    return [(blend, row) for row, blend in rows if blend.id not in inside and problem(db, blend, row) is None]
 
 
 def decline(db: Session, user: User, invitation_id: uuid.UUID, *, now: datetime | None = None) -> None:
-    """Say no to one's own invitation. Whoever sent it isn't told; it's gone from their list, as when it was accepted."""
+    """Say no to one's own invitation. Whoever sent it isn't told: for them it waits for an answer until it runs out."""
     row = db.scalar(
         select(BlendInvitation)
         .where(BlendInvitation.id == invitation_id, BlendInvitation.invited_user_id == user.id, _open())
@@ -517,9 +574,12 @@ def accept(
         consent_version=consent_version,
         now=now,
     )
-    row.uses += 1
+    if row.invited_user_id is None:
+        row.uses += 1
     own = row if row.invited_user_id is not None else _direct(db, blend_id, user, lock=True)
     if own is not None:  # the one addressed to them is settled too, whichever they used
+        if not member.anonymous:  # (otherwise whoever invited them would see who "Participant" is)
+            own.uses = 1
         _close(db, blend, own, "accepted", now=now)
     db.flush()
     return blend, member
@@ -605,8 +665,8 @@ def offer(
 
 
 def pending_out(db: Session, blend: Blend, viewer: User, rows: list[BlendInvitation]) -> list[dict[str, Any]]:
-    """Open invitations for those who look after them. Who was invited by name is shown: they were named to invite
-    them. Whoever accepted or declined isn't in the list anymore."""
+    """Waiting invitations for those who look after them. Who was invited by name is shown: they were named to invite
+    them."""
     people = naming.people(db, blend, viewer)
     invited = {
         u.id: u for u in db.scalars(select(User).where(User.id.in_([r.invited_user_id for r in rows if r.invited_user_id])))
@@ -624,7 +684,7 @@ def pending_out(db: Session, blend: Blend, viewer: User, rows: list[BlendInvitat
             "by": naming.attribution(people, row.created_by_member_id),
             "uses": row.uses if row.token_hash is not None else None,
             "max_uses": row.max_uses if row.token_hash is not None else None,
-            "works": problem(db, blend, row) is None,
+            "works": problem(db, blend, row, answers=False) is None,
             "created_at": utc_iso(row.created_at),
             "expires_at": utc_iso(row.expires_at),
         })  # fmt: skip

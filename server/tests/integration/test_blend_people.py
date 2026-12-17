@@ -3,7 +3,9 @@ handing over, and what nobody learns on the way (who declined, who is anonymous,
 
 from __future__ import annotations
 
+import re
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -175,27 +177,106 @@ def test_invite_look_and_join(world: dict[str, Any], db: Session, calls: p.Calls
     }
 
 
-def test_whoever_cant_be_invited_gives_one_answer(world: dict[str, Any], app: Any, db: Session) -> None:
-    """Unknown, turned off, not wanting it, in it already (also anonymously), asked by someone else, said no: all the
-    same."""
+def test_whoever_cant_be_invited_gives_one_answer(world: dict[str, Any], db: Session) -> None:
+    """Unknown, turned off, not wanting it, in it already, asked by someone else, oneself: all the same."""
     blend, ana, url = world["blend"], world["api"]["ana"], f"{world['url']}/invitations"
-    h.join(db, blend, world["cleo"], anonymous=True)
     h.set_preferences(db, world["dan"], allow_invites=False)
-    off, asked, declined = (h.make_user(db, n) for n in ("off", "asked", "declined"))
+    off = h.make_user(db, "off")
     h.deactivate(db, off)
-    for person in (asked, declined):
-        ok(ana.post(url, json={"user_id": str(person.id)}), 201)
-    theirs = login(TestClient(app), "declined", h.PASSWORD)
-    waiting = ok(theirs.get(f"{BLENDS}/invitations"))["items"][0]["invitation"]["id"]
-    ok(theirs.post(f"{BLENDS}/invitations/{waiting}/decline"), 204)
-    known = [world[n].id for n in ("ana", "ben", "cleo", "dan")] + [off.id, asked.id, declined.id]
+    ok(_invite(world, "cleo"), 201)
     answers = set()
-    for person_id in (*known, uuid.uuid4()):
+    for person_id in (*(world[n].id for n in ("ana", "ben", "cleo", "dan")), off.id, uuid.uuid4()):
         found = error(ana.post(url, json={"user_id": str(person_id)}), 422)
         answers.add((found["code"], found["message"], str(found["details"])))
     assert len(answers) == 1, answers
     names = _names(ok(ana.get(f"{BLENDS}/people", params={"blend_id": str(blend.id)})))
     assert names == ["admin", "kid"]
+
+
+def test_declining_and_staying_anonymous_look_like_no_answer(
+    world: dict[str, Any], app: Any, db: Session
+) -> None:
+    """Someone who hasn't answered, someone who said no, someone who joined without their name with the invitation and
+    someone who did with a link: whoever invites gets the same answers about each, or trying out names would tell who
+    "Participant" is."""
+    blend, ana, url = world["blend"], world["api"]["ana"], f"{world['url']}/invitations"
+    names = ("silent", "refused", "hidden", "linked")
+    people = {n: h.make_user(db, n) for n in names}
+    apis = {n: login(TestClient(app), n, h.PASSWORD) for n in names}
+    token = _link(world, max_uses=1)
+    ok(_join(apis["linked"], world["url"], token, choices=choices(anonymous=True)))
+    made = {n: ok(ana.post(url, json={"user_id": str(people[n].id)}), 201)["invitation"] for n in names}
+    ok(apis["refused"].post(f"{BLENDS}/invitations/{made['refused']['id']}/decline"), 204)
+    ok(_join(apis["hidden"], world["url"], choices=choices(anonymous=True)))
+
+    def told(name: str, response: Any) -> tuple[int, str]:
+        """What an answer says, without the parts that name the person or the moment."""
+        out = response.text
+        for part in (made[name]["id"], str(people[name].id), name, name.title()):
+            out = out.replace(part, "·")
+        out = re.sub(r'"request_id":"[^"]+"', "·", out)
+        return response.status_code, re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+Z", "·", out)
+
+    def alike(send: Callable[[str], Any]) -> None:
+        answers = {n: told(n, send(n)) for n in names}
+        assert len(set(answers.values())) == 1, answers
+
+    def listed(name: str) -> Any:
+        [row] = [i for i in ok(ana.get(url))["items"] if i["id"] == made[name]["id"]]
+        assert row["works"] and row["person"]["username"] == name
+        return row
+
+    for name in names:
+        assert listed(name) == made[name]
+    alike(lambda n: ana.get(f"{BLENDS}/people", params={"blend_id": str(blend.id), "q": n}))
+    alike(lambda n: ana.post(url, json={"user_id": str(people[n].id)}))
+    with h.recorded_signals() as seen:
+        alike(lambda n: ana.post(f"{url}/{made[n]['id']}/resend", json={"expires_in_hours": 1}))
+    assert [s.user_id for s in seen.of("invited")] == [people["silent"].id]  # nobody else is asked again
+    for name in names:
+        listed(name)
+    with h.recorded_signals() as seen:
+        alike(lambda n: ana.delete(f"{url}/{made[n]['id']}"))
+    assert {s.user_id for s in seen.of("invitation_closed")} == {people["silent"].id, people["linked"].id}
+    assert ok(ana.get(url))["items"] == []
+    alike(lambda n: ana.get(f"{BLENDS}/people", params={"blend_id": str(blend.id), "q": n}))
+    with h.recorded_signals() as seen:
+        alike(lambda n: _without_ids(ana.post(url, json={"user_id": str(people[n].id)})))
+    assert [s.user_id for s in seen.of("invited")] == [people["silent"].id]
+    for path in ("", "/members", "/invitations"):  # and nothing else tells
+        text = ana.get(f"{world['url']}{path}").text
+        assert "declin" not in text and "accept" not in text
+    assert "Hidden" not in ana.get(f"{world['url']}/members").text
+
+
+class _without_ids:  # noqa: N801 - a response with the new invitation's id taken out
+    def __init__(self, response: Any) -> None:
+        self.status_code = response.status_code
+        self.text = response.text.replace(ok(response, 201)["invitation"]["id"], "·")
+
+
+def test_an_invitation_one_isnt_told_about_is_real(world: dict[str, Any], db: Session) -> None:
+    """Someone in the Blend without their name isn't bothered with it; when they leave they find it and can use it."""
+    cleo, url = world["api"]["cleo"], world["url"]
+    h.join(db, world["blend"], world["cleo"], anonymous=True)
+    with h.recorded_signals() as seen:
+        ok(_invite(world, "cleo", role="viewer"), 201)
+    assert seen.names == [] and ok(cleo.get(f"{BLENDS}/invitations"))["items"] == []
+    error(_join(cleo, url), 409, "conflict")
+    ok(cleo.post(f"{url}/leave"), 204)
+    assert len(ok(cleo.get(f"{BLENDS}/invitations"))["items"]) == 1
+    assert ok(_join(cleo, url))["role"] == "viewer"
+
+
+def test_an_anonymous_participant_who_shows_their_name(world: dict[str, Any], db: Session) -> None:
+    """From then on they're in the Blend for everyone to see, so their invitation doesn't wait anymore."""
+    ana, cleo, url = world["api"]["ana"], world["api"]["cleo"], world["url"]
+    ok(_invite(world, "cleo"), 201)
+    ok(_join(cleo, url, choices=choices(anonymous=True)))
+    assert len(ok(ana.get(f"{url}/invitations"))["items"]) == 1
+    ok(cleo.put(f"{url}/privacy", json={**choices(), "consent_version": 1}))
+    assert ok(ana.get(f"{url}/invitations"))["items"] == []
+    error(_invite(world, "cleo"), 422)
 
 
 def test_saying_no_is_quiet_and_holds_for_a_while(world: dict[str, Any], db: Session) -> None:
@@ -207,15 +288,33 @@ def test_saying_no_is_quiet_and_holds_for_a_while(world: dict[str, Any], db: Ses
     closed = seen.of("invitation_closed")[0]
     assert closed.status == "declined" and closed.user_id == world["dan"].id and closed.actor_id is None
     error(dan.post(f"{BLENDS}/invitations/{made}/decline"), 404, INVALID)
-    assert ok(ana.get(f"{world['url']}/invitations"))["items"] == []  # not a word about the answer
-    assert "declin" not in ana.get(world["url"]).text
     actions = db.scalars(select(AuditLog.action).where(AuditLog.action.like("blend.%"))).all()
     assert actions == ["blend.invite"]
+    assert ok(dan.get(f"{BLENDS}/invitations"))["items"] == []
     error(_join(dan, world["url"]), 404, "not_found")
-    error(_invite(world, "dan"), 422)
+    _row(db, made).expires_at = utcnow() - timedelta(minutes=1)
+    db.commit()
+    with h.recorded_signals() as seen:  # asked again: they find it when they look, but aren't notified
+        again = ok(_invite(world, "dan"), 201)["invitation"]["id"]
+    assert seen.names == [] and len(ok(dan.get(f"{BLENDS}/invitations"))["items"]) == 1
     _row(db, made).declined_at = utcnow() - timedelta(days=31)
     db.commit()
-    ok(_invite(world, "dan"), 201)
+    with h.recorded_signals() as seen:
+        ok(ana.post(f"{world['url']}/invitations/{again}/resend"))
+    assert seen.names == ["invited"]
+
+
+def test_sending_a_declined_invitation_again_much_later(world: dict[str, Any], db: Session) -> None:
+    dan = world["api"]["dan"]
+    made = ok(_invite(world, "dan", expires_in_hours=700), 201)["invitation"]["id"]
+    ok(dan.post(f"{BLENDS}/invitations/{made}/decline"), 204)
+    url = f"{world['url']}/invitations/{made}/resend"
+    ok(world["api"]["ana"].post(url))
+    assert ok(dan.get(f"{BLENDS}/invitations"))["items"] == []  # they said no
+    _row(db, made).declined_at = utcnow() - timedelta(days=31)
+    db.commit()
+    ok(world["api"]["ana"].post(url))
+    ok(_join(dan, world["url"]))
 
 
 def test_resending_and_taking_back(world: dict[str, Any]) -> None:
