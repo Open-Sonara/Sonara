@@ -8,8 +8,8 @@ Protocol (WebSocket, JSON text frames):
 * server → ``hello`` ``{ version, seq, heartbeat_s, reconnect: { min_ms, max_ms } }`` and ``snapshot``
   ``{ now_playing }``; then events ``{ id, type, version, ts, seq, session_id, payload }``, ``ping`` every
   ``heartbeat_s`` seconds, ``resync`` when events were missed (fetch state again), ``error``.
-* client → ``subscribe`` ``{ channels: [playback|library|playlist|download|workspace|collection|quality|watch|migration],
-  since? }`` (replays newer events),
+* client → ``subscribe`` ``{ channels: [playback|library|playlist|download|workspace|collection|quality|watch|migration|
+  vault|timemachine|blend], since? }`` (replays newer events),
   ``ping``. More than ``RATE_LIMIT`` messages in ``RATE_WINDOW_S`` seconds closes the socket (1008).
 """
 
@@ -46,7 +46,8 @@ CHANNEL_PERMISSIONS = {"playback": "library.stream", "library": "library.view", 
                        "download": "acquisition.request", "workspace": "library.view",
                        "collection": "collections.use", "quality": "quality.use",
                        "watch": "library.stream", "migration": "migration.use",
-                       "vault": "vault.use", "timemachine": "library.stream"}  # fmt: skip
+                       "vault": "vault.use", "timemachine": "library.stream",
+                       "blend": "library.stream"}  # fmt: skip
 UNAUTHENTICATED, FORBIDDEN, TOO_MANY = 4401, 4403, 4429
 
 
@@ -237,7 +238,7 @@ async def _receive(websocket: WebSocket, sub: events.Subscriber, identity: Ident
 async def event_stream(
     request: Request,
     ctx: Auth,
-    channels: Annotated[str, Query(max_length=100)] = "playback",
+    channels: Annotated[str, Query(max_length=200)] = "playback",
     since: Annotated[int | None, Query(ge=0)] = None,
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
 ) -> StreamingResponse:

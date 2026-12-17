@@ -1556,6 +1556,37 @@ class TimeMachineSettings(_Group):
     allow_sharing: bool = True
 
 
+class BlendSettings(_Group):
+    """Sonara Blend (Phase 42, spec §57). ``enabled`` false makes every ``/blends`` route answer 409
+    ``blends_disabled``, hides the center, its sidebar items and stops its background jobs; nothing is deleted.
+    Limits: ``max_participants`` per Blend (guests included), ``max_tracks`` per playlist, ``max_blends_per_person`` a
+    person may own, ``min_interval_hours`` between automatic refreshes of one Blend, ``manual_cooldown_minutes`` between
+    refreshes people or workflows ask for, ``max_concurrent_jobs``, ``refreshes_per_tick`` (due refreshes started every
+    15 minutes) and ``snapshots_kept`` past playlists per Blend (those marked to keep don't count). ``allow_links``:
+    invitation links for people with an account, valid at most ``invitation_max_days``. ``guests_enabled`` (off): links
+    for people without an account, at most ``guests_per_blend`` guests for at most ``guest_max_days``.
+    ``external_discovery``: Blends may look for new music at the configured discovery providers.
+    ``advanced_analysis`` off compares genres and artists only, without loading the whole library's sound index (for small
+    machines)."""
+
+    enabled: bool = True
+    max_participants: int = Field(default=10, ge=2, le=50)
+    max_tracks: int = Field(default=200, ge=10, le=500)
+    max_blends_per_person: int = Field(default=20, ge=1, le=200)
+    min_interval_hours: int = Field(default=1, ge=1, le=168)
+    manual_cooldown_minutes: int = Field(default=5, ge=0, le=1440)
+    max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    refreshes_per_tick: int = Field(default=5, ge=1, le=100)
+    snapshots_kept: int = Field(default=30, ge=5, le=365)
+    allow_links: bool = True
+    invitation_max_days: int = Field(default=30, ge=1, le=365)
+    guests_enabled: bool = False
+    guests_per_blend: int = Field(default=10, ge=1, le=50)
+    guest_max_days: int = Field(default=30, ge=1, le=365)
+    external_discovery: bool = True
+    advanced_analysis: bool = True
+
+
 class VaultSettings(_Group):
     """Sonara Vault (Phase 40, spec §55). ``timezone``: the zone schedules, retention buckets and reports use when a
     policy doesn't name its own. At most ``max_concurrent_jobs`` Vault jobs run at once. Protected operations store
@@ -1718,6 +1749,7 @@ GROUPS: dict[str, type[_Group]] = {
     "migration": MigrationSettings,
     "vault": VaultSettings,
     "timemachine": TimeMachineSettings,
+    "blend": BlendSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

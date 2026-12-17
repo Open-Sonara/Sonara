@@ -166,6 +166,16 @@ def _forget_timemachine_settings() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_blend_settings() -> None:
+    """The ``blend`` settings group is cached per process for 5 s. Handlers of Blend's signals fail loudly in tests
+    (in production a failing one is logged and skipped)."""
+    from sonara.services.blend import config, signals
+
+    config.invalidate()
+    signals.strict = True
+
+
+@pytest.fixture(autouse=True)
 def _forget_module_directories() -> None:
     """Module directories set on the page are cached per process: each test reads its own."""
     from sonara.services.modules import directory_settings

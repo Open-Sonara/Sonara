@@ -149,6 +149,17 @@ CATEGORIES: dict[str, Category] = {
             "(only when you turn on Time Machine notifications).",
             "library.stream",
         ),
+        # Phase 42: Sonara Blend (services/blend/notify.py). Each person chooses the kinds in their Blend preferences
+        # and per Blend (or mutes a Blend); texts are written for the recipient and never name someone who wants to
+        # stay anonymous. Quiet hours hold what goes outside. Private: never sent to modules.
+        Category(
+            "blend",
+            "Blends",
+            "Blends you're in or invited to: invitations, suggestions, shared favorites, discoveries, recaps and "
+            "problems. Choose the kinds in your Blend settings and in each Blend.",
+            "library.stream",
+            digest=True,
+        ),
         Category(
             "account",
             "Account and security",
@@ -259,6 +270,7 @@ CATEGORY_HOOKS: dict[str, str] = {
     "watch": "sonara.services.watch.notify",
     "vault": "sonara.services.vault.notify",
     "timemachine": "sonara.services.timemachine.notify",
+    "blend": "sonara.services.blend.notify",
 }
 # ``data[OUTBOUND]`` is "deferred" while a notification's webhooks and module delivery wait
 OUTBOUND = "outbound"
@@ -378,7 +390,8 @@ def deliver_deferred(db: Session, *, limit: int = DEFERRED_PER_RUN) -> int:
 
 
 # Notifications modules never receive (notification.created), even for people who share their activity.
-PRIVATE_CATEGORIES = frozenset({"account", "timemachine"})  # Phase 41: personal history stays private
+# Phase 41: personal history stays private; Phase 42: so do the people of a Blend
+PRIVATE_CATEGORIES = frozenset({"account", "timemachine", "blend"})
 
 
 def _to_modules(db: Session, user_id: uuid.UUID, row: Notification) -> None:

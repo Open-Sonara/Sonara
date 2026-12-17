@@ -132,6 +132,54 @@ class TimeMachineDisabled(Conflict):
     code = "timemachine_disabled"
 
 
+class BlendsDisabled(Conflict):
+    """Sonara Blend is turned off for the server (settings ``blend.enabled``)."""
+
+    code = "blends_disabled"
+
+
+class BlendArchived(Conflict):
+    """The Blend is archived or has ended: it can be read, but nothing in it changes until it's restored."""
+
+    code = "blend_archived"
+
+
+class BlendConsentRequired(Conflict):
+    """Joining needs the person's own choices for what this Blend asks for now (``details.consent_version``)."""
+
+    code = "blend_consent_required"
+
+
+class BlendFull(Conflict):
+    """The Blend has as many participants as it may have (its type or the server's limit)."""
+
+    code = "blend_full"
+
+
+class BlendInvitationInvalid(NotFound):
+    """The invitation doesn't exist, was used, taken back or has expired. Which one isn't said."""
+
+    code = "blend_invitation_invalid"
+
+
+class BlendOwnerMustTransfer(Conflict):
+    """The owner can't leave: the Blend has to be handed over or deleted first."""
+
+    code = "blend_owner_must_transfer"
+
+
+class BlendRefreshTooSoon(Conflict):
+    """A new playlist was asked for shortly after the last one; ``details.retry_at`` says when it's possible again."""
+
+    code = "blend_refresh_too_soon"
+
+
+class GuestsDisabled(Conflict):
+    """Guests are turned off for the server (settings ``blend.guests_enabled``) or for this Blend."""
+
+    code = "guests_disabled"
+
+
 class SetupAlreadyCompleted(SonaraError):
     status_code, code = 409, "setup_already_completed"
 

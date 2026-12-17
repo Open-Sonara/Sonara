@@ -58,6 +58,12 @@ TYPES = (
     # soundtracks ready, listening eras detected, memories changed; to the owner only (services/timemachine/events.py)
     "timemachine.job.updated", "timemachine.job.progress", "timemachine.coverage.updated", "timemachine.mix.ready",
     "timemachine.era.detected", "timemachine.memory.updated",
+    # Phase 42 (Sonara Blend): what changed in a Blend, as ids, version and status; to the people in it (an
+    # invitation: to the invited person); votes at most every 5 s per Blend (services/blend/events.py)
+    "blend.created", "blend.updated", "blend.deleted", "blend.member.joined", "blend.member.left",
+    "blend.playlist.updated", "blend.track.suggested", "blend.track.approved", "blend.feedback.updated",
+    "blend.compatibility.updated", "blend.discovery.created", "blend.snapshot.created", "blend.generation.started",
+    "blend.generation.completed", "blend.generation.failed", "blend.invitation.updated", "blend.job.updated",
 )  # fmt: skip
 # The scope an API key needs per channel. SESSION_ONLY: no key scope grants it (signed-in sessions only).
 SESSION_ONLY = "session"
@@ -69,7 +75,9 @@ CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playl
                   # Phase 40: nor Sonara Vault
                   "vault": SESSION_ONLY,
                   # Phase 41: nor Sonara Time Machine (personal history)
-                  "timemachine": SESSION_ONLY}  # fmt: skip
+                  "timemachine": SESSION_ONLY,
+                  # Phase 42: nor Sonara Blend's (keys read Blends, they don't follow people)
+                  "blend": SESSION_ONLY}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

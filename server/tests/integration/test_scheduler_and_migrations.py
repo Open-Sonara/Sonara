@@ -42,6 +42,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     assert list(by_name) == [
         "acquisition.sources",
         "analysis.run",
+        "blend.tick",
         "collections.acquire",
         "collections.catalog_refresh",
         "collections.cleanup",
@@ -126,6 +127,9 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     # Phase 41: Time Machine's hourly tick (one schedule for everyone; one indexed lookup while nothing needs work)
     tick = by_name["timemachine.tick"]
     assert (tick.interval_seconds, tick.enabled) == (3600, True)
+    # Phase 42: Blend's tick (a few indexed lookups while there are no Blends)
+    blend_tick = by_name["blend.tick"]
+    assert (blend_tick.interval_seconds, blend_tick.enabled) == (900, True)
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

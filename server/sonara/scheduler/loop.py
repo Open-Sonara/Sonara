@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sonara.core.redis import get_redis
 from sonara.db.session import session_scope
 from sonara.services import acquisition, scheduling, subscriptions
+from sonara.services.blend import jobs as blend_jobs
 from sonara.services.collections import jobs as collection_jobs
 from sonara.services.compilations import service as compilations
 from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
@@ -72,6 +73,7 @@ class Scheduler:
                 migrate_engine.reconcile(db)  # Phase 38: Sonara Migration jobs (cheap when there are none)
                 vault_jobs.reconcile(db)  # Phase 40: Sonara Vault jobs (cheap when there are none)
                 timemachine_jobs.reconcile(db)  # Phase 41: Time Machine jobs (cheap when there are none)
+                blend_jobs.reconcile(db)  # Phase 42: Blend jobs (cheap when there are none)
                 # Phase 40: Vault policies without a recent successful backup (at most once a minute; one query)
                 vault_schedule.check_overdue(db)
                 compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when none)

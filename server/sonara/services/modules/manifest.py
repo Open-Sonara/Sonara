@@ -292,6 +292,22 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "timemachine.historical_recording_missing": ("user", "statistics:read"),
     "timemachine.history_import_completed": ("user", "statistics:read"),
     "timemachine.memory_rediscovered": ("user", "statistics:read"),
+    # Phase 42 (Sonara Blend, services/blend/registry.py EVENTS): one copy per participant with an account (the copies
+    # share occurrence_id); payloads carry ids, counts, states and days only, never names, taste or who did something
+    "blend.created": ("user", "playlists:read"),
+    "blend.member_joined": ("user", "playlists:read"),
+    "blend.member_left": ("user", "playlists:read"),
+    "blend.refreshed": ("user", "playlists:read"),
+    "blend.generation_failed": ("user", "playlists:read"),
+    "blend.track_suggested": ("user", "playlists:read"),
+    "blend.track_approved": ("user", "playlists:read"),
+    "blend.shared_favorite": ("user", "playlists:read"),
+    "blend.compatibility_reached": ("user", "playlists:read"),
+    "blend.discovery_liked": ("user", "playlists:read"),
+    "blend.track_unavailable": ("user", "playlists:read"),
+    "blend.track_available": ("user", "playlists:read"),
+    "blend.milestone_reached": ("user", "playlists:read"),
+    "blend.recap_ready": ("user", "playlists:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

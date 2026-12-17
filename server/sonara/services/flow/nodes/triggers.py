@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sonara.services.blend import registry as blend_registry
 from sonara.services.flow.entities import ENTITIES, KEYS
 from sonara.services.flow.nodes import Field, NodeResult, NodeType, Option, Port, Produced, register
 from sonara.services.modules.manifest import HOOK_EVENTS
@@ -196,6 +197,7 @@ WATCH = "Watch"  # Phase 37
 MIGRATION = "Migration"  # Phase 38
 VAULT = "Vault"  # Phase 40
 TIME_MACHINE = "Time Machine"  # Phase 41
+BLEND = "Blend"  # Phase 42
 # the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
 _CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
@@ -739,6 +741,12 @@ for _vault_event in vault_registry.EVENTS.values():
 for _tm_event in timemachine_registry.EVENTS.values():
     describe_event(
         _tm_event.name, _tm_event.label, TIME_MACHINE, dict(_tm_event.payload), _tm_event.description
+    )
+
+# Phase 42 (Sonara Blend): the 14 blend.* events, described once in the Blend registry
+for _blend_event in blend_registry.EVENTS.values():
+    describe_event(
+        _blend_event.name, _blend_event.label, BLEND, dict(_blend_event.payload), _blend_event.description
     )
 
 

@@ -1,18 +1,20 @@
 """Workspace customization (Phase 17): the "Your Library" sidebar, pins, shortcuts, layouts and panel state.
 
 The library sidebar lists what belongs to someone: Liked Songs, their playlists and folders, playlists shared
-with them or saved, saved albums, saved and followed artists (one entry when both), and the genres, pages and
-module destinations they added. Recently played collections come from :func:`recent`.
+with them or saved, the Blends they are in, saved albums, saved and followed artists (one entry when both), and the
+genres, pages and module destinations they added. Recently played collections come from :func:`recent`.
 Every entry has a stable key (see :class:`sonara.models.UserSidebarItem`). Custom order is stored per key and
 relative to the entry's siblings (the top level, or one folder); entries that never moved keep a default order
 after the ordered ones. Folder membership of the user's own playlists and folders is the playlist's or folder's
-own column, so the older ``GET /playlists`` view agrees. Everything here is per user and survives restarts.
+own column, so the older ``GET /playlists`` view agrees; a Blend's is on its sidebar row (it has many people, each with
+folders of their own). Everything here is per user and survives restarts.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -49,7 +51,7 @@ MAX_PINS = 50
 MAX_LAYOUTS = 20
 MAX_DIVIDERS = 100
 KEY = re.compile(
-    r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre|divider|collection):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+    r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre|divider|collection|blend):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
     r"[0-9a-f]{4}-"
     r"[0-9a-f]{12}|page:[a-z0-9-]{1,40}|module:[a-z0-9._-]{1,64}:[a-z0-9._-]{1,40})$"
 )
@@ -86,6 +88,14 @@ DESTINATIONS: tuple[Destination, ...] = (
         "library",
         "library.stream",
         "Your listening through the years: past periods, memories and soundtracks.",
+    ),
+    # Phase 42: hidden while Blend is off for the server (destinations(user, db))
+    Destination(
+        "blends",
+        "Blends",
+        "library",
+        "library.stream",
+        "Playlists made from the music several people like.",
     ),
     Destination("genres", "Genres", "library", "library.view"),
     Destination("smart-playlists", "Smart playlists", "library", "playlists.create"),
@@ -189,10 +199,13 @@ _DESTINATIONS = {d.id: d for d in DESTINATIONS}
 
 
 def destinations(user: User, db: Session | None = None) -> list[Destination]:
-    """The pages ``user`` may open; with ``db``, Time Machine is left out while it's off for the server or them."""
+    """The pages ``user`` may open; with ``db``, Time Machine is left out while it's off for the server or them, and
+    Blends while they're off for the server."""
     found = [d for d in DESTINATIONS if d.permission is None or user.has_permission(d.permission)]
     if db is not None and not _time_machine_on(db, user):
         found = [d for d in found if d.id != "time-machine"]
+    if db is not None and not _blends_on(db):
+        found = [d for d in found if d.id != "blends"]
     return found
 
 
@@ -200,6 +213,12 @@ def _time_machine_on(db: Session, user: User) -> bool:
     from sonara.services.timemachine import config, preferences
 
     return config.enabled(db) and preferences.enabled_for(db, user)
+
+
+def _blends_on(db: Session) -> bool:
+    from sonara.services.blend import config
+
+    return config.enabled(db)
 
 
 # --- layouts and panels ---------------------------------------------------------------------------------------
@@ -603,7 +622,9 @@ def _changed(db: Session, user: User, what: str) -> None:
 @dataclass(slots=True)
 class Item:
     key: str
-    kind: str  # liked | playlist | smart_playlist | folder | album | artist | genre | page | module | wishlist | divider
+    # liked | playlist | smart_playlist | blend | folder | album | artist | genre | collection | page | module |
+    # wishlist | divider
+    kind: str
     title: str
     id: uuid.UUID | None = None
     subtitle: str | None = None
@@ -640,13 +661,16 @@ def check_key(key: str) -> str:
     return key
 
 
+# Where plays come from that the library shows as an entry (``ListeningEvent.context_type``).
+_PLAYED_FROM = ("playlist", "blend", "album", "artist", "liked")
+
+
 def _play_stats(db: Session, user: User) -> dict[str, tuple[datetime | None, int]]:
-    """Last played and play count per playing context (playlist, album, artist, liked) from listening events."""
+    """Last played and play count per playing context (playlist, Blend, album, artist, liked) from listening events."""
     rows = db.execute(
         select(ListeningEvent.context_type, ListeningEvent.context_id, func.max(ListeningEvent.started_at),
                func.count().filter(ListeningEvent.counted.is_(True)))
-        .where(ListeningEvent.user_id == user.id, ListeningEvent.context_type.in_(("playlist", "album", "artist",
-                                                                                     "liked")))
+        .where(ListeningEvent.user_id == user.id, ListeningEvent.context_type.in_(_PLAYED_FROM))
         .group_by(ListeningEvent.context_type, ListeningEvent.context_id)
     )  # fmt: skip
     out: dict[str, tuple[datetime | None, int]] = {}
@@ -695,6 +719,29 @@ def _artist_stats(
         .group_by(TrackArtist.artist_id)
     )  # fmt: skip
     return {aid: (last, int(count or 0)) for aid, last, count in rows}
+
+
+def _blend_items(db: Session, user: User, rows: dict[str, UserSidebarItem]) -> list[Item]:
+    """The Blends the user is in (Phase 42), like playlists. Archived and ended ones are only on the Blends page."""
+    if not _blends_on(db):
+        return []
+    from sonara.schemas.library import artwork_url
+    from sonara.services.blend import service
+
+    blends = service.list_for(db, user, limit=500)
+    counts = service.participant_counts(db, [b.id for b in blends])
+    covers = service.cover_artwork_ids(db, blends)
+    items = []
+    for n, blend in enumerate(blends):
+        people = counts[blend.id]["participants"]
+        row = rows.get(f"blend:{blend.id}")
+        items.append(Item(key=f"blend:{blend.id}", kind="blend", id=blend.id, title=blend.name,
+                          subtitle=f"Blend · {people} participant{'' if people == 1 else 's'}",
+                          description=blend.description or None, artwork_url=artwork_url(blend.artwork_id),
+                          cover_urls=[u for u in map(artwork_url, covers.get(blend.id, [])) if u],
+                          folder_id=row.folder_id if row is not None else None, added_at=blend.created_at,
+                          actions=["play", "shuffle", "pin", "move", "remove", "open"], _default=4000 + n))  # fmt: skip
+    return items
 
 
 def _collect(db: Session, user: User) -> list[Item]:
@@ -753,6 +800,8 @@ def _collect(db: Session, user: User) -> list[Item]:
                           creator=out.owner.display_name, is_owner=own, track_count=out.entry_count,
                           duration_ms=out.duration_ms, added_at=added or out.created_at, actions=actions,
                           saved=saved_playlist, _default=1000 + n))  # fmt: skip
+
+    items += _blend_items(db, user, rows)
 
     album_ids = [eid for (etype, eid) in favorites if etype == "album"]
     album_stats = _album_stats(db, user, album_ids)
@@ -872,12 +921,19 @@ def _collect(db: Session, user: User) -> list[Item]:
 def _matches(item: Item, flt: str) -> bool:
     if flt in ("all", "downloads"):
         # "Downloads" (available offline) is known to each device; the client filters this list.
-        return flt == "all" or item.kind in ("liked", "playlist", "smart_playlist", "album", "folder")
+        return flt == "all" or item.kind in (
+            "liked",
+            "playlist",
+            "smart_playlist",
+            "blend",
+            "album",
+            "folder",
+        )
     if flt == "playlists":
-        return item.kind in ("liked", "playlist", "smart_playlist", "folder")
+        return item.kind in ("liked", "playlist", "smart_playlist", "blend", "folder")
     if flt == "folders":
         return item.kind == "folder" or (
-            item.kind in ("playlist", "smart_playlist") and item.folder_id is not None
+            item.kind in ("playlist", "smart_playlist", "blend") and item.folder_id is not None
         )
     return (
         item.kind
@@ -967,8 +1023,11 @@ def _folder_descendants(folders: list[PlaylistFolder], root: uuid.UUID) -> set[u
 def _move_into(db: Session, user: User, item: Item, folder_id: uuid.UUID | None) -> None:
     from sonara.services import playlists as playlist_svc
 
-    if item.kind not in ("playlist", "smart_playlist", "folder") or not item.is_owner:
-        raise ValidationFailed({"folder_id": ["only your own playlists and folders can go into folders"]})
+    nests = item.kind == "blend" or (item.kind in ("playlist", "smart_playlist", "folder") and item.is_owner)
+    if not nests:
+        raise ValidationFailed(
+            {"folder_id": ["only your own playlists and folders, and your Blends, can go into folders"]}
+        )
     folders = playlist_svc.list_folders(db, user)
     by_id = {f.id: f for f in folders}
     if folder_id is not None and folder_id not in by_id:
@@ -993,6 +1052,8 @@ def _move_into(db: Session, user: User, item: Item, folder_id: uuid.UUID | None)
         moved.parent_id = folder_id
         for f in [moved, *(by_id[s] for s in subtree)]:
             f.depth += shift
+    elif item.kind == "blend":
+        _row(db, user, item.key).folder_id = folder_id
     else:
         playlist = db.get(Playlist, item.id)
         assert playlist is not None
@@ -1006,7 +1067,7 @@ def move(db: Session, user: User, key: str, *, before: str | None = None, after:
          folder_id: uuid.UUID | None = None, change_folder: bool = False, pinned: bool | None = None) -> None:  # fmt: skip
     """Put an entry before or after a sibling (no neighbour: at the end), optionally into another folder.
 
-    Every entry can be reordered in custom order; only your own playlists and folders go into folders. Pinned
+    Every entry can be reordered in custom order; only your own playlists and folders, and Blends, go into folders. Pinned
     entries move within the pinned group. ``pinned`` moves an entry into the pinned group (pinning it next to
     ``before``/``after``, which are then pinned entries) or out of it (unpinning it next to unpinned siblings),
     as dragging into or out of the pinned area does. Neighbours that never had a custom position get one first, in
@@ -1137,6 +1198,9 @@ def add(db: Session, user: User, key: str) -> None:
         row.added, row.hidden = True, False
     elif kind in ("liked", "folder"):
         _unhide(db, user, key)
+    elif kind == "blend":  # Phase 42: shows it again; joining is something else
+        _resolve(db, user, key)
+        _unhide(db, user, key)
     elif kind == "wishlist":
         row = _row(db, user, key)
         row.added, row.hidden = True, False
@@ -1194,8 +1258,8 @@ def remove(db: Session, user: User, key: str) -> None:
     """Take an entry out of the library sidebar. Never deletes music or playlists.
 
     Shortcuts are removed; saved albums, artists and playlists are unsaved (artists are unfollowed too);
-    playlists shared with you, Liked Songs and the wishlist are hidden (add them back any time from "Add library
-    shortcut"). Your own playlists and folders are deleted or moved instead.
+    playlists shared with you, Blends, Liked Songs and the wishlist are hidden (add them back any time from "Add library
+    shortcut"; you stay in a Blend). Your own playlists and folders are deleted or moved instead.
     """
     from sonara.services import playback
 
@@ -1227,6 +1291,25 @@ def remove(db: Session, user: User, key: str) -> None:
                                                   UserPinnedCollection.item_key == key))  # fmt: skip
     db.flush()
     _changed(db, user, "library")
+
+
+def forget(db: Session, key: str, user_ids: Iterable[uuid.UUID] | None = None) -> int:
+    """Take an entry that no longer exists for these people (None: for everybody) out of their sidebars and pins:
+    item keys have no foreign key, so whoever deletes the thing calls this (a Blend that was deleted or left). Their
+    open pages reload the library. Returns whose library changed (how many people)."""
+    check_key(key)
+    touched: set[uuid.UUID] = set()
+    ids = None if user_ids is None else list(user_ids)
+    if ids is not None and not ids:
+        return 0
+    for model in (UserSidebarItem, UserPinnedCollection):
+        where = [model.item_key == key]
+        if ids is not None:
+            where.append(model.user_id.in_(ids))
+        touched.update(db.scalars(delete(model).where(*where).returning(model.user_id)))
+    if touched:
+        events.after_commit(db, sorted(touched), "workspace.updated", {"what": "library"})
+    return len(touched)
 
 
 def like_tracks(
@@ -1263,11 +1346,10 @@ def _saved(db: Session, user: User) -> set[tuple[str, uuid.UUID]]:
 
 
 def recent(db: Session, user: User, limit: int = 12) -> list[Item]:
-    """Recently played collections (playlists, albums, artists, Liked Songs), newest first."""
+    """Recently played collections (playlists, Blends, albums, artists, Liked Songs), newest first."""
     rows = db.execute(
         select(ListeningEvent.context_type, ListeningEvent.context_id, func.max(ListeningEvent.started_at).label("last"))
-        .where(ListeningEvent.user_id == user.id, ListeningEvent.context_type.in_(("playlist", "album", "artist",
-                                                                                     "liked")))
+        .where(ListeningEvent.user_id == user.id, ListeningEvent.context_type.in_(_PLAYED_FROM))
         .group_by(ListeningEvent.context_type, ListeningEvent.context_id)
         .order_by(func.max(ListeningEvent.started_at).desc())
         .limit(limit * 2)
@@ -1277,6 +1359,7 @@ def recent(db: Session, user: User, limit: int = 12) -> list[Item]:
     from sonara.services import playlists as playlist_svc
 
     out: list[Item] = []
+    blends = {i.id: i for i in _blend_items(db, user, {})} if any(r[0] == "blend" for r in rows) else {}
     for ctype, cid, last in rows:
         item: Item | None = None
         if ctype == "liked":
@@ -1289,6 +1372,8 @@ def recent(db: Session, user: User, limit: int = 12) -> list[Item]:
                 item = Item(key=f"playlist:{cid}", kind="smart_playlist" if playlist.kind == "smart" else "playlist",
                             id=cid, title=playlist.name, creator=playlist.owner.display_name,
                             artwork_url=shown.artwork_url, cover_urls=shown.cover_urls)  # fmt: skip
+        elif ctype == "blend" and cid is not None:
+            item = blends.get(cid)
         elif ctype == "album" and cid is not None:
             album = db.get(Album, cid)
             if album is not None:
