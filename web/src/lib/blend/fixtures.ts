@@ -1,7 +1,10 @@
 /**
  * Sonara Blend (Phase 42): answers for unit tests (only tests import this). `blendDetail()` is a Blend of two people seen
- * by its owner; pass what differs.
+ * by its owner; pass what differs. `blendItem(2)` is a playable track `t2` (key `t:t2`) in the generated section with a
+ * reason; `blendReference(3)` one that can't be played (`not_imported`, an `x:` key).
  */
+import type { ApiTrack } from "@/lib/api/types";
+import type { BlendTrackItem } from "./items";
 import type { Blend, BlendAccess, BlendDetail, BlendRole, BlendSettings } from "./types";
 
 const NEEDS = ["view", "vote", "suggest", "curate", "approve", "generate", "invite", "guest_links", "configure", "manage_members", "manage_admins", "transfer", "delete"] as const;
@@ -105,4 +108,56 @@ export function blendDetail(over: Partial<BlendDetail> = {}): BlendDetail {
     },
     ...over,
   };
+}
+
+export function blendTrack(id: string, over: Partial<ApiTrack> = {}): ApiTrack {
+  return {
+    id,
+    title: `Song ${id}`,
+    artists: [{ id: `artist-${id}`, name: `Artist ${id}` }],
+    album: { id: `album-${id}`, title: `Album ${id}` },
+    album_artist: null,
+    duration_ms: 200_000,
+    track_number: null,
+    disc_number: null,
+    year: null,
+    explicit: false,
+    version_tags: [],
+    version_types: [],
+    artwork_url: null,
+    stream_url: `/api/v1/tracks/${id}/stream`,
+    added_at: "2024-01-01T00:00:00Z",
+    format: null,
+    ...over,
+  } as ApiTrack;
+}
+
+export function blendItem(n: number, over: Partial<BlendTrackItem> = {}): BlendTrackItem {
+  const id = `t${n}`;
+  return {
+    id: `e000000${n}-0000-4000-8000-000000000000`,
+    key: `t:${id}`,
+    track: blendTrack(id),
+    reference: null,
+    availability: { code: "local", label: "In your library" },
+    playable: true,
+    reason: { code: "member_favorite", text: `Ben plays Artist ${id} a lot`, people: [{ member_id: "b1e4d000-0000-4000-8000-0000000000b2", name: "Ben", color: 1, you: false }] },
+    section: "generated",
+    pinned: false,
+    added_at: "2026-12-01T10:00:00Z",
+    substitute: null,
+    new: false,
+    ...over,
+  };
+}
+
+export function blendReference(n: number, over: Partial<BlendTrackItem> = {}): BlendTrackItem {
+  return blendItem(n, {
+    key: `x:0000000${n}-0000-4000-8000-00000000000${n}`,
+    track: null,
+    playable: false,
+    availability: { code: "external", label: "Not in your library" },
+    reference: { title: `Gone ${n}`, artist: `Someone ${n}`, album: `Old album ${n}`, external_recording_id: `0000000${n}-0000-4000-8000-00000000000${n}`, reason: "not_imported", reason_label: "Not in your library" },
+    ...over,
+  });
 }
