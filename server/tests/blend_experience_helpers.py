@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -143,6 +143,11 @@ def finish(db: Session, job: BlendJob) -> BlendJob:
     found = db.get(BlendJob, job.id)
     assert found is not None
     return found
+
+
+def writing(db: Session) -> bool:
+    """Whether the session's transaction has changed or locked anything (what ``extensions.run`` refuses)."""
+    return db.scalar(text("SELECT pg_current_xact_id_if_assigned()::text")) is not None
 
 
 def restricted(db: Session, name: str) -> User:

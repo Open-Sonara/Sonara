@@ -252,10 +252,8 @@ def test_in_a_small_group_an_unnamed_listener_is_not_hinted_at(told: SimpleNames
     t = told
     h.share(db, t.blend, t.ben, anonymous=True)  # the only one without a name
     assert _list(t, t.ana) == []
-    mine = _list(t, t.ben)
-    assert [r["listener"]["you"] for r in mine] == [True, False] or [r["listener"]["you"] for r in mine] == [
-        True
-    ]
+    # Ben still sees what they found themselves; what Cleo found came from Ben, who isn't a source anymore
+    assert [r["listener"]["you"] for r in _list(t, t.ben)] == [True]
 
 
 def test_a_restricted_viewer_gets_a_count_not_a_title(told: SimpleNamespace, db: Session) -> None:
@@ -278,8 +276,7 @@ def test_contributions_count_what_others_found(told: SimpleNamespace, db: Sessio
     out = influence.contributions(db, t.blend, t.ana)
     assert [(r["person"]["name"], r["confirmed"]) for r in out["people"]] == [("You", 1), ("Ben", 1)]
     good = influence.successes(db, t.blend, t.ana)
-    assert x.titles(good) == ["Hers", "His"] or set(x.titles(good)) == {"Hers", "His"}
-    assert {i["plays"] for i in good["items"]} == {3, 2}
+    assert [(i["track"]["title"], i["plays"]) for i in good["items"]] == [("Hers", 3), ("His", 2)]
 
 
 def test_pages(trio: SimpleNamespace, db: Session) -> None:
@@ -312,6 +309,24 @@ def test_once_a_day_for_blends_with_a_playlist_and_two_people(trio: SimpleNamesp
     assert x.finish(db, job).status == "completed"
     assert tick.run(now=now + timedelta(hours=2), only="influence.due") == {"influence.due": 0}
     assert tick.run(now=now + timedelta(hours=23), only="influence.due") == {"influence.due": 1}
+
+
+def test_nothing_is_open_before_the_first_person(
+    trio: SimpleNamespace, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Modules may be asked after the step ``influence`` and before anybody is looked at (``extensions.run`` refuses inside a
+    transaction with changes or locks)."""
+    t = trio
+    allowing = influence.taste.allowing
+    seen = []
+
+    def watched(session: Session, *args: Any) -> Any:
+        seen.append(x.writing(session))
+        return allowing(session, *args)
+
+    monkeypatch.setattr(influence.taste, "allowing", watched)
+    _look(t)
+    assert seen[0] is False and True in seen  # later the Blend is locked
 
 
 def test_someone_who_withdraws_while_it_runs(

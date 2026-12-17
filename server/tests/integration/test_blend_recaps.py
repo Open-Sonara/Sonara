@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import NotFound
 from sonara.core.timeutil import utcnow
 from sonara.models import BlendDiscovery, BlendJob, BlendRecap, User
-from sonara.services.blend import evolution, period, recap_cards, recaps, signals, tick
+from sonara.services.blend import evolution, jobs, period, recap_cards, recaps, signals, tick
 from tests import blend_experience_helpers as x
 from tests import blend_helpers as h
 
@@ -244,10 +244,10 @@ def test_the_tick_finishes_months_and_years_once(trio: SimpleNamespace, db: Sess
     now = utcnow()
     with h.recorded_signals() as seen:
         assert tick.run(now=now, only="recaps.finish") == {"recaps.finish": 2}
-        jobs = db.scalars(select(BlendJob).where(BlendJob.kind == "recap")).all()
+        made = db.scalars(select(BlendJob).where(BlendJob.kind == "recap")).all()
         ended = {p.key for p in period.ended(t.blend, now=now - recaps.SETTLE)}
-        assert {j.params["period_key"] for j in jobs} == ended and len(ended) == 2
-        for job in jobs:
+        assert {j.params["period_key"] for j in made} == ended and len(ended) == 2
+        for job in made:
             assert x.finish(db, job).status == "completed"
         assert all(r.finalized for r in db.scalars(select(BlendRecap)))
         assert tick.run(now=now + timedelta(hours=1), only="recaps.finish") == {"recaps.finish": 0}
@@ -268,9 +268,10 @@ def test_the_tick_knows_each_blends_own_midnight(trio: SimpleNamespace, db: Sess
         t.blend.status = "archived"
         db.commit()
         tick.run(now=now, only="recaps.finish")
-        jobs = [j for j in db.scalars(select(BlendJob).where(BlendJob.blend_id == blend.id)) if j.params["kind"] == "month"]  # fmt: skip
+        made_jobs = db.scalars(select(BlendJob).where(BlendJob.blend_id == blend.id)).all()
+        months = [j.params["period_key"] for j in made_jobs if j.params["kind"] == "month"]
         last = period.month_key((first - timedelta(days=1)).date())
-        assert len([j for j in jobs if j.params["period_key"] == last]) == made, zone
+        assert months.count(last) == made, zone
 
 
 def test_the_running_month_is_made_again_after_a_while(trio: SimpleNamespace, db: Session) -> None:
@@ -332,6 +333,56 @@ def test_a_blend_that_ended_gets_its_lifetime(trio: SimpleNamespace, db: Session
     assert done.status == "completed", done.error
     assert [s.kind for s in seen.of("recap_ready")] == ["lifetime"]
     assert _report(t, t.ana, "lifetime", "all")["totals"]["plays"] == 14
+
+
+@pytest.mark.parametrize("kind", ["month", "year", "lifetime"])
+def test_flow_asks_for_one_with_its_own_key(trio: SimpleNamespace, db: Session, kind: str) -> None:
+    """Sonara Flow's "Make a recap" doesn't go through ``recaps.start``: these params and this key are the contract."""
+    t = trio
+    key = {"month": t.month, "year": t.month[:4], "lifetime": "all"}[kind]
+    params = {"kind": kind, "period_key": key}
+    job, created = jobs.create_or_get(
+        db, "recap", blend_id=t.blend.id, job_key=f"recap:{t.blend.id}:{kind}:{key}", params=params, origin="flow",
+        actor_id=t.ana.id,
+    )  # fmt: skip
+    assert created
+    assert recaps.start(db, t.blend, kind, key) == (job, False)  # the website's request is the same job
+    done = x.finish(db, job)
+    recap = recaps.stored(db, t.blend, kind, key)
+    assert done.status == "completed" and recap is not None
+    assert done.result == {"recap_id": str(recap.id), **params}
+
+
+def test_flow_may_ask_for_a_time_without_the_blend(trio: SimpleNamespace, db: Session) -> None:
+    t = trio
+    job, _ = jobs.create_or_get(
+        db, "recap", blend_id=t.blend.id, job_key=f"recap:{t.blend.id}:month:2001-01",
+        params={"kind": "month", "period_key": "2001-01"}, origin="flow", actor_id=t.ana.id,
+    )  # fmt: skip
+    done = x.finish(db, job)
+    assert (done.status, done.error) == ("failed", "This Blend didn't exist yet.")  # once, with a reason
+    assert recaps.stored(db, t.blend, "month", "2001-01") is None
+
+
+def test_facts_are_read_without_changes_or_locks(
+    trio: SimpleNamespace, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Modules may only be asked then (``extensions.run`` refuses otherwise): before and after reading the facts, until the
+    Blend is locked."""
+    t = trio
+    job, _ = recaps.start(db, t.blend, "month", t.month)
+    facts = recaps._facts
+    seen = []
+
+    def watched(session: Session, *args: Any) -> dict[str, Any]:
+        seen.append(x.writing(session))
+        found = facts(session, *args)
+        seen.append(x.writing(session))
+        return found
+
+    monkeypatch.setattr(recaps, "_facts", watched)
+    assert x.finish(db, job).status == "completed"
+    assert seen == [False, False]
 
 
 def test_withdrawing_while_it_is_made(
