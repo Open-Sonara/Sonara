@@ -565,9 +565,10 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
 
 
 def asked_modules(db: Session, blend: Blend) -> list[Any]:
-    """The scores of the module the Blend's owner chose for this. None is asked in this version of the job;
-    ``extensions.run(db, blend, "compatibility", {})`` goes in here."""
-    return []
+    """The scores of the module the Blend's owner chose for this (none chosen: an empty list)."""
+    from sonara.services.blend import extensions
+
+    return extensions.run(db, blend, "compatibility", {})
 
 
 def _record(

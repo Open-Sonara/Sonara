@@ -427,9 +427,11 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
 
 
 def asked_modules(db: Session, user: User) -> builder.Given:
-    """What the modules a person turned on for themselves know about their taste. None are asked in this version of the job;
-    ``extensions.for_person(db, user)`` goes in here, through ``builder.from_modules``."""
-    return {}
+    """What the modules a person turned on for themselves know about their taste. One that fails doesn't count, and nothing
+    says so where others can see it: it would tell them which module someone uses."""
+    from sonara.services.blend import extensions
+
+    return builder.from_modules(extensions.for_person(db, user))
 
 
 def _round(ctx: jobs.JobContext, user_id: uuid.UUID, *, force: bool) -> tuple[int, set[uuid.UUID]]:
