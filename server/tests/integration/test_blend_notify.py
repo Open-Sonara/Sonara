@@ -94,7 +94,9 @@ def _suggested(db: Session, blend: Blend, who: User, hide: bool) -> None:
 def _decided(how: str) -> Happens:
     def happen(db: Session, blend: Blend, who: User, hide: bool) -> None:
         if how in ("by vote", "against", "in time"):
-            blend.voting = {**blend.voting, "rule": "majority", "open_days": 1}
+            # nobody decides in time: the host (a suggester who votes has said yes, and that is turned down at the end)
+            rule = "host" if how == "in time" else "majority"
+            blend.voting = {**blend.voting, "rule": rule, "open_days": 1}
         row = v.suggest(db, blend, who, h.song(db, "One"), hide_name=hide)
         others = [m for m in access.members(db, blend.id, need="vote") if m.user_id != who.id]
         owner = next(m for m in others if m.role == "owner")
