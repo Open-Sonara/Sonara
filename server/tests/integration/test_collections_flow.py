@@ -504,6 +504,40 @@ def test_actions_delegate_to_the_collections_services(admin: ApiClient, db: Sess
     assert row is not None and row.job_key == f"refresh:{release_cid}" and row.kind == "refresh"
 
 
+def test_acquiring_without_a_collection_asks_for_the_person(admin: ApiClient, db: Session, dispatched: list[Any],
+                                                            lib: dict[str, Any],
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    """The action's collection is optional: without one, the workflow asks as its person would, with their own
+    permissions. A recording the person ignored stays ignored."""
+    from sonara.services.external_discovery import wishlist
+
+    source = {"url": "https://www.youtube.com/watch?v=flowacquire", "authorized": True, "score": 95, "fits": True,
+              "title": "Lost Song"}  # fmt: skip
+    cid = _collection(admin, "Albums")["id"]
+    gone = MissingRecording(identity_key="isrc:USAAA2600012", title="Lost Song", artist_name="Band A",
+                            source_candidates=[source], last_searched_at=utcnow())  # fmt: skip
+    skipped = MissingRecording(identity_key="isrc:USAAA2600013", title="Never mind", artist_name="Band A",
+                               status="ignored", source_candidates=[source], last_searched_at=utcnow())  # fmt: skip
+    db.add_all([gone, skipped])
+    db.commit()
+    _require(db, cid, None, satisfaction="missing", title="Lost Song", missing_id=gone.id)
+    _require(db, cid, None, satisfaction="missing", title="Never mind", missing_id=skipped.id)
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        wishlist,
+        "acquire",
+        lambda db_, user, item, url, **kw: asked.append({"user": user.username, "url": url, **kw}),
+    )
+    step = one_action(admin, dispatched, "action.collection.acquire", missing_recording_id=str(gone.id))
+    assert step["state"] == "completed", step.get("error")
+    assert [(a["user"], a["url"]) for a in asked] == [("admin", source["url"])]
+    assert asked[0]["origin"]["collection_id"] is None
+    step = one_action(admin, dispatched, "action.collection.acquire", missing_recording_id=str(skipped.id))
+    assert step["state"] == "completed" and step["output"]["message"] == "Ignored."
+    db.expire_all()
+    assert db.get(MissingRecording, skipped.id).status == "ignored" and len(asked) == 1  # type: ignore[union-attr]
+
+
 def test_parts_not_on_the_server_answer_not_supported(admin: ApiClient, db: Session, dispatched: list[Any],
                                                       lib: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     from sonara.services.collections import monitoring, requirements

@@ -942,7 +942,8 @@ class AcquireMissing(_PersonAction):
                   "wishlist entry. Collection limits, quotas and the workflow's daily acquisitions apply."  # fmt: skip
     icon = "download"
     fields = (MISSING, Field("collection_id", "For the collection", "collection", default="{{trigger.collection_id}}",
-                             help="Optional: its acquisition mode and limits apply."), AS_USER)  # fmt: skip
+                             help="Optional: its acquisition mode and limits apply. Without one, the request is made "
+                                  "as the person the workflow acts for."), AS_USER)  # fmt: skip
     produces = (Produced("status", "text", "Status"), Produced("job_id", "text", "Download"),
                 Produced("message", "text", "What happened"), Produced("result", "object", "Result"))  # fmt: skip
     quota = "acquisition"
@@ -963,7 +964,13 @@ class AcquireMissing(_PersonAction):
         if config.get("collection_id") not in (None, ""):
             collection, _ = collection_of(ctx, config, user, "view")
         with service_errors():
-            result = acquire.request(ctx.db, user, found, automatic=True, collection=collection)
+            if collection is not None:
+                result = acquire.request(ctx.db, user, found, automatic=True, collection=collection)
+            elif found.status in ("ignored", "excluded"):  # only a person brings back what a person set aside
+                result = {"id": str(found.id), "status": found.status, "message": "Ignored.", "outcome": "skipped",
+                          "job_id": None}  # fmt: skip
+            else:  # no collection to set a mode: the person's own permissions decide, as if they had asked
+                result = acquire.request(ctx.db, user, found)
         return NodeResult(output={"status": result.get("status"), "job_id": result.get("job_id"),
                                   "message": result.get("message"), "result": result})  # fmt: skip
 

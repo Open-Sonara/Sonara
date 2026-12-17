@@ -4,6 +4,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+- **Flow:** **Request authorized acquisition** works without a collection, as its settings say (the collection is optional). Before, the step failed with an unexpected error. Without one, the request is made with the permissions of the person the workflow acts for; a recording that was ignored or excluded stays that way.
+
 ## [1.13.0] - 2026-12-13
 
 ### Added
