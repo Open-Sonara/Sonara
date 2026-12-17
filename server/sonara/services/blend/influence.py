@@ -44,7 +44,7 @@ from sonara.models import (
 )
 from sonara.schemas.library import artwork_url
 from sonara.services import imported_history, private_sessions
-from sonara.services.blend import config, items, jobs, naming, numbers, plays, taste, tick
+from sonara.services.blend import config, feedback, items, jobs, naming, numbers, plays, taste, tick
 from sonara.services.blend.appearances import Shown, shown
 from sonara.services.blend.naming import People, Person, join_names
 from sonara.services.blend.period import day_of
@@ -207,9 +207,8 @@ def _recordings(
         row[0]: row[1]
         for row in db.execute(
             select(BlendFeedback.recording_key, BlendFeedback.updated_at).where(
-                BlendFeedback.blend_id == blend.id, BlendFeedback.member_id == member.id,
-                BlendFeedback.aspect == "reaction", BlendFeedback.value.in_(("like", "love")),
-                BlendFeedback.anonymous.is_(False),
+                feedback.counting(blend.id, "reaction", named=True), BlendFeedback.member_id == member.id,
+                BlendFeedback.value.in_(("like", "love")),
             )
         )
     }  # fmt: skip

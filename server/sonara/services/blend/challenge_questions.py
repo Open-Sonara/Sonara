@@ -40,7 +40,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import restrictions
-from sonara.services.blend import naming, numbers, taste
+from sonara.services.blend import feedback, naming, numbers, taste
 from sonara.services.blend.appearances import shown
 from sonara.services.blend.naming import People, join_names
 from sonara.services.library.text import fold
@@ -247,8 +247,7 @@ def _shared_favorite(m: _Maker) -> Iterator[dict[str, Any]]:
     unsure: set[uuid.UUID] = set()
     for key, member_id, anonymous in m.db.execute(
         select(BlendFeedback.recording_key, BlendFeedback.member_id, BlendFeedback.anonymous).where(
-            BlendFeedback.blend_id == m.blend.id, BlendFeedback.aspect == "reaction",
-            BlendFeedback.value.in_(("like", "love")),
+            feedback.counting(m.blend.id, "reaction"), BlendFeedback.value.in_(("like", "love")),
         )
     ):  # fmt: skip
         if (track_id := by_key.get(key)) in songs:
@@ -331,8 +330,8 @@ def _predict_like(m: _Maker) -> Iterator[dict[str, Any]]:
     """What somebody said about a track in this Blend, with their name."""
     rows = m.db.execute(
         select(BlendFeedback.track_id, BlendFeedback.member_id, BlendFeedback.value).where(
-            BlendFeedback.blend_id == m.blend.id, BlendFeedback.aspect == "reaction",
-            BlendFeedback.value.in_(("like", "love", "dislike")), BlendFeedback.anonymous.is_(False),
+            feedback.counting(m.blend.id, "reaction", named=True),
+            BlendFeedback.value.in_(("like", "love", "dislike")),
             BlendFeedback.track_id.is_not(None), BlendFeedback.member_id.in_(m.may),
         )
     ).all()  # fmt: skip
@@ -410,8 +409,8 @@ class _Writer:
             for row in (
                 db.execute(
                     select(BlendFeedback.track_id, BlendFeedback.member_id, BlendFeedback.value).where(
-                        BlendFeedback.blend_id == blend.id, BlendFeedback.aspect == "reaction",
-                        BlendFeedback.anonymous.is_(False), in_values(BlendFeedback.track_id, list(voted)),
+                        feedback.counting(blend.id, "reaction", named=True),
+                        in_values(BlendFeedback.track_id, list(voted)),
                     )
                 )
                 if voted

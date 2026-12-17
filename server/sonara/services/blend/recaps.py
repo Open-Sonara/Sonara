@@ -27,6 +27,7 @@ from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import Blend, BlendCurated, BlendDiscovery, BlendFeedback, BlendJob, BlendRecap, User
 from sonara.services.blend import (
     appearances,
+    feedback,
     jobs,
     ledger,
     numbers,
@@ -144,8 +145,7 @@ def _likes(db: Session, blend: Blend, end: datetime) -> dict[str, set[str]]:
     out: dict[str, set[str]] = defaultdict(set)
     rows = db.execute(
         select(BlendFeedback.recording_key, BlendFeedback.member_id).where(
-            BlendFeedback.blend_id == blend.id, BlendFeedback.aspect == "reaction",
-            BlendFeedback.value.in_(("like", "love")), BlendFeedback.anonymous.is_(False),
+            feedback.counting(blend.id, "reaction", named=True), BlendFeedback.value.in_(("like", "love")),
             BlendFeedback.updated_at < end,
         )
     )  # fmt: skip
