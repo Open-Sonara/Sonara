@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -18,7 +19,7 @@ from sonara.services import restrictions
 from sonara.services.blend import registry, taste
 from sonara.services.blend.config import Sharing
 from sonara.services.blend.taste import exchange, guest
-from sonara.services.blend.taste.document import GuestInput, TasteProfile
+from sonara.services.blend.taste.document import GuestAnswers, GuestInput, TasteProfile
 from tests import blend_helpers as h
 from tests.blend_taste_helpers import key
 
@@ -129,6 +130,129 @@ def test_what_a_guest_enters_becomes_a_taste(db: Session) -> None:
     assert found.habits.discovery == 0.6 and found.chosen.sound["energy"] == 0.3
     assert (found.versions.mode, found.versions.explicit) == ("prefer_original", "clean")
     assert TasteProfile.from_json(found.to_json()).affinities == found.affinities
+
+
+@pytest.fixture
+def shelf(db: Session) -> dict[str, Any]:
+    """A small library, so that a part of the entries can be told by what comes out of it."""
+    ada, rock = h.make_artist(db, "Ada"), h.genre(db, "Rock")
+    one = h.song(db, "One", artist=ada, genres=[rock], year=1994)
+    outside = h.make_external(db, "Outside", ["Zed"])
+    blend = h.make_blend(db, h.make_user(db, "host"))
+    return {"ada": ada, "rock": rock, "one": one, "outside": outside, "blend": blend}
+
+
+def _entered(db: Session, shelf: dict[str, Any], **entered: Any) -> TasteProfile:
+    """What ``taste.from_guest`` (the gate's way in) makes of one guest's stored entries."""
+    member = h.guest(db, shelf["blend"], taste=GuestInput.model_validate(entered))
+    row = db.get(BlendGuest, member.id)
+    assert row is not None
+    return taste.from_guest(db, row)
+
+
+def test_every_part_counts_by_itself(db: Session, shelf: dict[str, Any]) -> None:
+    """The guest page shows what is there because of them, so nothing they can enter may be read over."""
+    ada, rock, one, outside = (shelf[n] for n in ("ada", "rock", "one", "outside"))
+    document = exchange.parse(json.dumps({**_empty_document(), "artists": [{"name": "Ada", "weight": 1}]}))
+    parts: dict[str, tuple[dict[str, Any], Callable[[TasteProfile], Any], Any]] = {
+        "artists": ({"artists": [{"name": "ada"}]}, lambda p: (p.chosen.of("artists"), p.likes.artists), ({str(ada.id): 1.0}, [str(ada.id)])),
+        "genres": ({"genres": [rock.id]}, lambda p: (p.chosen.of("genres"), p.likes.genres), ({str(rock.id): 1.0}, [str(rock.id)])),
+        "ratings": ({"ratings": [{"key": key(one), "rating": 4}]}, lambda p: [(a.key, a.rating) for a in p.affinities], [(key(one), 4)]),
+        "tracks": ({"tracks": [{"title": "One", "artist": "Ada"}]}, lambda p: [(a.key, a.liked) for a in p.affinities], [(key(one), True)]),
+        "document": ({"document": document}, lambda p: p.chosen.of("artists"), {str(ada.id): 1.0}),
+    }  # fmt: skip
+    answers: dict[str, tuple[Any, Callable[[TasteProfile], Any], Any]] = {
+        "discovery": ("familiar", lambda p: p.habits.discovery, 0.1),
+        "energy": ("energetic", lambda p: p.chosen.sound, {"energy": 0.75}),
+        "versions": ("original", lambda p: p.versions.mode, "prefer_original"),
+        "explicit": ("clean", lambda p: p.versions.explicit, "clean"),
+        "decades": ([1994], lambda p: p.chosen.of("decades"), {"1990": 1.0}),
+        "languages": (["en"], lambda p: p.chosen.of("languages"), {"en": 1.0}),
+    }
+    assert {*parts, "answers"} == set(GuestInput.model_fields)  # (a new part needs a line here)
+    assert set(answers) == set(GuestAnswers.model_fields)
+    parts |= {
+        f"answers.{n}": ({"answers": {n: value}}, read, wanted)
+        for n, (value, read, wanted) in answers.items()
+    }
+    nothing = _entered(db, shelf)
+    for name, (entered, read, wanted) in parts.items():
+        assert read(nothing) != wanted, name
+        assert read(_entered(db, shelf, **entered)) == wanted, name
+    assert [
+        a.key for a in _entered(db, shelf, ratings=[{"key": f"x:{outside.id}", "rating": 5}]).affinities
+    ] == [f"x:{outside.id}"]
+
+
+def _empty_document() -> dict[str, Any]:
+    now = utcnow()
+    return {"format": exchange.FORMAT, "version": 1, "instance_id": "there-1", "profile_id": str(uuid.uuid4()),
+            "issued_at": now.isoformat(), "expires_at": (now + timedelta(days=30)).isoformat(), "consent": {"artists": True}}  # fmt: skip
+
+
+def test_every_part_of_a_document_counts_by_itself(db: Session, shelf: dict[str, Any]) -> None:
+    ada, rock, one = (shelf[n] for n in ("ada", "rock", "one"))
+    parts: dict[str, tuple[Any, Callable[[TasteProfile], Any], Any]] = {
+        "artists": ([{"name": "Ada", "weight": 0.4}], lambda p: p.chosen.of("artists"), {str(ada.id): 1.0}),
+        "genres": ([{"name": "Rock", "weight": 0.4}], lambda p: p.chosen.of("genres"), {str(rock.id): 1.0}),
+        "recordings": ([{"title": "One", "artist": "Ada", "weight": 0.8}], lambda p: [a.key for a in p.affinities], [key(one)]),
+        "versions": ({"mode": "prefer_types", "preferred": ["live"], "excluded": ["cover"], "explicit": "clean"},
+                     lambda p: (p.versions.mode, p.versions.preferred_types, p.versions.excluded_types, p.versions.explicit),
+                     ("prefer_types", ["live"], ["cover"], "clean")),
+        "languages": ([{"code": "de", "weight": 1}], lambda p: p.chosen.of("languages"), {"de": 1.0}),
+        "decades": ([{"decade": 1980, "weight": 1}], lambda p: p.chosen.of("decades"), {"1980": 1.0}),
+        "features": ({"bpm": 120, "energy": 0.6}, lambda p: p.chosen.sound, {"bpm": 120.0, "energy": 0.6}),
+    }  # fmt: skip
+    about = {
+        "format",
+        "version",
+        "instance_id",
+        "profile_id",
+        "issued_at",
+        "expires_at",
+        "consent",
+        "confidence",
+    }
+    assert {*parts, *about} == set(exchange.Document.model_fields)
+    for name, (value, read, wanted) in parts.items():
+        document = exchange.parse(json.dumps({**_empty_document(), name: value}))
+        assert read(_entered(db, shelf, document=document)) == wanted, name
+
+
+def test_low_ratings_and_answers_beside_a_document(db: Session, shelf: dict[str, Any]) -> None:
+    one = shelf["one"]
+    for rating in (1, 2):
+        found = _entered(
+            db,
+            shelf,
+            tracks=[{"title": "One", "artist": "Ada"}],
+            ratings=[{"key": key(one), "rating": rating}],
+        )
+        assert found.dislikes.tracks == [key(one)] and not found.affinities and not found.likes.tracks
+    document = exchange.parse(json.dumps({
+        **_empty_document(), "versions": {"mode": "prefer_types", "preferred": ["live"], "explicit": "clean"},
+        "features": {"energy": 0.9},
+    }))  # fmt: skip
+    said = _entered(
+        db, shelf, document=document, answers={"versions": "any", "explicit": "any", "energy": "calm"}
+    )
+    assert (said.versions.mode, said.versions.preferred_types, said.versions.explicit) == (
+        "include_all",
+        [],
+        "any",
+    )
+    assert said.chosen.sound["energy"] == 0.3  # what they answered here counts more than what they brought
+
+
+def test_several_artists_in_a_list_are_found(db: Session, shelf: dict[str, Any]) -> None:
+    """The guest page joins a row's artists with commas."""
+    comma = h.make_artist(db, "Tyler, The Creator")
+    his = h.song(db, "Two", artist=comma)
+    tyler = h.make_artist(db, "Tyler")
+    found = _entered(db, shelf, tracks=[{"title": "One", "artist": "Somebody, Ada"}, {"title": "Two", "artist": "Tyler, The Creator"},
+                                        {"title": "Not here", "artist": "Tyler, The Creator"}, {"title": "Nor this", "artist": "Nobody, Ada"}])  # fmt: skip
+    assert {a.key for a in found.affinities} == {key(shelf["one"]), key(his)}
+    assert str(tyler.id) not in found.chosen.of("artists") and str(comma.id) in found.chosen.of("artists")
 
 
 def test_nothing_entered_is_nothing_known(db: Session) -> None:

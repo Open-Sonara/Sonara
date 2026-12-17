@@ -88,6 +88,14 @@ def _existing(db: Session, model: Any, ids: Iterable[uuid.UUID]) -> set[uuid.UUI
     return set(db.scalars(select(table.c.id).where(in_values(table.c.id, wanted)))) if wanted else set()
 
 
+def _credited(artist: str) -> list[str]:
+    """The names an artist field may stand for: all of it first ("Tyler, The Creator"), then its parts. Lists from the guest
+    page have several artists with commas between them."""
+    parts = split_artists(artist)
+    commas = [name.strip() for part in parts for name in part.split(",") if name.strip()]
+    return list(dict.fromkeys([artist, *parts, *commas]))
+
+
 def match_tracks(db: Session, wanted: Sequence[Wanted]) -> list[uuid.UUID | None]:
     """The library track of each ``(title, artist, ISRC, MBID)``: by ISRC or MusicBrainz id, else the same title by the
     same artist (or the only track of that title when no artist is given). None: not in the library."""
@@ -129,8 +137,9 @@ def match_tracks(db: Session, wanted: Sequence[Wanted]) -> list[uuid.UUID | None
         if found is not None:
             return found
         if row[1]:
-            names = [fold(row[1]), *(fold(a) for a in split_artists(row[1]))]
-            return next((v for n in names if (v := by_name.get((title, n))) is not None), None)
+            return next(
+                (v for n in _credited(row[1]) if (v := by_name.get((title, fold(n)))) is not None), None
+            )
         return next(iter(by_title[title])) if len(by_title.get(title) or ()) == 1 else None
 
     return [find(row) for row in wanted]
@@ -205,8 +214,13 @@ def _build(db: Session, given: GuestInput) -> TasteProfile:
         for w, track_id in zip(listed[: len(given.tracks)], matched, strict=False)
         if track_id is None and w[1]
     ]
-    for artist in artists_named(db, [n for w in missing for n in split_artists(w[1])]).values():
-        artists.setdefault(str(artist), 0.3)
+    names = artists_named(db, [n for w in missing for n in _credited(w[1] or "")])
+    for w in missing:
+        whole = names.get(fold(w[1]))  # (an artist whose name has a comma in it isn't two)
+        credited = [whole] if whole else [names.get(fold(name)) for name in _credited(w[1] or "")]
+        for credit in credited:
+            if credit is not None:
+                artists.setdefault(str(credit), 0.3)
 
     for artist_id, weight in artists.items():
         mix.value("artists", [artist_id], 3.0 * weight)
