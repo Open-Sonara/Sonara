@@ -281,8 +281,7 @@ def test_deleting_the_history_empties_the_profile_at_once(db: Session, dispatche
     assert str(tracks[0].id) in str([p.categories for p in points(db, blend)])
     privacy.delete_history(db, ana)
     db.commit()
-    row = rows(db, ana)[PLAIN]
-    assert row.data == {} and row.plays == 0 and row.status == "building"
+    assert PLAIN not in rows(db, ana)  # gone, not kept as stale: it would still say what was deleted
     assert str(tracks[0].id) not in str([p.categories for p in points(db, blend)])
     assert taste.for_blend(db, blend, purpose="generation")[h.member(db, blend, ana).id].missing
     h.run_jobs_inline(dispatched)
