@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import BlendArchived, Conflict, Forbidden, NotFound, ValidationFailed
@@ -330,8 +331,11 @@ def start(db: Session, blend: Blend, user: User, member_id: uuid.UUID, challenge
             raise Conflict(
                 "None of these questions are for you: they're about music you don't have, or about you."
             )
-        db.add(BlendChallengePlay(challenge_id=challenge.id, member_id=member_id))
-        db.flush()
+        db.execute(  # (two clicks at once are one attempt)
+            insert(BlendChallengePlay)
+            .values(challenge_id=challenge.id, member_id=member_id)
+            .on_conflict_do_nothing(index_elements=["challenge_id", "member_id"])
+        )
     return get(db, blend, user, challenge_id, people=people)
 
 

@@ -15,9 +15,9 @@ from sonara.models import Blend
 
 __all__ = ["Period", "day_of", "ended", "known", "month_key", "parse", "recap", "zone"]
 
-_MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
-_YEAR = re.compile(r"\d{4}")
-_DAYS = re.compile(r"(\d{1,4})d")
+_MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")  # (``\d`` also matches other scripts' digits)
+_YEAR = re.compile(r"[0-9]{4}")
+_DAYS = re.compile(r"([0-9]{1,4})d")
 MAX_DAYS = 3660
 
 

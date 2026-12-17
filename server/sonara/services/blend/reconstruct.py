@@ -31,6 +31,8 @@ from sonara.core.errors import ValidationFailed
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    Album,
+    Artist,
     Blend,
     BlendEntry,
     BlendJob,
@@ -38,6 +40,7 @@ from sonara.models import (
     BlendSnapshot,
     ExternalRecording,
     Track,
+    TrackArtist,
     User,
 )
 from sonara.services import imported_history, private_sessions
@@ -66,7 +69,7 @@ A_LOT = 5  # plays from which on "played this a lot" is true
 KEPT = 10  # reconstructions kept per Blend
 READ = 5000  # recordings looked at per person, the most played ones
 
-_MONTHS_AGO = re.compile(r"ago:(\d{1,3})m")
+_MONTHS_AGO = re.compile(r"ago:([0-9]{1,3})m")
 
 
 # --- when -----------------------------------------------------------------------------------------------------------
@@ -390,15 +393,16 @@ def _store(
     )  # fmt: skip
     db.add(snapshot)
     db.flush()
-    labels = {k: r for h in known.values() for k, r in h.rows.items()}
-    durations = _durations(db, [p.key for p in picks])
+    played = {k: r for h in known.values() for k, r in h.rows.items()}
+    labels = _labels(db, [p.key for p in picks])
     for position, p in enumerate(picks):
-        row = labels[p.key]
+        row = played[p.key]
+        title, artist, album, duration_ms = labels.get(p.key, (row.title, row.artist, row.album, None))
         year, a_lot = years.get(p.key, (None, False))
         db.add(BlendEntry(
             snapshot_id=snapshot.id, position=position, recording_key=p.key, track_id=row.track_id,
-            external_recording_id=row.external_recording_id, title=row.title, artist=row.artist, album=row.album,
-            duration_ms=durations.get(p.key), reason="nostalgia" if a_lot else "member_habits",
+            external_recording_id=row.external_recording_id, title=title, artist=artist, album=album,
+            duration_ms=duration_ms, reason="nostalgia" if a_lot else "member_habits",
             sources={"members": [str(m) for m in p.members], "pool": p.pool, **({"year": year} if a_lot else {})},
         ))  # fmt: skip
     db.flush()
@@ -412,17 +416,40 @@ def _taking_part(db: Session, blend: Blend) -> int:
     return sum(1 for m in access.members(db, blend.id) if m.role != "viewer")
 
 
-def _durations(db: Session, wanted: Iterable[str]) -> dict[str, int]:
+Labels = tuple[str | None, str | None, str | None, int | None]
+
+
+def _labels(db: Session, wanted: Iterable[str]) -> dict[str, Labels]:
+    """``{key: (title, artist, album, duration)}`` of recordings the library knows. Time Machine names only what it doesn't:
+    for a library track the plays themselves have no title."""
     tracks = {t: k for k in wanted if (t := keys.track_id(k)) is not None}
     outside = {x: k for k in wanted if (x := keys.external_id(k)) is not None}
-    out = {}
-    for model, ids in ((Track, tracks), (ExternalRecording, outside)):
-        if ids:
-            for row_id, ms in db.execute(
-                select(model.id, model.duration_ms).where(in_values(model.id, list(ids)))
-            ):
-                if ms:
-                    out[ids[row_id]] = int(ms)
+    out: dict[str, Labels] = {}
+    if tracks:
+        artists: dict[uuid.UUID, list[str]] = defaultdict(list)
+        for track_id, name in db.execute(
+            select(TrackArtist.track_id, Artist.name)
+            .join(Artist, Artist.id == TrackArtist.artist_id)
+            .where(
+                in_values(TrackArtist.track_id, list(tracks)), TrackArtist.role.in_(("primary", "featured"))
+            )
+            .order_by(TrackArtist.track_id, TrackArtist.role != "primary", TrackArtist.position)
+        ):
+            artists[track_id].append(name)
+        for track_id, title, album, ms in db.execute(
+            select(Track.id, Track.title, Album.title, Track.duration_ms)
+            .outerjoin(Album, Album.id == Track.album_id)
+            .where(in_values(Track.id, list(tracks)))
+        ):
+            out[tracks[track_id]] = (title, ", ".join(artists[track_id])[:500] or None, album, ms)
+    if outside:
+        rec = ExternalRecording
+        for row in db.execute(
+            select(rec.id, rec.title, rec.artists, rec.album, rec.duration_ms).where(
+                in_values(rec.id, list(outside))
+            )
+        ):
+            out[outside[row[0]]] = (row[1], ", ".join(row[2] or ())[:500] or None, row[3], row[4])
     return out
 
 
