@@ -4671,7 +4671,7 @@ A step that starts a Time Machine job (a large soundtrack, forgotten favorites) 
 
 ## Blends 🚧 (`library.stream`)
 
-Sonara Blend (Phase 42) makes shared playlists from the music taste of several people, with their consent. Routes are under `/blends`. Joining, looking, voting and leaving need `library.stream`; creating and running Blends (generating, inviting, changing settings, managing people) also needs **`blend.use`** (administrators, library managers and users; restricted accounts and demo guests don't have it). While Blend is off for the server every route answers **409 `blends_disabled`**; nothing is deleted.
+Sonara Blend (Phase 42) makes shared playlists from the music taste of several people, with their consent. Routes are under `/blends`. Joining, looking, voting and leaving need `library.stream`; creating and running Blends (generating, inviting, changing settings, managing people) also needs **`blend.use`** (administrators, library managers and users; restricted accounts and demo guests don't have it). While Blend is off for the server every route answers **409 `blends_disabled`**; nothing is deleted (except [guests](#guests) whose time is over).
 
 **Who sees what.** A Blend exists only for the people in it: everyone else gets 404, also server administrators (they have [the administration list](#administration-of-blends)). What someone may do follows from their role, the parts of the role matrix the owner changed (`settings.permissions`), their own server permissions and the Blend's status; `access` in every Blend answer says it: `{ view, vote, suggest, curate, approve, generate, invite, guest_links, configure, manage_members, manage_admins, transfer, delete }`. Roles: `owner` (exactly one), `administrator`, `curator`, `participant`, `viewer` (listens along; nothing about them is used) and `guest`. A missing right answers 403 (`details: { need, role }`); changes in an archived or ended Blend answer 409 `blend_archived`.
 
@@ -4759,6 +4759,36 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 ### People, invitations and privacy
 
 ### Guests
+
+People without an account, where the server (`guests_enabled`, off by default) and the Blend (`allow_guests`, off by default) let them in. A guest opens a link, agrees, enters a name and music they like, rates the playlist and votes. They count as participants (and towards `max_participants`), their role is `guest`, and they can't play anything, search, or see who is in the Blend.
+
+**For the people who run a Blend** (need `guest_links`: the owner, and administrators by default). Seeing guests, taking links back and removing guests also work in archived Blends.
+
+- `GET /blends/{id}/guests` → `{ available (the server lets guests in), allow_guests, can_create, limits: { max_guests, max_days, default_hours, max_open_links }, links: [GuestLink], guests: [{ member_id, name, color, anonymous, joined_at, expires_at, last_seen_on (a day), added_music (whether they entered anything) }] }`. Names end in "(guest)", so nobody can pass for a participant. For an anonymous guest `name` is "Participant" and `color`, `last_seen_on` and `added_music` are null. What somebody entered is never shown.
+  GuestLink: `{ id, created_at, expires_at, max_uses (null: as many as fit), uses }`, open ones only, newest first; the link itself is never listed.
+- `POST /blends/{id}/guests { expires_in_hours? (1 to the server's `guest_max_days`; default 168 or that limit), max_uses? (1–50) }` → **201** `{ link: GuestLink, path: "/blend-guest#<token>" }`. `path` on your website's address is the link; it's shown this once. `expires_at` is the last moment to join **and** the end of the access of everyone who joined with it, never after the Blend's own `expires_at`. 409 `guests_disabled` (`details.by`: `server` or `blend`); 409 `conflict` for a Duo, and with 10 open links (`details.limit`). Not for demo guests. Audited (`blend.guest_link.create`).
+- `DELETE /blends/{id}/guests/links/{link}` → 204: nobody joins with it anymore; guests who did stay. Audited (`blend.guest_link.revoke`).
+- `DELETE /blends/{id}/guests/{member_id}` → 204: their access ends now, and their name, what they entered, their ratings and votes are deleted. Audited (`blend.guest.remove`).
+
+Links also close when the person who made them leaves, is removed or may not make any now. Turning `allow_guests` off in a Blend closes its links and removes its guests with everything they gave; turning `guests_enabled` off for the server only suspends them. A guest whose time is over is deleted by the next tick, also while Blend is off.
+
+**For guests**: `/public/blends`, the only Blend routes without a sign-in. Cookies and API keys aren't looked at. A link's token travels in the body, a guest's own in the header **`X-Blend-Guest: sbg_…`**; never put either in an address. Bodies are at most 1 MiB (413 `payload_too_large`). Limits (429): the first two routes 30 in 10 minutes per address, the others 240 a minute per address and 60 per guest.
+
+- `POST /public/blends/invitation { token }` → `{ ref, name, cover: [signed cover paths, up to four], until, full, votes (whether guests vote here), consent_version, asked: { attribution, compatibility } (what the host would like) }`: what a link leads to, before anything is stored. 404 `blend_invitation_invalid` for every link that doesn't work, without saying why. `ref` is the same for every link to one Blend.
+- `POST /public/blends/join { token, name (up to 32 characters, no addresses; may be empty when anonymous), agree: true, choices: { attribution, compatibility, anonymous } (all three), consent_version }` → **201** `{ token, me: Me }`: the guest's own token, this once. 409 `blend_full`; 409 `blend_consent_required` (`details.consent_version`) when the Blend asks for something else by now; 422 `fields.name`.
+- `GET /public/blends/me` → Me: `{ blend: { ref, name, cover }, name ("" while anonymous), choices: { attribution, compatibility, anonymous }, until, can_vote, playlist_at (when the playlist was made, or null), music: { artists: [{ name, ref }], genres: [slug], answers, list_tracks, profile, ratings (how many) } }`.
+  `answers`: `{ discovery: familiar | new, energy: calm | energetic, versions: original | any, explicit: any | clean (each or null), decades: [1990], languages: [ISO 639 codes] }`.
+- `PATCH /public/blends/me { name?, attribution?, compatibility?, anonymous? }` → Me. Applies at once, also to what was shown before. An anonymous guest's name isn't kept, so turning `anonymous` off needs one.
+- `DELETE /public/blends/me` → 204: leaves, and deletes the name, everything entered, ratings and votes. Also possible after the Blend ended and while guests or Blend are turned off.
+- `GET /public/blends/me/options` → `{ genres: [{ slug, name, parent }], decades, languages }`: the same on every server, whatever is in its library.
+- `PATCH /public/blends/me/music { artists?: [{ name, ref? }] (up to 50), genres?: [slug] (up to 30), answers?, clear?: [list | profile | ratings] }` → Me. Parts that aren't sent stay. `ref` (from a track in the playlist) names an artist exactly; a typed one stays a name. No answer tells whether the library has an artist.
+- `POST /public/blends/me/music/import { text (up to 250,000 characters) }` → `{ kind: list | profile, tracks, skipped, me }`: a list of tracks (text with one `Artist - Title` per line, CSV or M3U; up to 500, titles and artists only, addresses and paths are dropped) or a taste profile downloaded from a Sonara. It replaces the one before. 422 `fields.text`.
+- `GET /public/blends/me/tracks?after=0&limit=50` (up to 200) → `{ items: [{ ref, title, artists: [{ name, ref }], album, cover, duration_ms, rating (yours, or null), for_you (there because of what you entered) }], next (the next `after`, or null) }`: the playlist as the Blend's owner may see it, without explicit tracks where the Blend leaves them out.
+- `PUT /public/blends/me/ratings { ref, rating: 1–5 | null }` → 204. 1 and 2 are also a dislike in the Blend, 4 a like, 5 a love. 404 when the track isn't in the playlist anymore.
+- `GET /public/blends/me/votes` → `{ can_vote, items: [{ ref, title, artists, cover, version (another version of a track in the playlist), vote: approve | reject | null, outcome: open | in | out | undecided }] }`: what is being voted on, then how what you voted on ended. Never who voted how, or how many.
+- `PUT /public/blends/me/votes { ref, vote: approve | reject | null }` → 204. 404 when the vote is over; 409 `conflict` where guests don't vote. Guests can't veto or suggest.
+
+`ref` is a reference made for this guest alone: it isn't an id of the library and means nothing in anybody else's hands. Refused in this order: 503 during maintenance; 409 `blends_disabled`; 409 `guests_disabled` (the server); 401 for a token that is unknown, expired or taken back (the same answer for all three); 409 `blend_archived` (it ended); 409 `guests_disabled` (the Blend, or nobody owns it at the moment).
 
 ### Voting, suggestions and curating
 
