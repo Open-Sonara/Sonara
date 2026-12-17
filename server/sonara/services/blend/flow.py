@@ -418,17 +418,16 @@ def remove_track(db: Session, blend: Blend, key: str) -> bool:
     return bool(taken or left)
 
 
-_ENTRY_COLUMNS = ("recording_key", "track_id", "external_recording_id", "title", "artist", "album", "duration_ms",
-                  "position", "section", "pinned", "reason", "sources", "first_added_at")  # fmt: skip
-
-
-def save_snapshot(db: Session, blend: Blend, *, title: str = "") -> tuple[BlendSnapshot, bool]:
+def save_snapshot(
+    db: Session, blend: Blend, *, title: str = "", actor: User | None = None
+) -> tuple[BlendSnapshot, bool]:
     """Keep the playlist as it is now: a copy (``saved``) that later playlists and the retention leave alone (the Blend's
-    row is locked). Returns it and whether it's new: a playlist that didn't change since its last copy isn't copied again.
-    Raises Conflict without a playlist."""
+    row is locked), made by ``snapshots.save``. Returns it and whether it's new: a playlist that didn't change since its
+    last copy isn't copied again. Raises Conflict without a playlist or beyond the saved ones a Blend may keep."""
+    from sonara.services.blend import snapshots
+
     entries = generate.current(db, blend)
-    current = db.get(BlendSnapshot, blend.current_snapshot_id) if blend.current_snapshot_id else None
-    if current is None or not entries:
+    if blend.current_snapshot_id is None or not entries:
         raise Conflict("This Blend has no playlist to keep yet.", details={"reason": "no_playlist"})
     last = db.scalar(
         select(BlendSnapshot)
@@ -436,32 +435,13 @@ def save_snapshot(db: Session, blend: Blend, *, title: str = "") -> tuple[BlendS
         .order_by(BlendSnapshot.number.desc())
         .limit(1)
     )
-    now_there = [(e.recording_key, e.section, e.pinned) for e in entries]
     if last is not None:
-        before = db.scalars(
-            select(BlendEntry)
-            .where(BlendEntry.snapshot_id == last.id, BlendEntry.removed_at.is_(None))
-            .order_by(BlendEntry.position, BlendEntry.id)
-        )
-        if [(e.recording_key, e.section, e.pinned) for e in before] == now_there:
+        before = snapshots.entries(db, last.id)
+        if [(e.recording_key, e.section, e.pinned) for e in before] == [
+            (e.recording_key, e.section, e.pinned) for e in entries
+        ]:
             return last, False
-    number = int(
-        db.scalar(select(func.max(BlendSnapshot.number)).where(BlendSnapshot.blend_id == blend.id)) or 0
-    )
-    kept = BlendSnapshot(
-        blend_id=blend.id, number=number + 1, kind="saved", title=title.strip()[:200] or None, trigger="flow",
-        config=current.config, seed=current.seed, algorithm_version=current.algorithm_version,
-        participants=current.participants, coverage=current.coverage, counts=current.counts,
-        warnings=current.warnings, keep=True,
-    )  # fmt: skip
-    db.add(kept)
-    db.flush()
-    for position, entry in enumerate(entries):
-        copied = {name: getattr(entry, name) for name in _ENTRY_COLUMNS}
-        db.add(BlendEntry(snapshot_id=kept.id, **{**copied, "position": position}))
-    db.flush()
-    signals.send(db, blend, "snapshot_created", snapshot_id=kept.id, kind="saved")
-    return kept, True
+    return snapshots.save(db, blend, title=title, snapshot=None, actor=actor), True
 
 
 # --- Rewind ---------------------------------------------------------------------------------------------------------

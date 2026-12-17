@@ -35,7 +35,7 @@ from sonara.models import (
     RecordingQualityStatus,
     User,
 )
-from sonara.services.blend import acquire, config, flow, jobs, registry, service, signals
+from sonara.services.blend import acquire, config, flow, jobs, registry, service, signals, snapshots
 from sonara.services.blend.taste import compatibility
 from sonara.services.flow import engine, fields, portable
 from sonara.services.flow.context import TriggerMapping
@@ -495,19 +495,23 @@ def test_removing_a_track(db: Session, group: dict[str, Any], dispatched: list[A
     assert done(group, "ana", dispatched, "remove_track", recording=str(made.id))["removed"] is False
 
 
-def test_keeping_a_copy(db: Session, group: dict[str, Any], dispatched: list[Any]) -> None:
+def test_keeping_a_copy(
+    db: Session, group: dict[str, Any], dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy is ``snapshots.save``'s, as on the Blend's page; Flow only leaves out a copy of what didn't change."""
     blend = group["blend"]
     assert failed(group, "ana", dispatched, "create_snapshot") == "no_playlist"
     one = h.song(db, "One")
     current = h.snapshot(db, blend, [h.entry(one), h.entry(h.song(db, "Two"))])
     with h.recorded_signals() as seen:
         out = done(group, "ana", dispatched, "create_snapshot", title="Before the party")
-    assert [(s.kind, str(s.snapshot_id)) for s in seen.of("snapshot_created")] == [
-        ("saved", out["snapshot_id"])
+    assert [(s.kind, str(s.snapshot_id), s.actor_id) for s in seen.of("snapshot_created")] == [
+        ("saved", out["snapshot_id"], group["ana"].id)
     ]
     kept = db.get(BlendSnapshot, uuid.UUID(out["snapshot_id"]))
     assert out["created"] is True and kept is not None and kept.id != current.id
     assert (kept.kind, kept.keep, kept.title, kept.current_from) == ("saved", True, "Before the party", None)
+    assert kept.counts["copied_from"] == str(current.id) and kept.trigger == current.trigger
     assert db.scalar(select(func.count()).where(BlendEntry.snapshot_id == kept.id)) == 2
     same = done(group, "ana", dispatched, "create_snapshot")
     assert same == {"snapshot_id": str(kept.id), "created": False}  # nothing changed since
@@ -516,6 +520,12 @@ def test_keeping_a_copy(db: Session, group: dict[str, Any], dispatched: list[Any
     assert done(group, "ana", dispatched, "create_snapshot")["created"] is True
     db.expire_all()
     assert db.get(Blend, blend.id).current_snapshot_id == current.id
+    monkeypatch.setattr(snapshots, "MAX_SAVED", 2)
+    more = h.entry(h.song(db, "Three"))
+    more.snapshot_id, more.position, more.first_added_at = current.id, 5, utcnow()
+    db.add(more)
+    db.commit()
+    assert failed(group, "ana", dispatched, "create_snapshot") == "conflict"  # (as many as a Blend keeps)
 
 
 # --- collections and acquisition ------------------------------------------------------------------------------------
