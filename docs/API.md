@@ -4758,6 +4758,73 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 
 ### People, invitations and privacy
 
+**Finding and inviting people**
+
+- `GET /blends/people?q=&blend_id=&limit=20` (1–50; `blend.use`, with `blend_id` also `invite` there) → `{ items: [{ id, username, name }] }`: people of this server you can invite, by username or display name. With `blend_id`, without those who can't be invited to that Blend.
+- `GET /blends/{id}/invitations` (`invite`) → `{ items: [BlendInvitation], roles (those you may give), links (whether the server allows them), max_hours, default_hours }`, newest first. BlendInvitation: `{ id, link, person: { id, username, name } | null (a link), role, message, by: { member_id, name, color, you }, uses, max_uses (both null unless it's a link), works, created_at, expires_at }`. You see your own; with `manage_members` everybody's, up to the roles you may give. `works: false`: it refuses everybody, for example because whoever made it may not invite anymore or links were turned off. An invitation is in the list while it waits for an answer: not after the person joined under their name, it was used up, taken back or ran out.
+- **Nobody learns that someone declined, or takes part without their name.** To whoever invites, both look like someone who hasn't answered: their invitation stays in the list until it runs out, and inviting them, asking again and taking it back give the same answers as for anybody. The person isn't notified of invitations to a Blend they're in or declined in the last 30 days; one that was made meanwhile is in their own list once they've left, or when they look.
+- `POST /blends/{id}/invitations` (`invite`; `curator` also needs `manage_members`, `administrator` also `manage_admins`; never `owner`) `{ user_id?, role? (participant), message? (up to 500), expires_in_hours? (1 to max_hours), max_uses? }` → **201** `{ invitation, token, path }`. With `user_id` one person is invited (they're notified; `token` and `path` are null). Without it you get a link for people who have an account here: `path` is `/blends/join/{token}`, `max_uses` is 1 unless you say otherwise (null: as many as there's room for). Only the token's hash is stored, so **this answer is the only one with the address**. 403 when links are turned off, 409 `blend_full` without a free place for the role, 409 `conflict` with 100 open invitations. Audited (`blend.invite`: the role and whether it's a link, not who).
+- **One answer for everyone who can't be invited**: 422 "This person can't be invited." whether the person doesn't exist, has a turned-off account, doesn't want to be invited (`preferences.allow_invites`), is in the Blend under their name, or has an invitation to it that waits for an answer.
+- `POST /blends/{id}/invitations/{invitation}/resend` `{ expires_in_hours? }` → as above: the time starts anew and the person is notified again (see above for who isn't). A link gets a new address, the old one stops working and its uses count from 0. Audited (`blend.invite`, `again`).
+- `DELETE /blends/{id}/invitations/{invitation}` → 204. Whoever joined with it stays. Audited (`blend.invite.revoke`).
+
+**Being invited.** Being invited shares nothing and looking at an invitation shares nothing. Everything is checked again when an invitation is used. A link that is unknown, over, used up or taken back, whose Blend is archived, whose maker left or may not invite anymore, or that was sent to another Blend's address always gives the same 404 `blend_invitation_invalid`. Demo guests get 403 `demo_restricted`.
+
+- `GET /blends/invitations` → `{ items: [{ invitation, blend }] }`: your own open invitations that work. `invitation`: `{ id (null for a link), link, role, message, from: { member_id, name, color, you }, expires_at }`. `blend`: `{ id, name, description, type, status, artwork_url, expires_at, participants, guests, viewers, people: [names of those who show theirs], capacity, full (no place for this role), rules: { mode, weighting, length: { unit, value }, familiarity, availability, explicit, external_discoveries, extensions (how many), cadence, voting: { enabled, rule, applies_to } } }`.
+- `POST /blends/invitations/{invitation}/decline` → 204. Nobody is told, and you aren't notified of invitations to this Blend for 30 days.
+- `GET /blends/invitations/{token}` (a link) and `GET /blends/{id}/consent` (invited by name, or in the Blend already) → `{ member (you're in it already), invitation | null, blend, consent }`.
+
+`consent` is what you need to decide:
+
+```jsonc
+{
+  "consent_version": 1,                          // send it back when you join
+  "switches": [{ "id": "artists", "label": "Favorite artists", "description": "Artists you like or play a lot.",
+                 "requested": true,              // the host proposes it
+                 "suggested": true }],           // proposed and on in your own defaults: what the dialog starts with
+  "suggested": { "sharing": { "artists": true, "…": true }, "anonymous": false, "history_from": null },
+  "anonymity": { "offered": true, "message": "Your name isn't shown anywhere. …" },   // from 3 people whose taste counts
+  "notes": [{ "code": "private_plays_unknown", "message": "…" }],
+  "preview": {                                   // your own data as this Blend would get it; nobody else sees it
+    "status": "ready",                           // or building | none | nothing_shared: then only "message"
+    "message": "This is what the Blend gets from you with these choices.",
+    "name": "Cleo",                              // null: without your name
+    "enough": true, "stale": false,
+    "artists": [{ "id": "…", "name": "Ida" }], "tracks": [{ "key": "t:…", "title": "One", "artist": "Ida" }],
+    "albums": [{ "id": "…", "title": "…" }], "genres": [{ "id": "…", "name": "…" }], "decades": ["1990s"],
+    "languages": ["en"], "moods": [{ "id": "calm", "name": "Calm" }],
+    "forgotten": [],                             // tracks, as above; up to 10 of each kind
+    "dislikes": { "tracks": 0, "albums": 0, "artists": 0, "genres": 0 },
+    "statistics": { "plays": 400, "plays_last_year": 240, "likes": 0 },            // null: switch off
+    "history": { "from": "2024-06-30", "to": "2026-12-15", "imported": false },    // null: switch off
+    "explicit": "any", "warnings": [{ "code": "limited_history", "message": "…" }]
+  }
+}
+```
+
+- `POST /blends/privacy/preview` `{ choices }` → a `preview` for other choices, while you try out switches. It reads your stored taste profile and builds, stores and shares nothing. `none`: there's no profile that fits (`POST /blends/taste/rebuild` makes one for you); "only from today on" and private sessions need a profile made that way, so a fuller one is never shown instead.
+
+**Joining and leaving**
+
+- `POST /blends/{id}/join` `{ consent_version, choices, token?, viewer? (false) }` → BlendDetail. Without `token` the invitation addressed to you is used. `choices` as in [Consent](#blends--librarystream): every switch, `anonymous`, `history_from?` (a day up to today: only your listening from then on counts). `viewer: true`: you only listen along and nothing about you is used, whatever `choices` says. 404 `not_found` when nobody invited you (the same as for a Blend that doesn't exist), 404 `blend_invitation_invalid`, 409 `blend_consent_required` (`details.consent_version`: the Blend asks for something else by now, look again), 409 `blend_full`, 409 `conflict` (you're in it). The last place goes to one person, and a link for one lets one person in. Audited (`blend.join`).
+- `POST /blends/{id}/leave` `{ keep_playlist? (true: your kept copy stays as an ordinary playlist), remove_tracks? (false: tracks you added stay, without your name) }` → 204, also in an archived Blend. At once deleted: your votes, vetoes, exclusions, notes, answers to challenges, suggestions nobody decided on, your scores with others, what you took up or brought to others, your switches, your notifications about this Blend, your open invitations to others, and your taste profile when no other Blend uses it. The owner gets 409 `blend_owner_must_transfer`. Joining again starts anew. Audited (`blend.leave`).
+
+**My privacy** is always your own; nobody else can read or change it, whatever their role.
+
+- `GET /blends/{id}/privacy` → `{ member_id, role, sharing, anonymous, history_from, in_use (whether anything about your taste is used now), consented_at, consent_outdated, consent (as above; suggested is what you share now), records: [{ version, sharing, anonymous, history_from, given_at, withdrawn_at }] }`. `records` is your own record of every choice in this Blend, newest first.
+- `PUT /blends/{id}/privacy` `{ sharing (every switch), anonymous, history_from?, consent_version }` → the same. It counts at once, also in an archived Blend and for what is stored already: reasons, names and notes are written from today's switches whenever they're read, scores and influence worked out from more than you share now are deleted, and a running generation stops. The others only learn that something about the Blend changed. Sharing less always works. When the Blend asks for more than the version you send, sharing **more** answers 409 `blend_consent_required`. Not audited (switches never are).
+
+**Members**
+
+- `GET /blends/{id}/members` → `{ items: [BlendMember], participants, guests, viewers, capacity }`: the owner first, then in the order people joined, then those who take part without a name. BlendMember: `{ member_id, name ("You", "Participant" for anonymous people), color (null: anonymous), you, anonymous, kind (user | guest), role, joined_at (null: anonymous), weight (null without `configure`, except your own), away, can: { roles: [those you may give them], weight, remove, take_over } }`. What people share isn't in it. `away: true`: their account is turned off; only those with `manage_members` see them, to free the place.
+- `PATCH /blends/{id}/members/{member}` `{ role?, weight? }` (one or both) → as above. `role` needs `manage_members`, and `manage_admins` to make or change an administrator; nobody changes their own (409) or the owner's (403), and guests stay guests (422). Someone who joined as a viewer shares nothing after becoming a participant until they choose (`consent_outdated`); a participant made a viewer isn't used anymore. `weight` (0 to 10, null: like everyone else; used by the weighting `custom`) needs `configure`. Audited (`blend.member.role` with before and after, `blend.update` `fields: ["weights"]`).
+- `DELETE /blends/{id}/members/{member}?remove_tracks=false` (`manage_members`, for administrators `manage_admins`) → 204: what leaving deletes, and the Blend's open links end, so nobody comes straight back with one. Guests too. Audited (`blend.member.remove`).
+- `POST /blends/{id}/transfer` `{ member_id }` (the owner; also in an archived Blend) → BlendDetail: at once, to someone who takes part under their name and has `blend.use` (one 422 for everyone else). You stay as an administrator. Audited (`blend.transfer`).
+
+In the audit log, what people do who take part without a name is recorded without who did it.
+
+**Accounts and personal data.** Deleting an account ends its memberships like leaving; a Blend it owned passes to the administrator, curator or participant who has been in it longest and has `blend.use`, or is deleted when there's nobody. A turned-off account keeps its places, and nothing about the person is used while it's off. `GET /me/export` has a section `blends`: `{ blends (each with your role, switches, votes also anonymous ones, notes, suggestions, exclusions, tracks you added, answers to challenges and the invitations you sent), consents (every record, also of Blends you left), invitations (to you), taste (your stored profiles) }`, nothing about other people. `DELETE /me/history` also deletes your taste profiles, the scores and influence from that time, and has the playlists of your Blends made again. Sonara Vault does both again when an older point is restored.
+
 ### Guests
 
 People without an account, where the server (`guests_enabled`, off by default) and the Blend (`allow_guests`, off by default) let them in. A guest opens a link, agrees, enters a name and music they like, rates the playlist and votes. They count as participants (and towards `max_participants`), their role is `guest`, and they can't play anything, search, or see who is in the Blend.
