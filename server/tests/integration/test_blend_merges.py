@@ -3,8 +3,10 @@ tracks deleted for good. A veto wins every merge; nobody's word gets lost or cou
 
 from __future__ import annotations
 
+import random
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -29,11 +31,24 @@ from sonara.models import (
     Track,
     User,
 )
-from sonara.services.blend import items, merges
+from sonara.services.blend import (
+    appearances,
+    challenges,
+    exclusions,
+    feedback,
+    items,
+    merges,
+    period,
+    recaps,
+    voting,
+)
+from sonara.services.blend.challenges import Wanted
 from sonara.services.blend.items import EntryRow
 from sonara.services.library import duplicates
+from tests import blend_experience_helpers as x
 from tests import blend_helpers as h
 from tests import blend_library_helpers as lh
+from tests import blend_voting_helpers as v
 
 pytestmark = pytest.mark.integration
 
@@ -106,6 +121,139 @@ def test_what_stays_out_stays_out(db: Session, two: dict[str, Any]) -> None:
     assert rules[None].until is None and rules[two["b"]].until == soon
     assert rules[two["b"]].ref_id == keep.id
     assert [(d.recording_key, d.status) for d in _all(db, BlendDiscovery)] == [(key, "rejected")]
+
+
+@pytest.fixture
+def four(db: Session) -> SimpleNamespace:
+    """A Blend of Ana, Ben, Cleo and Dan, and two tracks that turn out to be the same recording."""
+    users = [h.make_user(db, name) for name in ("ana", "ben", "cleo", "dan")]
+    blend = h.make_blend(db, *users)
+    return SimpleNamespace(blend=blend, users=users, members=[h.member(db, blend, u) for u in users],
+                           copy=h.song(db, "Mirage (copy)"), keep=h.song(db, "Mirage"))  # fmt: skip
+
+
+def test_a_vote_that_counts_meets_one_that_waits(db: Session, four: SimpleNamespace) -> None:
+    """Votes given without a name wait for the next tick (held). After a merge what counted stays as it was until then,
+    and then the person's latest word counts, without their name."""
+    t = four
+    (ana, ben, cleo, _), (a, b, c, _) = t.users, t.members
+    before, later = utcnow() - timedelta(days=2), utcnow() - timedelta(days=1)
+    assert v.say(db, t.blend, ana, t.copy, "like", now=before)
+    assert not v.say(db, t.blend, ana, t.keep, "dislike", anonymous=True, now=later)  # her latest word
+    assert not v.say(db, t.blend, ben, t.copy, "love", anonymous=True, now=before)
+    assert v.say(db, t.blend, ben, t.keep, "like", now=later)  # his
+    assert not v.say(db, t.blend, cleo, t.copy, "like", anonymous=True, now=before)
+    assert not v.say(db, t.blend, cleo, t.keep, "skip", anonymous=True, now=later)  # both wait: the later one
+    key = _merge(db, {"copy": t.copy, "keep": t.keep})
+
+    def rows() -> dict[uuid.UUID, tuple[str, str | None, bool, bool]]:
+        found = _all(db, BlendFeedback)
+        assert len(found) == 3 and {(r.recording_key, r.track_id) for r in found} == {(key, t.keep.id)}
+        return {r.member_id: (r.value, r.next_value, r.held, r.anonymous) for r in found}
+
+    assert rows() == {a.id: ("like", "dislike", False, False), b.id: ("like", None, False, False),
+                      c.id: ("skip", None, True, True)}  # fmt: skip
+    # Nothing that waited shows before the tick; each sees their own latest word.
+    assert voting.standings(db, t.blend, [key])[key].votes == {
+        a.id: {"reaction": "like"},
+        b.id: {"reaction": "like"},
+    }
+    mine = feedback.own(db, t.blend, a.id, [key])[key]
+    assert (mine["reaction"], mine["pending"], mine["anonymous"]) == ("dislike", True, True)
+    assert feedback.own(db, t.blend, c.id, [key])[key]["reaction"] == "skip"
+    v.run_tick(db)
+    assert rows() == {a.id: ("dislike", None, False, True), b.id: ("like", None, False, False),
+                      c.id: ("skip", None, False, True)}  # fmt: skip
+    assert voting.standings(db, t.blend, [key])[key].votes == {
+        a.id: {"reaction": "dislike"}, b.id: {"reaction": "like"}, c.id: {"reaction": "skip"}}  # fmt: skip
+
+
+def _leave_out(
+    db: Session, t: SimpleNamespace, n: int, kind: str, ref: str, until: date | None = None
+) -> BlendExclusion:
+    row = exclusions.add(db, t.blend, t.members[n], t.users[n], kind, ref, until=until)
+    db.commit()
+    return row
+
+
+def _take_back(db: Session, t: SimpleNamespace, n: int, row: BlendExclusion) -> None:
+    exclusions.remove(db, t.blend, t.members[n], row.id, configure=False)
+    db.commit()
+
+
+def _flags(db: Session, kind: str) -> dict[uuid.UUID | None, tuple[bool, bool, date | None]]:
+    found = [r for r in _all(db, BlendExclusion) if r.kind == kind]
+    assert len(found) == len({r.member_id for r in found})  # one each
+    return {r.member_id: (r.held, r.withdrawn, r.until) for r in found}
+
+
+def test_what_a_person_leaves_out_when_two_tracks_are_merged(db: Session, four: SimpleNamespace) -> None:
+    """A person's own exclusions count from the next tick (held) and, taken back, until then (withdrawn). After a merge
+    one that counts wins over one that waits or is on its way out."""
+    t = four
+    copy, keep = lh.key_of(t.copy), lh.key_of(t.keep)
+    counting = {"ana": _leave_out(db, t, 0, "recording", copy), "ben": _leave_out(db, t, 1, "recording", copy),
+                "cleo": _leave_out(db, t, 2, "recording", keep), "dan": _leave_out(db, t, 3, "recording", copy),
+                "dan too": _leave_out(db, t, 3, "recording", keep)}  # fmt: skip
+    _leave_out(db, t, 1, "recording", keep)
+    v.run_tick(db)
+    assert not any(r.held for r in _all(db, BlendExclusion))
+    _leave_out(db, t, 0, "recording", keep)  # Ana: counts, and waits under the other name
+    _take_back(db, t, 1, counting["ben"])  # Ben: on its way out, and counts under the other name
+    _leave_out(db, t, 2, "recording", copy)  # Cleo: waits, and on its way out under the other name
+    _take_back(db, t, 2, counting["cleo"])
+    _take_back(db, t, 3, counting["dan"])  # Dan: on its way out under both
+    _take_back(db, t, 3, counting["dan too"])
+    key = _merge(db, {"copy": t.copy, "keep": t.keep})
+    assert {(r.ref_key, r.ref_id) for r in _all(db, BlendExclusion)} == {(key, t.keep.id)}
+    a, b, c, d = (m.id for m in t.members)
+    assert _flags(db, "recording") == {a: (False, False, None), b: (False, False, None),
+                                       c: (False, False, None), d: (False, True, None)}  # fmt: skip
+    v.run_tick(db)
+    assert _flags(db, "recording") == dict.fromkeys((a, b, c), (False, False, None))
+
+
+def test_what_a_person_leaves_out_when_artists_genres_and_songs_are_merged(
+    db: Session, four: SimpleNamespace
+) -> None:
+    from sonara.services.metadata import editor, genres
+    from sonara.services.versions import service as versions
+
+    t = four
+    admin, soon = h.make_user(db, "root", role="admin"), date.today() + timedelta(days=30)
+    pairs: dict[str, tuple[Any, Any]] = {
+        "artist": (h.make_artist(db, "Desert Light"), h.make_artist(db, "Desert Lights")),
+        "genre": (h.genre(db, "Desert Rokk"), h.genre(db, "Desert Rock")),
+        "work": (h.work(db, "Mirage", t.copy), h.work(db, "Mirage (song)", t.keep)),
+    }
+    later: dict[str, dict[str, BlendExclusion]] = {}
+    for kind, (gone, stays) in pairs.items():
+        later[kind] = {"ben": _leave_out(db, t, 1, kind, str(gone.id)), "cleo": _leave_out(db, t, 2, kind, str(stays.id), soon),
+                       "dan": _leave_out(db, t, 3, kind, str(gone.id)), "dan too": _leave_out(db, t, 3, kind, str(stays.id))}  # fmt: skip
+        _leave_out(db, t, 0, kind, str(gone.id))
+        _leave_out(db, t, 1, kind, str(stays.id))
+    v.run_tick(db)
+    for kind, (gone, stays) in pairs.items():
+        _leave_out(db, t, 0, kind, str(stays.id))  # Ana: counts, and waits under the other name
+        _take_back(db, t, 1, later[kind]["ben"])  # Ben: on its way out, and counts under the other name
+        _leave_out(db, t, 2, kind, str(gone.id))  # Cleo: until a day, and for always from the next tick
+        _take_back(db, t, 3, later[kind]["dan"])  # Dan: on its way out under both
+        _take_back(db, t, 3, later[kind]["dan too"])
+    stays_ids = {kind: stays.id for kind, (_, stays) in pairs.items()}
+    editor.merge_artists(db, admin, pairs["artist"][1], [pairs["artist"][0].id])
+    genres.merge_genres(db, pairs["genre"][1], [pairs["genre"][0].id])
+    versions.merge_compositions(db, admin, pairs["work"][0], pairs["work"][1])
+    db.commit()
+    a, b, c, d = (m.id for m in t.members)
+    for kind, stays_id in stays_ids.items():
+        assert {(r.ref_key, r.ref_id) for r in _all(db, BlendExclusion) if r.kind == kind} == {
+            (str(stays_id), stays_id)
+        }
+        assert _flags(db, kind) == {a: (False, False, None), b: (False, False, None), c: (False, False, None),
+                                    d: (False, True, None)}, kind  # fmt: skip
+    v.run_tick(db)
+    for kind in stays_ids:
+        assert _flags(db, kind) == dict.fromkeys((a, b, c), (False, False, None)), kind
 
 
 def test_playlists_notes_and_the_rest(db: Session, two: dict[str, Any]) -> None:
@@ -189,6 +337,65 @@ def test_recaps_and_challenges_after_a_merge(db: Session, two: dict[str, Any]) -
     notes = {r.kind: r for r in _all(db, BlendLedgerEntry)}
     assert notes["shared_genre"].subject_key == genre  # not "a genre you share now" once more
     assert notes["taste_shift"].data["genres"]["changes"] == [[genre, 0.1, 0.4]]
+
+
+def test_a_merge_with_the_blends_history_its_rewind_and_a_quiz(db: Session) -> None:
+    """When it was in the playlist, a month's Rewind and a quiz, as the Blend wrote them, follow the track that stays: its
+    plays are counted together and the quiz asks about it."""
+    ana, ben, cleo = (h.make_user(db, n) for n in ("ana", "ben", "cleo"))
+    blend = x.make_blend(db, ana, ben, cleo, age=200)
+    a, b, c = (h.member(db, blend, u) for u in (ana, ben, cleo))
+    copy, keep = (
+        h.song(db, "Mirage (copy)", artist="Desert Light"),
+        h.song(db, "Mirage", artist="Desert Light"),
+    )
+    one, two = h.song(db, "One", artist="Other"), h.song(db, "Two", artist="Other")
+    h.snapshot(db, blend, [h.entry(copy, members=[a]), h.entry(keep, members=[b]), h.entry(one, members=[c])],
+               at=x.days_ago(190))  # fmt: skip
+    h.snapshot(db, blend, [h.entry(one, members=[c])], at=x.days_ago(50))
+    month = period.month_key(x.days_ago(100).date())
+    there = datetime.fromisoformat(f"{month}-10T12:00:00+00:00")
+    x.play(db, ana, copy, there, 3, blend=blend)
+    x.play(db, cleo, copy, there + timedelta(days=1), 1, blend=blend)
+    x.play(db, ben, keep, there + timedelta(days=2), 2, blend=blend)
+    x.play(db, cleo, one, there + timedelta(days=3), 5, blend=blend)
+    assert appearances.absorb(db, blend) == 1
+    recap = recaps.build(db, blend, "month", month)
+    for member, track in ((b, copy), (c, one), (a, two)):
+        x.added(db, member, track)
+    quiz = challenges.create(db, blend, ana, a.id, Wanted("who_added", count=10), rng=random.Random(7))
+    db.commit()
+    old, new = str(copy.id), str(keep.id)
+
+    def top() -> tuple[str, int]:
+        report, _ = recaps.get(db, blend, ana, "month", month)
+        assert report is not None
+        card = next(card for card in report["cards"] if card["type"] == "top_track")
+        return card["track"]["title"], card["plays"]
+
+    assert old in str(recap.data) and old in str(quiz.questions) and top() == ("One", 5)
+    assert set(appearances.shown(db, blend)) == {lh.key_of(copy), lh.key_of(keep), lh.key_of(one)}
+    duplicates.merge_track_into(db, copy.id, keep.id)
+    db.commit()
+    shown = appearances.shown(db, blend)
+    assert set(shown) == {lh.key_of(keep), lh.key_of(one)}
+    mirage = shown[lh.key_of(keep)]
+    assert mirage.member_ids == {a.id, b.id} and len(mirage.spans) == 1 and mirage.at(there)
+    assert mirage.track_id == keep.id
+    recap, quiz = _all(db, BlendRecap)[0], _all(db, BlendChallenge)[0]
+    assert old not in str(recap.data) and old not in str(quiz.questions) and new in str(quiz.questions)
+    assert top() == ("Mirage", 6)
+    challenges.start(db, blend, cleo, c.id, quiz.id)
+    asked = []
+    while (n := challenges.get(db, blend, cleo, quiz.id)["mine"]["next_question"]) is not None:
+        asked.append(challenges.ask(db, blend, cleo, c.id, quiz.id, int(n))["prompt"])
+        result = challenges.answer(
+            db, blend, cleo, c.id, quiz.id, int(n), int(quiz.questions[int(n)]["answer"])
+        )
+        assert result["correct"], result
+    db.commit()
+    assert len(asked) == 2 and any(p.startswith("Who added “Mirage") for p in asked), asked
+    assert "copy" not in str(asked)
 
 
 def test_merged_artists(db: Session, two: dict[str, Any]) -> None:
