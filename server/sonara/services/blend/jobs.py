@@ -79,7 +79,7 @@ STOPPED_TOO_OFTEN = "The worker stopped too many times."
 DISABLED = "Blend is turned off."
 CLOSED = "This Blend is archived or has ended."
 RUN_WHILE_OFF = ("member_cleanup",)  # removing a former participant's data always runs
-STOP_WHEN_CLOSED = ("generate", "discover")  # what makes no sense in an archived or ended Blend
+STOP_WHEN_CLOSED = ("generate", "discover", "preview")  # what makes no sense in an archived or ended Blend
 ASKED = ("manual", "flow", "retry")  # someone wants it now: refused with a reason, never postponed
 FLOW_ORIGIN = "_flow_origin"  # params key: the Sonara Flow step a job was started from (recursion limits)
 NEXT = "_next"  # params key of a running generation: the request the follow-up answers
@@ -297,13 +297,13 @@ def active_generation(db: Session, blend_id: uuid.UUID) -> BlendJob | None:
 
 
 def visible(db: Session, user: User, job_id: uuid.UUID) -> BlendJob:
-    """A job the person may see: of a Blend they're in (not the private kinds), or their own profile's. NotFound
-    otherwise."""
+    """A job the person may see: of a Blend they're in (not the private kinds), or their own profile's or preview.
+    NotFound otherwise."""
     from sonara.services.blend import access
 
     job = db.get(BlendJob, job_id)
     if job is not None:
-        if job.kind == "profile" and job.user_id == user.id:
+        if job.kind in ("profile", "preview") and job.user_id == user.id:
             return job
         if (
             job.blend_id is not None
