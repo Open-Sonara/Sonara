@@ -14,8 +14,9 @@ Blend's status and switch, its owner, in this order. Unknown, expired and revoke
 (:func:`viewer_of`), whatever the guest is shown.
 
 **The way out.** Everything a guest gave goes with ``members.erase``: when they ask (:func:`leave`, also while guests or
-Blend are turned off), when someone removes them (:func:`revoke`), when the Blend stops taking guests, and when their time
-is over (``blend.tick``, also while Blend is turned off).
+Blend are turned off), when someone removes them (:func:`revoke`), when the Blend stops taking guests, when their time
+is over (``blend.tick``, also while Blend is turned off), and when a restore or the recycle bin would bring them back
+(:func:`end`, for ``blend/vault.py``).
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ __all__ = [
     "Preview",
     "check_server",
     "create_link",
+    "end",
     "enter",
     "find",
     "get_member",
@@ -226,7 +228,20 @@ def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None
         _end(db, blend, member, "removed", actor=actor)
 
 
-def _end(db: Session, blend: Blend, member: BlendMember, status: str, *, actor: User | None = None) -> None:
+def end(db: Session, blend: Blend, member: BlendMember, *, refresh: bool = True) -> None:
+    """End a guest's part the way it ends when they leave (the Blend's row is locked): everything they entered, voted and
+    rated goes (``members.erase``), and ``member_left`` lets what was made of it go too. For the Vault: a Blend that goes
+    into the recycle bin, and guests a restore brought back. ``refresh`` False: the caller plans the next playlist itself
+    (a restore), or there won't be one (a Blend that is being deleted)."""
+    if member.kind != "guest":
+        raise ValueError("only a guest's part is ended here")
+    if member.status == "active":
+        _end(db, blend, member, "left", refresh=refresh)
+
+
+def _end(
+    db: Session, blend: Blend, member: BlendMember, status: str, *, actor: User | None = None, refresh: bool = True
+) -> None:  # fmt: skip
     row = db.get(BlendGuest, member.id)
     counted = row is not None and not stored(row).empty
     members.erase(db, blend, member, status=status)
@@ -235,7 +250,7 @@ def _end(db: Session, blend: Blend, member: BlendMember, status: str, *, actor: 
         actor_id=actor.id if actor is not None else None, member_id=member.id,
         participants=members.count(db, blend),
     )  # fmt: skip
-    if counted:
+    if counted and refresh:
         service.mark_dirty(db, [blend.id], "leave")
 
 

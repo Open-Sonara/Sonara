@@ -32,6 +32,7 @@ from sonara.models import (
     BlendJob,
     BlendMember,
     BlendNote,
+    BlendRecap,
     BlendSnapshot,
     CollectionShare,
     Playlist,
@@ -41,7 +42,7 @@ from sonara.models import (
     VaultSnapshot,
 )
 from sonara.services import accounts
-from sonara.services.blend import config, consent, library, members, service, signals, tick
+from sonara.services.blend import config, consent, library, members, recordings, service, signals, tick
 from sonara.services.blend import vault as blend_vault
 from sonara.services.collections import service as collections
 from sonara.services.vault import (
@@ -170,6 +171,57 @@ def test_a_deleted_blend_comes_back_whole(
     assert (h.member(db, back, ben).playlist_id, h.member(db, back, ben).keep_playlist) == (None, False)
     assert "leave" in back.dirty_reasons or _count(db, BlendJob) == 1
     assert db.get(VaultRecycleBin, entry.id).state == "restored"  # type: ignore[union-attr]
+
+
+def _guests_who_took_part(db: Session, blend: Blend) -> tuple[BlendMember, BlendMember, BlendRecap]:
+    """Robin and Sky (without a name) entered music, rated it and love the Road trip's first song, as the site does it; a
+    Rewind of the whole Blend counts Robin's vote (Sky's waits for the next tick: it is in no recap)."""
+    from sonara.services.blend import feedback, recaps
+    from sonara.services.blend.taste.document import GuestInput
+
+    first = db.scalar(select(BlendEntry).where(BlendEntry.position == 0).order_by(BlendEntry.first_added_at))
+    assert first is not None and first.track_id is not None
+    taste = GuestInput.model_validate({"artists": [{"name": "Desert Lights"}], "genres": [],
+                                       "ratings": [{"key": first.recording_key, "rating": 5}]})  # fmt: skip
+    robin = h.guest(db, blend, "Robin", taste=taste)
+    sky = h.guest(db, blend, "Sky", taste=taste, sharing={"attribution": False})
+    song = recordings.Recording(first.recording_key, first.track_id, None, first.title)
+    assert feedback.give(db, blend, robin, song, "reaction", "love")
+    assert not feedback.give(db, blend, sky, song, "reaction", "love")
+    recap = recaps.build(db, blend, "lifetime", "all")
+    db.commit()
+    assert str(robin.id) in json.dumps(recap.data["likes"]) and str(sky.id) not in json.dumps(recap.data)
+    assert _count(db, BlendFeedback, BlendFeedback.member_id.in_([robin.id, sky.id])) == 2
+    return robin, sky, recap
+
+
+def test_guests_leave_a_deleted_blend_as_they_leave_any(
+    db: Session, app: Any, blend: Blend, people: dict[str, User]
+) -> None:
+    """A Blend that goes into the recycle bin takes its guests along their own way out (``guests.end``): what they
+    entered, rated and voted goes, held votes too, and what a Rewind made of it. None of it is in the bin or comes back."""
+    robin, sky, _ = _guests_who_took_part(db, blend)
+    blend_id, ids = blend.id, {str(robin.id), str(sky.id)}
+    entry = _remove(db, blend, people["ana"])
+    stored = db.get(VaultSnapshot, entry.snapshot_id)
+    assert stored is not None
+    kept = rowgraph.load(stored)
+    assert not kept.rows("blend_guests") and len(kept.rows("blend_feedback")) == 4  # the people's
+    assert not ids & {str(r["member_id"]) for r in kept.rows("blend_feedback")}
+    assert len(kept.rows("blend_recaps")) == 1 and not any(
+        i in json.dumps(kept.rows("blend_recaps")) for i in ids
+    )
+    left = {r["id"]: r for r in kept.rows("blend_members") if r["kind"] == "guest"}
+    assert set(left) == ids and all((r["status"], r["sharing"]) == ("left", {}) for r in left.values())
+
+    back = _bring_back(db, entry, people["ana"])
+    assert (_count(db, BlendGuest), _count(db, BlendFeedback)) == (0, 4)
+    recap = db.scalar(select(BlendRecap).where(BlendRecap.blend_id == blend_id))
+    assert recap is not None and not any(i in json.dumps(recap.data) for i in ids)
+    assert _count(db, BlendMember, BlendMember.kind == "guest", BlendMember.status == "active") == 0
+    shown = _api(app, "ana").get(f"{API}/blends/{back.id}/recaps/lifetime/all")
+    assert shown.status_code == 200, shown.text
+    assert "Robin" not in shown.text and "Sky" not in shown.text
 
 
 def test_what_people_decided_while_it_was_in_the_bin(
@@ -484,6 +536,27 @@ def test_no_guest_comes_back_with_a_restored_server(
     shown = _api(app, "ana").get(f"{API}/blends/{blend_id}").text
     assert not any(name in shown for name in ("Robin", "Sky", "Toni", "Uli"))
     assert "guests" not in blend_vault.after_recovery(db)  # twice changes nothing
+
+
+def test_guests_a_restored_server_brought_back_leave_their_own_way(
+    db: Session, blend: Blend, people: dict[str, User], dispatched: list[Any]
+) -> None:
+    """Guests who entered music, rated and voted (Sky without a name: that vote waited for the tick) are ended as when
+    they leave: their votes go and the Rewind no longer counts Robin's. Nothing is queued in recovery mode."""
+    robin, sky, _ = _guests_who_took_part(db, blend)
+    blend_id, ids = blend.id, {str(robin.id), str(sky.id)}
+    photo = _photograph(db, blend)
+    _put_back(db, blend_id, photo)
+    dispatched.clear()
+    counts = blend_vault.after_recovery(db)
+    db.commit()
+    db.expire_all()
+    assert counts["guests"] == 2 and dispatched == []
+    assert (_count(db, BlendGuest), _count(db, BlendFeedback)) == (0, 4)
+    recap = db.scalar(select(BlendRecap).where(BlendRecap.blend_id == blend_id))
+    assert recap is not None and not any(i in json.dumps(recap.data) for i in ids)
+    back = db.get(Blend, blend_id)
+    assert back is not None and "leave" in back.dirty_reasons and back.next_refresh_at is not None
 
 
 def test_someone_who_came_back_stays(db: Session, blend: Blend, people: dict[str, User]) -> None:
