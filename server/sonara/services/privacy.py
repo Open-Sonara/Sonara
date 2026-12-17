@@ -297,6 +297,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
         since = since.replace(tzinfo=UTC)
     # Phase 40: recorded, so restoring an older backup doesn't bring the history back
     deletions.history_deleted(db, user, since=since, actor_id=user.id)
+    from sonara.services.blend import withdrawn as blend_withdrawn
     from sonara.services.timemachine import aggregates as timemachine_aggregates
     from sonara.services.timemachine import privacy as timemachine_privacy
 
@@ -307,6 +308,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     private_sessions.history_deleted(
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
+    blend_withdrawn.history_deleted(db, user.id, since=since)  # and what Blends had counted from it
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

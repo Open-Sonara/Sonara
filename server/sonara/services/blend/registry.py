@@ -376,6 +376,11 @@ FAILURE_HINTS: dict[str, str] = {
     "no_participants": "Nobody in this Blend shares enough to make a playlist from. Invite someone, or change what you "
     "share under My privacy.",
     "no_tracks": "No track fits this Blend's rules. Loosen them, or add music to the library.",
+    # reconstructing a past playlist (BX)
+    "no_history_then": "Pick another time. Everyone decides under My privacy whether their earlier years count, and an "
+    "import can add listening from before Sonara.",
+    "too_few_people": "Pick another time, or look for music you enjoyed instead of what you shared.",
+    "nothing_found_then": "Pick a longer time, or look for something else.",
 }
 
 # The module of this package that registers each kind's handler, and its builder.
