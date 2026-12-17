@@ -7,6 +7,8 @@
 * Two artists, genres or compositions are merged (:func:`on_artist_merge`, :func:`on_genre_merge`,
   :func:`on_composition_merge`).
 
+Tables are found by their columns in the models (:data:`_TABLES`), ids inside JSON where :data:`_JSON` says.
+
 When both names were known, one row stays. **A veto wins** (also an exclusion: the one that lasts longer, and a rejected
 discovery stays rejected); of two votes by the same person the later one counts; notes are joined. Raw SQL on purpose,
 like ``collections/merges.py``: merges run in bulk.
@@ -14,11 +16,14 @@ like ``collections/merges.py``: merges run in bulk.
 
 from __future__ import annotations
 
+import json
 import uuid
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from sonara.db.base import Base
 from sonara.models import blend as models
 
 __all__ = ["arrived", "on_artist_merge", "on_composition_merge", "on_genre_merge", "on_track_merge"]
@@ -33,22 +38,18 @@ _STATEMENTS = (
     "DELETE FROM blend_entries d USING blend_entries s WHERE s.snapshot_id = d.snapshot_id"
     " AND s.recording_key IN (:old, :new) AND d.recording_key IN (:old, :new) AND s.recording_key <> d.recording_key"
     " AND s.removed_at IS NULL AND d.removed_at IS NULL AND (s.position, s.id) < (d.position, d.id)",
-    "UPDATE blend_entries SET recording_key = :new, track_id = CAST(:track AS uuid) WHERE recording_key = :old",
     # Added by hand or pinned: pinned wins.
     "UPDATE blend_curated d SET kind = 'pinned' FROM blend_curated s WHERE {same} AND s.kind = 'pinned'",
     "DELETE FROM blend_curated s USING blend_curated d WHERE {same}",
-    "UPDATE blend_curated SET recording_key = :new, track_id = CAST(:track AS uuid) WHERE recording_key = :old",
     # Suggestions: one open suggestion per recording.
     "DELETE FROM blend_suggestions s USING blend_suggestions d WHERE {same} AND s.status = 'pending'"
     " AND d.status = 'pending'",
-    "UPDATE blend_suggestions SET recording_key = :new, track_id = CAST(:track AS uuid) WHERE recording_key = :old",
     "UPDATE blend_suggestions SET replaces_key = :new WHERE replaces_key = :old",
     # Votes: the later word of the same person on the same thing. A veto is a row of its own, so it is never lost.
     "DELETE FROM blend_feedback d USING blend_feedback s WHERE {same} AND s.member_id = d.member_id"
     " AND s.aspect = d.aspect AND s.updated_at > d.updated_at",
     "DELETE FROM blend_feedback s USING blend_feedback d WHERE {same} AND s.member_id = d.member_id"
     " AND s.aspect = d.aspect",
-    "UPDATE blend_feedback SET recording_key = :new, track_id = CAST(:track AS uuid) WHERE recording_key = :old",
     # What stays out: whichever lasts longer (no end: always).
     "UPDATE blend_exclusions d SET until = s.until FROM blend_exclusions s WHERE s.blend_id = d.blend_id"
     " AND s.member_id IS NOT DISTINCT FROM d.member_id AND s.kind = 'recording' AND d.kind = 'recording'"
@@ -62,12 +63,10 @@ _STATEMENTS = (
     "UPDATE blend_notes d SET text = left(d.text || E'\\n' || s.text, 1000) FROM blend_notes s WHERE {same}"
     " AND s.member_id = d.member_id",
     "DELETE FROM blend_notes s USING blend_notes d WHERE {same} AND s.member_id = d.member_id",
-    "UPDATE blend_notes SET recording_key = :new WHERE recording_key = :old",
     # Discoveries: rejected stays rejected.
     "UPDATE blend_discoveries d SET status = 'rejected' FROM blend_discoveries s WHERE {same}"
     " AND s.status = 'rejected'",
     "DELETE FROM blend_discoveries s USING blend_discoveries d WHERE {same}",
-    "UPDATE blend_discoveries SET recording_key = :new, track_id = CAST(:track AS uuid) WHERE recording_key = :old",
     # Influence: something certain wins over something inferred.
     "DELETE FROM blend_influence d USING blend_influence s WHERE s.blend_id = d.blend_id"
     " AND s.listener_id = d.listener_id AND s.kind = d.kind AND s.subject_key = :old AND d.subject_key = :new"
@@ -75,27 +74,33 @@ _STATEMENTS = (
     "DELETE FROM blend_influence s USING blend_influence d WHERE s.blend_id = d.blend_id"
     " AND s.listener_id = d.listener_id AND s.kind = d.kind AND s.subject_key = :old AND d.subject_key = :new",
     "UPDATE blend_influence SET subject_key = :new WHERE subject_key = :old",
-    "UPDATE blend_influence SET recording_key = :new, track_id = CAST(:track AS uuid) WHERE recording_key = :old",
-    # What happened once has happened once for the recording that stays, too.
+)
+# What happened once has happened once for the one that stays, too (artists and genres are noted by their plain id).
+_LEDGER = (
     "DELETE FROM blend_ledger s USING blend_ledger d WHERE s.blend_id = d.blend_id AND s.kind = d.kind"
     " AND s.period_key = d.period_key AND s.subject_key = :old AND d.subject_key = :new",
     "UPDATE blend_ledger SET subject_key = :new WHERE subject_key = :old",
-    "UPDATE blend_challenges SET questions = CAST(replace(CAST(questions AS text), :old, :new) AS jsonb)"
-    " WHERE strpos(CAST(questions AS text), :old) > 0",
-    "UPDATE blend_recaps SET data = CAST(replace(CAST(data AS text), :old, :new) AS jsonb)"
-    " WHERE strpos(CAST(data AS text), :old) > 0",
 )
-_KEY = tuple(s.replace("{same}", _SAME) for s in _STATEMENTS)
+# Every Blend table with a recording in it gets the new name, read from the models: a table added later is followed by
+# itself. Only one that may hold a recording once (per Blend, person…) needs statements above that decide which row stays.
+_TABLES = [t for t in Base.metadata.sorted_tables if t.name.startswith("blend")]
+_KEY = (
+    *(s.replace("{same}", _SAME) for s in _STATEMENTS),
+    *_LEDGER,
+    *(f"UPDATE {t.name} SET recording_key = :new{', track_id = CAST(:track AS uuid)' if 'track_id' in t.c else ''}"  # noqa: S608
+      " WHERE recording_key = :old" for t in _TABLES if "recording_key" in t.c),
+)  # fmt: skip
 # Rows that name the source beside a key of their own (a reference recording that is in the library)
-_TRACK = (
-    "UPDATE blend_entries SET track_id = :t WHERE track_id = :s",
-    "UPDATE blend_curated SET track_id = :t WHERE track_id = :s",
-    "UPDATE blend_suggestions SET track_id = :t WHERE track_id = :s",
-    "UPDATE blend_feedback SET track_id = :t WHERE track_id = :s",
-    "UPDATE blend_influence SET track_id = :t WHERE track_id = :s",
-    "UPDATE blend_discoveries SET track_id = :t WHERE track_id = :s",
-    "UPDATE blend_discoveries SET resolved_track_id = :t WHERE resolved_track_id = :s",
+_TRACK = tuple(
+    f"UPDATE {t.name} SET {name} = :t WHERE {name} = :s"  # noqa: S608
+    for t in _TABLES
+    for name in ("track_id", "resolved_track_id")
+    if name in t.c
 )
+# JSON that names tracks, artists, genres or compositions by id or key: what a Blend leaves out or asks for (a name that
+# is gone would let that music in again), and what recaps, challenges and changes of taste are about.
+_JSON = (("blends", "rules"), ("blend_recaps", "data"), ("blend_challenges", "questions"),
+         ("blend_challenges", "config"), ("blend_ledger", "data"))  # fmt: skip
 # An artist, genre or composition (``:kind`` as in ``blend_exclusions.kind``)
 _SUBJECT = (
     "DELETE FROM blend_exclusions s USING blend_exclusions d WHERE s.blend_id = d.blend_id"
@@ -114,16 +119,59 @@ _INFLUENCE = (
     "UPDATE blend_influence SET {column} = :t, subject_key = replace(subject_key, CAST(:s AS text), CAST(:t AS text))"
     " WHERE {column} = :s",
 )
-# What a Blend leaves out or asks for in its settings: a name that is gone would let that music in again
-_RULES = (
-    "UPDATE blends SET rules = CAST(replace(CAST(rules AS text), CAST(:s AS text), CAST(:t AS text)) AS jsonb)"
-    " WHERE strpos(CAST(rules AS text), CAST(:s AS text)) > 0",
-)
 
 
 def _run(db: Session, statements: tuple[str, ...], params: dict[str, object]) -> None:
     for statement in statements:
         db.execute(text(statement), params)
+
+
+def _name(value: str, old: str, new: str) -> str:
+    """An id, or a key that ends with it (``t:…``, ``artist:…``); a recording from outside is a track now."""
+    kind, colon, found = value.rpartition(":")
+    return value if found != old else f"{'t' if kind == 'x' else kind}{colon}{new}"
+
+
+def _renamed(value: Any, old: str, new: str) -> Any:
+    """JSON with ids replaced, where they are values and where they are the keys of an object. What was said about both is
+    put together: numbers are added, lists and objects joined. A list of ids names each once; other lists keep their
+    length, because a challenge's answer is a place in its choices."""
+    if isinstance(value, str):
+        return _name(value, old, new)
+    if isinstance(value, list):
+        items = [_renamed(item, old, new) for item in value]
+        return list(dict.fromkeys(items)) if all(isinstance(item, str) for item in items) else items
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            key, item = _name(key, old, new), _renamed(item, old, new)
+            out[key] = _joined(out[key], item) if key in out else item
+        return out
+    return value
+
+
+def _joined(a: Any, b: Any) -> Any:
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a | {key: _joined(a[key], item) if key in a else item for key, item in b.items()}
+    if isinstance(a, list) and isinstance(b, list):
+        return a + [item for item in b if item not in a]
+    if isinstance(a, int | float) and isinstance(b, int | float) and not isinstance(a, bool):
+        return a + b
+    return a
+
+
+def _rename_json(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
+    old, new = str(source_id), str(target_id)
+    for table, column in _JSON:
+        rows = db.execute(
+            text(f"SELECT id, {column} FROM {table} WHERE strpos({column}::text, :old) > 0 FOR UPDATE"),  # noqa: S608
+            {"old": old},
+        ).all()
+        for row_id, value in rows:
+            db.execute(
+                text(f"UPDATE {table} SET {column} = CAST(:value AS jsonb) WHERE id = :id"),  # noqa: S608
+                {"value": json.dumps(_renamed(value, old, new)), "id": row_id},
+            )
 
 
 def _forget(db: Session) -> None:
@@ -140,6 +188,7 @@ def on_track_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> N
     db.flush()
     _run(db, _KEY, {"old": f"t:{source_id}", "new": f"t:{target_id}", "track": target_id})
     _run(db, _TRACK, {"s": source_id, "t": target_id})
+    _rename_json(db, source_id, target_id)
     _forget(db)
 
 
@@ -148,6 +197,7 @@ def arrived(db: Session, external_id: uuid.UUID, track_id: uuid.UUID) -> None:
     (``external_recording_id``)."""
     db.flush()
     _run(db, _KEY, {"old": f"x:{external_id}", "new": f"t:{track_id}", "track": track_id})
+    _rename_json(db, external_id, track_id)
     _forget(db)
 
 
@@ -159,7 +209,8 @@ def _subject(db: Session, kind: str, source_id: uuid.UUID, target_id: uuid.UUID,
     _run(db, _SUBJECT, {**params, "kind": kind})
     for column in columns:
         _run(db, tuple(s.replace("{column}", column) for s in _INFLUENCE), params)
-    _run(db, _RULES, params)
+    _run(db, _LEDGER, {"old": str(source_id), "new": str(target_id)})
+    _rename_json(db, source_id, target_id)
     _forget(db)
 
 

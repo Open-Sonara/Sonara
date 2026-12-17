@@ -23,6 +23,7 @@ from sonara.models import (
     BlendInfluence,
     BlendLedgerEntry,
     BlendNote,
+    BlendRecap,
     BlendSnapshot,
     BlendSuggestion,
     Track,
@@ -142,6 +143,52 @@ def test_playlists_notes_and_the_rest(db: Session, two: dict[str, Any]) -> None:
     assert [r.subject_key for r in _all(db, BlendLedgerEntry) if r.kind == "shared_favorite"] == [key]
     assert [(i.certainty, i.subject_key) for i in _all(db, BlendInfluence)] == [("confirmed", key)]
     assert _all(db, BlendChallenge)[0].questions == [{"key": key}]
+
+
+def test_recaps_and_challenges_after_a_merge(db: Session, two: dict[str, Any]) -> None:
+    """They hold plain ids, also as the keys of an object, and what was counted for both is put together."""
+    from sonara.services.metadata import genres
+
+    blend, a, b = two["blend"], str(two["a"]), str(two["b"])
+    copy, keep, other = str(two["copy"].id), str(two["keep"].id), str(h.song(db, "Other").id)
+    gone, stays = h.genre(db, "Desert Rokk"), h.genre(db, "Desert Rock")
+    facts = {"artists": [], "album": None}
+    db.add_all([
+        BlendRecap(blend_id=blend.id, kind="month", period_key="2027-01", data={
+            "members": {a: {"plays": 9, "tracks": {copy: 3, other: 4, keep: 2}}, b: {"plays": 1, "tracks": {copy: 1}}},
+            "tracks": {copy: {**facts, "genres": [str(gone.id), str(stays.id)]}, keep: {**facts, "genres": []}},
+            "discovered": sorted([copy, keep, other]), "likes": {keep: [b], copy: [a, b]},
+            "forgotten": [{"track": copy, "members": [a, b], "plays": 7}]}),
+        BlendChallenge(blend_id=blend.id, kind="shared_favorite", title="Which?", questions=[
+            {"kind": "shared_favorite", "members": [a, b], "answer": 1, "track": copy,
+             "choices": [{"track": other}, {"track": copy}]}]),
+        BlendChallenge(blend_id=blend.id, kind="explore_genre", title="Listen",
+                       config={"target": 10, "genre_id": str(gone.id), "member_id": a}),
+        BlendLedgerEntry(blend_id=blend.id, kind="shared_genre", subject_key=str(gone.id), data={"members": [a, b]}),
+        BlendLedgerEntry(blend_id=blend.id, kind="taste_shift", subject_key=a, period_key="2027-01",
+                         data={"genres": {"distance": 0.5, "changes": [[str(gone.id), 0.1, 0.4]]}}),
+    ])  # fmt: skip
+    db.commit()
+    _merge(db, two)
+    genres.merge_genres(db, stays, [gone.id])
+    db.commit()
+    genre = str(stays.id)
+    data = _all(db, BlendRecap)[0].data
+    assert data["members"] == {
+        a: {"plays": 9, "tracks": {keep: 5, other: 4}},
+        b: {"plays": 1, "tracks": {keep: 1}},
+    }
+    assert data["tracks"] == {keep: {**facts, "genres": [genre]}}
+    assert set(data["discovered"]) == {keep, other} and len(data["discovered"]) == 2
+    assert {k: set(v) for k, v in data["likes"].items()} == {keep: {a, b}}
+    assert data["forgotten"] == [{"track": keep, "members": [a, b], "plays": 7}]
+    which, listen = sorted(_all(db, BlendChallenge), key=lambda c: c.kind, reverse=True)
+    assert which.questions[0]["track"] == keep and which.questions[0]["answer"] == 1
+    assert which.questions[0]["choices"] == [{"track": other}, {"track": keep}]
+    assert listen.config == {"target": 10, "genre_id": genre, "member_id": a}
+    notes = {r.kind: r for r in _all(db, BlendLedgerEntry)}
+    assert notes["shared_genre"].subject_key == genre  # not "a genre you share now" once more
+    assert notes["taste_shift"].data["genres"]["changes"] == [[genre, 0.1, 0.4]]
 
 
 def test_merged_artists(db: Session, two: dict[str, Any]) -> None:

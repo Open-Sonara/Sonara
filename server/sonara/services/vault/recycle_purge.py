@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, Forbidden
 from sonara.core.paths import safe_join
 from sonara.core.timeutil import utcnow
+from sonara.db.base import Base
 from sonara.models import (
     AudioFile,
     ListeningEvent,
@@ -234,9 +235,13 @@ _FILL_NAMES = """WITH names AS (
   FROM tracks t LEFT JOIN albums al ON al.id = t.album_id WHERE t.id = ANY(:ids))"""
 
 
-# Sonara Blend's rows that name a track (Phase 42): shown as a reference once it's gone
-_BLEND_ROWS = ("blend_entries", "blend_curated", "blend_suggestions", "blend_feedback", "blend_discoveries",
-               "blend_influence")  # fmt: skip
+# Sonara Blend's tables with a recording in them (Phase 42, ``models.blend.RecordingColumns``): shown as a reference once the
+# track is gone. Read from the models, so a table added later is filled in by itself.
+_BLEND_ROWS = tuple(
+    t.name
+    for t in Base.metadata.sorted_tables
+    if t.name.startswith("blend_") and {"track_id", "title", "artist", "album"} <= set(t.c.keys())
+)
 
 
 def fill_snapshots(db: Session, track_ids: list[uuid.UUID]) -> None:
