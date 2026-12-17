@@ -235,7 +235,7 @@ def song(
     for slug in moods:
         mood = db.scalar(select(Mood).where(Mood.slug == slug))
         assert mood is not None, f"no mood {slug}"
-        db.add(TrackMood(track_id=track.id, mood_id=mood.id, source="user"))
+        db.add(TrackMood(track_id=track.id, mood_id=mood.id, source="accepted"))
     for code in languages:
         db.add(TrackLanguage(track_id=track.id, language=code, source="user", status="known"))
     features = {"bpm": bpm, "energy": energy, "danceability": danceability, "camelot": camelot}

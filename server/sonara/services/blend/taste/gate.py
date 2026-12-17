@@ -59,7 +59,7 @@ from sonara.services.blend.taste.document import (
 __all__ = ["allowing", "filtered", "for_blend", "for_members", "variant", "variants_in_use"]
 
 # Warnings that only say something about plays.
-_ABOUT_PLAYS = ("time_machine_off", "history_paused", "private_plays_unknown")
+_ABOUT_PLAYS = ("time_machine_off", "history_counting", "history_paused", "private_plays_unknown")
 
 Variant = tuple[uuid.UUID, date | None, bool]  # (user_id, since, with_private)
 

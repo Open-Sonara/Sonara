@@ -144,3 +144,43 @@ Seeding took 46 s and the full rebuild 25.5 s on that shared machine. Era analys
 ```bash
 SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_tm uv run python -m benchmarks.timemachine_eras --events 1000000
 ```
+
+## Blend (Phase 42)
+
+Taste profiles, musical compatibility and what tastes have in common, for Blends of 2, 5 and 10 people. Measured with `server/benchmarks/blend.py` on the machine above, against an empty database, in one process and without HTTP. Other test runs used the same machine and Postgres at the time, so the times are pessimistic.
+
+- **Data:** a library of 100 000 tracks by 8 000 artists (each at home in one of 24 genres, three quarters of the tracks with an analyzed file, 2 000 songs in two recordings) and ten people, each with three favorite genres: one with 1 000 000 listening events over 12 years, nine with 60 to 50 000. The first one has played nearly every recording in the library at least once.
+- **What's timed:** building profiles as the `profile` job does, comparing people and looking for what they have in common as the `compatibility` job does, then what the pages read (two warm-up runs, then the median and, in brackets, the slowest of 7). Redis isn't measured.
+
+| Measured | Time |
+|---|---:|
+| Time Machine counts everyone's history (not part of Blend) | 32 s |
+| Profile of 914,976 counted plays | 5.4 s (again 5.4 s) |
+| Profiles of the other nine (60 to 50,000 plays) | 0.05 to 1.03 s |
+| Is a profile out of date? (hourly, per person; the heavy listener) | 8 ms (9) |
+| Page: my taste (the heavy listener) | 36 ms (39) |
+| 2 people: comparing (1 pair, profiles read) | 22 ms |
+| 2 people: analysis and bridges (the job) | 2.4 s |
+| 2 people: page: what you have in common, before the job | 11 ms |
+| 2 people: page: compatibility | 14 ms (16) |
+| 2 people: page: what you have in common | 33 ms (34) |
+| 5 people: comparing (10 pairs, profiles read) | 63 ms |
+| 5 people: analysis and bridges (the job) | 2.4 s |
+| 5 people: page: what you have in common, before the job | 6 ms |
+| 5 people: page: compatibility | 23 ms (25) |
+| 5 people: page: what you have in common | 40 ms (450) |
+| 10 people: comparing (45 pairs, profiles read) | 399 ms |
+| 10 people: analysis and bridges (the job) | 3.6 s |
+| 10 people: page: what you have in common, before the job | 7 ms |
+| 10 people: page: compatibility | 69 ms (479) |
+| 10 people: page: what you have in common | 51 ms (63) |
+
+Seeding took 71 s (not part of Blend). The targets were a profile within 5 s and every page within 300 ms. The profile of the heavy listener is **0.4 s over** while other test runs used the machine; run it again on a quiet one. Two pages had a single slow run (450 and 479 ms). One like them, looked into on an earlier run, was a full garbage collection of the benchmark's process, which still holds everything the job before it had read; in Sonara, pages and jobs run in different processes.
+
+Reproduce (from `server/`, with an empty database you can throw away):
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_blend uv run python -m benchmarks.blend --events 1000000 --tracks 100000
+```
+
+**What the first runs found.** The profile of the heavy listener took 13.7 s. A third of it was Python's garbage collection walking over millions of live rows (it is now off while a profile is built), another part was adding up the same windows several times and looking up 20,000 recordings for each. Now each window is added up once and the 6,000 most played recordings of each are looked up; plays, first and last days still count everything. Looking for what people have in common took 3.2 to 5.7 s and was first done when the page was opened; now only the job does it, and the page says that it's on its way.

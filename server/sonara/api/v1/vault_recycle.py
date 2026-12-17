@@ -12,10 +12,12 @@ The router refuses demo guests and API keys (``vault_router``); services check p
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
 from fastapi import Query, Response, status
+from sqlalchemy import select
 
 from sonara.api.deps import DB, ClientIP
 from sonara.api.vault_common import (
@@ -31,7 +33,7 @@ from sonara.api.vault_common import (
     vault_router,
 )
 from sonara.core.errors import BadRequest, NotFound
-from sonara.models import User, VaultJob
+from sonara.models import User, VaultJob, VaultRecycleBin
 from sonara.models.vault import BIN_ENTITIES, BIN_STATES, DELETION_KINDS
 from sonara.schemas.vault_recycle import (
     BinBulkPurgeIn,
@@ -59,8 +61,16 @@ from sonara.services.vault import config, deletions, recycle, recycle_purge
 router = vault_router()
 
 
-def _entries(db: DB, rows: list[Any]) -> list[BinEntryOut]:
-    return [BinEntryOut.model_validate(item) for item in recycle.entries_out(db, rows)]
+def _not_told(db: DB, user: User, entry_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
+    """The entries an audit entry by this person doesn't name: their own Blends, or the audit log would say who ran
+    one (``recycle.entries_out`` doesn't)."""
+    return set(db.scalars(select(VaultRecycleBin.id).where(
+        VaultRecycleBin.id.in_(list(entry_ids)), VaultRecycleBin.entity_type == "blend",
+        VaultRecycleBin.owner_id == user.id)))  # fmt: skip
+
+
+def _entries(db: DB, rows: list[Any], user: User) -> list[BinEntryOut]:
+    return [BinEntryOut.model_validate(item) for item in recycle.entries_out(db, rows, user)]
 
 
 @router.get("/recycle-bin")
@@ -79,7 +89,7 @@ def recycle_bin(db: DB, user: VaultUser, entity_type: str | None = Query(default
     rows = recycle.list_entries(db, user, entity_type=entity_type, owner_id=owner_id, deleted_by_id=deleted_by_id,
                                 since=since, until=until, state=state, q=q, group_id=group_id, limit=limit,
                                 cursor=time_cursor(cursor))  # fmt: skip
-    return BinEntryPage(items=_entries(db, rows), next_cursor=next_time_cursor(rows, limit))
+    return BinEntryPage(items=_entries(db, rows, user), next_cursor=next_time_cursor(rows, limit))
 
 
 @router.post("/recycle-bin/trash")
@@ -94,7 +104,7 @@ def recycle_bin_trash(body: BinTrashIn, db: DB, user: VaultUser, ip: ClientIP) -
                           "entries": [str(e.id) for e in entries[:50]]})  # fmt: skip
     job_id = recycle.moving_job(db)
     job = db.get(VaultJob, job_id) if job_id else None
-    return BinTrashOut(entries=_entries(db, entries), job=job_out(job) if job is not None else None)
+    return BinTrashOut(entries=_entries(db, entries, user), job=job_out(job) if job is not None else None)
 
 
 @router.post("/recycle-bin/restore")
@@ -113,8 +123,9 @@ def recycle_bin_restore_many(
 def recycle_bin_purge_many(body: BinBulkPurgeIn, db: DB, user: VaultUser, ip: ClientIP) -> BinBulkPurgeOut:
     """Delete several entries permanently; ``confirm`` is the sum of their previews' ``count``."""
     result = recycle_purge.purge_many(db, list(body.ids), actor=user, confirm=body.confirm)
+    hidden = _not_told(db, user, body.ids)
     audit.record(db, "vault.bin.purge", actor=user, target_type="vault_recycle_bin", ip_address=ip,
-                 details={"entries": [str(i) for i in body.ids[:50]], "confirm": body.confirm})  # fmt: skip
+                 details={"entries": [str(i) for i in body.ids[:50] if i not in hidden], "confirm": body.confirm})  # fmt: skip
     return BinBulkPurgeOut.model_validate(result)
 
 
@@ -141,8 +152,10 @@ def recycle_bin_restore(entry_id: uuid.UUID, db: DB, user: VaultUser, ip: Client
     copy``), ``library_unavailable``, ``missing_reference`` or ``not_restorable``."""
     mode = body.mode if body is not None else "same_ids"
     result = recycle.restore(db, entry_id, actor=user, mode=mode)
-    audit.record(db, "vault.bin.restore", actor=user, target_type="vault_recycle_bin", target_id=entry_id,
-                 ip_address=ip, details={"mode": mode, "restored_as": result["restored_as"]})  # fmt: skip
+    hidden = bool(_not_told(db, user, [entry_id]))
+    audit.record(db, "vault.bin.restore", actor=user, target_type="vault_recycle_bin",
+                 target_id=None if hidden else entry_id, ip_address=ip,
+                 details={"mode": mode} if hidden else {"mode": mode, "restored_as": result["restored_as"]})  # fmt: skip
     return BinRestoreOut.model_validate(result)
 
 
@@ -161,7 +174,8 @@ def recycle_bin_purge(entry_id: uuid.UUID, body: BinPurgeIn, db: DB, user: Vault
     purge answers ``202`` with its job."""
     result = recycle_purge.purge(db, entry_id, actor=user, confirm=body.confirm)
     job = result.get("job")
-    audit.record(db, "vault.bin.purge", actor=user, target_type="vault_recycle_bin", target_id=entry_id,
+    audit.record(db, "vault.bin.purge", actor=user, target_type="vault_recycle_bin",
+                 target_id=None if _not_told(db, user, [entry_id]) else entry_id,
                  ip_address=ip, details={"count": body.confirm, "job_id": str(job.id) if job else None})  # fmt: skip
     if job is not None:
         response.status_code = status.HTTP_202_ACCEPTED
@@ -172,11 +186,14 @@ def recycle_bin_purge(entry_id: uuid.UUID, body: BinPurgeIn, db: DB, user: Vault
 def deletion_records(db: DB, user: VaultManager, kind: str | None = Query(default=None, max_length=24),
                      limit: Limit = DEFAULT, cursor: Cursor = None) -> DeletionRecordPage:  # fmt: skip
     """Recorded permanent deletions (``vault.manage``), newest first. Subjects hold ids, scopes and library-relative
-    paths only."""
+    paths only; records about a Blend don't say whose they are."""
     if kind is not None and kind not in DELETION_KINDS:
         raise BadRequest("Unknown kind.", details={"kinds": list(DELETION_KINDS)})
     rows = recycle_purge.deletion_records(db, kind=kind, limit=limit, cursor=time_cursor(cursor))
-    return DeletionRecordPage(items=[DeletionRecordOut.model_validate(r) for r in rows],
+    items = [DeletionRecordOut.model_validate(r) for r in rows]
+    for item in items:
+        item.subject = deletions.public_subject(item.kind, item.subject)
+    return DeletionRecordPage(items=items,
                               next_cursor=next_time_cursor(rows, limit))  # fmt: skip
 
 

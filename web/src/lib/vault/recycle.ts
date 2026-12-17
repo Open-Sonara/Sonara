@@ -46,13 +46,26 @@ export type LibraryType = (typeof LIBRARY_TYPES)[number];
 export const RESTORE_MODES = ["same_ids", "copy"] as const;
 export type RestoreMode = (typeof RESTORE_MODES)[number];
 
-export const DELETION_KINDS = ["user", "listening_history", "watch_data", "entity_purge", "track_purge", "file_purge"] as const;
+export const DELETION_KINDS = [
+  "user",
+  "listening_history",
+  "watch_data",
+  "timemachine_data",
+  "blend_membership",
+  "blend_data",
+  "entity_purge",
+  "track_purge",
+  "file_purge",
+] as const;
 export type DeletionKind = (typeof DELETION_KINDS)[number];
 
 export const DELETION_KIND_LABELS: Record<DeletionKind, string> = {
   user: "Account deleted",
   listening_history: "Listening history deleted",
   watch_data: "Watch data deleted",
+  timemachine_data: "Time Machine data deleted",
+  blend_membership: "Someone left a Blend",
+  blend_data: "Someone changed what they share in a Blend",
   entity_purge: "Deleted permanently from the bin",
   track_purge: "Recording deleted permanently",
   file_purge: "Audio file deleted permanently",
@@ -255,6 +268,8 @@ export interface PrivacyExplanation {
   watch_deletion: string;
   /** Phase 41: deleting all Time Machine data (`DELETE /timemachine/data`). */
   timemachine_deletion: string;
+  /** Phase 42: leaving a Blend. */
+  blend_deletion: string;
   account_deletion: string;
   /** Restores apply these deletions again. */
   reapplied: boolean;
@@ -447,6 +462,11 @@ export function subjectText(record: Pick<DeletionRecord, "kind" | "subject">): s
       return [`Account ${short(str("user_id"))}`, str("since") ? `plays since ${str("since")!.slice(0, 10)}` : "all plays", str("before") ? `before ${str("before")!.slice(0, 10)}` : null].filter(Boolean).join(", ");
     case "watch_data":
       return [`Account ${short(str("user_id"))}`, str("scope") === "history" ? "monitoring history" : str("scope") === "all" ? "all Watch data" : str("scope")].filter(Boolean).join(", ");
+    case "timemachine_data":
+      return `Account ${short(str("user_id"))}`;
+    case "blend_membership":
+    case "blend_data": // the server doesn't say who
+      return `Blend ${short(str("blend_id"))}`;
     case "entity_purge":
       return `${entityNoun(str("entity_type") ?? "item")} ${short(str("entity_id"))}`;
     case "track_purge": {

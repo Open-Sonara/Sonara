@@ -422,7 +422,16 @@ def hide(db: Session, user: User, entity_type: str, entity_id: uuid.UUID) -> Non
         # "Not interested" / "don't recommend this" is Sonara's dislike of a track (Sonara Flow: track disliked).
         hooks.emit(db, "track.disliked", {"track_id": str(entity_id), "via": "not_recommended"},
                    user_id=user.id)  # fmt: skip
+    taste_changed(db, user)
     forget(user)
+
+
+def taste_changed(db: Session, user: User) -> None:
+    """What the person said about music, or never wants recommended, changed: their taste profiles for Blends follow
+    (Phase 42)."""
+    from sonara.services.blend import taste
+
+    taste.mark_stale(db, user.id)
 
 
 def forget(user: User) -> None:

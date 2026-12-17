@@ -306,6 +306,8 @@ WARNINGS: dict[str, str] = {
     "no_history": "Some participants have nothing in Sonara yet that says what they like.",
     "time_machine_off": "For some participants only the last 12 months of listening are known, because Time Machine "
     "is off.",
+    "history_counting": "For some participants only the last 12 months of listening are known so far. Sonara is still "
+    "counting their older listening.",
     "stale_profile": "Some participants' latest listening isn't counted yet.",
     "history_paused": "Some participants have paused their listening history.",
     "few_shared_interests": "The participants' tastes have little in common, so this leans on each person's own "
@@ -376,6 +378,7 @@ FAILURE_HINTS: dict[str, str] = {
     "no_participants": "Nobody in this Blend shares enough to make a playlist from. Invite someone, or change what you "
     "share under My privacy.",
     "no_tracks": "No track fits this Blend's rules. Loosen them, or add music to the library.",
+    "empty_library": "Add music to the library, then ask for a new playlist.",
     # reconstructing a past playlist (BX)
     "no_history_then": "Pick another time. Everyone decides under My privacy whether their earlier years count, and an "
     "import can add listening from before Sonara.",
@@ -398,6 +401,7 @@ JOB_OWNERS: dict[str, str] = {
     "challenge": "challenges",  # BI
     "artwork": "artwork",  # BL
     "member_cleanup": "members",  # BS
+    "preview": "previews",  # BG
 }
 assert set(JOB_OWNERS) == set(JOB_KINDS)
 JOB_LABELS: dict[str, str] = {
@@ -411,9 +415,10 @@ JOB_LABELS: dict[str, str] = {
     "challenge": "Making a challenge",
     "artwork": "Drawing the cover",
     "member_cleanup": "Removing a former participant's data",
+    "preview": "Trying out other rules",
 }
 # Jobs other participants never see (they tell something about one person).
-PRIVATE_JOB_KINDS = ("profile", "member_cleanup")
+PRIVATE_JOB_KINDS = ("profile", "member_cleanup", "preview")
 
 # --- signals (decisions §5.4): what Blend code says happened. Payload dataclasses: ``signals.py`` --------------------
 

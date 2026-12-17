@@ -54,6 +54,11 @@ export const DECISION_LABELS: Record<Decision, string> = {
   skip: "Skip it",
 };
 
+/** What can be decided about one thing. A Blend (Phase 42) isn't copied: its participants agreed to that one only. */
+export function decisionsFor(type: string): readonly Decision[] {
+  return type === "blend" ? DECISIONS.filter((d) => d !== "copy") : DECISIONS;
+}
+
 // --- shapes ----------------------------------------------------------------------------------------------------
 
 export const RESTORE_STATES = ["preview", "ready", "running", "completed", "partial", "failed", "cancelled", "expired"] as const;
@@ -280,6 +285,7 @@ export const TYPE_LABELS: Record<string, string> = {
   quality_profile: "Quality profile",
   collection_profile: "Collection profile",
   workflow: "Workflow",
+  blend: "Blend",
   settings: "Settings",
   audio_file: "Audio file",
   music_video: "Music video",

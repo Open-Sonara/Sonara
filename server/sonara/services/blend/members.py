@@ -189,7 +189,7 @@ def erase(
     member.anonymous = member.anonymous or not config.Sharing.read(member.sharing).on("attribution")
     member.user_id, member.weight, member.sharing, member.notify = None, None, {}, {}
     member.history_from, member.consented_at = None, None
-    member.keep_playlist, member.playlist_id = False, None
+    member.keep_playlist, member.playlist_id, member.taste_mark = False, None, None
     db.flush()
     if user_id is not None:
         consent.withdraw(db, blend.id, user_id, now=now)

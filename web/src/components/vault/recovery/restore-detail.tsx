@@ -26,7 +26,6 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { entityHref, plural } from "@/lib/vault/entities";
 import { errorReason, protectionText, runProtected } from "@/lib/vault/protected-action";
 import {
-  DECISIONS,
   DECISION_LABELS,
   MEDIA_OUTCOME_LABELS,
   OUTCOME_LABELS,
@@ -36,6 +35,7 @@ import {
   actionText,
   cancellable,
   cleanDecisions,
+  decisionsFor,
   durationText,
   hasWorkflows,
   isFinished,
@@ -159,7 +159,7 @@ function PlanRow({
 }) {
   const match = matchText(item);
   const rows = rowsText(item.rows);
-  const options = [{ value: "policy", label: "Follow the policy" }, ...DECISIONS.map((d) => ({ value: d, label: DECISION_LABELS[d] }))];
+  const options = [{ value: "policy", label: "Follow the policy" }, ...decisionsFor(item.type).map((d) => ({ value: d, label: DECISION_LABELS[d] }))];
   return (
     <li className="grid gap-1.5 rounded-xl border p-3 text-sm" data-testid="vault-restore-item">
       <span className="flex flex-wrap items-center gap-2">

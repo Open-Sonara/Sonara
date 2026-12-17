@@ -503,6 +503,7 @@ const PRIVACY_KIND: Record<string, string> = {
   listening_history: "Listening history",
   watch_data: "Watch data",
   timemachine_data: "Time Machine data",
+  blend_membership: "Your part of a Blend",
   user: "Account",
 };
 
@@ -544,6 +545,11 @@ function Privacy() {
             {privacy.data.timemachine_deletion && (
               <Fact term="Deleting your Time Machine data">
                 <span className="font-normal text-pretty">{privacy.data.timemachine_deletion}</span>
+              </Fact>
+            )}
+            {privacy.data.blend_deletion && (
+              <Fact term="Leaving a Blend">
+                <span className="font-normal text-pretty">{privacy.data.blend_deletion}</span>
               </Fact>
             )}
             <Fact term="Deleting your account">

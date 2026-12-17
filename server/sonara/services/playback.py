@@ -84,6 +84,8 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
         )
     if entity_type in ("track", "artist"):  # artist: smart playlists with "Artist you liked" (Phase 35)
         _listening_changed(db, user)
+    if entity_type != "playlist":
+        _taste_changed(db, user.id)
 
 
 def _can_open(db: Session, playlist: Playlist, user: User) -> bool:
@@ -108,6 +110,7 @@ def set_rating(db: Session, user: User, track_id: uuid.UUID, rating: int | None)
             )
         )
     _listening_changed(db, user)
+    _taste_changed(db, user.id)
 
 
 def ratings(db: Session, user: User, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
@@ -121,6 +124,14 @@ def ratings(db: Session, user: User, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID
             )
         ).all()
     }
+
+
+def _taste_changed(db: Session, user_id: uuid.UUID) -> None:
+    """What the person said about music changed: their taste profiles for Blends are built again within the hour
+    (Phase 42). Not for plays, which those profiles find by themselves."""
+    from sonara.services.blend import taste
+
+    taste.mark_stale(db, user_id)
 
 
 def _listening_changed(db: Session, user: User) -> None:
@@ -201,6 +212,7 @@ def listening_changed_for(db: Session, user_id: uuid.UUID) -> None:
     from sonara.services.discovery.smart import mark_dirty
 
     mark_dirty(db, owner_id=user_id)
+    _taste_changed(db, user_id)
 
 
 def liked_ids(db: Session, user: User, entity_type: str, ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:

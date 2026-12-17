@@ -79,7 +79,7 @@ CHALLENGE_STATUSES = ("open", "closed")
 COLLECTION_ROLES = ("shared_favorites", "discoveries", "watchlist", "albums", "artists", "genre", "archive",
                     "curated")  # fmt: skip
 JOB_KINDS = ("profile", "compatibility", "generate", "discover", "reconstruct", "recap", "influence", "challenge",
-             "artwork", "member_cleanup")  # fmt: skip
+             "artwork", "member_cleanup", "preview")  # fmt: skip
 JOB_STATUSES = ("queued", "running", "waiting", "completed", "failed", "cancelled", "superseded")
 ACTIVE_JOB_STATUSES = ("queued", "running", "waiting")
 JOB_ORIGINS = ("user", "system", "flow")
@@ -180,7 +180,8 @@ class Blend(UUIDPrimaryKey, Timestamps, Base):
 class BlendMember(UUIDPrimaryKey, Base):
     """Someone in a Blend: a person of this server or a guest. ``sharing`` are their own switches, ``history_from`` the
     day their listening counts from, ``notify`` their notification choices. When they leave, ``user_id`` and
-    ``sharing`` are cleared: snapshots keep the member id, which then leads to nobody."""
+    ``sharing`` are cleared: snapshots keep the member id, which then leads to nobody. ``taste_mark``: how their taste
+    looked to the last playlist, as a fingerprint (``taste.marks``), to notice when it has changed."""
 
     __tablename__ = "blend_members"
 
@@ -198,6 +199,7 @@ class BlendMember(UUIDPrimaryKey, Base):
     notify: Mapped[dict[str, Any]] = _jsonb()
     keep_playlist: Mapped[bool] = _false()
     playlist_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("playlists.id", ondelete="SET NULL"))
+    taste_mark: Mapped[str | None] = mapped_column(String(64))
     color: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     joined_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     left_at: Mapped[datetime | None]
@@ -574,6 +576,8 @@ class BlendDiscovery(UUIDPrimaryKey, RecordingColumns, Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="new")
     first_shown_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     resolved_track_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # missing_recordings: what somebody asked for (migration 0100; no foreign key, like the track)
+    missing_recording_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     everyone_liked_at: Mapped[datetime | None]
 
     __table_args__ = (
@@ -789,6 +793,27 @@ class BlendCollection(Base):
         CheckConstraint(_in("role", COLLECTION_ROLES), name="role"),
         Index("ix_blend_collections_collection", "collection_id"),
     )
+
+
+class BlendArtworkDesign(UUIDPrimaryKey, CreatedAt, Base):
+    """A design for covers (``services/blend/cover.py``): one a person keeps for their Blends (``user_id``), or the copy a
+    Blend is drawn by (``blend_id``, at most one). ``ref`` is the id of the template it came from."""
+
+    __tablename__ = "blend_artwork_designs"
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    blend_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("blends.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    design: Mapped[dict[str, Any]] = _jsonb()
+    ref: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (
+        CheckConstraint("(user_id IS NULL) <> (blend_id IS NULL)", name="belongs"),
+        Index("ix_blend_artwork_designs_user", "user_id", postgresql_where=text("user_id IS NOT NULL")),
+        Index("uq_blend_artwork_designs_blend", "blend_id", unique=True,
+              postgresql_where=text("blend_id IS NOT NULL")),
+    )  # fmt: skip
 
 
 # --- jobs -----------------------------------------------------------------------------------------------------------

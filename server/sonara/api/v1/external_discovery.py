@@ -365,6 +365,9 @@ def set_prefs(body: DiscoveryPrefs, db: DB, user: CurrentUser) -> DiscoveryPrefs
         setattr(row, key, value)
     row.original_chosen = chosen
     db.flush()
+    from sonara.services.blend import taste
+
+    taste.mark_stale(db, user.id)  # Phase 42: interests are part of taste profiles for Blends
     from sonara.services import hooks
 
     hooks.preference_changed(db, user.id, "discovery", before,

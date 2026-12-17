@@ -123,6 +123,12 @@ def on_deleting(db: Session, collection: Collection) -> None:
     _stop(db, collection, "The collection was deleted.")
 
 
+def on_transferred(db: Session, collection: Collection) -> None:
+    """Before a collection gets another owner (inside that transaction): what was being fetched for it was requested
+    in the old owner's name, so it stops. Its requirements are checked again for the new one."""
+    _stop(db, collection, "The collection has a new owner.")
+
+
 # --- what references a recording ---------------------------------------------------------------------------------
 
 

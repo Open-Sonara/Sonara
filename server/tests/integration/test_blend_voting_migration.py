@@ -89,7 +89,7 @@ def test_a_guests_ratings_that_wait_and_what_modules_made(at_head: None) -> None
                      "expires_at) VALUES (:m, 'Guest', :t, CAST(:g AS jsonb), CAST(:n AS jsonb), now(), now())"),
                 {"m": who, "t": who.bytes, "g": '{"genres": [], "ratings": [{"key": "t:one", "rating": 5}]}', "n": waits},
             )  # fmt: skip
-        for kind in ("influence", "challenge"):
+        for kind in ("influence", "preview", "challenge"):
             conn.execute(text("INSERT INTO blend_jobs (id, blend_id, kind) VALUES (:i, :b, :k)"),
                          {"i": uuid.uuid4(), "b": blend, "k": kind})  # fmt: skip
         for kind in ("who_added", "module"):
@@ -98,13 +98,13 @@ def test_a_guests_ratings_that_wait_and_what_modules_made(at_head: None) -> None
     with get_engine().begin() as conn:
         cfg = alembic_config()
         cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0099")
+        command.downgrade(cfg, "0100")
     with get_engine().connect() as conn:
         rows = conn.execute(text("SELECT member_id, taste->'ratings' FROM blend_guests")).all()
         assert {row[0]: row[1] for row in rows} == {
             member: [{"key": "t:one", "rating": 2}], other: [{"key": "t:one", "rating": 5}],
         }  # fmt: skip
-        assert conn.execute(text("SELECT kind FROM blend_jobs")).scalars().all() == ["influence"]
+        assert sorted(conn.execute(text("SELECT kind FROM blend_jobs")).scalars()) == ["influence", "preview"]
         assert conn.execute(text("SELECT kind FROM blend_challenges")).scalars().all() == ["who_added"]
     upgrade_to_head()
     with get_engine().begin() as conn:

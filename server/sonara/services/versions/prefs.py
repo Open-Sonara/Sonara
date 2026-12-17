@@ -130,6 +130,7 @@ def save(db: Session, user: User, data: dict[str, Any]) -> Prefs:
     from sonara.services.discovery.smart import mark_dirty
 
     recommend.forget(user)  # mixes are rebuilt with the new preferences
+    recommend.taste_changed(db, user)  # and taste profiles for Blends
     mark_dirty(db, owner_id=user.id)  # and smart playlists without version rules drop excluded versions
     return load(db, user)
 

@@ -1,10 +1,11 @@
 """Sonara Blend's Celery tasks (Phase 42). Thin, like ``worker/tasks.py``: ids only, the database is the source of
-truth. Both run on the ``blend`` queue, apart from playback and everything else.
+truth. They run on the ``blend`` queue, apart from playback and everything else.
 
 - ``blend.job``: run one durable Blend job (``blend_jobs``; ``services/blend/jobs.py``) for at most
   ``jobs.RUN_BUDGET_S`` seconds before it hands itself back to the queue.
 - ``blend.tick``: the system schedule (every 15 minutes): the refreshes that are due, what expires, and the steps the
   Blend modules register (``services/blend/tick.py``).
+- ``blend.arrivals``: music was imported: is it something a Blend was waiting for (``services/blend/acquire.py``)?
 """
 
 from __future__ import annotations
@@ -45,3 +46,16 @@ def blend_tick(entity_id: str | None = None) -> dict[str, Any]:
             db, "blend.tick", None, error=f"These steps failed: {', '.join(failed)}" if failed else None
         )
     return done
+
+
+@celery_app.task(name="blend.arrivals", queue="blend")
+def blend_arrivals() -> int:
+    """Look for music the Blends were waiting for, after an import. ``blend.tick`` looks again, so a lost one is only
+    late."""
+    from sonara.services.blend import acquire, config, jobs
+
+    jobs.load_modules()
+    with session_scope() as db:
+        if not config.enabled(db):
+            return 0
+        return acquire.resolve_arrivals(db, imported=True)

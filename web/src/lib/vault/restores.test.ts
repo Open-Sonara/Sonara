@@ -6,6 +6,7 @@ import {
   POLICY_TEXT,
   cancellable,
   cleanDecisions,
+  decisionsFor,
   durationText,
   hasWorkflows,
   inProgress,
@@ -86,6 +87,11 @@ describe("restore logic", () => {
     expect(undecided(preview, { [exists.key]: "keep_current" })).toEqual([]);
     expect(cleanDecisions(preview, { [exists.key]: "copy", [missing.key]: "skip" })).toEqual({ [exists.key]: "copy" });
     expect(undecided(previewReady({ items: [exists] }), {})).toEqual([]);
+  });
+
+  it("never offers to copy a Blend", () => {
+    expect(decisionsFor("playlist")).toContain("copy");
+    expect(decisionsFor("blend")).toEqual(["missing_only", "keep_current", "merge", "use_backup", "skip"]);
   });
 
   it("counts outcomes the way the server does", () => {

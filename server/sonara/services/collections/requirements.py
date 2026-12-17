@@ -64,7 +64,7 @@ from sonara.services.collections import jobs, keys, matching
 from sonara.services.collections.base import NotSupported, settings
 
 CATALOG_SOURCES = ("catalog", "rule")
-HAND_SOURCES = ("user", "import", "module", "flow")
+HAND_SOURCES = ("user", "import", "module", "flow", "blend")
 _JOB_KEY = "scan:{}"
 QUALITY_LABELS = {"preferred": "Preferred quality", "acceptable": "Acceptable quality",
                   "temporary": "Temporary fallback", "below_quality": "Below the quality wanted",
@@ -800,28 +800,63 @@ def add(db: Session, user: User, collection: Collection, items: list[dict[str, A
     for item in items:
         spec = _spec_from_item(db, item, source)
         specs.setdefault(spec.key, spec)
-    present = set(db.scalars(select(CollectionRequirement.requirement_key).where(
-        CollectionRequirement.collection_id == collection.id, CollectionRequirement.requirement_key.in_(list(specs)))))  # fmt: skip
-    fresh = [s for k, s in specs.items() if k not in present]
+    fresh = _not_yet_in(db, collection, specs)
     limit = settings(db).max_requirements_per_collection
     count = _count(db, collection)
     if count + len(fresh) > limit:
         raise Conflict(f"A collection can have at most {limit} requirements.",
                        details={"limit": "max_requirements_per_collection", "maximum": limit, "value": count})  # fmt: skip
-    start = int(db.scalar(select(func.max(CollectionRequirement.sort_key)).where(
-        CollectionRequirement.collection_id == collection.id)) or 0) + 1  # fmt: skip
-    rows = _insert(db, collection, fresh, start)
-    for row in rows:
-        if row.track_id is None and specs[row.requirement_key].track_id is not None:
-            row.track_id = specs[row.requirement_key].track_id
-    db.flush()
+    rows = _append(db, collection, fresh)
     _finish(db, collection, rows, source)
     return rows
 
 
-def remove(db: Session, user: User, collection: Collection, requirement_id: uuid.UUID) -> None:
+def _not_yet_in(db: Session, collection: Collection, specs: dict[str, Spec]) -> list[Spec]:
+    present = set(db.scalars(select(CollectionRequirement.requirement_key).where(
+        CollectionRequirement.collection_id == collection.id, CollectionRequirement.requirement_key.in_(list(specs)))))  # fmt: skip
+    return [s for k, s in specs.items() if k not in present]
+
+
+def _append(db: Session, collection: Collection, fresh: list[Spec]) -> list[CollectionRequirement]:
+    start = int(db.scalar(select(func.max(CollectionRequirement.sort_key)).where(
+        CollectionRequirement.collection_id == collection.id)) or 0) + 1  # fmt: skip
+    rows = _insert(db, collection, fresh, start)
+    for row, spec in zip(rows, fresh, strict=True):
+        if row.track_id is None and spec.track_id is not None:
+            row.track_id = spec.track_id
+    db.flush()
+    return rows
+
+
+def fill(db: Session, collection: Collection, items: list[dict[str, Any]], *,
+         source: str) -> tuple[list[CollectionRequirement], bool]:  # fmt: skip
+    """Add what something else keeps finding (Sonara Blend's shared favorites and discoveries; items as in
+    :func:`add`): what isn't there yet and can be found, as far as ``max_requirements_per_collection`` allows. Returns
+    the new requirements and whether something didn't fit.
+
+    For callers that can't wait or fail: only the rows are written, with the collection's row locked; a ``scan`` job
+    matches them and counts afterwards. The caller checks that Collections is on and the collection isn't archived."""
+    if source not in HAND_SOURCES or collection.kind == "dynamic":
+        raise ValueError("only collections that people fill, from a known source")
+    db.execute(select(Collection.id).where(Collection.id == collection.id).with_for_update())
+    specs: dict[str, Spec] = {}
+    for item in items:
+        with contextlib.suppress(NotFound):
+            spec = _spec_from_item(db, item, source)
+            specs.setdefault(spec.key, spec)
+    fresh = _not_yet_in(db, collection, specs)
+    room = max(0, settings(db).max_requirements_per_collection - _count(db, collection))
+    rows = _append(db, collection, fresh[:room]) if fresh and room else []
+    if rows:
+        jobs.create(db, "scan", collection=collection, user=None, job_key=_JOB_KEY.format(collection.id),
+                    params={"reason": source, "fetch": False})  # fmt: skip
+    return rows, len(fresh) > room
+
+
+def remove(db: Session, user: User | None, collection: Collection, requirement_id: uuid.UUID) -> None:
     """``DELETE /collections/{id}/requirements/{rid}``: remove a requirement added by hand (catalog requirements are
-    excluded instead, so a rebuild doesn't bring them back). Never touches media."""
+    excluded instead, so a rebuild doesn't bring them back). Never touches media. ``user``: who the collection's
+    history names (None: nobody, for Sonara Blend, where people may be anonymous)."""
     from sonara.services.collections import base, completeness, history
 
     base.require_enabled(db)
@@ -834,7 +869,8 @@ def remove(db: Session, user: User, collection: Collection, requirement_id: uuid
     details = {"requirement_key": row.requirement_key, "title": row.title}
     db.delete(row)
     db.flush()
-    history.record(db, collection, "requirement_removed", actor_id=user.id, details=details, merge=True)
+    history.record(db, collection, "requirement_removed", actor_id=user.id if user else None, details=details,
+                   merge=True)  # fmt: skip
     completeness.recompute(db, collection)
 
 

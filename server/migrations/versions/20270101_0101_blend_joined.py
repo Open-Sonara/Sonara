@@ -6,7 +6,7 @@
 * ``blend_challenges.kind`` ``module``: a challenge with questions from a module only.
 
 Revision ID: 0101
-Revises: 0099
+Revises: 0100
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -19,14 +19,15 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0101"
-down_revision: str | None = "0099"
+down_revision: str | None = "0100"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# as migration 0095 left them
 JOBS_BEFORE = ("profile", "compatibility", "generate", "discover", "reconstruct", "recap", "influence", "artwork",
-               "member_cleanup")  # fmt: skip
+               "member_cleanup", "preview")  # fmt: skip
 JOBS = ("profile", "compatibility", "generate", "discover", "reconstruct", "recap", "influence", "challenge", "artwork",
-        "member_cleanup")  # fmt: skip
+        "member_cleanup", "preview")  # fmt: skip
 CHALLENGES_BEFORE = ("who_added", "who_plays_most", "shared_favorite", "original_recording", "guess_song",
                      "predict_like", "like_together", "explore_genre")  # fmt: skip
 CHALLENGES = ("who_added", "who_plays_most", "shared_favorite", "original_recording", "guess_song", "predict_like",

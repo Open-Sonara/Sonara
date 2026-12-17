@@ -1059,6 +1059,9 @@ def merge_artists(
         from sonara.services.migrate import merges as migrate_merges
 
         migrate_merges.on_artist_merge(db, source.id, target.id)  # Phase 38: source mappings
+        from sonara.services.blend import merges as blend_merges
+
+        blend_merges.on_artist_merge(db, source.id, target.id)  # Phase 42: vetoes and tastes of Blends
         history.drop_locks(db, "artist", source.id)
         db.flush()
         db.delete(source)

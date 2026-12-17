@@ -37,6 +37,9 @@ def update_me(body: MeUpdateIn, db: DB, user: CurrentUser) -> UserOut:
 
             # Phase 41: Time Machine records collection pauses (coverage says when history wasn't collected)
             timemachine_coverage.record_pause(db, user.id, enabled=body.history_enabled)
+            from sonara.services.blend import taste
+
+            taste.mark_stale(db, user.id)  # Phase 42: taste profiles for Blends say when history is paused
         user.history_enabled = body.history_enabled
     try:
         db.flush()

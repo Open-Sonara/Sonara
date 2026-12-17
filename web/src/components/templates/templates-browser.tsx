@@ -26,6 +26,7 @@ import { reviewBadge } from "@/lib/modules/directory";
 import { orderSummary, ruleSummary } from "@/lib/smart/format";
 import {
   appliedLink,
+  describeBlendCover,
   describeInboxRules,
   describeLayout,
   describeWidget,
@@ -95,6 +96,8 @@ function ContentPreview({ detail }: { detail: TemplateDetail }) {
         <p className="text-sm text-muted-foreground">No rules.</p>
       );
     }
+    case "blend_artwork":
+      return <Rows rows={describeBlendCover(content)} />;
     default:
       return <pre className="max-h-64 overflow-auto rounded-lg border bg-background/60 p-2 font-mono text-xs">{JSON.stringify(content, null, 2)}</pre>;
   }

@@ -8,7 +8,7 @@ doesn't give anyone away, and what the curated section needs.
 * ``blends.curation_version``: guards reordering of the curated section (``expected_version``).
 
 Revision ID: 0098
-Revises: 0093
+Revises: 0095
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0098"
-down_revision: str | None = "0093"
+down_revision: str | None = "0095"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

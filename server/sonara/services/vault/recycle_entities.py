@@ -1,6 +1,6 @@
 """The recycle bin's entity types kept as rowgraph snapshots (owner: recycle builder, decisions §12): playlists,
-playlist folders, collections, collection and quality profiles, Flow workflows, tags, genres, followed artists and
-source subscriptions. Recordings, albums, artists and audio files are soft-deleted instead (``recycle.py``).
+playlist folders, collections, collection and quality profiles, Flow workflows, tags, genres, followed artists,
+source subscriptions and Blends. Recordings, albums, artists and audio files are soft-deleted instead (``recycle.py``).
 
 Each :class:`EntitySpec` says what the snapshot holds (the root table and the tables left out), whose entry it is
 (the owner; null for things everyone shares), what the detail shows about its original relationships, how the owning
@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, NotFound
 from sonara.models import (
+    Blend,
     Collection,
     CollectionProfile,
     FlowWorkflow,
@@ -60,6 +61,7 @@ class EntitySpec:
     model: Any
     noun: str
     skip_tables: tuple[str, ...] = ()
+    counted: tuple[str, ...] | None = None  # tables whose row counts an entry shows (None: all of them)
     copyable: bool = (
         False  # a restore may make a copy (new ids) when the original id or a unique key is taken
     )
@@ -140,6 +142,20 @@ def _collection_delete(db: Session, actor: User, entity_id: uuid.UUID) -> None:
     _need(actor, "collections.use", "collections.manage")
     collection, _ = access.get_collection(db, actor, entity_id, "manage")
     service.delete(db, actor, collection)
+
+
+def _collection_before(db: Session, entry: VaultRecycleBin, snapshot: rowgraph.Snapshot) -> None:
+    from sonara.services.blend import vault as blend_vault
+
+    blend_vault.before_collection_restore(
+        db, snapshot
+    )  # Phase 42: people who left a Blend don't see it again
+
+
+def _collection_after(db: Session, entry: VaultRecycleBin, row: Collection, actor: User | None) -> None:
+    from sonara.services.blend import vault as blend_vault
+
+    blend_vault.after_collection_restore(db, row.id, copy=str(row.id) != entry.entity_id)
 
 
 def _collection_profile_after(
@@ -318,6 +334,55 @@ def _subscription_delete(db: Session, actor: User, entity_id: uuid.UUID) -> None
     )
 
 
+# --- Blends (Phase 42) --------------------------------------------------------------------------------------------
+
+
+def _blend_owner(row: Blend) -> uuid.UUID | None:
+    from sqlalchemy.orm import object_session
+
+    from sonara.services.blend import vault as blend_vault
+
+    db = object_session(row)
+    return blend_vault.owner_id(db, row.id) if db is not None else None
+
+
+def _blend_relationships(db: Session, row: Blend) -> dict[str, Any]:
+    from sonara.services.blend import vault as blend_vault
+
+    return blend_vault.relationships(db, row)
+
+
+def _blend_before(db: Session, entry: VaultRecycleBin, snapshot: rowgraph.Snapshot) -> None:
+    from sonara.services.blend import vault as blend_vault
+
+    blend_vault.before_bin_restore(db, entry, snapshot)
+
+
+def _blend_after(db: Session, entry: VaultRecycleBin, row: Blend, actor: User | None) -> None:
+    from sonara.services.blend import vault as blend_vault
+
+    blend_vault.after_bin_restore(db, entry, row, actor)
+
+
+def _blend_delete(db: Session, actor: User, entity_id: uuid.UUID) -> None:
+    from sonara.services.blend import access, service
+
+    blend, _ = access.get_blend(db, actor, entity_id, "delete", lock=True)
+    service.delete(db, blend, actor=actor)
+
+
+# As ``services/blend/vault.SKIP`` and ``COUNTED`` (a unit test compares them; importing Blend here would go in circles).
+_BLEND_SKIP = ("blend_jobs", "blend_invitations", "blend_guests")
+_BLEND_COUNTED = (
+    "blends",
+    "blend_members",
+    "blend_snapshots",
+    "blend_entries",
+    "blend_curated",
+    "blend_collections",
+)
+
+
 ENTITIES: dict[str, EntitySpec] = {
     spec.entity_type: spec
     for spec in (
@@ -326,7 +391,8 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("playlist_folder", PlaylistFolder, "playlist folder", copyable=True,
                    relationships=_folder_relationships, delete=_folder_delete),
         EntitySpec("collection", Collection, "collection", skip_tables=("collection_jobs",), copyable=True,
-                   owner=_collection_owner, relationships=_collection_relationships, delete=_collection_delete),
+                   owner=_collection_owner, relationships=_collection_relationships,
+                   before_restore=_collection_before, after_restore=_collection_after, delete=_collection_delete),
         EntitySpec("collection_profile", CollectionProfile, "collection profile", copyable=True,
                    after_restore=_collection_profile_after, delete=_collection_profile_delete),
         EntitySpec("quality_profile", QualityProfile, "quality profile", copyable=True,
@@ -343,6 +409,9 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("source_subscription", SourceSubscription, "subscription",
                    relationships=_subscription_relationships, after_restore=_subscription_after,
                    delete=_subscription_delete),
+        EntitySpec("blend", Blend, "Blend", skip_tables=_BLEND_SKIP, counted=_BLEND_COUNTED, owner=_blend_owner,
+                   relationships=_blend_relationships, before_restore=_blend_before, after_restore=_blend_after,
+                   delete=_blend_delete),
     )
 }  # fmt: skip
 

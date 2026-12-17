@@ -239,6 +239,9 @@ def _changed(db: Session, user: User) -> None:
     from sonara.services.timemachine import events
 
     db.execute(sql_delete(TimeMachineComparison).where(TimeMachineComparison.user_id == user.id))
+    from sonara.services.blend import taste
+
+    taste.mark_stale(db, user.id)  # Phase 42: Blends leave out what Time Machine leaves out
     state = db.get(TimeMachineState, user.id)
     if state is not None:
         events.coverage_updated(db, user.id, data_version=state.data_version, status=state.status)

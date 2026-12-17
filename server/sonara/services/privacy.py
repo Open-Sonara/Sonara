@@ -297,9 +297,7 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
 
 
 def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
-    from sonara.services.blend import (
-        privacy as blend_privacy,  # Phase 42: what Blends worked out from it goes too
-    )
+    from sonara.services.blend import privacy as blend_privacy
     from sonara.services.discovery.smart import mark_dirty
     from sonara.services.vault import deletions
 
@@ -307,7 +305,6 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
         since = since.replace(tzinfo=UTC)
     # Phase 40: recorded, so restoring an older backup doesn't bring the history back
     deletions.history_deleted(db, user, since=since, actor_id=user.id)
-    from sonara.services.blend import withdrawn as blend_withdrawn
     from sonara.services.timemachine import aggregates as timemachine_aggregates
     from sonara.services.timemachine import privacy as timemachine_privacy
 
@@ -326,10 +323,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
         # imported play counts are listening history too ("delete all" leaves nothing to count)
         db.execute(delete(ImportedPlayStatistic).where(ImportedPlayStatistic.user_id == user.id))
         mark_dirty(db, owner_id=user.id)
-        blend_privacy.history_deleted(
-            db, user.id
-        )  # first: it locks the person's Blends, in order of their ids
-        blend_withdrawn.history_deleted(db, user.id, since=None)  # and what Blends had counted from it
+        blend_privacy.history_deleted(db, user.id)  # Phase 42: and what Blends made of it
         return int(getattr(result, "rowcount", 0) or 0)
     affected = set(
         db.scalars(
@@ -346,8 +340,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     if affected:
         rebuild_track_statistics(db, user.id, [t for t in affected if t is not None])
     mark_dirty(db, owner_id=user.id)
-    blend_privacy.history_deleted(db, user.id, since=since)
-    blend_withdrawn.history_deleted(db, user.id, since=since)
+    blend_privacy.history_deleted(db, user.id, since=since)  # Phase 42: and what Blends made of it
     return int(getattr(result, "rowcount", 0) or 0)
 
 

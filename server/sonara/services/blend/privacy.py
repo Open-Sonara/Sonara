@@ -194,9 +194,10 @@ def _membership(db: Session, user: User, blend: Blend, member: BlendMember) -> d
 def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) -> None:
     """The person deleted their listening history (all of it, or what started at or after ``since``). Stored profiles
     are deleted, not marked stale: an old one would still say what they deleted. What Blends worked out from that time
-    goes too (scores with others, influence), and the playlists of their Blends are made again, so no reason in them
-    rests on plays that are gone. Does nothing for people without a Blend."""
-    from sonara.services.blend import members, taste
+    goes too (scores with others, what they had in common, influence, recaps, challenge questions, reconstructions), and
+    the playlists of their Blends are made again, so no reason in them rests on plays that are gone. The one function for
+    all of Blend: it locks the Blends before anything else is touched. Does nothing more for people without a Blend."""
+    from sonara.services.blend import members, taste, withdrawn
 
     rows = db.scalars(
         select(BlendMember)
@@ -215,6 +216,8 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
     first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
     for member in rows:
         members.drop_derived(db, member.blend_id, member.id, since=first)
+    taste.history_deleted(db, user_id)
+    withdrawn.history_deleted(db, user_id, since=since)
     service.mark_dirty(db, [m.blend_id for m in rows], "rules")
     if taste.variants_in_use(db, [user_id])[user_id]:
         taste.ensure(db, [user_id])

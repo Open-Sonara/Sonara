@@ -212,7 +212,6 @@ def test_only_the_known_stubs_are_left() -> None:
         assert callable(getattr(importlib.import_module(f"sonara.services.blend.{module}"), function)), name
 
 
-@pytest.mark.xfail(reason="Phase 42 is being built; remove this mark when it passes", strict=True)
 def test_no_stub_is_left() -> None:
     jobs.load_modules()
     assert _left() == {}

@@ -531,12 +531,17 @@ class InstanceRestore:
                 reapplied: dict[str, Any] | None = deletions.reapply(db, since=since)
             except NotImplementedError:
                 reapplied = None
+            from sonara.services.blend import vault as blend_vault
+
+            blends = blend_vault.after_recovery(
+                db
+            )  # Phase 42: who is in a Blend, and what they agreed to since
             if reapplied is None:
                 step = {"status": "not_available", "message": f"{imported} deletion records imported; re-applying them "
                         "isn't available in this version.", "imported": imported}  # fmt: skip
             else:
                 step = {"status": "done", "message": f"{imported} deletion records imported and re-applied.",
-                        "imported": imported, "reapplied": reapplied}  # fmt: skip
+                        "imported": imported, "reapplied": reapplied, "blends": blends}  # fmt: skip
             recovery_mode.update_checklist(db, "deletions", step)
         self.out(str(step["message"]))
         self.checkpoint.mark("deletions", {"imported": imported, "reapplied": reapplied})
@@ -1049,12 +1054,13 @@ def _time(value: Any) -> datetime | None:
 
 
 def _revoke(db: Any, *, keep: bool) -> dict[str, int]:
-    """Credentials a restore must not bring back (VG37): sessions and unused invitations always; API keys, Subsonic
-    app passwords, widget tokens, calendar feeds and Flow webhook tokens unless ``keep``."""
+    """Credentials a restore must not bring back (VG37): sessions, unused invitations and Blends' invitations and guest
+    links always; API keys, Subsonic app passwords, widget tokens, calendar feeds and Flow webhook tokens unless ``keep``."""
     from sqlalchemy import update
 
     from sonara.models import ApiKey, AuthSession, FlowTrigger, Invite, SubsonicCredential, WidgetToken
     from sonara.models.watch import WatchCalendarFeed
+    from sonara.services.blend import vault as blend_vault
 
     now = utcnow()
 
@@ -1063,6 +1069,7 @@ def _revoke(db: Any, *, keep: bool) -> dict[str, int]:
         return int(result.rowcount or 0)
 
     counts = {"sessions": revoke(AuthSession), "invitations": revoke(Invite, Invite.used_at.is_(None))}
+    counts |= blend_vault.revoke_links(db, now=now)
     if not keep:
         counts["api_keys"] = revoke(ApiKey)
         counts["subsonic_app_passwords"] = revoke(SubsonicCredential)
