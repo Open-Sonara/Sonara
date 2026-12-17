@@ -202,7 +202,13 @@ FREQUENCIES = ("instant", "daily", "weekly")
 
 
 # digest category → the settings group whose ``digest_frequency`` ("off", "daily" or "weekly") is its server default
-DIGEST_DEFAULTS = {"collections": "collections", "quality": "quality", "watch": "watch", "vault": "vault"}
+DIGEST_DEFAULTS = {
+    "collections": "collections",
+    "quality": "quality",
+    "watch": "watch",
+    "vault": "vault",
+    "blend": "blend",
+}
 
 
 def default_frequency(db: Session, category: str) -> str:

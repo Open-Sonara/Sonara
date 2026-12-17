@@ -4689,7 +4689,7 @@ Sonara Blend (Phase 42) makes shared playlists from the music taste of several p
 
 **Errors.** 409 `blends_disabled`, `blend_archived`, `blend_consent_required` (`details.consent_version`), `blend_full`, `blend_owner_must_transfer`, `blend_refresh_too_soon` (`details.retry_at`), `guests_disabled`; 404 `blend_invitation_invalid`. Rate limits (429): joining 30 in 10 minutes per address, invitations 50 an hour per person, votes 120 a minute per person, guests 60 a minute each and 240 per address.
 
-**Settings.** `GET` / `PUT /settings/blend` (`system.manage`): `{ enabled (true), max_participants (10; 2–50, guests included), max_tracks (200; 10–500), max_blends_per_person (20; 1–200), min_interval_hours (1; between automatic refreshes), manual_cooldown_minutes (5; 0: none), max_concurrent_jobs (1; 1–4), refreshes_per_tick (5), snapshots_kept (30; 5–365), allow_links (true), invitation_max_days (30), guests_enabled (false), guests_per_blend (10), guest_max_days (30), external_discovery (true), advanced_analysis (true; off compares genres and artists only, for small machines) }`.
+**Settings.** `GET` / `PUT /settings/blend` (`system.manage`): `{ enabled (true), max_participants (10; 2–50, guests included), max_tracks (200; 10–500), max_blends_per_person (20; 1–200), min_interval_hours (1; between automatic refreshes), manual_cooldown_minutes (5; 0: none), max_concurrent_jobs (1; 1–4), refreshes_per_tick (5), snapshots_kept (30; 5–365), allow_links (true), invitation_max_days (30), guests_enabled (false), guests_per_blend (10), guest_max_days (30), external_discovery (true), advanced_analysis (true; off compares genres and artists only, for small machines), digest_frequency (off, daily or weekly; off: Blend notifications always come at once) }`.
 
 ### Blends and their settings
 
@@ -4739,7 +4739,7 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 
 ### Your Blend preferences
 
-- `GET /blends/preferences` → `{ allow_invites (true), sharing (what the dialog starts with when you join), notify: { invitation, member_joined, refreshed, discoveries, suggestion, shared_favorite, vote_result, compatibility, recap, available, expiring, problem, ownership }, quiet_hours: { enabled, start, end }, modules }`.
+- `GET /blends/preferences` → `{ allow_invites (true), sharing (what the dialog starts with when you join), notify: { invitation, member_joined, refreshed, discoveries, suggestion, shared_favorite, vote_result, compatibility, recap, available, expiring, problem, ownership, message }, quiet_hours: { enabled, start, end }, modules }`.
 - `PUT /blends/preferences` any subset (`sharing` and `notify` switch by switch) → the same. No Blend you're in changes. Stored in `preferences.blend`, which `PUT /me/preferences` can't change.
 
 ### Blend jobs
@@ -4767,6 +4767,30 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 ### Collections, missing music and covers
 
 ### Notifications, Flow and extensions
+
+**Notifications** (category `blend`) come through the ordinary notification routes. Their `data` is `{ event, blend_id, … }` with ids, codes, counts and days only; `event` is a kind of `GET /blends/options` (`notification_kinds`) or `digest`. Texts are written for whoever reads them: people who may not see a recording aren't told about it, and participants are named only as they chose. When someone leaves, turns `attribution` off or becomes anonymous, texts that named them are written again without the name. Each thing is told once; unread notifications of the same kind and Blend merge (`count`).
+
+| `event` | To whom | More in `data` |
+|---|---|---|
+| `invitation` | the invited person, if they accept invitations | `invitation_id`, `member_id` (who invites, when named) |
+| `member_joined` | everyone else | `member_id` (when named) |
+| `refreshed` | everyone but whoever asked for it | `snapshot_id`, `tracks`, `new_tracks` |
+| `discoveries` | everyone (one per batch) | `count` (what this person may see) |
+| `suggestion` | everyone else | `suggestion_id`, `member_id` (when named) |
+| `vote_result` | whoever suggested it; everyone when a vote decided | `suggestion_id`, `result` (`approved`, `rejected`, `expired`), `by_vote` |
+| `shared_favorite`, `available` | everyone | `recording_key`, `track_id` |
+| `compatibility` | everyone | `threshold` |
+| `recap` | everyone | `recap_id`, `recap_kind`, `period_key` |
+| `expiring` | everyone, up to 3 days before the end (short Blends: in the last quarter) | `day` |
+| `problem` | the owner and administrators, once per cause | `code` |
+| `ownership` | the new owner, also in a muted Blend | |
+| `message` | everyone (a participant's Sonara Flow workflow says something) | `member_id` (when named), `recording_key`, `track_id` |
+| `digest` | people who get Blend notifications as a digest | `frequency`, `count` |
+
+- `GET /blends/{id}/notifications` → `{ muted, kinds: { <kind>: true | false | null }, defaults: { <kind>: bool } }`: what you chose for this Blend; null follows your preferences (`defaults`). `kinds` holds the ones you can choose here: not `invitation` and `ownership`, and `problem` only for the owner and administrators. Nobody else sees it.
+- `PUT /blends/{id}/notifications` `{ muted?, kinds?: { <kind>: true | false | null } }` → the same. Also works while the Blend is archived. 422 for a kind you can't choose here.
+- `GET /blends/digest` → `{ frequency (instant, daily or weekly: how they come now), chosen (null: the server's default), server_default, available (false: digests are off on this server), muted }`.
+- `PUT /blends/digest` `{ frequency: "instant" | "daily" | "weekly" | null }` → the same. A digest is one notification per Blend, a day or a week after the first thing it counts. Invitations, messages, endings, problems and ownership always come at once. Quiet hours (in the preferences) hold webhooks, not what Sonara itself shows.
 
 ---
 

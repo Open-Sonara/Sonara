@@ -52,6 +52,7 @@ class NotifyChoices(_Strict):
     expiring: bool = True
     problem: bool = True
     ownership: bool = True
+    message: bool = True
 
 
 assert tuple(NotifyChoices.model_fields) == tuple(registry.NOTIFICATION_KINDS)
