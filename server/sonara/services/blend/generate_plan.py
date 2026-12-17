@@ -28,6 +28,7 @@ from sonara.models import (
     BlendDiscovery,
     BlendEntry,
     BlendFeedback,
+    BlendGuest,
     BlendMember,
     BlendSnapshot,
     Track,
@@ -134,19 +135,18 @@ def needs_approval(settings: config.BlendConfig, what: str) -> bool:
 
 
 def who_shares(db: Session, blend: Blend) -> str:
-    """A fingerprint of who takes part with which switches. Work that began under another one is made again: nothing is
-    stored or shown that someone had meanwhile taken back."""
-    people = [
-        [
-            str(m.id),
-            m.role,
-            m.sharing or {},
-            str(m.history_from or ""),
-            str(m.consented_at or ""),
-            m.anonymous,
-        ]
-        for m in access.members(db, blend.id)
-    ]
+    """A fingerprint of who takes part with which switches, as the database has them now (a job's session goes on holding
+    the rows it has read). Work that began under another one is made again: nothing is stored or shown that someone had
+    meanwhile taken back."""
+    rows = db.execute(
+        select(BlendMember.id, BlendMember.role, BlendMember.sharing, BlendMember.history_from,
+               BlendMember.consented_at, BlendMember.anonymous, User.is_active, BlendGuest.revoked_at)
+        .outerjoin(User, User.id == BlendMember.user_id)
+        .outerjoin(BlendGuest, BlendGuest.member_id == BlendMember.id)
+        .where(BlendMember.blend_id == blend.id, BlendMember.status == "active")
+        .order_by(BlendMember.id)
+    )  # fmt: skip
+    people = [[v if isinstance(v, dict | bool) else str(v) for v in row] for row in rows]
     return hashlib.sha256(json.dumps(people, sort_keys=True).encode()).hexdigest()
 
 
@@ -417,11 +417,12 @@ class _Maker:
             return {}
         ids = [m.user_id for m in access.members(self.db, self.blend.id) if m.role != "viewer" and m.user_id]
         people = list(self.db.scalars(select(User).where(User.id.in_(ids)).order_by(User.id)))
-        self.restricted = {u.id: u for u in people if restrictions.of(u).active}
+        # (their restrictions, not the rows: those may be gone or read again after the next checkpoint)
+        self.restricted = {u.id: rules for u in people if (rules := restrictions.of(u)).active}
         if mode != "everyone" and len(self.restricted) < len(people):
             return {}
         keys = list(wanted)
-        return {i: self.catalog.seen_by(u, keys) for i, u in self.restricted.items()}
+        return {i: self.catalog.seen_by(rules, keys) for i, rules in self.restricted.items()}
 
     def _unapproved(self, candidate: Candidate, state: voting.VoteState) -> bool:
         """Where people vote on everything, a generated track stays while the vote is open and leaves with the next

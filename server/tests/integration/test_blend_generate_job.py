@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -20,11 +20,13 @@ from sonara.models import (
     Blend,
     BlendDiscovery,
     BlendEntry,
+    BlendGuest,
     BlendJob,
     BlendMember,
     BlendSnapshot,
     ListeningEvent,
     Track,
+    User,
 )
 from sonara.services.blend import (
     config,
@@ -34,12 +36,14 @@ from sonara.services.blend import (
     generate_plan,
     jobs,
     members,
+    previews,
     refresh_triggers,
     registry,
     service,
     tick,
     voting,
 )
+from sonara.services.blend.taste import analysis
 from tests import blend_helpers as h
 from tests.blend_generation_helpers import Desk, desk, fan, keys, pinned, scene
 from tests.blend_generation_helpers import generate as run
@@ -150,6 +154,55 @@ def test_extensions_are_asked_before_anything_is_locked(
     assert job.status == "completed" and [kind for kind, _ in table.asked] == ["rule", "strategy"]
     shot = db.get_one(BlendSnapshot, blend.current_snapshot_id)
     assert "module_failed:late" in {w["code"] for w in shot.warnings}
+
+
+def test_accounts_deleted_meanwhile(
+    db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkpoint makes a job read people again, and someone may be gone by then: nothing goes on using their row."""
+    blend, rock = duo["blend"], duo["rock"]
+    cleo = h.make_user(db, "cleo", role="restricted", hide_explicit=True)
+    h.join(db, blend, cleo)
+    h.store_profile(db, cleo, fan(rock))
+    table.versions = {}
+    for artist in rock.artists:
+        song = rock.tracks[artist.id][0]
+        live = h.song(db, f"{song.title} (Live)", artist=artist, genres=[rock.genre])
+        table.versions[h.work(db, song.title, song, live).id] = analysis.VersionChoice(live.id)
+    blend.rules = {**(blend.rules or {}), "familiarity": 100}
+    db.commit()
+    checkpoint, lock, cleo_id = jobs.JobContext.checkpoint, jobs.JobContext.lock_blend, cleo.id
+
+    def forget(ctx: jobs.JobContext) -> None:
+        for row in list(ctx.db):
+            if isinstance(row, BlendMember | BlendGuest | User):
+                ctx.db.expire(row)
+
+    def stop(ctx: jobs.JobContext, **kwargs: Any) -> None:
+        checkpoint(ctx, **kwargs)
+        if kwargs.get("step") == "choosing":
+            with session_scope() as other:
+                other.execute(delete(BlendMember).where(BlendMember.user_id == cleo_id))
+                other.execute(delete(User).where(User.id == cleo_id))
+        forget(ctx)
+
+    def locked(ctx: jobs.JobContext) -> Blend:
+        out = lock(ctx)
+        forget(ctx)
+        return out
+
+    monkeypatch.setattr(jobs.JobContext, "checkpoint", stop)
+    monkeypatch.setattr(jobs.JobContext, "lock_blend", locked)
+    job = run(db, blend, dispatched)
+    assert job.status == "completed", job.error
+    assert {f"t:{v.track_id}" for v in table.versions.values()} & set(keys(entries(db, blend)))
+    searches = db.scalars(select(BlendJob).where(BlendJob.kind == "discover")).all()
+    assert [j.status for j in searches] == ["completed"]
+    preview = previews.start(db, blend, duo["ana"], {"mode": "comfort"})
+    db.commit()
+    h.run_jobs_inline(dispatched)
+    db.expire_all()
+    assert preview.status == "completed"
 
 
 def test_someone_leaves_meanwhile(

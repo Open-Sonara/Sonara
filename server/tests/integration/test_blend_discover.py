@@ -318,13 +318,14 @@ def test_after_a_playlist_at_most_once_a_day(
     assert len(searches) == 1 and searches[0].status == "completed"
 
 
+@pytest.mark.parametrize("case", ["leaves", "shares less"])
 def test_people_who_leave_meanwhile(
-    db: Session, duo: dict[str, Any], dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+    db: Session, duo: dict[str, Any], dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """What was found with their taste isn't stored; the search starts over."""
     from sonara.db.session import session_scope
     from sonara.models import BlendMember
-    from sonara.services.blend import members
+    from sonara.services.blend import consent, members
 
     blend_id, ben_id = duo["blend"].id, h.member(db, duo["blend"], duo["ben"]).id
     real, done = discover._Finder.choose, []
@@ -334,7 +335,14 @@ def test_people_who_leave_meanwhile(
         if not done:
             done.append(True)
             with session_scope() as other:
-                members.erase(other, other.get_one(Blend, blend_id), other.get_one(BlendMember, ben_id))
+                theirs, row = other.get_one(Blend, blend_id), other.get_one(BlendMember, ben_id)
+                if case == "leaves":
+                    members.erase(other, theirs, row)
+                else:
+                    choices = consent.current(row)
+                    for switch in ("artists", "tracks", "genres"):
+                        setattr(choices.sharing, switch, False)
+                    consent.change(other, theirs, row, choices)
         return out
 
     monkeypatch.setattr(discover._Finder, "choose", choose)
@@ -342,7 +350,8 @@ def test_people_who_leave_meanwhile(
     db.commit()
     h.run_jobs_inline(dispatched)
     db.expire_all()
-    assert (job.status, job.waiting_for) == ("waiting", "people") and found(db, duo["blend"]) == []
+    assert (job.status, job.waiting_for) == ("waiting", "people")  # (a playlist made meanwhile finds its own)
+    assert str(ben_id) not in str([r.sources for r in found(db, duo["blend"])])
     jobs.wake(db, job)
     db.commit()
     h.run_jobs_inline(dispatched)

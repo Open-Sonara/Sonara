@@ -179,24 +179,20 @@ def _left(db: Session, blend: Blend, keys: set[str]) -> int:
 
 def prune(db: Session, blend: Blend, keep: int) -> int:
     """Delete old playlists beyond the newest ``keep``. The current one, kept ones and the last one of every month
-    always stay, so what a Blend sounded like half a year ago can still be opened. Returns how many went."""
+    always stay, so what a Blend sounded like half a year ago can still be opened (reconstructions have limits of their
+    own, ``reconstruct``). Returns how many went."""
     rows = db.execute(
-        select(BlendSnapshot.id, BlendSnapshot.kind, BlendSnapshot.created_at)
-        .where(BlendSnapshot.blend_id == blend.id, BlendSnapshot.keep.is_(False),
-               BlendSnapshot.kind.in_(("generated", "reconstructed")))
+        select(BlendSnapshot.id, BlendSnapshot.created_at)
+        .where(BlendSnapshot.blend_id == blend.id, BlendSnapshot.keep.is_(False), BlendSnapshot.kind == "generated")
         .order_by(BlendSnapshot.number.desc())
     ).all()  # fmt: skip
-    seen: dict[str, int] = {}
     months: set[tuple[int, int]] = set()
     gone: list[uuid.UUID] = []
-    for row in rows:
-        seen[row.kind] = seen.get(row.kind, 0) + 1
+    for n, row in enumerate(rows):
         month = (row.created_at.year, row.created_at.month)
-        last_of_month = row.kind == "generated" and month not in months
-        if row.kind == "generated":
-            months.add(month)
-        if seen[row.kind] > keep and not last_of_month and row.id != blend.current_snapshot_id:
+        if n >= keep and month in months and row.id != blend.current_snapshot_id:
             gone.append(row.id)
+        months.add(month)
     if gone:
         db.execute(delete(BlendSnapshot).where(BlendSnapshot.id.in_(gone)))
     return len(gone)

@@ -28,7 +28,6 @@ from sonara.models import (
     RecordingRelationship,
     Track,
     TrackArtist,
-    User,
 )
 from sonara.services import restrictions
 from sonara.services import statistics as stats
@@ -272,10 +271,9 @@ class Catalog:
 
     # --- who may have it ----------------------------------------------------------------------------------------------
 
-    def seen_by(self, user: User, wanted: Iterable[str]) -> set[str]:
-        """Those of these keys the person may have: in the library under their own restrictions, and outside recordings
+    def seen_by(self, rules: restrictions.Restrictions, wanted: Iterable[str]) -> set[str]:
+        """Those of these keys a person with these restrictions may have: in the library under them, and outside recordings
         unless they're marked explicit and the person has explicit music hidden."""
-        rules = restrictions.of(user)
         out: set[str] = set()
         tracks: dict[uuid.UUID, str] = {}
         for key in wanted:
