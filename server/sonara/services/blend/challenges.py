@@ -316,6 +316,8 @@ def start(db: Session, blend: Blend, user: User, member_id: uuid.UUID, challenge
     people = naming.people(db, blend, user)
     if challenge.kind == "explore_genre":
         _goal_about(people, challenge)
+        if people.present[member_id].role == "viewer":
+            raise Forbidden("Viewers listen along: nothing about their listening is counted here.")
         if member_id == uuid.UUID(challenge.config["member_id"]):
             raise Conflict("This is about your own favorite genre. It's for the others.")
         allowed = people.present[member_id].sharing
@@ -485,7 +487,7 @@ def _tick(db: Session, now: datetime) -> int:
         .join(BlendChallenge, BlendChallenge.id == BlendChallengePlay.challenge_id)
         .join(BlendMember, BlendMember.id == BlendChallengePlay.member_id)
         .where(BlendChallenge.kind == "explore_genre", BlendChallengePlay.finished_at.is_(None),
-               BlendMember.status == "active",
+               BlendMember.status == "active", BlendMember.role != "viewer",
                or_(BlendChallenge.status == "open", BlendChallenge.id.in_([c.id for c in over])))
         .order_by(func.random())  # with more than one tick handles, everyone gets their turn
         .limit(tick.PER_STEP)
@@ -650,12 +652,12 @@ def _results(
     people: People, challenge: BlendChallenge, questions: Sequence[Asked], attempts: Iterable[BlendChallengePlay]
 ) -> list[dict[str, Any]]:  # fmt: skip
     """The people who took part and can be named: only those who allow ``statistics`` (and what a goal is counted from),
-    the best first. Somebody who isn't named isn't hinted at either."""
+    the best first. Somebody who isn't named isn't hinted at either, and viewers only see their own result."""
     needs = {"statistics", "history", "genres"} if challenge.kind == "explore_genre" else {"statistics"}
     by_member = {p.member_id: p for p in attempts}
     rows = []
     for person in people.named(by_member):
-        if not person.you and not person.sharing.issuperset(needs):
+        if not person.you and (person.role == "viewer" or not person.sharing.issuperset(needs)):
             continue
         play = by_member[person.member_id]
         row: dict[str, Any] = {

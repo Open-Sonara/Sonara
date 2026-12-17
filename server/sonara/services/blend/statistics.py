@@ -32,9 +32,10 @@ TOP_GENRES = 10
 
 
 def counted(db: Session, blend: Blend, people: People) -> dict[str, int]:
-    """``{participants, of}``: whose numbers are in it, of everyone who takes part."""
+    """``{participants, of}``: whose numbers are in it, of everyone who takes part (guests play nothing here)."""
     of = [p for p in people.present.values() if p.role != "viewer"]
-    return {"participants": len(taste.allowing(db, blend, "history", "statistics")), "of": len(of)}
+    counts = [m for m in taste.allowing(db, blend, "history", "statistics") if m.user_id is not None]
+    return {"participants": len(counts), "of": len(of)}
 
 
 def rows_for(people: People, found: Iterable[BlendPlay], *switches: str) -> list[BlendPlay]:
@@ -119,6 +120,8 @@ def of_blend(db: Session, blend: Blend, viewer: User, period: Period, *, limit: 
     votes, added, share = _votes(db, blend, period), _added(db, blend, period), shares(db, blend, people)
     per_person: dict[uuid.UUID, dict[str, int | float | None]] = {}
     for member in taste.allowing(db, blend, "statistics"):
+        if member.user_id is None:
+            continue
         i = member.id
         listens = config.Sharing.read(member.sharing).on("history")
         if not listens and not people.present[i].you:

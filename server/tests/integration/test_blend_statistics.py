@@ -242,6 +242,12 @@ def test_who_shares_no_history_is_not_shown_with_zero_plays(trio: SimpleNamespac
     assert mine["plays"] is None and mine["listened_ms"] is None  # they know their own switches
 
 
+def test_guests_are_not_shown_with_zero_plays(trio: SimpleNamespace, db: Session) -> None:
+    h.guest(db, trio.blend, "Gwen")
+    out = _stats(trio)
+    assert out["counted"] == {"participants": 3, "of": 4} and "Gwen" not in x.names(out["people"])
+
+
 def test_lists_respect_their_own_switches(trio: SimpleNamespace, db: Session) -> None:
     t = trio
     x.play(db, t.ana, t.tracks[0], x.days_ago(10), blend=t.blend)

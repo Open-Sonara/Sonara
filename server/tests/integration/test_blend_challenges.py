@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import BlendArchived, Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import Blend, BlendChallenge, BlendChallengePlay, BlendMember, User
+from sonara.models import BlendChallenge, BlendChallengePlay, User
 from sonara.services.blend import access, challenge_questions, challenges, ledger, tick
 from sonara.services.blend.challenges import Wanted
 from tests import blend_experience_helpers as x
@@ -374,8 +374,14 @@ def test_questions_about_people_who_left_count_for_nobody(trio: SimpleNamespace,
     view = challenges.get(db, t.blend, t.ana, t.challenge.id)
     assert view["questions"] == 2 and view["mine"]["correct"] == 2 and view["mine"]["answered"] == 2
     assert [r["person"]["name"] for r in view["results"]] == ["You"]
-    assert str(t.c.id) not in str(db.get(BlendChallenge, t.challenge.id).questions)  # type: ignore[union-attr]
-    assert "Cleo" not in str(challenges.ask(db, t.blend, t.ana, t.a.id, t.challenge.id, 0 if not t.challenge.questions[0].get("void") else 1) if any(not q.get("void") for q in t.challenge.questions[:2]) else "")  # fmt: skip
+    stored = db.get(BlendChallenge, t.challenge.id)
+    assert stored is not None and str(t.c.id) not in str(stored.questions)
+    for n, question in enumerate(stored.questions):
+        if question.get("void"):
+            with pytest.raises(NotFound):
+                ana.ask(n)
+        else:
+            assert "Ben" in ana.ask(n)["prompt"]
 
 
 def test_an_untrue_question_is_not_asked(quizzed: SimpleNamespace, db: Session) -> None:
@@ -411,6 +417,16 @@ def test_results_name_only_people_who_allow_it(quizzed: SimpleNamespace, db: Ses
     h.share(db, t.blend, kid, statistics=True, anonymous=True)
     assert seen() == ["Ben", "Cleo"]  # and nothing says that somebody else played
     assert str(member.id) not in str(challenges.listing(db, t.blend, t.ana, granted))
+
+
+def test_viewers_play_for_themselves(quizzed: SimpleNamespace, db: Session) -> None:
+    """Nothing about a viewer is used, so the others don't read how they did."""
+    t = quizzed
+    vera = h.make_user(db, "vera")
+    h.join(db, t.blend, vera, role="viewer")
+    player = _Player(t, t.challenge, vera).play()
+    assert x.names(player.view()["results"]) == ["You"]
+    assert challenges.get(db, t.blend, t.ana, t.challenge.id)["results"] == []
 
 
 def test_deleting_ones_history_takes_the_questions_about_it(trio: SimpleNamespace, db: Session) -> None:
@@ -510,6 +526,9 @@ def test_whose_genre_it_is_can_withdraw(genre_goal: SimpleNamespace, db: Session
 
 def test_a_goal_counts_only_what_somebody_shares(genre_goal: SimpleNamespace, db: Session) -> None:
     t = genre_goal
+    vera = h.make_user(db, "vera")
+    with pytest.raises(Forbidden):
+        challenges.start(db, t.blend, vera, h.join(db, t.blend, vera, role="viewer").id, t.goal.id)
     h.share(db, t.blend, t.cleo, history=False)
     with pytest.raises(Conflict) as error:
         challenges.start(db, t.blend, t.cleo, t.c.id, t.goal.id)
@@ -547,4 +566,4 @@ def test_every_kind_has_a_maker_and_a_reason() -> None:
 def test_stored_challenges_hold_no_names(quizzed: SimpleNamespace, db: Session) -> None:
     stored = str([c.questions for c in db.scalars(select(BlendChallenge))])
     assert "Ben" not in stored and "Track" not in stored
-    assert isinstance(quizzed.blend, Blend) and db.scalar(select(BlendMember.id)) is not None
+    assert str(quizzed.b.id) in stored
