@@ -1,6 +1,7 @@
 "use client";
 
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -33,20 +34,31 @@ function createQueryClient() {
   });
 }
 
+/**
+ * The page for guests of a Blend (Phase 42), who have no account: no sign-in, no maintenance screen, no service worker,
+ * no player. It's only reached and left by loading a page, so the player never goes away under anyone.
+ */
+const GUEST_PAGE = "/blend-guest";
+
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(createQueryClient);
+  const guest = usePathname() === GUEST_PAGE;
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <TooltipProvider delayDuration={250}>
-          <AuthProvider>
-            <MaintenanceListener />
-            <ServiceWorkerManager />
-            {children}
-            {/* The single persistent playback engine: lives above every route. */}
-            <AudioEngine />
-            <Toaster position="top-right" closeButton />
-          </AuthProvider>
+          {guest ? (
+            children
+          ) : (
+            <AuthProvider>
+              <MaintenanceListener />
+              <ServiceWorkerManager />
+              {children}
+              {/* The single persistent playback engine: lives above every route. */}
+              <AudioEngine />
+            </AuthProvider>
+          )}
+          <Toaster position="top-right" closeButton />
         </TooltipProvider>
       </ThemeProvider>
     </QueryClientProvider>
