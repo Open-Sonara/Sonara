@@ -27,12 +27,12 @@ import logging
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
@@ -74,6 +74,7 @@ logger = logging.getLogger(__name__)
 APPROVAL_RULES = ("majority", "unanimous", "host")  # a proposal needs votes for it
 REMOVAL_RULES = ("any", "threshold")  # votes against take a track out
 HELD = "votes_held"  # ledger: this Blend has votes or exclusions for the next tick to publish
+_SETTLING = "sonara_blend_settling"  # in ``Session.info`` while :func:`settle` says that votes changed
 
 Verdict = Literal["approved", "rejected", "vetoed"]
 
@@ -341,14 +342,16 @@ def state(db: Session, blend: Blend, keys: Iterable[str]) -> dict[str, VoteState
 # --- what stays out ---------------------------------------------------------------------------------------------------
 
 
-def _voted_out(db: Session, blend: Blend, now: datetime, *, only_vetoed: bool) -> set[str]:
-    """Keys (with their variants) that votes keep out."""
+def _voted_out(
+    db: Session, blend: Blend, now: datetime, *, only_vetoed: bool, keys: Collection[str] | None
+) -> set[str]:
+    """Keys (with their variants) that votes keep out (``keys``: of these)."""
     voting = config.load(blend).voting
     if not voting.enabled or voting.rule == "none":
         return set()
     who = voters(db, blend)
-    votes = _votes(db, blend, who)
-    subjects = _subjects(db, blend)
+    votes = _votes(db, blend, who, keys)
+    subjects = _subjects(db, blend, keys)
     out = set()
     for key in votes.keys() | subjects.keys():
         it = subjects.get(key, _Subject())
@@ -396,17 +399,18 @@ def _collect(db: Session, voted_out: set[str], rows: list[BlendExclusion]) -> Bl
     )  # fmt: skip
 
 
-def blocked(db: Session, blend: Blend) -> Blocked:
-    """What stays out, for generation, discoveries, suggestions and curation."""
-    out = _voted_out(db, blend, utcnow(), only_vetoed=False)
+def blocked(db: Session, blend: Blend, *, keys: Collection[str] | None = None) -> Blocked:
+    """What stays out, for generation, discoveries, suggestions and curation. ``keys``: weigh the votes on these
+    recordings only (exclusions are complete either way)."""
+    out = _voted_out(db, blend, utcnow(), only_vetoed=False, keys=keys)
     return _collect(db, out, _excluded(db, blend, personal=True))
 
 
-def blocked_now(db: Session, blend: Blend) -> Blocked:
+def blocked_now(db: Session, blend: Blend, *, keys: Collection[str] | None = None) -> Blocked:
     """What leaves the current playlist at once: vetoes and the Blend's own exclusions. The rest of :func:`blocked`
     (votes against a proposal, what single people leave out) waits for the next playlist, so one person can't thin
     out everybody's current one."""
-    out = _voted_out(db, blend, utcnow(), only_vetoed=True)
+    out = _voted_out(db, blend, utcnow(), only_vetoed=True, keys=keys)
     return _collect(db, out, _excluded(db, blend, personal=False))
 
 
@@ -433,24 +437,54 @@ def settle(
     actor_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> None:
-    """Draw the consequences of votes on ``keys`` that count from now on (the Blend's row is locked): tell that votes
-    changed, take out what is vetoed, decide suggestions, notice what everyone likes. ``anonymous``: from the tick, for
-    votes that were held; nothing then names or hints at an account."""
-    from sonara.services.blend import curation, suggestions
-
+    """Say that votes on ``keys`` count from now on (the Blend's row is locked) and draw the consequences: take out what is
+    vetoed, decide suggestions, notice what everyone likes. ``anonymous``: from the tick, for votes that were held; nothing
+    then names or hints at an account."""
     now = now or utcnow()
     changed = sorted(set(recordings.canonical(db, keys).values()))
     if not changed or blend.status not in service.OPEN:
         return
-    for key in changed:
-        signals.send(db, blend, "feedback_changed", recording_key=key, anonymous=anonymous,
-                     actor_id=None if anonymous else actor_id)  # fmt: skip
+    db.info[_SETTLING] = True
+    try:
+        for key in changed:
+            signals.send(db, blend, "feedback_changed", recording_key=key, anonymous=anonymous,
+                         actor_id=None if anonymous else actor_id)  # fmt: skip
+    finally:
+        db.info.pop(_SETTLING, None)
+    _follow(db, blend, changed, now)
+
+
+def _follow(db: Session, blend: Blend, changed: Collection[str], now: datetime) -> None:
+    from sonara.services.blend import curation, suggestions
+
     service.mark_dirty(db, [blend.id], "feedback", now=now)
     who = voters(db, blend)
     found = standings(db, blend, changed, now=now, who=who)
     suggestions.decide_by_vote(db, blend, keys=changed, now=now)
     curation.apply(db, blend)
     _everyone_likes(db, blend, found, who, now)
+
+
+@signals.on("feedback_changed", order=600)
+def _settle_others(db: Session, blend: Blend, data: signals.FeedbackChanged) -> None:
+    """Votes written without :func:`feedback.give` (the page for guests writes its own rows) have the same consequences:
+    at once, or with the next tick when they are anonymous."""
+    if db.info.get(_SETTLING) or blend.status not in service.OPEN:
+        return
+    changed = sorted(set(recordings.canonical(db, [data.recording_key]).values()))
+    if not data.anonymous:
+        db.refresh(blend, with_for_update=True)  # whoever wrote the row may not have locked the Blend
+        _follow(db, blend, changed, utcnow())
+        return
+    for key in changed:
+        hold(db, blend, key)
+    db.execute(  # a row of this very transaction, which nobody has seen yet: it counts from the tick on
+        update(BlendFeedback)
+        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.anonymous.is_(True),
+               BlendFeedback.held.is_(False), BlendFeedback.created_at == func.now(),
+               in_values(BlendFeedback.recording_key, recordings.variants(db, changed)))
+        .values(held=True, updated_at=BlendFeedback.updated_at)
+    )  # fmt: skip
 
 
 def _everyone_likes(
@@ -499,10 +533,10 @@ def _more_than_before(db: Session, blend: Blend, discovery_id: uuid.UUID, likes:
     return True
 
 
-def hold(db: Session, blend: Blend) -> None:
-    """Something in this Blend waits for the next tick. The note says neither what nor whose, and the Blend's own row
-    stays as it is: its ``updated_at`` is shown."""
-    ledger.once(db, blend.id, HELD)
+def hold(db: Session, blend: Blend, key: str = "") -> None:
+    """Something in this Blend waits for the next tick. The note never says whose, and the Blend's own row stays as it is:
+    its ``updated_at`` is shown. ``key``: a recording to look at again then, for a vote that isn't stored as held."""
+    ledger.once(db, blend.id, HELD, key)
 
 
 @signals.on("updated", order=50)
@@ -540,18 +574,26 @@ def _publish(db: Session, now: datetime) -> int:
     """From now on the votes and exclusions people gave without their name count, with everything that follows."""
     from sonara.services.blend import exclusions, feedback
 
+    since = (
+        select(func.min(BlendLedgerEntry.created_at))
+        .where(BlendLedgerEntry.blend_id == Blend.id, BlendLedgerEntry.kind == HELD)
+        .scalar_subquery()
+    )
     blends = db.scalars(
         select(Blend)
-        .join(BlendLedgerEntry, BlendLedgerEntry.blend_id == Blend.id)
-        .where(BlendLedgerEntry.kind == HELD)
-        .order_by(BlendLedgerEntry.created_at)
+        .where(since.is_not(None))
+        .order_by(since)
         .limit(tick.PER_STEP)
         .with_for_update(skip_locked=True, of=Blend)
     ).all()
 
     def publish(blend: Blend) -> None:
-        ledger.forget(db, blend.id, HELD)
-        keys = feedback.publish(db, blend)
+        noted = db.scalars(
+            delete(BlendLedgerEntry)
+            .where(BlendLedgerEntry.blend_id == blend.id, BlendLedgerEntry.kind == HELD)
+            .returning(BlendLedgerEntry.subject_key)
+        ).all()
+        keys = {*feedback.publish(db, blend), *(key for key in noted if key)}
         if exclusions.publish(db, blend) and not keys:
             service.mark_dirty(db, [blend.id], "feedback", now=now)
         settle(db, blend, keys, anonymous=True, now=now)

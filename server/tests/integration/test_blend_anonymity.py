@@ -238,6 +238,26 @@ def test_taking_it_back_and_changing_it_wait_too(db: Session, apis: dict[str, An
     assert v.run_tick(db)["votes.publish"] == 0
 
 
+def test_a_vote_with_a_name_changed_to_one_without(db: Session, apis: dict[str, Any]) -> None:
+    """What they said with their name stays until the change counts: a name that goes at once would tell the moment."""
+    world = _world(db, apis, 5)
+    blend, cleo, two = world.blend, world.people["cleo"], world.songs["Two"]
+    v.say(db, blend, cleo, two, "like")
+    seen = world.answers("ana")
+    assert [p["name"] for p in _about(world, "ana", "Two")["named"]] == ["Cleo"]
+    v.say(db, blend, cleo, two, "dislike", anonymous=True)
+    assert world.answers("ana") == seen
+    mine = _about(world, "cleo", "Two")["you"]
+    assert mine["reaction"] == "dislike" and mine["anonymous"] and mine["pending"]
+    v.run_tick(db)
+    about = _about(world, "ana", "Two")
+    assert about["named"] == [] and (about["totals"]["likes"], about["totals"]["dislikes"]) == (0, 1)
+    v.say(db, blend, cleo, two, "dislike")  # with their name after all
+    assert [p["reaction"] for p in _about(world, "ana", "Two")["named"]] == ["dislike"]
+    v.say(db, blend, cleo, two, "dislike", anonymous=True)  # the same without it: the name goes now
+    assert _about(world, "ana", "Two")["named"] == [] and not _about(world, "cleo", "Two")["you"]["pending"]
+
+
 def test_a_vote_taken_back_before_anyone_saw_it_never_was(db: Session, apis: dict[str, Any]) -> None:
     world = _world(db, apis, 3)
     v.say(db, world.blend, world.people["cleo"], world.songs["One"], "veto", anonymous=True)

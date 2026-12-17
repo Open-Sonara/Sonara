@@ -46,7 +46,9 @@ __all__ = [
 ]
 
 LEFT_OUT = "This track is left out of this Blend at the moment."
-_WHY = "left"  # in ``blend_entries.sources`` of a track that a veto or exclusion took out: it may come back
+# In ``blend_entries.sources`` of a generated track that a veto or exclusion took out: its place among the generated ones
+# (counting those like it), where it goes again when the veto is taken back.
+_LEFT = "left"
 
 
 @dataclass(frozen=True)
@@ -101,8 +103,9 @@ def rows(db: Session, blend: Blend) -> list[CuratedRow]:
     found = stored(db, blend)
     if not found:
         return []
-    sieve = Sieve.of(db, voting.blocked(db, blend), config.load(blend))
-    traits = recordings.traits(db, [row.recording_key for row in found])
+    keys = [row.recording_key for row in found]
+    sieve = Sieve.of(db, voting.blocked(db, blend, keys=keys), config.load(blend))
+    traits = recordings.traits(db, keys)
     out = []
     for row in found:
         if not sieve.keeps(row.recording_key, traits[row.recording_key]):
@@ -144,9 +147,10 @@ def _line_up(db: Session, blend: Blend, now: datetime) -> bool:
     for entry in found:
         by_key.setdefault(entry.recording_key, entry)  # the one that is in the playlist wins
     settings = config.load(blend)
-    now_out = Sieve.of(db, voting.blocked_now(db, blend))
-    for_added = Sieve.of(db, voting.blocked(db, blend), settings)
-    traits = recordings.traits(db, {*by_key, *(row.recording_key for row in chosen)})
+    picked = {row.recording_key for row in chosen}
+    now_out = Sieve.of(db, voting.blocked_now(db, blend, keys={*by_key, *picked}))
+    for_added = Sieve.of(db, voting.blocked(db, blend, keys=picked), settings)
+    traits = recordings.traits(db, {*by_key, *picked})
 
     def leaves(key: str) -> bool:
         return now_out.left_out(key, traits.get(key, EMPTY))
@@ -166,7 +170,7 @@ def _line_up(db: Session, blend: Blend, now: datetime) -> bool:
         there = entry is not None and entry.removed_at is None
         out = leaves(key) or for_added.against_settings(traits[key]) is not None
         if entry is not None and there and out:
-            changed |= _take_out(entry, now, blocked=True)
+            changed |= _take_out(entry, now)
         if out or (not there and for_added.left_out(key, traits[key])):
             continue  # somebody's own exclusion acts with the next playlist, so it doesn't come in now either
         if entry is None:
@@ -175,27 +179,29 @@ def _line_up(db: Session, blend: Blend, now: datetime) -> bool:
         changed |= _set(entry, section="curated", pinned=False, removed_at=None, **_why(row))
         first.append(entry)
     by_hand = {row.recording_key for row in added}
+    generated = [e for key, e in by_key.items() if key not in by_hand]
+    order = sorted((e for e in generated if e.removed_at is None), key=lambda e: e.position)
+    for entry in sorted((e for e in generated if e.removed_at is not None and _LEFT in (e.sources or {})),
+                        key=lambda e: e.sources[_LEFT]):  # fmt: skip
+        order.insert(entry.sources[_LEFT], entry)
     rest: list[BlendEntry] = []
-    for entry in sorted(found, key=lambda e: (e.position, str(e.id))):
+    places: list[BlendEntry] = []  # with the ones that are out at the moment
+    for entry in order:
         key = entry.recording_key
-        if key in by_hand or by_key.get(key) is not entry:
+        if entry.section == "curated":
+            changed |= _take_out(entry, now)  # nobody's anymore
             continue
-        if entry.removed_at is not None:
-            back = entry.section == "generated" and (entry.sources or {}).get(_WHY) == "blocked"
-            if not back or leaves(key):
-                continue
-            # the veto or the exclusion that took it out was taken back
-            changed |= _set(
-                entry, removed_at=None, sources={k: v for k, v in entry.sources.items() if k != _WHY}
-            )
-        elif entry.section == "curated":
-            changed |= _take_out(entry, now, blocked=False)  # nobody's anymore
+        places.append(entry)
+        if leaves(key):
+            changed |= entry.removed_at is None and _take_out(entry, now)
             continue
-        elif leaves(key):
-            changed |= _take_out(entry, now, blocked=True)
-            continue
+        if entry.removed_at is not None:  # the veto or the exclusion was taken back
+            changed |= _set(entry, removed_at=None, sources=_without_place(entry))
         changed |= _set(entry, pinned=key in pinned)
         rest.append(entry)
+    for place, entry in enumerate(places):
+        if entry.removed_at is not None:
+            _set(entry, sources={**_without_place(entry), _LEFT: place})
     for row in chosen:  # pinned while the last playlist was being made
         key = row.recording_key
         entry = by_key.get(key)
@@ -233,10 +239,12 @@ def _set(entry: BlendEntry, **values: Any) -> bool:
     return changed
 
 
-def _take_out(entry: BlendEntry, now: datetime, *, blocked: bool) -> bool:
-    entry.removed_at, entry.pinned = now, False
-    sources = {k: v for k, v in (entry.sources or {}).items() if k != _WHY}
-    entry.sources = {**sources, _WHY: "blocked"} if blocked else sources
+def _without_place(entry: BlendEntry) -> dict[str, Any]:
+    return {k: v for k, v in (entry.sources or {}).items() if k != _LEFT}
+
+
+def _take_out(entry: BlendEntry, now: datetime) -> bool:
+    entry.removed_at, entry.pinned, entry.sources = now, False, _without_place(entry)
     return True
 
 
@@ -269,7 +277,7 @@ def _after_generation(db: Session, blend: Blend, data: signals.Generated) -> Non
 def check(db: Session, blend: Blend, keys: Sequence[str]) -> dict[str, str]:
     """Why these recordings can't come in, in words, by key (missing: they can). What people or votes leave out gets one
     sentence for everything: nothing says whose or why."""
-    sieve = Sieve.of(db, voting.blocked(db, blend), config.load(blend))
+    sieve = Sieve.of(db, voting.blocked(db, blend, keys=keys), config.load(blend))
     traits = recordings.traits(db, keys)
     out = {}
     for key in keys:
@@ -365,7 +373,7 @@ def _drop(db: Session, blend: Blend, key: str) -> bool:
         db.delete(row)
     there = [e for e in generate.current(db, blend) if e.recording_key == key]
     for entry in there:
-        _take_out(entry, utcnow(), blocked=False)
+        _take_out(entry, utcnow())
     db.flush()
     return row is not None or bool(there)
 

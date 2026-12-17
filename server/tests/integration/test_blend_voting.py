@@ -17,13 +17,14 @@ from sonara.models import (
     Blend,
     BlendFeedback,
     BlendLedgerEntry,
+    BlendMember,
     DiscoveryFeedback,
     Favorite,
     ListeningEvent,
     RecommendationHide,
     User,
 )
-from sonara.services.blend import access, config, feedback, service, voting
+from sonara.services.blend import access, config, feedback, service, signals, voting
 from tests import blend_helpers as h
 from tests import blend_voting_helpers as v
 
@@ -261,6 +262,102 @@ def test_guests_vote_when_the_owner_lets_them(db: Session) -> None:
     assert v.standing(db, blend, other).eligible == 2
     feedback_before = v.standing(db, blend, track).approvals
     assert feedback_before == 1  # Gwen's earlier vote doesn't count anymore
+
+
+def _write(
+    db: Session,
+    blend: Blend,
+    member: BlendMember,
+    what: Any,
+    aspect: str,
+    value: str | None,
+    *,
+    anonymous: bool,
+) -> None:
+    """Store a guest's vote as the page for guests does (builder BQ): its own rows, then the signal."""
+    row = db.scalar(
+        select(BlendFeedback).where(BlendFeedback.blend_id == blend.id, BlendFeedback.member_id == member.id,
+                                    BlendFeedback.recording_key == v.key(what), BlendFeedback.aspect == aspect)
+    )  # fmt: skip
+    if value is None:
+        assert row is not None
+        db.delete(row)
+    elif row is None:
+        db.add(BlendFeedback(blend_id=blend.id, member_id=member.id, aspect=aspect, value=value, anonymous=anonymous,
+                             **v.recording(what).columns()))  # fmt: skip
+    else:
+        row.value, row.anonymous = value, anonymous
+    db.flush()
+    signals.send(db, blend, "feedback_changed", recording_key=v.key(what), anonymous=anonymous)
+    db.commit()
+
+
+def _with_guest(db: Session, rule: str, **more: Any) -> tuple[list[User], Blend, BlendMember]:
+    people, blend = _blend(db, 2, rule, **more)
+    return people, blend, h.guest(db, blend, "Gwen")
+
+
+def test_a_guests_vote_settles_like_everybodys(db: Session) -> None:
+    people, blend, gwen = _with_guest(db, "majority")
+    track = h.song(db, "Proposed")
+    h.snapshot(db, blend, [])
+    v.suggest(db, blend, people[0], track)
+    with h.recorded_signals() as told:
+        _write(db, blend, gwen, track, "approval", "approve", anonymous=False)
+    assert told.names == ["feedback_changed", "playlist_changed", "approved"]  # two of three
+    assert v.suggestions_of(db, blend)[0].status == "approved" and v.playing(db, blend) == ["Proposed"]
+    assert blend.dirty_reasons == ["feedback"]
+
+
+def test_a_guests_rating_settles_like_everybodys(db: Session) -> None:
+    people, blend, gwen = _with_guest(db, "threshold", threshold={"unit": "votes", "value": 2})
+    bad, good = h.song(db, "Bad"), h.song(db, "Good")
+    h.snapshot(db, blend, [h.entry(bad), h.entry(good)])
+    v.say(db, blend, people[0], bad, "dislike")
+    for person in people:
+        v.say(db, blend, person, good, "like")
+    with h.recorded_signals() as told:
+        _write(db, blend, gwen, bad, "reaction", "dislike", anonymous=False)
+        _write(db, blend, gwen, good, "reaction", "love", anonymous=False)
+    assert v.playing(db, blend) == ["Good"]
+    assert told.names == ["feedback_changed", "playlist_changed", "feedback_changed", "shared_favorite"]
+    _write(db, blend, gwen, bad, "reaction", None, anonymous=False)
+    assert v.playing(db, blend) == ["Bad", "Good"]
+
+
+def test_an_unnamed_guests_vote_waits_like_everybodys(db: Session) -> None:
+    people, blend, gwen = _with_guest(db, "majority")
+    track = h.song(db, "Proposed")
+    h.snapshot(db, blend, [])
+    v.suggest(db, blend, people[0], track)
+    blend.dirty_reasons, blend.dirty_since = [], None
+    db.commit()
+    db.refresh(blend)
+    changed = blend.updated_at
+    with h.recorded_signals() as told:
+        _write(db, blend, gwen, track, "approval", "approve", anonymous=True)
+    assert told.names == ["feedback_changed"] and told.sent[0][1].actor_id is None
+    db.refresh(blend)
+    assert blend.updated_at == changed and blend.dirty_reasons == []
+    assert v.standing(db, blend, track).approvals == 1 and v.suggestions_of(db, blend)[0].status == "pending"
+    with h.recorded_signals() as told:
+        assert v.run_tick(db)["votes.publish"] == 1
+    assert told.names == ["feedback_changed", "playlist_changed", "approved"]
+    assert v.suggestions_of(db, blend)[0].status == "approved" and v.run_tick(db)["votes.publish"] == 0
+
+
+def test_an_unnamed_guest_changes_a_vote_that_counts(db: Session) -> None:
+    """What follows waits. (The page for guests overwrites its row, so the number itself moves at once.)"""
+    people, blend, gwen = _with_guest(db, "threshold", threshold={"unit": "votes", "value": 2})
+    track = h.song(db, "One")
+    h.snapshot(db, blend, [h.entry(track)])
+    v.say(db, blend, people[0], track, "dislike")
+    _write(db, blend, gwen, track, "reaction", "like", anonymous=True)
+    v.run_tick(db)
+    _write(db, blend, gwen, track, "reaction", "dislike", anonymous=True)
+    assert v.playing(db, blend) == ["One"]
+    v.run_tick(db)
+    assert v.playing(db, blend) == []
 
 
 def test_a_guest_whose_time_is_over_doesnt_count(db: Session) -> None:

@@ -4762,6 +4762,52 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 
 ### Voting, suggestions and curating
 
+Every route here answers 404 to people who aren't in the Blend and 409 `blend_archived` when an archived or ended Blend would change. Nothing of it is audited. Recordings are named by their key (`t:<track id>`, `x:<external recording id>`); one the person may not see, or that isn't in this Blend, is 404 in the same words. All changes count against 120 a minute per person. Demo guests get 403.
+
+**Item**: `{ id, key, track (a Track, null when it isn't in the library), reference: { title, artist, album, external_recording_id, reason, reason_label } | null, availability: { code (local | remote | external | unavailable), label }, playable, reason, section, pinned, added_at }`. **By** (who did something): `{ member_id, name, color, you }`; "A participant" without an id or color for people whose name isn't shown to you, "A former participant" for someone who left, null when nobody may be mentioned.
+
+**Ballot** (how a recording stands): `{ key, state (none | open | approved | rejected | vetoed), votable (the Blend's rule is about it), closes_at, totals: { likes, loves, dislikes, skips, more, less, vetoes, approvals, rejections, eligible (people who may vote now) }, you: { reaction, steer, veto, approval, anonymous, pending }, named: [{ member_id, name, color, reaction, steer, veto, approval }] }`. `named` lists the others who voted with their name and still share it. It is empty when naming them would leave no doubt about who cast the votes without a name.
+
+**Votes without a name.** A vote counts as anonymous when the person asks for it, and always when they are anonymous in this Blend or don't share their name. Until the next tick (at most 15 minutes) only they see it (`you.pending`); then it counts, with everything that follows from it. Nothing else about the Blend changes when it's cast: no event, no date, no log line. Changing one and taking one back wait the same way. With two people voting the other one knows who it was; `rule.anonymous.note` says so.
+
+- `POST /blends/{id}/feedback` (`vote`) `{ recording_key, aspect, value, anonymous? (false), apply_globally? (false) }` → Ballot + `{ applied_globally }`. `aspect` and `value`: `reaction` `like | love | dislike | skip`, `steer` `more | less` ("more like this"), `veto` `veto` (rules `any` and `threshold`), `approval` `approve | reject` (rules `majority`, `unanimous` and `host`); `value: null` takes it back, also for music you can't see anymore. One value per aspect; a new one replaces it. It counts in this Blend only. `apply_globally: true` also uses it once for your own recommendations: a like or love becomes a favorite (`applied_globally: "favorite"`), a dislike or veto hides the track from your recommendations (`"hidden"`), "more" and "less" and music outside the library go to Discover (`"discover"`); taking the vote back doesn't undo that. 422 where the Blend's rule has no such vote or isn't about this recording, and for `anonymous` where the Blend takes no anonymous votes; 403 when the rule is `host` and you aren't the owner.
+- `GET /blends/{id}/votes?keys=` (repeat `keys`, at most 200; without: the playlist) → `{ rule: { enabled, rule, applies_to, open_days, eligible, needed (votes that decide; 0: no rule), can_react, can_veto, can_approve, anonymous: { allowed, always, note } }, items: [Ballot], hidden (how many you can't see) }`. Keys this Blend doesn't know are left out.
+
+What the rules (`settings.voting`) do:
+
+| Rule | Decides |
+|------|---------|
+| `none` | nothing; reactions still steer the next playlist |
+| `any` | one veto takes the track out |
+| `threshold` | `threshold.value` people (`unit: "votes"`) or that share of them (`"percent"`, rounded up) with a veto or a dislike; at most everyone |
+| `majority` | more than half of the people who may vote approve; rejected as soon as that can't happen anymore |
+| `unanimous` | everyone approves; one vote against rejects (a veto from an earlier rule counts as one) |
+| `host` | the owner's vote |
+
+`applies_to`: `suggestions`, `discoveries` (with suggestions) or `everything`. Who may vote counts when the votes are counted: someone who leaves takes their votes along, a deactivated account or a viewer doesn't count until they're back, and someone who joins is asked too. Guests count too where `permissions.guest.vote` is on: their ratings and votes settle by the same rules, but they can't veto or suggest. A veto acts at once on the current playlist, on every later one and on suggestions, and the track comes back to its place when the veto is taken back. With an approval rule for `everything`, generated tracks stay while the vote is open (`open_days` from when they came in); rejected ones, and ones nobody decided on in time, are missing from the next playlist. Likes aren't approvals. In a Blend of one nothing is a shared favorite.
+
+- `GET /blends/{id}/exclusions` → `{ items: [Exclusion], hidden, can_configure }`: the Blend's and your own. Exclusion: `{ id, kind, kind_label, for (blend | me), ref, label, until, pending, created_at }`. Nobody learns that someone else's exist.
+- `POST /blends/{id}/exclusions` `{ kind, ref, for? ("me" (default, needs `vote`) | "blend" (needs `configure`)), until? }` → **201** Exclusion. `kind` and `ref`: `recording` (its key), `work` (a song in every version: its id or the key of one recording), `artist`, `genre` (with its subgenres; ids), `language` (a code), `version_type`, `explicit` (no `ref`). `until`: the last day it counts, in the Blend's time zone; null: always. The same thing again changes `until`. The Blend's act on the playlist at once; your own shape the next playlists from the next tick on and don't touch the current one. At most 500 each.
+- `DELETE /blends/{id}/exclusions/{exclusion}` → 204: your own, or the Blend's with `configure`; 404 for anybody else's.
+
+Suggestions: `{ id, kind (track | version), status (pending | approved | rejected | withdrawn | expired), item: Item, replaces: Item | null, note, by: By, created_at, closes_at, decided_at, decided_by: By | null (only for approved ones; a rejection never says who), by_vote, votes: Ballot, can_decide, can_withdraw }`.
+
+- `GET /blends/{id}/suggestions?status=open|decided|all&limit=&cursor=` → `{ items, hidden, by_vote (suggestions are voted on here), next_cursor }`, newest first.
+- `POST /blends/{id}/suggestions` (`suggest`) `{ recording_key, replaces_key?, note? (1000), hide_name? }` → **201** Suggestion. Any library track you can see, or music this Blend discovered. With `replaces_key` it's another version of that track of the playlist (422 unless Sonara has a confirmed link between the two). Where suggestions are voted on, suggesting is your vote for it. 409 (`details.reason`: `in_playlist`, `suggested`, `left_out`, `settings`) when it's there, suggested already, left out or against the Blend's rules. At most 50 open ones per person; open for `voting.open_days`.
+- `POST /blends/{id}/suggestions/{suggestion}/approve`, `POST …/reject` `{ anonymous? }` → Suggestion: at once for people with `approve`; where suggestions are voted on, your vote (`vote`), which `anonymous` hides. 409 when it's decided. An approved track joins the added ones as "Suggested by …"; a version takes the place of the one it replaces. Adding a suggested track by hand approves it.
+- `POST /blends/{id}/suggestions/{suggestion}/withdraw` → Suggestion: your own, while it's open.
+
+Added and pinned tracks: added ones stand first, in the order people gave them; pinned ones stay among the generated tracks. Both are in every playlist until somebody takes them out, and every change acts on the current playlist at once.
+
+- `GET /blends/{id}/curated` → Curated: `{ version, added: [Item + { note, by, suggested, hide_name (yours only), in_playlist }], pinned: [the same], hidden, can_curate }`. `in_playlist: false`: a veto, an exclusion or a rule keeps it out at the moment.
+- `POST /blends/{id}/curated` (`curate`) `{ recording_keys (1–100), position? (0: first; default the end), note?, hide_name? }` → **201** Curated + `{ skipped: [{ key, reason }] }`. What's left out gets "This track is left out of this Blend at the moment.", never whose veto or exclusion it was. A Blend without a playlist gets one.
+- `PATCH /blends/{id}/curated` (`curate`) `{ expected_version, order: [keys] }` → Curated: every added track you can see, once. 409 `conflict` (`details.current_version`) when somebody changed them since; tracks you can't see keep their place.
+- `PATCH /blends/{id}/curated/{key}` (`curate`) any of `{ note (null removes it), hide_name (only who added it) }` → Curated.
+- `DELETE /blends/{id}/curated/{key}` (`curate`) → Curated. An added track goes for good; a generated one leaves the current playlist (to keep it out, exclude it).
+- `PUT /blends/{id}/pins/{key}` (`curate`) `{ hide_name? }`, `DELETE …` → Curated. A veto removes the pin too.
+- `GET /blends/{id}/notes?keys=` (as for votes) → `{ items: [{ key, notes: [{ text, by, yours, created_at }] }] }`. `PUT /blends/{id}/notes/{key}` (`suggest`) `{ text (1000) }` → the same for that recording: one note per person and recording, readable by everyone in the Blend. `DELETE …` → 204.
+- `POST /blends/{id}/playlists` (`playlists.create`) `{ name, description?, share_with?: [member ids], role? (viewer | collaborator) }` → **201** `{ playlist_id, name, tracks, left_out, shared_with }`: an ordinary playlist of yours with the tracks of the current one that you can play, shared with the participants you choose (people with an account whose name you can see, else 422). It doesn't change with the Blend. 409 when there is nothing you can play.
+
 ### Statistics, history, Blend Rewind and challenges
 
 ### Collections, missing music and covers

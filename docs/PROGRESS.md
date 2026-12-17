@@ -697,7 +697,7 @@ Playlists made from the taste of several people on one server, with what each of
 | 42bg: generation — pools, scores, filters, fairness and order, discoveries, snapshots, kept playlists | ⬜ | |
 | 42bs: people — invitations, links and codes, joining, leaving, roles, handing over, privacy, data export and deletion | ⬜ | |
 | 42bq: guests — guest links, what guests enter, their votes, the public pages' API | ⬜ | |
-| 42bv: voting and curation — votes, vetoes, exclusions, suggestions, added and pinned tracks, notes | ⬜ | |
+| 42bv: voting and curation — migration 0098; reactions, "more like this", vetoes and votes with the rules any, threshold, majority, unanimous and host for suggestions, discoveries or everything; votes without a name that count, show and act only from the next tick on; exclusions for the Blend and for oneself, always or until a day; shared favorites; suggestions of tracks and other versions; added tracks with their order, pins and notes, all on the current playlist at once; an ordinary playlist made from a Blend | ✅ | In a Blend of two, the other person knows whose anonymous vote it was; the website says so beside the button |
 | 42bx: experience — plays from a Blend, statistics, influence, milestones, history and reconstructions, recaps, challenges | ⬜ | |
 | 42bl: library — linked collections, getting discoveries, artwork, Vault | ⬜ | |
 | 42ba: automation — notifications and digests, Flow nodes and templates, module extensions | ⬜ | |

@@ -97,16 +97,16 @@ def give(
         row = BlendFeedback(blend_id=blend.id, member_id=member.id, aspect=aspect, value=value, anonymous=quiet,
                             held=quiet, **columns)  # fmt: skip
         db.add(row)
-    elif quiet:
-        row.anonymous = True
-        if row.held:
-            row.value = value
-        else:
-            row.next_value = value if value != row.value else None
-    else:
+    elif not quiet:
         if (row.value, row.anonymous, row.held, row.next_value) == (value, False, False, None):
             return False
         row.value, row.anonymous, row.held, row.next_value = value, False, False, None
+    elif row.held:
+        row.value = value
+    elif value == row.value:  # the same, but without their name from now on
+        row.anonymous, row.next_value = True, None
+    else:  # what they said before stays as it is, also with their name, until this counts
+        row.next_value = value
     row.updated_at = now
     db.flush()
     if quiet:
@@ -181,7 +181,7 @@ def _take_back(
         db.flush()
         return False
     if row.anonymous or hidden(member):
-        row.anonymous, row.next_value, row.updated_at = True, _CLEARED, now
+        row.next_value, row.updated_at = _CLEARED, now
         db.flush()
         voting.hold(db, blend)
         return False
@@ -206,7 +206,7 @@ def publish(db: Session, blend: Blend) -> list[str]:
             continue
         if row.next_value is not None:
             row.value, row.next_value = row.next_value, None
-        row.held = False
+        row.held, row.anonymous = False, True
     db.flush()
     return sorted({row.recording_key for row in rows})
 
@@ -339,7 +339,8 @@ def own(db: Session, blend: Blend, member_id: uuid.UUID, keys: Iterable[str]) ->
         mine = out[also[row.recording_key]]
         value = row.next_value or row.value
         mine[row.aspect] = None if value == _CLEARED else value
-        mine["anonymous"] = mine["anonymous"] or (row.anonymous and value != _CLEARED)
+        hides = row.anonymous or row.next_value is not None
+        mine["anonymous"] = mine["anonymous"] or (hides and value != _CLEARED)
         mine["pending"] = mine["pending"] or row.held or row.next_value is not None
     return {key: out[stands[key]] for key in asked}
 
