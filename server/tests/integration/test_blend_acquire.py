@@ -92,6 +92,58 @@ def test_two_blends_wanting_one_recording_make_one_request(
     assert _status(db, lib["found"]) == _status(db, lib["found_too"]) == "requested"
 
 
+def test_asking_twice_makes_one_request(
+    lib: dict[str, Any], db: Session, fake: FakeProvider, dispatched: list[Any]
+) -> None:
+    """As a workflow that runs twice does: while it's on its way, and once it's there."""
+    _source(fake)
+    blend, found, lea = lib["blend"], lib["found"], lib["lea"]
+    first = acquire.request(db, blend, found, lea)
+    db.commit()
+    missing = db.scalar(select(MissingRecording))
+    assert missing is not None and found.missing_recording_id == missing.id
+    again = acquire.request(db, blend, found, lea)
+    db.commit()
+    assert (first.state, again.state) == ("requested", "already_requested") and first.id == again.id
+    run_jobs(db)
+    db.expire_all()
+    there = acquire.request(db, blend, found, lea)  # imported, and no worker looked yet
+    db.commit()
+    track = db.scalar(select(Track).where(Track.title == "Mirage"))
+    assert track is not None and (there.state, there.id) == ("in_library", track.id)
+    assert found.resolved_track_id == track.id and _count(db, DownloadJob) == 1
+
+
+def test_the_same_recording_from_another_provider(
+    lib: dict[str, Any], db: Session, fake: FakeProvider, dispatched: list[Any]
+) -> None:
+    """Two entries with one ISRC are one missing recording: each discovery finds it, and the track when it comes."""
+    _source(fake)
+    third = h.make_blend(db, lib["max"], lib["sam"], name="Third")
+    entry = lh.new_recording(db, "Mirage (Remastered)", isrc="USRC17607839")
+    twin, beside = lh.discovery(db, third, entry), lh.discovery(db, lib["other"], entry)
+    acquire.request(db, lib["blend"], lib["found"], lib["lea"])
+    second = acquire.request(db, third, twin, lib["max"])
+    db.commit()
+    assert (
+        second.state == "already_requested" and _count(db, MissingRecording) == _count(db, DownloadJob) == 1
+    )
+    assert twin.missing_recording_id == lib["found"].missing_recording_id
+    ids, pair = [lib["found"].id, twin.id], [lib["found_too"].id, beside.id]
+    run_jobs(db)
+    db.expire_all()
+    acquire.resolve_arrivals(db, imported=True)
+    db.commit()
+    db.expire_all()
+    track = db.scalar(select(Track).where(Track.title == "Mirage"))
+    assert track is not None
+    rows = [db.get(BlendDiscovery, i) for i in ids]
+    assert [(r.status, r.resolved_track_id) for r in rows if r] == [("available", track.id)] * 2
+    # one Blend had discovered both entries: that's one discovery now
+    both = db.scalars(select(BlendDiscovery).where(BlendDiscovery.id.in_(pair)))
+    assert [(r.status, r.recording_key) for r in both] == [("available", f"t:{track.id}")]
+
+
 def test_without_the_permission_it_goes_on_ones_wishlist(
     lib: dict[str, Any], db: Session, fake: FakeProvider
 ) -> None:
@@ -135,6 +187,7 @@ def test_what_is_there_already_is_not_requested(lib: dict[str, Any], db: Session
     db.commit()
     answer = acquire.request(db, lib["blend"], lib["found"], lib["lea"])
     assert answer.state == "in_library" and answer.id == track.id
+    assert lib["found"].resolved_track_id == track.id  # known from now on, before a worker has looked
     assert _count(db, DownloadJob) == 0 and fake.searches == []
 
 

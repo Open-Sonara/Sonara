@@ -25,7 +25,10 @@ as Sonara's own forms and creates something you then own and can change:
 * ``backup_policy`` — a Sonara Vault backup policy (``content`` is a portable policy,
   ``services/vault/policies_templates.py``: its rules and what kind of destinations it needs, never destinations,
   libraries, keys or credentials), created switched off and marked for review, its destinations chosen then; needs
-  ``vault.manage``.
+  ``vault.manage``;
+* ``blend_artwork`` — a design for the covers of Sonara Blends (``content`` is a portable design,
+  ``services/blend/cover.py``: layout, pictures, colors and the name; no code, SVG or addresses), kept with your
+  designs for you to choose in a Blend; needs ``blend.use``.
 
 Nothing in a template runs code, and nothing is applied without a person asking.
 """
@@ -37,17 +40,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Forbidden, ValidationFailed
+from sonara.core.errors import BlendsDisabled, Forbidden, ValidationFailed
 from sonara.models import User
 from sonara.services.modules import manifest as mf
 
 KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-         "collection", "quality_profile", "migration_plan", "backup_policy")  # fmt: skip
+         "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork")  # fmt: skip
 PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
                "organization": "system.manage", "inbox_rules": "system.manage", "workflow": "flow.use",
                "collection_profile": "collections.use", "collection": "collections.use",
                "quality_profile": "quality.use", "migration_plan": "migration.use",
-               "backup_policy": "vault.manage"}  # fmt: skip
+               "backup_policy": "vault.manage", "blend_artwork": "blend.use"}  # fmt: skip
 
 
 class TemplateManifest(BaseModel):
@@ -56,7 +59,7 @@ class TemplateManifest(BaseModel):
     id: str = Field(max_length=64)
     type: Literal["template"] = "template"
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-                  "collection", "quality_profile", "migration_plan", "backup_policy"]  # fmt: skip
+                  "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork"]  # fmt: skip
     name: str = Field(min_length=1, max_length=100)
     version: str = Field(max_length=32)
     author: str = Field(default="", max_length=200)
@@ -130,6 +133,10 @@ def validate(data: Any) -> TemplateManifest:
         from sonara.services.vault import policies_templates
 
         policies_templates.parse_portable(manifest.content)  # a portable backup policy this server reads
+    elif manifest.kind == "blend_artwork":
+        from sonara.services.blend import cover
+
+        cover.parse(manifest.content)  # a cover design this server reads
     return manifest
 
 
@@ -190,6 +197,14 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
         demo.refuse(user, "vault")
         policy, review = policies_templates.import_portable(db, user, content, origin="template", name=title)
         return {"kind": "backup_policy", "policy_id": str(policy.id), "name": policy.name, "review": review}
+    if manifest.kind == "blend_artwork":
+        from sonara.services.blend import artwork
+        from sonara.services.blend import config as blend_config
+
+        if not blend_config.enabled(db):
+            raise BlendsDisabled("Sonara Blend is turned off on this server.")
+        design = artwork.save_design(db, user, content, name=title, ref=manifest.id)
+        return {"kind": "blend_artwork", "design_id": str(design.id), "name": design.name}
     if manifest.kind == "layout":
         from sonara.services import workspace
 

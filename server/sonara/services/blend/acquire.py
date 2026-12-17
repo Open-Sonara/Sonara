@@ -105,22 +105,30 @@ class Requested:
 
 def request(db: Session, blend: Blend, discovery: BlendDiscovery, user: User) -> Requested:
     """Ask for a discovery that isn't in the library (someone without ``acquisition.request`` gets a wishlist entry). A
-    source that isn't allowed, or a limit of the person's, raises as it does everywhere else."""
+    source that isn't allowed, or a limit of the person's, raises as it does everywhere else.
+
+    Asking again (a workflow may run twice) makes no second request: the discovery remembers the missing recording, and
+    its track as soon as one is known."""
     seen = items.resolve_one(db, user, blend, EntryRow.of(discovery), people=People())
     if seen is None:
         raise NotFound("This discovery doesn't exist.")
-    if seen.track is not None:
-        return Requested("in_library", seen.track.id, "It's in your library.")
     external = (
         db.get(ExternalRecording, discovery.external_recording_id)
         if discovery.external_recording_id
         else None
     )
+    if seen.track is not None:
+        if external is not None and external.local_track_id == seen.track.id:
+            _known(db, discovery, seen.track.id)
+        return Requested("in_library", seen.track.id, "It's in your library.")
     if external is None:
         return _wish_by_title(db, discovery, user)
     missing = _missing(db, external)
+    discovery.missing_recording_id = missing.id
     answer = _ask(db, user, missing)
     found = _state(db, user, missing, answer)
+    if found.state == "in_library" and found.id is not None:
+        _known(db, discovery, found.id)
     if (
         found.state in ("requested", "already_requested")
         and discovery.status == "new"
@@ -129,6 +137,15 @@ def request(db: Session, blend: Blend, discovery: BlendDiscovery, user: User) ->
         discovery.status = "requested"
         db.flush()
     return found
+
+
+def _known(db: Session, discovery: BlendDiscovery, track_id: uuid.UUID) -> None:
+    """The discovery turned out to be in the library: it says so from now on, and a worker does the rest (its key, what it
+    is in other Blends, telling people: :func:`resolve_arrivals`)."""
+    if discovery.resolved_track_id is None and keys.track_id(discovery.recording_key) is None:
+        discovery.resolved_track_id = track_id
+        db.flush()
+        dispatch.enqueue_after_commit(db, TASK, queue="blend")
 
 
 def _missing(db: Session, external: ExternalRecording) -> MissingRecording:
@@ -315,8 +332,15 @@ def _found(db: Session, limit: int) -> dict[uuid.UUID, uuid.UUID]:
         )
         .limit(limit)
     )
+    by_request = (  # asked for as the same recording from another provider (one ISRC, two entries)
+        select(BlendDiscovery.external_recording_id, MissingRecording.resolved_track_id)
+        .join(MissingRecording, MissingRecording.id == BlendDiscovery.missing_recording_id)
+        .join(Track, Track.id == MissingRecording.resolved_track_id)
+        .where(BlendDiscovery.recording_key.startswith("x:"), MissingRecording.status == "completed", here)
+        .limit(limit)
+    )
     out: dict[uuid.UUID, uuid.UUID] = {}
-    for query in (by_wishlist, by_collections):
+    for query in (by_wishlist, by_collections, by_request):
         for external_id, track_id in db.execute(query):
             if external_id is not None and track_id is not None:
                 out.setdefault(external_id, track_id)
@@ -579,9 +603,15 @@ def alternatives(db: Session, blend: Blend, user: User, key: str) -> Alternative
     for track_id, slugs in versions.active_types(db, wanted).items():
         out.versions[track_id] = [{"id": s, "label": names_of.get(s, s)} for s in slugs]
     if external is not None:
+        asked = select(BlendDiscovery.missing_recording_id).where(
+            BlendDiscovery.blend_id == blend.id, BlendDiscovery.recording_key == key,
+            BlendDiscovery.missing_recording_id.is_not(None))  # fmt: skip
         out.missing = db.scalar(
             select(MissingRecording)
-            .where(MissingRecording.external_recording_id == external.id, missing._visible(user))
+            .where(
+                or_(MissingRecording.external_recording_id == external.id, MissingRecording.id.in_(asked)),
+                missing._visible(user),
+            )
             .limit(1)
         )
     return out

@@ -4,7 +4,7 @@ missing music and covers. Answers are objects built in the router: what a person
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StrictBool, model_validator
 
@@ -14,6 +14,7 @@ from sonara.services.blend.library import ROLES
 __all__ = [
     "ArtworkIn",
     "BlendCollectionIn",
+    "BlendDesignIn",
     "BlendSaveIn",
     "KeysIn",
     "WatchlistIn",
@@ -76,9 +77,17 @@ class WatchlistIn(Body):
 
 class ArtworkIn(Body):
     """Any of them. ``mode``: ``auto`` (the mosaic), ``generated`` (``layout``) or ``template`` (``design_id``: one of
-    your designs, which the Blend gets a copy of; without it the design it has)."""
+    your designs, which the Blend gets a copy of; without it the design it has). ``show_title``: the Blend's name on the
+    cover."""
 
     mode: Literal["auto", "generated", "template"] | None = None
     layout: Literal["mosaic", "initials", "artists", "gradient"] | None = None
     show_title: StrictBool | None = None
     design_id: uuid.UUID | None = None
+
+
+class BlendDesignIn(Body):
+    """A cover design file (``format`` ``sonara.blend_artwork``), as templates of the kind ``blend_artwork`` hold it."""
+
+    content: dict[str, Any]
+    name: str | None = Field(default=None, min_length=1, max_length=100)

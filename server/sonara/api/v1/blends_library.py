@@ -9,27 +9,47 @@ is never in an answer.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Query
+from fastapi import File, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.api.blend_common import DEFAULT, BlendUser, Cursor, Limit, blends_router, refuse_demo, tracks_out
+from sonara.api.blend_common import (
+    DEFAULT,
+    BlendUser,
+    Cursor,
+    Limit,
+    blends_router,
+    job_out,
+    obj,
+    refuse_demo,
+    tracks_out,
+)
 from sonara.api.deps import DB, Limiter
-from sonara.core.errors import BadRequest, Conflict, NotFound
+from sonara.core.errors import BadRequest, Conflict, NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.core.ratelimit import Limit as RateLimit
 from sonara.core.ratelimit import RateLimiter
 from sonara.models import Blend, BlendDiscovery, MissingRecording, User
-from sonara.schemas.blend_library import BlendCollectionIn, BlendSaveIn, KeysIn, WatchlistIn
-from sonara.services import audit
-from sonara.services.blend import access, acquire, library
+from sonara.schemas.blend import BlendJobOut
+from sonara.schemas.blend_library import (
+    ArtworkIn,
+    BlendCollectionIn,
+    BlendDesignIn,
+    BlendSaveIn,
+    KeysIn,
+    WatchlistIn,
+)
+from sonara.schemas.library import artwork_url
+from sonara.services import audit, demo
+from sonara.services.blend import access, acquire, artwork, config, jobs, library, service
 from sonara.services.blend.access import Access
 from sonara.services.blend.library import Linked
 from sonara.services.collections import access as collection_access
 from sonara.services.collections import service as collections
 from sonara.services.collections.base import settings as collection_settings
+from sonara.services.library import artwork as images
 
 router = blends_router()
 
@@ -391,3 +411,96 @@ def blends_alternatives(
         "items": shown["items"],
         "missing": None if missing is None else {"id": str(missing.id), "status": missing.status},
     }
+
+
+# --- the cover --------------------------------------------------------------------------------------------------------
+
+
+@router.get("/artwork/designs")
+def blends_designs(db: DB, user: BlendUser) -> dict[str, Any]:
+    """Your cover designs. ``content`` is the design as a file, the way a ``blend_artwork`` template holds it."""
+    return {"items": [obj(artwork.design_out(row)) for row in artwork.designs(db, user)]}
+
+
+@router.post("/artwork/designs", status_code=201)
+def blends_designs_add(body: BlendDesignIn, db: DB, user: BlendUser, limiter: Limiter) -> dict[str, Any]:
+    """Keep a design from a file, to use in your Blends."""
+    _limit_changes(limiter, user)
+    return obj(artwork.design_out(artwork.save_design(db, user, body.content, name=body.name)))
+
+
+@router.delete("/artwork/designs/{design_id}")
+def blends_designs_delete(design_id: uuid.UUID, db: DB, user: BlendUser) -> dict[str, bool]:
+    """Blends that use it keep their copy."""
+    artwork.delete_design(db, user, design_id)
+    return {"deleted": True}
+
+
+def _cover_out(db: Session, blend: Blend, granted: Access) -> dict[str, Any]:
+    """``cover_urls``: for the mosaic, the covers the person asking may see, when there is no picture."""
+    mosaic = service.cover_artwork_ids(db, [blend]).get(blend.id, []) if blend.artwork_id is None else []
+    return {
+        **artwork.state(db, blend),
+        "artwork_url": artwork_url(blend.artwork_id),
+        "cover_urls": [artwork_url(i) for i in mosaic],
+        "can_change": granted.configure,
+    }
+
+
+def _audit_cover(db: Session, user: User, blend: Blend) -> None:
+    _audit(db, "blend.cover", user, blend, {"mode": config.load(blend).artwork.mode})
+
+
+@router.get("/{blend_id}/artwork")
+def blends_artwork(blend_id: uuid.UUID, db: DB, user: BlendUser) -> dict[str, Any]:
+    """The Blend's cover: what kind it is, and whether it's being drawn."""
+    blend, granted = access.get_blend(db, user, blend_id, "view")
+    return _cover_out(db, blend, granted)
+
+
+@router.put("/{blend_id}/artwork")
+def blends_artwork_choose(blend_id: uuid.UUID, body: ArtworkIn, db: DB, user: BlendUser) -> dict[str, Any]:
+    """Choose the mosaic, a layout or one of your designs. A cover that has to be drawn is ready a moment later."""
+    blend, granted = access.get_blend(db, user, blend_id, "configure", lock=True)
+    artwork.choose(db, blend, actor=user, granted=granted, mode=body.mode, layout=body.layout,
+                   show_title=body.show_title, design_id=body.design_id)  # fmt: skip
+    if body.model_fields_set:
+        _audit_cover(db, user, blend)
+    return _cover_out(db, blend, granted)
+
+
+@router.post("/{blend_id}/artwork")
+def blends_artwork_upload(
+    blend_id: uuid.UUID, db: DB, user: BlendUser, limiter: Limiter, file: Annotated[UploadFile, File()]
+) -> dict[str, Any]:
+    """Use a picture of your own (JPEG, PNG, WebP or GIF, at most 20 MB). It's shown until you choose something else."""
+    demo.refuse(user, "uploads")
+    blend, granted = access.get_blend(db, user, blend_id, "configure", lock=True)
+    _limit_changes(limiter, user)
+    data = file.file.read(images.MAX_IMAGE_BYTES + 1)
+    if len(data) > images.MAX_IMAGE_BYTES:
+        raise ValidationFailed({"file": [f"Pictures up to {images.MAX_IMAGE_BYTES // (1024 * 1024)} MB."]})
+    artwork.upload(db, blend, data, actor=user, granted=granted)
+    _audit_cover(db, user, blend)
+    return _cover_out(db, blend, granted)
+
+
+@router.delete("/{blend_id}/artwork")
+def blends_artwork_reset(blend_id: uuid.UUID, db: DB, user: BlendUser) -> dict[str, Any]:
+    """Go back to the mosaic. An uploaded picture is deleted."""
+    blend, granted = access.get_blend(db, user, blend_id, "configure", lock=True)
+    artwork.choose(db, blend, actor=user, granted=granted, mode="auto")
+    _audit_cover(db, user, blend)
+    return _cover_out(db, blend, granted)
+
+
+@router.post("/{blend_id}/artwork/refresh", status_code=202, response_model=BlendJobOut)
+def blends_artwork_refresh(blend_id: uuid.UUID, db: DB, user: BlendUser, limiter: Limiter) -> BlendJobOut:
+    """Draw the cover again now (it happens by itself when the Blend changes)."""
+    blend, granted = access.get_blend(db, user, blend_id, "configure", lock=True)
+    _limit_changes(limiter, user)
+    job = artwork.refresh(db, blend, force=True)
+    if job is None:
+        raise Conflict("This cover isn't drawn by Sonara. Choose a layout or a design first.",
+                       details={"reason": "not_drawn"})  # fmt: skip
+    return job_out(jobs.visible(db, user, job.id), user, granted)

@@ -236,6 +236,9 @@ def create(
     _check_owned(db, user, limits)
     chosen = config.apply(config.defaults(type_, limits), dict(settings or {}))
     config.check(db, chosen, type_=type_, expires_at=expires_at, now=now)
+    from sonara.services.blend import artwork
+
+    artwork.check(db, None, chosen.artwork)
     blend = Blend(
         name=clean_name(name),
         description=description.strip()[:2000],
@@ -322,6 +325,10 @@ def update_settings(
         elif "expires_at" not in touched:  # an end that has passed meanwhile isn't this change's problem
             touched.discard("expires_at")
         config.check(db, after, type_=type_, expires_at=expires_at, now=now, only=touched)
+    if "artwork" in changed:
+        from sonara.services.blend import artwork
+
+        artwork.check(db, blend, after.artwork)
     if "type" in changed and type_ == "duo":
         there = participant_counts(db, [blend.id])[blend.id]["participants"]
         if there > 2:

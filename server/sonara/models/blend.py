@@ -555,6 +555,8 @@ class BlendDiscovery(UUIDPrimaryKey, RecordingColumns, Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="new")
     first_shown_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     resolved_track_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # missing_recordings: what somebody asked for (migration 0100; no foreign key, like the track)
+    missing_recording_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     everyone_liked_at: Mapped[datetime | None]
 
     __table_args__ = (
@@ -750,6 +752,27 @@ class BlendCollection(Base):
         CheckConstraint(_in("role", COLLECTION_ROLES), name="role"),
         Index("ix_blend_collections_collection", "collection_id"),
     )
+
+
+class BlendArtworkDesign(UUIDPrimaryKey, CreatedAt, Base):
+    """A design for covers (``services/blend/cover.py``): one a person keeps for their Blends (``user_id``), or the copy a
+    Blend is drawn by (``blend_id``, at most one). ``ref`` is the id of the template it came from."""
+
+    __tablename__ = "blend_artwork_designs"
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    blend_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("blends.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    design: Mapped[dict[str, Any]] = _jsonb()
+    ref: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (
+        CheckConstraint("(user_id IS NULL) <> (blend_id IS NULL)", name="belongs"),
+        Index("ix_blend_artwork_designs_user", "user_id", postgresql_where=text("user_id IS NOT NULL")),
+        Index("uq_blend_artwork_designs_blend", "blend_id", unique=True,
+              postgresql_where=text("blend_id IS NOT NULL")),
+    )  # fmt: skip
 
 
 # --- jobs -----------------------------------------------------------------------------------------------------------

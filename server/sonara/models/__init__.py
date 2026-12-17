@@ -16,6 +16,7 @@ from sonara.models.accounts import (
 from sonara.models.acquisition import AcquisitionSource, DownloadJob
 from sonara.models.blend import (
     Blend,
+    BlendArtworkDesign,
     BlendChallenge,
     BlendChallengePlay,
     BlendCollection,
@@ -320,6 +321,7 @@ __all__ = [
     "AuthSession",
     "BackupRecord",
     "Blend",
+    "BlendArtworkDesign",
     "BlendChallenge",
     "BlendChallengePlay",
     "BlendCollection",
