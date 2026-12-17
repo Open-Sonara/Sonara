@@ -5,6 +5,7 @@ is drawn from what: ``unit/test_blend_cover.py``."""
 
 from __future__ import annotations
 
+import base64
 import io
 import uuid
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, ValidationFailed
@@ -48,7 +49,10 @@ from sonara.services.modules import registry as module_registry
 from sonara.services.vault import recovery_mode, recycle
 from tests import blend_helpers as h
 from tests import blend_library_helpers as lh
+from tests.blend_automation_helpers import FakeBlendModule, blender, choose, extension, install
 from tests.helpers import ApiClient, login
+
+__all__ = ["blender"]
 
 pytestmark = pytest.mark.integration
 
@@ -550,41 +554,63 @@ def test_applying_a_design_template_needs_blend(
 # --- modules ----------------------------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def allowing(db: Session, blend: Blend, people: dict[str, User]) -> None:
+    """Everyone allows extensions and has a taste of their own: a module is asked about them."""
+    rock = h.genre(db, "Rock")
+    for user in people.values():
+        h.share(db, blend, user, modules=True)
+        h.store_profile(db, user, h.make_profile(genres={rock: 1}))
+
+
 def test_a_module_draws_it_or_sonara_does(
-    db: Session, blend: Blend, people: dict[str, User], dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
+    db: Session,
+    blend: Blend,
+    people: dict[str, User],
+    songs: list[Track],
+    dispatched: list[Any],
+    blender: FakeBlendModule,
+    allowing: None,
 ) -> None:
-    asked: list[Any] = []
-    answer = extensions.Answer("cover", "Painter", data=_png((250, 250, 0), (300, 300)))
-
-    def run(db: Session, blend: Blend, kind: str, payload: Any) -> list[extensions.Answer]:
-        # a module may take its time: nothing is written or locked meanwhile (extensions.run refuses it)
-        assert db.scalar(text("SELECT pg_current_xact_id_if_assigned()::text")) is None
-        asked.append((kind, dict(payload)))
-        return [answer]
-
-    monkeypatch.setattr(extensions, "run", run)
+    """Through the real ``extensions.run``, a module over HTTP: its picture, or Sonara's own when it fails, and the job
+    says so. Only a cover extension makes the cover drawn again with each playlist, and a design is drawn as it is."""
+    install(db, extension("artwork", "cover"), extension("strategy", "rank"))
+    blender.answers["cover"] = {"png": base64.b64encode(_png((250, 250, 0), (300, 300))).decode()}
     _choose(db, blend, people["ana"], mode="generated")
-    assert _draw(db, dispatched) == ["completed"] and asked == []  # none chosen: no module is asked
-    blend.rules = {**blend.rules, "extensions": [{"module_id": "painter", "key": "cover", "config": {}}]}
-    db.flush()
+    assert _draw(db, dispatched) == ["completed"] and blender.calls == []  # none chosen: no module is asked
+    first = _drawn(db, blend).id
+    # a strategy draws no covers: the cover stays as it is, also with the next playlist of the same music
+    choose(db, blend, "rank")
+    signals.send(db, blend, "updated", fields=("rules",))
+    h.snapshot(db, blend, [h.entry(s) for s in songs])
+    signals.send(db, blend, "playlist_changed", snapshot_id=blend.current_snapshot_id)
+    assert _draw(db, dispatched) == [] and _drawn(db, blend).id == first and blender.calls == []
+    choose(db, blend, "rank", "cover")
     signals.send(db, blend, "updated", fields=("rules",))
     assert _draw(db, dispatched) == ["completed"]
-    assert asked[0][0] == "artwork" and set(asked[0][1]) == {"size", "colors"}  # no names, no titles
+    (call,) = blender.calls
+    assert (
+        call["path"] == f"/sonara/v1/blend/cover/{extensions.BLEND_KINDS['artwork']}" and call["user"] is None
+    )
+    assert call["body"]["size"] == cover.SIZE and len(call["body"]["participants"]) == 3
+    assert not any(
+        name in call["raw"] for name in ("Ana", "Ben", "Cleo", "Road trip", "Red")
+    )  # no names, no titles
     assert (_drawn(db, blend).width, _drawn(db, blend).height) == (300, 300)
-    # it fails: Sonara's own, and the job says so
-    answer = extensions.Answer("cover", "Painter", warning="module_failed:cover")
+    # with the next playlist it fails: Sonara's own, and the job says so
+    blender.answers["cover"] = 500
     h.snapshot(db, blend, [h.entry(h.song(db, "Else"))])
     signals.send(db, blend, "generated", job_id=None, snapshot_id=blend.current_snapshot_id)
     assert _draw(db, dispatched) == ["completed"] and _drawn(db, blend).width == cover.SIZE
+    assert len(blender.calls) == 2
     last = db.scalar(
         select(BlendJob).where(BlendJob.kind == "artwork").order_by(BlendJob.created_at.desc()).limit(1)
     )
     assert last is not None and last.result["warnings"] == ["module_failed:cover"]
     # a design somebody chose is drawn as it is
-    before = len(asked)
     _choose(db, blend, people["ana"],
             design_id=artwork.save_design(db, people["ana"], _manifest()["content"]).id)  # fmt: skip
-    assert _draw(db, dispatched) == ["completed"] and len(asked) == before
+    assert _draw(db, dispatched) == ["completed"] and len(blender.calls) == 2
 
 
 # --- the Vault --------------------------------------------------------------------------------------------------------
