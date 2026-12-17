@@ -49,6 +49,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     "revisions and recovery points, and request library restores.",
     "vault.manage": "Manage backup policies, destinations, encryption keys, recovery points, retention, verification, "
     "restore tests, protection rules and permanent deletion (Sonara Vault).",
+    "blend.use": "Create and run Blends and invite people to them (Sonara Blend).",
 }
 
 _ALL = tuple(PERMISSIONS)
@@ -74,6 +75,7 @@ _LIBRARY_MANAGER = (
     "subsonic.use",
     "vault.use",
     "vault.restore",
+    "blend.use",
 )
 _USER = (
     "library.view",
@@ -86,6 +88,7 @@ _USER = (
     "migration.use",
     "subsonic.use",
     "vault.use",
+    "blend.use",
 )
 _RESTRICTED = ("library.view", "library.stream")
 

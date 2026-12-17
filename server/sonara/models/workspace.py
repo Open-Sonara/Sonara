@@ -18,9 +18,9 @@ class UserSidebarItem(Base):
     """One entry of someone's library sidebar that has a custom position, was added as a shortcut, or hidden.
 
     ``item_key`` names the entry: ``liked``, ``wishlist``, ``playlist:<id>``, ``folder:<id>``, ``album:<id>``,
-    ``artist:<id>``, ``genre:<id>``, ``page:<destination>`` or ``module:<module>:<destination>``. Playlists,
-    saved albums and followed artists are in the library anyway; genres, pages and module destinations only
-    when added (``added``).
+    ``artist:<id>``, ``genre:<id>``, ``blend:<id>``, ``page:<destination>`` or
+    ``module:<module>:<destination>``. Playlists, Blends, saved albums and followed artists are in the library
+    anyway; genres, pages and module destinations only when added (``added``).
     """
 
     __tablename__ = "user_sidebar_items"
@@ -30,7 +30,16 @@ class UserSidebarItem(Base):
     position: Mapped[str | None] = mapped_column(OrderKey)
     added: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # Phase 42: the folder a Blend was put in (playlists and folders keep their own column). Deleting the folder
+    # brings it back to the top level.
+    folder_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("playlist_folders.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_user_sidebar_items_folder", "folder_id", postgresql_where=text("folder_id IS NOT NULL")),
+    )
 
 
 class UserPinnedCollection(Base):

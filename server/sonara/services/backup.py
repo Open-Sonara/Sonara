@@ -110,6 +110,10 @@ TRANSIENT_TABLES: dict[str, str] = {
     "their rows would name databases a restored server doesn't have.",
     "timemachine_jobs": "Time Machine's own job queue: restoring it would run old analyses again (the hourly tick "
     "queues what the restored history needs).",
+    "blend_jobs": "Sonara Blend's own job queue: restoring it would run old generations again (the tick queues what the "
+    "restored Blends need).",
+    "blend_taste_profiles": "People's taste profiles for Blends: worked out again from their listening, under what they "
+    "agree to now.",
 }
 
 

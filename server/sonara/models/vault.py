@@ -105,10 +105,10 @@ REVISION_ENTITIES = ("playlist", "smart_playlist", "playlist_folder", "flow_work
 REVISION_SOURCES = ("user", "system", "flow", "migration", "restore", "import")
 BIN_ENTITIES = ("track", "album", "artist", "audio_file", "playlist", "playlist_folder", "collection",
                 "collection_profile", "quality_profile", "flow_workflow", "tag", "genre", "followed_artist",
-                "source_subscription")  # fmt: skip
+                "source_subscription", "blend")  # fmt: skip
 BIN_STATES = ("trashed", "restored", "purged", "expired")
 DELETION_KINDS = ("user", "listening_history", "watch_data", "entity_purge", "track_purge", "file_purge",
-                  "timemachine_data")  # fmt: skip
+                  "timemachine_data", "blend_membership", "blend_data")  # fmt: skip
 
 ALERT_KINDS = ("backup_failed", "backup_overdue", "verification_failed", "verification_overdue", "restore_test_failed",
                "restore_test_overdue", "rpo_violated", "rto_violated", "destination_unavailable", "quota_reached",
