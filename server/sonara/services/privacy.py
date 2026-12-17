@@ -207,6 +207,13 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     )
     db.expunge_all()
 
+    # Sonara Blend (Phase 42): their memberships with their switches, what they agreed to and when, invitations, votes
+    # (also anonymous ones), notes, suggestions, exclusions, tracks they added and their stored taste
+    from sonara.services.blend import privacy as blend_privacy
+
+    yield ', "blends": ' + json.dumps(blend_privacy.export(db, user_id), ensure_ascii=False, default=str)
+    db.expunge_all()
+
     yield ', "track_statistics": ['
     first = True
     last_track: uuid.UUID | None = None
@@ -290,6 +297,9 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
 
 
 def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
+    from sonara.services.blend import (
+        privacy as blend_privacy,  # Phase 42: what Blends worked out from it goes too
+    )
     from sonara.services.discovery.smart import mark_dirty
     from sonara.services.vault import deletions
 
@@ -315,6 +325,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
         # imported play counts are listening history too ("delete all" leaves nothing to count)
         db.execute(delete(ImportedPlayStatistic).where(ImportedPlayStatistic.user_id == user.id))
         mark_dirty(db, owner_id=user.id)
+        blend_privacy.history_deleted(db, user.id)
         return int(getattr(result, "rowcount", 0) or 0)
     affected = set(
         db.scalars(
@@ -331,6 +342,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     if affected:
         rebuild_track_statistics(db, user.id, [t for t in affected if t is not None])
     mark_dirty(db, owner_id=user.id)
+    blend_privacy.history_deleted(db, user.id, since=since)
     return int(getattr(result, "rowcount", 0) or 0)
 
 

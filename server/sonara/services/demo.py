@@ -257,8 +257,27 @@ def remove(db: Session, user: User) -> None:
     if not is_guest(user):
         return
     db.execute(delete(RewindChallenge).where(RewindChallenge.created_by_id == user.id))
+    _leave_blends(db, [user])
     db.delete(user)
     db.flush()
+
+
+def _leave_blends(db: Session, guests: list[User]) -> None:
+    """Demo guests can't join a Blend (``blend_common.refuse_demo``). Should one be in a Blend all the same, it leaves
+    properly: a Blend never loses its owner or keeps someone's votes because an account was purged (Phase 42)."""
+    from sonara.models import BlendMember
+    from sonara.services.blend import members
+
+    inside = set(
+        db.scalars(
+            select(BlendMember.user_id).where(
+                BlendMember.user_id.in_([g.id for g in guests]), BlendMember.status == "active"
+            )
+        )
+    )
+    for guest in guests:
+        if guest.id in inside:
+            members.on_user_deleted(db, guest)
 
 
 def purge(db: Session, *, everyone: bool = False) -> int:
@@ -272,6 +291,7 @@ def purge(db: Session, *, everyone: bool = False) -> int:
     if guests:
         # what a guest made that would otherwise outlive it (created_by is set to null on delete)
         db.execute(delete(RewindChallenge).where(RewindChallenge.created_by_id.in_([g.id for g in guests])))
+        _leave_blends(db, guests)
     removed = 0
     for user in guests:
         db.delete(user)

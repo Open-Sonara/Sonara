@@ -296,6 +296,10 @@ def update_user(
             revoke = True
         user.is_active = is_active
         changes["is_active"] = is_active
+        db.flush()
+        from sonara.services.blend import members as blend_members
+
+        blend_members.on_account_switched(db, user)  # Phase 42: the playlists of their Blends follow
     if password is not None:
         validate_password(password, user.username)
         user.password_hash = hash_password(password)
@@ -354,6 +358,10 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
     from sonara.services.timemachine import images as timemachine_images
 
     timemachine_images.on_user_deleted(db, user.id)
+    # Phase 42: their Blends pass to someone else (or go when nobody can run them) and their memberships end
+    from sonara.services.blend import members as blend_members
+
+    blend_members.on_user_deleted(db, user)
     # Phase 40: a deletion record (so restoring an older backup doesn't bring the account back) and the person's own
     # recycle bin entries go with them
     from sonara.services.vault import deletions
