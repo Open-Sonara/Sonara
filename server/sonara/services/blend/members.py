@@ -7,6 +7,7 @@
   ``member_cleanup`` job runs it once more after every job that was already running has ended, because one of those may
   have read the person before they left and stored something about them afterwards.
 * :func:`succeed` finds the next owner when there is none left.
+* :func:`end` does all of it in the order it has to happen; leaving, removing and deleted accounts go through it.
 
 **Who may do what to whom** is decided here as well as in the routes, for the person acting (``actor``), so a workflow
 can't do more than its owner. Nobody changes someone else's switches: not the owner, not an administrator of the server.
@@ -59,6 +60,7 @@ __all__ = [
     "clear",
     "count",
     "drop_derived",
+    "end",
     "erase",
     "join",
     "leave",
@@ -287,21 +289,24 @@ def join(
 # --- the ways out ---------------------------------------------------------------------------------------------------
 
 
-def _out(
+def end(
     db: Session,
     blend: Blend,
     member: BlendMember,
     *,
-    status: str,
-    actor_id: uuid.UUID | None,
-    keep_playlist: bool,
-    remove_tracks: bool,
-    now: datetime,
+    status: str = "left",
+    actor_id: uuid.UUID | None = None,
+    keep_playlist: bool = True,
+    remove_tracks: bool = False,
+    now: datetime | None = None,
 ) -> None:
-    """The steps every way out takes, in this order: the kept playlist, what was theirs, what follows from it, the
-    playlist's refresh, their profile. An owner's Blend passes to someone else, or goes with them."""
+    """End a membership, whoever it is and whoever asks (no checks; the Blend's row is locked): the steps every way out
+    takes, in this order: the kept playlist, what was theirs, what follows from it, the playlist's refresh, their
+    profile. An owner's Blend passes to someone else, or goes with them. People use :func:`leave` and :func:`remove`; this
+    is for deleted accounts and for Sonara Vault, when an older backup brought a membership back that had ended."""
     from sonara.services.blend import curation, invitations, kept, taste
 
+    now = now or utcnow()
     owner = member.role == "owner"
     kept.release(db, member, remove=not keep_playlist)
     invitations.withdraw_from(db, blend, member, now=now)
@@ -352,8 +357,7 @@ def leave(
         raise BlendOwnerMustTransfer(
             "You own this Blend. Hand it over to someone or delete it before you leave."
         )
-    _out(db, blend, member, status="left", actor_id=member.user_id, keep_playlist=keep_playlist,
-         remove_tracks=remove_tracks, now=utcnow())  # fmt: skip
+    end(db, blend, member, actor_id=member.user_id, keep_playlist=keep_playlist, remove_tracks=remove_tracks)
 
 
 def remove(
@@ -372,8 +376,7 @@ def remove(
         guests.revoke(db, blend, member, actor=actor)
         return
     invitations.close_links(db, blend)
-    _out(db, blend, member, status="removed", actor_id=actor.id, keep_playlist=True, remove_tracks=remove_tracks,
-         now=utcnow())  # fmt: skip
+    end(db, blend, member, status="removed", actor_id=actor.id, remove_tracks=remove_tracks)
 
 
 def on_user_deleted(db: Session, user: User) -> None:
@@ -399,8 +402,7 @@ def on_user_deleted(db: Session, user: User) -> None:
             .execution_options(populate_existing=True)
         )
         if member is not None:
-            _out(db, blend, member, status="left", actor_id=user.id, keep_playlist=True, remove_tracks=False,
-                 now=now)  # fmt: skip
+            end(db, blend, member, actor_id=user.id, now=now)
 
 
 def on_account_switched(db: Session, user: User) -> None:

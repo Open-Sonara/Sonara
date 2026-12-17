@@ -202,6 +202,10 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
     ).all()
     if not rows:
         return
+    # the Blends first, in this order, like everything that changes what's stored in one
+    db.scalars(
+        select(Blend.id).where(Blend.id.in_([m.blend_id for m in rows])).order_by(Blend.id).with_for_update()
+    ).all()
     # days are in each person's or Blend's time zone: one more to be sure
     first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
     for member in rows:

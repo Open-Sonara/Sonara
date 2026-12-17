@@ -781,6 +781,34 @@ def test_anonymous_people_arent_named_in_the_audit_log(world: dict[str, Any], db
     assert "sharing" not in text and "anonym" not in text
 
 
+def test_what_is_announced_names_nobody(
+    world: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over the WebSocket and to modules: people in the Blend hear that someone came or went, the invited person that
+    there's an invitation, and nobody else anything."""
+    cleo, url = world["api"]["cleo"], world["url"]
+    inside, hers = {world["ana"].id, world["ben"].id}, world["cleo"].id
+    with h.recorded_events(monkeypatch) as seen:
+        ok(_invite(world, "cleo"), 201)
+        assert [(to, kind) for to, kind, _ in seen.realtime] == [([hers], "blend.invitation.updated")]
+        assert seen.hooks == []
+        ok(_join(cleo, url, choices=choices(anonymous=True)))
+        ok(cleo.put(f"{url}/privacy", json={**choices(anonymous=True, history=False), "consent_version": 1}))
+        ok(cleo.post(f"{url}/leave"), 204)
+        ok(_invite(world, "dan"), 201)
+        ok(world["api"]["ana"].delete(f"{url}/members/{h.member(db, world['blend'], world['ben']).id}"), 204)
+    kinds = [kind for _, kind, _ in seen.realtime]
+    assert kinds.count("blend.member.joined") == 1 and kinds.count("blend.member.left") == 2
+    assert "blend.updated" in kinds  # what a change of someone's privacy looks like to the others
+    for to, kind, payload in seen.realtime:
+        assert set(to) <= inside | ({hers} if kind != "blend.invitation.updated" else {hers, world["dan"].id})
+        text = str(payload).lower()
+        assert str(hers) not in text and "cleo" not in text and "sharing" not in text and "anonym" not in text
+    assert {name for name, _, _ in seen.hooks} == {"blend.member_joined", "blend.member_left"}
+    for _, payload, to_user in seen.hooks:
+        assert to_user in inside | {hers} and str(hers) not in str(payload)
+
+
 def test_expired_invitations_are_tidied_up(world: dict[str, Any], db: Session) -> None:
     """The invited person's notification goes when their invitation runs out (the foundation's tick step)."""
     made = ok(_invite(world, "cleo", expires_in_hours=1), 201)["invitation"]["id"]
