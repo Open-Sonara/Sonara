@@ -11,7 +11,9 @@ rated themselves and how votes ended. Never ids, files, formats, how many tracks
 library, how many voted how, or a person. Tracks and artists are named by ``guests.ref``.
 
 **Votes.** Where guests may vote (``permissions.guest.vote``), a rating is also their like or dislike, and they can approve or
-reject what the Blend votes on. They don't veto and don't suggest.
+reject what the Blend votes on (not where the host decides). They don't veto and don't suggest. Votes go through
+``feedback.give`` like everyone's. A guest without a name sees what they said at once; for everybody else it counts from the
+next tick on, votes and ratings alike, and until then nothing says that something changed.
 """
 
 from __future__ import annotations
@@ -22,22 +24,24 @@ import html
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.text import plain_text
 from sonara.core.timeutil import utcnow
-from sonara.models import BlendEntry, BlendFeedback, BlendSuggestion, Genre
-from sonara.services.blend import generate, items, naming, service, signals, voting
-from sonara.services.blend.guests import Guest, artwork, is_address, ref, stored
+from sonara.models import BlendEntry, BlendSuggestion, Genre
+from sonara.services.blend import feedback, generate, items, naming, recordings, service, voting
+from sonara.services.blend.guests import Guest, artwork, is_address, rated, ref, stored
+from sonara.services.blend.recordings import Recording
 from sonara.services.blend.taste import exchange
-from sonara.services.blend.taste.document import GuestInput
+from sonara.services.blend.taste.document import GuestInput, GuestRating
 
 __all__ = [
     "Imported",
@@ -107,6 +111,8 @@ def _store(db: Session, guest: Guest, changes: Mapping[str, Any]) -> None:
         return
     guest.row.taste = after.model_dump(mode="json")
     db.flush()
+    if guest.unnamed:  # "taste" instead of "join" would tell that they had rated something
+        before = before.model_copy(update={"ratings": []})
     last = guest.blend.last_generated_at
     fresh = before.empty or last is None or last < guest.member.joined_at
     service.mark_dirty(db, [guest.blend.id], "join" if fresh else "taste")
@@ -154,8 +160,8 @@ def save(
         elif part == "profile":
             changes["document"] = None
         else:
-            changes["ratings"] = []
-            _forget_reactions(db, guest)
+            counted = feedback.take_all_back(db, guest.blend, guest.member, "reaction")
+            _keep_ratings(db, guest, lambda ratings: [], marked=counted)
     if changes:
         _store(db, guest, changes)
 
@@ -333,7 +339,7 @@ def playlist(db: Session, guest: Guest, *, after: int = 0, limit: int = 50) -> P
     more = after + limit < len(entries)
     return Playlist(
         _show(db, guest, entries[after : after + limit]),
-        {r.key: r.rating for r in stored(guest.row).ratings},
+        {r.key: r.rating for r in rated(guest.row)},
         after + limit if more else None,
     )
 
@@ -361,57 +367,45 @@ def rate(db: Session, guest: Guest, track_ref: str, rating: int | None) -> None:
     track = _pick(db, guest, generate.current(db, guest.blend), track_ref)
     if track is None:
         raise NotFound("This track isn't in the playlist anymore.")
-    before = stored(guest.row)
-    others = [r.model_dump() for r in before.ratings if r.key != track.key]
-    mine = [{"key": track.key, "rating": rating}] if rating is not None else []
-    after = GuestInput.model_validate({**before.model_dump(), "ratings": [*others[-(MAX_ROWS - 1) :], *mine]})
-    if after == before:
+    key = track.key
+    if {r.key: r.rating for r in rated(guest.row)}.get(key) == rating:
         return
-    guest.row.taste = after.model_dump(mode="json")
+    reaction = _REACTIONS.get(rating) if rating is not None and guest.can_vote else None
+    counted = feedback.give(db, guest.blend, guest.member, Recording.of(track.source), "reaction", reaction)
+
+    def change(ratings: list[GuestRating]) -> list[GuestRating]:
+        others = [r for r in ratings if r.key != key]
+        mine = [GuestRating(key=key, rating=rating)] if rating is not None else []
+        return [*others[-(MAX_ROWS - 1) :], *mine]
+
+    _keep_ratings(db, guest, change, marked=counted)
+
+
+_REACTIONS = {1: "dislike", 2: "dislike", 4: "like", 5: "love"}
+
+
+def _keep_ratings(
+    db: Session, guest: Guest, change: Callable[[list[GuestRating]], list[GuestRating]], *, marked: bool
+) -> None:
+    """Change the guest's ratings. Without a name they wait for the next tick, or a playlist made in the meantime would know
+    them (``guests.publish_ratings``). ``marked``: the Blend knows already that votes changed."""
+    row = guest.row
+    if guest.unnamed or row.next_ratings is not None:
+        row.next_ratings = [r.model_dump() for r in change(rated(row))]
+    if guest.unnamed:
+        db.flush()
+        voting.hold(db, guest.blend)
+        return
+    before = stored(row)
+    row.taste = before.model_copy(update={"ratings": change(before.ratings)}).model_dump(mode="json")
     db.flush()
-    if guest.can_vote:
-        _put(
-            db, guest, track, "reaction", {1: "dislike", 2: "dislike", 4: "like", 5: "love"}.get(rating or 0)
-        )
-    service.mark_dirty(db, [guest.blend.id], "taste" if before.empty else "feedback")
+    if before.empty:
+        service.mark_dirty(db, [guest.blend.id], "taste")
+    elif not marked:
+        service.mark_dirty(db, [guest.blend.id], "feedback")
 
 
 # --- votes ----------------------------------------------------------------------------------------------------------
-
-
-def _put(
-    db: Session, guest: Guest, track: Shown, aspect: Literal["reaction", "approval"], value: str | None
-) -> None:
-    """Store a guest's vote among the Blend's feedback, like everybody's (None: take it back)."""
-    row = db.scalar(
-        select(BlendFeedback).where(
-            BlendFeedback.blend_id == guest.blend.id, BlendFeedback.member_id == guest.member.id,
-            BlendFeedback.recording_key == track.key, BlendFeedback.aspect == aspect,
-        )
-    )  # fmt: skip
-    if (row.value if row is not None else None) == value:
-        return
-    if row is None:
-        source = track.source
-        db.add(BlendFeedback(
-            blend_id=guest.blend.id, member_id=guest.member.id, aspect=aspect, value=value, anonymous=guest.unnamed,
-            recording_key=track.key, track_id=source.track_id, external_recording_id=source.external_recording_id,
-            title=source.title, artist=source.artist, album=source.album, duration_ms=source.duration_ms,
-        ))  # fmt: skip
-    elif value is None:
-        db.delete(row)
-    else:
-        row.value, row.anonymous = value, guest.unnamed
-    db.flush()
-    signals.send(db, guest.blend, "feedback_changed", recording_key=track.key, anonymous=guest.unnamed)
-
-
-def _forget_reactions(db: Session, guest: Guest) -> None:
-    db.execute(
-        delete(BlendFeedback).where(
-            BlendFeedback.member_id == guest.member.id, BlendFeedback.aspect == "reaction"
-        )
-    )
 
 
 Outcome = Literal["open", "in", "out", "undecided"]
@@ -451,31 +445,30 @@ def _open_rows(db: Session, guest: Guest) -> list[BlendSuggestion | BlendEntry]:
 
 def votes(db: Session, guest: Guest) -> list[Vote]:
     """What this guest can vote on, and how what they voted on ended: outcomes only, never how many voted how, or who."""
-    if not guest.can_vote:
+    if not guest.can_decide:
         return []
-    mine = dict(
-        db.execute(
-            select(BlendFeedback.recording_key, BlendFeedback.value).where(
-                BlendFeedback.member_id == guest.member.id, BlendFeedback.aspect == "approval"
-            )
-        ).all()
-    )
+    said = feedback.own(db, guest.blend, guest.member.id)
+    mine = {key: str(it["approval"]) for key, it in said.items() if it["approval"] is not None}
     still_open = _show(db, guest, _open_rows(db, guest))
-    out = [Vote(t, mine.get(t.key), "open", _is_version(t)) for t in still_open]
+    stands = recordings.canonical(db, [t.key for t in still_open])
+    out = [Vote(t, mine.get(stands[t.key]), "open", _is_version(t)) for t in still_open]
     if mine:
         decided = db.scalars(
             select(BlendSuggestion)
             .where(BlendSuggestion.blend_id == guest.blend.id, BlendSuggestion.status.in_(list(_OUTCOMES)),
-                   BlendSuggestion.recording_key.in_(list(mine)),
+                   in_values(BlendSuggestion.recording_key, recordings.variants(db, mine)),
                    BlendSuggestion.decided_at >= guest.member.joined_at)
             .order_by(BlendSuggestion.decided_at.desc(), BlendSuggestion.id)
             .limit(50)
         ).all()  # fmt: skip
-        listed = {t.key for t in still_open}
-        for track in _show(db, guest, decided):
-            if track.key not in listed:  # the latest decision on a recording
-                listed.add(track.key)
-                out.append(Vote(track, mine[track.key], _OUTCOMES[track.source.status], _is_version(track)))
+        listed = set(stands.values())
+        ended = _show(db, guest, decided)
+        stands = recordings.canonical(db, [t.key for t in ended])
+        for track in ended:
+            key = stands[track.key]
+            if key not in listed:  # the latest decision on a recording
+                listed.add(key)
+                out.append(Vote(track, mine[key], _OUTCOMES[track.source.status], _is_version(track)))
     return out
 
 
@@ -485,10 +478,9 @@ def _is_version(track: Shown) -> bool:
 
 def vote(db: Session, guest: Guest, track_ref: str, value: Literal["approve", "reject"] | None) -> None:
     """Vote on something that is open (None: take the vote back)."""
-    if not guest.can_vote:
+    if not guest.can_decide:
         raise Conflict("Guests can't vote in this Blend.")
     track = _pick(db, guest, _open_rows(db, guest), track_ref)
     if track is None:
         raise NotFound("This vote is over.")
-    _put(db, guest, track, "approval", value)
-    service.mark_dirty(db, [guest.blend.id], "feedback")
+    feedback.give(db, guest.blend, guest.member, Recording.of(track.source), "approval", value)

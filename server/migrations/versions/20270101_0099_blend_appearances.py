@@ -8,7 +8,7 @@ started from a playlist
   playlist), like ``ix_listening_events_blend`` for plays started from the Blend itself.
 
 Revision ID: 0099
-Revises: 0093
+Revises: 0098
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0099"
-down_revision: str | None = "0093"
+down_revision: str | None = "0098"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

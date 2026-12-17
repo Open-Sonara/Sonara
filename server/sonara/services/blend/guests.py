@@ -48,11 +48,11 @@ from sonara.core.errors import (
 from sonara.core.security import hash_token, new_token
 from sonara.core.text import plain_text
 from sonara.core.timeutil import utcnow
-from sonara.models import Blend, BlendGuest, BlendInvitation, BlendMember, User
+from sonara.models import Blend, BlendFeedback, BlendGuest, BlendInvitation, BlendMember, User
 from sonara.services import audit, restrictions
-from sonara.services.blend import access, config, consent, members, service, signals, tick
+from sonara.services.blend import access, config, consent, feedback, members, service, signals, tick
 from sonara.services.blend.config import Sharing
-from sonara.services.blend.taste.document import GuestInput
+from sonara.services.blend.taste.document import GuestInput, GuestRating
 
 __all__ = [
     "Guest",
@@ -68,6 +68,8 @@ __all__ = [
     "leave",
     "open_links",
     "preview",
+    "publish_ratings",
+    "rated",
     "ref",
     "revoke",
     "revoke_link",
@@ -218,8 +220,8 @@ def get_member(db: Session, blend: Blend, member_id: uuid.UUID) -> BlendMember:
 
 def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None = None) -> None:
     """End a guest's access now (the Blend's row is locked): ``members.erase``, ``member_removed``,
-    ``mark_dirty("leave")``. (Guests whose time is over are ended by ``blend.tick``.) A guest who hadn't entered anything
-    changes nothing in the playlist, so nothing is marked for them."""
+    ``mark_dirty("leave")``. (Guests whose time is over are ended by ``blend.tick``.) A guest with a name who hadn't entered
+    anything changes nothing in the playlist, so nothing is marked for them."""
     if member.kind != "guest":
         raise ValueError("only a guest's access is revoked")
     if member.status == "active":
@@ -228,7 +230,11 @@ def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None
 
 def _end(db: Session, blend: Blend, member: BlendMember, status: str, *, actor: User | None = None) -> None:
     row = db.get(BlendGuest, member.id)
-    counted = row is not None and not stored(row).empty
+    said = select(BlendFeedback.id).where(BlendFeedback.member_id == member.id).limit(1)
+    counted = (
+        # for a guest without a name always: otherwise it would tell whether they had entered or rated anything
+        feedback.hidden(member) or (row is not None and not stored(row).empty) or db.scalar(said) is not None
+    )
     members.erase(db, blend, member, status=status)
     signals.send(
         db, blend, "member_removed" if status == "removed" else "member_left",
@@ -240,11 +246,39 @@ def _end(db: Session, blend: Blend, member: BlendMember, status: str, *, actor: 
 
 
 def stored(row: BlendGuest) -> GuestInput:
-    """What a guest entered (nothing when it can't be read anymore)."""
+    """What a guest entered, as it counts now (nothing when it can't be read anymore)."""
+    return _read(row.taste or {})
+
+
+def rated(row: BlendGuest) -> list[GuestRating]:
+    """A guest's ratings as they gave them, for themselves: also those that count with the next tick."""
+    return stored(row).ratings if row.next_ratings is None else _read({"ratings": row.next_ratings}).ratings
+
+
+def _read(values: dict[str, Any]) -> GuestInput:
     try:
-        return GuestInput.model_validate(row.taste or {})
+        return GuestInput.model_validate(values)
     except ValueError:
         return GuestInput()
+
+
+def publish_ratings(db: Session, blend: Blend) -> bool:
+    """Let what guests without a name rated count from now on (the tick; the Blend's row is locked). Whether anything
+    changed."""
+    rows = db.scalars(
+        select(BlendGuest)
+        .join(BlendMember, BlendMember.id == BlendGuest.member_id)
+        .where(BlendMember.blend_id == blend.id, BlendGuest.next_ratings.is_not(None))
+        .with_for_update(of=BlendGuest)
+    ).all()
+    changed = False
+    for row in rows:
+        before, ratings = stored(row), rated(row)
+        changed |= ratings != before.ratings
+        row.taste = before.model_copy(update={"ratings": ratings}).model_dump(mode="json")
+        row.next_ratings = None
+    db.flush()
+    return changed
 
 
 # --- the guest who is asking ----------------------------------------------------------------------------------------
@@ -267,7 +301,13 @@ class Guest:
 
     @property
     def can_vote(self) -> bool:
+        """Whether what they say counts: their ratings as likes and dislikes."""
         return self.settings.voting.enabled and access.allowed("guest", "vote", self.settings.permissions)
+
+    @property
+    def can_decide(self) -> bool:
+        """Whether they vote on what the Blend decides by vote."""
+        return _decide(self.settings)
 
     @property
     def unnamed(self) -> bool:
@@ -276,6 +316,12 @@ class Guest:
 
 
 Found = tuple[BlendGuest, BlendMember, Blend]
+
+
+def _decide(settings: config.BlendConfig) -> bool:
+    """Whether guests have a vote on suggestions and tracks (under the rule ``host`` only the host has)."""
+    voting = settings.voting
+    return voting.enabled and voting.rule != "host" and access.allowed("guest", "vote", settings.permissions)
 
 
 def find(db: Session, token: str | None) -> Found | None:
@@ -446,7 +492,7 @@ def preview(db: Session, token: str, *, now: datetime | None = None) -> Preview:
     asked = settings.sharing_request
     return Preview(
         ref=blend_ref(blend), name=blend.name, cover=cover(db, blend), until=_until(link, blend), full=full,
-        votes=settings.voting.enabled and access.allowed("guest", "vote", settings.permissions),
+        votes=_decide(settings),
         consent_version=blend.consent_version, attribution=asked.attribution, compatibility=asked.compatibility,
     )  # fmt: skip
 

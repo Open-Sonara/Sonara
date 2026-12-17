@@ -60,7 +60,7 @@ from sonara.schemas.blend_guests import (
     GuestVotesOut,
 )
 from sonara.services import audit
-from sonara.services.blend import access, config, guest_page, guests, naming
+from sonara.services.blend import access, config, feedback, guest_page, guests, naming
 from sonara.services.blend.guests import Found, Guest
 
 router = blends_router()
@@ -85,7 +85,8 @@ def blends_guests_list(blend_id: uuid.UUID, db: DB, user: BlendUser) -> GuestsOu
                 member_id=member.id, name=shown["name"], color=shown["color"], anonymous=member.anonymous,
                 joined_at=member.joined_at, expires_at=row.expires_at,
                 last_seen_on=row.last_seen_at.date() if row.last_seen_at and not member.anonymous else None,
-                added_music=None if member.anonymous else not guests.stored(row).empty,
+                # not for anyone whose name isn't shown: it would change in the moment their ratings begin to count
+                added_music=None if feedback.hidden(member) else not guests.stored(row).empty,
             )
         )  # fmt: skip
     return GuestsOut(
@@ -205,13 +206,14 @@ def _me(db: DB, guest: Guest) -> GuestMeOut:
                                 compatibility=bool(guest.member.sharing.get("compatibility")),
                                 anonymous=guest.member.anonymous),
         until=guest.row.expires_at,
-        can_vote=guest.can_vote,
+        can_vote=guest.can_decide,
         playlist_at=guest.blend.last_generated_at,
         music=GuestMusicOut(
             artists=[GuestArtistOut(name=a.name, ref=guest_page.artist_ref(guest, a.name, a.id)) for a in given.artists],
             genres=guest_page.genre_slugs(db, given.genres),
             answers=GuestAnswersOut(**given.answers.model_dump()),
-            list_tracks=len(given.tracks), profile=given.document is not None, ratings=len(given.ratings),
+            list_tracks=len(given.tracks), profile=given.document is not None,
+            ratings=len(guests.rated(guest.row)),
         ),
     )  # fmt: skip
 
@@ -318,7 +320,7 @@ def guest_rate(body: GuestRatingIn, db: DB, guest: Changing) -> Response:
 def guest_votes(db: DB, guest: Reading) -> GuestVotesOut:
     """What is being voted on, and how what you voted on ended."""
     return GuestVotesOut(
-        can_vote=guest.can_vote,
+        can_vote=guest.can_decide,
         items=[
             GuestVoteOut(
                 ref=v.track.ref, title=v.track.title, artists=_artists(v.track), cover=v.track.cover, version=v.version,

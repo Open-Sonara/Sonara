@@ -283,6 +283,9 @@ class BlendGuest(Base):
     display_name: Mapped[str] = mapped_column(String(40), nullable=False)
     token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
     taste: Mapped[dict[str, Any]] = _jsonb()
+    # Ratings of a guest without a name wait for the next tick, like their votes (``BlendFeedback.next_value``): the whole
+    # list as it will be then. Only the guest sees it; what counts is in ``taste``.
+    next_ratings: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     consent_at: Mapped[datetime | None]
     expires_at: Mapped[datetime] = mapped_column(nullable=False)
     revoked_at: Mapped[datetime | None]
