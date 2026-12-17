@@ -444,6 +444,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
   const user = useCurrentUser();
   const canImport = hasPermission(user, "imports.create");
   const canLike = hasPermission(user, "library.stream");
+  const canBlend = hasPermission(user, "blend.use"); // Phase 42: "Create Blend" (the page says so when Blend is off)
   const playlistsVersion = usePlaylistsIndex().dataUpdatedAt;
   const offline = useOfflineStore((s) => s.collections);
   // What's playing came from this entry (like Spotify): its name is highlighted, with a speaker while it plays.
@@ -631,6 +632,7 @@ export function LibrarySidebar({ variant = "sidebar", className }: { variant?: "
             { id: "folder", label: "Create playlist folder", icon: FolderPlus, onSelect: () => openDialog({ kind: "create-folder", parentId: null }) },
           ]
         : []),
+      ...(canBlend ? [{ id: "blend", label: "Create Blend", icon: Blend, onSelect: () => router.push("/blends/new") }] : []),
       { id: "divider", label: "Add divider", icon: SeparatorHorizontal, onSelect: () => void addDivider() },
     ],
     [
