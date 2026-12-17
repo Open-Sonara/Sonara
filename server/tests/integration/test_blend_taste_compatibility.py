@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -19,9 +19,14 @@ from sonara.services.blend.extensions import Answer
 from sonara.services.blend.taste import compatibility
 from sonara.services.blend.taste.document import GuestInput, GuestTrack
 from tests import blend_helpers as h
-from tests.blend_taste_helpers import Dispatched, compare, current, key, points
+from tests.blend_taste_helpers import Dispatched, compare, current, key, people_are_read_again, points
 
 WHOLE = (None, None)
+
+
+@pytest.fixture(autouse=True)
+def _read_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    people_are_read_again(monkeypatch)
 
 
 @pytest.fixture
@@ -184,6 +189,37 @@ def test_a_change_of_mind_during_the_comparison_wins(
     compare(db, dispatched, blend)
     ids = {h.member(db, blend, p).id for p in (ana, cleo)}
     assert {frozenset((p.member_a, p.member_b)) for p in points(db, blend) if p.member_a} == {frozenset(ids)}
+
+
+def test_people_who_go_during_the_comparison(
+    db: Session, dispatched: Dispatched, trio: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guest's row and an account are deleted after the tastes were read: the others are compared, the job goes on."""
+    from sonara.db.session import session_scope
+    from sonara.services.blend.taste import analysis
+
+    blend, ana, ben, cleo = trio["blend"], *trio["people"]
+    gil = h.guest(db, blend, "Gil", taste=GuestInput(tracks=[GuestTrack(title="Song 1", artist="Ada")]))
+    ours = [h.member(db, blend, who).id for who in (ana, ben)]
+    guest, account = gil.id, cleo.id
+    db.execute(delete(BlendCompatibility).where(BlendCompatibility.blend_id == blend.id))
+    db.commit()
+    real = analysis.prepare
+
+    def meanwhile(*args: Any) -> None:
+        real(*args)
+        with session_scope() as other:
+            other.execute(delete(BlendMember).where(BlendMember.id == guest))
+            other.execute(delete(User).where(User.id == account))
+
+    monkeypatch.setattr(analysis, "prepare", meanwhile)
+    compatibility.request(db, blend.id)
+    db.commit()
+    assert set(h.run_jobs_inline(dispatched)) == {"completed"}
+    db.expire_all()
+    stored = {(p.member_a, p.member_b) for p in points(db, blend)}
+    assert {frozenset(pair) for pair in stored} == {frozenset(ours), frozenset((None,))}
+    assert _out(db, blend, ana)["score"] is not None
 
 
 def test_the_comparison_waits_for_profiles_but_not_forever(
@@ -420,6 +456,8 @@ def test_scores_of_a_module_count_while_everything_is_shared_as_it_was(
     assert asked == [True]  # nothing uncommitted, nothing locked
     point = _pair(db, trio, "ana", "ben")
     assert point.score == 12 != own and point.note == compatibility.NOTE_ALGORITHM
+    whole = _pairs(db, blend)[frozenset((None,))]
+    assert whole.note == compatibility.NOTE_ALGORITHM  # the Blend's own, for its history
     seen = _out(db, blend, ana)
     ours, other = seen["pairs"][0], seen["pairs"][1]
     artists = next(x for x in ours["categories"] if x["id"] == "artists")

@@ -533,7 +533,6 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
     warnings: list[str] = []
     for _ in range(ROUNDS):
         ctx.checkpoint(step="compatibility")
-        _queue.fresh(db)
         people = [m.user_id for m in _allowed(db, ctx.blend).values() if m.user_id is not None]
         waited = int(ctx.progress.get("waited") or 0)
         pending = taste.ensure(db, people)
@@ -541,7 +540,6 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
         if pending and waited < WAITS:
             ctx.checkpoint(waited=waited + 1)
             ctx.wait("profiles", retry_in=WAIT)
-        _queue.fresh(db)
         tastes = for_blend(db, ctx.blend, purpose="compatibility", today=_today(ctx.blend, utcnow()))
         ready = {i: t for i, t in tastes.items() if not t.missing}
         compared: dict[tuple[uuid.UUID, uuid.UUID], Pair] = {}
@@ -578,7 +576,6 @@ def _record(
 ) -> int:  # fmt: skip
     """Store today's points and tell about the Blend's new score. The Blend's row is locked: whoever changed their mind
     while the tastes were compared is left out here (and compared again by the job their change asked for)."""
-    _queue.fresh(db)
     day = _today(blend, utcnow())
     members = _allowed(db, blend)
     same = {i for i, t in tastes.items() if i in members and _unchanged(t, members[i])}
@@ -598,10 +595,12 @@ def _record(
     categories = {
         c: {k: v[k] for k in ("score", "basis", "reason", "weight")} for c, v in whole.categories.items()
     }
+    by = sorted({pair.module for pair in compared.values() if pair.module})
     basis = {
         "reason": whole.reason,
         "pairs": sum(s.score is not None for s in pairs),
         "imported": any(s.imported for s in pairs),
+        **({"module": ", ".join(by)} if by else {}),  # (so the day another way of scoring began has its note)
     }
     _store(db, blend, day, _WHOLE, whole.score, categories, basis, before)
     db.flush()

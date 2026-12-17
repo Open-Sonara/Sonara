@@ -9,19 +9,24 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import BlendJob, TimeMachineState, User
+from sonara.models import BlendJob, BlendTasteProfile, TimeMachineState, User
 from sonara.services.blend import taste, tick
 from sonara.services.blend.taste import build, compatibility, gate, profile
 from sonara.services.blend.taste.document import TasteProfile
 from tests import blend_helpers as h
 from tests import timemachine_helpers as tm
-from tests.blend_taste_helpers import Dispatched, ensure, points, rows
+from tests.blend_taste_helpers import Dispatched, ensure, people_are_read_again, points, rows
 
 PLAIN = (None, False)
+
+
+@pytest.fixture(autouse=True)
+def _read_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    people_are_read_again(monkeypatch)
 
 
 def _duo(db: Session, *, plays: int = 60) -> tuple[Any, User, User, Any]:
@@ -314,6 +319,32 @@ def test_listening_deleted_while_it_was_read_is_not_kept(
 
 
 # --- unused ones ----------------------------------------------------------------------------------------------------
+
+
+def test_an_account_deleted_while_its_profile_is_built(
+    db: Session, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sonara.db.session import session_scope
+
+    _, ana, ben, _ = _duo(db)
+    h.run_jobs_inline(dispatched)
+    real = build.build
+
+    def meanwhile(*args: Any, **kwargs: Any) -> TasteProfile:
+        found = real(*args, **kwargs)
+        with session_scope() as other:
+            other.execute(delete(User).where(User.id == ben.id))
+        return found
+
+    monkeypatch.setattr(build, "build", meanwhile)
+    job = profile.rebuild_own(db, ben)
+    job_id, ben_id = job.id, ben.id
+    db.commit()
+    assert "gone" in h.run_jobs_inline(dispatched)
+    db.expire_all()
+    assert db.get(BlendJob, job_id) is None
+    assert not db.scalars(select(BlendTasteProfile).where(BlendTasteProfile.user_id == ben_id)).all()
+    assert rows(db, ana)[PLAIN].status == "ready"
 
 
 def test_unused_profiles_go(db: Session, dispatched: Dispatched) -> None:

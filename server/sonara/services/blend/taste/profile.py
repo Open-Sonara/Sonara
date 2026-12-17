@@ -406,20 +406,20 @@ def run(ctx: jobs.JobContext) -> dict[str, Any]:
     from sonara.services.timemachine import aggregates
     from sonara.services.timemachine import config as tm_config
 
-    db, user = ctx.db, ctx.user
-    if not user.is_active:
+    db, user_id = ctx.db, ctx.user.id
+    if not ctx.user.is_active:
         return {"built": 0}
     if tm_config.enabled(db):
         aggregates.ensure_state(
-            db, user
+            db, ctx.user
         )  # what opening Time Machine does: older plays are counted from now on
     built = 0
     force = bool(ctx.params.get("force"))
     for _ in range(ROUNDS):
-        done, told = _round(ctx, user, force=force)
+        done, told = _round(ctx, user_id, force=force)
         built, force = built + done, False
         if done:
-            _after(db, user.id, told)
+            _after(db, user_id, told)
         db.commit()  # (other jobs' rows are let go before this one's is locked)
         if not _queue.asked_again(ctx):
             break
@@ -432,27 +432,28 @@ def asked_modules(db: Session, user: User) -> builder.Given:
     return {}
 
 
-def _round(ctx: jobs.JobContext, user: User, *, force: bool) -> tuple[int, set[uuid.UUID]]:
-    """Build everything that is out of date now: how many profiles, and the Blends to tell because a taste moved."""
+def _round(ctx: jobs.JobContext, user_id: uuid.UUID, *, force: bool) -> tuple[int, set[uuid.UUID]]:
+    """Build everything that is out of date now: how many profiles, and the Blends to tell because a taste moved.
+    The account is read anew (``ctx.user``) after every checkpoint: it may have been deleted or changed."""
     db = ctx.db
     told: set[uuid.UUID] = set()
     built = 0
     ctx.checkpoint(step="profile")
-    given = asked_modules(db, user)  # (nothing is uncommitted or locked here: a module may take its time)
-    wanted = set(variants_in_use(db, [user.id])[user.id])
+    given = asked_modules(db, ctx.user)  # (nothing is uncommitted or locked here: a module may take its time)
+    wanted = set(variants_in_use(db, [user_id])[user_id])
     if ctx.params.get("own"):
         wanted.add(_PLAIN)
-    old = _out_of_date(db, user, wanted, everything=force, given=mark_of(given))
+    old = _out_of_date(db, ctx.user, wanted, everything=force, given=mark_of(given))
     for v in sorted(old, key=lambda v: (v[0] or date.min, v[1])):
-        moved_far = _build_one(ctx, user, v, given)
+        moved_far = _build_one(ctx, user_id, v, given)
         if moved_far is None:
             continue
         built += 1
         if moved_far:
-            told |= _blends_reading(db, user.id, v)
+            told |= _blends_reading(db, user_id, v)
         ctx.checkpoint(built=built)
-    used = variants_in_use(db, [user.id])[user.id]
-    for (_, v), row in _rows(db, [user.id]).items():
+    used = variants_in_use(db, [user_id])[user_id]
+    for (_, v), row in _rows(db, [user_id]).items():
         if (
             v not in used and v != _PLAIN
         ):  # (the full one may be theirs to look at: it goes with the hourly step)
@@ -496,30 +497,31 @@ def _lock_row(db: Session, user_id: uuid.UUID, v: Variant) -> BlendTasteProfile 
     )
 
 
-def _build_one(ctx: jobs.JobContext, user: User, v: Variant, given: builder.Given) -> bool | None:
+def _build_one(ctx: jobs.JobContext, user_id: uuid.UUID, v: Variant, given: builder.Given) -> bool | None:
     """Build and store one variant. Returns whether the taste moved far from what Blends were told last, or None when
     nothing was stored (the row went away meanwhile)."""
     db = ctx.db
     for _ in range(ATTEMPTS):
         started = utcnow()
         token = f"building:{uuid.uuid4().hex}"
-        row = _lock_row(db, user.id, v)
+        row = _lock_row(db, user_id, v)
         if row is None:
-            row = BlendTasteProfile(user_id=user.id, since=v[0], with_private=v[1], stale_since=started)
+            row = BlendTasteProfile(user_id=user_id, since=v[0], with_private=v[1], stale_since=started)
             db.add(row)
         row.cache_key, row.error = token, None
         if not row.data:
             row.status = "building"
         ctx.checkpoint()
+        user = ctx.user
         try:
             with ctx.as_person(user):
                 key = cache_key(db, user, *v, given=mark_of(given))
                 profile = builder.build(db, user, since=v[0], with_private=v[1], given=given)
         except Exception as exc:
             db.rollback()
-            _failed(db, user.id, v, token, exc)
+            _failed(db, user_id, v, token, exc)
             raise
-        row = _lock_row(db, user.id, v)
+        row = _lock_row(db, user_id, v)
         if row is None:
             return None  # they left, or turned it off
         if row.cache_key != token:

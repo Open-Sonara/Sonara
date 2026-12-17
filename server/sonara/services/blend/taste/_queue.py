@@ -26,13 +26,6 @@ def _locked(db: Session, job_id: uuid.UUID) -> BlendJob | None:
     )
 
 
-def fresh(db: Session) -> None:
-    """Forget what the session remembers (it keeps rows over commits), so that the next read of who takes part and what they
-    share is what the database says now."""
-    db.flush()
-    db.expire_all()
-
-
 def ask(
     db: Session, kind: str, job_key: str, *, params: dict[str, Any] | None = None, **owner: Any
 ) -> BlendJob:

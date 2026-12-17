@@ -55,7 +55,6 @@ from sonara.models import (
 from sonara.services import restrictions
 from sonara.services.blend import config, jobs, registry
 from sonara.services.blend.naming import People
-from sonara.services.blend.taste import _queue
 from sonara.services.blend.taste.bridging import ENJOYED, Bridge, bridges, similar_artists
 from sonara.services.blend.taste.build import Catalog
 from sonara.services.blend.taste.document import MAX_AFFINITIES, VERSION, MemberTaste
@@ -414,7 +413,6 @@ def prepare(db: Session, blend: Blend) -> None:
     kept = _kept(blend, who)
     if kept is not None and kept.get("what") == what:
         return
-    _queue.fresh(db)  # (no switch as it was before ``who`` was read)
     with whole_library(db):
         found = _found(db, for_blend(db, blend, purpose="analysis"))
     if _fingerprint(db, blend)[0] != who:

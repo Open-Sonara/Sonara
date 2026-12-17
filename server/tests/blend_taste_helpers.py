@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.models import Blend, BlendCompatibility, BlendTasteProfile, User
+from sonara.models import Blend, BlendCompatibility, BlendGuest, BlendMember, BlendTasteProfile, User
 from sonara.services.blend import jobs
 from sonara.services.blend.taste import build, compatibility, profile
 from sonara.services.blend.taste.document import TasteProfile
@@ -29,6 +30,26 @@ def built(
     with jobs.as_person(db, user):
         found = build.build(db, user, since=since, with_private=with_private, now=now)
     return TasteProfile.from_json(found.to_json())
+
+
+def people_are_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Jobs forget memberships, guests and accounts at every checkpoint and once the Blend is locked: what a job still holds
+    of them is read again, and raises when the row is gone."""
+
+    def forgets(name: str) -> None:
+        real = getattr(jobs.JobContext, name)
+
+        def then(self: jobs.JobContext, *args: Any, **kwargs: Any) -> Any:
+            found = real(self, *args, **kwargs)
+            for row in list(self.db.identity_map.values()):
+                if isinstance(row, BlendMember | BlendGuest | User):
+                    self.db.expire(row)
+            return found
+
+        monkeypatch.setattr(jobs.JobContext, name, then)
+
+    forgets("checkpoint")
+    forgets("lock_blend")
 
 
 def key(thing: Any) -> str:
