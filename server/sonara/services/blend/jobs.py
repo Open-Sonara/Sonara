@@ -79,7 +79,8 @@ STOPPED_TOO_OFTEN = "The worker stopped too many times."
 DISABLED = "Blend is turned off."
 CLOSED = "This Blend is archived or has ended."
 RUN_WHILE_OFF = ("member_cleanup",)  # removing a former participant's data always runs
-STOP_WHEN_CLOSED = ("generate", "discover", "preview")  # what makes no sense in an archived or ended Blend
+# what makes no sense in an archived or ended Blend
+STOP_WHEN_CLOSED = ("generate", "discover", "preview", "challenge")
 ASKED = ("manual", "flow", "retry")  # someone wants it now: refused with a reason, never postponed
 FLOW_ORIGIN = "_flow_origin"  # params key: the Sonara Flow step a job was started from (recursion limits)
 NEXT = "_next"  # params key of a running generation: the request the follow-up answers

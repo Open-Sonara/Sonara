@@ -37,6 +37,9 @@ The kinds, each with its operation, what ``payload`` holds for :func:`run` and w
 off, its permission was taken away, the settings no longer fit its form), its answer has the warning ``module_failed:<key>``
 and no data: use the built-in way and pass the warning on. Nothing of a bad answer is used. A call that has nobody to speak
 about (nobody allows extensions) isn't made and gives no answer, which says nothing about anyone.
+
+**Whoever stores an answer** keeps ``Answer.about`` with it, and looks at it when the answer is read (``told``): people who
+take back what the module was told about them aren't in it anymore.
 """
 
 from __future__ import annotations
@@ -49,7 +52,7 @@ import logging
 import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any
 
 from PIL import Image
@@ -58,7 +61,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.text import plain_text
-from sonara.models import Artist, Blend, BlendSnapshot, Genre, Module, User
+from sonara.models import Artist, Blend, BlendMember, BlendSnapshot, Genre, Module, User
 from sonara.services.blend import config, registry
 from sonara.services.blend.config import ExtensionChoice
 from sonara.services.blend.registry import Label
@@ -138,13 +141,15 @@ __all__ = [
 @dataclass(frozen=True)
 class Answer:
     """One extension's validated answer (``data``), or a ``warning`` code (``module_failed:<key>``) when it failed:
-    use the built-in way then and pass the warning on."""
+    use the built-in way then and pass the warning on. ``about``: who the module was told about (``told.note``)."""
 
     key: str
     label: str
     data: Any = None
     warning: str | None = None
     module_id: str = ""
+    # kept beside the answer, not part of it
+    about: Mapping[str, Mapping[str, Any]] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -309,9 +314,13 @@ def listing(db: Session, user: User) -> dict[str, Any]:
 
 
 def used(db: Session, blend: Blend, *, configure: bool) -> dict[str, Any]:
-    """``GET /blends/{id}/extensions``: the Blend's choices. ``config`` and ``reason`` for people with ``configure`` only."""
+    """``GET /blends/{id}/extensions``: the Blend's choices. ``config`` and ``reason`` for people with ``configure`` only.
+    ``failed``: it didn't answer for the current playlist, or when it was last asked for statistics."""
+    from sonara.services.blend import module_cards
+
     snapshot = db.get(BlendSnapshot, blend.current_snapshot_id) if blend.current_snapshot_id else None
     warnings = {w.get("code") for w in (snapshot.warnings if snapshot is not None else None) or []}
+    warnings |= module_cards.warnings(db, blend)
     items = []
     for choice, extension, problem in chosen(db, blend):
         item: dict[str, Any] = (
@@ -372,12 +381,12 @@ class _Call:
 # --- what is sent ---------------------------------------------------------------------------------------------------
 
 
-def _people(db: Session, blend: Blend, kind: str) -> dict[uuid.UUID, MemberTaste]:
-    """The participants this kind of extension may work with, by their switches now."""
+def _people(db: Session, members: Sequence[BlendMember], kind: str) -> dict[uuid.UUID, MemberTaste]:
+    """Those of these participants this kind of extension may work with, by their switches."""
     from sonara.services.blend import taste
 
     needs = NEEDS.get(kind, frozenset())
-    found = taste.for_blend(db, blend, purpose="module")
+    found = taste.for_members(db, members, purpose="module")
     return {
         i: t
         for i, t in found.items()
@@ -815,6 +824,8 @@ def run(db: Session, blend: Blend, kind: str, payload: Mapping[str, Any]) -> lis
     Call it from jobs only (it talks to modules), with everything committed. ``payload``: see the list above; real member
     ids and recording keys, which this function replaces by references, leaving out who has the ``modules`` switch off.
     ``blend`` should be as fresh as the last checkpoint: people's switches are read again here."""
+    from sonara.services.blend import access, told
+
     if kind not in PAYLOADS:
         raise ValueError(f"unknown kind of Blend extension {kind!r} (one of {', '.join(PAYLOADS)})")
     must, may = PAYLOADS[kind]
@@ -823,6 +834,7 @@ def run(db: Session, blend: Blend, kind: str, payload: Mapping[str, Any]) -> lis
     _nothing_open(db)
     out: list[Answer] = []
     tastes: dict[uuid.UUID, MemberTaste] | None = None
+    about: dict[str, dict[str, Any]] = {}
     for choice, extension, problem in chosen(db, blend):
         if extension is None or extension.kind != kind:
             continue
@@ -831,7 +843,9 @@ def run(db: Session, blend: Blend, kind: str, payload: Mapping[str, Any]) -> lis
                               module_id=extension.module_id))  # fmt: skip
             continue
         if tastes is None:
-            tastes = _people(db, blend, kind)
+            members = access.members(db, blend.id)
+            tastes = _people(db, members, kind)
+            about = told.note(m for m in members if m.id in tastes)
         if len(tastes) < (2 if kind == "compatibility" else 1):
             continue
         call = _build(db, blend, extension, tastes, payload)
@@ -843,7 +857,7 @@ def run(db: Session, blend: Blend, kind: str, payload: Mapping[str, Any]) -> lis
         def check(answer: dict[str, Any], shape: Any = shape, read: Any = read, call: _Call = call) -> Any:
             return read(call, shape.model_validate(answer))
 
-        out.append(_ask(extension, {**call.request, "config": config_}, check))
+        out.append(replace(_ask(extension, {**call.request, "config": config_}, check), about=about))
     return out
 
 

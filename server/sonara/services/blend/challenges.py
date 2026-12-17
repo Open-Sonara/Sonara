@@ -8,6 +8,11 @@ Questions are stored as ids and written when they're asked (``challenge_question
 left or withdrawn is gone for everyone: it's skipped, and counts for nobody. A quiz without questions left, and a goal
 about somebody who has withdrawn, are gone as a whole.
 
+Modules can write questions too (``extensions``, kind ``challenge``). They may take seconds to answer, so a challenge with
+questions of theirs is made by a job (:func:`ask_modules`, kind ``challenge``): either a quiz of the kind ``module``, with
+nothing else, or another quiz where they give up to half of the questions. When a module doesn't answer, the second sort is
+made from Sonara's own questions and the job's result says so; the first sort fails, in words.
+
 Goals: ``like_together`` counts the recordings everyone likes since it began (the ledger's shared favorites);
 ``explore_genre`` counts, for each person who joined it, the different tracks of somebody's favorite genre they have
 played since they joined.
@@ -34,6 +39,7 @@ from sonara.models import (
     Blend,
     BlendChallenge,
     BlendChallengePlay,
+    BlendJob,
     BlendLedgerEntry,
     BlendMember,
     Genre,
@@ -47,7 +53,9 @@ from sonara.services.blend import (
     access,
     challenge_questions,
     config,
+    extensions,
     items,
+    jobs,
     naming,
     numbers,
     plays,
@@ -55,6 +63,7 @@ from sonara.services.blend import (
     signals,
     taste,
     tick,
+    told,
 )
 from sonara.services.blend.challenge_questions import Asked
 from sonara.services.blend.naming import People
@@ -66,6 +75,7 @@ __all__ = [
     "QUIZZES",
     "answer",
     "ask",
+    "ask_modules",
     "clip",
     "close",
     "create",
@@ -75,6 +85,7 @@ __all__ = [
     "listing",
     "settle",
     "start",
+    "uses_modules",
 ]
 
 Label = registry.Label
@@ -85,10 +96,11 @@ KINDS: dict[str, Label] = {
     "original_recording": Label("Find the original", "Tell the original recording from its other versions."),
     "guess_song": Label("Guess the song", "Name a track of this Blend from a few seconds of it."),
     "predict_like": Label("Will they like it?", "Predict what someone said about a track."),
+    "module": Label("Questions from extensions", "Questions written by the extensions this Blend uses."),
     "like_together": Label("Find tracks everyone likes", "A goal for all of you: tracks everybody likes."),
     "explore_genre": Label("Explore a favorite genre", "Listen to someone else's favorite genre."),
 }
-QUIZZES = tuple(challenge_questions.MAKERS)
+QUIZZES = (*challenge_questions.MAKERS, "module")
 GOALS = ("like_together", "explore_genre")
 assert (*QUIZZES, *GOALS) == registry.CHALLENGE_KINDS
 
@@ -100,7 +112,10 @@ NOT_ENOUGH: dict[str, str] = {  # why a quiz can't be made
     "original_recording": "The library knows too few songs with their original recording and another version.",
     "guess_song": "It takes tracks in the playlist everyone here may hear, and FFmpeg on the server.",
     "predict_like": "It takes at least three votes by people who show their name and numbers.",
+    "module": "The extensions this Blend uses gave fewer than three questions everyone here can be asked.",
 }
+FROM_HISTORY = ("who_plays_most", "module")  # questions that may rest on somebody's listening
+NOBODY_TO_ASK_ABOUT = "Nobody here lets extensions use their taste and shows their name and numbers, so there's nothing to ask about."  # fmt: skip
 LEAST_QUESTIONS = 3
 MOST_OPEN = 20
 TRACKS_SHOWN = 50
@@ -113,7 +128,7 @@ TRACKS_SHOWN = 50
 class Wanted:
     """What somebody asks for. ``count``, ``difficulty``: quizzes (the difficulty sets how long a clip is); ``target``: goals;
     ``member_id``, ``genre_id``: whose genre, and which, for ``explore_genre`` (None: one is picked); ``days``: how long
-    it's open (None: until somebody closes it)."""
+    it's open (None: until somebody closes it); ``modules``: questions of the Blend's modules between Sonara's own."""
 
     kind: str
     count: int = 5
@@ -122,12 +137,15 @@ class Wanted:
     member_id: uuid.UUID | None = None
     genre_id: uuid.UUID | None = None
     days: int | None = None
+    modules: bool = False
+
+    @property
+    def asks_modules(self) -> bool:
+        """Whether modules have to be asked first (:func:`ask_modules` instead of :func:`create`)."""
+        return self.modules or self.kind == "module"
 
 
-def create(
-    db: Session, blend: Blend, user: User, member_id: uuid.UUID, wanted: Wanted, *, rng: random.Random | None = None
-) -> BlendChallenge:  # fmt: skip
-    """Make a challenge (the Blend's row is locked and open). ValidationFailed when there isn't enough for it."""
+def _room_for_one(db: Session, blend: Blend) -> None:
     active = db.scalar(
         select(func.count()).where(BlendChallenge.blend_id == blend.id, BlendChallenge.status == "open")
     )
@@ -135,15 +153,20 @@ def create(
         raise Conflict(f"There are already {MOST_OPEN} open challenges. Close one first.")
     if len([m for m in access.members(db, blend.id) if m.role != "viewer"]) < 2:
         raise ValidationFailed({"kind": ["it takes at least two people"]})
+
+
+def create(
+    db: Session, blend: Blend, user: User, member_id: uuid.UUID, wanted: Wanted, *,
+    answers: Sequence[extensions.Answer] = (), rng: random.Random | None = None,
+) -> BlendChallenge:  # fmt: skip
+    """Make a challenge (the Blend's row is locked and open). ValidationFailed when there isn't enough for it. ``answers``:
+    what modules said when they were asked for questions."""
+    _room_for_one(db, blend)
     questions: list[dict[str, Any]] = []
     settings: dict[str, Any] = {}
     subjects: set[uuid.UUID] = set()
     if wanted.kind in QUIZZES:
-        questions = challenge_questions.make(
-            db, blend, wanted.kind, wanted.count, difficulty=wanted.difficulty, rng=rng
-        )
-        if len(questions) < LEAST_QUESTIONS:
-            raise ValidationFailed({"kind": [NOT_ENOUGH[wanted.kind]]})
+        questions = _questions(db, blend, wanted, answers, rng or random.Random())  # noqa: S311 - a quiz
         settings["difficulty"] = wanted.difficulty
         subjects = _subjects(questions)
     elif wanted.kind == "like_together":
@@ -165,6 +188,89 @@ def create(
         db, blend, "challenge_created", actor_id=user.id, challenge_id=challenge.id, kind=wanted.kind
     )
     return challenge
+
+
+def _questions(
+    db: Session, blend: Blend, wanted: Wanted, answers: Sequence[extensions.Answer], rng: random.Random
+) -> list[dict[str, Any]]:  # fmt: skip
+    """The questions of a quiz: Sonara's own, and up to half from modules (more when Sonara has too few)."""
+    own: list[dict[str, Any]] = []
+    if wanted.kind != "module":
+        own = challenge_questions.make(
+            db, blend, wanted.kind, wanted.count, difficulty=wanted.difficulty, rng=rng
+        )
+    theirs = challenge_questions.from_modules(db, blend, answers, wanted.count) if answers else []
+    theirs = theirs[: max(wanted.count // 2, wanted.count - len(own))]
+    out = [*own[: wanted.count - len(theirs)], *theirs]
+    if len(out) < LEAST_QUESTIONS or (not own and wanted.kind != "module"):
+        raise ValidationFailed({"kind": [NOT_ENOUGH[wanted.kind]]})
+    if own and theirs:
+        rng.shuffle(out)
+    return out
+
+
+# --- with questions from modules ----------------------------------------------------------------------------------------------
+
+
+def uses_modules(db: Session, blend: Blend) -> bool:
+    """Whether the Blend uses an extension that writes questions and can be asked now."""
+    return any(
+        e is not None and e.kind == "challenge" and problem is None
+        for _, e, problem in extensions.chosen(db, blend)
+    )
+
+
+def ask_modules(db: Session, blend: Blend, user: User, member_id: uuid.UUID, wanted: Wanted) -> BlendJob:
+    """Have a quiz made with questions from modules (the Blend's row is locked and open): the job, whose result has the
+    ``challenge_id``. Asking again for the same kind while it's being made is the same job."""
+    _room_for_one(db, blend)
+    if not uses_modules(db, blend):
+        field = "kind" if wanted.kind == "module" else "modules"
+        raise ValidationFailed({field: ["this Blend uses no extension that writes questions"]})
+    return jobs.create(
+        db, "challenge", blend_id=blend.id, job_key=f"challenge:{blend.id}:{member_id}:{wanted.kind}", origin="user",
+        actor_id=user.id,
+        params={"member_id": str(member_id), "kind": wanted.kind, "count": wanted.count, "difficulty": wanted.difficulty,
+                "days": wanted.days},
+    )  # fmt: skip
+
+
+@jobs.handler("challenge")
+def run(ctx: jobs.JobContext) -> dict[str, Any]:
+    """Ask the modules while nothing is open, then make the challenge with the Blend locked, with what people allow by
+    then."""
+    db, asked_for = ctx.db, ctx.params
+    ctx.step("questions")
+    wanted = Wanted(str(asked_for["kind"]), count=int(asked_for["count"]), difficulty=str(asked_for["difficulty"]),
+                    days=asked_for["days"], modules=True)  # fmt: skip
+    found = challenge_questions.candidates(db, ctx.blend)
+    ctx.checkpoint()
+    answers = extensions.run(db, ctx.blend, "challenge", {"candidates": found, "count": wanted.count})
+    blend = ctx.lock_blend()
+    taking_part = [m for m in access.members(db, blend.id) if m.role != "viewer"]
+    member = next((m for m in taking_part if str(m.id) == asked_for["member_id"]), None)
+    user = db.get(User, member.user_id) if member is not None and member.user_id is not None else None
+    if member is None or user is None:
+        ctx.fail(
+            "Whoever asked for this challenge doesn't take part in the Blend anymore.",
+            code="not_a_participant",
+        )
+    if len(taking_part) < 2:
+        ctx.fail("It takes at least two people to make a challenge for.", code="no_questions")
+    warnings = [a.warning for a in answers if a.warning]
+    try:
+        challenge = create(db, blend, user, member.id, wanted, answers=answers)
+    except ValidationFailed:
+        if wanted.kind == "module" and not answers:
+            ctx.fail(NOBODY_TO_ASK_ABOUT, code="no_questions")
+        if wanted.kind == "module" and len(warnings) == len(answers):
+            ctx.fail("The extension didn't answer, so there are no questions.", code="no_questions")
+        ctx.fail(NOT_ENOUGH[wanted.kind], code="no_questions")
+    return {
+        "challenge_id": str(challenge.id), "questions": len(challenge.questions),
+        "from_modules": sum(q["kind"] == "module" for q in challenge.questions),
+        "warnings": [registry.warning(code) for code in warnings],
+    }  # fmt: skip
 
 
 def _subjects(questions: Iterable[Mapping[str, Any]]) -> set[uuid.UUID]:
@@ -379,6 +485,7 @@ def ask(
             f"/api/v1/blends/{blend.id}/challenges/{challenge.id}/questions/{index}/clip"
         )
     question = attempt.questions[index]
+    out["source"] = question["source"]  # the module that wrote it (None: Sonara)
     result = None if given is None else {
         "choice": given["choice"], "correct": given["correct"], "correct_choice": question["answer"],
         "explanation": question["explanation"],
@@ -682,28 +789,36 @@ def _results(
 # --- when somebody withdraws ----------------------------------------------------------------------------------------------
 
 
-def _may(db: Session, blend: Blend, kind: str) -> set[uuid.UUID]:
-    """Who still allows being in a challenge of this kind. Unlike ``mentioned`` also people whose account is turned off:
-    they're only left out while it is."""
-    needs = ("attribution", "statistics", *challenge_questions.ABOUT.get(kind, ()))
-    rows = db.scalars(
-        select(BlendMember).where(
-            BlendMember.blend_id == blend.id, BlendMember.status == "active", BlendMember.role != "viewer",
-            BlendMember.anonymous.is_(False),
-        )
-    )  # fmt: skip
-    return {m.id for m in rows if config.Sharing.read(m.sharing).on(*needs)}
+def _may(members: Iterable[BlendMember], kind: str) -> set[uuid.UUID]:
+    """Who still allows being in a question (or goal) of this kind. Unlike ``mentioned`` also people whose account is turned
+    off: they're only left out while it is."""
+    needs = ("attribution", "statistics", *challenge_questions.ABOUT[kind])
+    return {m.id for m in members if not m.anonymous and config.Sharing.read(m.sharing).on(*needs)}
 
 
 def settle(db: Session, blend: Blend) -> None:
     """Delete the questions and goals about people who don't allow them anymore, and quizzes without questions left."""
-    for challenge in db.scalars(select(BlendChallenge).where(BlendChallenge.blend_id == blend.id)).all():
-        may = _may(db, blend, challenge.kind)
+    challenges = db.scalars(select(BlendChallenge).where(BlendChallenge.blend_id == blend.id)).all()
+    if not challenges:
+        return
+    members = db.scalars(
+        select(BlendMember).where(
+            BlendMember.blend_id == blend.id, BlendMember.status == "active", BlendMember.role != "viewer"
+        )
+    ).all()
+    may = {kind: _may(members, kind) for kind in challenge_questions.ABOUT}
+
+    def unwanted(q: Mapping[str, Any]) -> bool:
+        if q["kind"] == "module" and not told.kept(q["about"], members).issuperset(q["about"]):
+            return True
+        return not may[q["kind"]].issuperset(_subjects([q]))
+
+    for challenge in challenges:
         if challenge.kind == "explore_genre":
-            if uuid.UUID(str(challenge.config["member_id"])) not in may:
+            if uuid.UUID(str(challenge.config["member_id"])) not in may["explore_genre"]:
                 db.delete(challenge)
             continue
-        _drop(db, challenge, lambda q, may=may: not may.issuperset(_subjects([q])))
+        _drop(db, challenge, unwanted)
     db.flush()
 
 
@@ -719,12 +834,12 @@ def _drop(db: Session, challenge: BlendChallenge, unwanted: Any) -> None:
 
 
 def history_deleted(db: Session, blend: Blend, member: BlendMember) -> None:
-    """Somebody deleted their listening history: questions about how much they play go, and so does what was counted for a
-    goal (it's counted again from what is left)."""
+    """Somebody deleted their listening history: questions about how much they play go, with those a module wrote from what
+    it was told about them, and so does what was counted for a goal (it's counted again from what is left)."""
     for challenge in db.scalars(
-        select(BlendChallenge).where(BlendChallenge.blend_id == blend.id, BlendChallenge.kind == "who_plays_most")
-    ).all():  # fmt: skip
-        _drop(db, challenge, lambda q: member.id in _subjects([q]))
+        select(BlendChallenge).where(BlendChallenge.blend_id == blend.id, BlendChallenge.kind.in_(QUIZZES))
+    ).all():
+        _drop(db, challenge, lambda q: q["kind"] in FROM_HISTORY and member.id in _subjects([q]))
     for play in db.scalars(
         select(BlendChallengePlay)
         .join(BlendChallenge, BlendChallenge.id == BlendChallengePlay.challenge_id)

@@ -1,5 +1,5 @@
 """Taking people out of what is stored about a Blend (§57.27; builder BX): recaps, influence, what the ledger notes about
-them, challenges and reconstructed playlists.
+them (what modules said included), challenges and reconstructed playlists.
 
 Everything is filtered again whenever it's read, so a switch that is turned off works at once, for whoever looks. This
 deletes the rest of it, so nothing comes back when the switch is turned on again and nothing stays behind when someone
@@ -157,7 +157,7 @@ def _settle_ledger(db: Session, blend: Blend, member: BlendMember, sharing: conf
 
 def settle(db: Session, blend: Blend, member_id: uuid.UUID) -> None:
     """Delete what one person doesn't allow anymore, by what their membership says now."""
-    from sonara.services.blend import challenges, reconstruct
+    from sonara.services.blend import challenges, module_cards, reconstruct
 
     member = db.get(BlendMember, member_id)
     if member is None or member.blend_id != blend.id:
@@ -165,6 +165,7 @@ def settle(db: Session, blend: Blend, member_id: uuid.UUID) -> None:
     sharing = _sharing(member)
     _settle_influence(db, blend, member, sharing)
     _settle_ledger(db, blend, member, sharing)
+    module_cards.settle(db, blend)
     settle_recaps(db, blend)
     challenges.settle(db, blend)
     reconstruct.settle(db, blend)
@@ -189,7 +190,7 @@ def _became_viewer(db: Session, blend: Blend, data: signals.RoleChanged) -> None
 def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) -> None:
     """Somebody deleted their listening history (``since`` None: all of it): what Blends had counted from it goes. Recaps
     that are over and touch the time are made again from what is left when someone looks."""
-    from sonara.services.blend import challenges, reconstruct
+    from sonara.services.blend import challenges, module_cards, reconstruct
 
     rows = db.execute(
         select(Blend, BlendMember)
@@ -205,6 +206,7 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
             .execution_options(synchronize_session="fetch")
         )
         ledger.forget(db, blend.id, "taste_shift", member.id)
+        module_cards.settle(db, blend, without=member.id)
         gone = {str(member.id)}
         for recap in db.scalars(select(BlendRecap).where(BlendRecap.blend_id == blend.id)):
             touched = period.known(blend, recap.kind, recap.period_key)

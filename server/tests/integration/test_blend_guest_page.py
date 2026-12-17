@@ -14,11 +14,10 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import Blend, BlendFeedback, BlendSuggestion, Genre
-from sonara.services.blend import voting
 from sonara.services.blend.taste import exchange
 from sonara.services.blend.taste.document import GuestInput
-from sonara.services.blend.voting import VoteState
 from tests import blend_helpers as h
+from tests import blend_voting_helpers as v
 from tests.blend_guests_helpers import Visitor, artwork, error, link, ok, party
 
 pytestmark = pytest.mark.integration
@@ -43,6 +42,11 @@ def place(app: Any, db: Session) -> dict[str, Any]:
     _clean(db, blend)
     return {"ana": ana, "ben": ben, "blend": blend, "visitor": visitor, "one": one, "two": two, "outside": outside,
             "cover": cover, "ada": ada, "album": album}  # fmt: skip
+
+
+def _rule(db: Session, blend: Blend, rule: str, applies_to: str = "suggestions") -> None:
+    blend.voting = {**blend.voting, "rule": rule, "applies_to": applies_to}
+    db.commit()
 
 
 def _clean(db: Session, blend: Blend) -> None:
@@ -99,16 +103,14 @@ def test_before_the_first_playlist(app: Any, db: Session) -> None:
     assert me["playlist_at"] is None and me["blend"]["cover"] == []
 
 
-def test_nothing_leaks(place: dict[str, Any], app: Any, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_nothing_leaks(place: dict[str, Any], app: Any, db: Session) -> None:
     """Every answer a guest can get, searched for everything that isn't theirs to know."""
     blend, visitor = place["blend"], place["visitor"]
-    monkeypatch.setattr(
-        voting, "state", lambda db, blend, keys: {k: VoteState("open", likes=3, eligible=4) for k in keys}
-    )
+    _rule(db, blend, "unanimous")
     ben = h.member(db, blend, place["ben"])
     three = h.song(db, "Three", artist="Ada")
-    db.add(BlendSuggestion(blend_id=blend.id, member_id=ben.id, recording_key=f"t:{three.id}", track_id=three.id,
-                           title="Three", artist="Ada", note="Ben wrote this note"))  # fmt: skip
+    v.suggest(db, blend, ben, three, note="Ben wrote this note")
+    v.say(db, blend, place["ana"], three, "love")
     blend.description = "Only for members"
     db.commit()
     token = link(db, blend)
@@ -396,14 +398,18 @@ def test_rating_tracks(place: dict[str, Any], db: Session) -> None:
     assert _tracks(visitor)[0]["rating"] == 5 and _reactions(db) == [(key, "love", False)]
     row = db.scalars(select(BlendFeedback)).one()
     assert (row.title, row.artist, row.track_id) == ("One", "Ada, Bo", place["one"].id)
-    assert _dirty(db, blend) == ["taste"]
+    assert _dirty(db, blend) == ["feedback", "taste"]  # the first thing they say about their music
     _clean(db, blend)
     for rating, value in ((4, "like"), (2, "dislike"), (1, "dislike")):
         ok(visitor.put("/me/ratings", json={"ref": ref, "rating": rating}), 204)
         assert _reactions(db) == [(key, value, False)]
     assert _dirty(db, blend) == ["feedback"]
+    _clean(db, blend)
+    ok(visitor.put("/me/ratings", json={"ref": ref, "rating": 1}), 204)
+    assert _dirty(db, blend) == []  # as it was
     ok(visitor.put("/me/ratings", json={"ref": ref, "rating": 3}), 204)
     assert _reactions(db) == [] and _given(db, visitor).ratings[0].rating == 3
+    assert visitor.row(db).next_ratings is None  # with a name everything counts at once
     ok(visitor.put("/me/ratings", json={"ref": ref, "rating": None}), 204)
     assert _given(db, visitor).ratings == [] and _tracks(visitor)[0]["rating"] is None
     for bad in ({"ref": ref}, {"ref": ref, "rating": 0}, {"ref": ref, "rating": 6}, {"ref": ref, "rating": "5"},
@@ -424,15 +430,95 @@ def test_ratings_count_as_votes_only_where_guests_vote(place: dict[str, Any], db
     error(visitor.put("/me/votes", json={"ref": ref, "vote": "approve"}), 409, "conflict")
 
 
-def test_unnamed_guests_vote_unnamed(place: dict[str, Any], app: Any, db: Session) -> None:
+def test_a_rating_from_when_guests_could_vote_isnt_left_behind(place: dict[str, Any], db: Session) -> None:
+    """The owner takes the guests' vote away; what they rate from then on replaces what they said before."""
+    visitor, blend = place["visitor"], place["blend"]
+    ref = _tracks(visitor)[0]["ref"]
+    ok(visitor.put("/me/ratings", json={"ref": ref, "rating": 5}), 204)
+    blend.permissions = {**blend.permissions, "guest": {"vote": False}}
+    db.commit()
+    ok(visitor.put("/me/ratings", json={"ref": ref, "rating": 1}), 204)
+    assert _reactions(db) == [] and _given(db, visitor).ratings[0].rating == 1
+
+
+@pytest.mark.parametrize("rule", ["host", "off"])
+def test_guests_arent_offered_a_vote_that_decides_nothing(
+    place: dict[str, Any], db: Session, rule: str
+) -> None:
+    """Where the host decides, or nobody votes, a guest has nothing to approve. Their ratings still say what they like."""
+    visitor, blend = place["visitor"], place["blend"]
+    blend.voting = {
+        **blend.voting,
+        "applies_to": "everything",
+        **({"rule": "host"} if rule == "host" else {"enabled": False}),
+    }
+    db.commit()
+    assert not ok(visitor.get("/me"))["can_vote"] and not ok(visitor.invitation(link(db, blend)))["votes"]
+    assert ok(visitor.get("/me/votes")) == {"can_vote": False, "items": []}
+    ref = _tracks(visitor)[0]["ref"]
+    told = error(visitor.put("/me/votes", json={"ref": ref, "vote": "approve"}), 409, "conflict")
+    assert told["message"] == "Guests can't vote in this Blend."
+    ok(visitor.put("/me/ratings", json={"ref": ref, "rating": 5}), 204)
+    assert [value for _, value, _ in _reactions(db)] == (["love"] if rule == "host" else [])
+
+
+def test_what_a_guest_without_a_name_rates_waits(place: dict[str, Any], app: Any, db: Session) -> None:
+    """They see it at once; for the Blend it counts from the next tick on, like their votes (more in
+    ``test_blend_anonymity.py``)."""
+    blend = place["blend"]
     for n, choice in enumerate(({"anonymous": True}, {"attribution": False})):
         visitor = Visitor(app)
-        ok(visitor.join(link(db, place["blend"]), "Gil", **choice), 201)
+        ok(visitor.join(link(db, blend), "Gil", **choice), 201)
+        _clean(db, blend)
+        refs = [t["ref"] for t in _tracks(visitor)]
         with h.recorded_signals() as sent:
-            ok(visitor.put("/me/ratings", json={"ref": _tracks(visitor)[n]["ref"], "rating": 1}), 204)
-        told = sent.of("feedback_changed")[0]
-        assert told.anonymous and told.actor_id is None
-    assert [anonymous for _, _, anonymous in _reactions(db)] == [True, True]
+            ok(visitor.put("/me/ratings", json={"ref": refs[n], "rating": 1}), 204)
+            ok(visitor.put("/me/ratings", json={"ref": refs[2], "rating": 3}), 204)
+        assert sent.sent == [] and _dirty(db, blend) == [] and _given(db, visitor).empty
+        assert [t["rating"] for t in _tracks(visitor)] == ([1, None, 3] if n == 0 else [None, 1, 3])
+        assert ok(visitor.get("/me"))["music"]["ratings"] == 2
+        v.run_tick(db)
+        assert _dirty(db, blend) == ["feedback"]
+        assert [r.rating for r in _given(db, visitor).ratings] == [1, 3]
+        assert visitor.row(db).next_ratings is None
+        _clean(db, blend)
+        ok(visitor.put("/me/ratings", json={"ref": refs[n], "rating": 4}), 204)
+        ok(visitor.patch("/me/music", json={"clear": ["ratings"]}))
+        assert [r.rating for r in _given(db, visitor).ratings] == [1, 3] and _dirty(db, blend) == []
+        assert ok(visitor.get("/me"))["music"]["ratings"] == 0
+        v.run_tick(db)
+        assert _given(db, visitor).empty and _dirty(db, blend) == ["feedback"]
+    assert _reactions(db) == []
+
+
+def test_a_guest_who_shows_their_name_again(place: dict[str, Any], app: Any, db: Session) -> None:
+    """What waits keeps waiting, and what they do from now on counts at once, without losing either."""
+    visitor = Visitor(app)
+    ok(visitor.join(link(db, place["blend"]), "Gil", attribution=False), 201)
+    refs = [t["ref"] for t in _tracks(visitor)]
+    ok(visitor.put("/me/ratings", json={"ref": refs[0], "rating": 2}), 204)
+    ok(visitor.patch("/me", json={"attribution": True}))
+    ok(visitor.put("/me/ratings", json={"ref": refs[1], "rating": 5}), 204)
+    assert [r.rating for r in _given(db, visitor).ratings] == [5]
+    assert [t["rating"] for t in _tracks(visitor)] == [2, 5, None]
+    v.run_tick(db)
+    assert [r.rating for r in _given(db, visitor).ratings] == [2, 5]
+    assert [(value, anonymous) for _, value, anonymous in _reactions(db)].count(("dislike", True)) == 1
+
+
+def test_entering_music_says_nothing_about_ratings(place: dict[str, Any], app: Any, db: Session) -> None:
+    """A guest without a name who rated something counts as new when they first enter music: the reason would tell."""
+    blend = place["blend"]
+    for rated in (False, True):
+        visitor = Visitor(app)
+        ok(visitor.join(link(db, blend), "Gil", anonymous=True), 201)
+        blend.last_generated_at = utcnow()
+        if rated:
+            ok(visitor.put("/me/ratings", json={"ref": _tracks(visitor)[0]["ref"], "rating": 5}), 204)
+            v.run_tick(db)
+        _clean(db, blend)
+        ok(visitor.patch("/me/music", json={"artists": [{"name": "Ada"}]}))
+        assert _dirty(db, blend) == ["join"], rated
 
 
 def test_forgetting_the_ratings(place: dict[str, Any], db: Session) -> None:
@@ -462,16 +548,12 @@ def _suggest(db: Session, blend: Blend, track: Any, **more: Any) -> BlendSuggest
     return row
 
 
-def test_voting(place: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_voting(place: dict[str, Any], db: Session) -> None:
     blend, visitor = place["blend"], place["visitor"]
+    _rule(db, blend, "unanimous")
     three, four, loud = h.song(db, "Three"), h.song(db, "Four"), h.song(db, "Loud", explicit=True)
-    waiting = {f"t:{four.id}"}  # four isn't voted on
-    monkeypatch.setattr(
-        voting, "state",
-        lambda db, blend, keys: {k: VoteState("none" if k in waiting else "open", approvals=2) for k in keys},
-    )  # fmt: skip
-    first = _suggest(db, blend, three, kind="version")
-    _suggest(db, blend, four)
+    _suggest(db, blend, three, kind="version")
+    _suggest(db, blend, four, closes_at=utcnow() - timedelta(minutes=1))  # its time is over
     _suggest(db, blend, loud)
     place["ana"].restrictions = {"hide_explicit": True}
     db.commit()
@@ -501,20 +583,15 @@ def test_voting(place: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPa
 
     secret = guests.ref(visitor.member_id(db), "track", hidden.recording_key)
     error(visitor.put("/me/votes", json={"ref": secret, "vote": "approve"}), 404)
-    # it ends: the outcome, not how many voted how
-    db.refresh(first)
-    first.status, first.decided_at = "rejected", utcnow()
-    db.commit()
+    # it ended with their "reject": the outcome, not how many voted how
     assert [(v["title"], v["vote"], v["outcome"]) for v in ok(visitor.get("/me/votes"))["items"]] == [
         ("Three", "reject", "out")]  # fmt: skip
     error(visitor.put("/me/votes", json={"ref": ref, "vote": "approve"}), 404)
 
 
-def test_outcomes_only_of_votes_they_took_part_in(
-    place: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(voting, "state", lambda db, blend, keys: {})
+def test_outcomes_only_of_votes_they_took_part_in(place: dict[str, Any], db: Session) -> None:
     blend, visitor = place["blend"], place["visitor"]
+    _rule(db, blend, "majority")
     mine, old, theirs = h.song(db, "Mine"), h.song(db, "Old"), h.song(db, "Theirs")
     now = utcnow()
     _suggest(db, blend, mine, status="expired", decided_at=now)
@@ -529,14 +606,11 @@ def test_outcomes_only_of_votes_they_took_part_in(
     ]
 
 
-def test_voting_on_the_playlist_itself(
-    place: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_voting_on_the_playlist_itself(place: dict[str, Any], db: Session) -> None:
     blend, visitor = place["blend"], place["visitor"]
-    monkeypatch.setattr(voting, "state", lambda db, blend, keys: {k: VoteState("open") for k in keys})
+    _rule(db, blend, "majority")
     assert ok(visitor.get("/me/votes"))["items"] == []
-    blend.voting = {**blend.voting, "applies_to": "everything"}
-    db.commit()
+    _rule(db, blend, "majority", "everything")
     items = ok(visitor.get("/me/votes"))["items"]
     assert [v["title"] for v in items] == ["One", "Two", "Far"]
     assert items[0]["ref"] == _tracks(visitor)[0]["ref"]

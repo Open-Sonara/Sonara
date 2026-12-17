@@ -559,7 +559,7 @@ def test_whose_genre_must_allow_it(trio: SimpleNamespace, db: Session) -> None:
 
 
 def test_every_kind_has_a_maker_and_a_reason() -> None:
-    assert set(challenges.NOT_ENOUGH) == set(challenges.QUIZZES) == set(challenge_questions.MAKERS)
+    assert set(challenges.NOT_ENOUGH) == set(challenges.QUIZZES) == {*challenge_questions.MAKERS, "module"}
     assert set(challenges.KINDS) == {*challenges.QUIZZES, *challenges.GOALS}
 
 

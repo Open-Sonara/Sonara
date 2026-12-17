@@ -12,19 +12,23 @@ vetoes and votes on proposals. ``voting`` decides what follows from it.
 
 Functions take a membership, not an account, so guests use them too. They expect the Blend's row to be locked, flush and
 don't commit.
+
+**Whoever else queries** ``BlendFeedback`` starts from :func:`counting` and takes ``value``: a vote that waits, and what one
+is about to change to (``next_value``), are for its author only (:func:`own`).
 """
 
 from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.core.sql import in_values
@@ -42,6 +46,7 @@ __all__ = [
     "anonymity",
     "apply_globally",
     "ballots",
+    "counting",
     "give",
     "hidden",
     "named",
@@ -49,6 +54,7 @@ __all__ = [
     "publish",
     "rule_out",
     "steering",
+    "take_all_back",
 ]
 
 VALUES: dict[str, tuple[str, ...]] = {
@@ -58,6 +64,17 @@ VALUES: dict[str, tuple[str, ...]] = {
     "approval": ("approve", "reject"),
 }
 _CLEARED = "cleared"
+
+
+def counting(blend_id: uuid.UUID, *aspects: str, named: bool = False) -> ColumnElement[bool]:
+    """The votes of a Blend that count now, as a condition: without those that wait for the next tick (of ``aspects``, of all
+    without any). ``named``: only those given with a name; the person's switches are still the caller's to check."""
+    where = [BlendFeedback.blend_id == blend_id, BlendFeedback.held.is_(False)]
+    if aspects:
+        where.append(BlendFeedback.aspect.in_(aspects))
+    if named:
+        where.append(BlendFeedback.anonymous.is_(False))
+    return and_(*where)
 
 
 # --- giving it ---------------------------------------------------------------------------------------------------------
@@ -88,7 +105,7 @@ def give(
     key = recordings.canonical(db, [what.recording_key])[what.recording_key]
     row = _row(db, blend, member, key, aspect)
     if value is None:
-        return _take_back(db, blend, member, row, now)
+        return _take_back(db, blend, member, [row] if row is not None else [], now)
     rules = config.load(blend).voting
     _check_rules(db, blend, member, rules, key, aspect, anonymous)
     quiet = anonymous or unnamed or hidden(member)
@@ -107,7 +124,10 @@ def give(
         row.anonymous, row.next_value = True, None
     else:  # what they said before stays as it is, also with their name, until this counts
         row.next_value = value
-    row.updated_at = now
+    if quiet and not row.held:
+        _keep_date(row)
+    else:
+        row.updated_at = now
     db.flush()
     if quiet:
         if row.held or row.next_value is not None:
@@ -115,6 +135,11 @@ def give(
         return False
     voting.settle(db, blend, [key], actor_id=member.user_id, now=now)
     return True
+
+
+def _keep_date(row: BlendFeedback) -> None:
+    """Statistics and recaps count votes by their date: it moves with the value, not when a change starts to wait."""
+    flag_modified(row, "updated_at")  # otherwise the column's ``onupdate`` would set it
 
 
 def _check_value(aspect: str, value: str | None) -> None:
@@ -171,25 +196,37 @@ def _row(db: Session, blend: Blend, member: BlendMember, key: str, aspect: str) 
     return rows[0]
 
 
-def _take_back(
-    db: Session, blend: Blend, member: BlendMember, row: BlendFeedback | None, now: datetime
+def take_all_back(
+    db: Session, blend: Blend, member: BlendMember, aspect: str, *, now: datetime | None = None
 ) -> bool:
-    if row is None:
-        return False
-    if row.held:  # nobody saw it
+    """:func:`give` with None for everything ``member`` said of this ``aspect``."""
+    rows = db.scalars(
+        select(BlendFeedback)
+        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.member_id == member.id,
+               BlendFeedback.aspect == aspect)
+        .order_by(BlendFeedback.id)
+    ).all()  # fmt: skip
+    return _take_back(db, blend, member, rows, now or utcnow())
+
+
+def _take_back(
+    db: Session, blend: Blend, member: BlendMember, rows: Sequence[BlendFeedback], now: datetime
+) -> bool:
+    gone, waits = [], False
+    for row in rows:
+        if not row.held and (row.anonymous or hidden(member)):
+            row.next_value, waits = _CLEARED, True
+            _keep_date(row)
+            continue
+        if not row.held:  # otherwise nobody saw it
+            gone.append(row.recording_key)
         db.delete(row)
-        db.flush()
-        return False
-    if row.anonymous or hidden(member):
-        row.next_value, row.updated_at = _CLEARED, now
-        db.flush()
-        voting.hold(db, blend)
-        return False
-    key = row.recording_key
-    db.delete(row)
     db.flush()
-    voting.settle(db, blend, [key], actor_id=member.user_id, now=now)
-    return True
+    if waits:
+        voting.hold(db, blend)
+    if gone:
+        voting.settle(db, blend, gone, actor_id=member.user_id, now=now)
+    return bool(gone)
 
 
 def publish(db: Session, blend: Blend) -> list[str]:
@@ -283,8 +320,7 @@ def steering(db: Session, blend: Blend) -> Steering:
         return Steering()
     rows = db.execute(
         select(BlendFeedback.member_id, BlendFeedback.recording_key, BlendFeedback.aspect, BlendFeedback.value)
-        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.member_id.in_(who.ids),
-               BlendFeedback.held.is_(False), BlendFeedback.aspect.in_(("reaction", "steer")))
+        .where(counting(blend.id, "reaction", "steer"), BlendFeedback.member_id.in_(who.ids))
         .order_by(BlendFeedback.updated_at, BlendFeedback.id)
     ).all()  # fmt: skip
     stands = recordings.canonical(db, {row[1] for row in rows})
@@ -317,24 +353,31 @@ def steering(db: Session, blend: Blend) -> Steering:
 # --- showing it ----------------------------------------------------------------------------------------------------------
 
 
-def own(db: Session, blend: Blend, member_id: uuid.UUID, keys: Iterable[str]) -> dict[str, dict[str, Any]]:
+def own(
+    db: Session, blend: Blend, member_id: uuid.UUID, keys: Iterable[str] | None = None
+) -> dict[str, dict[str, Any]]:
     """What one person said about these recordings, for themselves: ``{reaction, steer, veto, approval, anonymous,
-    pending}`` by key. ``pending``: some of it counts only with the next update."""
-    asked = list(keys)
+    pending}`` by key. ``pending``: some of it counts only with the next update. ``keys`` None: everything they said here, by
+    the key that stands for each recording."""
+    query = (
+        select(BlendFeedback)
+        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.member_id == member_id)
+        .order_by(BlendFeedback.updated_at, BlendFeedback.id)
+    )
+    if keys is not None:
+        asked = list(keys)
+        wanted = recordings.variants(db, asked)
+        if not wanted:
+            return {}
+        query = query.where(in_values(BlendFeedback.recording_key, wanted))
+    rows = db.scalars(query).all()
+    also = recordings.canonical(db, {row.recording_key for row in rows})
+    if keys is None:
+        asked = sorted(set(also.values()))
     stands = recordings.canonical(db, asked)
     out: dict[str, dict[str, Any]] = {
         key: {**dict.fromkeys(VALUES), "anonymous": False, "pending": False} for key in set(stands.values())
     }
-    wanted = recordings.variants(db, asked)
-    if not wanted:
-        return {}
-    rows = db.scalars(
-        select(BlendFeedback)
-        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.member_id == member_id,
-               in_values(BlendFeedback.recording_key, wanted))
-        .order_by(BlendFeedback.updated_at, BlendFeedback.id)
-    ).all()  # fmt: skip
-    also = recordings.canonical(db, {row.recording_key for row in rows})
     for row in rows:
         mine = out[also[row.recording_key]]
         value = row.next_value or row.value
@@ -360,8 +403,8 @@ def named(
     wanted = recordings.variants(db, found)
     rows = db.execute(
         select(BlendFeedback.member_id, BlendFeedback.recording_key, BlendFeedback.aspect).where(
-            BlendFeedback.blend_id == blend.id, BlendFeedback.held.is_(False),
-            BlendFeedback.anonymous.is_(True), in_values(BlendFeedback.recording_key, wanted))
+            counting(blend.id), BlendFeedback.anonymous.is_(True),
+            in_values(BlendFeedback.recording_key, wanted))
     ).all()  # fmt: skip
     stands = recordings.canonical(db, {*found, *(row[1] for row in rows)})
     unnamed: dict[str, set[tuple[uuid.UUID, str]]] = defaultdict(set)

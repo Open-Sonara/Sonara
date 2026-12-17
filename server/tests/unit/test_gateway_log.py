@@ -1,9 +1,10 @@
-"""The gateway's log: secrets that clients send in the address are hidden (deploy/gateway/Caddyfile)."""
+"""The gateway's log: secrets that clients send in the address or a header are hidden (deploy/gateway/Caddyfile)."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import get_args
 
 CADDYFILE = Path(__file__).parents[3] / "deploy" / "gateway" / "Caddyfile"
 
@@ -20,6 +21,15 @@ def test_secrets_in_the_address_are_not_logged() -> None:
     hidden = set(re.findall(r"^\s+replace (\S+) REDACTED$", block, re.MULTILINE))
     # Subsonic sign-in (services/subsonic/auth.py), storage events, signed links, sign-in answers.
     assert {"p", "t", "s", "apiKey", "token", "sig", "code", "state"} <= hidden
+
+
+def test_secrets_in_headers_are_not_logged() -> None:
+    """Caddy hides Cookie and Authorization by itself; these it doesn't know."""
+    from sonara.api.v1.blends_guests import GuestToken
+
+    (_, header) = get_args(GuestToken)
+    hidden = set(re.findall(r"^\s+request>headers>(\S+) delete$", _log_block(), re.MULTILINE))
+    assert {"X-Csrf-Token", header.alias, "Referer"} <= hidden and header.alias == "X-Blend-Guest"
 
 
 def test_every_log_goes_through_the_filter() -> None:

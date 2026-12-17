@@ -44,7 +44,7 @@ from sonara.models import (
 )
 from sonara.schemas.library import artwork_url
 from sonara.services import imported_history, private_sessions
-from sonara.services.blend import config, items, jobs, naming, numbers, plays, taste, tick
+from sonara.services.blend import config, feedback, items, jobs, naming, numbers, plays, taste, tick
 from sonara.services.blend.appearances import Shown, shown
 from sonara.services.blend.naming import People, Person, join_names
 from sonara.services.blend.period import day_of
@@ -120,13 +120,16 @@ def start(db: Session, blend: Blend, **kwargs: Any) -> tuple[BlendJob, bool]:
 
 @jobs.handler("influence")
 def run(ctx: jobs.JobContext) -> dict[str, Any]:
-    """Look at every participant who allows it, one after the other, and bring their rows up to date."""
-    from sonara.services.blend import evolution
+    """Look at every participant who allows it, one after the other, and bring their rows up to date. Once a day is also
+    when modules are asked for their statistics: before the first person, while nothing is open."""
+    from sonara.services.blend import evolution, module_cards
 
     db, blend = ctx.db, ctx.blend
     now = utcnow()
     evolution.note_shared(db, blend, now=now)
     ctx.step("influence")
+    module_cards.refresh(ctx)
+    blend = ctx.blend
     listeners = taste.allowing(db, blend, "statistics", "tracks")
     listeners += [
         m for m in taste.allowing(db, blend, "statistics", "history") if m.id not in {x.id for x in listeners}
@@ -207,9 +210,8 @@ def _recordings(
         row[0]: row[1]
         for row in db.execute(
             select(BlendFeedback.recording_key, BlendFeedback.updated_at).where(
-                BlendFeedback.blend_id == blend.id, BlendFeedback.member_id == member.id,
-                BlendFeedback.aspect == "reaction", BlendFeedback.value.in_(("like", "love")),
-                BlendFeedback.anonymous.is_(False),
+                feedback.counting(blend.id, "reaction", named=True), BlendFeedback.member_id == member.id,
+                BlendFeedback.value.in_(("like", "love")),
             )
         )
     }  # fmt: skip

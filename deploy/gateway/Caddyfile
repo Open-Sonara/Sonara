@@ -12,11 +12,13 @@
 		output stdout
 		# A request that fails (the API restarting, say) is logged with its address and headers. Caddy hides cookies and
 		# Authorization by itself; the secrets that clients send in the address are hidden here: Subsonic apps (password,
-		# token, salt, API key), storage event notifications, signed links and sign-in answers.
+		# token, salt, API key), storage event notifications, signed links and sign-in answers. The guests of a Blend have
+		# their token in a header of its own.
 		format filter {
 			wrap json
 			fields {
 				request>headers>X-Csrf-Token delete
+				request>headers>X-Blend-Guest delete
 				request>headers>Referer delete
 				request>uri query {
 					replace p REDACTED

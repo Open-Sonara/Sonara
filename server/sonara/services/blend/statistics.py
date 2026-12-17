@@ -4,6 +4,8 @@ Read when asked, from the Blend's own plays (``plays``), never from anyone's who
 ``statistics`` now. A list of tracks leaves out people who don't share ``tracks``, artists and genres those who don't share
 ``artists`` or ``genres``; their plays still count in the totals. Anonymous votes aren't counted at all: a number that
 moves the moment somebody vetoes would tell on them.
+
+What modules add (``modules``) was asked for by the daily job and is read here like everything else (``module_cards``).
 """
 
 from __future__ import annotations
@@ -18,7 +20,18 @@ from sqlalchemy.orm import Session
 
 from sonara.models import Blend, BlendCurated, BlendFeedback, User
 from sonara.schemas.library import artwork_url
-from sonara.services.blend import config, generate, items, naming, numbers, plays, reasons, taste
+from sonara.services.blend import (
+    config,
+    feedback,
+    generate,
+    items,
+    module_cards,
+    naming,
+    numbers,
+    plays,
+    reasons,
+    taste,
+)
 from sonara.services.blend.naming import People
 from sonara.services.blend.period import Period
 from sonara.services.blend.plays import BlendPlay
@@ -99,8 +112,7 @@ def _votes(db: Session, blend: Blend, period: Period) -> Counter[tuple[uuid.UUID
     """Likes and dislikes people gave with their name."""
     rows = db.execute(
         select(BlendFeedback.member_id, BlendFeedback.value, func.count())
-        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.aspect == "reaction",
-               BlendFeedback.anonymous.is_(False), BlendFeedback.updated_at >= period.start,
+        .where(feedback.counting(blend.id, "reaction", named=True), BlendFeedback.updated_at >= period.start,
                BlendFeedback.updated_at < period.end)
         .group_by(BlendFeedback.member_id, BlendFeedback.value)
     )  # fmt: skip
@@ -157,6 +169,7 @@ def of_blend(db: Session, blend: Blend, viewer: User, period: Period, *, limit: 
         ],
         "people": rows,
         "others": others,
+        "modules": module_cards.listing(db, blend, people),
         "note": NOTE,
     }
 

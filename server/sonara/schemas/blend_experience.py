@@ -22,11 +22,12 @@ class ReconstructIn(Body):
 
 class ChallengeIn(Body):
     """``count`` and ``difficulty`` are for quizzes, ``target`` for goals, ``member_id`` and ``genre_id`` for
-    ``explore_genre`` (one is picked when they're left out)."""
+    ``explore_genre`` (one is picked when they're left out). ``modules``: a quiz with questions from the Blend's extensions
+    among Sonara's own (``kind`` ``module``: with nothing else)."""
 
     kind: Literal[
         "who_added", "who_plays_most", "shared_favorite", "original_recording", "guess_song", "predict_like",
-        "like_together", "explore_genre",
+        "module", "like_together", "explore_genre",
     ]  # fmt: skip
     count: int = Field(default=5, ge=3, le=10)
     difficulty: Literal["easy", "normal", "hard", "expert"] = "normal"
@@ -34,9 +35,12 @@ class ChallengeIn(Body):
     member_id: uuid.UUID | None = None
     genre_id: uuid.UUID | None = None
     days: int | None = Field(default=None, ge=1, le=90)
+    modules: bool = False
 
     @model_validator(mode="after")
     def _belongs(self) -> ChallengeIn:
+        if self.modules and self.kind in challenges.GOALS:
+            raise ValueError("only quizzes have questions from extensions (modules)")
         if self.target is not None and self.kind not in challenges.GOALS:
             raise ValueError("only goals have a target")
         if (self.member_id or self.genre_id) and self.kind != "explore_genre":
