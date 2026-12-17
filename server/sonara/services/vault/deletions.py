@@ -454,6 +454,9 @@ def _apply_user(
     _forget_bin(db, user.id)
     migrate_cleanup.on_user_deleted(db, user, None)
     timemachine_images.on_user_deleted(db, user.id)
+    from sonara.services.blend import members as blend_members
+
+    blend_members.on_user_deleted(db, user)  # Phase 42: as when the account was deleted the first time
     db.delete(user)
     db.flush()
     return 1
@@ -487,6 +490,10 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
     private_sessions.history_deleted(
         db, user_id, since=since, now=before
     )  # Phase 42: when they listened privately
+    if deleted:
+        from sonara.services.blend import privacy as blend_privacy
+
+        blend_privacy.history_deleted(db, user_id, since=since)  # Phase 42: and what Blends made of it
     blend_withdrawn.history_deleted(db, user_id, since=since)  # and what Blends had counted from it
     return deleted
 

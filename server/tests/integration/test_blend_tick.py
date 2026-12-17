@@ -176,7 +176,7 @@ def test_blends_without_an_owner(db: Session) -> None:
         assert tick.run(only="blends.ownerless") == {"blends.ownerless": 2}
     db.expire_all()
     assert h.member(db, blend, kid).role == "owner" and db.get(Blend, alone_id) is None
-    assert sorted(seen.names) == ["deleted", "owner_changed"]
+    assert sorted(seen.names) == ["deleted", "member_left", "owner_changed"]
     roles = db.scalars(
         select(BlendMember.role).where(BlendMember.blend_id == blend_id, BlendMember.status == "left")
     )
