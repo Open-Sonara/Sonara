@@ -19,6 +19,11 @@ from tests import blend_helpers as h
 KEY = f"t:{uuid.uuid4()}"
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 @pytest.fixture
 def duo(db: Session) -> tuple[Blend, User, User]:
     ana, ben = h.make_user(db, "ana"), h.make_user(db, "ben")

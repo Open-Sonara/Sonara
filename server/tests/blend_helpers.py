@@ -35,6 +35,8 @@
 * ``with recorded_signals() as seen:`` … ``seen.names``, ``seen.of("generated")``.
 * ``with recorded_events(monkeypatch) as seen:`` realtime events ``seen.realtime`` [(user ids, type, payload)] and hook
   events ``seen.hooks`` [(name, payload, user id)].
+* ``foundation_only(monkeypatch)``: only the foundation's signal handlers and tick steps run. For tests that compare
+  everything that was sent or queued: they must not change when another area adds a handler.
 """
 
 from __future__ import annotations
@@ -751,6 +753,20 @@ def recorded_signals() -> Iterator[Signals]:
     finally:
         for recorder in recorders:
             signals.off(recorder)
+
+
+def foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave out the signal handlers and tick steps of the other areas for this test (in an autouse fixture)."""
+    from sonara.services.blend import jobs, signals, tick
+
+    jobs.load_modules()
+    kept = {
+        n: [r for r in rows if r.fn.__module__ == "sonara.services.blend.events"]
+        for n, rows in signals._handlers.items()
+    }
+    monkeypatch.setattr(signals, "_handlers", kept)
+    steps = {n: s for n, s in tick._steps.items() if s.fn.__module__ == "sonara.services.blend.tick"}
+    monkeypatch.setattr(tick, "_steps", steps)
 
 
 @dataclass

@@ -27,6 +27,11 @@ from tests import blend_helpers as h
 TODAY = date(2027, 6, 1)
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 def _full(db: Session) -> TasteProfile:
     """A profile with something in every part."""
     track, other = h.song(db, "One", artist="Ada"), h.song(db, "Two", artist="Bo")

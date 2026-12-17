@@ -31,6 +31,11 @@ BLENDS = f"{API}/blends"
 ALL_ON = dict.fromkeys(registry.SWITCHES, True)
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 def choices(**changes: bool) -> dict[str, Any]:
     return {"sharing": {**registry.SWITCH_DEFAULTS, **changes}, "anonymous": False}
 
@@ -283,13 +288,14 @@ def test_jobs_are_shown_and_stopped(trio: dict[str, Any], db: Session) -> None:
     assert _ok(trio["api"]["ana"].post(f"{url}/jobs/{job.id}/cancel"))["status"] == "cancelled"
 
 
-def test_what_went_wrong_inside_stays_in_the_log(trio: dict[str, Any], db: Session) -> None:
-    @jobs.handler("compatibility")
+def test_what_went_wrong_inside_stays_in_the_log(
+    trio: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def broken(ctx: jobs.JobContext) -> dict[str, Any]:
         raise KeyError("cleo")
 
-    before = jobs.handler_for("compatibility")
-    assert before is broken
+    jobs.load_modules()
+    monkeypatch.setitem(jobs._handlers, "compatibility", broken)  # for this test only
     job = jobs.create(db, "compatibility", blend_id=trio["blend"].id)
     db.commit()
     assert jobs.run(job.id) == "waiting"

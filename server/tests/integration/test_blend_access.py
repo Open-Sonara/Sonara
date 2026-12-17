@@ -35,6 +35,11 @@ CHANGEABLE = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 def test_the_matrix_with_default_permissions() -> None:
     matrix = access.matrix(config.Permissions())
     assert {role: {n for n, ok in row.items() if ok} for role, row in matrix.items()} == EXPECTED

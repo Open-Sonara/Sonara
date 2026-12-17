@@ -20,6 +20,11 @@ from tests import blend_helpers as h
 from tests.helpers import complete_setup, login
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 @pytest.fixture
 def kept(client: TestClient, app: Any, db: Session) -> dict[str, Any]:
     complete_setup(client)

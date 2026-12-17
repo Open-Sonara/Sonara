@@ -25,6 +25,11 @@ from sonara.services.blend import config, jobs, service, tick
 from tests import blend_helpers as h
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 def _weekly(db: Session, blend: Blend, **rules: Any) -> None:
     blend.refresh = config.dump(config.Refresh(**{"cadence": "weekly", "weekday": 0, "hour": 6, **rules}))
     db.commit()

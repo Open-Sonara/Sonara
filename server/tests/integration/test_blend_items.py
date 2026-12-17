@@ -15,6 +15,11 @@ from sonara.services.blend.items import EntryRow
 from tests import blend_helpers as h
 
 
+@pytest.fixture(autouse=True)
+def _foundation_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    h.foundation_only(monkeypatch)
+
+
 @pytest.fixture
 def trio(db: Session) -> tuple[Blend, User, User, User]:
     ana, ben, cleo = (h.make_user(db, name) for name in ("ana", "ben", "cleo"))
