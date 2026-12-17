@@ -1499,7 +1499,7 @@ Shared playlists from the music taste of several people, with their consent (see
 
 **`blend_invitations`**: to one person (`invited_user_id`, FK users, cascade) or a link (`token_hash`, SHA-256, unique); check: exactly one. `role`, `for_guests` (exactly when the role is `guest`, links only), `message` (500), `created_by_member_id` (FK blend_members, set null), `expires_at`, `max_uses`, `uses`, `accepted_at`, `declined_at`, `revoked_at` (also set by the tick once an invitation expired), `created_at`. Partial unique index: one open invitation per (`blend_id`, `invited_user_id`).
 
-**`blend_guests`**: PK `member_id` (FK blend_members, cascade). `invitation_id` (FK, set null), `display_name` (40), `token_hash` (unique), `taste` (jsonb: what they entered), `consent_at`, `expires_at`, `revoked_at`, `last_seen_at`, `created_at`.
+**`blend_guests`**: PK `member_id` (FK blend_members, cascade). `invitation_id` (FK, set null), `display_name` (40), `token_hash` (unique), `taste` (jsonb: what they entered: artists as typed or with the id of one shown to them, genres, answers, titles of a list, a taste profile, ratings), `consent_at`, `expires_at`, `revoked_at`, `last_seen_at` (written at most every five minutes), `created_at`. The name ends in " (guest)"; an anonymous guest's is "Guest". The row is deleted when they leave, are removed or their time is over; the `blend_members` row stays without a name.
 
 **`blend_consents`**: the person's own record. `user_id` (FK users, cascade), `blend_id` (no foreign key: it outlives the Blend), `blend_name`, `version`, `sharing` (jsonb: the switches with `anonymous` and `history_from`), `given_at`, `withdrawn_at`. One row per version of their choices; only they read it.
 

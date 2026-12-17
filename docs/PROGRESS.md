@@ -696,7 +696,7 @@ Playlists made from the taste of several people on one server, with what each of
 | 42bt: taste — building profiles from Time Machine's counts, compatibility, shared taste, bridges, versions for a group, the document people can take along | ⬜ | |
 | 42bg: generation — pools, scores, filters, fairness and order, discoveries, snapshots, kept playlists | ⬜ | |
 | 42bs: people — invitations, links and codes, joining, leaving, roles, handing over, privacy, data export and deletion | ⬜ | |
-| 42bq: guests — guest links, what guests enter, their votes, the public pages' API | ⬜ | |
+| 42bq: guests — guest links, what guests enter, their votes, the public pages' API | ✅ | No migration. The page `/blend-guest` runs outside the app (no sign-in, player, live connection or service worker) and the component for the Participants page is in `components/blend/guests/manage.tsx` (the page mounts it). Guests see titles and covers; they can't play, search, suggest or veto. `web/e2e/blend-guests.spec.ts` is written and waits for the merged branch |
 | 42bv: voting and curation — votes, vetoes, exclusions, suggestions, added and pinned tracks, notes | ⬜ | |
 | 42bx: experience — plays from a Blend, statistics, influence, milestones, history and reconstructions, recaps, challenges | ⬜ | |
 | 42bl: library — linked collections, getting discoveries, artwork, Vault | ⬜ | |

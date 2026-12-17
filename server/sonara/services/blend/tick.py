@@ -8,7 +8,8 @@ A builder adds a step at import time::
         ...
 
 ``every``: how often it runs (default: with every tick). Steps run in the order of ``order``; they queue jobs rather
-than work themselves. Nothing runs while Blend is off.
+than work themselves. While Blend is off only steps marked ``always`` run: those that delete what was promised to be gone
+by a date (a guest's name and entries).
 """
 
 from __future__ import annotations
@@ -51,23 +52,28 @@ class _Step:
     fn: Step
     every: timedelta | None
     order: int
+    always: bool = False
 
 
 _steps: dict[str, _Step] = {}
 
 
-def register(name: str, fn: Step, every: timedelta | None = None, *, order: int = 100) -> None:
-    """Add a step (a name again replaces it)."""
+def register(
+    name: str, fn: Step, every: timedelta | None = None, *, order: int = 100, always: bool = False
+) -> None:
+    """Add a step (a name again replaces it). ``always``: also while Blend is off."""
     if not name or len(name) > 64:
         raise ValueError("a step needs a short name")
-    _steps[name] = _Step(name, fn, every, order)
+    _steps[name] = _Step(name, fn, every, order, always)
 
 
-def step(name: str, *, every: timedelta | None = None, order: int = 100) -> Callable[[Step], Step]:
+def step(
+    name: str, *, every: timedelta | None = None, order: int = 100, always: bool = False
+) -> Callable[[Step], Step]:
     """:func:`register` as a decorator."""
 
     def decorate(fn: Step) -> Step:
-        register(name, fn, every, order=order)
+        register(name, fn, every, order=order, always=always)
         return fn
 
     return decorate
@@ -104,12 +110,11 @@ def run(*, now: datetime | None = None, only: str | None = None) -> dict[str, in
 
     jobs.load_modules()
     with session_scope() as db:
-        if not config.enabled(db):
-            return {}
+        enabled = config.enabled(db)
     now = now or utcnow()
     done: dict[str, int] = {}
     for item in sorted(_steps.values(), key=lambda s: (s.order, s.name)):
-        if only is not None and item.name != only:
+        if (only is not None and item.name != only) or not (enabled or item.always):
             continue
         if only is None and not _due(item):
             continue
@@ -204,9 +209,10 @@ def _expire_invitations(db: Session, now: datetime) -> int:
     return len(rows)
 
 
-@step("guests.expire", order=40)
+@step("guests.expire", order=40, always=True)
 def _expire_guests(db: Session, now: datetime) -> int:
-    """End guests whose access has run out or was taken back: their name, entries and votes are deleted."""
+    """End guests whose access has run out or was taken back: their name, entries and votes are deleted. Also while Blend is
+    off: they were told the day."""
     found = db.execute(
         select(BlendMember.blend_id, BlendMember.id)
         .join(BlendGuest, BlendGuest.member_id == BlendMember.id)

@@ -707,6 +707,9 @@ self.addEventListener("fetch", function (event) {
   var url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   var path = url.pathname;
+  // The page for guests of a Blend (Phase 42): never answered from here and never kept. By the Fetch standard a request's address has
+  // what is behind the #, here the token of a guest link; kept pages would hold on to it.
+  if (path === "/blend-guest" || path.indexOf("/blend-guest/") === 0) return;
 
   if (path.indexOf("/api/") === 0) {
     var trackId = SonaraSW.streamTrackId(path);
