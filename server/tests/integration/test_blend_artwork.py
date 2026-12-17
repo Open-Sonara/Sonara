@@ -103,8 +103,17 @@ def _choose(db: Session, blend: Blend, owner: User, **choice: Any) -> None:
 
 
 def _draw(db: Session, dispatched: list[Any]) -> list[str]:
+    """Run the cover jobs that were queued, here (new ones too); returns their statuses. Other Blend jobs (a new member's
+    taste profile, a refresh) stay where they are."""
     db.commit()
-    statuses = h.run_jobs_inline(dispatched)
+    statuses: list[str] = []
+    for _ in range(100):
+        found = next((m for m in dispatched if m[0] == jobs.TASK and _is_cover(db, m)), None)
+        if found is None:
+            break
+        dispatched.remove(found)
+        statuses.append(jobs.run(uuid.UUID(found[1]["job_id"]), worker_id="test"))
+        db.commit()
     db.expire_all()
     return statuses
 
@@ -324,6 +333,55 @@ def test_initials_only_of_people_who_are_named(
     db.expire_all()
     assert blend.artwork_id is None and db.get(Artwork, second) is None
     assert _draw(db, dispatched) == ["completed"] and _tiles(db, blend) == [letters[0], "+1"]
+
+
+def test_a_cover_with_initials_reaches_no_playlist_that_can_be_shared(
+    db: Session, app: Any, blend: Blend, people: dict[str, User], dispatched: list[Any]
+) -> None:
+    """Kept copies show the covers of their tracks, never the Blend's, and its picture can't be uploaded as a playlist's
+    cover. A copy that has it anyway (from before) loses it when it stops following the Blend: an ordinary playlist can be
+    shared, made public and copied. An old picture nothing else shows goes then."""
+    ana, ben, cleo = people["ana"], people["ben"], people["cleo"]
+    _choose(db, blend, ana, mode="generated", layout="initials")
+    assert _draw(db, dispatched) == ["completed"]
+    drawn = _drawn(db, blend)
+    first, picture = drawn.id, (images.artwork_dir() / drawn.storage_path).read_bytes()
+    apis = {p.username: _api(app, p.username) for p in (ben, cleo)}
+    kept = {}
+    for name, api in apis.items():
+        answer = api.put(f"{API}/blends/{blend.id}/keep", json={"keep": True})
+        assert answer.status_code == 200 and answer.json()["playlist_id"], answer.text
+        kept[name] = uuid.UUID(answer.json()["playlist_id"])
+        assert (
+            api.get(f"{API}/playlists/{kept[name]}").json()["artwork_url"] is None
+        )  # the mosaic of its tracks
+    mine = apis["ben"].post(f"{API}/playlists", json={"name": "Mine"}).json()["id"]
+    for target in (kept["ben"], mine):
+        sent = apis["ben"].put(
+            f"{API}/playlists/{target}/artwork", files={"file": ("c.png", picture, "image/png")}
+        )
+        assert sent.status_code == 409, sent.text
+    # copies from before carry it, and the Blend draws another one: the old picture stays for them
+    for name in ("ben", "cleo"):
+        db.get(Playlist, kept[name]).artwork_id = first  # type: ignore[union-attr]
+    db.commit()
+    _choose(db, blend, ana, mode="generated", layout="gradient")
+    assert _draw(db, dispatched) == ["completed"] and _drawn(db, blend).id != first
+    files = _files(db.get(Artwork, first))  # type: ignore[arg-type]
+    shared = apis["ben"].patch(f"{API}/playlists/{kept['ben']}", json={"visibility": "authenticated"})
+    assert shared.status_code == 403  # not while a Blend keeps it
+    lh.leaves(db, blend, ben)
+    db.expire_all()
+    assert db.get(Playlist, kept["ben"]).artwork_id is None and db.get(Artwork, first) is not None  # type: ignore[union-attr]
+    shared = apis["ben"].patch(f"{API}/playlists/{kept['ben']}", json={"visibility": "authenticated"})
+    assert shared.status_code == 200 and shared.json()["artwork_url"] is None, shared.text
+    copy = apis["ben"].post(f"{API}/playlists/{kept['ben']}/duplicate", json={})
+    assert copy.status_code == 201 and copy.json()["artwork_url"] is None, copy.text
+    # the last copy that showed it lets go: the picture goes
+    lh.leaves(db, blend, cleo)
+    db.expire_all()
+    assert db.get(Playlist, kept["cleo"]).artwork_id is None and db.get(Artwork, first) is None  # type: ignore[union-attr]
+    assert not any(f.exists() for f in files)
 
 
 def test_someone_leaving_doesnt_take_a_cover_without_people(
@@ -548,7 +606,7 @@ def test_a_blend_from_the_recycle_bin_draws_its_cover_again(
     assert entry is not None
     recycle.restore(db, entry.id, actor=ana)
     db.commit()
-    assert "completed" in _draw(db, [m for m in dispatched if m[0] == jobs.TASK and _is_cover(db, m)])
+    assert "completed" in _draw(db, dispatched)
     back = db.get(Blend, blend_id)
     assert back is not None and _drawn(db, back).source == "generated"
     assert (
@@ -583,7 +641,7 @@ def test_nothing_is_drawn_while_the_server_recovers(
 ) -> None:
     monkeypatch.setattr(recovery_mode, "is_active", lambda db: True)
     _choose(db, blend, people["ana"], mode="generated")
-    assert dispatched == [] or all(name != jobs.TASK for name, _ in dispatched)
+    assert not any(m[0] == jobs.TASK and _is_cover(db, m) for m in dispatched)
     waiting = db.scalar(select(BlendJob).where(BlendJob.kind == "artwork"))
     assert (
         waiting is not None and waiting.status == "queued"
