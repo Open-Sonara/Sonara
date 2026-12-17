@@ -7,7 +7,8 @@
   ``member_cleanup`` job runs it once more after every job that was already running has ended, because one of those may
   have read the person before they left and stored something about them afterwards.
 * :func:`succeed` finds the next owner when there is none left.
-* :func:`end` does all of it in the order it has to happen; leaving, removing and deleted accounts go through it.
+* :func:`end` does all of it in the order it has to happen; leaving, removing and deleted accounts go through it. Guests
+  have no account, playlist or invitations: ``guests.revoke`` and the tick do :func:`erase` and :func:`clean_up_later`.
 
 **Who may do what to whom** is decided here as well as in the routes, for the person acting (``actor``), so a workflow
 can't do more than its owner. Nobody changes someone else's switches: not the owner, not an administrator of the server.
@@ -57,6 +58,7 @@ __all__ = [
     "MAX_WEIGHT",
     "away",
     "change_role",
+    "clean_up_later",
     "clear",
     "count",
     "drop_derived",
@@ -330,12 +332,17 @@ def end(
     if added and blend.current_snapshot_id is not None:
         curation.apply(db, blend)
     service.mark_dirty(db, [blend.id], "leave", now=now)
+    clean_up_later(db, blend, member)
+    if user_id is not None:
+        taste.drop_unused(db, user_id)
+
+
+def clean_up_later(db: Session, blend: Blend, member: BlendMember) -> None:
+    """Have :func:`clear` run once more when the jobs that run now have ended."""
     jobs.create_or_get(
         db, "member_cleanup", blend_id=blend.id, job_key=f"member_cleanup:{member.id}",
         params={"member_id": str(member.id)},
     )  # fmt: skip
-    if user_id is not None:
-        taste.drop_unused(db, user_id)
 
 
 def _remove_added(db: Session, blend: Blend, member: BlendMember) -> bool:

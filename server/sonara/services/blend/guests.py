@@ -243,6 +243,7 @@ def _end(db: Session, blend: Blend, member: BlendMember, status: str, *, actor: 
     )  # fmt: skip
     if counted:
         service.mark_dirty(db, [blend.id], "leave")
+    members.clean_up_later(db, blend, member)
 
 
 def stored(row: BlendGuest) -> GuestInput:
