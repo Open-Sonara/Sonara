@@ -18,8 +18,8 @@ from sonara.services.blend import (
     access,
     curation,
     exclusions,
+    flow,
     generate,
-    recordings,
     service,
     signals,
     suggestions,
@@ -168,20 +168,6 @@ def test_an_outside_recording_can_be_added_once_the_blend_knows_it(db: Session, 
     assert "From outside" not in v.playing(db, blend)
 
 
-def _flow_adds(db: Session, blend: Blend, who: User, what: Track) -> str:
-    """Flow's "Add a track" with the functions of this area (merge note for builder BA)."""
-    key = v.key(what)
-    if any(row.recording_key == key for row in curation.stored(db, blend)):
-        return "already"
-    curation.refuse(db, blend, key)
-    _, skipped = curation.add(
-        db, blend, h.member(db, blend, who), [recordings.find(db, who, blend, key, library=True)]
-    )
-    if skipped:
-        raise Conflict(skipped[0].reason)
-    return "added"
-
-
 def test_what_flow_relies_on(db: Session, trio: Any) -> None:
     """Flow adds a track and asks :func:`curation.rows` whether it may be there; "everyone likes it" compares likes with
     ``eligible``."""
@@ -207,13 +193,15 @@ def test_what_flow_relies_on(db: Session, trio: Any) -> None:
     db.rollback()
 
     version = blend.curation_version
-    assert (
-        _flow_adds(db, blend, ana, songs["Five"]) == "added"
-        and _flow_adds(db, blend, ana, songs["Five"]) == "already"
-    )
-    with pytest.raises(Conflict, match="left out"):
-        _flow_adds(db, blend, ana, songs["Four"])
-    curation.remove(db, blend, v.key(songs["Five"]))
+
+    def add(title: str) -> str:
+        return flow.add_track(db, blend, h.member(db, blend, ana).id, ana, v.key(songs[title]))
+
+    assert (add("Five"), add("Five")) == ("added", "already")
+    with pytest.raises(Conflict, match="left out") as blocked:
+        add("Four")
+    assert blocked.value.details == {"reason": "track_blocked"}
+    assert flow.remove_track(db, blend, v.key(songs["Five"]))
     assert blend.curation_version == version + 2  # an open website notices both
     assert v.playing(db, blend) == ["One", "Three"]
 

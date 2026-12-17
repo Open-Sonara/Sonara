@@ -26,6 +26,7 @@ from sonara.models import (
     BlendDiscovery,
     BlendEntry,
     BlendJob,
+    BlendLedgerEntry,
     BlendRecap,
     BlendSnapshot,
     CollectionRequirement,
@@ -44,6 +45,7 @@ from sonara.services.flow.nodes.actions_blend import ACTIONS
 from sonara.services.quality import decoding
 from tests import blend_automation_helpers as a
 from tests import blend_helpers as h
+from tests import blend_voting_helpers as v
 from tests.helpers import ApiClient, complete_setup, login
 from tests.integration.flow_action_helpers import action_graph, dry_run, one_action
 from tests.integration.flow_helpers import create, drain, execution, graph, node, steps
@@ -54,7 +56,7 @@ FLOW = "/api/v1/flow"
 
 
 @pytest.fixture
-def group(db: Session, client: TestClient, app: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def group(db: Session, client: TestClient, app: Any) -> dict[str, Any]:
     """Ana (owner), Ben, Cleo (anonymous), Dora (her account hides explicit music) and Eve (a viewer), signed in."""
     admin = complete_setup(client)
     people: dict[str, User] = {n: h.make_user(db, n) for n in ("ana", "ben", "cleo", "eve")}
@@ -64,7 +66,6 @@ def group(db: Session, client: TestClient, app: Any, monkeypatch: pytest.MonkeyP
     h.join(db, blend, people["dora"])
     h.join(db, blend, people["eve"], role="viewer")
     h.set_settings(db, manual_cooldown_minutes=0)
-    a.simple_votes(monkeypatch)
     api = {n: login(TestClient(app), n, h.PASSWORD) for n in people}
     return {"blend": blend, "api": api, "admin": admin, **people}
 
@@ -184,10 +185,13 @@ def test_a_track_in_counts_only(db: Session, group: dict[str, Any]) -> None:
     for who, value in (("ana", "like"), ("ben", "love"), ("cleo", "like")):
         a.vote(db, blend, group[who], track, value)
     found = Entities(db, group["ana"]).get("blend_track", row.id)
+    assert found is not None and found["likes"] == 2  # Cleo takes part without a name: from the next tick on
+    v.run_tick(db)
+    found = Entities(db, group["ana"]).get("blend_track", row.id)
     assert found is not None
     assert (found["title"], found["artist"], found["track_id"]) == ("One", "Ida", str(track.id))
     assert (found["participants"], found["likes"], found["dislikes"], found["all_liked"]) == (4, 3, 0, False)
-    assert (found["state"], found["available"], found["discovery_status"]) == ("open", True, "new")
+    assert (found["state"], found["available"], found["discovery_status"]) == ("none", True, "new")
     assert found["in_playlist"] is False and found["suggestion_id"] is None
     a.vote(db, blend, group["dora"], track, "like")
     found = Entities(db, group["ana"]).get("blend_track", row.id)
@@ -449,22 +453,24 @@ def test_a_refresh_doesnt_start_itself_again(
     )  # the one a person asked for, the workflow's, and no more
 
 
-def test_adding_a_track(db: Session, group: dict[str, Any], dispatched: list[Any], monkeypatch: pytest.MonkeyPatch
-                        ) -> None:  # fmt: skip
+def test_adding_a_track(db: Session, group: dict[str, Any], dispatched: list[Any]) -> None:
     blend, ben = group["blend"], group["ben"]
-    kept_out: set[str] = set()
-    a.simple_votes(monkeypatch, kept_out=kept_out)
-    h.snapshot(db, blend, [h.entry(h.song(db, "Old"))])
+    blend.voting = {**blend.voting, "rule": "any", "applies_to": "everything"}
     track, vetoed = h.song(db, "One", artist="Ida"), h.song(db, "Vetoed")
-    kept_out.add(f"t:{vetoed.id}")
+    h.snapshot(db, blend, [h.entry(h.song(db, "Old")), h.entry(vetoed)])
+    a.vote(db, blend, group["ana"], vetoed, "veto")
+    assert playlist(db, blend) == ["Old"]
     h.member(db, blend, ben).role = "curator"
     db.commit()
+    version = blend.curation_version
     out = done(group, "ben", dispatched, "add_track", recording=str(track.id), hide_name=True)
     assert out == {"status": "added", "recording_key": f"t:{track.id}"}
     row = db.scalar(select(BlendCurated))
     assert row is not None and row.member_id == h.member(db, blend, ben).id and row.hide_name is True
     assert (row.kind, row.position, row.title, row.artist) == ("added", 0, "One", "Ida")
-    assert playlist(db, blend) == ["Old", "One"]
+    assert sorted(playlist(db, blend)) == ["Old", "One"]
+    db.refresh(blend)
+    assert blend.curation_version == version + 1  # an open website doesn't reorder over it
     assert done(group, "ben", dispatched, "add_track", recording=f"t:{track.id}")["status"] == "already"
     step = act(group, "ben", dispatched, "add_track", recording=f"t:{vetoed.id}")
     assert step["error"]["code"] == "track_blocked"
@@ -804,6 +810,14 @@ def _example() -> dict[str, Any]:
     )  # fmt: skip
 
 
+def told_likes(db: Session, row: BlendDiscovery) -> int:
+    """How many likes the last ``discovery_liked`` told."""
+    db.expire_all()
+    note = db.scalar(select(BlendLedgerEntry).where(BlendLedgerEntry.kind == "discovery_liked",
+                                                    BlendLedgerEntry.subject_key == str(row.id)))  # fmt: skip
+    return int(note.data["likes"]) if note is not None else 0
+
+
 @pytest.mark.parametrize("compliance", ["preferred", "below_minimum"])
 def test_the_specs_example_from_event_to_notification(
     db: Session,
@@ -829,8 +843,11 @@ def test_the_specs_example_from_event_to_notification(
     row = a.discovery(db, blend, outside)
     for likes, who in enumerate(("ana", "ben", "cleo", "dora"), start=1):  # one after another
         a.vote(db, blend, group[who], outside)
-        send(db, blend, "discovery_liked", discovery_id=row.id, recording_key=row.recording_key, likes=likes,
-             participants=4, state="open")  # fmt: skip
+        if who == "cleo":  # without a name: nobody is told before the tick
+            drain(dispatched)
+            assert told_likes(db, row) == 2
+            v.run_tick(db)
+        assert told_likes(db, row) == likes
         drain(dispatched)
         assert len(runs(db, wf)) == (1 if likes == 4 else 0)  # only when everybody does
     execution_id = str(runs(db, wf)[0].id)

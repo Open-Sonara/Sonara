@@ -7,6 +7,8 @@ Two ways to give somebody away are tested on everything the server has: **what**
   hold the vote itself changed.
 * *What:* the same votes are cast by different people in otherwise equal Blends. Everything the others get to see, and
   every row written anywhere else in the database, has to be equal whoever it was.
+
+The same two are tested for guests, who rate and vote on a page of their own, through the routes it uses.
 """
 
 from __future__ import annotations
@@ -26,10 +28,11 @@ from sqlalchemy.orm import Session
 
 from sonara.core.redis import get_redis
 from sonara.db.base import Base
-from sonara.models import Blend, BlendExclusion, BlendFeedback, BlendMember, Track, User
-from sonara.services.blend import naming, voting
+from sonara.models import Blend, BlendExclusion, BlendFeedback, BlendJob, BlendMember, Track, User
+from sonara.services.blend import guests, naming, tick, voting
 from tests import blend_helpers as h
 from tests import blend_voting_helpers as v
+from tests.blend_guests_helpers import Visitor, link, ok
 from tests.helpers import ApiClient, complete_setup, login
 
 pytestmark = pytest.mark.integration
@@ -42,7 +45,7 @@ TIME = re.compile(
     r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|datetime\.datetime\([^)]*\)\)?"
 )
 # Where a vote is kept, with its author. Nothing but ``feedback`` and ``exclusions`` reads them.
-HOME = {"blend_feedback", "blend_exclusions"}
+HOME = {"blend_feedback", "blend_exclusions", "blend_guests"}
 # The author's own session, which says when they were last here, whatever they did.
 PRESENCE = {"sessions", "users"}
 
@@ -58,6 +61,7 @@ class World:
     blend: Blend
     songs: dict[str, Track]
     logs: list[str] = field(default_factory=list)
+    guests: dict[str, Visitor] = field(default_factory=dict)
 
     @property
     def url(self) -> str:
@@ -91,9 +95,8 @@ class World:
         """``text`` without what differs between two equal worlds: ids of the Blend's things become names, times go."""
         known = {str(self.blend.id): "<blend>"}
         for member in self.db.scalars(select(BlendMember).where(BlendMember.blend_id == self.blend.id)):
-            known[str(member.id)] = (
-                f"<member {next(n for n, u in self.people.items() if u.id == member.user_id)}>"
-            )
+            who = next((n for n, u in self.people.items() if u.id == member.user_id), None)
+            known[str(member.id)] = f"<member {who}>" if who else "<guest>"
         known |= {str(song.id): f"<song {title}>" for title, song in self.songs.items()}
         known |= {str(user.id): f"<user {name}>" for name, user in self.people.items()}
         text = UUID.sub(lambda m: known.get(m[0], "<id>"), text)
@@ -115,7 +118,10 @@ def _logged(caplog: pytest.LogCaptureFixture) -> Iterator[list[str]]:
 
 
 @pytest.fixture
-def apis(client: TestClient, app: Any, db: Session) -> dict[str, Any]:
+def apis(client: TestClient, app: Any, db: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    from sonara.services.blend.taste import profile
+
+    monkeypatch.setattr(profile, "own", lambda db, user: None)  # nobody has a taste profile yet (builder BT)
     complete_setup(client)
     people = {name: h.make_user(db, name) for name in NAMES}
     return {"app": app, "people": people,
@@ -427,6 +433,182 @@ def test_exclusions_of_others_dont_exist(db: Session, apis: dict[str, Any]) -> N
     assert voting.blocked(db, world.blend).recordings  # until the tick
     v.run_tick(db)
     assert not voting.blocked(db, world.blend).recordings and db.scalar(select(BlendExclusion)) is None
+
+
+# --- guests ---------------------------------------------------------------------------------------------------------------
+
+PAGES = ("/me", "/me/tracks", "/me/votes", "/me/options")
+
+
+def _party(
+    db: Session, apis: dict[str, Any], size: int, rule: str, *names: str, vote: bool = True, **choice: bool
+) -> World:
+    """A Blend of ``size`` people and these guests, who came in through a link. ``vote``: whether guests may."""
+    world = _world(db, apis, size, rule)
+    h.set_settings(db, guests_enabled=True)
+    blend = world.blend
+    blend.allow_guests = True
+    blend.permissions = {**blend.permissions, "guest": {"vote": vote}}
+    db.commit()
+    for name in names:
+        world.guests[name] = Visitor(world.app)
+        ok(world.guests[name].join(link(db, blend), name, **choice), 201)
+    blend.dirty_since, blend.dirty_reasons = None, []
+    db.commit()
+    get_redis().flushdb()  # limits of visitors
+    return world
+
+
+def _rates(world: World, who: str, *, votes: bool = False, **ratings: int | None) -> None:
+    """A guest rates these songs, and is for what is voted on (``votes``)."""
+    visitor = world.guests[who]
+    refs = {t["title"]: t["ref"] for t in ok(visitor.get("/me/tracks"))["items"]}
+    for title, rating in ratings.items():
+        ok(visitor.put("/me/ratings", json={"ref": refs[title], "rating": rating}), 204)
+        assert {t["title"]: t["rating"] for t in ok(visitor.get("/me/tracks"))["items"]}[title] == rating
+    if votes:
+        (open_,) = [i for i in ok(visitor.get("/me/votes"))["items"] if i["title"] == "Four"]
+        ok(visitor.put("/me/votes", json={"ref": open_["ref"], "vote": "approve"}), 204)
+        assert [i["vote"] for i in ok(visitor.get("/me/votes"))["items"]] == ["approve"]
+
+
+def _pages(visitor: Visitor) -> list[Any]:
+    return [ok(visitor.get(path)) for path in PAGES]
+
+
+@pytest.mark.parametrize("choice", [{"anonymous": True}, {"attribution": False}])
+@pytest.mark.parametrize("rule", ["threshold", "majority", "none"])
+def test_nothing_shows_when_a_guest_rates_and_votes(
+    db: Session, apis: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    rule: str, choice: dict[str, bool],
+) -> None:  # fmt: skip
+    """The first rating, one of 3, a vote, then a change of what counts already and everything taken back. ``none``:
+    where guests can't vote, their ratings count as their taste only."""
+    applies_to = "suggestions" if rule == "majority" else "everything"
+    world = _party(db, apis, 3, rule, "Gil", "Gus", vote=rule != "none", **choice)
+    world.blend.voting = {**world.blend.voting, "applies_to": applies_to}
+    db.commit()
+    gil = world.guests["Gil"]
+    steps: list[Any] = [
+        lambda: _rates(world, "Gil", votes=rule == "majority", One=3, Two=5, Three=1),
+        lambda: _rates(world, "Gil", One=1, Two=3, Three=None),
+        lambda: ok(gil.patch("/me/music", json={"clear": ["ratings"]})),
+    ]
+    for step in steps:
+        seen, rows_before = {n: world.answers(n) for n in world.people}, world.rows()
+        also = _pages(world.guests["Gus"])
+        with h.recorded_signals() as told, h.recorded_events(monkeypatch) as events, _logged(caplog) as logs:
+            step()
+        rows = world.rows()
+        assert {n for n in rows if rows[n] != rows_before[n]} <= {
+            "blend_feedback",
+            "blend_guests",
+            "blend_ledger",
+        }
+        note = "".join(rows["blend_ledger"] - rows_before["blend_ledger"])
+        member = str(gil.member_id(db))
+        assert "votes_held" in note and member not in note
+        assert told.sent == [] and events.realtime == [] and events.hooks == []
+        assert not [line for line in logs if "votes" in line or "feedback" in line or member in line]
+        for name in world.people:
+            assert world.answers(name) == seen[name], name
+        assert _pages(world.guests["Gus"]) == also
+        row = gil.row(db)
+        assert row.next_ratings is not None
+        waiting, before = guests.rated(row), guests.stored(row).ratings
+        assert waiting != before  # a playlist made now doesn't know them
+        with h.recorded_signals() as told:
+            v.run_tick(db)
+        row = gil.row(db)
+        assert guests.stored(row).ratings == waiting and row.next_ratings is None
+        assert all(data.actor_id is None for _, data in told.sent)
+        db.refresh(world.blend)
+        assert world.blend.dirty_reasons == ["feedback"]  # the same for votes and ratings
+        world.blend.dirty_since, world.blend.dirty_reasons = None, []
+        db.commit()
+
+
+@pytest.mark.parametrize("rule", ["threshold", "majority"])
+def test_nobody_can_tell_which_guest_it_was(
+    db: Session, apis: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, rule: str
+) -> None:  # fmt: skip
+    """Nor that it was a guest: Cleo, who takes part without a name, says the same on the website."""
+    found: dict[str, dict[str, Any]] = {}
+    for caster in ("Gil", "Gus", "cleo"):
+        db.execute(delete(Blend))
+        db.commit()
+        world = _party(db, apis, 3, rule, "Gil", "Gus", anonymous=True)
+        h.share(db, world.blend, world.people["cleo"], anonymous=True)
+        if rule == "majority":
+            world.blend.voting = {**world.blend.voting, "applies_to": "suggestions"}
+        db.commit()
+        before = world.rows()
+        with h.recorded_signals() as told, h.recorded_events(monkeypatch) as events, _logged(caplog) as logs:
+            if caster == "cleo":
+                said = [("One", "reaction", "dislike"), ("Two", "reaction", "love")]
+                for title, aspect, value in [
+                    *said,
+                    *([("Four", "approval", "approve")] if rule == "majority" else []),
+                ]:
+                    what = {"recording_key": v.key(world.songs[title]), "aspect": aspect, "value": value}
+                    ok(world.apis["cleo"].post(f"{world.url}/feedback", json=what))
+            else:
+                _rates(world, caster, votes=rule == "majority", One=1, Two=5)
+            v.run_tick(db)
+        rows = world.rows()
+        new = {n: sorted(map(world.plain, rows[n] - before[n])) for n in rows if n not in HOME | PRESENCE}
+        found[caster] = {
+            "answers": {path: world.plain(text) for path, text in world.answers("ana").items()},
+            "guest": [world.plain(re.sub(r"sig=[^\"']+|'ref': '[^']+'", "", str(page))) for page in
+                      _pages(world.guests["Gus" if caster == "Gil" else "Gil"])] if caster != "cleo" else None,
+            "rows": {name: values for name, values in new.items() if values},
+            "signals": [world.plain(f"{name} {data}") for name, data in told.sent],
+            "realtime": sorted(world.plain(str((sorted(map(str, to)), kind, data))) for to, kind, data in events.realtime),
+            "hooks": sorted(world.plain(str(sent)) for sent in events.hooks),
+            "logs": sorted(map(world.plain, logs)),
+        }  # fmt: skip
+        assert "feedback_changed" in told.names and events.of("blend.feedback.updated")
+    for caster, what in found.items():
+        for kind, value in what.items():
+            if value is not None and kind != "guest":
+                assert value == found["Gil"][kind], f"{kind} tells {caster} from Gil"
+    assert found["Gil"]["guest"] == [text.replace("Gil", "Gus") for text in found["Gus"]["guest"]]
+
+
+@pytest.mark.parametrize("way", ["leaves", "is removed", "runs out"])
+def test_a_guest_without_a_name_who_goes(db: Session, apis: dict[str, Any], way: str) -> None:
+    """Their votes go with them, like everybody's. Nothing tells whether there were any that nobody had seen yet."""
+    found = []
+    for rated in (False, True):
+        db.execute(delete(Blend))
+        db.commit()
+        world = _party(db, apis, 3, "threshold", "Gil", anonymous=True)
+        gil = world.guests["Gil"]
+        member_id = gil.member_id(db)
+        if rated:
+            _rates(world, "Gil", One=1, Two=5)
+        with h.recorded_signals() as told:
+            if way == "leaves":
+                ok(gil.delete("/me"), 204)
+            elif way == "is removed":
+                ok(world.apis["ana"].delete(f"{world.url}/guests/{member_id}"), 204)
+            else:
+                gil.row(db).expires_at = world.blend.created_at
+                db.commit()
+                tick.run(only="guests.expire")
+        db.refresh(world.blend)
+        assert world.blend.dirty_reasons == ["leave"]
+        assert db.scalar(select(BlendFeedback)) is None
+        (job,) = db.scalars(select(BlendJob).where(BlendJob.blend_id == world.blend.id)).all()
+        assert job.kind == "member_cleanup"  # what a job that was running writes about them goes too
+        with h.recorded_signals() as later:
+            v.run_tick(db)
+        assert later.sent == []
+        found.append((
+            {path: world.plain(text) for path, text in world.answers("ana").items()},
+            [world.plain(f"{name} {data}") for name, data in told.sent],
+        ))  # fmt: skip
+    assert found[0] == found[1]
 
 
 def test_leaving_takes_everything_along(db: Session, apis: dict[str, Any]) -> None:
