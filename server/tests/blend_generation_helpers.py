@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -83,6 +84,8 @@ def desk(monkeypatch: pytest.MonkeyPatch) -> Desk:
         return out.waiting
 
     def ask(db: Session, blend: Blend, kind: str, payload: Mapping[str, Any]) -> list[extensions.Answer]:
+        if db.scalar(text("SELECT pg_current_xact_id_if_assigned()::text")) is not None:  # as the real one
+            raise RuntimeError("extensions are asked with everything committed and nothing locked")
         out.asked.append((kind, dict(payload)))
         return out.answers.get(kind, [])
 

@@ -67,6 +67,7 @@ STAYED = 0.4  # how strongly a track no source offers anymore still counts
 LITTLE_IN_COMMON = 0.08
 FOUND = ("bridges", "discoveries", "exploration")  # pools whose tracks may be like nothing anybody plays
 FOUND_WORTH = 0.3
+LEAST = 0.001  # what a track an extension puts last is still worth
 # Reasons a track keeps while it stays although its source doesn't offer it this time; the others are found out again.
 KEEPS = ("similar_artist", "related_recording", "bridge", "discovery", "exploration", "member_habits")
 
@@ -186,7 +187,7 @@ class _Maker:
         )  # (a rule holds on any server)
         self.catalog = Catalog(db, sound=self.limits.advanced_analysis or listens)
         self.warnings: list[str] = []
-        self.modules: dict[str, str] = {}  # recording key → the label of the extension that picked it
+        self.modules = generate_extensions.Said()  # what the Blend's extensions answered
 
     def warn(self, *codes: str) -> None:
         self.warnings += [c for c in dict.fromkeys(codes) if c not in self.warnings]
@@ -289,7 +290,7 @@ class _Maker:
         states = voting.state(self.db, self.blend, [c.key for c in allowed])
         steer = self._steering()
         needs_vote = needs_approval(self.settings, "everything")
-        out = []
+        scored = []
         for c in allowed:
             state = states.get(c.key) or voting.VoteState()
             if state.state in ("vetoed", "rejected") or (
@@ -299,17 +300,36 @@ class _Maker:
             c.fits = self._fits(c)
             c.parts = generate_fairness.credit(c.fits)
             c.value = self._worth(c)
+            if c.value > 0:
+                scored.append((c, state))
+        self._ask_extensions([c for c, _ in scored])
+        out = []
+        for c, state in scored:
+            if not self.modules.allows(c.key):
+                continue
+            c.value = max(LEAST, self.modules.scores.get(c.key, c.value))
             c.value *= _voted(state) * steer(c.facts) * self._fresh(c) * self._chance(c.key)
             if self.filters.needs_sound and not c.facts.analyzed:
                 c.value *= UNKNOWN_SOUND
-            if c.value > 0:
-                out.append(c)
+            out.append(c)
         logger.debug(
             "blend candidates",
             extra={"blend_id": str(self.blend.id), "found": len(found), "left": len(out),
                    "dropped": dict(self.filters.dropped)},
         )  # fmt: skip
         return out
+
+    def _ask_extensions(self, candidates: list[Candidate]) -> None:
+        """What the Blend's extensions leave out and how they rate the rest. They may take seconds, so everything is
+        committed first and nothing is locked."""
+        if not self.rules.extensions or not candidates:
+            return
+        self.step(step="extensions", percent=45)
+        self.modules = generate_extensions.ask(
+            self.db, self.blend, self.rules, candidates, length=self._room().wanted,
+            sharing={t.member_id for t in self.tastes.values() if t.allows("modules")},
+        )  # fmt: skip
+        self.warn(*self.modules.warnings)
 
     def _worth(self, candidate: Candidate) -> float:
         """What the mode makes of everyone's opinion. Music that was found for this Blend, connects its tastes or is
@@ -487,7 +507,6 @@ class _Maker:
         )  # fmt: skip
         for candidate in pinned:
             picker.pin(candidate)
-        self._ask_extensions(picker, candidates)
         picker.run(current=sum(1 for e in self.entries if e.section == "generated" and not e.pinned))
         return picker
 
@@ -496,24 +515,6 @@ class _Maker:
         out.fits = out.fits or {v.id: v.fit(facts) for v in self.voices}
         out.parts = out.parts or generate_fairness.credit(out.fits)
         return out
-
-    def _ask_extensions(self, picker: Picker, candidates: list[Candidate]) -> None:
-        places = picker.room.left
-        if not self.rules.extensions or not places:
-            return
-        said = generate_extensions.ask(
-            self.db, self.blend, self.rules, candidates, places=places,
-            sharing={t.member_id for t in self.tastes.values() if t.allows("modules")},
-            genre_names=self.catalog.genre_names({g for c in candidates for g in c.facts.genres}),
-        )  # fmt: skip
-        self.warn(*said.warnings)
-        picker.leave_out(said.exclude)
-        offered = {c.key: c for c in candidates if c.key not in said.exclude and c.key not in self.pins}
-        for key, label in said.picks:
-            if len(self.modules) + 1 > generate_extensions.PART * places:
-                break
-            if key in offered and key not in self.modules and picker.take(offered[key]):
-                self.modules[key] = label
 
     def _versions(
         self, candidates: Sequence[Candidate]
@@ -544,7 +545,7 @@ class _Maker:
             return offered[key]
         self.catalog.load([key])
         facts = self.catalog.get(key)
-        if facts is None or key in self.turned_down:
+        if facts is None or key in self.turned_down or not self.modules.allows(key):
             return None
         for user_id, seen in self.filters.seen.items():
             seen.update(self.catalog.seen_by(self.restricted[user_id], [key]))
@@ -588,8 +589,6 @@ class _Maker:
         key = pick.candidate.key
         if pick.pinned:
             return self.pins[key].reason, dict(self.pins[key].sources)
-        if key in self.modules:
-            return "module", {"members": [], "seed": {"kind": "module", "label": self.modules[key]}}
         origin = self._origin(pick)
         sources: dict[str, Any] = {
             "members": [str(i) for i in origin.members],

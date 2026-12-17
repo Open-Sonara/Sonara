@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import BlendCompatibility, BlendDiscovery, BlendEntry, BlendFeedback, Track
-from sonara.services.blend import extensions, generate_plan, registry, voting
+from sonara.services.blend import extensions, generate_extensions, generate_plan, registry, voting
 from sonara.services.blend.curation import CuratedRow
 from sonara.services.blend.taste import analysis
 from sonara.services.blend.taste.document import GuestInput, TrackAffinity
@@ -503,7 +503,7 @@ def test_a_chosen_version_says_why_it_is_there(db: Session, table: Desk) -> None
     h.store_profile(db, ben, h.make_profile(plays=0))
     blend = h.make_blend(db, ana, ben)
     table.versions = {work.id: analysis.VersionChoice(live.id)}
-    made = plan(db, blend, rules=SMALL)
+    made = plan(db, blend, rules={**SMALL, "familiarity": 100})  # (or "Live" comes in by itself)
     row = next(r for r in made.rows if r.key == f"t:{live.id}")
     assert row.reason == "related_recording"  # nobody has heard this one
     assert row.sources["seed"] == {"kind": "track", "id": str(song.id), "label": song.title}
@@ -627,34 +627,60 @@ def test_nothing_fits(db: Session, pair: dict[str, Any]) -> None:
 # --- extensions ----------------------------------------------------------------------------------------------------
 
 
-def test_extensions_choose_without_knowing_anyone(db: Session, table: Desk, pair: dict[str, Any]) -> None:
-    blend = pair["blend"]
-    chosen = {"extensions": [{"module_id": "mood", "key": "late", "config": {}}]}
+def test_extensions_rate_and_leave_out(db: Session, table: Desk, pair: dict[str, Any]) -> None:
+    """A rule takes tracks away, a strategy's scores replace Sonara's; people's shares and the limits still hold."""
+    blend, jazz = pair["blend"], pair["jazz"]
+    table.similar = {a.id: {b.id: 0.9 for b in jazz.artists} for a in pair["pop"].artists}
+    chosen = {"extensions": [{"module_id": "mood", "key": "late", "config": {}}], "familiarity": 50}
+    before = plan(db, blend, rules={"familiarity": 50})
+    assert table.asked == []  # nobody chose one: nothing is asked
     plan(db, blend, rules=chosen)
     assert [kind for kind, _ in table.asked] == ["rule", "strategy"]
     payload = table.asked[0][1]
-    words = json.dumps(payload)
-    for secret in ("ana", "Ben", "pop 0", str(pair["a"]), str(pair["pop"].all[0].id)):
-        assert secret not in words
-    assert all(c["fit"] is None and not c["known"] for c in payload["candidates"])  # nobody turned on modules
+    assert set(payload) == {"candidates", "length"} and payload["length"] == 20
+    assert {r.key for r in before.rows} <= {c.key for c in payload["candidates"]}
+    assert not any(c.weights for c in payload["candidates"])  # nobody turned on modules
     h.share(db, blend, pair["ana"], modules=True)
     table.asked.clear()
     plan(db, blend, rules=chosen)
-    assert any(c["fit"] for c in table.asked[0][1]["candidates"])
-    refs = [c["ref"] for c in payload["candidates"]]
+    weights = [c.weights for c in table.asked[0][1]["candidates"]]
+    assert {i for w in weights for i in w} == {pair["a"]}  # nothing about Ben
+
+    gone = frozenset(keys(before.rows)[:5])
+    wanted = {
+        f"t:{t.id}": 1.0 if t in jazz.all else 0.0
+        for s in ("pop", "rock", "rap", "jazz")
+        for t in pair[s].all
+    }
     table.answers = {
-        "rule": [extensions.Answer("late", "Late hours", {"exclude": refs[:2]})],
-        "strategy": [extensions.Answer("late", "Late hours", {"picks": refs[2:40]}),
-                     extensions.Answer("x", "X", warning="module_failed:x")],
+        "rule": [extensions.Answer("late", "Late hours", gone), extensions.Answer("x", "X", warning="module_failed:x")],
+        "strategy": [extensions.Answer("calm", "Calm", wanted)],
     }  # fmt: skip
-    made = plan(db, blend, rules=chosen)
-    theirs = [r for r in made.rows if r.reason == "module"]
-    assert len(theirs) == 4  # a fifth at most
-    assert theirs[0].sources == {"members": [], "seed": {"kind": "module", "label": "Late hours"}}
-    assert "module_failed:x" in made.warnings
     table.asked.clear()
-    plan(db, blend)
-    assert table.asked == []  # nobody chose one: nothing is asked
+    made = plan(db, blend, rules=chosen)
+    assert not gone & set(keys(made.rows)) and "module_failed:x" in made.warnings
+    assert not gone & {c.key for c in table.asked[1][1]["candidates"]}
+    scenes = (pair["pop"], pair["rock"], pair["rap"], jazz)
+    assert by_genre(made.rows, *scenes)["jazz music"] > by_genre(before.rows, *scenes).get("jazz music", 0)
+    assert len(made.rows) == 20 and all(0.35 < p["share"] < 0.65 for p in made.participants)
+
+
+def test_a_rule_holds_for_what_it_hasnt_seen(
+    db: Session, table: Desk, pair: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only so many tracks are asked about: the others can't slip in past a rule, also not as another version."""
+    blend, song = pair["blend"], pair["pop"].all[0]
+    chosen = {"extensions": [{"module_id": "mood", "key": "late", "config": {}}]}
+    monkeypatch.setattr(generate_extensions, "ASKED", 12)
+    assert len(plan(db, blend, rules=chosen).rows) == 20  # (no answer: the built-in way)
+    table.answers = {"rule": [extensions.Answer("late", "Late hours", frozenset())]}
+    live = h.song(db, "Live", artist=pair["pop"].artists[0], genres=[pair["pop"].genre])
+    work = h.work(db, song.title, song, live)
+    table.versions = {work.id: analysis.VersionChoice(live.id)}
+    table.asked.clear()
+    made = plan(db, blend, rules=chosen)
+    assert set(keys(made.rows)) <= {c.key for c in table.asked[0][1]["candidates"]}
+    assert "not_enough_tracks" in made.warnings
 
 
 # --- what is kept about it -----------------------------------------------------------------------------------------

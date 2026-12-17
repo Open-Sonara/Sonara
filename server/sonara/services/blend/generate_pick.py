@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from sonara.services.blend.config import Rules
@@ -138,17 +138,6 @@ class Picker:
     def pin(self, candidate: Candidate) -> None:
         """It stays whatever the limits say."""
         self._take(Pick(candidate, pinned=True))
-
-    def take(self, candidate: Candidate) -> bool:
-        """Pick this one if there is room and the limits allow it."""
-        if self.room.full or not self.limits.allow(candidate.facts):
-            return False
-        self._take(Pick(candidate))
-        return True
-
-    def leave_out(self, keys: Collection[str]) -> None:
-        """These can't be picked."""
-        self._candidates = [c for c in self._candidates if c.key not in keys]
 
     def _take(self, pick: Pick) -> None:
         facts = pick.candidate.facts

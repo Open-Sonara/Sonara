@@ -29,6 +29,7 @@ from sonara.models import (
 from sonara.services.blend import (
     config,
     consent,
+    extensions,
     generate,
     generate_plan,
     jobs,
@@ -135,6 +136,20 @@ def test_titles_are_kept_with_the_entries(db: Session, duo: dict[str, Any], disp
 
 
 # --- what changes while one is made -------------------------------------------------------------------------------------
+
+
+def test_extensions_are_asked_before_anything_is_locked(
+    db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched
+) -> None:
+    """A module may take seconds, and one that fails costs nobody their playlist (``desk`` refuses open changes)."""
+    blend = duo["blend"]
+    blend.rules = {**(blend.rules or {}), "extensions": [{"module_id": "mood", "key": "late", "config": {}}]}
+    db.commit()
+    table.answers = {"strategy": [extensions.Answer("late", "Late hours", warning="module_failed:late")]}
+    job = run(db, blend, dispatched)
+    assert job.status == "completed" and [kind for kind, _ in table.asked] == ["rule", "strategy"]
+    shot = db.get_one(BlendSnapshot, blend.current_snapshot_id)
+    assert "module_failed:late" in {w["code"] for w in shot.warnings}
 
 
 def test_someone_leaves_meanwhile(
