@@ -155,8 +155,9 @@ class Voice:
 
     def _sounds_like(self, facts: Facts) -> float | None:
         parts: list[float] = []
-        if facts.bpm and self.sound.get("bpm"):
-            octaves = abs(math.log2(facts.bpm / self.sound["bpm"]))
+        usual_bpm = self.sound.get("bpm") or 0.0
+        if facts.bpm and facts.bpm > 0 and usual_bpm > 0:  # (a tempo of 0 or less isn't known)
+            octaves = abs(math.log2(facts.bpm / usual_bpm))
             parts.append(max(0.0, 1.0 - min(octaves, abs(octaves - 1)) / 0.4))
         for name in ("energy", "danceability"):
             value, usual = getattr(facts, name), self.sound.get(name)

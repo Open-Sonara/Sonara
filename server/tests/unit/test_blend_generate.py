@@ -283,6 +283,8 @@ def test_what_nobody_knows_never_reads_as_dislike() -> None:
     assert likes_rock.fit(plain).score > 0.3
     assert likes_rock.fit(untagged) == Fit(0.0, False, False)
     assert likes_rock.fit(facts("d", genres={"polka"})).score == 0
+    for tempo in (0.0, -3.0):  # what an analysis may store when it found no tempo: unknown, not an error
+        assert likes_rock.fit(facts("e", genres={"rock"}, bpm=tempo)).score == likes_rock.fit(plain).score
 
 
 def test_dislikes() -> None:
