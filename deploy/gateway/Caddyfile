@@ -10,7 +10,26 @@
 	}
 	log {
 		output stdout
-		format json
+		# A request that fails (the API restarting, say) is logged with its address and headers. Caddy hides cookies and
+		# Authorization by itself; the secrets that clients send in the address are hidden here: Subsonic apps (password,
+		# token, salt, API key), storage event notifications, signed links and sign-in answers.
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Csrf-Token delete
+				request>headers>Referer delete
+				request>uri query {
+					replace p REDACTED
+					replace t REDACTED
+					replace s REDACTED
+					replace apiKey REDACTED
+					replace token REDACTED
+					replace sig REDACTED
+					replace code REDACTED
+					replace state REDACTED
+				}
+			}
+		}
 		level {$SONARA_GATEWAY_LOG_LEVEL:WARN}
 	}
 }

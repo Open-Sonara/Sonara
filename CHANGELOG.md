@@ -6,6 +6,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ### Fixed
 - **Flow:** **Request authorized acquisition** works without a collection, as its settings say (the collection is optional). Before, the step failed with an unexpected error. Without one, the request is made with the permissions of the person the workflow acts for; a recording that was ignored or excluded stays that way.
+- **Gateway log:** passwords and tokens that clients send in the address no longer end up in the gateway's log. When the API couldn't be reached (during an update, say), failed requests were logged with their whole address, which for Subsonic apps includes the app password or API key, and for others a storage event token, a link's signature or a sign-in code. They now read `REDACTED`. If you keep or forward old gateway logs, delete them or make new app passwords.
 
 ## [1.13.0] - 2026-12-13
 
