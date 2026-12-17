@@ -4,8 +4,8 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  taste: false,
-  compatibility: false,
-  history: false,
-  challenges: false,
+  taste: true,
+  compatibility: true,
+  history: true,
+  challenges: true,
 };
