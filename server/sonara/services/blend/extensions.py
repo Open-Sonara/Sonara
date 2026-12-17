@@ -148,7 +148,8 @@ class Answer:
     data: Any = None
     warning: str | None = None
     module_id: str = ""
-    about: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    # kept beside the answer, not part of it
+    about: Mapping[str, Mapping[str, Any]] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
