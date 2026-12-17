@@ -15,6 +15,8 @@ from sonara.api.v1._tracks import track_outs
 from sonara.models import Album, Artist, Genre, Mood, Playlist, Tag, Track, User, UserPreferences
 from sonara.schemas.common import Items, Schema
 from sonara.schemas.library import TrackOut
+from sonara.services.blend import config as blend_config
+from sonara.services.blend import service as blends
 from sonara.services.discovery import query as phrase
 from sonara.services.discovery import rules as rule_engine
 from sonara.services.library.text import fold, search_key
@@ -52,6 +54,7 @@ class ExtrasOut(Schema):
     genres: list[NamedRef]
     moods: list[NamedRef]
     tags: list[NamedRef]
+    blends: list[NamedRef] = Field(description="Your own Blends by name (empty while Blend is off).")
 
 
 class Suggestion(Schema):
@@ -83,7 +86,8 @@ def extras(
     db: DB, user: Viewer, q: Annotated[str, Query(min_length=1, max_length=200)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ExtrasOut:  # fmt: skip
-    """What a phrase was understood as (with matching tracks), and playlists, genres, moods and tags by name."""
+    """What a phrase was understood as (with matching tracks), and playlists, genres, moods, tags and your Blends by
+    name."""
     key = search_key(q)
     pattern = f"%{key}%"
     playlists = list(db.scalars(
@@ -107,6 +111,9 @@ def extras(
         genres=[NamedRef(id=g.id, name=g.name) for g in genres],
         moods=[NamedRef(id=m.id, name=m.name, kind=m.kind) for m in moods],
         tags=[NamedRef(id=t.id, name=t.name) for t in tags],
+        blends=[NamedRef(id=b.id, name=b.name, kind=b.type) for b in blends.search(db, user, q)]
+        if blend_config.enabled(db)
+        else [],
     )
 
 
