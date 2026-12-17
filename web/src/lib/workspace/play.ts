@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { albumsApi, favoritesApi, playlistsApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import type { ApiTrack, LibraryEntry } from "@/lib/api/types";
+import { blendsApi } from "@/lib/blend/api";
 import { playTracks } from "@/lib/library/play";
 
 const LIMIT = 500;
@@ -15,6 +16,8 @@ async function tracksFor(entry: LibraryEntry): Promise<ApiTrack[]> {
     case "playlist":
     case "smart_playlist":
       return (await playlistsApi.entries(entry.id!, { limit: LIMIT })).items.map((i) => i.track).filter((t): t is ApiTrack => Boolean(t));
+    case "blend": // what you may hear of it, in its order (the server lists "play" once the Blend has a playlist)
+      return (await blendsApi.tracks(entry.id!)).items.filter((i) => i.playable).map((i) => i.track).filter((t): t is ApiTrack => Boolean(t));
     case "album":
       return (await albumsApi.get(entry.id!)).tracks;
     case "artist":

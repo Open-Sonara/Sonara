@@ -97,6 +97,7 @@ describe("the simple sidebar's playlists", () => {
   it("lists each playlist once, and copes with an empty library", () => {
     expect(simplePlaylists([entry("playlist:a", "playlist", "A"), entry("playlist:a", "playlist", "A")])).toHaveLength(1);
     expect(simplePlaylists([])).toEqual([]);
+    expect(simplePlaylists([entry("playlist:z", "playlist", "Z"), entry("blend:b", "blend", "Road trip")]).map((e) => e.key)).toEqual(["blend:b", "playlist:z"]); // Phase 42
   });
 });
 

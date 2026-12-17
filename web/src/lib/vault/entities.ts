@@ -21,6 +21,7 @@ export const BIN_ENTITY_TYPES = [
   "genre",
   "followed_artist",
   "source_subscription",
+  "blend",
 ] as const;
 export type BinEntityType = (typeof BIN_ENTITY_TYPES)[number];
 
@@ -59,6 +60,7 @@ const NOUNS: Record<string, string> = {
   genre: "genre",
   followed_artist: "followed artist",
   source_subscription: "subscription",
+  blend: "Blend",
   settings: "settings group",
   storage_rule: "storage rule",
   module_config: "module settings",
@@ -116,6 +118,8 @@ export function entityHref(type: string, id: string | null | undefined): string 
       return `/playlists/${id}`;
     case "collection":
       return `/collections/${id}`;
+    case "blend":
+      return `/blends/${id}`;
     case "flow_workflow":
     case "workflow":
       return `/flow/${id}`;

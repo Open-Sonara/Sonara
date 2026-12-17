@@ -21,6 +21,9 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.category === "watch" || n.data?.kind === "watch") return id("release_group_id") ? `/watch/releases/${id("release_group_id")}` : "/watch";
   // Phase 41: Sonara Time Machine notifications (category `timemachine`; opt-in) open the Time Machine center.
   if (n.category === "timemachine") return "/time-machine";
+  // Phase 42: Sonara Blend notifications (category `blend`) open the Blend, else the list. Before `playlist_id`: the
+  // playlist a Blend keeps for you isn't what they are about.
+  if (n.category === "blend") return id("blend_id") ? `/blends/${id("blend_id")}` : "/blends";
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
   // An export's "ready" or "failed" notification (`data.kind: "migration_export"`, no job) opens the Exports page.

@@ -37,8 +37,8 @@ function AddDownloadForm({ onDone, initialPlaylistId }: { onDone: () => void; in
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const playlists = usePlaylistsIndex();
-  // Smart and synced playlists choose their own tracks: a download can't be added to them.
-  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart");
+  // Smart and synced playlists, and one a Blend keeps, get their tracks from elsewhere: a download can't be added to them.
+  const own = (playlists.data?.playlists ?? []).filter((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "smart" && p.kind !== "blend");
   const canSplit = hasPermission(user, "imports.create");
   const importer = useCompilationOptions().data;
   const importerOff = importer?.enabled === false;

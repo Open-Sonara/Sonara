@@ -40,7 +40,8 @@ export function playlistAffordances(access: PlaylistAccess | null | undefined): 
     canRemoveOwn: a.can_remove || a.can_remove_own,
     canEdit: a.can_edit,
     canShare: a.can_share,
-    canSeeMembers: a.role === "owner" || member,
+    // a playlist a Blend keeps (Phase 42) is for its owner alone: there is no list to see
+    canSeeMembers: (a.role === "owner" && a.can_share) || member,
     canLeave: member,
     canChangeEntries: a.can_reorder || a.can_remove || a.can_remove_own,
   };
@@ -133,7 +134,7 @@ export function addablePlaylists<P extends Pick<Playlist, "id" | "access" | "kin
 
 export const MAX_MERGE_SOURCES = 20;
 
-/** Merged playlists can be deleted afterwards only when you own every one and none is source-managed. */
+/** Merged playlists can be deleted afterwards only when you own every one and none is source-managed or kept by a Blend (deleting that one also turns the Blend's switch off). */
 export function canDeleteMergedSources(sources: Pick<Playlist, "is_owner" | "kind">[]): boolean {
-  return sources.length > 0 && sources.every((p) => p.is_owner && p.kind !== "source_managed");
+  return sources.length > 0 && sources.every((p) => p.is_owner && p.kind !== "source_managed" && p.kind !== "blend");
 }

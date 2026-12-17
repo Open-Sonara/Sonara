@@ -9,6 +9,7 @@ import {
   AudioLines,
   AudioWaveform,
   Bell,
+  Blend,
   Clapperboard,
   Code2,
   Compass,
@@ -52,6 +53,7 @@ import type { Permission, User } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasAnyPermission, hasPermission } from "@/lib/auth/permissions";
 import { useGuestDemo } from "@/lib/auth/use-demo";
+import { blendPageBuilt } from "@/lib/blend/nav";
 import { migrationSettingsAvailable } from "@/lib/migration/nav";
 import { timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { cn } from "@/lib/utils";
@@ -120,6 +122,8 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/settings/flow", label: "Flow", icon: Workflow, anyPermission: ["flow.manage", "system.manage"] },
   // Phase 38: the `migration` settings group lives in the Migration center (listed once MX's page works)
   { href: "/migration/settings", label: "Migration", icon: ArrowRightLeft, permission: "migration.manage", available: migrationSettingsAvailable() },
+  // Phase 42: the `blend` settings group lives in the Blend center's settings (listed once W1's page works)
+  { href: "/blends/settings", label: "Blend", icon: Blend, permission: "system.manage", available: blendPageBuilt("settings") },
   // Phase 41: the `timemachine` settings group lives in the Time Machine center's settings
   { href: "/time-machine/settings", label: "Time Machine", icon: Hourglass, permission: "system.manage", available: timeMachinePageBuilt("settings") },
   { href: "/settings/subscriptions", label: "Subscriptions", icon: Rss, permission: "system.manage" },

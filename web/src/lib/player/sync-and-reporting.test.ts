@@ -193,6 +193,7 @@ describe("server contexts", () => {
     const id = "01a21e5e-df1f-7087-ac95-71a8107ad078";
     expect(serverContext({ type: "album", id })).toEqual({ type: "album", id });
     expect(serverContext({ type: "liked", id: null })).toEqual({ type: "liked", id: null });
+    expect(serverContext({ type: "blend", id })).toEqual({ type: "blend", id }); // Phase 42
     expect(serverContext({ type: "genre", id })).toBeNull();
     expect(serverContext({ type: "radio", id: `track:${id}` })).toBeNull();
     expect(serverContext({ type: "playlist", id: "not-a-uuid" })).toEqual({ type: "playlist", id: null });

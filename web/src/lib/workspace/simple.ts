@@ -42,11 +42,11 @@ export function activeNavKey(items: Pick<SimpleNavItem, "key" | "href">[], pathn
   return best?.key ?? null;
 }
 
-const PLAYLIST_KINDS = new Set(["liked", "playlist", "smart_playlist"]);
+const PLAYLIST_KINDS = new Set(["liked", "playlist", "smart_playlist", "blend"]);
 
 /**
  * The "Playlists" list: Liked Songs first, then every playlist in Your Library (your own, shared with you, saved)
- * by name. Folders aren't shown; playlists inside them are listed like the others.
+ * and every Blend you're in, by name. Folders aren't shown; playlists inside them are listed like the others.
  */
 export function simplePlaylists(entries: LibraryEntry[]): LibraryEntry[] {
   const seen = new Set<string>();

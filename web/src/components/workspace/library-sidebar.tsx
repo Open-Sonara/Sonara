@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
+  Blend,
   ChevronRight,
   Columns2,
   FolderInput,
@@ -57,6 +58,7 @@ import { playlistsApi, workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { LibraryEntry, LibraryFilter, LibraryMove, LibrarySort } from "@/lib/api/types";
+import { blendKeys } from "@/lib/blend/keys";
 import { useCanCreatePlaylists, usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/utils/format";
@@ -96,13 +98,14 @@ export const DRAG_TRACKS = "application/x-sonara-tracks";
 export const DRAG_ALBUM = "application/x-sonara-album";
 export const RECENT_KEY = [...LIBRARY_KEY, "recent"] as const;
 
-const KIND_ICON = { liked: Heart, folder: FolderInput, page: Bookmark, genre: Sparkles, module: Puzzle, wishlist: BookmarkPlus } as const;
+const KIND_ICON = { liked: Heart, blend: Blend, folder: FolderInput, page: Bookmark, genre: Sparkles, module: Puzzle, wishlist: BookmarkPlus } as const;
 
 const REMOVE_TEXT: Record<string, string> = {
   liked: "Liked Songs is hidden from Your Library. Your liked songs stay liked; add it back with + → Add library shortcut.",
   wishlist: "The wishlist is hidden from Your Library. Its items stay; add it back with + → Add library shortcut.",
   playlist: "This playlist is removed from Your Library (hidden if it’s shared with you). The playlist itself isn’t deleted.",
   smart_playlist: "This playlist is removed from Your Library. It isn’t deleted.",
+  blend: "The Blend is hidden from Your Library. You stay in it; its page has “Show in Your Library”.",
   album: "The album is unsaved. Its music stays in the library.",
   artist: "The artist is unsaved. Their music stays in the library.",
   genre: "The genre shortcut is removed.",
@@ -307,6 +310,7 @@ export function EntryMenu(props: MenuProps & { open: boolean; onOpenChange: (o: 
 
 /** "Remove from Your Library", confirmed, with what it means for this kind of entry. */
 export function RemoveEntryDialog({ entry, onClose }: { entry: LibraryEntry | null; onClose: () => void }) {
+  const queryClient = useQueryClient();
   const invalidate = useInvalidateLibrary();
   return (
     <ConfirmDialog
@@ -321,6 +325,7 @@ export function RemoveEntryDialog({ entry, onClose }: { entry: LibraryEntry | nu
           await workspaceApi.removeItem(entry.key);
           toast.success(`Removed “${entry.title}” from Your Library.`);
           invalidate();
+          if (entry.kind === "blend" && entry.id) void queryClient.invalidateQueries({ queryKey: blendKeys.detail(entry.id) }); // its page offers it again
         } catch (error) {
           toast.error(errorMessage(error, "Couldn’t remove it."));
           throw error;

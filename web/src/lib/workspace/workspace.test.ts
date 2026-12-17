@@ -109,6 +109,13 @@ describe("drag and drop", () => {
     expect(canNest(e("playlist:a"))).toBe(true);
     expect(canNest(album)).toBe(false);
     expect(canNest(shared)).toBe(false);
+    // Phase 42: everyone in a Blend files it in folders of their own
+    const blend = e("blend:b", { kind: "blend", is_owner: false, subtitle: "Blend · 2 participants" });
+    expect(canNest(blend)).toBe(true);
+    expect(dropMove(blend, e("folder:f"), "inside")).toEqual({ key: "blend:b", folder_id: "f" });
+    expect(entryHref(blend)).toBe("/blends/b");
+    expect(entrySubtitle(blend)).toBe("Blend · 2 participants");
+    expect(destinationRoute("blends")).toBe("/blends");
     expect(dropMove(album, e("playlist:a"), "before")).toEqual({ key: "album:x", before: "playlist:a" });
     expect(dropMove(shared, e("playlist:d"), "after")).toEqual({ key: "playlist:s", after: "playlist:d" });
     expect(dropMove(album, e("folder:f"), "inside")).toBeNull();
@@ -133,6 +140,7 @@ describe("drag and drop", () => {
 describe("what's playing", () => {
   it("names the entry a playback context came from", () => {
     expect(contextKey({ type: "playlist", id: "p1" })).toBe("playlist:p1");
+    expect(contextKey({ type: "blend", id: "b1" })).toBe("blend:b1");
     expect(contextKey({ type: "album", id: "a1" })).toBe("album:a1");
     expect(contextKey({ type: "liked", id: null })).toBe("liked");
     expect(contextKey({ type: "search", id: null })).toBeNull();

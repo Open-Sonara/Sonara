@@ -72,6 +72,8 @@ export const PERMISSIONS = [
   "vault.use",
   "vault.restore",
   "vault.manage",
+  // Phase 42 (Sonara Blend): create Blends (being invited, voting and looking need only library.stream).
+  "blend.use",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -2197,6 +2199,8 @@ export interface SearchExtras {
   genres: { id: UUID; name: string }[];
   moods: { id: UUID; name: string; kind: MoodKind }[];
   tags: { id: UUID; name: string }[];
+  /** Phase 42 (absent on older servers): Blends you're in, by name; `kind` is always "blend". */
+  blends?: { id: UUID; name: string; kind: string }[];
 }
 
 export interface SearchSuggestion {
@@ -2523,7 +2527,8 @@ export type NotificationCategory =
   | "watch"
   | "migration"
   | "vault"
-  | "timemachine";
+  | "timemachine"
+  | "blend";
 
 export interface AppNotification {
   id: UUID;
@@ -3610,7 +3615,8 @@ export interface VideoSettings {
 // ---------------------------------------------------------------------------
 // Phase 17: workspace and library sidebar
 
-export type LibraryKind = "liked" | "playlist" | "smart_playlist" | "folder" | "album" | "artist" | "genre" | "page" | "divider";
+/** `blend` (Phase 42): a Blend you're in; everyone in it has it in their library. */
+export type LibraryKind = "liked" | "playlist" | "smart_playlist" | "blend" | "folder" | "album" | "artist" | "genre" | "page" | "divider";
 export type LibraryFilter = "all" | "playlists" | "albums" | "artists" | "genres" | "folders" | "smart" | "downloads";
 export type LibrarySort = "custom" | "recent_played" | "recent_added" | "alphabetical" | "creator" | "most_played";
 export type LibraryAction = "play" | "shuffle" | "pin" | "unpin" | "rename" | "edit" | "move" | "share" | "duplicate" | "remove" | "delete" | "open";

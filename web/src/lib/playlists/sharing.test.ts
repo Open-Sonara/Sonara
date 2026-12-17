@@ -26,6 +26,11 @@ describe("access → affordances", () => {
     expect(a).toMatchObject({ canAdd: true, canReorder: true, canRemoveAny: true, canEdit: true, canShare: true, canSeeMembers: true, canLeave: false, canChangeEntries: true });
   });
 
+  it("lets the owner of a playlist a Blend keeps rename and delete it, nothing else (Phase 42)", () => {
+    const a = playlistAffordances(access({ role: "owner", can_edit: true }));
+    expect(a).toMatchObject({ canEdit: true, canShare: false, canSeeMembers: false, canAdd: false, canChangeEntries: false, canLeave: false });
+  });
+
   it("lets a plain collaborator add and remove only their own entries", () => {
     const a = playlistAffordances(COLLAB);
     expect(a).toMatchObject({ canAdd: true, canReorder: false, canRemoveAny: false, canRemoveOwn: true, canEdit: false, canShare: false, canSeeMembers: true, canLeave: true });
@@ -97,6 +102,7 @@ describe("sharing helpers", () => {
     expect(canDeleteMergedSources([{ is_owner: true, kind: "custom" }, { is_owner: true, kind: "smart" }])).toBe(true);
     expect(canDeleteMergedSources([{ is_owner: true, kind: "custom" }, { is_owner: false, kind: "custom" }])).toBe(false);
     expect(canDeleteMergedSources([{ is_owner: true, kind: "source_managed" }])).toBe(false);
+    expect(canDeleteMergedSources([{ is_owner: true, kind: "blend" }])).toBe(false); // Phase 42: a Blend keeps it
   });
 
   it("makes initials", () => {

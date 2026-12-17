@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Disc3, Hash, ListMusic, Mic2, Music, Search, SearchX, Smile, Sparkles, Tags, X } from "lucide-react";
+import { Blend, Clock, Disc3, Hash, ListMusic, Mic2, Music, Search, SearchX, Smile, Sparkles, Tags, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -233,7 +233,7 @@ export function SearchView() {
 
   const data = results.data;
   const ex = extras.data && extras.data.query === q ? extras.data : undefined;
-  const hasExtras = Boolean(ex && (ex.interpretation || ex.playlists.length || ex.genres.length || ex.moods.length || ex.tags.length));
+  const hasExtras = Boolean(ex && (ex.interpretation || ex.playlists.length || ex.genres.length || ex.moods.length || ex.tags.length || ex.blends?.length));
   const empty = data && data.tracks.length === 0 && data.albums.length === 0 && data.artists.length === 0 && !hasExtras;
   const interpreted = Boolean(ex?.interpretation);
 
@@ -372,6 +372,11 @@ export function SearchView() {
               {ex && ex.playlists.length > 0 && (
                 <Group title="Playlists">
                   <ChipLinks items={ex.playlists} icon={ListMusic} hrefFor={(id) => `/playlists/${id}`} label="Playlists" />
+                </Group>
+              )}
+              {ex?.blends && ex.blends.length > 0 && (
+                <Group title="Blends">
+                  <ChipLinks items={ex.blends} icon={Blend} hrefFor={(id) => `/blends/${id}`} label="Blends" />
                 </Group>
               )}
               {ex && ex.genres.length > 0 && (

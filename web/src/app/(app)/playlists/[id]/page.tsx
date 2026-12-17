@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Copy, Download, Globe, ImageUp, Link2, ListMusic, Lock, LogOut, Merge, Pencil, Rss, Search, Share2, Trash2, Users } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Blend, Copy, Download, Globe, ImageUp, Link2, ListMusic, Lock, LogOut, Merge, Pencil, Rss, Search, Share2, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -166,6 +166,8 @@ export default function PlaylistPage() {
   const positional = sort === "position" && direction === "asc" && !q && !genreId && !availableOnly;
   // Source-managed playlists mirror a subscription; the API refuses edits.
   const managed = playlist?.kind === "source_managed";
+  // Phase 42: a Blend keeps this one for its owner and fills it after each refresh; nobody else can open it.
+  const kept = playlist?.kind === "blend";
   // Smart playlists take their entries from rules; the API refuses manual adds, removals and reordering.
   const smart = playlist?.kind === "smart";
   // Everything follows the server's `access` for the signed-in user (owner, collaborator, viewer, public).
@@ -175,8 +177,8 @@ export default function PlaylistPage() {
   const vault = useVaultAccess();
   const showHistory = Boolean(playlist?.is_owner) && vault.use;
   // Download a video link straight into this playlist (no subscription): the server adds the finished download only to
-  // the requester's own manual playlists (never a Release Radar snapshot).
-  const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && playlist?.kind !== "snapshot" && hasPermission(user, "acquisition.request");
+  // the requester's own manual playlists (never a Release Radar snapshot or one a Blend keeps).
+  const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && !kept && playlist?.kind !== "snapshot" && hasPermission(user, "acquisition.request");
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
     queryFn: subscriptionsApi.list,
@@ -440,6 +442,15 @@ export default function PlaylistPage() {
               <Link href={`/subscriptions/${subscription.id}`}>Manage subscription</Link>
             </Button>
           )}
+        </div>
+      )}
+      {kept && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" data-testid="kept-by-blend-banner">
+          <Blend className="size-4 shrink-0 text-brand-text" aria-hidden />
+          <p className="min-w-0 flex-1 text-muted-foreground">
+            <span className="font-medium text-foreground">Kept by a Blend.</span> The Blend puts its playlist here after each refresh, so it can’t be edited directly. Duplicate it for
+            an editable copy. If you delete it, the Blend stops keeping one.
+          </p>
         </div>
       )}
       <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">

@@ -89,8 +89,9 @@ export function folderChoices(items: LibraryEntry[], key: string): LibraryEntry[
   return items.filter((e) => e.kind === "folder" && e.is_owner && e.key !== key && e.id && !descendants.has(e.id));
 }
 
-/** Whether an entry can go into folders: your own playlists and folders. Every entry can be reordered. */
+/** Whether an entry can go into folders: your own playlists and folders, and every Blend you're in (each person has folders of their own). Every entry can be reordered. */
 export function canNest(e: Pick<LibraryEntry, "kind" | "is_owner">): boolean {
+  if (e.kind === "blend") return true;
   return e.is_owner && (e.kind === "playlist" || e.kind === "smart_playlist" || e.kind === "folder");
 }
 
@@ -101,7 +102,7 @@ export type DropWhere = "before" | "after" | "inside";
  * - Next to a pinned entry: among the pins (pinning it when it wasn't pinned).
  * - Next to an unpinned entry: among its siblings (unpinning it when it was pinned); into that entry's folder when
  *   the source can go into folders, while other entries only sit at the top level.
- * - Inside a folder: your own playlists and folders only.
+ * - Inside a folder: your own playlists and folders, and Blends.
  */
 export function dropMove(source: LibraryEntry, target: LibraryEntry, where: DropWhere): LibraryMove | null {
   if (source.key === target.key) return null;
@@ -150,7 +151,7 @@ export function applyMove(items: LibraryEntry[], move: LibraryMove): LibraryEntr
 export function contextKey(context: { type: string; id: string | null } | null | undefined): string | null {
   if (!context) return null;
   if (context.type === "liked") return "liked";
-  return context.id && ["playlist", "album", "artist", "genre"].includes(context.type) ? `${context.type}:${context.id}` : null;
+  return context.id && ["playlist", "blend", "album", "artist", "genre"].includes(context.type) ? `${context.type}:${context.id}` : null;
 }
 
 /** The move for dropping an unpinned entry on the "pin" area: pinned, first. */
@@ -168,7 +169,7 @@ export function lengthLabel(ms: number): string {
   return h > 0 ? `${h} h ${minutes % 60} min` : `${minutes} min`;
 }
 
-const KIND_LABELS: Record<string, string> = { divider: "Divider", liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist" };
+const KIND_LABELS: Record<string, string> = { divider: "Divider", liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", blend: "Blend", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist" };
 
 /** The second line of an entry: its kind, then the server's subtitle (without saying the kind twice). */
 export function entrySubtitle(e: Pick<LibraryEntry, "kind" | "subtitle" | "creator">): string {
@@ -238,6 +239,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   vault: "/vault",
   // Phase 41: Sonara Time Machine (hidden by the server while Time Machine is off for the server or the person)
   "time-machine": "/time-machine",
+  // Phase 42: Sonara Blend (hidden by the server while Blend is off)
+  blends: "/blends",
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",
@@ -301,6 +304,8 @@ export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination"> &
     case "playlist":
     case "smart_playlist":
       return e.id ? `/playlists/${e.id}` : null;
+    case "blend": // Phase 42
+      return e.id ? `/blends/${e.id}` : null;
     case "album":
       return e.id ? `/albums/${e.id}` : null;
     case "artist":
