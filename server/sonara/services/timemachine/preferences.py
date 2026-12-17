@@ -154,6 +154,12 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> TimeMachinePrefe
         db.flush()
     row.preferences = {**(row.preferences or {}), KEY: merged.model_dump(mode="json")}
     db.flush()
+    if merged.enabled != current["enabled"]:
+        from sonara.services.blend import taste
+
+        taste.mark_stale(
+            db, user.id
+        )  # Phase 42: taste profiles for Blends read Time Machine only while it's on
     return merged
 
 

@@ -4754,6 +4754,74 @@ The settings a module's extension was given (`rules.extensions[].config`) are sh
 
 ### Taste and compatibility
 
+What Sonara knows about someone's music is built by background jobs from their own listening, likes, ratings, hides and preferences, and kept current by itself. A Blend only ever reads the parts its participants share there. Names of artists, albums, genres and tracks are always written for the person asking: what their library restrictions hide is counted (`hidden`), never named.
+
+**Shapes used below.** *Share*: `{ id, name, share }`, the part of the plays, 0 to 1. *Item*: a track as in a Blend's playlist (`{ key, track: TrackOut | null, reference, availability: { code, label }, playable, … }`; `reason`, `section`, `pinned`, `added_at` and `id` are empty here). *Who*: `{ people: [{ member_id, name ("You" for yourself), color, you }], others }`: the people who can be named, yourself first, and how many more there are. `others` is `null` in a small group where one person isn't named: then nobody but you is mentioned, because leaving out one name would give it away.
+
+**Your own taste** (only you can read it; none of it is shared by opening it)
+
+- `GET /blends/taste` → `{ status, built_at, stale, confidence, enough, hint, profile }`. `status`: `none` (ask for it with `rebuild`), `building`, `ready`, `failed`. `stale`: newer listening isn't counted yet. `confidence` (0–1) grows with plays and likes; from 0.5 on (50 plays or 10 likes) your taste counts in scores (`enough`). `hint`: `{ code: not_built|nothing|little, message }` or null. `profile` is null until one is built:
+  - `summary`: a few sentences ("Mostly Rock and Jazz.", "Lately more Electronic than before.").
+  - `basis`: `{ source: time_machine|recent_plays|chosen, description, plays, plays_year, likes, first_on, last_on, imported, warnings: [{ code, message }] }`. `recent_plays`: the last 12 months, because Time Machine is off or still counting. Plays from private sessions aren't in it.
+  - `now` (the last 45 days, with `days`) and `long_term` (everything before, the last 12 months counting more): `{ artists, albums, genres, subgenres, decades, languages, moods, version_types: [Share], plays, listened_ms, sound: { energy, danceability, bpm, loudness (those that are known), analyzed } }`. `analyzed`: the part of the plays whose audio was analyzed.
+  - `chosen`: `{ artists, albums, genres, subgenres: [Share] }` from likes, ratings and interests alone.
+  - `known`: `{ genres, decades, languages, moods }`: for which part of your music that is known at all. Little known means "can't say", never "you don't like it".
+  - `habits`: `{ completion, skips, repeats, discovery, diversity, plays_per_day }` over 12 months, null where there's too little to say.
+  - `versions`: `{ mode, explicit, preferred: [{ id, name }], excluded: [{ id, name }] }`, your version preferences.
+  - `likes`, `dislikes`: `{ tracks, albums, artists, genres }` counts.
+  - `tracks`: `{ strongest, discovered, forgotten: [Item] }`, at most 20 each.
+- `POST /blends/taste/rebuild` → **202** `{ job: BlendJob }` (kind `profile`; asking again while it runs answers the same job). 6 an hour (429). It ends with `blend.job.updated`; read the profile again then.
+- `POST /blends/taste/export` `{ include: { artists, tracks, genres, history, historical, explicit_preference } (all false unless you say so; at least one of the first three), days (30; 1–366) }` → the document below as a download (`sonara-taste-<date>.json`). 409 while there is no profile, 422, 20 an hour (429), demo guests 403 `demo_restricted`. Audited (`blend.taste_export`, with what was chosen, not what's in it).
+
+**The document** (`sonara-taste-profile`, version 1). For someone who is a guest in a Blend on another server: they upload it there themselves; servers don't exchange anything. JSON, at most 512 KB:
+
+```json
+{
+  "format": "sonara-taste-profile", "version": 1,
+  "instance_id": "…", "profile_id": "<uuid, new for every document>",
+  "issued_at": "2027-02-01T10:00:00Z", "expires_at": "2027-03-03T10:00:00Z",
+  "consent": { "artists": true, "tracks": true, "genres": true, "history": true, "statistics": false, "…": false },
+  "confidence": 0.9,
+  "genres": [{ "name": "Rock", "weight": 1.0 }],
+  "artists": [{ "name": "…", "mbid": "<uuid or null>", "weight": 0.8 }],
+  "recordings": [{ "title": "…", "artist": "…", "mbid": null, "isrc": "USABC1234567", "weight": 0.95 }],
+  "versions": { "mode": "include_all", "preferred": [], "excluded": [], "explicit": null },
+  "languages": [{ "code": "en", "weight": 1.0 }], "decades": [{ "decade": 1990, "weight": 1.0 }],
+  "features": { "bpm": 121, "energy": 0.71, "danceability": 0.55, "loudness": -9.2 }
+}
+```
+
+A `weight` is measured against the strongest of its list (over 0 to 1, two decimals), so it tells an order and not how much someone listens. At most 100 genres, 200 artists, 200 recordings, 20 languages and 20 decades. It never holds plays, counts, listening dates, dislikes, file details, a person's name or account, or ids of this server's music. `consent` says which switches it was made with. Reading one is strict: unknown fields, other versions, values out of range, repeated fields, control characters and documents past `expires_at` (or valid for more than 366 days) are refused with 422 (field `document`); a document that expires later stops counting in the Blend it was uploaded to. The server that reads it counts what it finds in its own library, not the document's `confidence`.
+
+**`GET /blends/{id}/compatibility`**: how similar the participants' music is. It's about music, not about people. Only participants whose switch *Musical compatibility* is on are compared; nobody is told who turned it off.
+
+`{ score, reason, lowest, highest, day, note, categories, pairs, unlisted_pairs, participants, compared, you_allow, updating, algorithm_version }`
+
+- `score` (0–100) is the mean of the pairs that have one; `lowest` and `highest` are the least and most similar pair (null in a small group where one person isn't named). No score is ever made from too little: then `score` is null and `reason` is `{ code, message }`: `few_people`, `waiting` (not compared yet), `too_little` (a score needs about 50 plays or 10 likes on both sides), `few_categories`, `changed`.
+- `categories`: `[{ id, label, description, score, basis, weight, reason, shared }]` in a fixed order: `artists`, `tracks`, `genres`, `subgenres`, `eras`, `sound`, `languages`, `habits`, `recordings` (which versions people play and prefer) and `discovery`. A category without enough information has `score: null` and a `reason` (`not_shared`, `too_little`, `not_known`: too few tags, `not_analyzed`, `no_history`, `changed`: someone shares less since): missing information never counts as different taste. `basis`: `measured` (listening), `estimated` (from audio analysis, or scored by a module), `chosen` (from likes and answers only). `weight`: how much it counts.
+- `pairs`: `[{ people: [2 × { member_id, name, color, you }], score, reason, day, note, categories }]`, yours first; only pairs in which both are named to you. `shared` in their categories is `{ kind: artists|tracks|genres|decades|moods|languages|version_types, items: [{ id, name, … }], hidden }`: what both have, strongest first (tracks also `artist`, `track_id`, `playable`). `unlisted_pairs`: how many more pairs the score counts.
+- `compared`: people in the score; `you_allow`: whether your own switch is on; `updating`: a new comparison is on its way.
+- `day`: the day of the newest change; `note`: what else changed that day ("Imported listening history counts since this day."). Every day with a change keeps its point, and points are never computed again: an import or a new algorithm doesn't rewrite the past.
+
+Realtime `blend.compatibility.updated` `{ blend_id }` follows a changed score.
+
+**`GET /blends/{id}/analysis`**: what the participants' tastes have in common and where they meet. `{ participants, counted, waiting, reason, sections }`. `counted`: whose taste says enough to be in it (null while that isn't known); `waiting`: someone's is still being read. Where there is nothing to show, `reason` is `{ code: few_people|too_little|waiting|closed, message }` and `sections` is `{}`; `closed`: the Blend is archived or has ended and nothing was found before. Otherwise every section is there, each `{ items, hidden }` (some also `of`: how many people share what it needs), strongest first:
+
+| Section | Items |
+|---|---|
+| `tracks` | `{ item: Item, everyone, …Who }`: recordings two or more enjoy. `everyone`: all who share their tracks. |
+| `artists`, `genres`, `subgenres` | `{ id, name, everyone, …Who }`; each person also `share` (of their music; null unless they share statistics). |
+| `albums` | `{ id, name, artist, everyone, …Who }` |
+| `versions` | `{ versions: [{ item, types: [{ id, name }], …Who }] }`: one song (confirmed links only) that people enjoy in different recordings. |
+| `known` | `{ item, …Who, new_to: Who }`: what one person enjoys and others don't know in any version. Only said about people who share all of their listening. |
+| `discoveries` | `{ item, …Who, for: Who, fits: { artists, genres, moods: [{ id, name }] } }`: of those, what fits the others' taste, and why. |
+| `bridges` | `{ kind, text, about, sides: [2 × { genre, artist, …Who }], moods, tracks: [Item] }`: what connects different tastes. `kind`: `genre` (a genre of both, `about`), `artist` (one who works in both, `about`), `cover` (a song in both genres), `remix`, `collaboration` (between an artist of each side), `sound` (another genre, alike in tempo, energy or mood). |
+| `contrasts` | `{ kind: genre\|decade\|language\|sound, about: { id, name }, text, more: Who, less: Who }` with `share` per person as above. Empty in a small group where one person isn't named. |
+
+`bridges` and `contrasts` compare people, so they leave out whoever turned *Musical compatibility* off. A background job (kind `compatibility`) finds all of this after each comparison; opening the page never does, it only asks for the job where that's needed (once a minute at most). What was found is shown only while everyone in the Blend and all their switches are as they were then: after any change the answer is `waiting` until the job is through (`blend.job.updated`, then read it again). Newer listening or another day ask for the job too, and the last findings stay until it's done. Nobody else's listening is used anywhere, also not as "popular" or "similar listeners".
+
+Neither answer is open to API keys.
+
 ### Making playlists, discoveries and past playlists
 
 ### People, invitations and privacy
