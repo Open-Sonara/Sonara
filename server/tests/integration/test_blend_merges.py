@@ -241,8 +241,12 @@ def test_arriving_music_keeps_where_it_came_from(db: Session, two: dict[str, Any
     blend, outside = two["blend"], lh.new_recording(db, "Mirage")
     lh.discovery(db, blend, outside)
     h.snapshot(db, blend, [h.entry(outside, "discovery")])
+    db.add(BlendLedgerEntry(blend_id=blend.id, kind="shared_favorite", subject_key=f"x:{outside.id}"))
     merges.arrived(db, outside.id, two["keep"].id)
     db.commit()
+    # milestones count these, and voting knows both keys: it stays the one row it is
+    noted = [r.subject_key for r in _all(db, BlendLedgerEntry) if r.kind == "shared_favorite"]
+    assert noted == [f"x:{outside.id}"]
     entry = _all(db, BlendEntry)[0]
     assert entry.recording_key == lh.key_of(two["keep"]) and entry.external_recording_id == outside.id
     assert entry.track_id == two["keep"].id

@@ -75,7 +75,8 @@ _STATEMENTS = (
     " AND s.listener_id = d.listener_id AND s.kind = d.kind AND s.subject_key = :old AND d.subject_key = :new",
     "UPDATE blend_influence SET subject_key = :new WHERE subject_key = :old",
 )
-# What happened once has happened once for the one that stays, too (artists and genres are noted by their plain id).
+# What happened once has happened once for the one that stays, too (artists and genres are noted by their plain id). Not
+# when something from outside arrives: voting looks for a shared favorite under both of its keys.
 _LEDGER = (
     "DELETE FROM blend_ledger s USING blend_ledger d WHERE s.blend_id = d.blend_id AND s.kind = d.kind"
     " AND s.period_key = d.period_key AND s.subject_key = :old AND d.subject_key = :new",
@@ -86,7 +87,6 @@ _LEDGER = (
 _TABLES = [t for t in Base.metadata.sorted_tables if t.name.startswith("blend")]
 _KEY = (
     *(s.replace("{same}", _SAME) for s in _STATEMENTS),
-    *_LEDGER,
     *(f"UPDATE {t.name} SET recording_key = :new{', track_id = CAST(:track AS uuid)' if 'track_id' in t.c else ''}"  # noqa: S608
       " WHERE recording_key = :old" for t in _TABLES if "recording_key" in t.c),
 )  # fmt: skip
@@ -100,7 +100,8 @@ _TRACK = tuple(
 # JSON that names tracks, artists, genres or compositions by id or key: what a Blend leaves out or asks for (a name that
 # is gone would let that music in again), and what recaps, challenges and changes of taste are about.
 _JSON = (("blends", "rules"), ("blend_recaps", "data"), ("blend_challenges", "questions"),
-         ("blend_challenges", "config"), ("blend_ledger", "data"))  # fmt: skip
+         ("blend_challenges", "config"))  # fmt: skip
+_LEDGER_JSON = (("blend_ledger", "data"),)
 # An artist, genre or composition (``:kind`` as in ``blend_exclusions.kind``)
 _SUBJECT = (
     "DELETE FROM blend_exclusions s USING blend_exclusions d WHERE s.blend_id = d.blend_id"
@@ -160,9 +161,11 @@ def _joined(a: Any, b: Any) -> Any:
     return a
 
 
-def _rename_json(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
+def _rename_json(
+    db: Session, source_id: uuid.UUID, target_id: uuid.UUID, tables: tuple[tuple[str, str], ...]
+) -> None:
     old, new = str(source_id), str(target_id)
-    for table, column in _JSON:
+    for table, column in tables:
         rows = db.execute(
             text(f"SELECT id, {column} FROM {table} WHERE strpos({column}::text, :old) > 0 FOR UPDATE"),  # noqa: S608
             {"old": old},
@@ -186,18 +189,18 @@ def on_track_merge(db: Session, source_id: uuid.UUID, target_id: uuid.UUID) -> N
     if source_id == target_id:
         return
     db.flush()
-    _run(db, _KEY, {"old": f"t:{source_id}", "new": f"t:{target_id}", "track": target_id})
+    _run(db, (*_KEY, *_LEDGER), {"old": f"t:{source_id}", "new": f"t:{target_id}", "track": target_id})
     _run(db, _TRACK, {"s": source_id, "t": target_id})
-    _rename_json(db, source_id, target_id)
+    _rename_json(db, source_id, target_id, _JSON + _LEDGER_JSON)
     _forget(db)
 
 
 def arrived(db: Session, external_id: uuid.UUID, track_id: uuid.UUID) -> None:
     """The outside recording ``external_id`` is this track of the library. What is stored keeps saying where it came from
-    (``external_recording_id``)."""
+    (``external_recording_id``), and the ledger keeps the key something happened under."""
     db.flush()
     _run(db, _KEY, {"old": f"x:{external_id}", "new": f"t:{track_id}", "track": track_id})
-    _rename_json(db, external_id, track_id)
+    _rename_json(db, external_id, track_id, _JSON)
     _forget(db)
 
 
@@ -210,7 +213,7 @@ def _subject(db: Session, kind: str, source_id: uuid.UUID, target_id: uuid.UUID,
     for column in columns:
         _run(db, tuple(s.replace("{column}", column) for s in _INFLUENCE), params)
     _run(db, _LEDGER, {"old": str(source_id), "new": str(target_id)})
-    _rename_json(db, source_id, target_id)
+    _rename_json(db, source_id, target_id, _JSON + _LEDGER_JSON)
     _forget(db)
 
 

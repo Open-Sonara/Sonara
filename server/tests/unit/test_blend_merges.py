@@ -35,4 +35,4 @@ def test_tables_that_hold_a_recording_once_say_which_row_stays() -> None:
     once = {name for name, t in _tables().items() if _once(t)}
     assert once >= {"blend_curated", "blend_notes", "blend_discoveries", "blend_influence", "blend_ledger"}
     for name in once:
-        assert any(s.split()[:3] == ["DELETE", "FROM", name] for s in merges._KEY), name
+        assert any(s.split()[:3] == ["DELETE", "FROM", name] for s in merges._KEY + merges._LEDGER), name
