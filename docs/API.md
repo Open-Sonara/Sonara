@@ -4824,6 +4824,53 @@ Neither answer is open to API keys.
 
 ### Making playlists, discoveries and past playlists
 
+Playlists are made by the job `generate`: at once when someone joins, after changes the Blend's `settings.refresh` names, on its schedule, or when somebody asks. Votes, exclusions, pins and what people added are kept; a Blend that can't get a playlist keeps its last one and says why in `last_error` (codes `no_participants`, `no_tracks`, `empty_library`, `temporary_problem`, `worker_stopped`, `not_available`, `internal_error`, `generation_failed`; each with a `hint` about what to do). After it got its playlist a Blend looks for discoveries, at most once a day.
+
+**Item** (lists of this section): the fields of every Blend track (see **Tracks** above) and
+
+```jsonc
+{
+  "id": "…", "key": "t:…", "track": { /* TrackOut */ }, "reference": null, "playable": true,
+  "availability": { "code": "local", "label": "In your library" },
+  "reason": { "code": "shared_favorite", "text": "You and Ana like this", "people": [ /* who it names */ ] },
+  "section": "generated", "pinned": false, "added_at": "2027-01-04T06:00:00Z",
+  "substitute": null,   // { "kind": "same" | "version", "label" }: `track` is another recording that you can play
+                        // ("same": from another release; "version": another version of the song). `key` stays the one
+                        // in the Blend: votes, notes and exclusions are about that
+  "new": true           // it came with the current playlist (false everywhere else)
+}
+```
+
+**Playlist** (its head in lists): `{ id, number, kind (generated | saved | reconstructed), title, trigger, trigger_label, mode, weighting, created_at, current, current_from, current_to, keep, period, tracks, new, left, duration_ms, warnings: [{ code, message }] }`. `new` and `left`: how many tracks came and went with it (null: not known). `warnings` such as `few_shared_interests`, `not_enough_tracks` (the rules were kept and it's shorter), `stale_profile`, `limited_history`, `no_history`, `external_off`, `analysis_missing`, `participants_paused`, `module_failed:<key>`.
+
+**shares**: `{ people: [{ member_id, name, color, you, share, weight }], hidden }`: the part of the generated tracks that was for each participant (`share`) and the part they should get under the weighting (`weight`), in whole percent. A track several people like counts for each of them in parts. Only people who share `statistics` and their name are listed, `hidden` counts the others; when only one would be missing nobody is listed, since the rest would give their part away.
+
+- `GET /blends/{id}/tracks` (API keys too) → `{ snapshot: Playlist | null, shares, items: [Item], hidden, skipped, warnings }`: the whole playlist in order, not paged. `hidden`: tracks your restrictions hide (never replaced, never named); `skipped`: ones you can't play, left out where the Blend's `rules.availability` is `listener` (elsewhere they come as a `reference`). `snapshot: null` before the first playlist.
+- `POST /blends/{id}/refresh` → **202** `{ job }` (`generate`): a new playlist now. 409 `blend_refresh_too_soon` with `details.retry_at` within the server's `manual_cooldown_minutes` after the last one; after a failure it's always possible. While one that somebody asked for is being made, that job is the answer.
+- `POST /blends/{id}/generate` `{ preview?, mode?, weighting?, rules? }` → **202** `{ job }`. Without `preview` the same as `refresh` (changes are refused with 422: save the settings instead). With `preview: true` a job of the kind `preview` makes a playlist only to look at: with the Blend's own settings (`generate`), or with other ones (`configure`; objects are merged as in `PATCH /blends/{id}`, 422 for what couldn't be saved either). It changes nothing, only you see it, and starting another one stops it.
+- `GET /blends/{id}/previews/{job}` → `{ job, playlist }`; `playlist` is null until the job is `completed`, then `{ made_at, mode, weighting, rules, tracks, new, left, duration_ms, shares, made_warnings: [{ code, message }], items, hidden, skipped, warnings, leaving: [Item] }` (`new` in items: not in the current playlist; `leaving`: what is in it now and wouldn't stay). Kept for 30 minutes, then 404; 409 when someone left or shares something else since.
+
+**Past playlists.** The newest `snapshots_kept`, the last one of every month and the ones marked `keep` stay. What you see in them follows your restrictions and everyone's switches as they are now.
+
+- `GET /blends/{id}/snapshots?kind=all|generated|saved|reconstructed&limit=&cursor=` (API keys too) → `{ items: [Playlist], next_cursor }`, newest first. `saved`: every one that is kept for good.
+- `GET /blends/{id}/snapshots/{snapshot}` (API keys too) → like `/tracks`, with `rules` (as they were then).
+- `GET /blends/{id}/snapshots/{snapshot}/changes` → `{ previous: Playlist | null, added: { items, hidden, skipped, warnings }, left: { … } }` against the one before it.
+- `POST /blends/{id}/snapshots` `{ title?, snapshot_id? }` → **201** Playlist (`curate`): keep the current playlist as it is now (a copy of the kind `saved`), or an older one (`snapshot_id`). 409 beyond 100 per Blend.
+- `DELETE /blends/{id}/snapshots/{snapshot}` → 204: saved and reconstructed ones `curate`, generated ones `configure`; 409 for the current one.
+- `POST /blends/{id}/snapshots/{snapshot}/save-playlist` `{ name? }` → **201** `{ playlist_id, name, added, substituted, unmatched, skipped: [{ title, artist, reason }], hidden }`: an ordinary private playlist of yours with what you see, in order. `unmatched`: recordings outside the library with an empty slot that fills when they arrive; `skipped`: ones that can't be placed (`not_in_library`). It doesn't follow the Blend. Not for demo guests.
+
+**Discoveries**: music new to everyone in the Blend, as far as they share what they played: from the library, from what Discover found for participants, and (with `rules.external_discoveries` and the server's `external_discovery`) from the configured providers, which get artist and genre names and nothing else.
+
+- `GET /blends/{id}/discoveries?status=open|new|added|requested|available|rejected&limit=&cursor=` → `{ items, hidden, next_cursor, can_reject, job: BlendJob | null (a search that is on its way) }`, the latest search first. `open` (default): all but the rejected ones. An item has the fields of every Blend track and `{ status, source: { id, label }, first_shown_at, in_playlist, votes: { state, likes, dislikes, eligible }, saved (on your wishlist), outside: { recording_id, year, artwork_url, preview_url, links } | null }`; `id` is the discovery's.
+- `POST /blends/{id}/discoveries` → **202** `{ job }` (`generate`): look for more now. 409 `blend_refresh_too_soon` shortly after the last search.
+- `POST /blends/{id}/discoveries/{discovery}/reject` `{ for_blend? (true), for_me? (false) }` → `{ id, status }`. `for_blend`: it isn't offered or picked here again (`approve`; every voter where the voting rule is `any`); nobody is told who. `for_me`: Sonara doesn't suggest it to you anywhere; the Blend isn't told (everyone who sees it). 422 when both are false.
+- `DELETE /blends/{id}/discoveries/{discovery}/reject` → `{ id, status }`: take it back for the Blend.
+- `POST /blends/{id}/discoveries/{discovery}/save` → `{ wishlist_item_id, status }`: on your own wishlist; the Blend isn't told. 409 for music that is in the library.
+
+**Your copy.**
+
+- `PUT /blends/{id}/keep` `{ keep, remove? (false) }` → `{ keep_playlist, playlist_id, tracks }`. On: a private playlist (kind `blend`) that follows every new playlist with the tracks you can play (changes by hand arrive within a quarter of an hour); you can rename, move, download and delete it, not edit or share it. `playlist_id` is null before the Blend's first playlist. Off: it stays as an ordinary playlist, or goes to your recycle bin (`remove: true`). What each update replaced is in its revisions (Vault). Not for demo guests.
+
 ### People, invitations and privacy
 
 **Finding and inviting people**

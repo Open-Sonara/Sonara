@@ -79,7 +79,7 @@ CHALLENGE_STATUSES = ("open", "closed")
 COLLECTION_ROLES = ("shared_favorites", "discoveries", "watchlist", "albums", "artists", "genre", "archive",
                     "curated")  # fmt: skip
 JOB_KINDS = ("profile", "compatibility", "generate", "discover", "reconstruct", "recap", "influence", "artwork",
-             "member_cleanup")  # fmt: skip
+             "member_cleanup", "preview")  # fmt: skip
 JOB_STATUSES = ("queued", "running", "waiting", "completed", "failed", "cancelled", "superseded")
 ACTIVE_JOB_STATUSES = ("queued", "running", "waiting")
 JOB_ORIGINS = ("user", "system", "flow")
@@ -180,7 +180,8 @@ class Blend(UUIDPrimaryKey, Timestamps, Base):
 class BlendMember(UUIDPrimaryKey, Base):
     """Someone in a Blend: a person of this server or a guest. ``sharing`` are their own switches, ``history_from`` the
     day their listening counts from, ``notify`` their notification choices. When they leave, ``user_id`` and
-    ``sharing`` are cleared: snapshots keep the member id, which then leads to nobody."""
+    ``sharing`` are cleared: snapshots keep the member id, which then leads to nobody. ``taste_mark``: how their taste
+    looked to the last playlist, as a fingerprint (``taste.marks``), to notice when it has changed."""
 
     __tablename__ = "blend_members"
 
@@ -198,6 +199,7 @@ class BlendMember(UUIDPrimaryKey, Base):
     notify: Mapped[dict[str, Any]] = _jsonb()
     keep_playlist: Mapped[bool] = _false()
     playlist_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("playlists.id", ondelete="SET NULL"))
+    taste_mark: Mapped[str | None] = mapped_column(String(64))
     color: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     joined_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     left_at: Mapped[datetime | None]

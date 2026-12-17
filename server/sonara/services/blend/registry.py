@@ -378,6 +378,7 @@ FAILURE_HINTS: dict[str, str] = {
     "no_participants": "Nobody in this Blend shares enough to make a playlist from. Invite someone, or change what you "
     "share under My privacy.",
     "no_tracks": "No track fits this Blend's rules. Loosen them, or add music to the library.",
+    "empty_library": "Add music to the library, then ask for a new playlist.",
     # reconstructing a past playlist (BX)
     "no_history_then": "Pick another time. Everyone decides under My privacy whether their earlier years count, and an "
     "import can add listening from before Sonara.",
@@ -396,6 +397,7 @@ JOB_OWNERS: dict[str, str] = {
     "influence": "influence",  # BX
     "artwork": "artwork",  # BL
     "member_cleanup": "members",  # BS
+    "preview": "previews",  # BG
 }
 assert set(JOB_OWNERS) == set(JOB_KINDS)
 JOB_LABELS: dict[str, str] = {
@@ -408,9 +410,10 @@ JOB_LABELS: dict[str, str] = {
     "influence": "Looking at what you discovered through each other",
     "artwork": "Drawing the cover",
     "member_cleanup": "Removing a former participant's data",
+    "preview": "Trying out other rules",
 }
 # Jobs other participants never see (they tell something about one person).
-PRIVATE_JOB_KINDS = ("profile", "member_cleanup")
+PRIVATE_JOB_KINDS = ("profile", "member_cleanup", "preview")
 
 # --- signals (decisions §5.4): what Blend code says happened. Payload dataclasses: ``signals.py`` --------------------
 

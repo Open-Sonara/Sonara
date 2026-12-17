@@ -161,6 +161,9 @@ describe("activity sentences", () => {
     expect(say("timemachine_updated", { count: 25, mix_id: "m" }, null)).toBe("Time Machine updated it (25 tracks)");
     expect(say("timemachine_updated", { count: 1 }, null)).toBe("Time Machine updated it (1 track)");
     expect(say("timemachine_updated", {}, null)).toBe("Time Machine updated it");
+    expect(say("blend_updated", { count: 12, blend_id: "b" }, null)).toBe("Sonara Blend updated it (12 tracks)");
+    expect(say("blend_updated", { count: 1 }, null)).toBe("Sonara Blend updated it (1 track)");
+    expect(say("blend_updated", {}, null)).toBe("Sonara Blend updated it");
   });
 
   it("handles deleted users and the signed-in user", () => {
