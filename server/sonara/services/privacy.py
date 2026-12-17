@@ -32,6 +32,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
+from sonara.services import private_sessions
 
 EXPORT_FORMAT = "sonara-user-export"
 EXPORT_VERSION = 1
@@ -91,6 +92,8 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
         } if prefs else None,
     }  # fmt: skip
     yield json.dumps(head, ensure_ascii=False)[:-1]
+
+    yield ', "private_sessions": ' + json.dumps(private_sessions.export(db, user.id))  # Phase 42
 
     folders = list(db.scalars(select(PlaylistFolder).where(PlaylistFolder.owner_id == user.id)))
     folder_names = {f.id: f.name for f in folders}
@@ -301,6 +304,9 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     # does what it derived from it (milestones, forgotten favorites, comparisons, proposed listening eras)
     timemachine_aggregates.forget(db, user.id, since=since)
     timemachine_privacy.history_deleted(db, user.id, since=since)
+    private_sessions.history_deleted(
+        db, user.id, since=since
+    )  # Phase 42: when they listened privately goes too
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

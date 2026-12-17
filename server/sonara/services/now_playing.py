@@ -25,7 +25,7 @@ from sonara.core.crypto import derive_key
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import Album, Artist, Device, ListeningEvent, PublicProfile, Track, User
-from sonara.services import connect, imported_history
+from sonara.services import connect, imported_history, private_sessions
 from sonara.services.library.catalog import role_ids
 
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{2,31}$")
@@ -66,7 +66,11 @@ def update_profile(db: Session, user: User, values: dict[str, Any]) -> PublicPro
             setattr(row, name, list(dict.fromkeys(values[name] or []))[:500])
     if "private_minutes" in values:
         minutes = values["private_minutes"]
-        row.private_until = utcnow() + timedelta(minutes=int(minutes)) if minutes else None
+        now = utcnow()
+        row.private_until = now + timedelta(minutes=int(minutes)) if minutes else None
+        private_sessions.changed(
+            db, user.id, row.private_until, now=now
+        )  # Phase 42: Blends leave these plays out
     row.updated_at = utcnow()
     db.flush()
     return row

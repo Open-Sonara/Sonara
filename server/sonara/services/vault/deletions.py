@@ -481,6 +481,11 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
         mark_dirty(db, owner_id=user_id)
         timemachine_aggregates.forget(db, user_id, since=since)  # Phase 41: Time Machine's rollups follow
         timemachine_privacy.history_deleted(db, user_id, since=since)  # and what it derived from the history
+    from sonara.services import private_sessions
+
+    private_sessions.history_deleted(
+        db, user_id, since=since, now=before
+    )  # Phase 42: when they listened privately
     return deleted
 
 
