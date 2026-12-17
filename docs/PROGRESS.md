@@ -698,7 +698,7 @@ Playlists made from the taste of several people on one server, with what each of
 | 42bs: people — invitations, links and codes, joining, leaving, roles, handing over, privacy, data export and deletion | ⬜ | |
 | 42bq: guests — guest links, what guests enter, their votes, the public pages' API | ⬜ | |
 | 42bv: voting and curation — votes, vetoes, exclusions, suggestions, added and pinned tracks, notes | ⬜ | |
-| 42bx: experience — plays from a Blend, statistics, influence, milestones, history and reconstructions, recaps, challenges | ⬜ | |
+| 42bx: experience — plays from a Blend, statistics, influence, milestones, history and reconstructions, recaps, challenges | ✅ | Plays count only while the recording was in the playlist (`blend_appearances`, migration 0099). Recaps and challenges store facts by member and are filtered when read; who withdraws is also taken out of what is stored |
 | 42bl: library — linked collections, getting discoveries, artwork, Vault | ⬜ | |
 | 42ba: automation — notifications and digests, Flow nodes and templates, module extensions | ⬜ | |
 | 42w1: website — the center, creating and joining, participants, privacy, settings | ⬜ | |
