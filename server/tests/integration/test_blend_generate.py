@@ -551,7 +551,11 @@ def test_nothing_comes_back_too_soon(db: Session, table: Desk, pair: dict[str, A
 
 def test_what_was_taken_out_by_hand_stays_out(db: Session, table: Desk, pair: dict[str, Any]) -> None:
     blend = pair["blend"]
-    wide = {"length": {"unit": "tracks", "value": 40}, "no_repeat_days": 0}
+    wide = {
+        "length": {"unit": "tracks", "value": 40},
+        "no_repeat_days": 0,
+        "turnover": {"min": 0, "max": 0},  # (otherwise it may leave by itself)
+    }
     shared = [h.entry(t, "shared_favorite") for t in pair["pop"].all[:3]]
     h.snapshot(db, blend, shared)
     key = shared[0].recording_key
