@@ -78,6 +78,9 @@ export interface TrackRowProps {
   trailingMeta?: ReactNode;
   /** A short line under the artists (why the track is in a list, what plays instead); it describes the row. */
   note?: ReactNode;
+  /** Controls or a line under the note (votes in a Blend). Not part of the row's description; a double-click on it
+   * doesn't play. */
+  below?: ReactNode;
 }
 
 /** Controls inside a row (links, buttons, the checkbox): a tap on one of them is theirs, not the row's. */
@@ -102,6 +105,7 @@ export function TrackRow({
   rowProps,
   trailingMeta,
   note,
+  below,
 }: TrackRowProps) {
   const noteId = useId();
   const isCurrent = usePlayerStore((s) => selectCurrentEntry(s)?.track.id === track.id);
@@ -242,6 +246,11 @@ export function TrackRow({
                 {note && (
                   <div id={noteId} className="mt-0.5 min-w-0 text-xs text-muted-foreground" data-row-note>
                     {note}
+                  </div>
+                )}
+                {below && (
+                  <div className="mt-1 min-w-0" data-row-below onDoubleClick={(e) => e.stopPropagation()}>
+                    {below}
                   </div>
                 )}
               </div>
