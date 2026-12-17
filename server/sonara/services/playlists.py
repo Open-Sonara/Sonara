@@ -23,6 +23,7 @@ from sonara.models import (
     Album,
     Artist,
     AudioFile,
+    BlendMember,
     Notification,
     Playlist,
     PlaylistActivity,
@@ -48,8 +49,11 @@ _PARKED = "~tmp"
 # * members can open it unless it is ``private``; collaborators can also add tracks, remove the ones they
 #   added (or any, with ``can_remove``) and reorder (with ``can_reorder``).
 # Changing details, sharing and deleting stay with the owner.
+# A playlist a Blend keeps for someone (kind ``blend``, Phase 42) is filled by the Blend and only its owner can open it:
+# it shows what several people like, and they agreed to share that with the Blend, not with others.
 
 MANUAL_KINDS = ("custom", "imported")
+KEPT_BY_BLEND = "This playlist is kept by a Blend. Change it on the Blend's page."
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +76,7 @@ def access_for(playlist: Playlist, user: User, member: PlaylistMember | None) ->
     """The user's rights on ``playlist`` given their membership row, or None if they can't open it."""
     manual = playlist.kind in MANUAL_KINDS
     if playlist.owner_id == user.id:
-        return Access("owner", edit=playlist.kind != "source_managed", share=True, add=manual,
+        return Access("owner", edit=playlist.kind != "source_managed", share=playlist.kind != "blend", add=manual,
                       remove_any=manual, remove_own=manual, reorder=manual)  # fmt: skip
     if member is not None and playlist.visibility != "private":
         if member.role == "collaborator" and manual and user.has_permission("playlists.create"):
@@ -150,6 +154,15 @@ def ensure_manual(playlist: Playlist) -> None:
         )
     if playlist.kind == "source_managed":
         raise Forbidden("This playlist is managed by a synchronized source and cannot be edited directly.")
+    if playlist.kind == "blend":
+        raise Forbidden(KEPT_BY_BLEND)
+
+
+def _ensure_shareable(playlist: Playlist) -> None:
+    if playlist.kind == "blend":
+        raise Forbidden(
+            "This playlist is kept by a Blend, so only you can open it. Invite people to the Blend instead."
+        )
 
 
 def _check_version(playlist: Playlist, expected_version: int | None) -> None:
@@ -183,6 +196,7 @@ def get_shareable(db: Session, playlist_id: uuid.UUID, user: User) -> Playlist:
     playlist = get_visible(db, playlist_id, user)
     if playlist.owner_id != user.id:
         raise Forbidden("Only the owner can change who this playlist is shared with.")
+    _ensure_shareable(playlist)
     return playlist
 
 
@@ -405,6 +419,7 @@ def update_playlist(
     if "visibility" in fields:
         visibility = _validate_visibility(str(fields["visibility"]), user)
         if visibility != playlist.visibility:
+            _ensure_shareable(playlist)
             record_activity(
                 db, playlist, user, "visibility_changed", {"from": playlist.visibility, "to": visibility}
             )
@@ -424,6 +439,10 @@ def delete_playlist(db: Session, playlist: Playlist, *, actor: User | None = Non
     from sonara.services.vault import recycle
 
     recycle.bin_delete(db, "playlist", playlist, actor_id=actor.id if actor else None)
+    if playlist.kind == "blend":  # Phase 42: they don't want the Blend to keep one anymore
+        db.execute(
+            update(BlendMember).where(BlendMember.playlist_id == playlist.id).values(keep_playlist=False)
+        )
     db.delete(playlist)
     db.flush()
 
@@ -984,6 +1003,7 @@ def set_member(
     can_reorder: bool = False,
 ) -> PlaylistMember:
     """Share ``playlist`` with a user, or change what they can do. A private playlist becomes ``shared``."""
+    _ensure_shareable(playlist)
     if role not in ("viewer", "collaborator"):
         raise ValidationFailed({"role": ["must be 'viewer' or 'collaborator'"]})
     if user_id == playlist.owner_id:

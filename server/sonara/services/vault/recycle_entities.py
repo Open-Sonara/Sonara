@@ -91,8 +91,11 @@ def _playlist_relationships(db: Session, row: Playlist) -> dict[str, Any]:
 
 
 def _playlist_after(db: Session, entry: VaultRecycleBin, row: Playlist, actor: User | None) -> None:
+    from sonara.services.blend import kept
     from sonara.services.discovery.smart import mark_dirty
 
+    if row.kind == "blend":  # Phase 42: no Blend keeps it anymore
+        kept.let_go(db, [row.id])
     mark_dirty(db, owner_id=row.owner_id)
 
 

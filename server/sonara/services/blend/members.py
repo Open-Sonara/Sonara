@@ -75,14 +75,17 @@ def erase(
     account (or the guest's name and entries) goes. Their consent record is closed and stays with them, notifications
     and sidebar items of this Blend are removed. Returns whose membership it was.
 
-    It says nothing (``member_left``/``member_removed`` are the caller's, after this) and doesn't touch the kept
-    playlist or the taste profile: settle those first (``kept.release``) and after (``taste.drop_unused``)."""
+    It says nothing (``member_left``/``member_removed`` are the caller's, after this). A kept playlist that
+    ``kept.release`` hasn't settled before stays as an ordinary one; the taste profile is the caller's too
+    (``taste.drop_unused``, after this)."""
     from sonara.services import workspace
+    from sonara.services.blend import kept
 
     if status not in ("left", "removed"):
         raise ValueError("a membership ends as left or removed")
     now = now or utcnow()
     user_id = member.user_id
+    kept.let_go(db, [member.playlist_id] if member.playlist_id is not None else [])
     for model in (BlendFeedback, BlendNote, BlendChallengePlay):
         db.execute(delete(model).where(model.member_id == member.id))
     db.execute(delete(BlendExclusion).where(BlendExclusion.member_id == member.id))

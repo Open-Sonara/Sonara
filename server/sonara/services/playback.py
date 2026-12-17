@@ -304,6 +304,7 @@ def _validate_state(repeat_mode: str | None, context_type: str | None) -> None:
         "search",
         "queue",
         "collection",  # Phase 35: played from a collection (its available recordings)
+        "blend",  # Phase 42: played from a Blend
     ):
         raise ValidationFailed({"context_type": ["unknown context type"]})
 

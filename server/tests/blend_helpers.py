@@ -20,6 +20,7 @@
   guests a profile until ``taste.from_guest`` is built).
 * ``member(db, blend, user)``, ``share(db, blend, user, history=False)`` (turn switches on or off, no signals),
   ``leave(db, blend, user)`` (``members.erase``), ``deactivate(db, user)``.
+* ``keep(db, blend, user, [track, …])``: that person's kept playlist (kind ``blend``) with these tracks.
 * ``snapshot(db, blend, [entry(track, "member_favorite", members=[m], …), …], current=True)``.
 * ``set_settings(db, max_tracks=50)`` (server group ``blend``), ``set_preferences(db, user, …)``.
 
@@ -68,6 +69,7 @@ from sonara.models import (
     LibraryRoot,
     ListeningEvent,
     Mood,
+    Playlist,
     PrivateSession,
     RecordingRelationship,
     RecordingVersionAssignment,
@@ -120,6 +122,7 @@ __all__ = [
     "guest",
     "guest_taste",
     "join",
+    "keep",
     "leave",
     "like",
     "make_album",
@@ -437,6 +440,20 @@ def leave(db: Session, blend: Blend, user: User, *, status: str = "left") -> Ble
 
     row = member(db, blend, user)
     members.erase(db, blend, row, status=status)
+    db.commit()
+    return row
+
+
+def keep(db: Session, blend: Blend, user: User, tracks: Sequence[Track] = ()) -> Playlist:
+    """The playlist a Blend keeps for someone, with these tracks."""
+    from sonara.services import playlists
+
+    row = playlists.create_playlist(db, user, name=blend.name)
+    if tracks:
+        playlists.add_tracks(db, row, user, track_ids=[t.id for t in tracks])
+    row.kind = "blend"
+    me = member(db, blend, user)
+    me.keep_playlist, me.playlist_id = True, row.id
     db.commit()
     return row
 

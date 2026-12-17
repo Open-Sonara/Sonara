@@ -79,6 +79,8 @@ def source_playlists(db: Session, user: User, track_id: uuid.UUID) -> list[Sourc
             reason = "A smart playlist: its rules choose its tracks."
         elif playlist.kind == "source_managed":
             reason = "Kept in sync with its source, so it isn't changed."
+        elif playlist.kind == "blend":
+            reason = "Kept by a Blend, which chooses its tracks."
         elif not access.add:
             reason = "You can't add tracks to it."
         elif not access.remove_any and (not access.remove_own or playlist.id in others):

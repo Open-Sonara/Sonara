@@ -416,6 +416,7 @@ def delete(db: Session, blend: Blend, *, actor: User | None = None) -> None:
     """Delete a Blend with everything in it. People's own record of their consent stays with them (closed). The
     signal ``deleted`` goes out first, so kept playlists and collections can be settled."""
     from sonara.services import workspace
+    from sonara.services.blend import kept
 
     blend_id = blend.id
     people = [
@@ -433,6 +434,8 @@ def delete(db: Session, blend: Blend, *, actor: User | None = None) -> None:
         .where(BlendConsent.blend_id == blend_id, BlendConsent.withdrawn_at.is_(None))
         .values(withdrawn_at=utcnow())
     )
+    kept.let_go(db, [p for p in db.scalars(
+        select(BlendMember.playlist_id).where(BlendMember.blend_id == blend_id)) if p is not None])  # fmt: skip
     workspace.forget(db, f"blend:{blend_id}")
     forget_notifications(db, blend_id)
     db.flush()

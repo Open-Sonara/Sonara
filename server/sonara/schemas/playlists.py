@@ -264,8 +264,8 @@ class LikedTrackOut(Schema):
 
 
 class QueueContext(Schema):
-    # collection: Phase 35 (played from a collection)
-    type: Literal["album", "artist", "playlist", "liked", "search", "queue", "collection"]
+    # collection: Phase 35 (played from a collection); blend: Phase 42 (played from a Blend, ``id`` its id)
+    type: Literal["album", "artist", "playlist", "liked", "search", "queue", "collection", "blend"]
     id: uuid.UUID | None = None
 
 
