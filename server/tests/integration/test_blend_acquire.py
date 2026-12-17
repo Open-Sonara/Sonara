@@ -21,19 +21,22 @@ from sonara.models import (
     Collection,
     CollectionHistory,
     DownloadJob,
+    FlowExecution,
     MissingRecording,
     Notification,
     Track,
     WishlistItem,
 )
 from sonara.providers.acquisition.base import AcquisitionError
-from sonara.services.blend import acquire, library, tick
+from sonara.services.blend import acquire, library, signals, tick
 from sonara.services.collections import acquire as collection_acquire
 from sonara.services.collections import missing as collection_missing
+from sonara.services.flow.entities import ENTITIES
 from tests import blend_helpers as h
 from tests import blend_library_helpers as lh
 from tests.helpers import ApiClient, login
 from tests.integration.fakes import CHANNEL, FakeProvider, grant, run_jobs
+from tests.integration.flow_helpers import create, drain, execution, graph, node, steps
 
 pytestmark = pytest.mark.integration
 
@@ -157,6 +160,80 @@ def test_without_the_permission_it_goes_on_ones_wishlist(
     assert _count(db, DownloadJob) == 0 and _count(db, WishlistItem) == 1
     # nothing was requested, so the others aren't told it was
     assert _status(db, lib["found"]) == "new"
+
+
+# --- from a workflow --------------------------------------------------------------------------------------------------
+
+
+def _everyone_likes(db: Session, blend: Blend, row: BlendDiscovery, dispatched: list[Any]) -> None:
+    signals.send(db, blend, "discovery_liked", discovery_id=row.id, recording_key=row.recording_key, likes=2,
+                 participants=2, state="open")  # fmt: skip
+    db.commit()
+    drain(dispatched)
+
+
+def _asked(db: Session, api: ApiClient, workflow: dict[str, Any], node_id: str) -> list[dict[str, Any]]:
+    """What the node did in each run of the workflow, the first first."""
+    db.expire_all()
+    ids = db.scalars(
+        select(FlowExecution.id)
+        .where(FlowExecution.workflow_id == uuid.UUID(workflow["id"]))
+        .order_by(FlowExecution.created_at)
+    ).all()
+    return [steps(execution(api, str(i)))[node_id] for i in ids]
+
+
+def test_a_workflow_that_runs_twice_asks_once(
+    lib: dict[str, Any], db: Session, fake: FakeProvider, dispatched: list[Any]
+) -> None:
+    """Lea's workflow asks for a discovery each time everyone likes it: the second run asks nothing again."""
+    _source(fake)
+    blend, found, api = lib["blend"], lib["found"], lib["api"]["lea"]
+    flow = create(api, graph([node("start", "trigger.blend.discovery_liked"),
+                              node("ask", "action.blend.request_acquisition")], [("start", "ask")]))  # fmt: skip
+    _everyone_likes(db, blend, found, dispatched)
+    searched = len(fake.searches)
+    _everyone_likes(db, blend, found, dispatched)
+    first, second = _asked(db, api, flow, "ask")
+    assert (first["state"], second["state"]) == ("completed", "completed")
+    assert (first["output"]["status"], second["output"]["status"]) == ("requested", "already_requested")
+    assert first["output"]["request_id"] == second["output"]["request_id"] is not None
+    assert len(fake.searches) == searched and _count(db, DownloadJob) == _count(db, MissingRecording) == 1
+    job = db.scalar(select(DownloadJob))
+    assert job is not None and job.requested_by_id == lib["lea"].id
+
+
+def test_a_workflow_finds_the_missing_recording_a_discovery_asked_for(
+    lib: dict[str, Any], db: Session, fake: FakeProvider, dispatched: list[Any]
+) -> None:
+    """Asked for under another provider's entry with the same ISRC, the Blend's track still names the one missing
+    recording (``blend_track.missing_recording_id``), for whoever may see it: Sam, whose wishlist points at it."""
+    _source(fake)
+    blend, sam = lib["blend"], lib["sam"]
+    assert acquire.request(db, blend, lib["found"], sam).state == "wishlist"
+    db.commit()
+    twin = lh.discovery(db, blend, lh.new_recording(db, "Mirage (Remastered)", isrc="USRC17607839"))
+    assert acquire.request(db, blend, twin, sam).state == "wishlist"
+    db.commit()
+    missing = db.scalar(select(MissingRecording))
+    assert missing is not None and _count(db, MissingRecording) == 1
+    assert (
+        twin.missing_recording_id == missing.id
+        and missing.external_recording_id != twin.external_recording_id
+    )
+    seen = ENTITIES["blend_track"].loader
+    assert seen(db, twin.id, sam)["missing_recording_id"] == str(missing.id)
+    assert seen(db, lib["found"].id, sam)["missing_recording_id"] == str(missing.id)
+    assert seen(db, twin.id, lib["lea"])["missing_recording_id"] is None  # not hers to see
+    api = lib["api"]["sam"]
+    flow = create(api, graph([node("start", "trigger.blend.discovery_liked"),
+                              node("wish", "action.collection.wishlist",
+                                   missing_recording_id="{{trigger.blend_track.missing_recording_id}}")],
+                             [("start", "wish")]))  # fmt: skip
+    _everyone_likes(db, blend, twin, dispatched)
+    _everyone_likes(db, blend, twin, dispatched)
+    assert [s["state"] for s in _asked(db, api, flow, "wish")] == ["completed", "completed"]
+    assert _count(db, WishlistItem) == 1 and _count(db, DownloadJob) == 0
 
 
 def test_a_source_that_is_not_authorized_is_not_used(
