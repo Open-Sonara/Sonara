@@ -160,6 +160,9 @@ def save(db: Session, user: User, changes: dict[str, Any]) -> ImportedHistoryPre
     row.preferences = stored
     db.flush()
     db.info.pop(_CACHE, None)
+    from sonara.services.blend import taste
+
+    taste.mark_stale(db, user.id)  # Phase 42: Blends use imported history as far as recommendations may
     return merged
 
 

@@ -196,6 +196,11 @@ def invalidate(
     (no period changed, e.g. imported totals) only queues the job, which refreshes coverage. Cheap and safe inside
     any transaction (call it in the transaction that changes the events); nothing happens for people who never used
     Time Machine (their first use builds from scratch)."""
+    from sonara.services.blend import taste
+
+    taste.history_changed(
+        db, user_id
+    )  # Phase 42: their taste profiles for Blends, with or without Time Machine
     tz = db.scalar(select(TimeMachineState.tz).where(TimeMachineState.user_id == user_id))
     if tz is None:
         return
@@ -254,6 +259,12 @@ def invalidate_tracks(
     ids = list(dict.fromkeys(track_ids))
     if not ids:
         return 0
+    if user_id is None:
+        from sonara.services.blend import taste
+
+        taste.tracks_changed(
+            db, ids
+        )  # Phase 42: the taste profiles of everyone who played, liked or rated them
     stmt = text(
         """SELECT le.user_id, (le.started_at AT TIME ZONE 'UTC')::date AS day
 FROM listening_events le JOIN timemachine_state s ON s.user_id = le.user_id

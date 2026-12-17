@@ -873,6 +873,13 @@ def feedback(
         if gone:
             db.execute(table.update().where(DiscoveryCandidate.id.in_(gone)).values(status="dismissed"))  # type: ignore[attr-defined]
     db.flush()
+    _taste_changed(db, user)
+
+
+def _taste_changed(db: Session, user: User) -> None:
+    from sonara.services.blend import taste
+
+    taste.mark_stale(db, user.id)  # Phase 42: their taste profiles for Blends follow
 
 
 def undo_feedback(db: Session, user: User, feedback_id: uuid.UUID) -> None:
@@ -883,6 +890,7 @@ def undo_feedback(db: Session, user: User, feedback_id: uuid.UUID) -> None:
         raise NotFound("Feedback not found.")
     db.delete(row)
     db.flush()
+    _taste_changed(db, user)
 
 
 def list_feedback(db: Session, user: User) -> list[DiscoveryFeedback]:

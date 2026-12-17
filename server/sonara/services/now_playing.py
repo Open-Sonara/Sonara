@@ -73,6 +73,10 @@ def update_profile(db: Session, user: User, values: dict[str, Any]) -> PublicPro
         )  # Phase 42: Blends leave these plays out
     row.updated_at = utcnow()
     db.flush()
+    if {"hidden_artist_ids", "private_minutes"} & values.keys():
+        from sonara.services.blend import taste
+
+        taste.mark_stale(db, user.id)  # Phase 42: Blends leave out hidden artists and private plays
     return row
 
 

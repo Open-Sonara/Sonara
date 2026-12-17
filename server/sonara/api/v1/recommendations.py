@@ -233,5 +233,6 @@ def unhide(entity_type: Literal["track", "artist"], entity_id: uuid.UUID, db: DB
     db.execute(delete(RecommendationHide).where(RecommendationHide.user_id == user.id,
                                                 RecommendationHide.entity_type == entity_type,
                                                 RecommendationHide.entity_id == entity_id))  # fmt: skip
+    recommend.taste_changed(db, user)
     recommend.forget(user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

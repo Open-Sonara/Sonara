@@ -306,6 +306,8 @@ WARNINGS: dict[str, str] = {
     "no_history": "Some participants have nothing in Sonara yet that says what they like.",
     "time_machine_off": "For some participants only the last 12 months of listening are known, because Time Machine "
     "is off.",
+    "history_counting": "For some participants only the last 12 months of listening are known so far. Sonara is still "
+    "counting their older listening.",
     "stale_profile": "Some participants' latest listening isn't counted yet.",
     "history_paused": "Some participants have paused their listening history.",
     "few_shared_interests": "The participants' tastes have little in common, so this leans on each person's own "

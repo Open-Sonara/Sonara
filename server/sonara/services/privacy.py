@@ -307,6 +307,9 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     private_sessions.history_deleted(
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
+    from sonara.services.blend import taste
+
+    taste.history_deleted(db, user.id)  # and what Blends derived from it, built again from what remains
     if since is None:
         from sonara.models import ImportedPlayStatistic
 
