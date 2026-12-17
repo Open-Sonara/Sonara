@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Heart, ListMusic, Plus, Sparkles } from "lucide-react";
 import { CARD_GRID, CardGridSkeleton } from "@/components/library/cards";
 import { Mosaic, Artwork } from "@/components/player/artwork";
+import { NewBlendLink } from "@/components/blend/new-blend-link";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import type { Playlist } from "@/lib/api/types";
@@ -84,6 +85,7 @@ export function PlaylistGrid() {
               <Sparkles aria-hidden /> New smart playlist
             </Link>
           </Button>
+          <NewBlendLink variant="outline" />
         </div>
       )}
       <div className={CARD_GRID} role="list" aria-label="Playlists">
