@@ -538,6 +538,49 @@ def test_a_shared_favorite_is_told_once(db: Session, size: int) -> None:
     assert told.actor_id is None
 
 
+def test_a_shared_favorite_is_one_row_in_the_ledger(db: Session) -> None:
+    """Milestones and challenges count these rows, by recording."""
+
+    def noted() -> list[str]:
+        return list(
+            db.scalars(select(BlendLedgerEntry.subject_key).where(BlendLedgerEntry.blend_id == blend.id,
+                                                                  BlendLedgerEntry.kind == "shared_favorite"))
+        )  # fmt: skip
+
+    people, blend = _blend(db, 2, "none")
+    outside = h.make_external(db, "Song", ["Someone"])
+    v.discovery(db, blend, outside)
+    for person in people:
+        v.say(db, blend, person, outside, "like")
+    assert noted() == [v.key(outside)]
+    track = h.song(db, "Song", artist="Someone")
+    outside.local_track_id = track.id  # now it's in the library, under another key
+    db.commit()
+    with h.recorded_signals() as seen:
+        v.say(db, blend, people[0], track, "love")
+        v.unsay(db, blend, people[1], track, "reaction")
+        v.say(db, blend, people[1], track, "like", anonymous=True)
+        v.run_tick(db)
+    assert seen.of("shared_favorite") == [] and noted() == [v.key(outside)]
+
+
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_a_vote_taken_back_is_gone(db: Session, anonymous: bool) -> None:
+    """No trace stays in ``blend_feedback`` (quizzes look there): at once, or from the tick on when it had no name."""
+    people, blend = _blend(db, 3, "any")
+    track = h.song(db, "One")
+    h.snapshot(db, blend, [h.entry(track)])
+    for value in ("like", "more", "veto"):
+        v.say(db, blend, people[1], track, value, anonymous=anonymous)
+    v.run_tick(db)
+    assert len(db.scalars(select(BlendFeedback)).all()) == 3
+    for aspect in ("reaction", "steer", "veto"):
+        v.unsay(db, blend, people[1], track, aspect)
+    if anonymous:
+        v.run_tick(db)
+    assert db.scalars(select(BlendFeedback)).all() == []
+
+
 def test_alone_nothing_is_shared(db: Session) -> None:
     people, blend = _blend(db, 1, "none")
     track = h.song(db, "One")

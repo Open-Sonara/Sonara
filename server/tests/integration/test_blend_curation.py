@@ -19,6 +19,7 @@ from sonara.services.blend import (
     curation,
     exclusions,
     generate,
+    recordings,
     service,
     signals,
     suggestions,
@@ -165,6 +166,56 @@ def test_an_outside_recording_can_be_added_once_the_blend_knows_it(db: Session, 
     db.commit()
     v.say(db, blend, ana, db.get(Track, new.local_track_id), "veto")
     assert "From outside" not in v.playing(db, blend)
+
+
+def _flow_adds(db: Session, blend: Blend, who: User, what: Track) -> str:
+    """Flow's "Add a track" with the functions of this area (merge note for builder BA)."""
+    key = v.key(what)
+    if any(row.recording_key == key for row in curation.stored(db, blend)):
+        return "already"
+    curation.refuse(db, blend, key)
+    _, skipped = curation.add(
+        db, blend, h.member(db, blend, who), [recordings.find(db, who, blend, key, library=True)]
+    )
+    if skipped:
+        raise Conflict(skipped[0].reason)
+    return "added"
+
+
+def test_what_flow_relies_on(db: Session, trio: Any) -> None:
+    """Flow adds a track and asks :func:`curation.rows` whether it may be there; "everyone likes it" compares likes with
+    ``eligible``."""
+    blend, (ana, ben, cleo), songs = trio
+    guest = h.guest(db, blend, "Gwen")
+    h.join(db, blend, h.make_user(db, "vera"), role="viewer")
+    assert v.standing(db, blend, songs["Five"]).eligible == 4  # nobody said anything about it yet
+    for person in (ana, ben, cleo):
+        v.say(db, blend, person, songs["One"], "like")
+    it = v.standing(db, blend, songs["One"])
+    assert it.likes + it.loves < it.eligible
+    v.say(db, blend, guest, songs["One"], "love")
+    it = v.standing(db, blend, songs["One"])
+    assert it.likes + it.loves == it.eligible
+
+    exclusions.add(db, blend, None, ana, "recording", v.key(songs["Four"]))
+    v.say(db, blend, ben, songs["Two"], "veto")
+    for title in ("Four", "Two", "Five"):  # written without this module's functions
+        db.add(BlendCurated(blend_id=blend.id, kind="added", position=0, member_id=h.member(db, blend, ana).id,
+                            **v.recording(songs[title]).columns()))  # fmt: skip
+    db.flush()
+    assert [row.key for row in curation.rows(db, blend)] == [v.key(songs["Five"])]
+    db.rollback()
+
+    version = blend.curation_version
+    assert (
+        _flow_adds(db, blend, ana, songs["Five"]) == "added"
+        and _flow_adds(db, blend, ana, songs["Five"]) == "already"
+    )
+    with pytest.raises(Conflict, match="left out"):
+        _flow_adds(db, blend, ana, songs["Four"])
+    curation.remove(db, blend, v.key(songs["Five"]))
+    assert blend.curation_version == version + 2  # an open website notices both
+    assert v.playing(db, blend) == ["One", "Three"]
 
 
 # --- order ------------------------------------------------------------------------------------------------------------------

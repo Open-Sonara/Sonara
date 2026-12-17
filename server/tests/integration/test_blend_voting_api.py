@@ -6,6 +6,7 @@ What others may learn about anonymous votes is in ``test_blend_anonymity.py``.""
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.models import AuditLog, BlendFeedback, Favorite, Playlist, PlaylistEntry, PlaylistMember
-from sonara.services.blend import service
+from sonara.services.blend import generate, service
 from tests import blend_helpers as h
 from tests import blend_voting_helpers as v
 from tests.helpers import ApiClient, complete_setup, login
@@ -315,6 +316,23 @@ def test_voting_on_suggestions(crowd: dict[str, Any], db: Session) -> None:
     made = _ok(api["pete"].post(url, json={"recording_key": keys["Five"]}), 201)
     quiet = _ok(api["cara"].post(f"{url}/{made['id']}/reject", json={"anonymous": True}))
     assert quiet["votes"]["you"]["pending"] and quiet["votes"]["totals"]["rejections"] == 0
+
+
+def test_two_votes_at_the_same_moment(crowd: dict[str, Any], db: Session) -> None:
+    """Each could be the one that decides: it's decided once, and no vote is lost."""
+    api, url, keys = crowd["api"], crowd["url"], crowd["keys"]
+    _ok(api["ana"].patch(url, json={"settings": v.rules("majority", "suggestions")}))
+    made = _ok(api["pete"].post(f"{url}/suggestions", json={"recording_key": keys["Four"]}), 201)
+    body = {"recording_key": keys["Four"], "aspect": "approval", "value": "approve"}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        answers = list(pool.map(lambda n: api[n].post(f"{url}/feedback", json=body), ("ana", "ada", "cara")))
+    assert [r.status_code for r in answers] == [200, 200, 200]
+    shown = _ok(api["vera"].get(f"{url}/suggestions?status=all"))["items"]
+    assert [(s["id"], s["status"], s["votes"]["totals"]["approvals"]) for s in shown] == [
+        (made["id"], "approved", 4)
+    ]
+    assert _titles(_ok(api["vera"].get(f"{url}/curated"))["added"]) == ["Four"]
+    assert [e.title for e in generate.current(db, crowd["blend"])].count("Four") == 1
 
 
 def test_another_version_shows_what_it_would_replace(crowd: dict[str, Any], db: Session) -> None:

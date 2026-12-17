@@ -511,10 +511,19 @@ def _everyone_likes(
                 signals.send(db, blend, "discovery_liked", discovery_id=discovery.id,
                              recording_key=discovery.recording_key, track_id=track_id, likes=likes,
                              participants=who.count, state=discovery.status)  # fmt: skip
-        if everyone and ledger.once(db, blend.id, "shared_favorite", key):
+        if everyone and _first_time(db, blend, key):
             signals.send(
                 db, blend, "shared_favorite", recording_key=key, track_id=track_id, participants=who.count
             )
+
+
+def _first_time(db: Session, blend: Blend, key: str) -> bool:
+    """Claim a shared favorite. One row per recording, also when it got another key by coming into the library (milestones
+    and "like together" count these rows)."""
+    other_keys = recordings.variants(db, [key]) - {key}
+    if any(ledger.seen(db, blend.id, "shared_favorite", other) for other in other_keys):
+        return False
+    return ledger.once(db, blend.id, "shared_favorite", key)
 
 
 def _more_than_before(db: Session, blend: Blend, discovery_id: uuid.UUID, likes: int) -> bool:
