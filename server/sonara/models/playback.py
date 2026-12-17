@@ -99,6 +99,9 @@ class ListeningEvent(UUIDPrimaryKey, Base):
         # Phase 42: plays started from a Blend (context type "blend", its id)
         Index("ix_listening_events_blend", "context_id", "started_at",
               postgresql_where=text("context_type = 'blend'")),
+        # Phase 42 (migration 0099): plays started from a playlist, so those from a Blend's kept playlist are found
+        Index("ix_listening_events_playlist", "context_id", "started_at",
+              postgresql_where=text("context_type = 'playlist'")),
         Index("ix_listening_events_migration_job", "migration_job_id",
               postgresql_where=text("migration_job_id IS NOT NULL")),
         Index("ix_listening_events_migration_source", "migration_source_id",

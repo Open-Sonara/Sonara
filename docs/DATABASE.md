@@ -1529,6 +1529,8 @@ Shared playlists from the music taste of several people, with their consent (see
 
 **`blend_influence`**: what a participant took up through the Blend. `listener_id` (FK blend_members, cascade), `introducer_ids` (uuid[] of members), `kind` (`first_play`, `liked`, `personal_favorite`, `later_play`, `artist_growth`, `genre_growth`), `certainty` (`confirmed`, `inferred`), `subject_key` (120: the recording key, `artist:<id>` or `genre:<id>`), recording columns (nullable), `artist_id`, `genre_id`, `occurred_on`, `evidence`, `created_at`. Unique (`blend_id`, `listener_id`, `kind`, `subject_key`).
 
+**`blend_appearances`** (migration 0099): when a recording was in the Blend's playlist: `member_ids` (uuid[]: whose taste or hand it came from; empty when it was added without a name), `shown_from`, `shown_to`, recording columns; indexes (`blend_id`, `recording_key`) and (`blend_id`, `shown_to`). Written when a playlist ends (and by a daily tick step), stretches that follow each other joined; the running playlist isn't in it, its snapshot says it. Old snapshots are pruned, so this is what plays, influence and "the playlist on a day" rest on later.
+
 **`blend_ledger`**: things that happen once. `kind` (32), `subject_key` (120), `period_key` (32), `data`, `created_at`; unique together with `blend_id`. Notifications that were sent are the kinds `notice:<kind>` (`data.held`: the member ids who get it with their next digest; never a text), deleted after 400 days; a workflow's message has a hash of its key as `subject_key`.
 
 **`blend_recaps`**: `kind` (`month`, `year`, `lifetime`), `period_key` (`2027-01`, `2027`, `all`), `data`, `finalized`, `algorithm_version`, `generated_at`. Unique (`blend_id`, `kind`, `period_key`).
@@ -1547,7 +1549,7 @@ Shared playlists from the music taste of several people, with their consent (see
 
 - **`playlists.kind`** also allows `blend`: a member's own kept copy of a Blend's playlist, rewritten after each generation; its tracks can't be changed by hand.
 - **`user_sidebar_items.folder_id`** (FK playlist_folders, set null; partial index): the folder a Blend was put in. Playlists and folders keep their own columns.
-- **`listening_events`**: partial index `ix_listening_events_blend` (`context_id`, `started_at`) `WHERE context_type = 'blend'` (the playback context of a Blend, with its id).
+- **`listening_events`**: partial index `ix_listening_events_blend` (`context_id`, `started_at`) `WHERE context_type = 'blend'` (the playback context of a Blend, with its id); partial index `ix_listening_events_playlist` (`context_id`, `started_at`) `WHERE context_type = 'playlist'` (plays from the playlist a Blend keeps for someone; migration 0099).
 - **`collections.origin`**, **`monitoring_targets.origin`** and **`collection_requirements.source`** also allow `blend`; **`vault_recycle_bin.entity_type`** `blend`; **`vault_deletion_records.kind`** `blend_membership` and `blend_data`.
 - **`user_preferences.preferences["blend"]`**: Blend preferences (server-managed: `PUT /me/preferences` doesn't write it).
 - **`system_settings`** row `blend` (the settings group), created on first save; `scheduled_tasks` row `blend.tick` (every 15 minutes).

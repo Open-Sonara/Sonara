@@ -4794,6 +4794,82 @@ Links also close when the person who made them leaves, is removed or may not mak
 
 ### Statistics, history, Blend Rewind and challenges
 
+Everything here is about the Blend itself: what was played **from** it, how it changed, and what people found through each other. Nobody's other listening is read for it, except where that's said. All of it follows the switches as they are *now*: somebody who turns `statistics` off, leaves or is removed is out of every number, past recaps and challenges at once, and what was stored about them is deleted. Viewers are never counted.
+
+**What counts as a play.** One that was started from the Blend (playback context `blend` with its id) or from the playlist the Blend keeps in that person's library, of a recording that was in the Blend's playlist at that time (up to 12 hours after it left, for a queue that goes on). Something put into the queue by hand doesn't count. Only people who allow `history` and `statistics`, from the day they joined (or their `history_from`), the last 12 months without `historical`, without private sessions unless they allow `private_sessions`. Plays from Subsonic apps have no context and aren't counted (`note` says so).
+
+**Numbers about people.** `person` is `{ member_id, name, color, you }` (you are "You"). People who aren't named to you are added up in `others` (`{ participants, …the same numbers }`, null when there are none); in a small group where that would give somebody away only your own row is apart and everyone else is in `others`. Artists: `{ id, name, artwork_url }`; genres: `{ id, name }`. Tracks and artists your restrictions hide are left out; `hidden` counts the tracks.
+
+- `GET /blends/{id}/statistics?period=all&limit=20` → `{ period: { kind (lifetime | year | month | days), key, label, first_day, last_day, finished, tz }, counted: { participants, of }, totals: { plays, listened_ms, recordings, listeners, added, likes, dislikes }, most_played: { items: [item + { plays, listeners }], hidden }, artists: [{ id, name, artwork_url, plays, listeners }], genres: [{ id, name, plays, listeners, share }], months: [{ month, plays, listened_ms }], people: [{ person, plays, listened_ms, playlist_share (0–1 of the playlist as it stands), added, votes }], others, note }`. `period`: `all`, a year (`2027`), a month (`2027-01`) or the last days (`30d`), in the Blend's time zone; 404 for one before the Blend, 422 for anything else. `counted` is "3 of 4 participants". Your own `plays` and `listened_ms` are null while you don't share `history`; others without it aren't in `people`. Anonymous votes aren't in any number. The most played artists and genres: 10 each; `limit` (1–100) is for `most_played`.
+
+**What people found through each other.** A daily job (`influence`) looks at what the Blend showed someone from somebody else's taste. `certainty: "confirmed"` is something that happened in the Blend; `"inferred"` is a guess and always worded "may have". Never mix the two.
+
+- `GET /blends/{id}/influence?limit=50` → `{ confirmed: { items, hidden, next_cursor }, inferred: { items, hidden, next_cursor }, contributions: { people: [{ person, confirmed, inferred }], others } }`: the latest of both, and how much the others found through each person.
+- `GET /blends/{id}/influence?certainty=confirmed|inferred&cursor=&limit=` → `{ items, hidden, next_cursor }`. Item: `{ id, kind, certainty, day, listener: person, introducers: [person], subject, evidence, text }`. `subject`: `{ type: "recording", recording: item }`, `{ type: "artist", artist }` or `{ type: "genre", genre }`. `text` is the whole sentence ("Ben first played this from the Blend. It came from you.").
+
+| `kind` | `certainty` | `evidence` |
+|--------|-------------|------------|
+| `first_play`: their first known play was one from the Blend | confirmed | `plays` since they joined |
+| `liked`: they liked it there and didn't know it before | confirmed | `plays` |
+| `personal_favorite`: one of these became a favorite of theirs | that of what came first | `plays` |
+| `later_play`: first played somewhere else within 30 days after the Blend had it | inferred | `plays`, `days_after` |
+| `artist_growth`, `genre_growth`: they play more of an introducer's main artist or genre than before | inferred | `before`, `after` (parts of what they play), `plays` from the Blend |
+
+`first_play` and `later_play` need the listener's whole history (`historical` on, no `history_from`): otherwise nobody can say it was the first. `evidence.plays` is missing while the listener doesn't share `history`. The introducer must allow `attribution`.
+
+- `GET /blends/{id}/history` → how the Blend changed, beginning with the day it was made: `{ since, compatibility: { points: [{ day, score, pairs, note }], yours: [{ person, points: [{ day, score }] }], trend (growing | shrinking | steady | null), change, since, categories: [{ id, label, before, after }] }, shared_artists: [artist + { day, participants, people: [person] }], shared_genres: [genre + { day, participants, people }], changes: [{ person, month, artists: [{ id, name, before, now }], genres: […] }], recommendations: { items: [item + { liked, listeners, plays }], hidden }, milestones: [{ kind (plays | shared_favorites | months | years | compatibility), value, day, text }], note, reconstruct: { focuses: [{ id, label, description }], note } }`. `points`: the mean of the pairs that allow `compatibility` now (`note`: "Ben joined"); `trend` compares the last score with the one four weeks earlier (null: too little to say). `shared_artists`, `shared_genres`: what *became* shared here, not what people already had in common. `changes`: what someone plays clearly more or less of than in the year before. `recommendations`: what people found through each other and liked or played again.
+- `GET /blends/{id}/history/at?day=2027-03-01` → the playlist on a day (the Blend's time zone): `{ day, basis, note, days_away, snapshot: { id, number, kind, title, current_from, current_to } | null, items: [item], hidden }`. `basis`: `snapshot` (as it was at the end of that day), `record` (old snapshots are deleted, the tracks are still known; without order and reasons), `nearest` (the closest playlist, `days_away` days off) or null (there has never been one). Show `note`. 404 for a day before the Blend, 422 for one to come.
+- `POST /blends/{id}/history/reconstruct` `{ period, focus?, limit? (50; 5–200) }` → **202** `{ job }` (participants; 20 an hour; not for demo guests). Makes a playlist of what the participants listened to then, from their Time Machine. `period`: `created` (30 days before and after the day the Blend was made), `ago:6m`, or a [Time Machine period](#time-machine--librarystream) (`month:2019-07`, `season:2025-summer`, `year:2019`, `range:2019-01-01..2019-03-31`, `ago:5y`); listening eras, life chapters and "first year" belong to one person and answer 422. `focus`: `shared` (what at least two played a lot), `enjoyed` (that, then everyone's own favorites in turns), `together` (everything at least two played), `forgotten` (shared then, played by nobody for six months). `result`: `{ snapshot_id, tracks, participants }`; the same period and focus replaces the earlier one, the latest 10 are kept. The snapshot (`kind: "reconstructed"`) was never the Blend's playlist: always show its `period.note`, "Reconstructed from listening history, not a past playlist". `period`: `{ spec, kind, label, first_day, last_day, focus, note }`; `coverage`: `{ participants, of, sufficient, partial, none }` (how many people's listening covers that time; nothing is filled in for the others); warning `time_machine_off` when only the last 12 months of someone are known. Read are people who allow `history`, `historical` and `tracks`. Failures: `no_history_then`, `too_few_people`, `nothing_found_then`.
+
+**Blend Rewind.** A recap of a month, a year or all time. Months and years that are over are made a few hours after they end and then stay; the running ones are made when someone looks, at most every 6 hours. A Blend that reaches its end date gets its `lifetime`.
+
+- `GET /blends/{id}/recaps` → `{ items: [{ kind (month | year | lifetime), period_key, label, first_day, last_day, finished, generated_at (null: not made yet), plays, listened_ms }] }`, the latest first, all time last.
+- `GET /blends/{id}/recaps/{kind}/{period}` (`month/2027-01`, `year/2027`, `lifetime/all`) → `{ recap, job }`; **202** with `recap: null` while it's made for the first time, 200 with a `job` too while a running one is brought up to date. 404 for a time without the Blend. `recap` has the shape of a [Rewind](#sonara-rewind--librarystream) report: `{ id, version, kind, period: { key, label, start, end, first_day, last_day, days, tz }, totals: { listening_ms, plays, tracks }, counted: { participants, of }, available, reason, cards, personality: null, hidden, finalized, generated_at, note }`. `available: false` with a `reason` when there is too little to tell. Cards without enough behind them are missing.
+
+| Card `type` | Fields |
+|-------------|--------|
+| `listening_time` | `minutes`, `hours`, `previous_minutes` (the month or year before, only when the same people are in both; else null) |
+| `variety` | `tracks`, `artists`, `albums` |
+| `top_track` | `track`, `plays`, `runners_up: [{ track, plays }]` |
+| `top_artist` | `artist`, `plays`, `listeners`, `runners_up` (artists at least two people played) |
+| `top_genre` | `genre` (its name), `share` (0–1), `others: [{ genre, share }]` |
+| `blend_shared_tracks` | `tracks: [{ track, plays, listeners }]`, played by at least two people |
+| `blend_discoveries` | `tracks: [{ track, likes, listeners, plays }]`, discoveries of that time that were liked or played again |
+| `blend_unexpected` | `tracks: [{ track, likes, from }]`, liked by at least two, from one person's taste at most (`from` 1; 0: the Blend found it) |
+| `blend_genres_together` | `genres: [{ genre: { id, name }, plays, listeners, new }]` (`new`: it became shared in that time) |
+| `blend_compatibility` | `before`, `after`, `change`, `first_day`, `last_day` |
+| `blend_contributions` | `people: [{ person, tracks, added, introduced }]`, `others` |
+| `blend_forgotten` | `tracks: [{ track, people, last_on }]`, shared favorites nobody played from the Blend for two months |
+
+`track` and `artist` are Rewind's cards (`artwork_id`, not a URL); the first five types are the same as Rewind's, the `blend_` ones are new.
+
+**Challenges.** Optional games; nobody is in one until they start it, each quiz can be answered once, and nothing counts for Rewind's high scores. A challenge about somebody who withdraws loses those questions (for everyone, results included) and disappears when none is left. Questions only use music everyone in the Blend may see.
+
+| `kind` | Asks or counts | Needs |
+|--------|----------------|-------|
+| `who_added` | who put a track into the playlist | three tracks added with a name |
+| `who_plays_most` | who plays an artist the most (last 12 months) | two people who share `history` and `artists` |
+| `shared_favorite` | which of four tracks two people like | `tracks` |
+| `original_recording` | which version is the original | songs with a known original |
+| `guess_song` | a track from a few seconds of it | FFmpeg |
+| `predict_like` | whether somebody likes a track | three votes with a name |
+| `like_together` (goal) | tracks everyone likes, since it was made | voting on |
+| `explore_genre` (goal) | different tracks of somebody's favorite genre you played since you joined | `genres` of that person; you share `history`, `statistics`, `genres` |
+
+People in questions are named, so they also need `attribution` and `statistics` and can't be anonymous.
+
+- `GET /blends/{id}/challenges?status=open|closed&limit=20&cursor=` → `{ items: [Challenge], next_cursor, kinds: [{ id, label, description, quiz }] }`, newest first.
+- Challenge: `{ id, kind, label, description, quiz, status (open | closed), created_at, closes_at, created_by: person, can_manage, questions (how many there are for you; null for goals), difficulty, goal: { target, progress, reached, genre, person } | null, mine, results }`. `mine` (null: you haven't started): `{ started_at, finished_at, correct, answered, score, next_question (null: done or closed), progress (explore_genre) }`. `results`, the best first: `[{ person, finished, correct, answered, progress }]`, only people who are named and share `statistics` (and you); viewers only see their own.
+- `POST /blends/{id}/challenges` `{ kind, count? (5; 3–10), difficulty? (easy | normal | hard | expert: how long a clip is), target? (goals; 1–100), member_id?, genre_id? (explore_genre: whose genre and which of their top three; picked when left out), days? (1–90; open until somebody closes it) }` → **201** Challenge (participants; 30 an hour; at most 20 open ones, else 409). 422 says what's missing ("It takes at least three votes by people who show their name and numbers.").
+- `GET /blends/{id}/challenges/{challenge}` → Challenge + `tracks: { items, hidden } | null` (`like_together`: the tracks that count).
+- `POST /blends/{id}/challenges/{challenge}/start` → Challenge with `mine`. Again: the same. 409 when none of the questions are for you, when the genre is your own, or when you don't share what a goal is counted from; 403 for viewers in `explore_genre`.
+- `GET /blends/{id}/challenges/{challenge}/questions/{n}` → `{ index, type, prompt, media: { clip?: { url, duration_s } }, choices: [{ label }], result }` as in Rewind quizzes, never the answer. `n` is `mine.next_question`; numbers may be skipped (questions about yourself, or that are gone: 404). `result` (questions you answered): `{ choice, correct, correct_choice, explanation }`. 409 for a question that isn't next.
+- `GET …/questions/{n}/clip?formats=opus,mp3&quality=&bitrate=` → the clip (audio, ranges), once the question was asked (404 before).
+- `POST …/answers` `{ question, choice }` → `{ correct, correct_choice, explanation, points, score, streak, next_question, finished }`.
+- `POST …/close` → Challenge; `DELETE /blends/{id}/challenges/{challenge}` → 204: who made it, or people who may `configure`.
+
+In an archived Blend everything here can be read (a recap is still made when someone asks); reconstructing, making, starting and answering answer 409 `blend_archived`.
+
 ### Collections, missing music and covers
 
 ### Notifications, Flow and extensions

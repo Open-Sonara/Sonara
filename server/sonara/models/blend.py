@@ -663,6 +663,26 @@ class BlendLedgerEntry(UUIDPrimaryKey, CreatedAt, Base):
     )
 
 
+class BlendAppearance(UUIDPrimaryKey, RecordingColumns, Base):
+    """When a recording was in the Blend's playlist (``shown_from`` to ``shown_to``), kept after old snapshots are gone:
+    what a play that started from the Blend is checked against (``services/blend/appearances.py``, migration 0099).
+    ``member_ids``: whose taste or hand it came from."""
+
+    __tablename__ = "blend_appearances"
+
+    blend_id: Mapped[uuid.UUID] = _blend()
+    member_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]")
+    )
+    shown_from: Mapped[datetime] = mapped_column(nullable=False)
+    shown_to: Mapped[datetime] = mapped_column(nullable=False)
+
+    __table_args__ = (
+        Index("ix_blend_appearances_recording", "blend_id", "recording_key"),
+        Index("ix_blend_appearances_shown", "blend_id", "shown_to"),
+    )
+
+
 class BlendRecap(UUIDPrimaryKey, Base):
     """A Blend Rewind: one per month (``2027-01``), year (``2027``) or lifetime (``all``)."""
 
