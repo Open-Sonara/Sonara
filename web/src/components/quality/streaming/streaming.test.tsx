@@ -96,6 +96,37 @@ describe("Storage optimization", () => {
     expect(jobsApi.list).not.toHaveBeenCalled();
   });
 
+  it("shows what an item rests on, by place, and only a link where nothing can be removed safely", async () => {
+    auth.permissions = ["quality.use", "quality.manage", "storage.manage"];
+    streamingApi.optimization.mockResolvedValue({
+      ...REPORT,
+      items: [
+        {
+          kind: "nearly_full", label: "Storage that is nearly full", count: 1, bytes: 1024 * 1024, savings_bytes: null, available: true, unavailable_reason: null,
+          action: { type: "link", href: "/settings/storage" },
+          evidence: [{ label: "Full", value: 95, unit: "percent", name: "Attic" }],
+        },
+        {
+          kind: "idle_copies", label: "Remote copies of songs nobody plays", count: 2, bytes: 2048, savings_bytes: null, available: true, unavailable_reason: null,
+          action: { type: "link", href: "/settings/storage/rules" },
+          evidence: [{ label: "Not played for", value: 365, unit: "days", name: null }],
+          costs: { estimated: true, notice: "x", locations: [], totals: [{ currency: "EUR", storage_per_month: 2 }], not_priced: [] },
+        },
+        { kind: "busy_locations", label: "Storage with many requests", count: 0, bytes: 0, savings_bytes: null, available: true, unavailable_reason: null, action: null, evidence: [] },
+      ],
+    } satisfies OptimizationReport);
+    wrap(<StorageOptimization />);
+    const [full, idle, busy] = await screen.findAllByTestId("optimization-item");
+    expect(within(full).getByText("1 place · 1.0 MB free")).toBeInTheDocument();
+    expect(within(full).getByTestId("optimization-evidence")).toHaveTextContent("AtticFull95%");
+    expect(within(full).getByRole("link", { name: "Open storage" })).toHaveAttribute("href", "/settings/storage");
+    expect(within(idle).getByTestId("optimization-evidence")).toHaveTextContent("Not played for365 days");
+    expect(within(idle).getByTestId("optimization-costs")).toHaveTextContent(/^These copies cost about/);
+    expect(within(idle).getByText(/may be the only copy left/)).toBeInTheDocument();
+    expect(within(busy).queryByTestId("optimization-evidence")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Preview removal|Remove/ })).toBeNull();
+  });
+
   it("previews a removal, then removes only after confirming", async () => {
     auth.permissions = ["quality.use", "quality.manage", "storage.manage"];
     const ready = qualityJob({ state: "ready", result: { action: "remove_obsolete_variants", count: 3, bytes: 3 * 1024 * 1024, more: false, notice: "x" } });

@@ -89,7 +89,7 @@ ROLE_LABELS = {
     "unknown": "Unknown",
 }
 # Public clouds: their data centres are never this server (research §3.1)
-CLOUD_FLAVORS = frozenset({"aws", "r2", "b2", "wasabi", "gcs"})
+CLOUD_FLAVORS = frozenset({"aws", "r2", "b2", "wasabi", "mega", "gcs"})
 THIS_SERVER = "this server"  # the built-in destination's hardware group
 SITES = ("onsite", "offsite", "unknown")
 FAILURE_DOMAIN_KEYS = ("hardware_group", "site", "provider_account", "region", "offline", "notes")

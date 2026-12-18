@@ -433,8 +433,9 @@ def _monthly_cost(db: Session, destination: VaultDestination, transfer: int) -> 
         return None
     if not pricing.priced(prices):
         return None
-    gb = (destination.stored_bytes + transfer) / 1_000_000_000
-    amount = gb * pricing.unit_price(prices, "storage") + transfer / 1_000_000_000 * pricing.unit_price(
+    unit = pricing.unit_bytes(prices)
+    stored = destination.stored_bytes + transfer
+    amount = stored / unit * pricing.unit_price(prices, "storage") + transfer / unit * pricing.unit_price(
         prices, "ingress")  # fmt: skip
     return {"amount": round(amount, 4), "currency": prices.get("currency") or "USD", "estimate": True,
             "notice": costs.BUDGET_NOTICE}  # fmt: skip
