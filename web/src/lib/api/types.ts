@@ -2528,7 +2528,8 @@ export type NotificationCategory =
   | "migration"
   | "vault"
   | "timemachine"
-  | "blend";
+  | "blend"
+  | "scrobbling";
 
 export interface AppNotification {
   id: UUID;

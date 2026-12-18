@@ -145,6 +145,11 @@ for (const theme of ["dark", "light"] as const) {
           }
           // API keys for other services, once they've loaded (the loop above may audit the page before).
           await visit("/settings/integrations#api-keys", "settings/integrations: API keys", async () => void (await expect(page.getByTestId("service-keys-audd")).toBeVisible()));
+          // Phase 43: scrobbling, with the administrators' switches.
+          await visit("/settings/integrations/scrobbling", "settings/integrations/scrobbling", async () => {
+            await expect(page.getByTestId("scrobble-services")).toBeVisible();
+            await expect(page.getByTestId("scrobbling-server")).toBeVisible();
+          });
 
           // Phases 14–16: imports with the link box, the videos review page.
           await visit("/imports", "imports: link", async () => void (await expect(page.getByTestId("link-import")).toBeVisible()));

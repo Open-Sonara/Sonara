@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,6 +9,7 @@ import { MusicServices } from "./music-services";
 import { IntegrationList } from "@/components/settings/integration-list";
 import { ServiceKeys, useHashScroll } from "@/components/settings/service-keys";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ErrorState, ListSkeleton } from "@/components/ui/states";
 import { serviceKeysApi, servicesApi, spotifyApi, systemApi } from "@/lib/api/endpoints";
@@ -17,6 +19,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { SERVICE_KEYS_SECTION } from "@/lib/integrations/service-keys";
 import { spotifyCallbackResult } from "@/lib/integrations/spotify";
 import { tidalCallbackResult } from "@/lib/integrations/tidal";
+import { SCROBBLING_PATH } from "@/lib/scrobbling/scrobbling";
 import { SERVICE_SETTINGS, serviceSettingsParam, type ServiceWithSettings } from "@/lib/services/services";
 import { SpotifyAccountCard } from "./spotify-account-card";
 import { SpotifyAppCard } from "./spotify-app-card";
@@ -129,6 +132,21 @@ function OtherIntegrations() {
   );
 }
 
+/** Phase 43: scrobbling has a page of its own. It sends what a person plays, so it's only for those who can play. */
+function ScrobblingLink() {
+  const canPlay = hasPermission(useCurrentUser(), "library.stream");
+  if (!canPlay) return null;
+  return (
+    <SettingsSection title="Scrobbling" description="Send what you play to your ListenBrainz or Last.fm account, or to a server of your own such as Maloja.">
+      <div>
+        <Button asChild variant="outline" size="sm">
+          <Link href={SCROBBLING_PATH}>Open scrobbling</Link>
+        </Button>
+      </div>
+    </SettingsSection>
+  );
+}
+
 export function IntegrationsSettings() {
   const user = useCurrentUser();
   const isAdmin = hasPermission(user, "system.manage");
@@ -147,6 +165,7 @@ export function IntegrationsSettings() {
       </Suspense>
       <PageIntro title="Integrations" description="Connect outside services. Your local files stay the source of truth; every integration is optional." />
       <MusicServices onSettings={setOpen} />
+      <ScrobblingLink />
       {isAdmin && <ApiKeys />}
       <OtherIntegrations />
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>

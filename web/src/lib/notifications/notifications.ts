@@ -26,6 +26,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   // your invitations, where you decide: you aren't in that Blend yet.
   if (n.category === "blend" && n.data?.event === "invitation") return id("blend_id") ? `/blends/invitations?blend=${id("blend_id")}` : "/blends/invitations";
   if (n.category === "blend") return id("blend_id") ? `/blends/${id("blend_id")}` : "/blends";
+  // Phase 43: an account at ListenBrainz or Last.fm that has to be connected again.
+  if (n.category === "scrobbling") return "/settings/integrations/scrobbling";
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
   // An export's "ready" or "failed" notification (`data.kind: "migration_export"`, no job) opens the Exports page.
@@ -89,6 +91,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   account: "Account and security",
   rewind: "Rewind",
   flow: "Flow",
+  scrobbling: "Scrobbling",
 };
 
 type Pages = InfiniteData<NotificationsPage, string | null>;
