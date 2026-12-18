@@ -49,6 +49,7 @@ __all__ = [
     "PeriodSessions",
     "SessionRow",
     "built",
+    "events_of",
     "get",
     "list_sessions",
     "rows",
@@ -473,14 +474,22 @@ def _find(db: Session, sc: HistoryScope, session_id: uuid.UUID, gap: int) -> _Bu
     return found
 
 
+def events_of(
+    db: Session, sc: HistoryScope, session_id: uuid.UUID, *, gap_min: int | None = None
+) -> tuple[int, list[EventRow], bool]:
+    """``(gap, plays oldest first, truncated)`` of the session beginning with event ``session_id``, whatever the person's
+    restrictions (NotFound as in :func:`get`)."""
+    gap = _gap(db, sc, gap_min)
+    return gap, *_cut(_find(db, sc, session_id, gap))
+
+
 def get(
     db: Session, sc: HistoryScope, session_id: uuid.UUID, *, gap_min: int | None = None
 ) -> dict[str, Any]:
     """One session (``session_id`` = its first event's id) with its ordered items (repeats kept, references for
     unavailable recordings) and ``reconstructed: true`` with the reason. NotFound when the event isn't the person's
     or doesn't start a session with this gap."""
-    gap = _gap(db, sc, gap_min)
-    shown, truncated = _cut(_find(db, sc, session_id, gap))
+    gap, shown, truncated = events_of(db, sc, session_id, gap_min=gap_min)
     names = _source_names(db, {e.source_key for e in shown})
     out = summarize(shown, gap_min=gap, truncated=truncated, names=names)
     user = db.get(User, sc.user_id)

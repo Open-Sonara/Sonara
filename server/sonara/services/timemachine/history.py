@@ -107,6 +107,7 @@ __all__ = [
     "totals",
     "unique_days",
     "visible_rows",
+    "visible_tracks",
     "with_today",
 ]
 
@@ -1410,7 +1411,7 @@ class Ranked:
     diversity: float | None = None
 
 
-def _visible(db: Session, sc: HistoryScope, track_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
+def visible_tracks(db: Session, sc: HistoryScope, track_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
     """The library tracks among ``track_ids`` that exist and the person may see."""
     if not track_ids:
         return set()
@@ -1436,7 +1437,7 @@ def visible_rows(db: Session, sc: HistoryScope, rows: Sequence[RecordingRow]) ->
     (pass the result as their ``rows``)."""
     tracks = {r.track_id: r for r in rows if r.track_id is not None}
     unmatched = sum(r.plays for r in rows if r.track_id is None)
-    visible = _visible(db, sc, list(tracks))
+    visible = visible_tracks(db, sc, list(tracks))
     hidden = sum(1 for t, r in tracks.items() if t not in visible and (r.plays > 0 or not r.events))
     return VisibleRows({t: r for t, r in tracks.items() if t in visible}, hidden, unmatched)
 
