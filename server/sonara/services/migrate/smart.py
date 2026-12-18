@@ -248,7 +248,13 @@ def _date_value(value: Any) -> str:
 
 # Navidrome fields (case-insensitive) and how they translate. Numbers marked True store 0 for "unknown" in Navidrome
 # (and unrated ratings are 0), which Sonara keeps as no value.
-_NSP_TEXT = {"title": "title", "album": "album", "artist": "artist", "composer": "composer"}
+_NSP_TEXT = {
+    "title": "title",
+    "album": "album",
+    "artist": "artist",
+    "composer": "composer",
+    "recordlabel": "label",
+}
 _NSP_NUMBER: dict[str, tuple[str, bool]] = {
     "year": ("year", True), "originalyear": ("year", True), "duration": ("duration", True),
     "bitrate": ("bitrate", True), "bitdepth": ("bit_depth", True), "samplerate": ("sample_rate", True),
@@ -259,6 +265,7 @@ _NSP_FORMAT = ("filetype", "codec")
 _NSP_NOTES = {
     "artist": "Artist conditions match any of a track's credited artists (Navidrome compares the artist text as "
               "written).",
+    "recordlabel": "Sonara's record label is the album's.",
     "year": "Sonara's release year is the album's original year where it's known, else the track's year.",
     "originalyear": "Sonara's release year is the album's original year where it's known, else the track's year.",
     "bpm": "BPM comes from Sonara's audio analysis rather than the file's BPM tag.",
@@ -642,7 +649,7 @@ def _id_model(name: str) -> Any:
 def _relink(db: Session, condition: dict[str, Any]) -> dict[str, Any]:
     """A condition from another Sonara server with its ids looked up here by name (bundles carry ``label``): genres
     and tags by name, moods by name, artists by an unambiguous exact name. Albums and collections aren't guessed."""
-    out = {k: v for k, v in condition.items() if k in ("field", "op", "value", "value2")}
+    out = {k: v for k, v in condition.items() if k in ("field", "op", "value", "value2", "period")}
     name = str(condition.get("field"))
     if name not in _ID_FIELDS or out.get("op") in ("empty", "not_empty"):
         return out

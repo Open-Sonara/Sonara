@@ -46,7 +46,15 @@ REPORT_SCOPES = ("personal", "administrative")
 RECIPIENT_STATUSES = ("active", "declined")
 RUN_STATUSES = ("queued", "running", "ready", "failed", "cancelled")
 EXPORT_KINDS = ("history", "query", "report", "comparison", "taste", "library", "administrative")
-EXPORT_FORMATS = ("csv", "json", "jsonl", "png", "svg", "pdf")
+EXPORT_FORMATS = (
+    "csv",
+    "json",
+    "jsonl",
+    "png",
+    "svg",
+    "pdf",
+    "module",
+)  # module (0111): one that a module writes
 EXPORT_STATUSES = ("queued", "running", "ready", "failed", "cancelled", "expired")
 SHARE_KINDS = ("report", "dashboard", "setup", "card")
 LINK_KINDS = ("profile", "report", "card", "blend")

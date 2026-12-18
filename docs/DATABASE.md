@@ -288,7 +288,7 @@ A copy a merge moved out of its library into the duplicates backup folder, so it
 `id`, `playlist_id` FK (cascade), `actor_id` FK users null (set null), `action`, `details jsonb`, `created_at`, `updated_at`. Index (playlist_id, updated_at). Bursts of the same change by the same person within ten minutes update one row. A daily task keeps the newest 1000 rows per playlist. The design's plan to reuse `audit_logs` was dropped: playlist history is visible to listeners, and the audit log is for administrators.
 
 ### `smart_playlists` — Phase 7 (implemented, migration 0013)
-`playlist_id` PK/FK (cascade; the playlist has `kind = 'smart'`), `rules jsonb` (validated tree of all/any groups and conditions), `sort`, `sort_direction`, `limit_tracks`, `limit_minutes`, `random_seed`, `dirty` (indexed; set when the library, metadata or the owner's listening data changes), `matched`, `refreshed_at`, `error`. Matching tracks are materialized as ordinary `playlist_entries` instead of the design's separate cache table, so playback and sharing work unchanged.
+`playlist_id` PK/FK (cascade; the playlist has `kind = 'smart'`), `rules jsonb` (validated tree of all/any groups and conditions), `sort`, `sort_direction`, `limit_tracks`, `limit_minutes`, `random_seed`, `dirty` (indexed; set when the library, metadata or the owner's listening data changes), `matched`, `refreshed_at`, `error`, `question` (jsonb, null; migration 0111, Phase 43: what Sonara Insights is asked instead of rules, `{"items": {dataset, filters, period}}` or `{"query": …}`; `rules` is empty then and `refresh_hours` 24). Conditions on listening in a period carry a `period`. Matching tracks are materialized as ordinary `playlist_entries` instead of the design's separate cache table, so playback and sharing work unchanged.
 
 ---
 
@@ -1608,7 +1608,7 @@ Dashboards, reports, exports, shares and achievements over everything Sonara cou
 
 **Files and sharing**
 
-**`insights_exports`**: `user_id` (FK users, cascade), `kind` (`history`, `query`, `report`, `comparison`, `taste`, `library`, `administrative`), `format` (`csv`, `json`, `jsonl`, `png`, `svg`, `pdf`), `params`, `status` (`queued`, `running`, `ready`, `failed`, `cancelled`, `expired`), `filename`, `size_bytes`, `sha256` (64), `error`, `permissions`, `created_at`, `finished_at`, `expires_at`. Indexes (`user_id`, `created_at`) and, where set, `expires_at`. **Left out of backups** (the files aren't backed up either).
+**`insights_exports`**: `user_id` (FK users, cascade), `kind` (`history`, `query`, `report`, `comparison`, `taste`, `library`, `administrative`), `format` (`csv`, `json`, `jsonl`, `png`, `svg`, `pdf`, `module` since migration 0111), `params` (jsonb: `ask`, what was asked for; `title`; `notify`; `others`, whether other people are in it; `seen`, a mark of what the account might see then; `notes`), `status` (`queued`, `running`, `ready`, `failed`, `cancelled`, `expired`), `filename`, `size_bytes`, `sha256` (64), `error`, `permissions`, `created_at`, `finished_at`, `expires_at`. Indexes (`user_id`, `created_at`) and, where set, `expires_at`. **Left out of backups** (the files aren't backed up either).
 
 **`insights_shares`**: a frozen copy shown to people of this server. `user_id` (FK users, cascade: the owner), `kind` (`report`, `dashboard`, `setup`, `card`), `title` (200), `data` (jsonb), `permissions`, `role` (40, null: named people only), `expires_at`, `revoked_at`, `created_at`. **`insights_share_recipients`**: PK (`share_id`, `user_id`), both cascade.
 
@@ -1637,6 +1637,8 @@ Dashboards, reports, exports, shares and achievements over everything Sonara cou
 In a restored database, report runs that were queued or running when the backup was made are marked failed.
 
 The downgrade drops the tables and columns and deletes the `insights` notifications, settings, preferences, scheduled tasks, recycle bin entries, deletion records, widget tokens other than now playing, and the permission. Columns of 0102 stay.
+
+Migration 0111 adds the format `module` and `smart_playlists.question`. Its downgrade deletes the exports in that format and turns playlists with a question into ordinary ones.
 
 ## Scrobbling — Phase 43 (migration 0106)
 

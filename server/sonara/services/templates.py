@@ -28,29 +28,38 @@ as Sonara's own forms and creates something you then own and can change:
   ``vault.manage``;
 * ``blend_artwork`` — a design for the covers of Sonara Blends (``content`` is a portable design,
   ``services/blend/cover.py``: layout, pictures, colors and the name; no code, SVG or addresses), kept with your
-  designs for you to choose in a Blend; needs ``blend.use``.
+  designs for you to choose in a Blend; needs ``blend.use``;
+* ``insights_dashboard`` and ``insights_report`` — a dashboard or a report of Sonara Insights (``content`` is the file
+  that exporting one gives, ``services/insights/portable.py``: music by name, nobody's ids), with a review of what isn't
+  in this library; a report doesn't run by itself until it is turned on; need ``insights.use``;
+* ``insights_card`` — how statistics cards look (``content`` is a portable design, ``services/insights/render/cards.py``:
+  no code, SVG or addresses), kept with your card designs; needs ``insights.use``.
 
 Nothing in a template runs code, and nothing is applied without a person asking.
 """
 
 from __future__ import annotations
 
+import importlib
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import BlendsDisabled, Forbidden, ValidationFailed
+from sonara.core.errors import BlendsDisabled, Conflict, Forbidden, InsightsDisabled, ValidationFailed
 from sonara.models import User
 from sonara.services.modules import manifest as mf
 
 KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-         "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork")  # fmt: skip
+         "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork", "insights_dashboard",
+         "insights_report", "insights_card")  # fmt: skip
 PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
                "organization": "system.manage", "inbox_rules": "system.manage", "workflow": "flow.use",
                "collection_profile": "collections.use", "collection": "collections.use",
                "quality_profile": "quality.use", "migration_plan": "migration.use",
-               "backup_policy": "vault.manage", "blend_artwork": "blend.use"}  # fmt: skip
+               "backup_policy": "vault.manage", "blend_artwork": "blend.use", "insights_dashboard": "insights.use",
+               "insights_report": "insights.use", "insights_card": "insights.use"}  # fmt: skip
+CARDS = "sonara.services.insights.cards"  # keeps people's card designs
 
 
 class TemplateManifest(BaseModel):
@@ -59,7 +68,8 @@ class TemplateManifest(BaseModel):
     id: str = Field(max_length=64)
     type: Literal["template"] = "template"
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
-                  "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork"]  # fmt: skip
+                  "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork",
+                  "insights_dashboard", "insights_report", "insights_card"]  # fmt: skip
     name: str = Field(min_length=1, max_length=100)
     version: str = Field(max_length=32)
     author: str = Field(default="", max_length=200)
@@ -137,6 +147,17 @@ def validate(data: Any) -> TemplateManifest:
         from sonara.services.blend import cover
 
         cover.parse(manifest.content)  # a cover design this server reads
+    elif manifest.kind in ("insights_dashboard", "insights_report"):
+        from sonara.services.insights import dashboards, reports
+        from sonara.services.insights import portable as definitions
+
+        file = definitions.read_file(manifest.content, manifest.kind.removeprefix("insights_"))
+        read = dashboards.read_config if file.kind == "dashboard" else reports.read_config
+        read(file.config, "template.content.config")  # widgets this server reads
+    elif manifest.kind == "insights_card":
+        from sonara.services.insights.render import cards
+
+        cards.parse(manifest.content)  # a card design this server reads
     return manifest
 
 
@@ -205,6 +226,8 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
             raise BlendsDisabled("Sonara Blend is turned off on this server.")
         design = artwork.save_design(db, user, content, name=title, ref=manifest.id)
         return {"kind": "blend_artwork", "design_id": str(design.id), "name": design.name}
+    if manifest.kind in ("insights_dashboard", "insights_report", "insights_card"):
+        return _insights(db, user, manifest, title)
     if manifest.kind == "layout":
         from sonara.services import workspace
 
@@ -247,3 +270,36 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
     except ValidationError as exc:
         raise ValidationFailed({"template.content.rules": [str(e["msg"]) for e in exc.errors()]}) from exc
     return {"kind": "inbox_rules", "added": len(added)}
+
+
+def _insights(db: Session, user: User, manifest: TemplateManifest, title: str) -> dict[str, Any]:
+    from sonara.services import demo
+    from sonara.services.insights import config, dashboards, preferences, reports
+    from sonara.services.insights.query import engine
+
+    if not config.enabled(db):
+        raise InsightsDisabled("Sonara Insights is turned off on this server.", details={"reason": "server"})
+    if not preferences.get(db, user).enabled:
+        raise InsightsDisabled("You turned Sonara Insights off.", details={"reason": "person"})
+    demo.refuse(user, "insights")
+    content, origin = manifest.content, {"from": "template", "template": manifest.id}
+    if manifest.kind == "insights_card":
+        try:
+            cards = importlib.import_module(CARDS)
+        except ModuleNotFoundError as exc:
+            raise Conflict("This server can't keep card designs yet.") from exc
+        design = cards.save_design(db, user, content, name=title, ref=manifest.id)
+        return {"kind": manifest.kind, "design_id": str(design.id), "name": design.name}
+    ctx = engine.context(db, user)
+    if manifest.kind == "insights_dashboard":
+        dashboard, review = dashboards.import_file(ctx, content, name=title, origin=origin)
+        assert dashboard is not None  # only a preview makes none
+        return {
+            "kind": manifest.kind,
+            "dashboard_id": str(dashboard.id),
+            "name": dashboard.name,
+            "review": review,
+        }
+    report, review = reports.import_file(ctx, content, name=title)
+    assert report is not None
+    return {"kind": manifest.kind, "report_id": str(report.id), "name": report.name, "review": review}

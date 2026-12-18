@@ -27,7 +27,9 @@ import { orderSummary, ruleSummary } from "@/lib/smart/format";
 import {
   appliedLink,
   describeBlendCover,
+  describeCard,
   describeInboxRules,
+  describeInsightsFile,
   describeLayout,
   describeWidget,
   parseKindFilter,
@@ -98,6 +100,11 @@ function ContentPreview({ detail }: { detail: TemplateDetail }) {
     }
     case "blend_artwork":
       return <Rows rows={describeBlendCover(content)} />;
+    case "insights_dashboard":
+    case "insights_report":
+      return <Rows rows={describeInsightsFile(content)} />;
+    case "insights_card":
+      return <Rows rows={describeCard(content)} />;
     default:
       return <pre className="max-h-64 overflow-auto rounded-lg border bg-background/60 p-2 font-mono text-xs">{JSON.stringify(content, null, 2)}</pre>;
   }
