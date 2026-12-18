@@ -11,12 +11,13 @@ from pydantic import Field
 from sonara.schemas.common import Schema
 
 OptimizationKind = Literal["obsolete_variants", "oversized_variants", "duplicate_encodings",
-                           "suspected_lossy_sources", "redundant_copies", "archival", "temporary_files"]  # fmt: skip
+                           "suspected_lossy_sources", "redundant_copies", "archival", "temporary_files",
+                           "popular_not_remote", "idle_copies", "idle_videos", "busy_locations", "nearly_full"]  # fmt: skip
 OptimizationAction = Literal["remove_obsolete_variants", "remove_oversized_variants"]
 
 
 class OptimizationFilters(Schema):
-    kinds: list[OptimizationKind] | None = Field(default=None, max_length=7)
+    kinds: list[OptimizationKind] | None = Field(default=None, max_length=12)
 
 
 class OptimizationActionOut(Schema):
@@ -48,10 +49,21 @@ class OptimizationCostsOut(Schema):
     not_priced: list[str]
 
 
+class OptimizationEvidenceOut(Schema):
+    """One number an item rests on (Phase 43), such as "Played at least" 20. ``name``: the storage location or disk it
+    is about, only in the items for ``storage.manage``."""
+
+    label: str
+    value: float | int | str
+    unit: Literal["count", "bytes", "percent", "days", "date"]
+    name: str | None
+
+
 class OptimizationItemOut(Schema):
     kind: OptimizationKind
     label: str
     count: int
+    # what the files found take; ``busy_locations``: downloaded in 30 days; ``nearly_full``: what is free
     bytes: int
     # None: removing these isn't a saving (moves, quality decisions, a self-trimming cache)
     savings_bytes: int | None
@@ -59,6 +71,7 @@ class OptimizationItemOut(Schema):
     unavailable_reason: str | None
     action: OptimizationActionOut | None
     groups: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    evidence: list[OptimizationEvidenceOut] | None = Field(default=None, exclude_if=lambda v: v is None)
     costs: OptimizationCostsOut | None = Field(
         default=None, exclude_if=lambda v: v is None
     )  # storage.manage only
