@@ -179,6 +179,11 @@ def test_statistics_rewind_time_machine_and_the_reader_agree(db: Session, seed: 
             agree(from_statistics(db, w.user, p), want, f"Statistics, {where}")
             agree(from_time_machine(db, w.user, p.first_day, p.last_day), want, f"Time Machine, {where}")
             agree(from_rewind(db, w.user, kind, p), want, f"Rewind, {where}")
+        ever = statistics.period(db, w.user, range_="all", now=NOW)
+        whole = statistics.Reading(db, w.user, ever)
+        assert len(whole.rows) > 10  # with everything read, the same first tracks as when only they are
+        for order in ("plays", "time", "skips"):
+            assert statistics.top_tracks(db, w.user, ever, order=order, limit=3) == whole.top_tracks(order, 3)
 
 
 @pytest.mark.parametrize("seed", range(4))

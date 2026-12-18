@@ -23,6 +23,7 @@ tracks, albums or artists leave restricted ones out and count them (``hidden``).
 from __future__ import annotations
 
 import hashlib
+import heapq
 import uuid
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
@@ -707,8 +708,8 @@ def days(
         return found
 
     if only is None:
-        for row in _day_rollups(db, sc, plan.rollup_days):
-            slot(row[0], row[1]).add(dict(zip(COUNT_NAMES, (int(v) for v in row[2:]), strict=True)))
+        for day, source, *counted in _day_rollups(db, sc, plan.rollup_days):
+            vars(slot(day, source)).update(zip(COUNT_NAMES, counted, strict=True))  # one row for each
     else:
         for (day, source), counts in _hour_rollups(db, sc, plan.rollup_days, ("day", "source_key"), only):
             slot(day, source).add(counts)
@@ -977,8 +978,9 @@ def _months_sql(months_: Iterable[date]) -> tuple[str, dict[str, Any]]:
 
 
 # The counters a recording's row has (the others are the day rollups': they say little about one recording).
-ROW_COUNTS = ("plays", "events", "listened_ms", "unknown_duration", "skipped", "completed", "known_outcome",
-              "known_plays", "wall_ms", "wall_events", "covered_ms", "covered_events", "equivalent_milli")  # fmt: skip
+_BRIEF_COUNTS = ("plays", "events", "listened_ms", "unknown_duration", "skipped", "completed", "known_outcome",
+                 "known_plays")  # fmt: skip
+ROW_COUNTS = (*_BRIEF_COUNTS, "wall_ms", "wall_events", "covered_ms", "covered_events", "equivalent_milli")
 
 
 @dataclass
@@ -1063,19 +1065,11 @@ def _month_rollups(
     limit: int | None = None,
     offset: int = 0,
     ties: bool = False,
+    brief: bool = False,
 ) -> list[RecordingRow]:
     if not months_:
         return []
-    src, params = sc.sources.rollup_sql()
-    where = src
-    if sc.exclusions.recording_keys:
-        where += " AND NOT (recording_key = ANY(:ex_keys))"
-        params["ex_keys"] = sorted(sc.exclusions.recording_keys)
-    if keys_filter is not None:
-        where += " AND recording_key = ANY(:only_keys)"
-        params["only_keys"] = list(keys_filter)
-    inside, bound = _months_sql(months_)
-    params.update(bound)
+    where, params = _recordings_where(sc, months_, keys_filter)
     having = " HAVING sum(plays) > 0" if played_only else ""
     tail = ""
     if order is not None:
@@ -1088,29 +1082,76 @@ def _month_rollups(
             params.update(lim=limit, off=offset)
     # By source first: what is left to sort is a few rows per recording, not every month of every recording. The labels
     # are those of its latest month, looked up for the recordings that are returned.
-    stmt = text(f"""WITH s AS (
-  SELECT recording_key, source_key, {", ".join(f"sum({c}) AS {c}" for c in ROW_COUNTS)},
-    min(first_at) AS first_at, max(last_at) AS last_at, max(month) AS latest
-  FROM timemachine_months WHERE user_id = :user_id{inside}{where} GROUP BY recording_key, source_key
+    names = _BRIEF_COUNTS if brief else ROW_COUNTS
+    sums = ", ".join(f"sum({c})::bigint AS {c}" for c in names)
+    if brief:
+        sql = f"""SELECT recording_key, {sums}, min(first_at) AS first_at, max(last_at) AS last_at
+FROM timemachine_months WHERE user_id = :user_id{where} GROUP BY recording_key{having}{tail}"""  # noqa: S608
+    else:
+        sql = f"""WITH s AS (
+  SELECT recording_key, source_key, {sums}, min(first_at) AS first_at, max(last_at) AS last_at, max(month) AS latest
+  FROM timemachine_months WHERE user_id = :user_id{where} GROUP BY recording_key, source_key
 ), r AS (
-  SELECT recording_key, {", ".join(f"sum({c}) AS {c}" for c in ROW_COUNTS)}, min(first_at) AS first_at,
-    max(last_at) AS last_at, max(latest) AS latest, array_agg(source_key ORDER BY latest DESC, source_key) AS sources
+  SELECT recording_key, {sums}, min(first_at) AS first_at, max(last_at) AS last_at,
+    array_agg(source_key ORDER BY latest DESC, source_key) AS sources, max(latest) AS latest
   FROM s GROUP BY recording_key{having}{tail}
 )
 SELECT r.*, m.title, m.artist, m.album FROM r LEFT JOIN timemachine_months m ON m.user_id = :user_id
-  AND m.month = r.latest AND m.source_key = r.sources[1] AND m.recording_key = r.recording_key""")  # noqa: S608
+  AND m.month = r.latest AND m.source_key = r.sources[1] AND m.recording_key = r.recording_key"""  # noqa: S608
     out = []
-    for r in db.execute(stmt, {"user_id": sc.user_id, **params}).mappings():
-        row = _row_for(r["recording_key"])
-        row.title, row.artist, row.album = r["title"], r["artist"], r["album"]
-        for name in ROW_COUNTS:
-            setattr(row, name, int(r[name]))
-        row.first_at, row.last_at = _moment(r["first_at"]), _moment(r["last_at"])
-        row.sources = frozenset(r["sources"] or ())
+    for key, *found in db.execute(text(sql), {"user_id": sc.user_id, **params}):
+        row = _row_for(key)
+        vars(row).update(zip(names, found, strict=False))
+        row.first_at, row.last_at = (_moment(at) for at in found[len(names) : len(names) + 2])
+        if not brief:
+            sources, _, row.title, row.artist, row.album = found[len(names) + 2 :]
+            row.sources = frozenset(sources)
         out.append(row)
     if order is not None:
         out.sort(key=_sort_key(order))  # looking up the labels doesn't keep the order
     return out
+
+
+def _recordings_where(
+    sc: HistoryScope, months_: Sequence[date], keys_filter: Collection[str] | None
+) -> tuple[str, dict[str, Any]]:
+    """The conditions of a read of ``timemachine_months``: months, sources, exclusions, recordings."""
+    where, params = sc.sources.rollup_sql()
+    if sc.exclusions.recording_keys:
+        where += " AND NOT (recording_key = ANY(:ex_keys))"
+        params["ex_keys"] = sorted(sc.exclusions.recording_keys)
+    if keys_filter is not None:
+        where += " AND recording_key = ANY(:only_keys)"
+        params["only_keys"] = list(keys_filter)
+    inside, bound = _months_sql(months_)
+    return inside + where, {**params, **bound}
+
+
+def _leading(
+    db: Session,
+    sc: HistoryScope,
+    months_: Sequence[date],
+    raw: Mapping[str, RecordingRow],
+    order: Order,
+    count: int,
+    *,
+    played_only: bool,
+) -> list[str] | None:
+    """The recordings that can be among the first ``count`` by plays or listening time (ties included) when the months'
+    rollups and the rest, read raw, are added up (None: all of them can). Only what ranks them is read of a lifetime."""
+    where, params = _recordings_where(sc, months_, None)
+    stmt = text(f"""SELECT recording_key, sum(plays)::bigint, sum(listened_ms)::bigint
+FROM timemachine_months WHERE user_id = :user_id{where} GROUP BY recording_key""")  # noqa: S608 - fixed SQL
+    values = {key: (plays, time) for key, plays, time in db.execute(stmt, {"user_id": sc.user_id, **params})}
+    for key, row in raw.items():
+        plays, time = values.get(key, (0, 0))
+        values[key] = (plays + row.plays, time + row.listened_ms)
+    values = {key: (time, plays) if order == "listened" else (plays, time)
+              for key, (plays, time) in values.items() if plays > 0 or not played_only}  # fmt: skip
+    if len(values) <= count:
+        return None
+    edge = heapq.nlargest(count, values.values())[-1]
+    return [key for key, value in values.items() if value >= edge]
 
 
 def _key_where(keys_filter: Collection[str] | None) -> tuple[str, dict[str, Any]]:
@@ -1144,13 +1185,16 @@ def _with_keys(only: Only | None, keys_: Sequence[str] | None) -> Only | None:
 
 
 def _raw_recordings(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]],
-                    only: Only | None) -> dict[str, RecordingRow]:  # fmt: skip
+                    only: Only | None, *, brief: bool = False) -> dict[str, RecordingRow]:  # fmt: skip
     out: dict[str, RecordingRow] = {}
     for g in _raw_grouped(db, sc, spans, detail=True, only=only):
         assert g.key is not None
-        part = RecordingRow(g.key, g.track_id, g.ext_id, g.title, g.artist, g.album, first_at=g.first_at,
-                            last_at=g.last_at, sources=frozenset({g.source_key}),
-                            **{name: g.counts[name] for name in ROW_COUNTS})  # fmt: skip
+        names = _BRIEF_COUNTS if brief else ROW_COUNTS
+        part = RecordingRow(g.key, g.track_id, g.ext_id, first_at=g.first_at, last_at=g.last_at)
+        vars(part).update((name, g.counts[name]) for name in names)
+        if not brief:
+            part.title, part.artist, part.album = g.title, g.artist, g.album
+            part.sources = frozenset({g.source_key})
         if g.key in out:
             out[g.key].merge(part)
         else:
@@ -1171,13 +1215,16 @@ def recordings(
     played_only: bool = True,
     only: Only | None = None,
     names: bool = False,
+    brief: bool = False,
 ) -> list[RecordingRow]:
     """Per recording key over local days ``start``…``end``: whole aggregated months from the recording rollups, the
     rest from raw events. ``order``: ``plays`` (then listening time), ``listened`` (then plays), ``first`` (first
     counted play) or ``last``; ties by key, or with ``names`` (for ``plays`` and ``listened``: lists people read) by
     title, then key. ``played_only`` keeps keys with at least one counted play. ``keys`` limits the answer to those
     recording keys; ``only`` narrows the plays counted (what a play says about itself is only in the raw events, so
-    such a read goes through them)."""
+    such a read goes through them). ``brief``: without what ranking and counting plays doesn't need (a lifetime takes
+    half the time): labels, sources, time at the clock and the parts heard stay empty, which doesn't mean unknown.
+    Ties between plays known only by their names are then by key."""
     if end < start:
         return []
     wanted = _with_keys(only, keys)
@@ -1186,15 +1233,22 @@ def recordings(
     plan = _Plan(raw=[(start, end)]) if wanted and wanted.dimensions else _plan(sc, start, end, grain="month")
     if not plan.raw:
         rows = _month_rollups(db, sc, plan.rollup_months, keys_filter=by_key, played_only=played_only, order=order,
-                              limit=limit, offset=offset, ties=names)  # fmt: skip
+                              limit=limit, offset=offset, ties=names, brief=brief)  # fmt: skip
         if not names:
             return rows
     else:
+        raw = _raw_recordings(db, sc, plan.raw, wanted, brief=brief)
+        if limit and by_key is None and order in _TIES_SQL and plan.rollup_months:
+            by_key = _leading(db, sc, plan.rollup_months, raw, order, offset + limit, played_only=played_only)
+            if by_key is not None:
+                raw = {key: raw[key] for key in by_key if key in raw}
         merged = {
             r.key: r
-            for r in _month_rollups(db, sc, plan.rollup_months, keys_filter=by_key, played_only=False)
+            for r in _month_rollups(
+                db, sc, plan.rollup_months, keys_filter=by_key, played_only=False, brief=brief
+            )
         }
-        for key, part in _raw_recordings(db, sc, plan.raw, wanted).items():
+        for key, part in raw.items():
             if key in merged:
                 merged[key].merge(part)
             else:

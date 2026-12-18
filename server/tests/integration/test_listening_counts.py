@@ -254,6 +254,21 @@ def test_average_and_longest_session_and_what_isnt_split_yet(db: Session) -> Non
     assert not other.complete and other.missing == [(first, date(2025, 11, 30))]
     assert all(r.day >= date(2025, 12, 1) for r in other.rows)
     assert history.sessions(db, sc, last, first).rows == []
+    # only the leading recordings of a lifetime are read for the first few: the same ones, in the same order
+    for order in ("plays", "listened"):
+        for named, started in ((True, False), (False, False), (False, True)):
+            options: dict[str, Any] = {"order": order, "names": named, "played_only": not started}
+            every = history.recordings(db, sc, FIRST, LAST, **options)
+            assert len(every) > 6
+            assert history.recordings(db, sc, FIRST, LAST, limit=0, **options) == []
+            assert history.recordings(db, sc, FIRST, LAST, limit=4, offset=2, **options) == every[2:6]
+            brief = history.recordings(
+                db, sc, FIRST, LAST, limit=4, brief=True, **(options | {"names": False})
+            )
+            assert [(r.key, r.plays, r.listened_ms, r.skipped, r.first_at, r.last_at) for r in brief] == [
+                (r.key, r.plays, r.listened_ms, r.skipped, r.first_at, r.last_at)
+                for r in history.recordings(db, sc, FIRST, LAST, **(options | {"names": False}))[:4]]  # fmt: skip
+            assert not any(r.wall_ms or r.covered_events or r.sources for r in brief)
     # days read already give the same totals
     assert history.totals(db, sc, first, last, read=history.days(db, sc, first, last)) == history.totals(
         db, sc, first, last)  # fmt: skip

@@ -32,7 +32,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from functools import cached_property
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import ColumnElement, distinct, exists, func, select, union
@@ -295,8 +295,15 @@ class Reading:
         """The period's local days with listening."""
         out: dict[date, reader.Counts] = {}
         for d in self._all_days:
-            if self.sc.sources.allows(d.source_key):
-                out.setdefault(d.day, reader.Counts()).add(d.counts())
+            if not self.sc.sources.allows(d.source_key):
+                continue
+            before = out.get(d.day)
+            if before is None:  # most days have one source: its row is the day
+                out[d.day] = d
+            else:
+                both = out[d.day] = reader.Counts()
+                both.add(before.counts())
+                both.add(d.counts())
         return out
 
     @cached_property
@@ -309,8 +316,10 @@ class Reading:
 
     @cached_property
     def rows(self) -> list[RecordingRow]:
-        """Every recording of the period, started or played, in the library or not."""
-        return reader.recordings(self.db, self.sc, self.first, self.last, played_only=False, only=self.only)
+        """Every recording of the period, started or played, in the library or not (``brief``: without labels, time at the
+        clock and the parts heard, which no page made of this shows)."""
+        return reader.recordings(self.db, self.sc, self.first, self.last, played_only=False, only=self.only,
+                                 brief=True)  # fmt: skip
 
     @cached_property
     def played(self) -> list[RecordingRow]:
@@ -378,6 +387,10 @@ class Reading:
                 "artists": self.artists.total, "albums": self.albums.total}  # fmt: skip
 
     def top_tracks(self, order: str = "plays", limit: int | None = 50) -> list[TrackStat]:
+        if limit is not None and order != "skips" and "rows" not in self.__dict__:
+            found = self._leading_tracks("listened" if order == "time" else "plays", limit)
+            if found is not None:
+                return [_track_stat(r) for r in found]
         tracks = self.visible.tracks.values()
         if order == "skips":
             found = sorted((r for r in tracks if r.skipped > 0),
@@ -389,6 +402,16 @@ class Reading:
         else:
             found = reader.in_order(self.db, (r for r in tracks if r.plays > 0), limit=limit)
         return [_track_stat(r) for r in found]
+
+    def _leading_tracks(self, order: Literal["plays", "listened"], limit: int) -> list[RecordingRow] | None:
+        """The first ``limit`` tracks when nothing else is asked of the period: only the leading recordings are read, with
+        some to spare for those not in the library or hidden. None when that wasn't enough."""
+        wanted = limit * 2 + 20
+        rows = reader.recordings(self.db, self.sc, self.first, self.last, order=order, limit=wanted, only=self.only,
+                                 played_only=order == "plays", names=True, brief=True)  # fmt: skip
+        shown = reader.visible_tracks(self.db, self.sc, [r.track_id for r in rows if r.track_id is not None])
+        found = [r for r in rows if r.track_id in shown and (r.plays or r.listened_ms)]
+        return found[:limit] if len(found) >= limit or len(rows) < wanted else None
 
     def top_artists(self, limit: int | None = 50) -> list[dict[str, Any]]:
         items = self.artists.items[:limit]
@@ -449,7 +472,9 @@ class Reading:
 
     def streaks(self) -> dict[str, Any]:
         inside = reader.streaks_of((d for d, c in self.days.items() if c.plays > 0), self.sc.today)
-        ever = reader.streaks(self.db, self.sc, only=self.only)
+        bounds = reader.first_last(self.db, self.sc)
+        everything = bounds is not None and self.first <= bounds[0] and self.last >= self.sc.today
+        ever = inside if everything else reader.streaks(self.db, self.sc, only=self.only)
         return {"longest_streak": _streak(inside.longest, inside.longest_start, inside.longest_end),
                 "current_streak": _streak(ever.current, ever.current_start, ever.current_end)}  # fmt: skip
 
