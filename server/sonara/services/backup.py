@@ -116,6 +116,9 @@ TRANSIENT_TABLES: dict[str, str] = {
     "restored Blends need).",
     "blend_taste_profiles": "People's taste profiles for Blends: worked out again from their listening, under what they "
     "agree to now.",
+    "insights_jobs": "Sonara Insights' own job queue: restoring it would run old reports and exports again.",
+    "insights_exports": "Files made from Insights: the files themselves aren't backed up, and are made again when asked.",
+    "insights_extension_results": "What modules last answered for Insights: they are asked again.",
 }
 
 
@@ -158,6 +161,7 @@ JOB_TABLES: dict[str, JobTable] = {
     "vault_restore_tests": JobTable("status", ("queued", "running"), message_column=None),
     "vault_verifications": JobTable("status", ("running",), failed="error", message_column=None),
     "vault_operations": JobTable("status", ("protecting", "running")),
+    "insights_report_runs": JobTable("status", ("queued", "running"), message_column=None),
 }  # fmt: skip
 
 

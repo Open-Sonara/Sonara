@@ -1388,7 +1388,7 @@ The settings group `vault` (`system_settings`) gains `notification_min_severity`
 
 `services/backup.py` writes the database archive of a recovery point (and of `sonara backup --output`) in one `REPEATABLE READ READ ONLY` snapshot, reading every base table the database has from `information_schema` (not this version's models), without `pg_dump`. `manifest.json` comes first: per table its columns, rows, size and SHA-256 (checked on restore), the snapshot's boundary (`txid_snapshot`, WAL `lsn`, server version, encoding, collation, extensions, `alembic_revision`), the tables left out and the columns written empty. Generated columns are left out (computed again).
 
-**Left out (`TRANSIENT_TABLES`)**, restored empty: `sessions` (restoring them would make old sign-ins valid again; everyone signs in again), `cache_entries` (the storage cache's index; the cached files aren't backed up), `flow_events` (Flow's queue of events: they would fire again), `webhook_deliveries` (old notifications would be sent again), `storage_health_records` and `module_health_records` (probe history, measured again), `storage_gateway_callbacks` (short-lived), `transfer_allowance_counters` (live counters), `vault_jobs` (Vault's own job queue: old backups and restores would run again), `vault_staging_databases` (selective restores' temporary databases on the server that made the backup: a restored server doesn't have them), `timemachine_jobs` (Time Machine's job queue, since Phase 41: the hourly tick queues what the restored history needs), `blend_jobs` and `blend_taste_profiles` (Blend's job queue and people's taste profiles, since Phase 42: profiles are worked out again from what people's listening and consent are after the restore). A nullable column pointing at a left-out table is written empty (`vault_verifications.job_id`, `vault_restore_tests.job_id`, `vault_restores.job_id`); a table that can't do without one would be left out too (none today). `scheduled_tasks` and `library_scans` are kept (entity schedules can't be recreated; scans are history).
+**Left out (`TRANSIENT_TABLES`)**, restored empty: `sessions` (restoring them would make old sign-ins valid again; everyone signs in again), `cache_entries` (the storage cache's index; the cached files aren't backed up), `flow_events` (Flow's queue of events: they would fire again), `webhook_deliveries` (old notifications would be sent again), `storage_health_records` and `module_health_records` (probe history, measured again), `storage_gateway_callbacks` (short-lived), `transfer_allowance_counters` (live counters), `vault_jobs` (Vault's own job queue: old backups and restores would run again), `vault_staging_databases` (selective restores' temporary databases on the server that made the backup: a restored server doesn't have them), `timemachine_jobs` (Time Machine's job queue, since Phase 41: the hourly tick queues what the restored history needs), `blend_jobs` and `blend_taste_profiles` (Blend's job queue and people's taste profiles, since Phase 42: profiles are worked out again from what people's listening and consent are after the restore), `insights_jobs`, `insights_exports` and `insights_extension_results` (Insights' job queue, files that aren't backed up, and answers modules are asked for again, since Phase 43). A nullable column pointing at a left-out table is written empty (`vault_verifications.job_id`, `vault_restore_tests.job_id`, `vault_restores.job_id`); a table that can't do without one would be left out too (none today). `scheduled_tasks` and `library_scans` are kept (entity schedules can't be recreated; scans are history).
 
 **Jobs that were running (`JOB_TABLES`)** are marked failed when the archive is restored (their worker is gone), with "Interrupted: the database was restored from a backup made while this was running." where the table has a text message column, and `finished_at` set: `backup_records`, `library_scans` (`message`), `inbox_runs`, `source_sync_runs`, `import_batches`, `compilation_imports`, `download_jobs` (`message`), `collection_jobs`, `quality_jobs`, `migration_jobs`, `migration_job_stages`, `migration_exports`, `storage_migration_jobs`, `storage_replication_jobs`, `storage_job_items`, `flow_executions`, `flow_steps`, `flow_approvals` (`cancelled`), `vault_restores`, `vault_restore_tests`, `vault_verifications` (`error`), `vault_operations`.
 
@@ -1569,3 +1569,57 @@ The downgrade drops the tables and columns, turns kept playlists into ordinary o
 Migration 0095 (making playlists) adds `blend_members.taste_mark` (varchar 64, nullable) and the job kind `preview` (check `ck_blend_jobs_kind`). The downgrade deletes the `preview` jobs and drops the column; the next playlist writes the marks again.
 
 Migration 0098 (voting and curating) adds the columns marked with it. Its downgrade lets waiting votes count as their author last meant them and deletes what was taken back. Migration 0101 adds `blend_guests.next_ratings`, the job kind `challenge` and the challenge kind `module`; its downgrade lets waiting ratings count and deletes those jobs and challenges.
+
+## Sonara Insights — Phase 43 (migration 0103)
+
+Dashboards, reports, exports, shares and achievements over everything Sonara counts (see API.md, "Insights"). Models in `models/insights.py`, services in `services/insights/`. Migration 0103 (`down_revision` 0102) keeps frozen copies of the vocabularies; every check constraint lists the values of the matching tuple in `models/insights.py`.
+
+**Rules every reader and writer follows**
+
+- **No listening is stored here.** Plays are in `listening_events`, their rollups in Time Machine's tables, and every number is counted when somebody asks. These tables hold what a person set up (dashboards, reports, filters) and results frozen on request (report runs, shares, snapshots of links).
+- **Ids in JSON have no foreign key.** A saved definition names artists, albums, genres, playlists, devices and storage locations by id. `services/insights/query/refs.py` checks them when a definition is saved and flags what is gone when it is read; `services/insights/merges.py` rewrites them when two entities are merged.
+- **`permissions`** (varchar(64)[]) lists what somebody must hold to open a stored result besides being its owner or a recipient. It is written with the result and checked at every opening, so a permission taken away later closes it. Empty: the result holds only the owner's own listening.
+
+**What people set up**
+
+**`insights_dashboards`**: `user_id` (FK users, cascade), `name` (120), `description` (1000), `icon` (40), `config` (jsonb: sections with their widgets, period, comparison, filters), `position`, `is_default` (at most one per person: partial unique index), `template_key` (64: the built-in template it was made from), `origin` (jsonb: where an imported one came from), `version` (optimistic edits), timestamps. Index (`user_id`, `position`).
+
+**`insights_reports`**: `user_id` (FK users, cascade), `name`, `description`, `scope` (`personal`, `administrative`: it holds numbers that need a permission), `config` (jsonb: widgets with one period and comparison), `schedule` (jsonb, as in Sonara Flow; null: only on request; the next time is the `scheduled_tasks` row with the report's id), `enabled`, `delivery` (jsonb), `formats` (jsonb list), `keep_runs` (1–500, default 12), `last_run_at`, `last_error` (jsonb `{code, message, at}`), `version`, timestamps. Index (`user_id`, `created_at`).
+
+**`insights_report_recipients`**: PK (`report_id`, `user_id`), both cascade; `status` (`active`, `declined`: they don't want it any more), `added_at`.
+
+**`insights_report_runs`**: one run with its results as they were. `report_id` (FK insights_reports, set null: runs outlive their report), `user_id` (FK users, cascade), `scope`, `title` (200), `status` (`queued`, `running`, `ready`, `failed`, `cancelled`), `period` (jsonb), `data` (jsonb, at most 2 MB, null until it's ready), `warnings`, `error` (jsonb `{code, message}`), `origin` (jsonb), `calculation_version`, `permissions`, `keep` (not deleted with the older runs), `created_at`, `finished_at`. Indexes (`report_id`, `created_at`), (`user_id`, `created_at`).
+
+**`insights_filters`**: `user_id` (FK users, cascade), `name` (120), `dataset` (64), `tree` (jsonb: a condition tree), timestamps. Unique (`user_id`, `name`).
+
+**Files and sharing**
+
+**`insights_exports`**: `user_id` (FK users, cascade), `kind` (`history`, `query`, `report`, `comparison`, `taste`, `library`, `administrative`), `format` (`csv`, `json`, `jsonl`, `png`, `svg`, `pdf`), `params`, `status` (`queued`, `running`, `ready`, `failed`, `cancelled`, `expired`), `filename`, `size_bytes`, `sha256` (64), `error`, `permissions`, `created_at`, `finished_at`, `expires_at`. Indexes (`user_id`, `created_at`) and, where set, `expires_at`. **Left out of backups** (the files aren't backed up either).
+
+**`insights_shares`**: a frozen copy shown to people of this server. `user_id` (FK users, cascade: the owner), `kind` (`report`, `dashboard`, `setup`, `card`), `title` (200), `data` (jsonb), `permissions`, `role` (40, null: named people only), `expires_at`, `revoked_at`, `created_at`. **`insights_share_recipients`**: PK (`share_id`, `user_id`), both cascade.
+
+**`insights_links`**: links that work without an account. `user_id` (FK users, cascade), `kind` (`profile`, `report`, `card`, `blend`), `label` (120), `token_hash` (bytea, SHA-256, unique: the token itself is never stored), `config` (jsonb: the allowlist of what it shows), `snapshot` (jsonb), `mode` (`snapshot`, `live`), `delay_days` (0–365: live numbers are at least this old), `expires_at`, `revoked_at`, `last_used_on` (a day, never a time or an address), `uses`, `created_at`.
+
+**`insights_profiles`**: PK `user_id` (FK users, cascade). `visibility` (`private`, `unlisted`, `public`), `config` (jsonb: a switch per statistic), `updated_at`.
+
+**Things that happened**
+
+**`insights_achievements`**: `user_id` (FK users, cascade), `key` (64), `subject_key` (120, '' when it's about nothing in particular), `reached_on` (the day of the play that reached it), `value`, `basis` (`native` plays only, or `history`: imported plays count in it), `data`, `seen_at`, `created_at`. Unique (`user_id`, `key`, `subject_key`).
+
+**`insights_ledger`**: things that happen once (a notification that was sent, an event that was announced). `user_id` (FK users, cascade; null: about the server), `kind` (40), `subject_key` (120), `period_key` (32), `created_at`. Unique together, nulls not distinct.
+
+**`insights_extension_results`**: what a module last answered. `module_id` (FK modules, cascade), `extension_key` (64), `user_id` (FK users, cascade, null), `params_hash` (64), `kind` (`metric`, `dimension`, `report`, `widget`, `billing`, `export`), `data`, `error`, `computed_at`, `expires_at`. Unique (`module_id`, `extension_key`, `user_id`, `params_hash`), nulls not distinct. Modules are asked by jobs only. **Left out of backups.**
+
+**`insights_jobs`**: durable jobs; Celery (task `insights.job`, queue `insights`) carries only the id. `user_id` (FK users, cascade: whose numbers it reads; null: the server's), `kind` (`query`, `report`, `export`, `recount`, `achievements`, `extension`, `snapshot`, `playlist`, `cleanup`, `validate`), `status` (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), `job_key` (at most one active job per key), `origin` (`user`, `system`, `schedule`, `flow`), `permission` (64: holders see a job about the server), `priority`, `step`, `progress`, `params`, `result`, `error`, `attempts` (claims), `failures` (runs that failed), `waiting_for`, `next_attempt_at`, `worker_id`, `heartbeat_at`, `cancel_requested`, `requested_by_id` (FK users, set null), `created_at`, `started_at`, `finished_at`. **Left out of backups.** Finished jobs are deleted after 7 days.
+
+### Columns on existing tables
+
+- **`widget_tokens.kind`** (32, `now_playing` by default, or `insights_card`) and **`widget_tokens.expires_at`**.
+- **`vault_recycle_bin.entity_type`** also allows `insights_dashboard` and `insights_report`; **`vault_deletion_records.kind`** `insights_data` (someone deleted their derived statistics) and `listening_selection` (a part of their history).
+- **`user_preferences.preferences["insights"]`**: Insights preferences (server-managed: `PUT /me/preferences` doesn't write it).
+- **`system_settings`** row `insights` (the settings group), created on first save; `scheduled_tasks` row `insights.tick` (every 15 minutes).
+- The permission `insights.use` (administrators, library managers and users) and the notification category `insights` are new values in existing columns.
+
+In a restored database, report runs that were queued or running when the backup was made are marked failed.
+
+The downgrade drops the tables and columns and deletes the `insights` notifications, settings, preferences, scheduled tasks, recycle bin entries, deletion records, widget tokens other than now playing, and the permission. Columns of 0102 stay.
