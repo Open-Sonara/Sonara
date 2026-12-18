@@ -6,6 +6,7 @@ their own. Restores skip without CREATEDB."""
 from __future__ import annotations
 
 import json
+import random
 import uuid
 from pathlib import Path
 from typing import Any
@@ -16,17 +17,25 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
+from sonara.core.timeutil import utcnow
 from sonara.db import session as db_session
 from sonara.models import (
     Blend,
+    BlendAppearance,
+    BlendChallenge,
+    BlendCompatibility,
     BlendCurated,
+    BlendEntry,
     BlendFeedback,
     BlendGuest,
     BlendInvitation,
     BlendMember,
     BlendNote,
+    BlendRecap,
     BlendSnapshot,
+    BlendTasteProfile,
     Playlist,
+    Track,
     User,
     VaultStagingDatabase,
 )
@@ -355,10 +364,45 @@ def test_the_server_rebuilt_on_the_command_line(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """``sonara vault restore`` into an empty database: what people decided after the backup was made holds there, no guest
-    comes back and no link works."""
+    comes back and no link works. The backup holds all a Blend makes: votes waiting for the tick, when tracks were in the
+    playlist, a Rewind, a quiz, compatibility and kept playlists (taste profiles aren't backed up). In none of it is
+    anybody who left, nobody shares more than now, what waited for the tick is still only its author's, and nothing names
+    Cleo, who is anonymous until she confirms her choices again."""
+    from sonara.services.blend import appearances, challenges, feedback, recaps, recordings, voting
+    from sonara.services.blend.challenges import Wanted
+    from tests import blend_experience_helpers as x
+
     ana, ben, cleo, dan = (people[n].id for n in ("ana", "ben", "cleo", "dan"))
-    blend_id = blend.id
+    a, b, c, d = (h.member(db, blend, people[n]) for n in ("ana", "ben", "cleo", "dan"))
+    blend_id, ids = blend.id, {"ana": a.id, "ben": b.id, "cleo": c.id, "dan": d.id}
     gone, there = (lh.guest(db, blend, name).id for name in ("Robin", "Uli"))
+    shown = db.scalars(
+        select(BlendEntry)
+        .where(BlendEntry.snapshot_id == blend.current_snapshot_id)
+        .order_by(BlendEntry.position)
+    ).all()
+    liked, other = (recordings.Recording(e.recording_key, e.track_id, None, e.title) for e in shown[:2])
+    for member in (b, d):  # without a name: from the next tick on
+        assert not feedback.give(db, blend, member, other, "reaction", "love", anonymous=True)
+    # a change that waits
+    assert not feedback.give(db, blend, d, liked, "reaction", "dislike", anonymous=True)
+    assert appearances.absorb(db, blend) == 1
+    recaps.build(db, blend, "lifetime", "all")
+    for n, member in enumerate((b, c, d)):
+        x.added(db, member, h.song(db, f"Added {n}"))
+    quiz = challenges.create(
+        db, blend, people["ana"], a.id, Wanted("who_added", count=10), rng=random.Random(7)
+    )
+    db.commit()
+    # each question asks about Ben, Cleo or a guest
+    asks_about = {str(i) for i in (ids["ben"], ids["cleo"], gone, there)}
+    assert quiz.questions and all(asks_about & set(q["members"]) for q in quiz.questions)
+    x.scored(db, blend, a, b, 0.8, utcnow())
+    x.scored(db, blend, c, d, 0.6, utcnow())
+    for name in ("ana", "ben", "cleo", "dan"):
+        h.store_profile(db, people[name])
+    track = db.get_one(Track, shown[0].track_id)
+    kept = {n: h.keep(db, blend, people[n], [track]).id for n in ("ben", "dan")}
     destination = builtin_destination(db)
     point = make_point(db, destination)
     lh.leaves(db, blend, people["ben"])
@@ -386,10 +430,44 @@ def test_the_server_rebuilt_on_the_command_line(
             assert ben not in {m.user_id for m in rows.values() if m.sharing}
             assert rows[gone].status == rows[there].status == "left"
             asked = next(m for m in rows.values() if m.user_id == cleo)
-            assert asked.sharing == {} and consent.outdated(back, asked)
+            assert asked.sharing == {} and asked.anonymous and consent.outdated(back, asked)
             assert _count(new, BlendGuest) == 0 and _count(new, BlendNote) == 0
-            assert _count(new, BlendFeedback) == 3  # Ana's, Cleo's and Dan's
             assert _count(new, BlendInvitation, BlendInvitation.revoked_at.is_(None)) == 0
             assert _count(new, BlendSnapshot) == 2
             done = vault_config.recovery(new).checklist["deletions"]
             assert done["status"] == "done" and done["imported"] == 2 and done["blends"]["guests"] == 2
+            # votes: Ana's, Cleo's and Dan's, and Dan's that waits (Ben's went with him); what waits is only Dan's
+            yes, later = liked.recording_key, other.recording_key
+            votes = {(v.member_id, v.recording_key): v for v in new.scalars(select(BlendFeedback))}
+            assert set(votes) == {(ids[n], yes) for n in ("ana", "cleo", "dan")} | {(ids["dan"], later)}
+            waiting = votes[ids["dan"], later]
+            assert (waiting.value, waiting.held, waiting.anonymous) == ("love", True, True)
+            assert votes[ids["dan"], yes].next_value == "dislike"
+            assert voting.standings(new, back, [later])[later].votes == {}
+            counted = voting.standings(new, back, [yes])[yes].votes
+            assert counted[ids["dan"]] == {"reaction": "like"} and ids["ben"] not in counted
+            own = feedback.own(new, back, ids["dan"], [yes, later])
+            assert (own[later]["reaction"], own[yes]["reaction"]) == ("love", "dislike")
+            # what was made of it: nothing about Ben, the playlist's past stays, profiles are made again
+            assert _count(new, BlendAppearance) > 0 and _count(new, BlendTasteProfile) == 0
+            pairs = new.scalars(
+                select(BlendCompatibility).where(BlendCompatibility.member_a.is_not(None))
+            ).all()
+            assert ids["ben"] not in {p.member_a for p in pairs} | {p.member_b for p in pairs}
+            for stored in (
+                *new.scalars(select(BlendRecap.data)),
+                *new.scalars(select(BlendChallenge.questions)),
+            ):
+                assert str(ids["ben"]) not in json.dumps(stored)
+            # kept playlists: Ben's is an ordinary one now, Dan's still follows the Blend
+            assert new.get_one(Playlist, kept["ben"]).kind == "custom"
+            assert (
+                new.get_one(Playlist, kept["dan"]).kind == "blend"
+                and rows[ids["dan"]].playlist_id == kept["dan"]
+            )
+            assert new.get(BlendChallenge, quiz.id) is None  # nobody it asked about may be in it now
+            # nothing names Cleo, nor Ben
+            report, _ = recaps.get(new, back, new.get_one(User, ana), "lifetime", "all")
+            assert "Cleo" not in json.dumps(report, default=str) and "Ben" not in json.dumps(
+                report, default=str
+            )

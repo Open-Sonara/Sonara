@@ -240,7 +240,13 @@ def revalidate(
 
 
 def _end(db: Session, blend: Blend, member: BlendMember, now: datetime) -> None:
-    """Someone isn't in it anymore. Who it was isn't said: they left before, and were announced then."""
+    """Someone isn't in it anymore. Who it was isn't said: they left before, and were announced then. A guest's part ends
+    the guests' own way (``guests.end``); the refresh is planned by :func:`revalidate`."""
+    if member.kind == "guest":
+        from sonara.services.blend import guests  # (it imports members and the tick)
+
+        guests.end(db, blend, member, refresh=False)
+        return
     members.erase(db, blend, member, now=now)
     if member.role == "owner":
         member.role = "participant"
@@ -261,14 +267,15 @@ def _ask_again(db: Session, blend: Blend, member: BlendMember, now: datetime) ->
 
 
 def end_guests(db: Session, blend: Blend, *, now: datetime | None = None) -> int:
-    """Delete everything about a Blend's guests before it goes into the recycle bin, which keeps things for weeks."""
+    """Delete everything about a Blend's guests before it goes into the recycle bin, which keeps things for weeks: as when
+    they leave (``guests.end``), so what recaps, challenges and the ledger made of them goes too."""
     rows = db.scalars(
         select(BlendMember).where(
             BlendMember.blend_id == blend.id, BlendMember.kind == "guest", BlendMember.status == "active"
         )
     ).all()
     for member in rows:
-        members.erase(db, blend, member, now=now)
+        _end(db, blend, member, now or utcnow())
     return len(rows)
 
 

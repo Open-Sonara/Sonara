@@ -207,7 +207,7 @@ def _track(db: Session, viewer: User, blend: Blend, row: Any) -> dict[str, Any] 
         return int(votes().likes + votes().loves)
 
     def missing() -> str | None:
-        return _missing_id(db, viewer, row)
+        return _missing_id(db, viewer, row, discovery)
 
     def quality() -> str | None:
         from sonara.services.flow.entities import ENTITIES
@@ -236,11 +236,16 @@ def _track(db: Session, viewer: User, blend: Blend, row: Any) -> dict[str, Any] 
     )  # fmt: skip
 
 
-def _missing_id(db: Session, viewer: User, row: Any) -> str | None:
-    """Sonara Collections' missing recording for it, when the viewer may see that one."""
+def _missing_id(db: Session, viewer: User, row: Any, discovery: BlendDiscovery | None) -> str | None:
+    """Sonara Collections' missing recording for it, when the viewer may see that one: the one a request through the Blend
+    remembered (``acquire.request``; also when another provider's entry with the same ISRC made it), otherwise one made
+    for its recording from outside."""
     from sonara.models import MissingRecording
     from sonara.services.collections import flow as collections_flow
 
+    asked = discovery.missing_recording_id if discovery is not None else None
+    if asked is not None and collections_flow.visible_missing(db, viewer, asked) is not None:
+        return str(asked)
     if row.external_recording_id is None:
         return None
     found = db.scalar(
@@ -249,7 +254,7 @@ def _missing_id(db: Session, viewer: User, row: Any) -> str | None:
         .order_by(MissingRecording.discovered_at.desc())
         .limit(1)
     )
-    if found is None or collections_flow.visible_missing(db, viewer, found) is None:
+    if found is None or found == asked or collections_flow.visible_missing(db, viewer, found) is None:
         return None
     return str(found)
 
