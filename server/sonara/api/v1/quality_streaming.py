@@ -38,10 +38,11 @@ Formats = Annotated[str | None, Query(max_length=100, pattern=r"^[a-z0-9_,]+$")]
 
 @router.get("/quality/optimization", response_model=OptimizationReportOut)
 def quality_optimization(
-    db: DB, user: QualityUser, kinds: Annotated[list[OptimizationKind] | None, Query(max_length=7)] = None
+    db: DB, user: QualityUser, kinds: Annotated[list[OptimizationKind] | None, Query(max_length=12)] = None
 ) -> OptimizationReportOut:
     """QS: the storage optimization report (estimates, labelled so). ``kinds`` limits it to some items. Location
-    costs only for ``storage.manage``."""
+    costs, and the items about places (``busy_locations``, ``nearly_full``), only for ``storage.manage``; the items about what
+    everybody plays (``popular_not_remote``, ``idle_copies``, ``idle_videos``) for ``storage.manage`` or ``quality.manage``."""
     filters = {"kinds": list(kinds)} if kinds else None
     return OptimizationReportOut.model_validate(optimize.report(db, user, filters=filters))
 

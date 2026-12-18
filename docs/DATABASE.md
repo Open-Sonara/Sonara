@@ -419,7 +419,7 @@ Sonara Storage: where media bytes live (the server's disks, S3-compatible servic
 
 ### `storage_providers`
 An account or endpoint plus its credentials.
-- `id`, `name` (unique, 1–100), `kind` (`local`, `s3`, `module`), `flavor` (≤ 64: `disk`/`smb`/`nfs` for local; `aws`, `r2`, `b2`, `wasabi`, `minio`, `garage`, `gcs`, `generic` for S3; `<module_id>:<key>` for modules), `module_id` (FK modules, restrict; set exactly for `kind = 'module'`), `builtin` (partial unique index: one built-in provider, "This server", local/disk, id `0193a4f0-0000-7000-8000-000000000001`).
+- `id`, `name` (unique, 1–100), `kind` (`local`, `s3`, `module`), `flavor` (≤ 64: `disk`/`smb`/`nfs` for local; `aws`, `r2`, `b2`, `wasabi`, `mega`, `minio`, `garage`, `gcs`, `generic` for S3; `<module_id>:<key>` for modules), `module_id` (FK modules, restrict; set exactly for `kind = 'module'`), `builtin` (partial unique index: one built-in provider, "This server", local/disk, id `0193a4f0-0000-7000-8000-000000000001`).
 - Connection: `endpoint_url` (null: derived from the flavor, or AWS's default), `region`, `addressing_style` (`auto`, `path`, `virtual`), `allow_private_network`, `ca_certificate` (PEM text; never `verify=False`).
 - `connect_timeout_s` (1–120, default 5), `read_timeout_s` (1–600, 30), `max_attempts` (1–10, 3), `backoff_base_ms` (0–60000, 200).
 - `options jsonb`: flavor quirks (`checksum_mode`, `payload_signing`, `list_version`, `account_id`, `multipart_threshold_bytes`, `multipart_part_bytes`) and a module adapter's non-secret `config`.

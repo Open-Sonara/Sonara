@@ -196,11 +196,23 @@ def _ca_certificate(value: str | None) -> str | None:
     return pem
 
 
-def _pricing(value: Any) -> dict[str, Any]:
-    """A pricing profile as stored: validated by the API's schema, without null values (Phase 34)."""
+def _without_nulls(value: Any) -> dict[str, Any]:
     if hasattr(value, "model_dump"):
         value = value.model_dump(exclude_none=True)
     return {k: v for k, v in dict(value or {}).items() if v is not None}
+
+
+def _pricing(value: Any, stored: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A pricing profile as stored: validated by the API's schema, without null values (Phase 34). Other prices than the
+    ``stored`` ones apply from today unless the request says from when (Phase 43, ``pricing.revised``)."""
+    from sonara.services.storage import pricing
+
+    said = getattr(value, "model_fields_set", None)
+    given = frozenset(said if said is not None else dict(value or {})) & set(pricing.DATE_KEYS)
+    prices, today = pricing.tidied(_without_nulls(value)), utcnow().date()
+    if wrong := pricing.problems(prices, today=today):
+        raise ValidationFailed(wrong)
+    return pricing.revised(stored, prices, today=today, given=given)
 
 
 def _options(value: dict[str, Any] | None, *, flavor: flavors.Flavor) -> dict[str, Any]:
@@ -457,7 +469,7 @@ def update_provider(
         elif key == "allow_private_network":
             value = bool(value)
         elif key == "pricing":
-            value = _pricing(value)
+            value = _pricing(value, provider.pricing)
         if getattr(provider, key) != value:
             setattr(provider, key, value)
             changed.append(key)
@@ -525,8 +537,10 @@ def _apply_location_fields(location: StorageLocation, data: dict[str, Any]) -> l
         value = data[key]
         if key == "name":
             value = _name(value)
-        elif key in ("pricing", "thresholds"):
-            value = _pricing(value)
+        elif key == "pricing":
+            value = _pricing(value, location.pricing)
+        elif key == "thresholds":
+            value = _without_nulls(value)
         elif key == "media_types":
             value = sorted(set(value or []))
         elif key in ("purpose", "mode", "tier", "streaming_mode", "cache_policy", "priority", "url_expiry_s",

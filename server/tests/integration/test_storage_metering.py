@@ -606,3 +606,121 @@ def test_new_endpoints_need_storage_manage(admin: ApiClient, client: TestClient)
     ):
         assert user.get(f"{API}{path}").status_code == 403, path
     assert user.post(f"{API}/storage/budget/check").status_code == 403
+
+
+# --- Phase 43: prices with a date, the bill, formulas -------------------------------------------------------------
+
+
+def test_changing_prices_keeps_past_estimates(admin: ApiClient, db: Session, moto_s3: str) -> None:
+    provider = create_s3_provider(admin, moto_s3, pricing={"currency": "USD", "per_gb_egress": 0.1})
+    place = create_s3_location(admin, provider["id"], make_bucket(moto_s3))
+    today = utcnow().date()
+    for n in range(3):
+        db.add(StorageUsageRecord(location_id=uuid.UUID(place["id"]), day=today - timedelta(days=n),
+                                  downloaded_bytes=GB))  # fmt: skip
+    db.commit()
+
+    def daily() -> list[float]:
+        report = admin.get(f"{API}/storage/usage", params={"days": 3}).json()
+        (item,) = [i for i in report["locations"] if i["location"]["id"] == place["id"]]
+        return [d["estimated_cost"] for d in item["days"]]
+
+    def save(**prices: Any) -> dict[str, Any]:
+        r = admin.patch(
+            f"{API}/storage/providers/{provider['id']}", json={"pricing": {"currency": "USD", **prices}}
+        )
+        assert r.status_code == 200, r.text
+        return dict(r.json()["pricing"])
+
+    assert daily() == pytest.approx([0.1, 0.1, 0.1])
+    saved = save(per_gb_egress=0.5)
+    assert saved["valid_from"] == today.isoformat() and saved["history"] == [
+        {"currency": "USD", "per_gb_egress": 0.1}
+    ]
+    assert daily() == pytest.approx([0.1, 0.1, 0.5])
+    # what the API gave can be sent back unchanged
+    assert (
+        admin.patch(f"{API}/storage/providers/{provider['id']}", json={"pricing": saved}).json()["pricing"]
+        == saved
+    )
+    save(per_gb_egress=0.5, valid_from=(today - timedelta(days=1)).isoformat())
+    assert daily() == pytest.approx([0.1, 0.5, 0.5])
+    assert save(per_gb_egress=0.2, valid_from=None) == {"currency": "USD", "per_gb_egress": 0.2}
+    assert daily() == pytest.approx([0.2, 0.2, 0.2])
+
+
+def test_fixed_fee_minimum_unit_and_formula(admin: ApiClient, db: Session, moto_s3: str) -> None:
+    provider = create_s3_provider(admin, moto_s3, pricing={
+        "currency": "EUR", "unit": "gb", "formula": " 2 * download_gb ", "fixed_monthly": 0.0})  # fmt: skip
+    assert provider["pricing"]["formula"] == "2 * download_gb"
+    place = create_s3_location(admin, provider["id"], make_bucket(moto_s3))
+    assert place["effective_pricing"]["unit"] == "gb"
+    db.add(
+        StorageUsageRecord(
+            location_id=uuid.UUID(place["id"]), day=utcnow().date(), downloaded_bytes=3 * 10**9
+        )
+    )
+    db.commit()
+    report = admin.get(f"{API}/storage/usage", params={"period": "day"}).json()
+    (item,) = [i for i in report["locations"] if i["location"]["id"] == place["id"]]
+    assert item["totals"]["estimated_cost"] == pytest.approx(6.0) and item["breakdown"][
+        "formula"
+    ] == pytest.approx(6.0)
+    (account,) = [p for p in report["providers"] if p["id"] == provider["id"]]
+    assert account["estimated_in_range"] == pytest.approx(6.0) and account["breakdown"][
+        "formula"
+    ] == pytest.approx(6.0)
+    help_ = admin.get(f"{API}/storage/pricing-presets").json()["formula"]
+    assert "stored_gb" in {v["key"] for v in help_["variables"]} and help_["max_length"] == 500
+
+
+@pytest.mark.parametrize(
+    ("pricing", "field", "message"),
+    [
+        ({"formula": "2 * downloads"}, "pricing.formula", "Character 5: downloads isn't known."),
+        ({"formula": "__import__('os')"}, "pricing.formula", "Character 12: ' can't be used"),
+        ({"unit": "tb"}, "pricing.unit", ""),
+        ({"minimum_monthly": -1}, "pricing.minimum_monthly", ""),
+        ({"per_gb_month": 1, "valid_from": "2099-01-01"}, "pricing.valid_from", "Prices can't begin in the future."),
+        ({"per_gb_month": 1, "valid_from": "2026-02-30"}, "pricing.valid_from", "Enter a date like 2026-03-01."),
+        ({"per_gb_month": 1, "history": [{"per_gb_month": 2}]}, "pricing.valid_from", "Say since when"),
+        ({"per_gb_month": 1, "valid_from": "2026-03-01", "history": [{"per_gb_month": 2, "valid_from": "2026-03-01"}]},
+         "pricing.history", "List earlier prices"),
+    ],
+)  # fmt: skip
+def test_what_is_wrong_with_prices_is_said(admin: ApiClient, moto_s3: str, pricing: dict[str, Any], field: str,
+                                           message: str) -> None:  # fmt: skip
+    provider = create_s3_provider(admin, moto_s3)
+    r = admin.patch(f"{API}/storage/providers/{provider['id']}", json={"pricing": pricing})
+    assert r.status_code == 422, r.text
+    fields = r.json()["error"]["details"]["fields"]
+    assert any(message in text for text in fields.get(field, [])), fields
+
+
+def test_a_location_has_no_bill_of_its_own(admin: ApiClient, moto_s3: str) -> None:
+    provider = create_s3_provider(admin, moto_s3)
+    place = create_s3_location(admin, provider["id"], make_bucket(moto_s3))
+    for key, value in (("unit", "gb"), ("formula", "1"), ("fixed_monthly", 1), ("minimum_monthly", 1)):
+        assert (
+            admin.patch(f"{API}/storage/locations/{place['id']}", json={"pricing": {key: value}}).status_code
+            == 422
+        )
+
+
+def test_transfers_are_added_up_in_the_database(admin: ApiClient, db: Session) -> None:
+    today = utcnow().date()
+    db.add(TransferUsageRecord(day=today - timedelta(days=5), media_type="audio", traffic_class="interactive",
+                               delivery="local", network="local", exact_bytes=100, requests=2))  # fmt: skip
+    db.add(TransferUsageRecord(day=today, media_type="audio", traffic_class="interactive", delivery="local",
+                               exact_bytes=10, requests=1))  # fmt: skip
+    db.commit()
+    metering.record_transfer(location_id=None, user_id=None, device_id=None, media_type="audio",
+                             traffic_class="interactive", delivery="local", exact_bytes=7, requests=1)  # fmt: skip
+    found = metering.grouped(db, today - timedelta(days=6), today, ("delivery", "network"))
+    assert sorted((r["network"] or "", r["exact_bytes"], r["requests"]) for r in found) == [
+        ("", 17, 2),
+        ("local", 100, 2),
+    ]
+    only = metering.grouped(db, today - timedelta(days=6), today, (), where=TransferUsageRecord.network == "local",
+                            keep=lambda r: r["network"] == "local")  # fmt: skip
+    assert only == [{"exact_bytes": 100, "estimated_bytes": 0, "requests": 2, "presigns": 0}]

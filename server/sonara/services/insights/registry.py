@@ -265,6 +265,8 @@ WARNINGS: dict[str, str] = {
     "comparison_before_history": "The earlier period starts before your first known play.",
     "day_not_over": "Today isn't over yet.",
     "before_history": "The period starts before your first known play.",
+    "before_recording": "The period starts before Sonara recorded this.",
+    "comparison_before_recording": "The earlier period starts before Sonara recorded this.",
     "other_overlaps": "There is no “Other” here: one play can count in several rows.",
     "truncated": "There are more rows than can be shown. Choose a shorter period or a filter.",
     "entity_gone": "Something this was made with is no longer in your library.",
