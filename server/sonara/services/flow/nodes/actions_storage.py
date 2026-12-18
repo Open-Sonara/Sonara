@@ -38,6 +38,7 @@ from sonara.services.flow.nodes._common import MAX_ITEMS, ids, quote, service_er
 from sonara.services.flow.nodes.actions_acquisition import PauseAcquisitionQueue
 
 if TYPE_CHECKING:
+    from sonara.services.flow.nodes.base import DryRun
     from sonara.services.flow.runtime import RunContext
 
 STORAGE = "Storage"
@@ -275,7 +276,7 @@ class _StorageAction(NodeType):
     permission = "storage.manage"
     scopes = ("system",)
     idempotent = True  # the jobs and cache entries are rows written in the step's transaction
-    dry_run = "simulated"
+    dry_run: DryRun = "simulated"
 
 
 # --- move, copy, replicate ----------------------------------------------------------------------------------------

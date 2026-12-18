@@ -62,6 +62,7 @@ __all__ = [
     "Labels",
     "Values",
     "chart_result",
+    "most_series",
     "read_charges",
     "read_content",
     "read_file",
@@ -75,6 +76,7 @@ MAX_BLOCKS = {"widget": 6, "report": 40}
 MAX_CHARTS = {"widget": 2, "report": 12}
 MAX_POINTS = {"name": 50, "time": 1000}
 MAX_SERIES = 6
+ONE_SERIES = ("donut",)  # it draws one measure, so a module sends no more than it shows
 MAX_CHARGES = 200
 MAX_AMOUNT = 1e15
 # a module's answer is at most 1 MB of JSON (client.MAX_BYTES), and base64 needs a third more than the file
@@ -247,8 +249,8 @@ class Chart(BaseModel):
             raise ValueError("a name has 1 to 100 characters")
         if kind.time and not timed:
             raise ValueError(f"a {self.chart} chart runs along time")
-        if len(self.series) > kind.metrics[1]:
-            raise ValueError(f"a {self.chart} chart has {kind.metrics[1]} series")
+        if len(self.series) > (most := most_series(self.chart)):
+            raise ValueError(f"a {self.chart} chart has {most} series")
         if any(len(s.values) != len(self.points) for s in self.series):
             raise ValueError("each series has one value per point")
         if any(v is not None and abs(v) > MAX_AMOUNT for s in self.series for v in s.values):
@@ -258,6 +260,10 @@ class Chart(BaseModel):
         if self.unit == "money" and self.currency is None:
             raise ValueError("amounts of money need a currency")
         return self
+
+
+def most_series(chart: str) -> int:
+    return 1 if chart in ONE_SERIES else min(MAX_SERIES, registry.WIDGET_TYPES[chart].metrics[1])
 
 
 _PLAIN = (module_blocks.Heading, module_blocks.Text, module_blocks.Stats, module_blocks.ListBlock, module_blocks.Table,

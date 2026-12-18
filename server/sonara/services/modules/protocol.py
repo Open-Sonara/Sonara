@@ -667,7 +667,7 @@ def _insights_extensions() -> dict[str, Any]:
         "kinds": {kind: {"operation": operation, **kinds[kind]} for kind, operation in mf.INSIGHTS_KINDS.items()},
         "chart": {
             "fields": list(ic.Chart.model_fields),
-            "charts": {name: {"series": [1, min(registry.WIDGET_TYPES[name].metrics[1], ic.MAX_SERIES)],
+            "charts": {name: {"series": [1, ic.most_series(name)],
                               "time_only": registry.WIDGET_TYPES[name].time} for name in _literal(ic.Chart, "chart")},
             "along": _literal(ic.Chart, "along"), "units": list(mf.INSIGHTS_UNITS),
             "points": "2026-12-18 (day; week: its first day), 2026-12, 2026-Q4 or 2026, in their order; names otherwise",
