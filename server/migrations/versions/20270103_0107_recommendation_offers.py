@@ -28,7 +28,7 @@ OUTCOMES = ("offered", "shown", "selected", "played", "completed", "skipped", "f
 STRATEGIES = ("most_played", "most_listened", "historical_favorites", "first_discoveries", "forgotten_favorites",
               "representative", "chronological", "deep_cuts", "artist_journey", "custom", "on_this_day")  # fmt: skip
 NEW_STRATEGIES = ("top_artists", "forgotten_albums", "past_genres")
-CONSTRAINT = op.f("ck_timemachine_mixes_strategy")
+CONSTRAINT = "ck_timemachine_mixes_strategy"  # (op.f only works while a migration runs: backups read the files, too)
 
 
 def _in(column: str, values: Sequence[str]) -> str:
@@ -110,15 +110,15 @@ def upgrade() -> None:
             name=op.f("pk_recommendation_offer_days"),
         ),
     )
-    op.drop_constraint(CONSTRAINT, "timemachine_mixes", type_="check")
-    op.create_check_constraint(CONSTRAINT, "timemachine_mixes", _in("strategy", STRATEGIES + NEW_STRATEGIES))
+    op.drop_constraint(op.f(CONSTRAINT), "timemachine_mixes", type_="check")
+    op.create_check_constraint(op.f(CONSTRAINT), "timemachine_mixes", _in("strategy", STRATEGIES + NEW_STRATEGIES))
 
 
 def downgrade() -> None:
     # A mix made with a strategy the older version doesn't know can't be generated there; the playlists made from it
     # stay. Its definition would break every list of mixes, so it goes.
     op.execute(sa.text(f"DELETE FROM timemachine_mixes WHERE {_in('strategy', NEW_STRATEGIES)}"))  # noqa: S608
-    op.drop_constraint(CONSTRAINT, "timemachine_mixes", type_="check")
-    op.create_check_constraint(CONSTRAINT, "timemachine_mixes", _in("strategy", STRATEGIES))
+    op.drop_constraint(op.f(CONSTRAINT), "timemachine_mixes", type_="check")
+    op.create_check_constraint(op.f(CONSTRAINT), "timemachine_mixes", _in("strategy", STRATEGIES))
     op.drop_table("recommendation_offer_days")
     op.drop_table("recommendation_offers")
