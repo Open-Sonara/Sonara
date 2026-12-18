@@ -56,6 +56,31 @@ export function useCheckAgain() {
   });
 }
 
+const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting"]);
+
+/** What is known about one's own plays; asked again while a job is checking or counting them. */
+export const useYourData = () => useQuery({ queryKey: w3Keys.data, queryFn: w3Api.data, staleTime: 60_000, retry: retryInsights, refetchInterval: (query) => (query.state.data?.job ? 5_000 : false) });
+
+/** A job one started here, until it has ended: how far it is, and what came of it. */
+export function useStartedJob(id: string | null) {
+  return useQuery({
+    queryKey: [...insightsKeys.jobs, id],
+    queryFn: () => insightsApi.job(id!),
+    enabled: id !== null,
+    retry: retryInsights,
+    refetchInterval: (query) => (ACTIVE.has(query.state.data?.status ?? "queued") ? 2_000 : false),
+  });
+}
+
+/** Check one's numbers now, or count all of them again: jobs, whose end makes the pages fetch again. */
+export function useNumbersJob(kind: "check" | "recalculate") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: kind === "check" ? w3Api.checkNumbers : w3Api.recalculate,
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: w3Keys.data }),
+  });
+}
+
 /** One track in a list behind a number. `track` null: it isn't in the library any more, or wasn't asked for. */
 export interface ListedTrack {
   key: string;

@@ -22,6 +22,7 @@ import type {
   PeriodPages,
   ReportedCharge,
   TwinKind,
+  YourData,
 } from "./types";
 
 const BASE = "/insights";
@@ -44,6 +45,10 @@ export const w3Api = {
   quality: () => api.get<LibraryQuality>(`${BASE}/quality`),
   page: <K extends PeriodPageKey>(page: K, period: Period, compare: CompareTo | null) => api.get<PeriodPages[K]>(`${BASE}/${page}`, { query: pageQuery(period, compare) }),
   charges: () => api.get<{ items: ReportedCharge[] }>(`${BASE}/extensions/charges`),
+  /** What is known about one's own plays, and what the checks of the numbers found. */
+  data: () => api.get<YourData>(`${BASE}/data`),
+  checkNumbers: () => api.post<CheckStarted>(`${BASE}/validation`),
+  recalculate: () => api.post<CheckStarted>(`${BASE}/recount`),
   optimization: () => api.get<OptimizationPage>(`${BASE}/optimization`),
   /** What a repair does, through the route it names. */
   repair: (repair: LibraryRepair, trackIds: readonly string[] = []) => api.post<unknown>(repair.path, repair.kind === "tracks" ? { ...repair.body, track_ids: trackIds } : repair.body),
@@ -61,4 +66,5 @@ export const w3Keys = {
   page: (page: PeriodPageKey, period: Period, compare: CompareTo | null) => [...(page === "devices" ? insightsKeys.numbers : insightsKeys.server), page, period, compare] as const,
   optimization: [...insightsKeys.server, "optimization"] as const,
   charges: [...insightsKeys.server, "charges"] as const,
+  data: insightsKeys.data,
 };

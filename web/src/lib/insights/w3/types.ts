@@ -484,3 +484,54 @@ export interface PeriodPages {
 }
 
 export type CheckStarted = { job: InsightsJob };
+
+// --- your data -------------------------------------------------------------------------------------------------------------------
+
+/** Something about a person's numbers that is checked every week (`GET /insights/data`). */
+export interface NumbersCheck {
+  key: string;
+  label: string;
+  /** What it is about and what can be done. */
+  means: string;
+  /** `repaired`: it was wrong and is right now. `found`: the person decides. */
+  state: "unchecked" | "good" | "repaired" | "found";
+  text: string | null;
+  looked_at: number | null;
+  found: number | null;
+  repaired: number | null;
+  /** Which days, months or hours, at most 20 of each. */
+  details: {
+    days?: string[];
+    months?: string[];
+    hours?: { day: string; hour: number; plays: number }[];
+    why?: Record<string, number>;
+    median_ms?: number;
+    most_ms?: number;
+  };
+  /** Opens these plays in the history. */
+  drill: FilterNode | null;
+  checked_at: string | null;
+  found_at: string | null;
+}
+
+/** Of `total` plays `known` say this about themselves; `since`: the first month in which one did. */
+export interface KnownField {
+  key: string;
+  label: string;
+  known: number;
+  total: number;
+  since: string | null;
+  months: { month: string; known: number; total: number }[];
+}
+
+export interface YourData {
+  checks: NumbersCheck[];
+  checked_at: string | null;
+  /** The check or the recount that is running now. */
+  job: InsightsJob | null;
+  timezone: string;
+  calculation_version: number;
+  coverage: { total: number; fields: KnownField[] };
+  /** `summarized_before`: plays of earlier days are only there as sums. `details_before`: devices, pauses and jumps of earlier plays aren't kept. */
+  kept: { summarized_before: string | null; details_before: string | null };
+}

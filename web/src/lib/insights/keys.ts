@@ -18,6 +18,8 @@ export const insightsKeys = {
   numbers: ["insights", "numbers"] as const,
   query: (query: InsightsQuery | null) => ["insights", "numbers", "query", query] as const,
   items: (request: ItemsRequest | null) => ["insights", "numbers", "items", request] as const,
+  /** W3: what is known about one's plays, and what the checks of one's numbers found. */
+  data: ["insights", "numbers", "data"] as const,
   compare: (request: CompareRequest) => ["insights", "numbers", "compare", request] as const,
   /** W2. */
   achievements: ["insights", "achievements"] as const,
