@@ -94,9 +94,10 @@ function Saved() {
                   {r.label}
                 </Link>
                 {r.stale && <ToneBadge tone="warning">History changed since</ToneBadge>}
+                {r.counted_before && <ToneBadge tone="neutral">Counted before {r.counted_before}</ToneBadge>}
               </span>
               <span className="text-xs text-muted-foreground">
-                {formatDay(r.first_day)} to {formatDay(r.last_day)} · {countLabel(r.plays, "play")} · {countLabel(r.minutes, "minute")} · saved {formatDate(r.created_at)}
+                {formatDay(r.first_day)} to {formatDay(r.last_day)} · {r.plays === null || r.minutes === null ? "counted again when you open it, because history was deleted" : `${countLabel(r.plays, "play")} · ${countLabel(r.minutes, "minute")}`} · saved {formatDate(r.created_at)}
               </span>
             </li>
           ))}

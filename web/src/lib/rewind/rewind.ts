@@ -1,4 +1,4 @@
-import type { Preferences, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPeriods, RewindPersonality, RewindQuiz, RewindReport, RewindWeek } from "@/lib/api/types";
+import type { Preferences, QuizDifficulty, RewindCard, RewindCardType, RewindKind, RewindPeriods, RewindPersonality, RewindQuiz, RewindReport, RewindScope, RewindWeek } from "@/lib/api/types";
 import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
 import { QUALITY_INSIGHTS } from "@/lib/quality/automation";
 import { CARD_TYPES } from "./card-types";
@@ -128,6 +128,26 @@ export const KIND_LABELS: Record<RewindKind, string> = {
   custom: "Custom range",
 };
 
+const SCOPE_KEY = /^(artist|genre):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+/** `artist:<id>` or `genre:<id>`, as the API and the page's address (`?about=`) name what a Rewind is about. */
+export const scopeKey = (kind: RewindScope["kind"], id: string) => `${kind}:${id}`;
+
+export function parseScopeKey(value: string | null | undefined): { kind: RewindScope["kind"]; id: string } | null {
+  const m = value?.match(SCOPE_KEY);
+  return m ? { kind: m[1].toLowerCase() as RewindScope["kind"], id: m[2] } : null;
+}
+
+/** Where a Rewind is shown: `/rewind/2026`, or `/rewind/2026?about=artist:<id>`. */
+export function rewindHref(period: string, scope?: Pick<RewindScope, "kind" | "id"> | null): string {
+  return `/rewind/${encodeURIComponent(period)}${scope ? `?about=${scopeKey(scope.kind, scope.id)}` : ""}`;
+}
+
+/** "2026", or "Night Coast, 2026" for the Rewind of one artist or genre. */
+export function reportTitle(period: string, scope?: Pick<RewindScope, "name"> | null): string {
+  return scope ? `${scope.name}, ${periodTitle(period)}` : periodTitle(period);
+}
+
 /** "your year", "your month"… for sentences. */
 export function spanWords(kind: RewindKind): string {
   switch (kind) {
@@ -248,7 +268,10 @@ function cardHasContent(card: RewindCard): boolean {
     case "top_cover":
     case "top_original":
     case "favorite_remix":
+    case "first_listen":
       return Boolean(card.track);
+    case "tracks_discovered":
+      return card.count > 0;
     case "favorite_cover_artist":
       return Boolean(card.artist) && card.plays > 0;
     case "top_composition":
@@ -290,6 +313,9 @@ export const SLIDE_TITLES: Record<RewindCardType | "personality", string> = {
   favorite_remix: "Favorite remix",
   favorite_remixer: "Favorite remixer",
   most_versions: "Most versions",
+  share_of_listening: "Part of your listening",
+  tracks_discovered: "New to you",
+  first_listen: "Your first listen",
   personality: "Listening personality",
 };
 
@@ -303,12 +329,18 @@ export function sharePercent(share: number): string {
   return `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`;
 }
 
-/** "+12% on the previous period" / "−5%…" / null when there's nothing to compare. */
-export function changeText(now: number, before: number | null | undefined): string | null {
+/** What a report's changes are measured against: a period that isn't over is compared with the same part of the one
+ * before. */
+export function beforeWords(report: Pick<RewindReport, "compared_with">): string {
+  return report.compared_with?.same_part ? "the same part of the period before" : "the period before";
+}
+
+/** "+12% on the period before" / "−5%…" / null when there's nothing to compare. */
+export function changeText(now: number, before: number | null | undefined, than = "the period before"): string | null {
   if (before === null || before === undefined || before <= 0) return null;
   const pct = Math.round(((now - before) / before) * 100);
-  if (pct === 0) return "The same as the period before";
-  return `${pct > 0 ? "+" : "−"}${Math.abs(pct)}% on the period before`;
+  if (pct === 0) return `The same as ${than}`;
+  return `${pct > 0 ? "+" : "−"}${Math.abs(pct)}% on ${than}`;
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {

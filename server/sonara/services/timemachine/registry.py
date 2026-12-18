@@ -165,7 +165,7 @@ assert set(JOB_OWNERS) == set(JOB_KINDS)
 
 # Bump an area's version when its algorithm changes what it produces: derived rows store the version that made them.
 ALGORITHM_VERSIONS: dict[str, int] = {
-    "aggregate": 1,  # rollups (a change rebuilds everyone's rollups)
+    "aggregate": 2,  # rollups (a change rebuilds everyone's rollups); 2: completed plays, days, hours, sessions
     "coverage": 1,
     "eras": 1,
     "mixes": 1,

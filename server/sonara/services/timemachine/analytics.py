@@ -33,20 +33,24 @@ features come from analysis); comparisons label trends across three or more peri
 from __future__ import annotations
 
 import itertools
-import math
-import uuid
-from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from sonara.core.sql import in_values
-from sonara.models import Album, Artist, AudioFeatures, Genre, Mood, Track, TrackLanguage, User
-from sonara.services import statistics
+from sonara.models import User
+from sonara.services.analytics.catalog import NO_VERSION, Catalog, TrackFacts, quality_label
+from sonara.services.analytics.distributions import (
+    FEATURE_NAMES,
+    MIN_KNOWN_SHARE,
+    Basis,
+    Distribution,
+    Features,
+    jensen_shannon,
+)
 from sonara.services.timemachine import history, items
 from sonara.services.timemachine.history import HistoryScope, RecordingRow
 from sonara.services.timemachine.periods import Period
@@ -57,6 +61,7 @@ __all__ = [
     "DISTRIBUTIONS",
     "ESTIMATED",
     "FEATURE_NAMES",
+    "MIN_KNOWN_SHARE",
     "NO_VERSION",
     "QUALITY_SINCE",
     "SCALARS",
@@ -84,7 +89,6 @@ __all__ = [
     "range_period",
 ]
 
-Basis = Literal["measured", "estimated", "inferred"]
 
 # What a comparison can show (decisions §9.2). ``frequency``, ``artist_diversity`` and ``discovery_rate`` are scalars;
 # ``recordings`` are resolved items; ``audio_features`` are averages; the rest are distributions.
@@ -97,303 +101,12 @@ ESTIMATED = frozenset({"moods", "audio_features"})
 BASIS: dict[str, Basis] = {
     d: ("estimated" if d in ESTIMATED else "measured") for d in (*DIMENSIONS, "release_types")
 }
-FEATURE_NAMES = ("bpm", "energy", "danceability", "loudness_lufs")
-NO_VERSION = "none"  # the version-type value of recordings without one
 # Sonara 1.8.0 (Phase 36) started recording what each play delivered (``listening_events.delivered``): earlier plays
 # can't have it, so quality reads never look before this day (and stay bounded).
 QUALITY_SINCE = date(2026, 12, 5)
-_RELEASE_TYPE_LABELS = {"ep": "EP", "lp": "LP"}
-
-
-# --- catalog facts --------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class TrackFacts:
-    """What the catalog says about one library track. ``year`` is the release year as ``metadata.eras.era_year``
-    gives it (the original year of a reissue first); ``release_date`` is a full date only when the album has one
-    in that year (not a reissue's); ``features`` = (bpm, energy, danceability, loudness_lufs) of
-    its primary file, analyzed (estimates)."""
-
-    track_id: uuid.UUID
-    artists: tuple[uuid.UUID, ...] = ()
-    album_id: uuid.UUID | None = None
-    genres: tuple[uuid.UUID, ...] = ()
-    year: int | None = None
-    release_date: date | None = None
-    version_types: tuple[str, ...] = ()
-    release_type: str | None = None
-    languages: tuple[str, ...] = ()
-    moods: tuple[uuid.UUID, ...] = ()
-    features: tuple[float | None, ...] | None = None
-
-    @property
-    def decade(self) -> str | None:
-        return f"{self.year // 10 * 10}s" if self.year else None
-
-    def released_by(self) -> date | None:
-        """The latest day it can have been released (a year alone means the year's last day); None when undated."""
-        if self.release_date is not None:
-            return self.release_date
-        return date(self.year, 12, 31) if self.year else None
-
-    def released_from(self) -> date | None:
-        """The earliest day it can have been released (a year alone means the year's first day)."""
-        if self.release_date is not None:
-            return self.release_date
-        return date(self.year, 1, 1) if self.year else None
-
-    def values(self, dimension: str) -> list[str]:
-        """Its values for a distribution dimension (empty when unknown)."""
-        if dimension == "artists":
-            return [str(a) for a in self.artists]
-        if dimension == "genres":
-            return [str(g) for g in self.genres]
-        if dimension == "albums":
-            return [str(self.album_id)] if self.album_id else []
-        if dimension == "decades":
-            return [self.decade] if self.decade else []
-        if dimension == "version_types":
-            return list(self.version_types) or [NO_VERSION]
-        if dimension == "release_types":
-            return [self.release_type] if self.release_type else []
-        if dimension == "languages":
-            return list(self.languages)
-        if dimension == "moods":
-            return [str(m) for m in self.moods]
-        return []
-
-
-class Catalog:
-    """Catalog facts and labels of library tracks, each loaded once: share one across the windows of an era analysis
-    or the periods of a comparison. Facts aren't filtered (callers decide visibility with ``history.visible_rows``)."""
-
-    CHUNK = 5000
-
-    def __init__(self, db: Session) -> None:
-        self.db = db
-        self._facts: dict[uuid.UUID, TrackFacts] = {}
-        self._labels: dict[tuple[str, str], str | None] = {}
-
-    def facts(self, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, TrackFacts]:
-        """Facts of these tracks (tracks that no longer exist are left out)."""
-        wanted = list(dict.fromkeys(track_ids))
-        missing = [t for t in wanted if t not in self._facts]
-        for start in range(0, len(missing), self.CHUNK):
-            self._load(missing[start : start + self.CHUNK])
-        return {t: self._facts[t] for t in wanted if t in self._facts}
-
-    def _load(self, ids: list[uuid.UUID]) -> None:
-        from sonara.services.metadata import categories
-        from sonara.services.metadata.eras import era_year
-        from sonara.services.versions import service as versions
-
-        db = self.db
-        table = Track.__table__
-        scope = select(table.c.id).where(in_values(table.c.id, ids))
-        base = db.execute(
-            select(Track.id, Track.album_id, era_year(Album), Album.release_date, Album.album_type,
-                   Album.musicbrainz_release_group_id, Album.release_group_id,
-                   Track.primary_audio_file_id)
-            .select_from(Track).outerjoin(Album, Album.id == Track.album_id).where(in_values(Track.id, ids))
-        ).all()  # fmt: skip
-        if not base:
-            return
-        artists: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-        credited = statistics.credited_artists(scope)
-        for track_id, artist_id in db.execute(select(credited.c.track_id, credited.c.artist_id).distinct()):
-            artists[track_id].add(artist_id)
-        genres: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-        effective = statistics.effective_genres(scope)
-        for track_id, genre_id in db.execute(select(effective.c.track_id, effective.c.genre_id)):
-            genres[track_id].add(genre_id)
-        languages: dict[uuid.UUID, set[str]] = defaultdict(set)
-        for track_id, language in db.execute(select(TrackLanguage.track_id, TrackLanguage.language)
-                                             .where(in_values(TrackLanguage.track_id, ids),
-                                                    TrackLanguage.status == "known")):  # fmt: skip
-            languages[track_id].add(language.lower())
-        version_types = versions.active_types(db, ids)
-        moods = categories.effective_moods(db, ids)
-        files = [r[7] for r in base if r[7] is not None]
-        features: dict[uuid.UUID, tuple[float | None, ...]] = {}
-        if files:
-            for audio_file_id, *values in db.execute(
-                select(AudioFeatures.audio_file_id, AudioFeatures.bpm, AudioFeatures.energy,
-                       AudioFeatures.danceability, AudioFeatures.loudness_lufs)
-                .where(in_values(AudioFeatures.audio_file_id, files), AudioFeatures.status == "ok")
-            ):  # fmt: skip
-                if any(v is not None for v in values):
-                    features[audio_file_id] = tuple(values)
-        for track_id, album_id, year, release_date, album_type, mb_group, group_id, file_id in base:
-            full = (
-                release_date if release_date is not None and year and int(year) == release_date.year else None
-            )
-            typed = album_type if album_type and (album_type != "album" or mb_group or group_id) else None
-            self._facts[track_id] = TrackFacts(
-                track_id=track_id, artists=tuple(sorted(artists.get(track_id, ()), key=str)), album_id=album_id,
-                genres=tuple(sorted(genres.get(track_id, ()), key=str)), year=int(year) if year else None,
-                release_date=full, version_types=tuple(version_types.get(track_id, ())), release_type=typed,
-                languages=tuple(sorted(languages.get(track_id, ()))),
-                moods=tuple(sorted(moods.get(track_id, ()), key=str)),
-                features=features.get(file_id) if file_id is not None else None,
-            )  # fmt: skip
-
-    def labels(self, dimension: str, keys: Iterable[str]) -> dict[str, str | None]:
-        """Display names of distribution values (artist and genre names, album titles, …), loaded once."""
-        wanted = [k for k in dict.fromkeys(keys) if (dimension, k) not in self._labels]
-        if wanted:
-            for key, label in _load_labels(self.db, dimension, wanted).items():
-                self._labels[(dimension, key)] = label
-        return {k: self._labels.get((dimension, k)) for k in keys}
-
-
-def _uuids(keys: Sequence[str]) -> list[uuid.UUID]:
-    out = []
-    for k in keys:
-        try:
-            out.append(uuid.UUID(k))
-        except ValueError:
-            continue
-    return out
-
-
-def _load_labels(db: Session, dimension: str, keys: list[str]) -> dict[str, str | None]:
-    from sonara.services.videos.captions import label_for
-
-    models: dict[str, tuple[Any, Any]] = {"artists": (Artist.id, Artist.name), "genres": (Genre.id, Genre.name),
-                                          "albums": (Album.id, Album.title), "moods": (Mood.id, Mood.name)}  # fmt: skip
-    if dimension in models:
-        id_col, name_col = models[dimension]
-        ids = _uuids(keys)
-        found = (
-            {str(i): n for i, n in db.execute(select(id_col, name_col).where(in_values(id_col, ids)))}
-            if ids
-            else {}
-        )
-        return {k: found.get(k) for k in keys}
-    if dimension == "version_types":
-        from sonara.services.versions import service as versions
-
-        names = {slug: t.name for slug, t in versions.types_map(db).items()}
-        return {k: "No version type" if k == NO_VERSION else names.get(k, k) for k in keys}
-    if dimension == "languages":
-        return {k: label_for(k) for k in keys}
-    if dimension == "release_types":
-        return {k: _RELEASE_TYPE_LABELS.get(k, k.replace("_", " ").capitalize()) for k in keys}
-    if dimension == "quality":
-        return {k: _quality_label(k) for k in keys}
-    return {k: k for k in keys}  # decades
-
-
-def _quality_label(key: str) -> str:
-    if key == "original:lossless":
-        return "Original file, lossless"
-    if key == "original:lossy":
-        return "Original file, lossy"
-    if key.startswith("original"):
-        return "Original file"
-    return f"Converted ({key})"
 
 
 # --- distributions, features, profiles ------------------------------------------------------------------------------
-
-
-@dataclass
-class Distribution:
-    """Plays over the values of one dimension. ``counts``: plays per value (a play counts for each value of its
-    recording); ``plays``: the plays this distribution is about (the period's visible library plays; for
-    ``quality`` its counted plays since 1.8.0); ``known``: those with at least one known value; ``labels``: display
-    names filled for the values shown."""
-
-    dimension: str
-    counts: dict[str, int] = field(default_factory=dict)
-    plays: int = 0
-    known: int = 0
-    labels: dict[str, str | None] = field(default_factory=dict)
-
-    @property
-    def basis(self) -> Basis:
-        return BASIS.get(self.dimension, "measured")
-
-    @property
-    def total(self) -> int:
-        return sum(self.counts.values())
-
-    @property
-    def coverage(self) -> float | None:
-        """The share of :attr:`plays` with a known value (None without plays)."""
-        return round(self.known / self.plays, 4) if self.plays else None
-
-    @property
-    def diversity(self) -> float | None:
-        return statistics.diversity(list(self.counts.values()))
-
-    def shares(self) -> dict[str, float]:
-        total = self.total
-        return {k: v / total for k, v in self.counts.items()} if total else {}
-
-    def top(self, n: int | None = None) -> list[tuple[str, int, float]]:
-        """``(value, plays, share)`` by plays (ties by value)."""
-        total = self.total
-        ranked = sorted(self.counts.items(), key=lambda kv: (-kv[1], kv[0]))
-        chosen = ranked if n is None else ranked[:n]
-        return [(k, v, v / total if total else 0.0) for k, v in chosen]
-
-    def add(self, other: Distribution) -> None:
-        for k, v in other.counts.items():
-            self.counts[k] = self.counts.get(k, 0) + v
-        self.plays += other.plays
-        self.known += other.known
-        self.labels.update(other.labels)
-
-    def out(self, *, top: int | None = 10, days: int | None = None) -> dict[str, Any]:
-        """``{dimension, basis, plays, known, coverage, diversity, values, items: [{key, label, plays, share,
-        per_day}]}`` (``per_day`` over ``days`` when given)."""
-        return {"dimension": self.dimension, "basis": self.basis, "plays": self.plays, "known": self.known,
-                "coverage": self.coverage, "diversity": self.diversity, "values": len(self.counts),
-                "items": [{"key": k, "label": self.labels.get(k), "plays": v, "share": round(s, 4),
-                           "per_day": round(v / days, 4) if days else None} for k, v, s in self.top(top)]}  # fmt: skip
-
-
-@dataclass
-class Features:
-    """Audio features averaged over plays (estimates from analysis): per feature the play-weighted sum and the plays
-    behind it; ``known`` plays had an analyzed recording out of ``plays``."""
-
-    sums: dict[str, float] = field(default_factory=dict)
-    weights: dict[str, int] = field(default_factory=dict)
-    plays: int = 0
-    known: int = 0
-
-    def add_track(self, values: tuple[float | None, ...] | None, plays: int) -> None:
-        self.plays += plays
-        if not values:
-            return
-        self.known += plays
-        for name, value in zip(FEATURE_NAMES, values, strict=False):
-            if value is not None:
-                self.sums[name] = self.sums.get(name, 0.0) + float(value) * plays
-                self.weights[name] = self.weights.get(name, 0) + plays
-
-    def add(self, other: Features) -> None:
-        for name, value in other.sums.items():
-            self.sums[name] = self.sums.get(name, 0.0) + value
-            self.weights[name] = self.weights.get(name, 0) + other.weights.get(name, 0)
-        self.plays += other.plays
-        self.known += other.known
-
-    def value(self, name: str) -> float | None:
-        weight = self.weights.get(name, 0)
-        return self.sums[name] / weight if weight else None
-
-    @property
-    def coverage(self) -> float | None:
-        return round(self.known / self.plays, 4) if self.plays else None
-
-    def out(self) -> dict[str, Any]:
-        return {"basis": "estimated", **{n: (round(v, 3) if (v := self.value(n)) is not None else None)
-                                         for n in FEATURE_NAMES},
-                "plays": self.plays, "known": self.known, "coverage": self.coverage}  # fmt: skip
 
 
 @dataclass
@@ -614,7 +327,7 @@ GROUP BY 1, 2""")  # noqa: S608 - fixed SQL, values are bound
                 str(lossless).lower(), "original"
             )
         dist.counts[key] = dist.counts.get(key, 0) + n
-    dist.labels = {k: _quality_label(k) for k in dist.counts}
+    dist.labels = {k: quality_label(k) for k in dist.counts}
     return dist
 
 
@@ -653,23 +366,6 @@ def merge(profiles: Sequence[PeriodProfile]) -> PeriodProfile:
 # --- distances (listening eras) -------------------------------------------------------------------------------------
 
 
-def jensen_shannon(p: Mapping[str, float], q: Mapping[str, float]) -> float:
-    """Jensen-Shannon divergence (base 2, 0 = the same, 1 = nothing in common) of two distributions given as
-    weights per value (normalized here)."""
-    sp, sq = sum(p.values()), sum(q.values())
-    if sp <= 0 or sq <= 0:
-        return 0.0 if sp <= 0 and sq <= 0 else 1.0
-    total = 0.0
-    for key in set(p) | set(q):
-        a, b = p.get(key, 0.0) / sp, q.get(key, 0.0) / sq
-        m = (a + b) / 2
-        if a > 0:
-            total += 0.5 * a * math.log2(a / m)
-        if b > 0:
-            total += 0.5 * b * math.log2(b / m)
-    return max(0.0, min(1.0, total))
-
-
 # The era signals (registry.ERA_SIGNALS) and how much each weighs in a change score.
 SIGNAL_DIMENSIONS = {"top_artists": "artists", "genres": "genres", "release_decades": "decades",
                      "version_types": "version_types", "release_types": "release_types", "languages": "languages",
@@ -677,7 +373,6 @@ SIGNAL_DIMENSIONS = {"top_artists": "artists", "genres": "genres", "release_deca
 WEIGHTS: dict[str, float] = {"top_artists": 0.2, "genres": 0.3, "release_decades": 0.1, "version_types": 0.1,
                              "release_types": 0.05, "languages": 0.05, "repeat_share": 0.04, "discovery_rate": 0.04,
                              "intensity": 0.02, "artist_diversity": 0.04, "moods": 0.03, "audio_features": 0.03}  # fmt: skip
-MIN_KNOWN_SHARE = 0.2  # a distribution known for fewer of the plays than this isn't compared
 
 
 @dataclass(frozen=True)

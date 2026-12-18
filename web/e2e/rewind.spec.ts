@@ -138,6 +138,77 @@ test.describe("rewind", () => {
     await expect(page.getByText("That isn’t a period Rewind can show")).toBeVisible();
   });
 
+  test("a Rewind of one artist is chosen on the period's page, and one counted before 1.15 can be counted again", async ({ page }) => {
+    const artist = (await get<{ items: { id: string; name: string }[] }>(page, "/artists?limit=1")).items[0];
+    const track = (await get<{ items: { id: string; title: string }[] }>(page, "/tracks?limit=1&sort=title")).items[0];
+    const snap = { id: track.id, title: track.title, artists: [artist.name], album: null, album_id: null, artwork_id: null, year: 2020 };
+    const whole = {
+      version: 2,
+      kind: "year",
+      period: { key: "2025", start: null, end: null, first_day: "2025-01-01", last_day: "2025-12-31", days: 365, tz: "Europe/Berlin" },
+      totals: { listening_ms: 7_200_000, plays: 40, completed: 30, skips: 2, tracks: 8, artists: 3, albums: 2, active_days: 6 },
+      available: true,
+      cards: [{ type: "listening_time", minutes: 120, hours: 2, previous_minutes: 60 }],
+      personality: null,
+      personality_hidden: false,
+      finalized: true,
+      stored: true,
+      generated_at: "2026-01-01T06:00:00Z",
+      scope: null,
+      compared_with: { first_day: "2024-01-01", last_day: "2024-12-31", same_part: false },
+      counted_before: "1.15",
+    };
+    const about = {
+      ...whole,
+      version: 3,
+      totals: { ...whole.totals, listening_ms: 3_600_000, plays: 18, artists: 1 },
+      cards: [
+        { type: "listening_time", minutes: 60, hours: 1, previous_minutes: null },
+        { type: "share_of_listening", name: artist.name, plays: 18, of_plays: 40, share: 0.45, place: 1, among: 3 },
+        { type: "first_listen", track: snap, date: "2023-06-01", in_period: false },
+      ],
+      scope: { kind: "artist", id: artist.id, name: artist.name, artwork_id: null },
+      compared_with: null,
+      counted_before: null,
+    };
+    let regenerated = 0;
+    await page.route(/\/api\/v1\/rewind\/2025(\?.*)?$/, (route) => json(route, new URL(route.request().url()).searchParams.get("scope") === `artist:${artist.id}` ? about : whole));
+    await page.route(/\/api\/v1\/rewind\/2025\/playlists(\?.*)?$/, (route) => json(route, { items: [], frozen: true }));
+    await page.route(/\/api\/v1\/rewind\/2025\/regenerate(\?.*)?$/, (route) => {
+      regenerated += 1;
+      return json(route, { ...whole, version: 3, counted_before: null });
+    });
+    await page.goto("/rewind/2025");
+    const notice = page.getByTestId("rewind-counted-before");
+    await expect(notice).toContainText("Counted before Sonara 1.15.");
+    await notice.getByRole("button", { name: "Count it again" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Regenerate" }).click();
+    await expect(notice).toHaveCount(0);
+    expect(regenerated).toBe(1);
+    await expect(page.getByTestId("rewind-compared-with")).toContainText("2024");
+
+    const chooser = page.getByTestId("rewind-scope");
+    await chooser.getByTestId("rewind-scope-kind").click();
+    await page.getByRole("option", { name: "One artist" }).click();
+    await chooser.getByRole("button", { name: /^Artist/ }).click();
+    await page.getByLabel("Search: Artist").fill(artist.name);
+    await page.getByRole("option", { name: artist.name }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/rewind/2025\\?about=artist(:|%3A)${artist.id}$`));
+    await expect(page.getByRole("heading", { level: 1, name: `${artist.name}, 2025` })).toBeVisible();
+    await expect(page.getByTestId("rewind-dot")).toHaveCount(3);
+    await page.getByTestId("rewind-next").click();
+    await expect(page.getByTestId("rewind-slide")).toContainText("45%");
+    // playlists and the quiz are about all listening
+    await expect(page.getByTestId("rewind-playlists")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Quiz" })).toHaveCount(0);
+    const download = page.waitForEvent("download");
+    await page.getByTestId("rewind-share-download").click();
+    expect((await download).suggestedFilename()).toMatch(/^sonara-rewind-2025-.+\.png$/);
+    await chooser.getByTestId("rewind-scope-kind").click();
+    await page.getByRole("option", { name: "All your listening" }).click();
+    await expect(page).toHaveURL(/\/rewind\/2025$/);
+  });
+
   test("a quiz: the real server says when there isn't enough music, and a full round plays clips, scores and finishes", async ({ page }) => {
     // The stack's small library: the real answer.
     await page.goto("/rewind/quiz");

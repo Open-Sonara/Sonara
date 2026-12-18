@@ -4,8 +4,8 @@ their snapshots and entries, approved substitutions, personal content (life chap
 images), exclusions, in-instance shares and the notification ledger.
 
 Listening history itself stays in ``listening_events`` and ``imported_play_statistics``; everything here is derived
-from it or written by the person. Rollups (``timemachine_days``, ``timemachine_months``) can be thrown away and rebuilt
-at any time, so they keep track and external recording ids without foreign keys: readers treat a missing track as
+from it or written by the person. Rollups (``timemachine_days``, ``timemachine_months``, ``listening_hours``,
+``listening_sessions``; Statistics, Rewind and Insights read them too) can be thrown away and rebuilt at any time, so they keep track and external recording ids without foreign keys: readers treat a missing track as
 unavailable. Every table belongs to one person (``user_id`` cascades) except ``timemachine_mix_entries``, which belongs
 to its snapshot, and system jobs (``timemachine_jobs.user_id`` null). The vocabularies below are the source of truth
 for services (``services/timemachine/registry.py`` re-exports them); migration 0089 keeps frozen copies.
@@ -155,6 +155,20 @@ class TimeMachineDay(Base):
     unmatched: Mapped[int] = _count()  # events without a library track
     first_at: Mapped[datetime] = mapped_column(nullable=False)  # first and last event (counted or not)
     last_at: Mapped[datetime] = mapped_column(nullable=False)
+    # Phase 43 (migration 0104)
+    known_outcome: Mapped[int] = _count()  # starts whose end and length are known (a skip rate's denominator)
+    known_plays: Mapped[int] = _count()  # counted ones among them (a completion rate's denominator)
+    wall_ms: Mapped[int] = _big()  # time at the clock, of the ``wall_events`` events that recorded it
+    wall_events: Mapped[int] = _count()
+    covered_ms: Mapped[int] = (
+        _big()
+    )  # distinct parts heard, of the ``covered_events`` events that recorded it
+    covered_events: Mapped[int] = _count()
+    equivalent_milli: Mapped[int] = (
+        _big()
+    )  # their share of the track each, added up, in thousandths of a full play
+    unknown_plays: Mapped[int] = _count()  # plays whose source gave no listening time
+    estimate_ms: Mapped[int] = _big()  # the lengths of their tracks (an estimate, never in ``listened_ms``)
 
 
 class TimeMachineMonth(Base):
@@ -180,6 +194,16 @@ class TimeMachineMonth(Base):
     skipped: Mapped[int] = _count()
     first_at: Mapped[datetime | None]  # first and last counted play (null when only uncounted events)
     last_at: Mapped[datetime | None]
+    # Phase 43 (migration 0104)
+    completed: Mapped[int] = _count()
+    day_mask: Mapped[int] = _count()  # bit n set: a counted play on day n + 1 of the month
+    known_outcome: Mapped[int] = _count()  # as in TimeMachineDay
+    known_plays: Mapped[int] = _count()
+    wall_ms: Mapped[int] = _big()
+    wall_events: Mapped[int] = _count()
+    covered_ms: Mapped[int] = _big()
+    covered_events: Mapped[int] = _count()
+    equivalent_milli: Mapped[int] = _big()
 
     __table_args__ = (
         Index("ix_timemachine_months_user_recording", "user_id", "recording_key"),
@@ -192,11 +216,81 @@ class TimeMachineMonth(Base):
     )
 
 
+class ListeningHour(Base):
+    """Phase 43 (migration 0104): per person, local day, hour and what the play says about itself: counts of listening
+    events. ``hour`` is -1 for plays known only to the day. ``client_key`` is ``d:<device id>``, ``l:<label>`` or
+    ``c:<client>``; ``quality`` ``lossless``, ``lossy`` or ``transcoded``; ``""`` wherever it wasn't recorded. Built
+    and rebuilt with the month's other rollups."""
+
+    __tablename__ = "listening_hours"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    hour: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    source_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    client_key: Mapped[str] = mapped_column(String(130), primary_key=True, server_default="")
+    context_type: Mapped[str] = mapped_column(String(16), primary_key=True, server_default="")
+    source_kind: Mapped[str] = mapped_column(String(24), primary_key=True, server_default="")
+    quality: Mapped[str] = mapped_column(String(12), primary_key=True, server_default="")
+    network: Mapped[str] = mapped_column(String(8), primary_key=True, server_default="")
+    events: Mapped[int] = _count()
+    plays: Mapped[int] = _count()
+    listened_ms: Mapped[int] = _big()
+    unknown_duration: Mapped[int] = _count()
+    completed: Mapped[int] = _count()
+    skipped: Mapped[int] = _count()
+    minute_precision: Mapped[int] = _count()
+    unmatched: Mapped[int] = _count()
+    known_outcome: Mapped[int] = _count()
+    known_plays: Mapped[int] = _count()
+    wall_ms: Mapped[int] = _big()
+    wall_events: Mapped[int] = _count()
+    covered_ms: Mapped[int] = _big()
+    covered_events: Mapped[int] = _count()
+    equivalent_milli: Mapped[int] = _big()
+    unknown_plays: Mapped[int] = _count()
+    estimate_ms: Mapped[int] = _big()
+
+    __table_args__ = (CheckConstraint("hour BETWEEN -1 AND 23", name="hour"),)
+
+
+class ListeningSession(Base):
+    """Phase 43 (migration 0104): a reconstructed listening session (``services/timemachine/sessions.py``): plays of one
+    source and client with at most ``gap_min`` minutes between them, on the local day of its first event. Stored for
+    the days before ``timemachine_state.sessions_through``; later ones are put together when they're read."""
+
+    __tablename__ = "listening_sessions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    first_event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(nullable=False)
+    ended_at: Mapped[datetime] = mapped_column(nullable=False)
+    source_key: Mapped[str] = mapped_column(String(40), nullable=False)
+    client_key: Mapped[str] = mapped_column(String(130), nullable=False, server_default="")
+    gap_min: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    events: Mapped[int] = _count()
+    plays: Mapped[int] = _count()
+    listened_ms: Mapped[int] = _big()
+    unknown_duration: Mapped[int] = _count()
+    completed: Mapped[int] = _count()
+    skipped: Mapped[int] = _count()
+    minute_precision: Mapped[int] = _count()
+    known_outcome: Mapped[int] = _count()
+    known_plays: Mapped[int] = _count()
+    tracks: Mapped[int] = _count()  # distinct recordings, played or only started
+    truncated: Mapped[bool] = _false()  # it goes on beyond the longest a session is shown
+
+    __table_args__ = (Index("ix_listening_sessions_user_day", "user_id", "day"),)
+
+
 class TimeMachineState(Timestamps, Base):
-    """One row per person who used Time Machine: the time zone and algorithm the rollups were built with, the
-    watermark (months before ``complete_through`` are aggregated unless dirty), ``data_version`` (bumped on every
-    rebuilt month; part of every cache key), the coverage summary, history-collection pauses recorded from 1.13 and
-    the local date of the last daily run."""
+    """One row per person with listening history (from Phase 43 on whether they use Time Machine or not): the time zone
+    and algorithm the rollups were built with, the watermark (months before ``complete_through`` are aggregated unless
+    dirty), ``data_version`` (bumped on every rebuilt month; part of every cache key), the coverage summary,
+    history-collection pauses recorded from 1.13 and the local date of the last daily run. Stored sessions were split
+    with ``session_gap_min`` and began before ``sessions_through`` (null: none). ``followed_version``: the data version Time
+    Machine's own computations (milestones, forgotten favorites, eras) were last told about."""
 
     __tablename__ = "timemachine_state"
 
@@ -210,6 +304,9 @@ class TimeMachineState(Timestamps, Base):
     pauses: Mapped[list[dict[str, Any]]] = _jsonb("'[]'::jsonb")
     last_built_at: Mapped[datetime | None]
     last_daily_on: Mapped[date | None] = mapped_column(Date)
+    session_gap_min: Mapped[int | None] = mapped_column(SmallInteger)
+    sessions_through: Mapped[date | None] = mapped_column(Date)
+    followed_version: Mapped[int | None] = mapped_column(BigInteger)
 
     __table_args__ = (CheckConstraint(_in("status", STATE_STATUSES), name="status"),)
 

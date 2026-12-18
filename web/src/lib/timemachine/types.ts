@@ -244,7 +244,8 @@ export interface PeriodStatistics {
   };
   top: { recordings: TimeMachineItem[]; artists: RankedEntity[]; albums: RankedEntity[]; genres: RankedEntity[]; genre_diversity: number | null };
   discoveries: number;
-  busiest_day: { day: LocalDay; plays: number } | null;
+  /** The day with the most listening time (`listened_ms`, since 1.15). */
+  busiest_day: { day: LocalDay; plays: number; listened_ms?: number } | null;
   hidden: number;
   warnings: TimeMachineWarning[];
 }
