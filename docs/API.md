@@ -1187,11 +1187,12 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **Public profile** (signed-in sessions only)
 - `GET /me/public-profile` → `{ handle, now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_until, private_session }`. Everything is off by default; explicit tracks are hidden by default.
-- `PUT /me/public-profile` body (any subset; the read-only `private_until` and `private_session` are ignored, so a GET response can be sent back) `{ handle (3–32 of a-z 0-9 - _, starting with a letter or digit), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Sonara remembers when your private sessions were (from 1.14 on), only to keep plays started in them out of Blends unless you allow them there. Handles are unique (case-insensitive) and never default to the login name.
+- `PUT /me/public-profile` body (any subset; the read-only `private_until` and `private_session` are ignored, so a GET response can be sent back) `{ handle (3–32 of a-z 0-9 - _, starting with a letter or digit), now_playing, history, statistics, hide_explicit, hidden_artist_ids, hidden_playlist_ids, private_minutes (start a private listening session; 0 ends it) }`. Sonara remembers when your private sessions were (from 1.14 on), only to keep plays started in them out of Blends unless you allow them there, and out of everything others see (Phase 43). Handles are unique (case-insensitive) and never default to the login name.
 
 **Public endpoints** (no sign-in; 240 requests per minute per address; `404` unless shared)
 - `GET /public/users/{handle}/now-playing` → Now Playing without device, volume or links into the app; explicit tracks (unless allowed), hidden artists and private sessions show as not playing.
-- `GET /public/users/{handle}/recently-played?limit=` (needs `history`), `GET /public/users/{handle}/statistics` (needs `statistics`; 30-day totals, top five tracks and artists), `GET /public/users/{handle}/now-playing.svg`.
+- `GET /public/users/{handle}/recently-played?limit=` (needs `history`), `GET /public/users/{handle}/now-playing.svg`. Plays started in a private session that is over are in neither.
+- `GET /public/users/{handle}/statistics` → `{ range (30d), minutes, plays, artists, tracks, top_tracks, top_artists (five of each), insights }`. The fields before `insights` need `statistics` and are null without it. Plays of private sessions, hidden artists and playlists and (when they are hidden) explicit tracks are in no number, the totals included. `insights` is the page of the public [Insights profile](#sharing-public-pages-and-achievements): `{ name, statistics: [PublicStatistic] }`, null while that isn't public. A handle with only one of the two works too.
 - `GET /public/artwork/{id}?sig=&size=` — artwork from public responses; links are signed with the server's key.
 
 **Widgets**
@@ -5663,8 +5664,105 @@ Sonara Migration imports it again, here or on another server (source type `sonar
 
 ### Sharing, public pages and achievements
 
-<!-- Builder IF: `insights_sharing`, `insights_public`. -->
-Not built yet.
+Cards, shares, links, the public profile, cards on other websites and achievements. Looking needs `library.stream`; making anything others see needs `insights.use`, and demo guests can't (403 `demo_restricted`). Everything is the person's own: an id of somebody else's is a 404, also for administrators. API keys read `GET /insights/achievements` and nothing else here.
+
+**What others see** is counted on its own, never copied from the owner's pages: without plays of private sessions (also one that is running), of artists and playlists the person hides and of explicit tracks when they hide those (Settings > Privacy), without recordings that aren't in the library, and without imported history unless it is included. These plays are in no sum, no share, no day and no count, so no two numbers give away that something is left out, and nothing for others says so. Previews tell the person in `hidden` (`left_out` for the profile): sentences to show beside them.
+
+**Who can see what is shared**, looked at again at every request: nothing is there any more when the owner stops sharing it, when it ends, when they turn Insights off or lose `insights.use`. Frozen content (shares, snapshots) also closes when they hide something now that they didn't hide when it was made: its `state` is `outdated`, and they can share it again. Deleting listening history takes back what was frozen from that time.
+
+#### Cards
+
+A card is asked for with **`CardAsk`** = `{ kind, period (preset or { from, to }; last_month), limit (5; 1–10, for rankings), unit (plays | listened_ms: what a favorite or a ranking goes by), hide (true: without what the person hides from others), include_imported (null: as in Statistics for a card with `hide: false`, otherwise not), subject_id }`. `subject_id` names the achievement or the Blend of a card about one, and only there.
+
+| `kind` | Shows | For others |
+|---|---|---|
+| `favorite_track`, `favorite_artist` | the most played one | yes |
+| `top_tracks`, `top_artists` | up to ten | yes |
+| `listening_time` | time, plays, tracks, artists, and the course of it | yes |
+| `genres`, `heatmap` | parts of the whole; days of the week and hours | yes, from 28 days on |
+| `discovery` | what was heard for the first time | yes |
+| `taste_profile` | main genres, decade, tempo, mood | yes, from 28 days on |
+| `achievement` | one of them, with its date | those with `outside`; not live and not on other websites |
+| `blend` | a Blend's numbers as it shows them to the person | never: the others didn't agree to it |
+
+For others a card needs 20 plays in its time. When there is nothing to show, `reason` is `no_plays`, `not_enough`, `too_short`, `no_length`, `no_genres`, `no_hours`, `no_before`, `nothing_new`, `no_days` (the delay hides all of it), `gone` or `own_only` (an achievement others can't be shown), and `message` the sentence for it.
+
+**`CardDesign`** = `{ format: story | square | wide, layout: stack | poster, align: left | center, artwork: none | tile | backdrop, colors: { background: [1 to 3 colors], angle, text, accent }, show_period, show_name, show_mark }`. Colors are `#rrggbb`. Where `design` is asked for, send the `ref` of a design, the look itself, or null for the person's usual one. `story` is 1080 by 1920 pixels, `square` 1080 by 1080, `wide` 1200 by 630. A text needs a contrast of 4.5 to 1 and an accent of 3 to 1 with every part of the background: the preview moves a color until it can be read and names it in `changed`; keeping or drawing the unreadable one is a 422 that names a color that would do.
+
+**`CardContent`**, what is drawn: `{ kind, heading, period, name, lead: entry | null, number: { value, label } | null, entries: [{ title, detail, value, picture, part }], facts: [{ value, label }], chart: ChartOut | null, backdrop, notes: [sentence] }`. `picture` and `backdrop` are names in `pictures`, where the covers are as `data:` addresses; `part` (0 to 1) is for a bar. `ChartOut` is a chart as texts and numbers (`kind`, `labels`, `series: [{ label, values, unit, unknown }]`, `previous`, `estimated`, `notes`, …); null in `values` means not known.
+
+- `GET /insights/cards/options` → `{ kinds: [{ key, label, description, about: achievement | blend | null, outside, ranking }], designs: [CardDesignSummary] }`. **`CardDesignSummary`** = `{ ref, name, description, own, is_default, design }`.
+- `POST /insights/cards/preview { card, design }` → `{ content | null, pictures, design, changed, reason, message, first_day, last_day, basis: { plays, listened_ms, imported_plays, unknown_length, coverage, estimated }, hidden, notes }`. `notes`: what to say about its PNG, such as a name in letters no font on the server has. `coverage`: the part of the plays that says what the card is about.
+- `POST /insights/cards/picture?image=png|svg { card, design }` → the file. The header `X-Insights-Notes` has the same notes (a JSON list, percent-encoded) when there are any. 409 `details: { reason: "empty", code }` when there is nothing to show.
+- `POST /insights/cards { card, design, title? }` → 201 **`KeptCard`** = `{ id, kind, title, created_at, origin: user | flow, first_day, last_day, ask, content, basis, design }` and `{ pictures, notes }`: kept as it is now, nothing is counted again. At most 200 (409 `details.reason: limit`). `GET /insights/cards?cursor=&limit=` → `{ items: [KeptCard], next_cursor }`; `GET /insights/cards/{id}`; `GET /insights/cards/{id}.png` and `.svg`; `DELETE` → 204 (what was shared of it stays shared).
+- `GET /insights/cards/designs` → `{ items: [CardDesignSummary] }`. `POST /insights/cards/designs { name, design }`, or `{ file, name? }` with an exported one → 201; at most 50. 422 names the color (`design.colors.text`). `PATCH /insights/cards/designs/{id} { name?, description?, design? }`, `DELETE` → 204, `PUT /insights/cards/designs/default { design_id | null }`, `GET …/{id}/file` → `{ format: "sonara.insights_card", version: 1, name, description, design }`. What was made with a design keeps its look.
+
+Previews and pictures: 60 a minute per person.
+
+#### Shares inside the server
+
+- `POST /insights/shares/preview { kind, … }` → `{ kind, title, content, digest, permissions, left_out: [{ widget, title, code, message }], problems: [sentence], hidden }`: exactly what is stored. `problems`: why it can't be shared.
+
+  | `kind` | Also takes | `content` |
+  |---|---|---|
+  | `report` | `run_id` | `page: { sections: [{ title, widgets: [id] }], widgets: [as in a report's run], as_of, first, last }` |
+  | `dashboard` | `dashboard_id` (as it is now) or `run_id` (one that was kept) | `page` |
+  | `setup` | `dashboard_id` or `report_id` | `setup: { kind: dashboard \| report, name, description, file }`: to use with one's own listening. No numbers, nothing only the owner has |
+  | `card` | `card`, `design` | `card: { content, pictures, design, name }` |
+
+  `left_out` codes: `module`, `personal` (rests on more than plays: recommendations, ratings, taste), `own` (names the owner's devices, playlists or imports), `failed`, and for a setup `stays` (its filter names something only the owner has).
+- `POST /insights/shares { …, title?, user_ids (1 to 20) | role, expires_at? (within a year), digest? }` → 201 **`ShareOut`** = `{ id, kind, title, state: active | outdated | expired | revoked | off, role, people: [{ id, username, display_name }], permissions, created_at, expires_at, revoked_at }`. With the preview's `digest`: 409 `details.reason: changed` when it would be something else by now. 403 `details: { reason: "permissions", missing, people }` when it has numbers about the server that not everybody chosen may see. 409 `empty`, `limit` (200) or `too_large`. Nobody is notified.
+- `GET /insights/shares?cursor=&limit=` → `{ items: [ShareOut], roles: [{ code, name }], next_cursor }`; people come from `GET /people`. `DELETE /insights/shares/{id}` → the share, `revoked`, with its content deleted; a second time takes it off the list (`null`).
+- `GET /insights/shared-with-me` → `{ items: [{ id, kind, title, owner, created_at, expires_at }], next_cursor }`. `GET /insights/shared-with-me/{id}` → the same and `content`. What the reader's account may not see has no name ("Not visible to you") and no picture; filters and links into the owner's numbers aren't there. 404 when it isn't (any more) for them. `GET …/{id}/card.png|svg`: a shared card, drawn for this reader.
+- `POST /insights/shared-with-me/{id}/use { name?, preview? }` → `{ kind, id | null, name, widgets, unmatched, problems }`: makes a shared setup one's own (`insights.use`); `preview` only says what would be different.
+
+#### Links without an account
+
+`/shared#<token>`: the token stands after `#`, so it is in no log and no referrer, and the page sends it in the header `X-Insights-Link`. Only when an administrator allows it (`insights.public_sharing`, off at first).
+
+- `POST /insights/links/preview { kind, mode, delay_days, card?, design?, run_id?, dashboard_id?, include_imported, show_name }` → `{ page: SharedLinkPage, digest, left_out, problems, hidden }`: exactly what a visitor gets.
+
+  | `kind` | `mode` | Shows |
+  |---|---|---|
+  | `card` | `snapshot`: as it is now; `live`: counted once a day | a card |
+  | `report` | `snapshot` | the charts of `run_id` or `dashboard_id` |
+  | `profile` | `live` | the public profile below, also while it is `unlisted` |
+
+  `delay_days` (1; 0 to 365): the last days aren't shown; with 0 a live one is counted once an hour. `show_name`: with the person's display name, never the login name.
+- A report behind a link has charts about listening only. `left_out` says what is missing: `library` and `server` (not about listening), `personal`, `module`, `grouping` (how, where or with what somebody listens), `number`, `diary` (tracks, artists or albums by day; two groupings by day), `too_short` (patterns and shares of less than 28 days), `not_enough` (fewer than 20 plays), `not_drawn`, `failed`.
+- `POST /insights/links { …, label?, expires_at?, digest? }` → 201 `{ link: LinkOut, token, url }`. **The token is shown this once**: only its hash is stored. Without `expires_at` it ends after 30 days, at most after `insights.link_max_days`. 403 `details.reason` (`public_sharing`, `public_server`, `public_person`, `public_history`, `public_permission`, `public_demo`, `public_inactive`): why this person can't make anything public. 409 `changed`, `empty`, `limit` (50 that work).
+- **`LinkOut`** = `{ id, kind, label, mode, delay_days, card (its kind), title (the report's), state: active | outdated | expired | revoked | private (the profile is) | off, created_at, expires_at, revoked_at, last_used_on (a day), uses }`. `GET /insights/links?cursor=&limit=` → `{ items, available, reason, limit, max_days, next_cursor }`; `PATCH /insights/links/{id} { label?, expires_at? }` (409 `ended`); `DELETE` → the link, `revoked`; a second time takes it off the list (`null`).
+
+Previews of shares, links, the profile and embeds, and making them: 30 a minute per person.
+
+#### The public profile
+
+- `GET /insights/profile` → `{ visibility: private | unlisted | public, config, statistics: [{ key, label, description }], handle, available, reason, left_out }`. `unlisted`: only behind a link of kind `profile`. `public`: also at `GET /public/users/{handle}/statistics`; `handle` null: there is no such address until the person chooses a handle (`PUT /me/public-profile`).
+- `config` = `{ period (last_90), delay_days (1), include_imported (false), show_name (false), statistics: { <key>: { on (false), period?, delay_days?, limit (5) } } }`. Keys: the kinds of cards for others except `achievement`, and `achievements` (those that are plain counts, with the month). A Blend's numbers aren't offered.
+- `PUT /insights/profile { visibility, config }` → the same as `GET`. 403 as for links when it is to be anything but `private`.
+- `POST /insights/profile/preview <config>` → `{ name, statistics: [PublicStatistic], left_out, problems }`: the page as others see it, where `message` says why something isn't shown.
+- **`PublicStatistic`** = `{ key, label, content: CardContent | null, pictures, achievements: [{ title, reached: "March 2026" }], through (the last day it counts), message }`.
+
+#### Cards on other websites
+
+- `GET /insights/embeds` → `{ items: [EmbedOut], limit (20) }`. **`EmbedOut`** = `{ id, name, state: active | expired | revoked | off, options: { card, design, delay_days, show_name }, allowed_domains, created_at, expires_at, last_used_on, code }`. `code` = `{ svg, png, page, json, iframe, script, image, markdown }`: addresses and lines to copy. They begin with `SONARA_PUBLIC_URL`; without it with `/api/v1`, so put the server's address before them.
+- `POST /insights/embeds/preview { card, design, delay_days, show_name }` → `{ card: { content, pictures, design, name, through, message }, problems, hidden }`. `POST /insights/embeds { name, options, allowed_domains, expires_at? }` → 201; `PATCH /insights/embeds/{id}` with any of them: what is on other pages changes with it; `DELETE` → the embed, `revoked`, a second time `null`. Without `expires_at` it works until it is taken away.
+- `allowed_domains` (empty: every site) limits who may frame the page and read the JSON. Pictures can't be limited to a site.
+
+#### Achievements
+
+- `GET /insights/achievements?family=&cursor=&limit=` → `{ enabled, ready, items: [{ id, key, family, title, detail, reached_on, value, basis: native | history, seen, subject: { kind, id, label, image } | null, outside, drill }], unseen, families: [{ key, label, description, count }], note, next_cursor }`, the latest first. `enabled` false: turned off in the preferences. `ready` false: they haven't been counted yet. `basis: history`: it rests on imported plays too. `subject` null: a plain count, or not in the library any more. `drill`: opens the plays of that day. `note`: how they differ from Time Machine's milestones, which stay.
+- `POST /insights/achievements/seen { ids | null }` → `{ marked, unseen }`.
+
+Families: `hours` (10, 50, 100, 500, 1,000), `plays` (100, 1,000, 10,000), `artists` (100), `decades` (5), `first_album`, `discography`, `new_genre`, `favorite_again`, `anniversary`. Each is dated by the play that reached it and worked out from the whole history again, so an import can move a date and deleting plays takes one back, without a word. Only what plays of today and yesterday reached is told (`insights.milestone_reached`), never because of an import.
+
+#### Without an account
+
+Under `/public/insights`, 120 requests a minute per address. Whatever is wrong is the same **404**: a wrong, ended or revoked token, sharing that is off, also Insights being off. Answers are never cached by browsers or proxies (`no-store`), name no referrer and aren't for search engines. They hold texts and numbers only: no ids, devices, places or addresses.
+
+- `GET /public/insights/link` (header `X-Insights-Link`) → **`SharedLinkPage`** = `{ kind: profile | card | report, name, through, card | report | profile }`; the other two are null. `card: { content, pictures, design, name }`; `report: { title, period, sections: [{ title, blocks: [{ title, text | null, chart: ChartOut | null }] }] }` (`text` is simple Markdown, never HTML); `profile: { name, statistics: [PublicStatistic] }`.
+- `GET /public/insights/link/card.png|svg`, and `GET /public/insights/link/charts/{n}.png|svg?dark=`: the block number `n` of the report, counted from 0 through all sections. With the same header.
+- `GET /public/insights/embeds/{token}.svg | .png | .html | .js | .json`: a card on another website. Its token is in the address because a picture can't send a header: it opens this card and nothing else, and no Now Playing widget.
 
 ### Automation and modules
 
@@ -5676,6 +5774,7 @@ Not built yet.
 | `action.insights.dashboard_snapshot` Keep a dashboard as it is now | personal, system (*person*) | simulated | `dashboard_id` (`insights_dashboard`), `title`, `keep` (off: the newest 50 stay), `notify`, `wait`, `wait_timeout` → as above with `dashboard_id` |
 | `action.insights.export` Make a file from Insights | personal, system (*person*) | simulated | `source` (`report` with `run_id`, default `{{trigger.run_id}}`; `dashboard` with `dashboard_id`; `history` with `period`, personal workflows only), `format` (pdf, csv, json, jsonl; png and svg with a `widget`; a history as csv, json or jsonl), `widget`, `notify`, `wait`, `wait_timeout` → `export_id`, `status`, `format`, `size_bytes`, `url`. The file is on the person's Exports page; nothing is sent |
 | `action.insights.playlist_from_report` Make a playlist from a report | personal | simulated | `run_id` (default `{{trigger.run_id}}`), `widget` (empty: the first that lists tracks), `playlist_id` (a playlist of theirs to fill again: its tracks are replaced; empty: a new private one each time), `name`, `limit` (1–500, default 100) → `playlist_id`, `created`, `changed`, `added`, `without_file` (tracks this server has no file of: open places), `url`. Also needs `playlists.create`. Fails with `not_ready`, `no_recordings`, `nothing_left` (none the person may see) or `not_fillable` (a playlist that rules, an import or a Blend keep) |
+| `action.insights.card` Make a statistics card | personal | simulated | `kind` (as `GET /insights/cards/options`, also `genre_distribution` and `blend_numbers`), `achievement_id` (default `{{trigger.achievement_id}}`) or `blend_id` for a card about one, `period` (default last month), `design` (`ref` of a design; empty: the person's usual one), `image` (`png`, `svg`: drawn at once, so a step that can't be drawn fails), `notify` → `card_id`, `url`, `size_bytes`. The card is kept on the person's own page, without what they hide from others, and shared with nobody. The newest 100 that workflows made stay. Fails with `empty` when there is nothing to show |
 | `condition.insights.report_number` A number of a report | personal, system | safe | `run_id` (default `{{trigger.run_id}}`), `widget`, `metric`, `measure` (`value`, `change`, `percent`: since the period it is compared with), `operator` (gt, gte, lt, lte, eq), `amount` → port `true`, `false` or `unknown` (the report doesn't have the number: never taken for 0), `result`, `known` |
 
 - **A report's numbers.** Where a workflow has a `run_id` it has `report`: `trigger.report` behind `insights.report_ready`, `nodes.<step>.report` behind a step that made one. `report.<widget>.<metric>` is a widget's total (`report["w-1"].plays` for an id with a dash), with `<metric>_before`, `<metric>_change` (in points for rates and scores), `<metric>_percent`, `rows` (how many rows it lists) and `currency`; the same under `report.widgets`. Also `id`, `report_id`, `title`, `scope`, `status`, `warnings`, `from`, `to`, `currency`, `url`, `finished_at`. What isn't known is `null`, and a comparison with it is never true. Example: `{{nodes.make.report.w1.plays}}`, or in a condition `expr:report.w2.cost_percent` `gt` `20`. A widget's id and the metrics it asks for are in the report's `config.widgets`.

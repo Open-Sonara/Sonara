@@ -15,11 +15,12 @@ import hmac
 import re
 import uuid
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from sonara.core import cache
 from sonara.core.config import get_settings
 from sonara.core.crypto import derive_key
 from sonara.core.errors import NotFound, ValidationFailed
@@ -27,6 +28,9 @@ from sonara.core.timeutil import utcnow
 from sonara.models import Album, Artist, Device, ListeningEvent, PublicProfile, Track, User
 from sonara.services import connect, imported_history, private_sessions
 from sonara.services.library.catalog import role_ids
+
+if TYPE_CHECKING:
+    from sonara.services.timemachine.history import HistoryScope
 
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{2,31}$")
 STALE_AFTER = timedelta(minutes=30)  # a paused state this old counts as stopped
@@ -81,13 +85,22 @@ def update_profile(db: Session, user: User, values: dict[str, Any]) -> PublicPro
 
 
 def by_handle(db: Session, handle: str) -> tuple[User, PublicProfile]:
+    """Who shares something under this name (a public Insights profile counts, Phase 43). The same NotFound for nobody and
+    for nothing shared."""
+    from sonara.services.insights import profile as insights_profile
+
     row = db.scalar(select(PublicProfile).where(func.lower(PublicProfile.handle) == handle.lower()))
     user = db.get(User, row.user_id) if row is not None else None
     if (
         row is None
         or user is None
         or not user.is_active
-        or not (row.now_playing or row.history or row.statistics)
+        or not (
+            row.now_playing
+            or row.history
+            or row.statistics
+            or insights_profile.at_handle(db, user) is not None
+        )
     ):
         raise NotFound("No public profile with that name.")
     return user, row
@@ -209,6 +222,13 @@ def now_playing(db: Session, user: User, *, public: bool, row: PublicProfile | N
     return out
 
 
+def _from_hidden(event: ListeningEvent, playlists: set[str]) -> bool:
+    """Whether a play was started from one of these playlists, also when only the song was queued from it."""
+    return (event.context_type == "playlist" and str(event.context_id) in playlists) or (
+        event.source_kind == "playlist" and event.source_ref in playlists
+    )
+
+
 def recently_played(db: Session, user: User, *, public: bool, row: PublicProfile | None = None,
                     limit: int = 20) -> list[dict[str, Any]]:  # fmt: skip
     if public and (row is None or not row.history or private_session(row)):
@@ -220,7 +240,8 @@ def recently_played(db: Session, user: User, *, public: bool, row: PublicProfile
             ListeningEvent.counted.is_(True),
             ListeningEvent.track_id.is_not(None),
             # what others see is what was played here: imported history never shows publicly (Phase 38)
-            *([imported_history.native_only()] if public else []),
+            # nor does what was played in a private session, also after it (Phase 43)
+            *([imported_history.native_only(), private_sessions.exclude()] if public else []),
         )
         .order_by(ListeningEvent.started_at.desc())
         .limit(limit * 3 if public else limit)
@@ -231,8 +252,7 @@ def recently_played(db: Session, user: User, *, public: bool, row: PublicProfile
         track = db.get(Track, event.track_id) if event.track_id else None
         if track is None:
             continue
-        if public and (_hidden(db, track, row) or (event.context_type == "playlist"
-                                                    and str(event.context_id) in hidden_playlists)):  # fmt: skip
+        if public and (_hidden(db, track, row) or _from_hidden(event, hidden_playlists)):
             continue
         out.append({"played_at": event.started_at.isoformat(), "track": track_json(db, track, public=public)})
         if len(out) >= limit:
@@ -240,24 +260,49 @@ def recently_played(db: Session, user: User, *, public: bool, row: PublicProfile
     return out
 
 
+_STATISTICS = ("range", "minutes", "plays", "artists", "tracks", "top_tracks", "top_artists")
+
+
+def shared_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, Any]:
+    """Everything somebody shares of their statistics: the last thirty days (null when only the other is on) and the page of
+    their public Insights profile (``insights``, null when there is none)."""
+    from sonara.services.insights import profile as insights_profile
+
+    config = insights_profile.at_handle(db, user)
+    if not row.statistics and config is None:
+        raise NotFound("No public statistics.")
+    found = public_statistics(db, user, row) if row.statistics else dict.fromkeys(_STATISTICS)
+    return {**found, "insights": insights_profile.page(db, user, config) if config is not None else None}
+
+
 def public_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, Any]:
-    """Thirty-day listening totals and top artists and tracks (what the user chose to share)."""
-    from sonara.services import statistics as stats
+    """Thirty-day listening totals and top artists and tracks (what the user chose to share), counted without what others
+    don't see (``insights.outside``, Phase 43): private sessions, hidden artists and playlists and explicit tracks are in no
+    number either, or the totals would give away what the lists leave out. Counted once a minute."""
+    from sonara.services.insights import cards, outside, scope
 
     if not row.statistics:
         raise NotFound("No public statistics.")
-    p = stats.period(db, user, range_="30d")
-    totals = stats.totals(db, user, p)
-    tracks = [t for t in (db.get(Track, s.track_id) for s in stats.top_tracks(db, user, p, limit=20)) if t]
-    visible = [t for t in tracks if not _hidden(db, t, row)][:5]
-    hidden_artists = set(row.hidden_artist_ids or [])
-    artists = [a for a in stats.top_artists(db, user, p, limit=20) if a["artist"].id not in hidden_artists][
-        :5
-    ]
+    minute = utcnow().strftime("%Y-%m-%dT%H:%M")
+
+    def count() -> dict[str, Any]:
+        with scope.as_person(db, user):
+            return _thirty_days(db, user, outside.scope_for(db, user))
+
+    return cards.once(cache.key("public-statistics", outside.state(db, user), minute), 60, count)
+
+
+def _thirty_days(db: Session, user: User, seen: HistoryScope) -> dict[str, Any]:
+    from sonara.services import statistics as stats
+
+    read = stats.Reading(db, user, stats.period(db, user, range_="30d"), sc=seen)
+    totals = read.totals()
+    tracks = [t for s in read.top_tracks(limit=5) if (t := db.get(Track, s.track_id)) is not None]
     return {"range": "30d", "minutes": totals["listening_ms"] // 60_000, "plays": totals["plays"],
             "artists": totals["artists"], "tracks": totals["tracks"],
-            "top_tracks": [track_json(db, t, public=True) for t in visible],
-            "top_artists": [{"id": str(a["artist"].id), "name": a["artist"].name, "plays": a["plays"]} for a in artists]}  # fmt: skip
+            "top_tracks": [track_json(db, t, public=True) for t in tracks],
+            "top_artists": [{"id": str(a["artist"].id), "name": a["artist"].name, "plays": a["plays"]}
+                            for a in read.top_artists(limit=5)]}  # fmt: skip
 
 
 def _video_available(db: Session, track_id: uuid.UUID) -> bool:
