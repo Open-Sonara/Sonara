@@ -37,7 +37,7 @@ from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Label
 from sonara.services.insights.query.periods import Grain
 from sonara.services.timemachine import history, keys, sessions, spread
-from sonara.services.timemachine.sessions import PeriodSessions
+from sonara.services.timemachine.sessions import PeriodSessions, SessionTotals
 from sonara.services.timemachine.spread import Axis, Condition
 
 __all__ = ["ALL", "DAILY", "NONE", "Chosen", "Narrowed", "Others", "Reading", "bucket_days", "of"]
@@ -141,11 +141,13 @@ class Reading:
         self.first_day = ctx.first_day
         self.columns = Columns(ctx.db)
         self._seen: dict[uuid.UUID, bool] = {}
+        self._tracks: dict[str, uuid.UUID | None] = {}
         self._played: dict[tuple[date, date], frozenset[uuid.UUID]] = {}
         self._narrowed: dict[tuple[Any, ...], Narrowed] = {}
         self._rows: dict[tuple[Any, ...], tuple[frozenset[str], dict[str, dict[str, int]]]] = {}
         self._events: dict[tuple[date, date], int] = {}
         self._sessions: dict[tuple[date, date], PeriodSessions] = {}
+        self._session_totals: dict[tuple[date, date], SessionTotals] = {}
         self._since: dict[str, date | None] = {}
         self._titles: dict[str, Label] = {}
         self._kept: list[Narrowed] = []
@@ -165,7 +167,7 @@ class Reading:
             whole = self._rows.get((first, last, None, None))
             self._played[(first, last)] = frozenset(
                 spread.played_tracks(self.db, self.sc, first, last) if whole is None
-                else (t for key in whole[1] if (t := keys.track_id(key)) is not None))  # fmt: skip
+                else (t for key in whole[1] if (t := self.track(key)) is not None))  # fmt: skip
         return self._played[(first, last)]
 
     def visible(self, tracks: Iterable[uuid.UUID]) -> frozenset[uuid.UUID]:
@@ -178,8 +180,14 @@ class Reading:
         return frozenset(t for t in tracks if self._seen[t])
 
     def values(self, facet: Facet, tracks: Collection[uuid.UUID]) -> Mapping[uuid.UUID, tuple[str, ...]]:
-        """What the library says about each of these recordings in a dimension (empty: not known)."""
-        return self.columns.of(facet.column, tracks)
+        """What the library says about each of these recordings in a dimension (empty: not known). Others may be in it, too."""
+        return self.columns.read(facet.column, tracks)
+
+    def track(self, key: str) -> uuid.UUID | None:
+        """The library track a recording's key stands for (None: it isn't in the library)."""
+        if key not in self._tracks:
+            self._tracks[key] = keys.track_id(key)
+        return self._tracks[key]
 
     @cached_property
     def devices(self) -> dict[str, tuple[str, str | None]]:
@@ -452,6 +460,9 @@ class Reading:
             else:
                 either = [here if v == "sonara" else spread.negated(here) for v in listed]
                 found = spread.any_of(*either)
+        elif field == "outcome":
+            every = [code for code, _ in facet.dimension.values]
+            found = spread.outcome_in(every if op in ("empty", "not_empty") else listed)
         elif op in ("empty", "not_empty"):
             found = spread.negated(spread.column_in(facet.column, [""]))
         else:
@@ -526,6 +537,12 @@ class Reading:
         if (first, last) not in self._sessions:
             self._sessions[(first, last)] = sessions.rows(self.db, self.sc, first, last)
         return self._sessions[(first, last)]
+
+    def session_totals(self, first: date, last: date) -> SessionTotals:
+        """Those sessions added up, without reading each."""
+        if (first, last) not in self._session_totals:
+            self._session_totals[(first, last)] = sessions.totals(self.db, self.sc, first, last)
+        return self._session_totals[(first, last)]
 
     def since(self, column: str) -> date | None:
         """The first day something was recorded (``spread.first_with``)."""

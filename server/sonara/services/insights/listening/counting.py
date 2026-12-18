@@ -120,7 +120,7 @@ class Count:
                 _add(whole.counts, counts)
                 whole.members.append(key)
             return {(): whole}
-        of = {key: keys.track_id(key) for key in rows}
+        of = {key: self.read.track(key) for key in rows}
         tracks = [t for t in of.values() if t is not None]
         values = [self.read.values(f, tracks) if f.kind == "music" else None for f in self.facets]
         for key, counts in rows.items():
@@ -158,6 +158,8 @@ class Count:
             return spread.list_axis(facet.key)  # type: ignore[arg-type]
         if facet.key == "origin":
             return spread.origin_axis()
+        if facet.key == "outcome":
+            return spread.outcome_axis()
         if facet.key == "device":
             codes += self.read.devices
             return spread.lookup_axis({f"d:{d}": [i] for i, d in enumerate(codes)}, by="client_key")
@@ -182,8 +184,11 @@ class Count:
                    only: Collection[str] | None = None) -> Axis:  # fmt: skip
         numbers: dict[str, int] = {}
         of: dict[uuid.UUID, list[int]] = {}
-        for track, values in self.read.values(facet, tracks).items():
-            of[track] = [numbers.setdefault(v, len(numbers)) for v in values if only is None or v in only]
+        said = self.read.values(facet, tracks)
+        for track in tracks:
+            of[track] = [
+                numbers.setdefault(v, len(numbers)) for v in said[track] if only is None or v in only
+            ]
         codes += numbers
         return spread.lookup_axis(of)
 
@@ -243,7 +248,7 @@ class Count:
             return {ids: sum(rows[key]["plays"] > 0 for key in g.members) for ids, g in groups.items()}
         of = {
             key: track for g in groups.values() for key in g.members
-            if rows[key]["plays"] > 0 and (track := keys.track_id(key)) is not None
+            if rows[key]["plays"] > 0 and (track := self.read.track(key)) is not None
         }  # fmt: skip
         out: dict[Ids, Any] = {}
         if what == "rating":
@@ -274,7 +279,7 @@ class Count:
         if rated:
             played = spread.pairs(self.read.db, self.read.sc, n.first, n.last, axes, tracks=rated, **asked)
             for pair in played:
-                found[pair[:-1]].append(self.ratings[cast(uuid.UUID, keys.track_id(pair[-1]))])
+                found[pair[:-1]].append(self.ratings[cast(uuid.UUID, self.read.track(pair[-1]))])
         return {key: round(fmean(ratings), 2) for key, ratings in found.items()}
 
     # --- the answer ------------------------------------------------------------------------------------------------------
@@ -340,7 +345,7 @@ class Count:
         tracks, others = set(), []
         for group in groups.values():
             for key in group.members:
-                track = keys.track_id(key)
+                track = self.read.track(key)
                 if track is not None:
                     tracks.add(track)
                 else:
@@ -519,7 +524,7 @@ class Count:
     def _plays_by_track(self) -> dict[uuid.UUID, int]:
         rows = self.read.recordings(self.n, self.counters)
         return {t: row["plays"] for key, row in rows.items()
-                if row["plays"] > 0 and (t := keys.track_id(key)) is not None}  # fmt: skip
+                if row["plays"] > 0 and (t := self.read.track(key)) is not None}  # fmt: skip
 
     def _known_plays(self, facet: Facet) -> int:
         values = self.read.values(facet, self._plays_by_track)

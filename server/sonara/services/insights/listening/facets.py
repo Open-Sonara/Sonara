@@ -48,6 +48,8 @@ SOURCES = (("mix", "Mix"), ("radio", "Radio"), ("autoplay", "Autoplay"), ("disco
            ("playlist", "Playlist"), ("import", "Import"), ("library", "Library"), ("history", "History"),
            ("insights", "Insights"), ("other", "Something else"))  # fmt: skip
 QUALITIES = (("lossless", "Lossless"), ("lossy", "Lossy"), ("transcoded", "Converted"))
+OUTCOMES = (("completed", "Heard to the end"), ("partial", "Partly heard"), ("skipped", "Skipped"),
+            ("continued", "Went on elsewhere"))  # fmt: skip
 NETWORKS = (("local", "Local network"), ("remote", "Remote"))
 _PITCHES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -174,6 +176,8 @@ _ALL: tuple[Facet, ...] = (
     Facet(Dimension("network", "Network", "choice", values=NETWORKS), "said", "network"),
     Facet(Dimension("quality", "Delivered quality", "choice", values=QUALITIES,
                     description="How it was sent, not how the file is stored."), "said", "quality"),
+    Facet(Dimension("outcome", "How it ended", "choice", values=OUTCOMES,
+                    description="Skips are starts, not plays. Not known where its end or its length wasn't recorded."), "said", "outcome"),
     Facet(Dimension("import_source", "Imported from", "entity", entity="import_source", overlaps=True), "said", "import_source", False),
     Facet(Dimension("origin", "Where it was played", "choice", values=ORIGINS), "said", "origin"),
 )  # fmt: skip

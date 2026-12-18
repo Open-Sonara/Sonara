@@ -95,6 +95,16 @@ def _week(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def _ended(e: Counted) -> Values:
+    if e.completed:
+        return ("completed",)
+    if e.skipped:
+        return ("skipped",)
+    if e.play.continued_by is not None:
+        return ("continued",)
+    return ("partial",) if e.is_play and e.known else ()
+
+
 TIME: dict[str, Callable[[date], str]] = {
     "day": date.isoformat,
     "week": lambda d: _week(d).isoformat(),
@@ -114,6 +124,7 @@ SAID: dict[str, Callable[[Counted, Music], Values]] = {
     "device_group": lambda e, m: (g,) if (g := m.phones.get(e.client[2:])) else (),
     "quality": lambda e, _m: (e.quality,) if e.quality else (),
     "network": lambda e, _m: (e.network,) if e.network else (),
+    "outcome": lambda e, _m: _ended(e),
     "import_source": lambda e, _m: (e.source,) if e.source != "native" else (),
     "origin": lambda e, _m: ("sonara" if e.source == "native" else "imported",),
 }
@@ -189,7 +200,7 @@ def _leaf(rng: random.Random, music: Music) -> tuple[dict[str, Any], Test]:
     else:
         values = {"hour": {"0", "1", "2", "22", "23", "14"}, "context_type": {"album", "playlist"}, "source_kind": {"mix", "radio"},
                   "client": {"c:web", "c:desktop", "l:Symfonium"}, "device_group": {"Pockets"}, "import_source": {"imported"},
-                  "quality": {"lossless", "lossy", "transcoded"}, "network": {"local", "remote"}, "origin": {"sonara", "imported"},
+                  "quality": {"lossless", "lossy", "transcoded"}, "network": {"local", "remote"}, "outcome": {"completed", "partial", "skipped", "continued"}, "origin": {"sonara", "imported"},
                   "weekday": {"1", "5", "6", "7"}, "month_of_year": {"3", "10", "11"},
                   "day_of_month": {"1", "9", "30", "31"}}[name]  # fmt: skip
     op = rng.choice(("eq", "ne", "in", "not_in", "empty", "not_empty"))

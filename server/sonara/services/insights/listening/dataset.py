@@ -20,7 +20,7 @@ from sonara.services.insights.listening.measures import LIBRARY, METRICS, MORE, 
 from sonara.services.insights.query import filters
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Dataset, Item, Items, Plan, Table, register
-from sonara.services.timemachine import keys, spread
+from sonara.services.timemachine import spread
 from sonara.services.timemachine.spread import Axis
 
 __all__ = ["Listening", "library_version"]
@@ -82,19 +82,20 @@ class Listening(Dataset):
         return Count(ctx, plan).table()
 
     def items(self, ctx: Context, plan: Plan) -> Items:
-        """The recordings played, most plays first."""
+        """The recordings played, most plays first. Asked how plays ended ("what I skip"), those with the most such starts."""
         read = readings.of(ctx)
         n = read.narrow(plan.span.first, plan.span.last, plan.filters, library=True)
         rows = read.recordings(n, ("plays", "events", "listened_ms", "completed", "skipped"))
-        played = sorted((-c["plays"], -c["listened_ms"], key) for key, c in rows.items() if c["plays"] > 0)
+        by = "events" if "outcome" in filters.used_fields(plan.filters) else "plays"
+        played = sorted((-c[by], -c["listened_ms"], key) for key, c in rows.items() if c[by] > 0)
         until = plan.offset + (plan.limit if plan.limit is not None else len(played))
         page = [key for _, _, key in played[plan.offset : until]]
         titles = read.titles([key for key in page if key[:2] != "t:"])
         out = []
         for key in page:
-            c, track, name = rows[key], keys.track_id(key), titles.get(key)
+            c, track, name = rows[key], read.track(key), titles.get(key)
             values = {"plays": c["plays"], "listened_ms": c["listened_ms"], "completed": c["completed"],
-                      "skips": c["skipped"]}  # fmt: skip
+                      "skips": c["skipped"], "starts": c["events"]}  # fmt: skip
             out.append(Item(key, str(track) if track is not None else None, name.label if name else None,
                             name.detail if name else None, values=values))  # fmt: skip
         return Items(out, len(played), n.hidden)
@@ -107,7 +108,7 @@ def _needs(name: str) -> frozenset[str]:
     facet = FACETS[name]
     if facet.kind == "time":
         return spread.time_axis("week:monday" if facet.column == "week" else facet.column).needs
-    if facet.kind == "list":
+    if facet.kind == "list" or name == "outcome":
         return frozenset({"play"})
     said = {
         "device": "client_key",

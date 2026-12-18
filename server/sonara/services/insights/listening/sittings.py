@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from datetime import date
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -33,7 +34,7 @@ from sonara.services.insights.query.datasets import (
 )
 from sonara.services.timemachine import spread
 from sonara.services.timemachine.keys import NATIVE
-from sonara.services.timemachine.sessions import SessionRow
+from sonara.services.timemachine.sessions import SessionRow, SessionTotals
 
 __all__ = ["LENGTHS", "PER_SESSION", "Sessions", "grouped", "rows"]
 
@@ -92,7 +93,11 @@ def rows(read: readings.Reading, plan: Plan) -> tuple[list[SessionRow], int]:
         plan.filters, *({"field": d, "op": "in", "value": list(ids)} for d, ids in plan.only.items())
     )
     kept = [r for r in found.rows if r.plays and filters.matches(node, lambda f, r=r: value(read, r, f))]  # type: ignore[misc]
-    return kept, sum((b - a).days + 1 for a, b in found.missing)
+    return kept, _days(found.missing)
+
+
+def _days(spans: Sequence[tuple[date, date]]) -> int:
+    return sum((b - a).days + 1 for a, b in spans)
 
 
 def grouped(read: readings.Reading, plan: Plan) -> tuple[dict[tuple[str | None, ...], list[SessionRow]], int]:
@@ -130,6 +135,24 @@ def _measure(key: str, found: Sequence[SessionRow]) -> Value:
     return _rate(sum(r.skipped for r in found), sum(r.known_outcome for r in found))
 
 
+def _measure_totals(key: str, t: SessionTotals) -> Value:
+    """:func:`_measure` of sessions that were added up already."""
+    if key in ("sessions", "length_ms", "plays", "listened_ms"):
+        return cast(int, getattr(t, key))
+    if not t.sessions:
+        return None
+    if key == "average_length_ms":
+        return round(t.length_ms / t.sessions)
+    if key == "longest_ms":
+        return t.longest.length_ms if t.longest is not None else None
+    if key == "plays_per_session":
+        return round(t.plays / t.sessions, 2)
+    if key == "completion_rate":
+        return _rate(t.completed, t.known_plays)
+    assert key == "skip_rate"
+    return _rate(t.skipped, t.known_outcome)
+
+
 class Sessions(Dataset):
     key = "sessions"
     label = "Listening sessions"
@@ -164,6 +187,10 @@ class Sessions(Dataset):
 
     def run(self, ctx: Context, plan: Plan) -> Table:
         read = readings.of(ctx)
+        if not plan.dimensions and plan.filters is None and not plan.only:
+            whole = read.session_totals(plan.span.first, plan.span.last)
+            values = {key: _measure_totals(key, whole) for key in plan.metrics}
+            return Table([Row((), values)], coverage=coverage(read, plan, _days(whole.missing)))
         groups, missing = grouped(read, plan)
         drop = {i for i, d in enumerate(plan.dimensions) if d in FACETS and not FACETS[d].unknown}
         shown = {ids: found for ids, found in groups.items() if all(ids[i] is not None for i in drop)}

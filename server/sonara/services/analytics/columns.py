@@ -65,11 +65,16 @@ class Columns:
     def of(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[str, ...]]:
         """The values of each track in ``dimension`` (:data:`COLUMNS`); empty: not known. The steps of ``bpm``, ``energy``…
         are named as in ``analytics.buckets``."""
+        wanted = list(dict.fromkeys(track_ids))
+        have = self.read(dimension, wanted)
+        return {t: have[t] for t in wanted}
+
+    def read(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> Values:
+        """:meth:`of` for these tracks, with whatever else was read already: nothing is copied."""
         if dimension not in COLUMNS:
             raise ValueError(f"unknown dimension {dimension!r}")
-        wanted = list(dict.fromkeys(track_ids))
         have = self._read[dimension]
-        missing = [t for t in wanted if t not in have]
+        missing = list(dict.fromkeys(t for t in track_ids if t not in have))
         for start in range(0, len(missing), Catalog.CHUNK):
             part = missing[start : start + Catalog.CHUNK]
             together = _TOGETHER.get(dimension, (dimension,))
@@ -77,7 +82,7 @@ class Columns:
             for name in together:
                 values = found.get(name, {})
                 self._read[name].update((t, tuple(values.get(t, ()))) for t in part)
-        return {t: have[t] for t in wanted}
+        return have
 
     def suggested(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
         """Those whose values in ``dimension`` rest on a suggestion or a confident guess alone (version types nobody
@@ -85,7 +90,7 @@ class Columns:
         wanted = set(track_ids)
         if dimension not in ("version_types", "languages"):
             return set()
-        self.of(dimension, wanted)
+        self.read(dimension, wanted)
         return wanted & self._suggested[dimension]
 
     def labels(self, dimension: str, keys: Iterable[str]) -> dict[str, str | None]:
