@@ -63,7 +63,7 @@ def score(parts: Iterable[dict[str, Any]]) -> float | None:
 
 
 def count(reader: Reader, *, progress: Callable[[float], None] | None = None) -> dict[str, Any]:
-    """Every library check, and the score. ``progress`` gets 0 to 100 (a job commits there, so nothing else may be open)."""
+    """Every library check that isn't about quality, and the score. ``progress`` gets 0 to 100 (a job commits there, so nothing else may be open)."""
     skipped = left_out(reader.db)
     missing, with_file, total, incomplete = _parts(reader, [c for c in PARTS if c.key not in skipped])
     parts = []
@@ -71,7 +71,9 @@ def count(reader: Reader, *, progress: Callable[[float], None] | None = None) ->
         of = with_file if check.applies is not None else total
         parts.append({"key": check.key, "weight": check.weight, "counted": check.key not in skipped, "of": of,
                       "settled": of - missing[check.key]})  # fmt: skip
-    others = [c for c in checks.library_checks() if not c.weight]
+    others = [
+        c for c in checks.library_checks() if not c.weight and c.group != "quality"
+    ]  # quality.py has those
     found = dict(missing)
     for n, check in enumerate(others):
         if progress is not None:
