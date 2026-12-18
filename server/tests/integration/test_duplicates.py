@@ -185,14 +185,17 @@ def test_merge_can_move_other_files_to_trash(lib: ApiClient, db: Session, music_
     duplicates.detect(db)
     db.commit()
     group = next(g for g in groups(lib) if g["kind"] == "same_recording")
+    trash = get_settings().resolved_quarantine_dir / "duplicates"
+    before = set(
+        trash.rglob("song.*.mp3")
+    )  # the folder is the whole test session's: other tests' copies may be there
     r = lib.post(
         f"/api/v1/library/duplicates/{group['id']}/resolve", json={"action": "merge", "remove_files": True}
     )
     assert r.status_code == 200, r.text
     assert (r.json()["files_moved_to_trash"], r.json()["files_left_in_place"]) == (1, 0)
     assert not (music_dir / "mp3" / "song.mp3").exists()
-    quarantined = list((get_settings().resolved_quarantine_dir / "duplicates").rglob("song.*.mp3"))
-    assert len(quarantined) == 1
+    assert len(set(trash.rglob("song.*.mp3")) - before) == 1
     bad = lib.post(f"/api/v1/library/duplicates/{group['id']}/resolve", json={"action": "merge"})
     assert bad.status_code == 409
 
