@@ -17,8 +17,6 @@ detection, or the run had no checkpoint) marks the mappings it didn't see again 
 
 from __future__ import annotations
 
-import csv
-import io
 import re
 from collections.abc import Iterator
 from typing import Any
@@ -26,6 +24,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from sonara.core.csv import csv_line
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     ImportedPlayStatistic,
@@ -357,31 +356,23 @@ def report_of(db: Session, job: MigrationJob) -> dict[str, Any]:
     return dict(job.report) if job.report and job.state in JOB_FINISHED else build(db, job)
 
 
-def _csv_line(values: list[Any]) -> str:
-    from sonara.services.migrate.exports import cell
-
-    buffer = io.StringIO()
-    csv.writer(buffer).writerow([cell(v) for v in values])
-    return buffer.getvalue()
-
-
 def to_csv(db: Session, job: MigrationJob) -> Iterator[str]:
     """The report as CSV lines: one row per stage, then the failed items (keys and reasons without paths). Everything
     is read from the database before the first line is returned: the route streams the lines after its session is
     closed, so nothing may query while streaming (at most 10,000 failures are listed)."""
     rows = _stages(db, job)
-    lines = [_csv_line(["section", "category", "stage", "state", *COUNTERS, "key", "detail"])]
+    lines = [csv_line(["section", "category", "stage", "state", *COUNTERS, "key", "detail"])]
     for row in rows:
         counters = row.counters or {}
-        lines.append(_csv_line(["stage", row.category, row.stage, row.state,
+        lines.append(csv_line(["stage", row.category, row.stage, row.state,
                                 *[int(counters.get(k, 0)) for k in COUNTERS], "",
                                 safe_message(row.error, 300) if row.error else ""]))  # fmt: skip
     for failure in _failures(rows, 10_000):
-        lines.append(_csv_line(["failure", failure["category"], failure["stage"], "failed", *[""] * len(COUNTERS),
+        lines.append(csv_line(["failure", failure["category"], failure["stage"], "failed", *[""] * len(COUNTERS),
                                 failure["key"], failure["reason"]]))  # fmt: skip
     report = report_of(db, job)
     for category, count in (report.get("removed_at_source") or {}).items():
-        lines.append(_csv_line(["removed_at_source", category, "", "", *[""] * len(COUNTERS), "", count]))
+        lines.append(csv_line(["removed_at_source", category, "", "", *[""] * len(COUNTERS), "", count]))
     return iter(lines)
 
 

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from sonara.core.csv import csv_line, safe_cell
 from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.services.quality import compare, exports, overview
 from sonara.services.quality.base import not_built
@@ -64,11 +65,11 @@ def test_every_metric_names_the_part_it_comes_from() -> None:
     ],
 )
 def test_safe_cell_escapes_formulas(value: Any, cell: str) -> None:
-    assert exports.safe_cell(value) == cell
+    assert safe_cell(value) == cell
 
 
 def test_csv_lines_quote_and_escape() -> None:
-    line = exports._line([exports.safe_cell('He said "hi", then =2'), exports.safe_cell("=2"), "a\nb"])
+    line = csv_line(['He said "hi", then =2', "=2", "a\nb"])
     assert line == '"He said ""hi"", then =2",\'=2,"a\nb"\r\n'
     assert exports.CSV_COLUMNS[0] == "created_at" and exports.CSV_COLUMNS[-1] == "details"
     assert "before_tier" in exports.CSV_COLUMNS and "after_lossless" in exports.CSV_COLUMNS

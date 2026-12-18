@@ -534,6 +534,23 @@ def test_export_import_round_trip_without_secrets(app: Any, people: dict[str, An
     assert db.scalar(select(func.count()).select_from(Collection)) == before
 
 
+def test_csv_export_never_runs_as_formulas_and_reads_back(people: dict[str, Any], db: Session,
+                                                          requirement_stubs: list[Any]) -> None:  # fmt: skip
+    admin: ApiClient = people["admin"]
+    cid = uuid.UUID(_create(admin, kind="recording_set", name="Odd names")["id"])
+    formula = "=HYPERLINK(1)"
+    _req(db, cid, identity=f"mbrec:{uuid.uuid4()}", title=formula, sort=0)
+    _req(db, cid, identity=f"mbrec:{uuid.uuid4()}", title="+44", sort=1)
+    db.commit()
+    text = admin.get(f"{BASE}/{cid}/export", params={"format": "csv"}).text
+    assert [line.split(",")[0] for line in text.splitlines()] == ["title", f"'{formula}", "'+44"]
+    from sonara.services.collections import portable
+
+    rows = portable._own_csv(text)
+    assert rows is not None and [r["title"] for r in rows] == [formula, "+44"]
+    assert admin.post(f"{BASE}/import", json={"text": text, "filename": "odd.csv"}).status_code == 201
+
+
 def test_import_resolves_subjects_by_public_ids_and_never_widens(app: Any, people: dict[str, Any], db: Session,
                                                                  requirement_stubs: Any) -> None:  # fmt: skip
     admin: ApiClient = people["admin"]

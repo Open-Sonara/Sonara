@@ -46,8 +46,6 @@ Reports
 from __future__ import annotations
 
 import calendar
-import csv
-import io
 import json
 import logging
 import os
@@ -63,6 +61,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
+from sonara.core.csv import csv_lines
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.paths import safe_join
 from sonara.core.redis import get_redis
@@ -743,22 +742,18 @@ def create_report(
         "usage": report, "cache": {**_cache_summary(db), "hit_ratio": report["cache_hit_ratio"]},
         "transfers": grouped, "jobs": _jobs_summary(db, since),
     }  # fmt: skip
-    rows = io.StringIO()
-    writer = csv.writer(rows)
-    writer.writerow(CSV_COLUMNS)
-    for item in report["locations"]:
-        for day in item["days"]:
-            writer.writerow([item["location"]["name"], item["location"]["id"], day["day"], day["stored_bytes"],
-                             *(day[name] for name in COUNTERS), *(day[name] for name in EXTRA_COUNTERS),
-                             day["estimated_cost"], item["currency"] or ""])  # fmt: skip
-    transfers = io.StringIO()
-    writer = csv.writer(transfers)
-    writer.writerow(
-        [*dims, "exact_bytes", "estimated_bytes", "requests", "presigns", "period_start", "period_end"]
-    )
-    for entry in grouped:
-        writer.writerow([*(entry["keys"].get(d) or "" for d in dims), entry["exact_bytes"], entry["estimated_bytes"],
-                         entry["requests"], entry["presigns"], since_day.isoformat(), until_day.isoformat()])  # fmt: skip
+    # names of locations, people, devices and apps are whatever somebody typed: protected like every CSV
+    by_day = csv_lines(CSV_COLUMNS, (
+        [item["location"]["name"], item["location"]["id"], day["day"], day["stored_bytes"],
+         *(day[name] for name in COUNTERS), *(day[name] for name in EXTRA_COUNTERS), day["estimated_cost"],
+         item["currency"]]
+        for item in report["locations"] for day in item["days"]
+    ))  # fmt: skip
+    transfers = csv_lines(
+        [*dims, "exact_bytes", "estimated_bytes", "requests", "presigns", "period_start", "period_end"],
+        ([*(entry["keys"].get(d) or None for d in dims), entry["exact_bytes"], entry["estimated_bytes"],
+          entry["requests"], entry["presigns"], since_day, until_day] for entry in grouped),
+    )  # fmt: skip
     directory = reports_dir()
     directory.mkdir(parents=True, exist_ok=True)
     _prune_reports(directory)
@@ -766,8 +761,8 @@ def create_report(
         safe_join(directory, f"{report_id}.json"),
         json.dumps(data, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
     )
-    _write(safe_join(directory, f"{report_id}.csv"), rows.getvalue().encode("utf-8"))
-    _write(safe_join(directory, f"{report_id}.transfers.csv"), transfers.getvalue().encode("utf-8"))
+    _write(safe_join(directory, f"{report_id}.csv"), "".join(by_day).encode("utf-8"))
+    _write(safe_join(directory, f"{report_id}.transfers.csv"), "".join(transfers).encode("utf-8"))
     audit.record(db, "storage.report.create", actor=actor, target_type="storage_report", target_id=None,
                  details={"report_id": report_id, "locations": len(locations), "days": report["days"],
                           "period": report["period"], "dimensions": dims})  # fmt: skip

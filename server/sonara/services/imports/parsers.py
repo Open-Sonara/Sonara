@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import IO, Any
 
+from sonara.core.csv import plain_cell
 from sonara.core.errors import ValidationFailed
 from sonara.services.library.text import clean
 
@@ -362,7 +363,6 @@ _CLOCK = re.compile(r"^(?:(\d{1,3}):)?(\d{1,3}):(\d{2})(?:[.,](\d{1,3}))?$")
 _PLS_LINE = re.compile(r"^(file|title|length)(\d{1,7})\s*=(.*)$", re.IGNORECASE)
 _JSPF_PLAYLIST_EXT = "https://musicbrainz.org/doc/jspf#playlist"
 _JSPF_TRACK_EXT = "https://musicbrainz.org/doc/jspf#track"
-_FORMULA_PREFIX = ("'=", "'+", "'-", "'@", "'\t", "'\r")
 
 
 @dataclass(slots=True)
@@ -800,10 +800,9 @@ def _cell(row: dict[str, str], name: str) -> str | None:
     value = row.get(name)
     if value is None:
         return None
-    value = value.strip()
-    if value.startswith(_FORMULA_PREFIX):  # a spreadsheet-safe export (Sonara's own) prefixes formulas with '
-        value = value[1:]
-    return value or None
+    return (
+        plain_cell(value.strip()).strip() or None
+    )  # Sonara's own exports put ' before what looks like a formula
 
 
 def csv_entry(
