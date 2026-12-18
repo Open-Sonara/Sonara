@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/errors";
 import type { Credential, Provider } from "@/lib/storage/types";
 import { ProviderDetailPage, credentialIdentity } from "./providers-page";
 
@@ -165,7 +166,7 @@ describe("provider prices", () => {
     expect(notice).toHaveTextContent("as published on 2025-06-01");
     expect(notice).toHaveTextContent("check your provider's current prices");
     expect(within(notice).getByRole("link", { name: "The provider’s price list" })).toHaveAttribute("href", PRESET.url);
-    expect(within(editor).getByLabelText("Downloads per GB (optional)")).toHaveValue("0.01");
+    expect(within(editor).getByLabelText("Downloads per GiB (optional)")).toHaveValue("0.01");
     await user.click(within(editor).getByTestId("pricing-save"));
     await waitFor(() => expect(api.updateProvider).toHaveBeenCalled());
     const body = api.updateProvider.mock.calls[0][1] as { pricing: Record<string, unknown> };
@@ -186,13 +187,52 @@ describe("provider prices", () => {
     expect(await within(editor).findByText("Choose the currency of these prices.")).toBeInTheDocument();
     expect(api.updateProvider).not.toHaveBeenCalled();
     await user.type(currency, "eur");
-    await user.clear(within(editor).getByLabelText("Storage per GB-month (optional)"));
-    await user.type(within(editor).getByLabelText("Storage per GB-month (optional)"), "0.02");
+    await user.clear(within(editor).getByLabelText("Storage per GiB-month (optional)"));
+    await user.type(within(editor).getByLabelText("Storage per GiB-month (optional)"), "0.02");
     await user.click(within(editor).getByTestId("pricing-save"));
     await waitFor(() => expect(api.updateProvider).toHaveBeenCalled());
     const body = api.updateProvider.mock.calls[0][1] as { pricing: Record<string, unknown> };
     expect(body.pricing).toMatchObject({ currency: "EUR", source: "manual", per_gb_month: 0.02, per_1k_write: 0.005, per_1k_list: 0.005 });
     expect(body.pricing).not.toHaveProperty("preset");
     expect(body.pricing).not.toHaveProperty("per_1k_class_a");
+  });
+
+  it("says since when changed prices apply, keeps showing the earlier ones, and puts a wrong formula's message on it", async () => {
+    const user = userEvent.setup();
+    api.pricingPresets.mockResolvedValue({
+      items: [],
+      notice: "",
+      formula: { variables: [{ key: "stored_gb", label: "GB-months stored" }], functions: [{ key: "max", label: "The largest of its values" }], max_length: 500 },
+    });
+    api.provider.mockResolvedValue({
+      ...provider([]),
+      pricing: { currency: "USD", unit: "gb", per_gb_month: 0.03, valid_from: "2026-11-20", history: [{ currency: "USD", per_gb_month: 0.01 }] },
+    });
+    api.updateProvider.mockRejectedValueOnce(
+      new ApiError({ status: 422, code: "validation_error", message: "Check the fields.", details: { fields: { "pricing.formula": ["Character 1: stored isn't known."] } } }),
+    );
+    api.updateProvider.mockImplementationOnce(async (_id: string, body: { pricing: Record<string, unknown> }) => ({ ...provider([]), pricing: body.pricing }));
+    renderPage();
+    const editor = await screen.findByTestId("pricing-editor");
+    expect(within(editor).getByTestId("pricing-earlier")).toHaveTextContent("Until Nov 19, 2026: Storage per GiB-month $0.01");
+    expect(await within(editor).findByText("stored_gb")).toBeInTheDocument();
+    const formula = within(editor).getByLabelText("Formula");
+    await user.type(formula, "stored * 2");
+    await user.click(within(editor).getByRole("combobox", { name: "These prices apply" }));
+    await user.click(await screen.findByRole("option", { name: "From another day" }));
+    await user.click(within(editor).getByTestId("pricing-save"));
+    expect(await within(editor).findByText("Choose the first day these prices apply.")).toBeInTheDocument();
+    expect(api.updateProvider).not.toHaveBeenCalled();
+    await user.type(within(editor).getByLabelText("First day"), "2026-11-01");
+    await user.click(within(editor).getByTestId("pricing-save"));
+    expect(await within(editor).findByText("Character 1: stored isn't known.")).toBeInTheDocument();
+    expect(formula).toHaveAttribute("aria-invalid", "true");
+    await user.clear(formula);
+    await user.type(formula, "stored_gb * 2");
+    expect(within(editor).queryByText("Character 1: stored isn't known.")).not.toBeInTheDocument();
+    await user.click(within(editor).getByTestId("pricing-save"));
+    await waitFor(() => expect(api.updateProvider).toHaveBeenCalledTimes(2));
+    const body = api.updateProvider.mock.calls[1][1] as { pricing: Record<string, unknown> };
+    expect(body.pricing).toEqual({ currency: "USD", source: "manual", unit: "gb", per_gb_month: 0.03, formula: "stored_gb * 2", valid_from: "2026-11-01" });
   });
 });

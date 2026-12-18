@@ -17,6 +17,18 @@ DASHBOARDS = [
 REPORTS = [(t.key, slot) for t in report_templates.TEMPLATES for slot in t.slots]
 
 
+def leaves(node: Any) -> list[dict[str, Any]]:
+    if not isinstance(node, dict):
+        return []
+    if "field" in node:
+        return [node]
+    return [leaf for part in node.values() for child in _list(part) for leaf in leaves(child)]
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
 def fits(slot: Slot, raw: dict[str, Any]) -> list[str]:
     """What is wrong with a question (nothing about data that isn't there)."""
     asked = InsightsQuery.model_validate(raw)
@@ -26,6 +38,8 @@ def fits(slot: Slot, raw: dict[str, Any]) -> list[str]:
     out = [f"no metric {m}" for m in asked.metrics if ds.metric(m) is None]
     out += [f"no dimension {d}" for d in asked.dimensions if ds.dimension(d) is None]
     out += [f"no filter {f}" for f in filters.used_fields(asked.filters) if f not in ds.filter_fields()]
+    out += [f"{leaf['field']} is never {value}" for leaf in leaves(raw.get("filters")) for value in _list(leaf["value"])
+            if (spec := ds.filter_fields().get(leaf["field"])) is not None and spec.values and value not in dict(spec.values)]  # fmt: skip
     return out or widgets.reasons(slot.type, asked, slot.options.get("metric"))
 
 

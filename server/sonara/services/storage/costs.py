@@ -75,6 +75,7 @@ from sonara.models import (
     StorageProvider,
     StorageReplicationJob,
     StorageUsageRecord,
+    TransferUsageRecord,
     User,
 )
 from sonara.services import audit
@@ -120,10 +121,11 @@ def day_cost(
     if not priced(prices):
         return None
     p = dict(prices or {})
+    unit = pricing.unit_bytes(p)
     days_in_month = calendar.monthrange(day.year, day.month)[1]
-    cost = (stored_bytes or 0) / GB * _price(p, "per_gb_month") / days_in_month
-    cost += int(values.get("downloaded_bytes") or 0) / GB * _price(p, "per_gb_egress")
-    cost += int(values.get("uploaded_bytes") or 0) / GB * _price(p, "per_gb_ingress")
+    cost = (stored_bytes or 0) / unit * _price(p, "per_gb_month") / days_in_month
+    cost += int(values.get("downloaded_bytes") or 0) / unit * _price(p, "per_gb_egress")
+    cost += int(values.get("uploaded_bytes") or 0) / unit * _price(p, "per_gb_ingress")
     cost += int(values.get("requests_class_a") or 0) / 1000 * _price(p, "per_1k_class_a")
     cost += int(values.get("requests_class_b") or 0) / 1000 * _price(p, "per_1k_class_b")
     return round(cost, 6)
@@ -188,9 +190,11 @@ def _transfer_extras(db: Session, since: date, until: date) -> dict[tuple[uuid.U
     """What reaches the provider without Sonara's adapters seeing it, per (location, day): direct streaming's
     estimated bytes and signed links, gateway-reported bytes and requests."""
     out: dict[tuple[uuid.UUID, date], dict[str, int]] = {}
-    for row in metering.rows(db, since, until):
-        if row["location_id"] is None or row["delivery"] not in ("direct", "gateway"):
-            continue
+    for row in metering.grouped(
+        db, since, until, ("location_id", "day", "delivery"),
+        where=TransferUsageRecord.location_id.is_not(None) & TransferUsageRecord.delivery.in_(("direct", "gateway")),
+        keep=lambda r: r["location_id"] is not None and r["delivery"] in ("direct", "gateway"),
+    ):  # fmt: skip
         values = out.setdefault((row["location_id"], row["day"]), dict.fromkeys(EXTRA_COUNTERS, 0))
         if row["delivery"] == "direct":
             values["direct_estimated_bytes"] += int(row["estimated_bytes"]) + int(row["exact_bytes"])
@@ -247,22 +251,31 @@ class Usage:
             return self._estimates[include_estimated]
         out: dict[uuid.UUID, pricing.LocationCosts] = {}
         for provider_id, provider in self.providers.items():
-            account = pricing.clean(provider.pricing)
-            account.pop("billing_cycle_day", None)
+            periods = pricing.periods_between(self.cycles[provider_id], self.since, self.until)
+            first = periods[0][0]
+            places = [m for m in self.members.values() if m.provider_id == provider_id]
             members = []
-            for loc in (m for m in self.members.values() if m.provider_id == provider_id):
-                eff = pricing.effective(provider.pricing, loc.pricing)
+            for loc in places:
                 days = {
                     day: pricing.DayUsage(**{k: int(v or 0) for k, v in values.items()
                                              if k in pricing.DayUsage.__dataclass_fields__})
                     for day, values in self.day_values(loc.id).items()
                 }  # fmt: skip
-                members.append(pricing.Member(location_id=loc.id, profile=eff, storage_class=loc.storage_class,
-                                              own=pricing.own_categories(loc.pricing, account.get("currency")),
-                                              own_profile=pricing.own_profile(eff, loc.pricing), days=days))  # fmt: skip
-            periods = pricing.periods_between(self.cycles[provider_id], self.since, self.until)
-            out.update(pricing.account_costs(account, members, periods, since=self.since, until=self.until,
-                                             include_estimated=include_estimated))  # fmt: skip
+                currency = pricing.effective(provider.pricing, loc.pricing).get("currency")
+                members.append(pricing.member(loc.id, provider.pricing, loc.pricing, day=first, days=days,
+                                              storage_class=loc.storage_class, currency=currency))  # fmt: skip
+            changed = set().union(
+                *(pricing.changed_on(p) for p in (provider.pricing, *(m.pricing for m in places)))
+            )
+            changes = [
+                pricing.Change(day, pricing.at(provider.pricing, day), {
+                    loc.id: pricing.member(loc.id, provider.pricing, loc.pricing, day=day,
+                                           storage_class=loc.storage_class) for loc in places})
+                for day in sorted(changed) if first < day <= self.until
+            ]  # fmt: skip
+            out.update(pricing.account_costs(pricing.at(provider.pricing, first), members, periods, since=self.since,
+                                             until=self.until, include_estimated=include_estimated,
+                                             changes=changes))  # fmt: skip
         self._estimates[include_estimated] = out
         return out
 
@@ -315,7 +328,9 @@ def downloaded_today(db: Session, location: StorageLocation, *, include_estimate
     return total
 
 
-def _notes(db: Session, location: StorageLocation, profile: dict[str, Any]) -> list[str]:
+def _notes(
+    db: Session, location: StorageLocation, profile: dict[str, Any], unpriced_days: int = 0
+) -> list[str]:
     notes = []
     days = profile.get("minimum_storage_days")
     if isinstance(days, int) and days > 0:
@@ -323,6 +338,9 @@ def _notes(db: Session, location: StorageLocation, profile: dict[str, Any]) -> l
                      "days left when Sonara deletes a file sooner.")  # fmt: skip
     if not pricing.priced(profile):
         notes.append("No prices are set for this location or its provider, so there's no cost estimate.")
+    elif unpriced_days:
+        notes.append(f"{unpriced_days} {'day has' if unpriced_days == 1 else 'days have'} no estimate: the prices Sonara "
+                     "knows began later or were in another currency.")  # fmt: skip
     if profile.get("source") == "preset":
         notes.append(pricing.PRESET_NOTICE)
     return notes
@@ -377,7 +395,8 @@ def location_usage(db: Session, location: StorageLocation, *, days: int = 30, si
                           ("provider" if pricing.priced(profile) else None),
         "thresholds": dict(location.thresholds or {}),
         "background_restricted": location.background_restricted, "restricted_reason": location.restricted_reason,
-        "notes": _notes(db, location, profile),
+        "unpriced_days": costs.unpriced_days if pricing.priced(profile) else None,
+        "notes": _notes(db, location, profile, costs.unpriced_days),
     }  # fmt: skip
 
 
@@ -717,8 +736,9 @@ def create_report(
     dimensions: Iterable[str] = ("provider", "user", "delivery"),
 ) -> dict[str, Any]:
     """Write a storage report as JSON and CSV (usage per location and day) plus a transfers CSV grouped by
-    ``dimensions``; returns ``{id, url, csv_url, transfers_csv_url, created_at, period, dimensions}``."""
-    from sonara.services.storage import cloud_usage
+    ``dimensions``; returns ``{id, url, csv_url, transfers_csv_url, created_at, period, dimensions, costs}`` (``costs``:
+    :func:`budgets.outlook`)."""
+    from sonara.services.storage import budgets, cloud_usage
 
     dims = list(dict.fromkeys(dimensions))
     unknown = [d for d in dims if d not in DIMENSION_CHOICES]
@@ -769,4 +789,4 @@ def create_report(
     url = f"/api/v1/storage/reports/{report_id}"
     return {"id": report_id, "url": url, "csv_url": f"{url}?format=csv",
             "transfers_csv_url": f"{url}?format=csv&table=transfers", "created_at": now,
-            "period": report["period"], "dimensions": dims}  # fmt: skip
+            "period": report["period"], "dimensions": dims, "costs": budgets.outlook(db, report)}  # fmt: skip

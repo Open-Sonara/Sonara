@@ -15,8 +15,8 @@ from sonara.models import Playlist, SmartPlaylist, Track, User
 from sonara.schemas.common import Items, Schema, UTCDateTime
 from sonara.schemas.library import TrackOut
 from sonara.schemas.playlists import PlaylistOut
+from sonara.services.discovery import listening_rules, smart
 from sonara.services.discovery import rules as rule_engine
-from sonara.services.discovery import smart
 from sonara.services.discovery import tags as tag_service
 
 router = APIRouter(tags=["discovery"])
@@ -24,7 +24,7 @@ Creator = Annotated[User, Depends(require("playlists.create"))]
 Viewer = Annotated[User, Depends(require("library.view"))]
 Editor = Annotated[User, Depends(require("metadata.edit"))]
 Sort = Literal["added", "title", "artist", "album", "year", "last_played", "play_count", "rating", "bpm", "energy",
-               "duration", "random", "release_date"]  # fmt: skip
+               "duration", "random", "release_date", "plays_in_period"]  # fmt: skip
 
 
 class SmartConfigIn(Schema):
@@ -46,7 +46,16 @@ class SmartCreateIn(SmartConfigIn):
     visibility: Literal["private", "shared", "authenticated"] = "private"
 
 
+class InsightsQuestion(Schema):
+    """What a playlist asks Insights, once a day, instead of having rules. ``summary`` and ``question`` are for its owner only."""
+
+    summary: str | None
+    question: dict[str, Any] | None
+
+
 class SmartPlaylistOut(Schema):
+    """``insights``: it has no rules to edit (``rules`` is empty), Insights fills it."""
+
     playlist: PlaylistOut
     rules: dict[str, Any]
     sort: str
@@ -57,6 +66,7 @@ class SmartPlaylistOut(Schema):
     refreshed_at: UTCDateTime | None
     error: str | None
     uses_listening_data: bool
+    insights: InsightsQuestion | None
 
 
 class PreviewOut(Schema):
@@ -67,6 +77,8 @@ class PreviewOut(Schema):
 
 
 class FieldOut(Schema):
+    """``period``: the condition carries a period (``needed``) or may (``possible``, without one: all time)."""
+
     name: str
     label: str
     kind: str
@@ -75,10 +87,19 @@ class FieldOut(Schema):
     unit: str | None
     minimum: float | None
     maximum: float | None
+    period: Literal["needed", "possible"] | None
+
+
+class PeriodOut(Schema):
+    value: str
+    label: str
 
 
 class CatalogOut(Schema):
+    """``periods``: the presets a condition's ``period`` may name (``{"preset": value}``); ``{"from", "to"}`` work too."""
+
     fields: list[FieldOut]
+    periods: list[PeriodOut]
     sorts: list[str]
     formats: list[str]
     keys: list[str]
@@ -87,12 +108,30 @@ class CatalogOut(Schema):
     max_depth: int
 
 
+def _asks(db: DB, user: User, playlist: Playlist, sp: SmartPlaylist) -> InsightsQuestion | None:
+    if sp.question is None:
+        return None
+    if playlist.owner_id != user.id:
+        return InsightsQuestion(summary=None, question=None)
+    from sonara.services.insights import playlists as insights
+
+    return InsightsQuestion(summary=insights.summary(db, user, sp.question), question=sp.question)
+
+
+def _personal(sp: SmartPlaylist) -> bool:
+    if sp.question is None:
+        return rule_engine.personal(sp.rules)
+    from sonara.services.insights import playlists as insights
+
+    return insights.personal(sp.question)
+
+
 def _out(db: DB, user: User, playlist: Playlist, sp: SmartPlaylist) -> SmartPlaylistOut:
     return SmartPlaylistOut(
         playlist=playlist_out(db, user, playlist), rules=sp.rules, sort=sp.sort,
         sort_direction=sp.sort_direction, limit_tracks=sp.limit_tracks, limit_minutes=sp.limit_minutes,
         matched=sp.matched, refreshed_at=sp.refreshed_at, error=sp.error,
-        uses_listening_data=rule_engine.personal(sp.rules),
+        uses_listening_data=_personal(sp), insights=_asks(db, user, playlist, sp),
     )  # fmt: skip
 
 
@@ -109,9 +148,11 @@ def catalog(_: CurrentUser) -> CatalogOut:
                 unit=f.unit,
                 minimum=f.minimum,
                 maximum=f.maximum,
+                period=f.period,
             )
             for f in rule_engine.FIELDS.values()
         ],
+        periods=[PeriodOut(value=value, label=label) for value, label in listening_rules.period_labels()],
         sorts=list(rule_engine.SORTS),
         formats=list(rule_engine.CODECS),
         keys=list(rule_engine.CAMELOT),

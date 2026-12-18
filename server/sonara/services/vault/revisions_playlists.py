@@ -144,7 +144,7 @@ def playlist_state(db: Session, playlist: Playlist) -> dict[str, Any]:
         sp = db.get(SmartPlaylist, playlist.id)
         state["rules"] = None if sp is None else {
             "rules": sp.rules, "sort": sp.sort, "sort_direction": sp.sort_direction, "limit_tracks": sp.limit_tracks,
-            "limit_minutes": sp.limit_minutes}  # fmt: skip
+            "limit_minutes": sp.limit_minutes, **({"question": sp.question} if sp.question is not None else {})}  # fmt: skip
     else:
         state["entries"] = entries_state(db, playlist.id)
     return state
@@ -465,6 +465,9 @@ def _smart_config(db: Session, state: dict[str, Any]) -> Any:
     rules = state.get("rules")
     if not isinstance(rules, dict):
         raise ValidationFailed({"rules": ["this revision holds no rules"]})
+    if isinstance(rules.get("question"), dict):  # Phase 43: Insights fills it, there are no rules
+        return smart.Config({"match": "all", "rules": []}, "added", "desc", rules.get("limit_tracks"), None,
+                            question=rules["question"])  # fmt: skip
     return smart.validate_config(db, rules=rules.get("rules"), sort=str(rules.get("sort")),
                                  sort_direction=str(rules.get("sort_direction")),
                                  limit_tracks=rules.get("limit_tracks"), limit_minutes=rules.get("limit_minutes"))  # fmt: skip

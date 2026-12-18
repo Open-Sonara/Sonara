@@ -135,9 +135,9 @@ def _check_tiers(tiers: list[TierIn] | None) -> list[TierIn] | None:
     return tiers
 
 
-class PricingIn(_In):
-    """Prices (Phase 34 profiles; see ``services/storage/pricing.py``). On a location, they override its provider's
-    profile key by key. ``per_1k_class_a`` / ``per_1k_class_b`` are the older keys for write+list and read."""
+class _Prices(_In):
+    """Prices (see ``services/storage/pricing.py``). ``per_1k_class_a`` / ``per_1k_class_b`` are the older keys for
+    write+list and read."""
 
     currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$")
     source: Literal["manual", "preset"] | None = None
@@ -185,10 +185,41 @@ class PricingIn(_In):
         return _check_tiers(value)
 
 
-class ProviderPricingIn(PricingIn):
+class _AccountPrices(_Prices):
+    """What only a provider's profile holds (Phase 43), because it's about the account's bill. The formula, the days and
+    their order are checked by the service (``pricing.problems``), which can say what is wrong."""
+
+    unit: Literal["gb", "gib"] | None = None
+    fixed_monthly: float | None = Field(default=None, ge=0, le=10**9)
+    minimum_monthly: float | None = Field(default=None, ge=0, le=10**9)
+    formula: str | None = Field(default=None, max_length=2000)
+
+
+class EarlierPricesIn(_Prices):
+    """Prices that applied before: from ``valid_from`` (null for the oldest: always) until the next began."""
+
+    valid_from: str | None = Field(default=None, max_length=32)
+
+
+class EarlierProviderPricesIn(_AccountPrices):
+    valid_from: str | None = Field(default=None, max_length=32)
+
+
+class PricingIn(_Prices):
+    """A location's prices: they override its provider's profile key by key. Saving other prices keeps the ones before
+    for the days before. ``valid_from`` says since when the new ones apply (left out: today; null: always);
+    ``history`` replaces what is kept."""
+
+    valid_from: str | None = Field(default=None, max_length=32)
+    history: list[EarlierPricesIn] | None = Field(default=None, max_length=100)
+
+
+class ProviderPricingIn(_AccountPrices):
     """A provider's pricing profile: also ``billing_cycle_day`` (overrides the installation's)."""
 
     billing_cycle_day: int | None = Field(default=None, ge=1, le=31)
+    valid_from: str | None = Field(default=None, max_length=32)
+    history: list[EarlierProviderPricesIn] | None = Field(default=None, max_length=100)
 
 
 class _ProviderFields(_In):

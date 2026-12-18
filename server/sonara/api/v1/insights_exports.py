@@ -1,5 +1,6 @@
 """Sonara Insights (Phase 43, builder IE): files of a history, an answer, a report, a dashboard, a comparison or a taste
-profile, and their download. What they are and who may fetch them: ``services/insights/exports.py``.
+profile, and their download (``services/insights/exports.py``); playlists and collections made of an answer
+(``services/insights/playlists.py``).
 
 API keys don't reach these routes. Files are sent as attachments, never shown as a page of this server.
 """
@@ -19,12 +20,21 @@ from sonara.api.insights_common import (
     InsightsUser,
     insights_router,
     limit_exports,
+    limit_reports,
     next_time_cursor,
     refuse_demo,
     time_cursor,
 )
-from sonara.schemas.insights_exports import ExportFormatList, ExportIn, ExportList, ExportOut
-from sonara.services.insights import config, exports
+from sonara.core.errors import QueryTooHeavy
+from sonara.schemas.insights_exports import (
+    ExportFormatList,
+    ExportIn,
+    ExportList,
+    ExportOut,
+    PlaylistIn,
+    PlaylistMade,
+)
+from sonara.services.insights import config, exports, playlists
 
 router = insights_router()
 
@@ -83,3 +93,28 @@ def insights_export_download(export_id: uuid.UUID, db: DB, user: InsightsUser) -
 def insights_export_delete(export_id: uuid.UUID, db: DB, user: InsightsEditor) -> None:
     """Delete one of your files now. One that is still being made is stopped."""
     exports.delete(db, user, export_id)
+
+
+# --- playlists --------------------------------------------------------------------------------------------------------------
+
+
+@router.post("/playlists", status_code=201)
+def insights_playlist_create(
+    body: PlaylistIn, ctx: Asking, user: InsightsEditor, limiter: Limiter, response: Response
+) -> PlaylistMade:
+    """Make a playlist or a collection of the recordings behind an answer, of a question ranked by track, or of what a report
+    lists. What takes longer is made in a job (202, ``queued``; its result has the same fields). 409 with ``details.reason``
+    when there is nothing to put into it."""
+    refuse_demo(user)
+    limit_reports(limiter, user)
+    ask = body.ask()
+    if not playlists.waits(ask):
+        try:
+            return PlaylistMade.model_validate(
+                {"status": "ready", "job_id": None, **playlists.create(ctx, ask).out()}
+            )
+        except QueryTooHeavy:
+            pass  # nothing was written yet: a job has more time to count
+    job = playlists.later(ctx, ask, actor_id=user.id)
+    response.status_code = 202
+    return PlaylistMade(status="queued", job_id=job.id, kind=ask.kind)

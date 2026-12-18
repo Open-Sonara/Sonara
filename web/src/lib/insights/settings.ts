@@ -39,6 +39,7 @@ export interface InsightsServerSettings {
   record_offers: boolean;
   aggregation_interval_min: number;
   digest_frequency: "off" | "daily" | "weekly";
+  completeness_drop_points: number;
   retention: InsightsRetention;
 }
 
@@ -132,6 +133,7 @@ export const SERVER_GROUPS: readonly ServerGroup[] = [
       { type: "switch", key: "meter_local_streams", label: "Count the data of every stream", hint: "Also for files on this server. Off: only for remote storage." },
       { type: "switch", key: "diagnostics", label: "Let players report problems", hint: "How long playing took to start, stalls and errors, added up per day, without the person or the track. People can turn it off for themselves." },
       { type: "switch", key: "record_offers", label: "Remember what was recommended", hint: "Which recommendations were offered, shown and chosen, for each person’s own statistics.", needs: ["discovery"] },
+      { type: "number", key: "completeness_drop_points", label: "Tell when completeness drops by", hint: "Compared with the day before, as the event “Library completeness dropped” for workflows, webhooks and modules. 0: never.", min: 0, max: 100, unit: "points" },
     ],
   },
   {

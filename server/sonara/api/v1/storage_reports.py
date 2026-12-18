@@ -92,8 +92,8 @@ def download_report(
 @router.get("/pricing-presets")
 def pricing_presets(_: Manager) -> dict[str, Any]:
     """Dated copies of providers' published prices to start a profile from ("check your provider's current
-    prices")."""
-    return {"items": pricing.presets(), "notice": pricing.PRESET_NOTICE}
+    prices"), and what an own formula may use."""
+    return {"items": pricing.presets(), "notice": pricing.PRESET_NOTICE, "formula": pricing.formula_help()}
 
 
 class ChargeIn(BaseModel):
