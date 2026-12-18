@@ -61,6 +61,7 @@ class Columns:
         self.catalog = catalog or FullCatalog(db)
         self._read: dict[str, dict[uuid.UUID, tuple[str, ...]]] = defaultdict(dict)
         self._suggested: dict[str, set[uuid.UUID]] = defaultdict(set)
+        self._numbers: dict[uuid.UUID, tuple[float | None, ...]] = {}
 
     def of(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[str, ...]]:
         """The values of each track in ``dimension`` (:data:`COLUMNS`); empty: not known. The steps of ``bpm``, ``energy``…
@@ -83,6 +84,11 @@ class Columns:
                 values = found.get(name, {})
                 self._read[name].update((t, tuple(values.get(t, ()))) for t in part)
         return have
+
+    def sound(self, track_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, tuple[float | None, ...]]:
+        """What was measured of each analyzed recording, in the order of ``FULL_FEATURES`` (others may be in it, too)."""
+        self.read(FULL_FEATURES[0], track_ids)
+        return self._numbers
 
     def suggested(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
         """Those whose values in ``dimension`` rest on a suggestion or a confident guess alone (version types nobody
@@ -193,6 +199,7 @@ def _sound(c: Columns, ids: list[uuid.UUID]) -> Found:
         .join(f, (f.c.audio_file_id == t.c.primary_audio_file_id) & (f.c.status == "ok"))
         .where(in_values(t.c.id, ids))
     ):  # fmt: skip
+        c._numbers[track_id] = tuple(None if n is None else float(n) for n in numbers)
         if camelot:
             out["keys"][track_id] = (camelot,)
         for name, value in zip(FULL_FEATURES, numbers, strict=True):
