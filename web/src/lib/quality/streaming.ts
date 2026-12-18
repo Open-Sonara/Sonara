@@ -93,6 +93,12 @@ export const OPTIMIZATION_KINDS = [
   "redundant_copies",
   "archival",
   "temporary_files",
+  // Phase 43; the report leaves out those this person may not see
+  "popular_not_remote",
+  "idle_copies",
+  "idle_videos",
+  "busy_locations",
+  "nearly_full",
 ] as const;
 export type OptimizationKind = (typeof OPTIMIZATION_KINDS)[number];
 export type OptimizationAction = "remove_obsolete_variants" | "remove_oversized_variants";
@@ -103,6 +109,14 @@ export interface OptimizationCosts {
   locations: { location_id: UUID; name: string; currency: string | null; storage_per_month: number }[];
   totals: { currency: string | null; storage_per_month: number }[];
   not_priced: string[];
+}
+
+/** One number an item rests on. `name`: the place it's about. */
+export interface OptimizationEvidence {
+  label: string;
+  value: number | string;
+  unit: "count" | "percent" | "bytes" | "days" | "date";
+  name: string | null;
 }
 
 export interface OptimizationItem {
@@ -120,6 +134,7 @@ export interface OptimizationItem {
   groups?: number;
   /** The estimated monthly cost of redundant copies (only for people who manage storage). */
   costs?: OptimizationCosts;
+  evidence?: OptimizationEvidence[];
 }
 
 /** `GET /quality/optimization`: estimates, always labelled so. */
@@ -224,6 +239,11 @@ export const NO_SAVINGS_REASONS: Partial<Record<OptimizationKind, string>> = {
   suspected_lossy_sources: "A large file is never assumed unnecessary: check these in Suspected transcodes and decide there.",
   archival: "Moving to archive storage costs less to keep but isn’t a saving of space; a Storage tiering rule moves them.",
   temporary_files: "The transcoding cache trims itself to its limit; nothing to do.",
+  popular_not_remote: "Away from home these play from this server. A copy on remote storage takes that off your connection.",
+  idle_copies: "They may be the only copy left when a disk fails, so no savings are counted. A replication rule decides which songs get one.",
+  idle_videos: "Sonara doesn’t suggest deleting videos; the list of videos shows them.",
+  busy_locations: "Fewer scans and checks, or a larger cache, mean fewer requests to the provider.",
+  nearly_full: "Nothing more can be saved in a place that is full.",
 };
 
 /**
@@ -243,6 +263,11 @@ export const LINK_LABELS: Partial<Record<OptimizationKind, string>> = {
   suspected_lossy_sources: "Review in Suspected transcodes",
   redundant_copies: "Change replication rules",
   archival: "Add a tiering rule",
+  popular_not_remote: "Add a replication rule",
+  idle_copies: "Change replication rules",
+  idle_videos: "Open videos",
+  busy_locations: "Open cloud usage",
+  nearly_full: "Open storage",
 };
 
 /** Whether a preview job still runs (so the page keeps asking). */
@@ -268,11 +293,46 @@ export function runResult(job: Pick<QualityJob, "state" | "result"> | null | und
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-/** "12 stored variants · 340 MB", "8 files in 3 groups · 1.2 GB". */
+/** What each kind counts, where it isn't files. */
+const COUNTED: Partial<Record<OptimizationKind, string>> = {
+  obsolete_variants: "stored variant",
+  oversized_variants: "stored variant",
+  popular_not_remote: "song",
+  idle_copies: "copy",
+  idle_videos: "video",
+  busy_locations: "location",
+  nearly_full: "place",
+};
+const MANY: Record<string, string> = { copy: "copies" };
+/** What the bytes are, where it isn't the size of what was counted. */
+const BYTES: Partial<Record<OptimizationKind, string>> = { busy_locations: "downloaded", nearly_full: "free" };
+
+/** "12 stored variants · 340 MB", "8 files in 3 groups · 1.2 GB", "1 place · 20 GB free". */
 export function itemCountText(item: Pick<OptimizationItem, "kind" | "count" | "bytes" | "groups">): string {
-  const what = item.kind === "obsolete_variants" || item.kind === "oversized_variants" ? plural(item.count, "stored variant") : plural(item.count, "file");
+  const one = COUNTED[item.kind] ?? "file";
   const groups = item.groups ? ` in ${plural(item.groups, "group")}` : "";
-  return `${what}${groups} · ${formatBytes(item.bytes)}`;
+  const bytes = BYTES[item.kind];
+  return `${plural(item.count, one, MANY[one])}${groups} · ${formatBytes(item.bytes)}${bytes ? ` ${bytes}` : ""}`;
+}
+
+/** The value of one piece of evidence: "75%", "12,000", "200 MB", "90 days", "18 January 2027". */
+export function evidenceValue({ value, unit }: Pick<OptimizationEvidence, "value" | "unit">): string {
+  if (unit === "date") return new Date(`${value}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" });
+  if (typeof value === "string") return value;
+  if (unit === "bytes") return formatBytes(value);
+  if (unit === "days") return plural(value, "day");
+  return unit === "percent" ? `${value.toLocaleString()}%` : value.toLocaleString();
+}
+
+/** The evidence by place (null: about all of it), in the order the server gave. */
+export function evidenceByPlace(evidence: readonly OptimizationEvidence[]): { name: string | null; entries: OptimizationEvidence[] }[] {
+  const places: { name: string | null; entries: OptimizationEvidence[] }[] = [];
+  for (const one of evidence) {
+    const place = places.find((p) => p.name === one.name);
+    if (place) place.entries.push(one);
+    else places.push({ name: one.name, entries: [one] });
+  }
+  return places;
 }
 
 /** "Removes 12 variants (about 340 MB). Originals are never touched." */

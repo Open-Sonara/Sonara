@@ -22,6 +22,8 @@ import { BUILT_PAGES } from "@/lib/quality/nav";
 import {
   LINK_LABELS,
   NO_SAVINGS_REASONS,
+  evidenceByPlace,
+  evidenceValue,
   itemCountText,
   itemHref,
   previewResult,
@@ -34,23 +36,45 @@ import {
   streamingKeys,
   type OptimizationAction,
   type OptimizationCosts,
+  type OptimizationEvidence,
   type OptimizationItem,
 } from "@/lib/quality/streaming";
 import type { QualityJob } from "@/lib/quality/types";
 import { formatCost } from "@/lib/storage/location-display";
 import { formatDateTime } from "@/lib/utils/format";
 
-function Costs({ costs }: { costs: OptimizationCosts }) {
+function Costs({ costs, what }: { costs: OptimizationCosts; what: string }) {
   if (costs.totals.length === 0 && costs.not_priced.length === 0) return null;
   return (
     <div className="grid gap-1 text-sm text-muted-foreground" data-testid="optimization-costs">
       {costs.totals.length > 0 && (
         <p>
-          The extra copies cost about {costs.totals.map((t) => formatCost(t.storage_per_month, t.currency)).join(" + ")} a month to keep{" "}
+          {what} cost about {costs.totals.map((t) => formatCost(t.storage_per_month, t.currency)).join(" + ")} a month to keep{" "}
           <span className="whitespace-nowrap">(estimated)</span>.
         </p>
       )}
       {costs.not_priced.length > 0 && <p>No prices set for: {costs.not_priced.join(", ")}.</p>}
+    </div>
+  );
+}
+
+/** The numbers an item rests on, by place. */
+function Evidence({ evidence }: { evidence: readonly OptimizationEvidence[] }) {
+  return (
+    <div className="grid gap-2" data-testid="optimization-evidence">
+      {evidenceByPlace(evidence).map((place) => (
+        <div key={place.name ?? ""} className="grid min-w-0 gap-1">
+          {place.name && <p className="text-sm font-medium break-words">{place.name}</p>}
+          <dl className="flex min-w-0 flex-wrap gap-x-6 gap-y-1 text-sm">
+            {place.entries.map((entry) => (
+              <div key={entry.label} className="flex min-w-0 gap-1.5">
+                <dt className="text-muted-foreground">{entry.label}</dt>
+                <dd className="tabular-nums">{evidenceValue(entry)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
     </div>
   );
 }
@@ -183,7 +207,8 @@ function ItemCard({ item, canRemove, restored }: { item: OptimizationItem; canRe
       ) : (
         <>
           {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
-          {item.costs && <Costs costs={item.costs} />}
+          {item.evidence && item.evidence.length > 0 && item.count > 0 && <Evidence evidence={item.evidence} />}
+          {item.costs && <Costs costs={item.costs} what={item.kind === "idle_copies" ? "These copies" : "The extra copies"} />}
           {item.action?.type === "preview" && item.count > 0 &&
             (canRemove ? (
               <PreviewAction action={item.action.action} label={item.label} restored={restored} />
@@ -245,7 +270,7 @@ export function StorageOptimization() {
             <p className="text-xs text-muted-foreground">Checked {formatDateTime(report.data.computed_at)}</p>
           </div>
           {report.data.items.every((i) => !i.available || i.count === 0) ? (
-            <EmptyState icon={HardDriveDownload} title="Nothing to optimize" description="No obsolete or oversized variants, duplicated encodings, redundant copies or files to archive were found." />
+            <EmptyState icon={HardDriveDownload} title="Nothing to optimize" description="No obsolete or oversized variants, duplicated encodings, redundant or unused copies, files to archive or nearly full storage were found." />
           ) : null}
           <ul className="grid gap-3">
             {report.data.items.map((item) => (

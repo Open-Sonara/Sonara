@@ -8,6 +8,8 @@ import {
   alternatesApply,
   assetLabel,
   copyLabel,
+  evidenceByPlace,
+  evidenceValue,
   itemCountText,
   itemHref,
   playsText,
@@ -64,6 +66,26 @@ describe("storage optimization", () => {
     expect(savingsText(null)).toBe("No savings counted");
     expect(itemCountText({ kind: "obsolete_variants", count: 12, bytes: 1024 * 1024 })).toBe("12 stored variants · 1.0 MB");
     expect(itemCountText({ kind: "duplicate_encodings", count: 1, bytes: 2048, groups: 1 })).toBe("1 file in 1 group · 2.0 KB");
+    expect(itemCountText({ kind: "idle_copies", count: 2, bytes: 2048 })).toBe("2 copies · 2.0 KB");
+    expect(itemCountText({ kind: "popular_not_remote", count: 6, bytes: 2048 })).toBe("6 songs · 2.0 KB");
+    expect(itemCountText({ kind: "nearly_full", count: 1, bytes: 2048 })).toBe("1 place · 2.0 KB free");
+  });
+
+  it("writes the evidence in its unit, by place", () => {
+    const busy = [
+      { label: "Requests in 30 days", value: 12000, unit: "count" as const, name: "Busy" },
+      { label: "By background work", value: 75.5, unit: "percent" as const, name: "Busy" },
+      { label: "Found in the cache", value: 20, unit: "percent" as const, name: "Other" },
+    ];
+    expect(evidenceByPlace(busy)).toEqual([
+      { name: "Busy", entries: [busy[0], busy[1]] },
+      { name: "Other", entries: [busy[2]] },
+    ]);
+    expect(busy.map(evidenceValue)).toEqual([(12000).toLocaleString(), "75.5%", "20%"]);
+    expect(evidenceValue({ value: 200 * 1024 * 1024, unit: "bytes" })).toBe("200 MB");
+    expect(evidenceValue({ value: 1, unit: "days" })).toBe("1 day");
+    // a day stays the day it is, wherever the reader lives
+    expect(evidenceValue({ value: "2027-01-18", unit: "date" })).toBe(new Date(Date.UTC(2027, 0, 18)).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" }));
   });
 
   it("links only to pages on this build", () => {
