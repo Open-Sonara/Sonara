@@ -46,6 +46,7 @@ from sonara.core.errors import Conflict, NotFound, PathNotAllowed, ValidationFai
 from sonara.core.paths import safe_join
 from sonara.models import AudioFile, AudioVariant, MediaAssetLocation, StorageLocation, Track
 from sonara.models.storage import VARIANT_ORIGINS
+from sonara.services import metrics
 from sonara.services.settings import StreamingSettings, VariantProfile, get_group
 
 logger = logging.getLogger("sonara.storage.variants")
@@ -363,18 +364,22 @@ def _encode(source: Path, target: Path, plan: Any) -> None:
     if binary is None:
         raise ServiceUnavailable("Stored variants need FFmpeg, which isn't installed on the server.")
     flags = int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
+    started = time.perf_counter()
     try:
         done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
             transcode.command(binary, source, target, plan), capture_output=True, timeout=TIMEOUT_S, check=False,
             creationflags=flags,
         )  # fmt: skip
     except subprocess.TimeoutExpired as exc:
+        metrics.count("transcode", plan.codec, "timeout", "variant")
         raise ServiceUnavailable("Encoding the variant took too long.") from exc
     if done.returncode != 0 or not target.exists() or target.stat().st_size == 0:
+        metrics.count("transcode", plan.codec, "failed", "variant")
         message = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise ServiceUnavailable(
             f"FFmpeg couldn't encode the variant ({message[-1] if message else done.returncode})."
         )
+    metrics.count("transcode", plan.codec, "made", "variant", ms=(time.perf_counter() - started) * 1000)
 
 
 def _target_location(db: Session, p: VariantProfile) -> StorageLocation | None:

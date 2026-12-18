@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from sonara.core.redis import get_redis
 from sonara.db.session import session_scope
-from sonara.services import acquisition, scheduling, subscriptions
+from sonara.services import acquisition, scheduling, server_samples, subscriptions
 from sonara.services.blend import jobs as blend_jobs
 from sonara.services.collections import jobs as collection_jobs
 from sonara.services.compilations import service as compilations
@@ -114,8 +114,10 @@ class Scheduler:
         redis_client = get_redis()
         self.start_inbox_watcher()
         logger.info("scheduler started", extra={"tick_s": self.tick_seconds})
+        sampler = server_samples.Sampler()
         while not self._stop.is_set():
             write_heartbeat(redis_client, SCHEDULER_HEARTBEAT_KEY)
+            sampler.run_if_due()  # Phase 43: streams playing and tasks waiting, once a minute (never raises)
             try:
                 count = self.tick()
                 if count:

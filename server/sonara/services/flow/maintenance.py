@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from sonara.core.timeutil import utcnow
 from sonara.db.session import session_scope
 from sonara.models import FlowEvent, FlowExecution
-from sonara.services.flow import engine, intake, schedule
+from sonara.services.flow import engine, intake, rollup, schedule
 
 FAILED_STATES = ("failed", "timed_out")
 
@@ -28,8 +28,11 @@ def tick(now: datetime | None = None) -> dict[str, int]:
 
 def cleanup(now: datetime | None = None) -> dict[str, int]:
     """Delete finished executions older than ``history_days`` (failures are kept twice as long) and matched
-    intake events older than a day."""
+    intake events older than a day. The days are added up first (``rollup``, Phase 43), so statistics over a longer
+    time don't see only the failures that are left; without that nothing is deleted."""
     now = now or utcnow()
+    with session_scope() as db:
+        rollup.roll_up(db, now)
     with session_scope() as db:
         days = engine.flow_settings(db).history_days
         keep_parents = select(FlowExecution.parent_execution_id).where(

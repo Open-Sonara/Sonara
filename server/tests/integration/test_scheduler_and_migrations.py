@@ -65,6 +65,8 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "maintenance.transcode_cache",
         "maintenance.update_check",
         "metadata.enrich",
+        "metrics.daily",
+        "metrics.flush",
         "migrate.cleanup",
         "modules.health",
         "modules.registry",
@@ -130,6 +132,9 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     # Phase 42: Blend's tick (a few indexed lookups while there are no Blends)
     blend_tick = by_name["blend.tick"]
     assert (blend_tick.interval_seconds, blend_tick.enabled) == (900, True)
+    # Phase 43: the server's own numbers
+    metrics_on = {n: (r.interval_seconds, r.enabled) for n, r in by_name.items() if n.startswith("metrics.")}
+    assert metrics_on == {"metrics.daily": (86400, True), "metrics.flush": (300, True)}
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:
