@@ -24,6 +24,7 @@ const WITHOUT: Record<string, [calls: number, why: string]> = {
   "components/discovery/missing-originals.tsx": [1, THE_PAGE],
   "components/discovery/mix-card.tsx": [1, ITS_CONTEXT],
   "components/discovery/radio.tsx": [1, ITS_CONTEXT],
+  "components/insights/w3/track-pages.tsx": [2, THE_PAGE],
   "components/rewind/rewind-period.tsx": [1, THE_PAGE],
   "components/search/top-result.tsx": [1, ITS_CONTEXT],
   "components/stats/stat-parts.tsx": [1, THE_PAGE],
