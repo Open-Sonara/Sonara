@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import LibraryScan
+from sonara.models import AudioFile, LibraryScan
 from sonara.services.library import scanner
 from tests.audio import make_mp3
 from tests.helpers import ApiClient, complete_setup, login
@@ -64,6 +64,18 @@ def test_admin_overview_and_config_export(
     assert o["library"] | {} == {**o["library"], "tracks": 4, "missing_tracks": 0, "albums": 3, "artists": 3,
                                  "playlists": 1, "audio_files": 4}  # fmt: skip
     assert o["library"]["audio_bytes"] > 0
+    # the library page's own totals (Phase 43): files that aren't in the library any more are in neither
+    for status in ("missing", "trashed", "retired"):
+        row = db.scalars(select(AudioFile).where(AudioFile.status == "present")).first()
+        assert row is not None
+        row.status = status
+        db.commit()
+        stats = admin.get("/api/v1/library/stats").json()
+        shown = admin.get("/api/v1/admin/overview").json()["library"]
+        assert (shown["tracks"], shown["albums"], shown["artists"], shown["audio_bytes"]) == (
+            stats["tracks"], stats["albums"], stats["artists"], stats["size_bytes"])  # fmt: skip
+        row.status = "present"
+        db.commit()
     assert (o["people"]["users"], o["people"]["active_users"]) == (2, 2)
     assert o["people"]["signed_in_last_24h"] == 1
     assert o["playback"] == {"devices_online": 0, "users_online": 0, "playing_now": 0}

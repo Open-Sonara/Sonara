@@ -159,6 +159,7 @@ def store_image(db: Session, data: bytes, *, source: str, content_type: str = "a
         os.replace(tmp, target)
 
     sizes: list[int] = []
+    stored = len(data)
     rgb = image.convert("RGBA" if image.mode in ("RGBA", "LA", "P") else "RGB")
     for size in THUMBNAIL_SIZES:
         if size > max(width, height) and sizes:
@@ -170,6 +171,7 @@ def store_image(db: Session, data: bytes, *, source: str, content_type: str = "a
             tmp = thumb_path.with_suffix(f".{os.getpid()}.tmp")
             thumb.save(tmp, "WEBP", quality=82, method=4)
             os.replace(tmp, thumb_path)
+        stored += thumb_path.stat().st_size
         sizes.append(size)
 
     stmt = (
@@ -180,6 +182,7 @@ def store_image(db: Session, data: bytes, *, source: str, content_type: str = "a
             width=width,
             height=height,
             storage_path=rel,
+            size_bytes=stored,
             thumbnail_sizes=sizes,
             source=source,
             dominant_colors=_palette(image),
@@ -211,7 +214,8 @@ def _route(db: Session, row: Artwork, content_type: str, size: int) -> None:
                                       content_type=content_type)  # fmt: skip
 
 
-def _files(artwork: Artwork) -> list[str]:
+def files(artwork: Artwork) -> list[str]:
+    """An image's original and thumbnails, relative to the artwork folder."""
     return [
         artwork.storage_path,
         *(thumbnail_relative_path(artwork.storage_path, s) for s in artwork.thumbnail_sizes),
@@ -232,12 +236,12 @@ def offload(artwork_id: uuid.UUID, *, content_type: str = "album_artwork") -> st
         if location is None:
             return "kept"
         base = artwork_dir()
-        files = [(rel, safe_join(base, rel)) for rel in _files(art)]
-        if not all(path.is_file() for _, path in files):
+        local = [(rel, safe_join(base, rel)) for rel in files(art)]
+        if not all(path.is_file() for _, path in local):
             return "kept"
         uploaded: list[str] = []
         try:
-            for rel, path in files:
+            for rel, path in local:
                 mime = art.mime_type if rel == art.storage_path else "image/webp"
                 objects.put_file(db, location, f"artwork/{rel}", path, content_type=mime)
                 uploaded.append(rel)
@@ -251,7 +255,7 @@ def offload(artwork_id: uuid.UUID, *, content_type: str = "album_artwork") -> st
             return "kept"
         art.storage_location_id = location.id
     cache = artwork_cache_dir()
-    for rel, path in files:
+    for rel, path in local:
         target = safe_join(cache, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         try:

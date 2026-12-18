@@ -11,8 +11,6 @@ from sqlalchemy.orm import Session
 from sonara import __version__
 from sonara.core.timeutil import utcnow
 from sonara.models import (
-    Album,
-    Artist,
     AudioFile,
     AuthSession,
     Device,
@@ -26,6 +24,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import service_keys
+from sonara.services.library import browse
 
 
 def _count(db: Session, stmt: Any) -> int:
@@ -33,17 +32,20 @@ def _count(db: Session, stmt: Any) -> int:
 
 
 def library(db: Session) -> dict[str, Any]:
-    present = AudioFile.missing_since.is_(None)
+    """The library page's totals (``browse.library_stats``), so the two never say different things."""
+    stats = browse.library_stats(db)
     return {
-        "tracks": _count(db, select(func.count()).select_from(Track).where(Track.available.is_(True))),
+        "tracks": stats.tracks,
         "missing_tracks": _count(
             db, select(func.count()).select_from(Track).where(Track.available.is_(False))
         ),
-        "albums": _count(db, select(func.count()).select_from(Album)),
-        "artists": _count(db, select(func.count()).select_from(Artist)),
+        "albums": stats.albums,
+        "artists": stats.artists,
         "playlists": _count(db, select(func.count()).select_from(Playlist)),
-        "audio_bytes": _count(db, select(func.coalesce(func.sum(AudioFile.size_bytes), 0)).where(present)),
-        "audio_files": _count(db, select(func.count()).select_from(AudioFile).where(present)),
+        "audio_bytes": stats.size_bytes,
+        "audio_files": _count(
+            db, select(func.count()).select_from(AudioFile).where(AudioFile.status == "present")
+        ),
     }
 
 
@@ -65,7 +67,8 @@ def playback(db: Session) -> dict[str, Any]:
     """Devices connected over Sonara Connect right now, and how many of them are playing."""
     from sonara.services import connect
 
-    devices = list(db.execute(select(Device.id, Device.user_id)).all())
+    # a hidden device comes back the moment it connects
+    devices = list(db.execute(select(Device.id, Device.user_id).where(Device.hidden_at.is_(None))).all())
     by_user: dict[Any, list[Any]] = {}
     for device_id, user_id in devices:
         by_user.setdefault(user_id, []).append(device_id)

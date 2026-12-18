@@ -607,27 +607,34 @@ class LibraryStats:
     unreadable_files: int
 
 
-def library_stats(db: Session) -> LibraryStats:
+def library_stats(db: Session, root_id: uuid.UUID | None = None) -> LibraryStats:
+    """The library's totals: available tracks with their albums, artists and length, and the files. The one definition
+    (the library page, the administrators' overview, Insights' snapshots). ``root_id``: one library folder, with the
+    tracks that have a file in it; a track with files in two folders is in both, so folders don't add up to the whole.
+    """
+    tracks_here: list[Any] = [Track.available.is_(True)]
+    files_here: list[Any] = []
+    if root_id is not None:
+        tracks_here.append(Track.id.in_(
+            select(AudioFile.track_id).where(AudioFile.library_root_id == root_id, AudioFile.status == "present",
+                                             AudioFile.track_id.isnot(None))))  # fmt: skip
+        files_here.append(AudioFile.library_root_id == root_id)
     tracks, duration = db.execute(
-        select(func.count(Track.id), func.coalesce(func.sum(Track.duration_ms), 0)).where(
-            Track.available.is_(True)
-        )
+        select(func.count(Track.id), func.coalesce(func.sum(Track.duration_ms), 0)).where(*tracks_here)
     ).one()
     albums = db.scalar(
-        select(func.count(func.distinct(Track.album_id))).where(
-            Track.available.is_(True), Track.album_id.isnot(None)
-        )
+        select(func.count(func.distinct(Track.album_id))).where(*tracks_here, Track.album_id.isnot(None))
     )
     artists = db.scalar(
         select(func.count(func.distinct(TrackArtist.artist_id)))
         .join(Track, Track.id == TrackArtist.track_id)
-        .where(Track.available.is_(True))
+        .where(*tracks_here)
     )
-    size = db.scalar(
-        select(func.coalesce(func.sum(AudioFile.size_bytes), 0)).where(AudioFile.status == "present")
-    )
-    missing = db.scalar(select(func.count(AudioFile.id)).where(AudioFile.status == "missing"))
-    unreadable = db.scalar(select(func.count(AudioFile.id)).where(AudioFile.status == "unreadable"))
+    size, missing, unreadable = db.execute(
+        select(func.coalesce(func.sum(AudioFile.size_bytes).filter(AudioFile.status == "present"), 0),
+               func.count().filter(AudioFile.status == "missing"),
+               func.count().filter(AudioFile.status == "unreadable")).where(*files_here)
+    ).one()  # fmt: skip
     return LibraryStats(
         int(tracks or 0), int(albums or 0), int(artists or 0), int(duration or 0), int(size or 0), int(missing or 0),
         int(unreadable or 0),
