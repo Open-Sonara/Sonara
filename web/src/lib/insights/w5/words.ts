@@ -18,10 +18,10 @@ export const CARD_KINDS: Record<CardKind, string> = {
   top_artists: "Top artists",
   listening_time: "Listening time",
   genres: "Genres",
-  heatmap: "When you listen",
+  heatmap: "Days and hours",
   discovery: "Discoveries",
   achievement: "Achievement",
-  taste_profile: "Taste",
+  taste_profile: "Taste profile",
   blend: "Blend",
 };
 
@@ -45,8 +45,8 @@ export const isOver = (state: LinkState): boolean => state === "revoked" || stat
 
 export const VISIBILITIES: Record<Visibility, { label: string; detail: string }> = {
   private: { label: "Private", detail: "Only you. Links to it open nothing." },
-  unlisted: { label: "Only with a link", detail: "People you give a link to. It’s on no page and in no list." },
-  public: { label: "Public", detail: "Everybody who opens your public profile, and people with a link." },
+  unlisted: { label: "Only with a link", detail: "People you give a link to. It’s in no list and at no other address." },
+  public: { label: "Public", detail: "People with a link, and everybody who knows your handle: websites and apps can read it at your public address." },
 };
 
 /** "at once", "1 day later", "7 days later". */

@@ -29,9 +29,10 @@ export function DesignSwatch({ design, className }: { design: CardDesign; classN
 
 export function DesignPicker({ designs, value, onChoose }: { designs: readonly CardDesignSummary[]; value: CardDesign; onChoose: (design: CardDesignSummary) => void }) {
   return (
-    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-2" aria-label="Designs">
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-2" aria-label="Designs">
       {designs.map((d) => {
         const on = sameDesign(d.design, value);
+        const whose = [d.own && "Yours", d.is_default && "Your usual one"].filter(Boolean).join(", ");
         return (
           <li key={d.ref}>
             <button
@@ -39,16 +40,18 @@ export function DesignPicker({ designs, value, onChoose }: { designs: readonly C
               aria-pressed={on}
               onClick={() => onChoose(d)}
               title={d.description || undefined}
-              className={cn("flex h-full min-h-14 w-full min-w-0 items-center gap-2.5 rounded-lg border p-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring", on && "border-primary ring-1 ring-primary")}
+              className={cn("grid h-full w-full min-w-0 content-start gap-2 rounded-lg border p-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring", on && "border-primary ring-1 ring-primary")}
             >
-              <DesignSwatch design={d.design} />
+              <DesignSwatch design={d.design} className="w-full" />
               <span className="grid min-w-0">
-                <span className="truncate font-medium" dir="auto">
-                  {d.name}
+                <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                  <span className="truncate" dir="auto">
+                    {d.name}
+                  </span>
+                  {on && <Check className="ml-auto size-4 shrink-0" aria-hidden />}
                 </span>
-                <span className="truncate text-xs text-muted-foreground">{[d.own ? "Yours" : null, d.is_default ? "your usual one" : null].filter(Boolean).join(", ") || "Sonara"}</span>
+                {whose && <span className="truncate text-xs text-muted-foreground">{whose}</span>}
               </span>
-              {on && <Check className="ml-auto size-4 shrink-0" aria-hidden />}
             </button>
           </li>
         );

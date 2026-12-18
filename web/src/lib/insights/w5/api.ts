@@ -190,3 +190,10 @@ export const embedsApi = {
   update: async (id: UUID, changes: Partial<EmbedInput>) => readEmbed(await api.patch<Embed>(`${BASE}/embeds/${id}`, changes)),
   remove: (id: UUID) => api.delete<Embed | null>(`${BASE}/embeds/${id}`),
 };
+
+/** What can be shared by its address (`?dashboard=`, `?report=`, `?run=`): only what the dialog needs of it. */
+export const toShareApi = {
+  dashboard: (id: UUID) => api.get<{ id: UUID; name: string }>(`${BASE}/dashboards/${id}`),
+  report: (id: UUID) => api.get<{ id: UUID; name: string; last_good_run: { id: UUID } | null }>(`${BASE}/reports/${id}`),
+  run: (id: UUID) => api.get<{ id: UUID; title: string; report_id: UUID | null }>(`${BASE}/reports/runs/${id}`),
+};

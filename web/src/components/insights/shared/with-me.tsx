@@ -46,7 +46,7 @@ export function SharedWithMeList() {
           <li key={s.id}>
             <Link href={`/insights/shared?share=${s.id}`} className="flex min-w-0 items-center gap-3 rounded-xl border p-3 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring">
               <span className="grid min-w-0 flex-1 gap-0.5">
-                <span className="text-sm font-medium break-words" dir="auto">
+                <span className="w-fit max-w-full text-sm font-medium break-words" dir="auto">
                   {s.title}
                 </span>
                 <span className="text-xs text-muted-foreground">

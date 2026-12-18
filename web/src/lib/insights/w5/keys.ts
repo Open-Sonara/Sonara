@@ -18,6 +18,7 @@ export const sharingKeys = {
   linkPreview: (ask: unknown) => [...root, "link-preview", ask] as const,
   profile: [...root, "profile"] as const,
   profilePreview: (config: unknown) => [...root, "profile-preview", config] as const,
+  toShare: (kind: string, id: string) => [...root, "to-share", kind, id] as const,
   embeds: [...root, "embeds"] as const,
   embedPreview: (options: unknown) => [...root, "embed-preview", options] as const,
 };

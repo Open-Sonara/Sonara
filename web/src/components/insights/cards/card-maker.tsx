@@ -234,35 +234,37 @@ function Maker({ options, start }: { options: CardOptions; start: CardAsk }) {
   const changed = drawn?.changed ?? [];
   const saved = options.designs.some((d) => sameDesign(d.design, design));
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-      <div className="grid min-w-0 content-start gap-8">
-        <section className="grid gap-4" aria-labelledby="card-what">
-          <h3 id="card-what" className="text-base font-semibold">
-            What it says
-          </h3>
-          <AskFields ask={ask} onChange={setAsk} kinds={options.kinds} />
-        </section>
-        <section className="grid gap-4" aria-labelledby="card-look">
-          <h3 id="card-look" className="text-base font-semibold">
-            How it looks
-          </h3>
-          <DesignPicker designs={options.designs} value={design} onChoose={(d) => setDesign(d.design)} />
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" aria-expanded={changing} onClick={() => setChanging((c) => !c)} data-testid="design-change">
-              {changing ? "Hide the details" : "Change size, colors and layout"}
-            </Button>
-            {canMake && !saved && (
-              <Button variant="outline" size="sm" onClick={() => setSaving(true)} data-testid="design-save">
-                Save as my design
+    <div className="@container min-w-0">
+      <div className="grid min-w-0 grid-cols-1 gap-8 @2xl:grid-cols-[minmax(0,1fr)_19rem] @4xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="grid min-w-0 content-start gap-8">
+          <section className="grid gap-4" aria-labelledby="card-what">
+            <h3 id="card-what" className="text-base font-semibold">
+              What it says
+            </h3>
+            <AskFields ask={ask} onChange={setAsk} kinds={options.kinds} />
+          </section>
+          <section className="grid gap-4" aria-labelledby="card-look">
+            <h3 id="card-look" className="text-base font-semibold">
+              How it looks
+            </h3>
+            <DesignPicker designs={options.designs} value={design} onChoose={(d) => setDesign(d.design)} />
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" aria-expanded={changing} onClick={() => setChanging((c) => !c)} data-testid="design-change">
+                {changing ? "Hide the details" : "Change size, colors and layout"}
               </Button>
-            )}
-          </div>
-          {changing && <DesignFields value={design} onChange={setDesign} changed={changed} drawn={drawn?.design ?? null} />}
+              {canMake && !saved && (
+                <Button variant="outline" size="sm" onClick={() => setSaving(true)} data-testid="design-save">
+                  Save as my design
+                </Button>
+              )}
+            </div>
+            {changing && <DesignFields value={design} onChange={setDesign} changed={changed} drawn={drawn?.design ?? null} />}
+          </section>
+        </div>
+        <section className="min-w-0 @2xl:sticky @2xl:top-6 @2xl:self-start" aria-label="The card">
+          <Result ask={settled.ask} design={settled.design} info={info} preview={preview} isDrawing={isDrawing} />
         </section>
       </div>
-      <section className="min-w-0 xl:sticky xl:top-6 xl:self-start" aria-label="The card">
-        <Result ask={settled.ask} design={settled.design} info={info} preview={preview} isDrawing={isDrawing} />
-      </section>
       {saving && <SaveDesignDialog design={drawn && changed.length > 0 ? drawn.design : design} onClose={() => setSaving(false)} onSaved={(d) => setDesign(d.design)} />}
     </div>
   );

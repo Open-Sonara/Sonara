@@ -7,12 +7,15 @@
 import { ResultChart } from "@/components/insights/charts";
 import type { ChartType } from "@/lib/insights/chart";
 import type { SharedPage, SharedWidget } from "@/lib/insights/w5/types";
+import { formatDay } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { SimpleMarkdown } from "../dashboards/simple-markdown";
 
 const HEIGHTS = [200, 440, 680] as const;
 
-function Widget({ widget, level, weekStarts }: { widget: SharedWidget; level: 3 | 4; weekStarts?: string }) {
+const daysOf = ({ result }: SharedWidget) => (result ? (result.period.from === result.period.to ? formatDay(result.period.from) : `${formatDay(result.period.from)} to ${formatDay(result.period.to)}`) : null);
+
+function Widget({ widget, level, weekStarts, time }: { widget: SharedWidget; level: 3 | 4; weekStarts?: string; /** The days it is about, where they aren't the same for all. */ time: string | null }) {
   const asTable = (widget.reasons?.length ?? 0) > 0;
   const Heading = `h${level}` as "h3";
   return (
@@ -38,6 +41,7 @@ function Widget({ widget, level, weekStarts }: { widget: SharedWidget; level: 3 
           weekStarts={weekStarts}
         />
       )}
+      {time && <p className="text-xs text-muted-foreground">{time}</p>}
       {widget.note && (
         <p className="text-sm text-pretty text-muted-foreground" dir="auto">
           {widget.note}
@@ -55,6 +59,7 @@ function Widget({ widget, level, weekStarts }: { widget: SharedWidget; level: 3 
 export function SharedPageView({ page, level = 2, weekStarts }: { page: SharedPage; level?: 2 | 3; weekStarts?: string }) {
   const widgets = new Map(page.widgets.map((w) => [w.id, w]));
   const Heading = `h${level}` as "h2";
+  const sameTime = new Set(page.widgets.map(daysOf).filter(Boolean)).size < 2;
   return (
     <div className="@container grid min-w-0 gap-6" data-testid="shared-page">
       {page.sections.map((section, at) => {
@@ -70,7 +75,7 @@ export function SharedPageView({ page, level = 2, weekStarts }: { page: SharedPa
             <div className="grid min-w-0 grid-cols-1 gap-4 @2xl:grid-cols-4">
               {shown.map((w) => (
                 <div key={w.id} className={cn("min-w-0", (w.size?.w ?? 2) >= 3 ? "@2xl:col-span-4" : (w.size?.w ?? 2) === 2 ? "@2xl:col-span-2" : "@2xl:col-span-1")} data-testid="shared-widget">
-                  <Widget widget={w} level={(section.title ? level + 1 : level) as 3} weekStarts={weekStarts} />
+                  <Widget widget={w} level={(section.title ? level + 1 : level) as 3} weekStarts={weekStarts} time={sameTime ? null : daysOf(w)} />
                 </div>
               ))}
             </div>

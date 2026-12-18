@@ -17,7 +17,7 @@ import type { Workspace } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { useGuestDemo } from "@/lib/auth/use-demo";
 import { insightsOff } from "@/lib/insights/api";
-import { activeInsightsPage, canOpenPage, canUseInsights, INSIGHTS_HOME, INSIGHTS_SETTINGS, type InsightsPage, visibleInsightsPages } from "@/lib/insights/nav";
+import { activeInsightsPage, canOpenPage, canUseInsights, INSIGHTS_HOME, INSIGHTS_SETTINGS, insightsPageBuilt, type InsightsPage, visibleInsightsPages } from "@/lib/insights/nav";
 import { keepPeriod, parsePeriod, statsHref } from "@/lib/insights/period";
 import type { InsightsStatus } from "@/lib/insights/types";
 import { useInsightsStatus, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
@@ -103,6 +103,18 @@ function ExplainLink() {
   );
 }
 
+/** Cards, shares and the public profile aren't in the list of pages: they're about what the pages show. */
+function SharingLink() {
+  const pathname = usePathname();
+  const ready = useInsightsStatus().isSuccess;
+  if (!ready || !insightsPageBuilt("shared") || pathname.startsWith("/insights/shared")) return null;
+  return (
+    <Button asChild variant="outline" data-testid="insights-to-shared">
+      <Link href="/insights/shared">Cards and sharing</Link>
+    </Button>
+  );
+}
+
 /** Statistics has the overview's place while Insights is off. */
 function ToStatistics() {
   const router = useRouter();
@@ -151,7 +163,17 @@ export function InsightsCenterShell({ children }: { children: ReactNode }) {
   return (
     <MethodologyProvider>
       <div className="grid min-w-0 gap-4 pt-4 md:pt-6" data-testid="insights-shell">
-        <PageHeader title="Insights" description="What you listen to and when, counted from your own history." className="pb-0" actions={<ExplainLink />} />
+        <PageHeader
+          title="Insights"
+          description="What you listen to and when, counted from your own history."
+          className="pb-0"
+          actions={
+            <>
+              <SharingLink />
+              <ExplainLink />
+            </>
+          }
+        />
         <div className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
           <InsightsNav />
           <div className="grid min-w-0 content-start gap-6">

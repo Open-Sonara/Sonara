@@ -31,7 +31,7 @@ import { Note } from "../parts";
 import { type Until, untilInstant, UntilField } from "../sharing/fields";
 
 function State({ state }: { state: LinkState }) {
-  return <ToneBadge tone={state === "active" ? "good" : state === "outdated" || state === "private" || state === "off" ? "warning" : "neutral"}>{STATES[state].label}</ToneBadge>;
+  return <ToneBadge tone={state === "outdated" || state === "private" || state === "off" ? "warning" : "neutral"}>{STATES[state].label}</ToneBadge>;
 }
 
 /** One thing that is shared. `lines`: who has it, how it was used, until when. */
@@ -45,7 +45,7 @@ function Row({ icon: Icon, title, kind, lines, state, menu, onStop, busy, testId
           <span className="min-w-0 text-sm font-medium break-words" dir="auto">
             {title}
           </span>
-          <State state={state} />
+          {state !== "active" && <State state={state} />}
         </p>
         <p className="text-xs text-pretty text-muted-foreground">{[kind, ...lines].filter(Boolean).join(" · ")}</p>
         {STATES[state].detail && <p className="text-xs text-pretty">{STATES[state].detail}</p>}

@@ -20,8 +20,6 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
@@ -37,6 +35,7 @@ import { formatDate } from "@/lib/utils/format";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { cn } from "@/lib/utils";
 import { CardPictureView, useObjectUrl } from "./sharing/card-picture";
+import { Choice } from "./sharing/choice";
 import { DelayField, FOREVER, type Until, untilInstant, UntilField } from "./sharing/fields";
 import { LinkPageBody, linkPageAbout, linkPageTitle } from "./sharing/link-page";
 import { InNoNumber, NotPart, Problems } from "./sharing/notes";
@@ -75,32 +74,6 @@ function linkAsk(target: ShareTarget, options: LinkOptions): LinkAsk {
 
 /** 409 `changed`: the numbers moved on between the preview and the button. */
 const hasChanged = (error: unknown): boolean => isApiError(error) && error.status === 409 && error.details?.reason === "changed";
-
-function Choice<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (value: T) => void; options: { value: T; label: string; detail: string; disabled?: boolean }[] }) {
-  const id = useId();
-  return (
-    <div className="grid content-start gap-2">
-      <p id={`${id}-label`} className="text-sm font-medium">
-        {label}
-      </p>
-      <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} aria-labelledby={`${id}-label`} className="grid gap-2">
-        {options.map((o) => (
-          <div key={o.value} className={cn("flex items-start gap-2", o.disabled && "opacity-60")}>
-            <RadioGroupItem value={o.value} id={`${id}-${o.value}`} className="mt-0.5" disabled={o.disabled} aria-describedby={`${id}-${o.value}-detail`} />
-            <div className="grid gap-0.5">
-              <Label htmlFor={`${id}-${o.value}`} className="font-normal">
-                {o.label}
-              </Label>
-              <p id={`${id}-${o.value}-detail`} className="text-[0.8rem] text-pretty text-muted-foreground">
-                {o.detail}
-              </p>
-            </div>
-          </div>
-        ))}
-      </RadioGroup>
-    </div>
-  );
-}
 
 /** The frame around a preview: the same states for both tabs. */
 function Preview({ title, query, children }: { title: string; query: { isPending: boolean; isFetching: boolean; isError: boolean; error: unknown; failureCount: number; refetch: () => unknown }; children: ReactNode }) {
@@ -422,13 +395,13 @@ export function ShareDialog({ target, open, onOpenChange }: ShareDialogProps) {
         {open && (
           <>
             <DialogHeader>
-              <DialogTitle className="break-words" dir="auto">
+              <DialogTitle className="leading-snug break-words" dir="auto">
                 Share “{target.name}”
               </DialogTitle>
               <DialogDescription>
                 You can stop sharing at any time: your shares and links are in Insights under{" "}
                 <Link href="/insights/shared?view=sharing" className="underline underline-offset-4">
-                  Shared
+                  What you share
                 </Link>
                 .
               </DialogDescription>

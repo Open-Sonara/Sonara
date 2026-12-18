@@ -8,7 +8,7 @@ export const BUILT = {
   /** The foundation's first version: your preferences and, for administrators, the server's settings. */
   settings: true,
   /** `/insights/shared`: your shares and links, linked from pages, not in the section list. */
-  shared: false,
+  shared: true,
   /** How long data is kept, deleting and exporting it (a part of the settings). */
   retention: false,
 };

@@ -23,7 +23,7 @@ export function OutsideChart({ chart, title, headingLevel = 3, bare, height, cla
           {...(chart.previous.length > 0 ? { previous: point?.previous ?? null, previousLabel: data.previousLabel, percentages: chart.percentages } : {})}
           estimated={point?.estimated}
           missing={point?.missing}
-          note={chart.notes.join(" · ") || undefined}
+          note={[chart.subtitle, ...chart.notes].filter(Boolean).join(" · ") || undefined}
           trend={chart.trend.length > 2 ? chart.trend.map((value, at) => ({ key: String(at), label: "", value })) : undefined}
           bare={bare}
           className={className}

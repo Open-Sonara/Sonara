@@ -146,6 +146,21 @@ def test_a_report_in_charts(db: Session) -> None:
             links.chart_picture(db, token, number, "svg", now=NOW)
 
 
+def test_charts_of_different_times_say_which(db: Session) -> None:
+    """One report can have charts about different days. Its own time is then all of them together, so each says its own."""
+    w = world(db)
+    allow(db)
+    january = {"period": {"from": "2026-01-01", "to": "2026-01-31"}}
+    both = a_board(db, w.ana, {"type": "stat", **plays()}, {"type": "stat", **plays(), **january})
+    report = links.preview(db, w.ana, Wanted("report", dashboard_id=both), now=NOW)["page"]["report"]
+    assert report["period"] == "1 January to 17 March 2026"
+    times = [b["chart"]["subtitle"] for b in report["sections"][0]["blocks"]]
+    assert times == ["1 January to 17 March 2026", "January 2026"]
+    one = a_board(db, w.ana, {"type": "bar", **plays("month")}, {"type": "stat", **plays()})
+    report = links.preview(db, w.ana, Wanted("report", dashboard_id=one), now=NOW)["page"]["report"]
+    assert [b["chart"]["subtitle"] for b in report["sections"][0]["blocks"]] == ["", ""]
+
+
 def test_visitors_are_not_spoken_to_as_the_owner(db: Session) -> None:
     """What an answer warns about is written for whose numbers they are: "your first known play" would be the visitor's. And
     a warning about what is hidden or gone isn't passed on at all."""

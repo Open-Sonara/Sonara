@@ -16,6 +16,14 @@ import { OutsideChart } from "./outside-chart";
 
 type Level = 2 | 3;
 
+/** Two columns where there's room, each filled from the top: the parts are of very different heights. */
+const COLUMNS = "min-w-0 gap-4 @2xl:columns-2 [&>*:last-child]:mb-0";
+
+/** Whether the days a text names ("19 September to 17 December 2026") already say where the counting ends. */
+export function saysDay(text: string, day: string): boolean {
+  return text.includes(new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }));
+}
+
 /** The charts and texts of a report, in its order. */
 export function ReportBlocks({ report, level = 2 }: { report: SharedReport; level?: Level }) {
   const Heading = `h${level}` as "h2";
@@ -28,9 +36,9 @@ export function ReportBlocks({ report, level = 2 }: { report: SharedReport; leve
               {section.title}
             </Heading>
           )}
-          <div className="grid min-w-0 grid-cols-1 gap-4 @2xl:grid-cols-2">
+          <div className={COLUMNS}>
             {section.blocks.map((block, n) => (
-              <div key={n} className={cn("min-w-0 break-inside-avoid", (block.text !== null || section.blocks.length === 1) && "@2xl:col-span-2")} data-testid="shared-block">
+              <div key={n} className={cn("mb-4 min-w-0 break-inside-avoid", (block.text !== null || section.blocks.length === 1) && "[column-span:all]")} data-testid="shared-block">
                 {block.chart ? (
                   <OutsideChart chart={block.chart} title={block.title} headingLevel={section.title ? ((level + 1) as 3) : level} />
                 ) : (
@@ -55,9 +63,9 @@ export function ReportBlocks({ report, level = 2 }: { report: SharedReport; leve
 /** One statistic of a profile. `message` says why there is nothing: to visitors only that there isn't enough yet. */
 export function StatisticCard({ statistic, level = 2 }: { statistic: PublicStatistic; level?: Level }) {
   const Heading = `h${level}` as "h2";
-  const through = statistic.through && <p className="text-xs text-muted-foreground">Counted up to {formatDay(statistic.through)}.</p>;
+  const through = statistic.through && !saysDay(statistic.content?.period ?? "", statistic.through) && <p className="text-xs text-muted-foreground">Counted up to {formatDay(statistic.through)}.</p>;
   return (
-    <article className="min-w-0 break-inside-avoid rounded-2xl border bg-card p-5" data-testid={`profile-${statistic.key}`}>
+    <article className="mb-4 min-w-0 break-inside-avoid rounded-2xl border bg-card p-5" data-testid={`profile-${statistic.key}`}>
       {statistic.content ? (
         <CardText content={statistic.content} pictures={statistic.pictures} heading={level} after={through} />
       ) : (
@@ -84,7 +92,7 @@ export function StatisticCard({ statistic, level = 2 }: { statistic: PublicStati
 export function ProfileStatistics({ statistics, level = 2 }: { statistics: PublicStatistic[]; level?: Level }) {
   return (
     <div className="@container">
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 @2xl:grid-cols-2">
+      <div className={COLUMNS}>
         {statistics.map((s) => (
           <StatisticCard key={s.key} statistic={s} level={level} />
         ))}
