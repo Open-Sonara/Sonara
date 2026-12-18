@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, ForeignKey, Index, LargeBinary, String, Uuid, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, LargeBinary, String, Uuid, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,9 @@ from sonara.db.base import Base, CreatedAt, UUIDPrimaryKey
 API_SCOPES = ("playback:read", "playback:write", "library:read", "library:write", "playlists:read",
               "playlists:write", "statistics:read", "downloads:read", "downloads:write", "imports:write",
               "library:scan", "inbox:write", "flow:run")  # fmt: skip
+
+
+WIDGET_KINDS = ("now_playing", "insights_card")
 
 
 class ApiKey(UUIDPrimaryKey, CreatedAt, Base):
@@ -38,7 +41,8 @@ class ApiKey(UUIDPrimaryKey, CreatedAt, Base):
 
 
 class WidgetToken(UUIDPrimaryKey, CreatedAt, Base):
-    """A public identifier for one embeddable Now Playing widget. It can only read what the user made public."""
+    """A public identifier for one embeddable widget: Now Playing, or a statistics card (``kind``, migration 0103). It
+    can only read what the user made public, and nothing once ``expires_at`` has passed (null: until it's revoked)."""
 
     __tablename__ = "widget_tokens"
 
@@ -53,10 +57,13 @@ class WidgetToken(UUIDPrimaryKey, CreatedAt, Base):
     allowed_domains: Mapped[list[str]] = mapped_column(
         ARRAY(String(253)), nullable=False, server_default=text("'{}'")
     )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="now_playing")
     last_used_at: Mapped[datetime | None]
+    expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
 
     __table_args__ = (
+        CheckConstraint(f"kind IN ({', '.join(repr(k) for k in WIDGET_KINDS)})", name="kind"),
         Index("uq_widget_tokens_hash", "token_hash", unique=True),
         Index("ix_widget_tokens_user", "user_id"),
     )

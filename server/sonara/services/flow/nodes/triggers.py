@@ -17,12 +17,14 @@ entity fields out of ``produces`` when the ids name something already gone (``tr
 
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sonara.services.blend import registry as blend_registry
 from sonara.services.flow.entities import ENTITIES, KEYS, named_together
 from sonara.services.flow.nodes import Field, NodeResult, NodeType, Option, Port, Produced, register
+from sonara.services.insights import registry as insights_registry
 from sonara.services.modules.manifest import HOOK_EVENTS
 from sonara.services.timemachine import registry as timemachine_registry
 from sonara.services.vault import registry as vault_registry
@@ -220,6 +222,7 @@ MIGRATION = "Migration"  # Phase 38
 VAULT = "Vault"  # Phase 40
 TIME_MACHINE = "Time Machine"  # Phase 41
 BLEND = "Blend"  # Phase 42
+INSIGHTS = "Insights"  # Phase 43
 # the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
 _CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
@@ -771,6 +774,16 @@ for _blend_event in blend_registry.EVENTS.values():
         _blend_event.name, _blend_event.label, BLEND, dict(_blend_event.payload), _blend_event.description
     )
 
+# Phase 43 (Sonara Insights): the 8 insights.* events, described once in the Insights registry
+for _insights_event in insights_registry.EVENTS.values():
+    describe_event(
+        _insights_event.name,
+        _insights_event.label,
+        INSIGHTS,
+        dict(_insights_event.payload),
+        _insights_event.description,
+    )
+
 
 class EventTrigger(NodeType):
     """``trigger.<event>``: starts a run for each matching event (who receives which events: §7)."""
@@ -863,7 +876,12 @@ register_event_triggers()
 
 SCHEDULE_MODES = tuple(Option(v, label) for v, label in (
     ("interval", "Every few minutes"), ("hourly", "Hourly"), ("daily", "Daily"), ("weekly", "Weekly"),
-    ("monthly", "Monthly"), ("once", "Once, at a date and time"), ("cron", "Custom (cron)")))  # fmt: skip
+    ("monthly", "Monthly"), ("quarterly", "Quarterly"), ("yearly", "Yearly"),
+    ("once", "Once, at a date and time"), ("cron", "Custom (cron)")))  # fmt: skip
+MONTHS_OF_QUARTER = tuple(Option(v, label) for v, label in (
+    ("1", "First month (January, April, July, October)"), ("2", "Second month (February, May, August, November)"),
+    ("3", "Third month (March, June, September, December)")))  # fmt: skip
+MONTHS = tuple(Option(str(n), calendar.month_name[n]) for n in range(1, 13))
 WEEKDAYS = tuple(Option(v, label) for v, label in (
     ("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Thursday"), ("fri", "Friday"),
     ("sat", "Saturday"), ("sun", "Sunday")))  # fmt: skip
@@ -874,8 +892,8 @@ class ScheduleTrigger(NodeType):
     category = "trigger"
     group = "Schedule"
     label = "On a schedule"
-    description = "Runs every few minutes, hourly, daily, weekly, monthly, once, or on a cron schedule. After " \
-                  "downtime, missed runs are caught up once."  # fmt: skip
+    description = "Runs every few minutes, hourly, daily, weekly, monthly, quarterly, yearly, once, or on a cron " \
+                  "schedule. After downtime, missed runs are caught up once."  # fmt: skip
     icon = "clock"
     idempotent = True
     dry_run = "safe"
@@ -886,11 +904,15 @@ class ScheduleTrigger(NodeType):
         Field("minute", "At minute", "number", default=0, min=0, max=59, expressions=False,
               show_if={"field": "mode", "equals": "hourly"}),
         Field("time", "At", "text", default="08:00", expressions=False, placeholder="08:00",
-              help="Time of day (daily, weekly and monthly), 24-hour HH:MM."),
+              help="Time of day (daily and longer), 24-hour HH:MM."),
         Field("days", "On", "multiselect", default=["mon"], options=WEEKDAYS, expressions=False,
               show_if={"field": "mode", "equals": "weekly"}),
+        Field("month_of_quarter", "In its", "select", default="1", options=MONTHS_OF_QUARTER, expressions=False,
+              show_if={"field": "mode", "equals": "quarterly"}),
+        Field("month", "In", "select", default="1", options=MONTHS, expressions=False,
+              show_if={"field": "mode", "equals": "yearly"}),
         Field("day_of_month", "Day of the month", "number", default=1, min=1, max=31, expressions=False,
-              show_if={"field": "mode", "equals": "monthly"},
+              show_if={"field": "mode", "equals": ["monthly", "quarterly", "yearly"]},
               help="Days a month doesn't have (31) run on its last day."),
         Field("at", "At", "datetime", expressions=False, show_if={"field": "mode", "equals": "once"}),
         Field("cron", "Cron expression", "cron", expressions=False, show_if={"field": "mode", "equals": "cron"},

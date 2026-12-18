@@ -538,6 +538,11 @@ def merge_genres(db: Session, target: Genre, source_ids: Sequence[uuid.UUID]) ->
         from sonara.services.blend import merges as blend_merges
 
         blend_merges.on_genre_merge(db, source.id, target.id)  # Phase 42: rules and vetoes of Blends
+        from sonara.services.insights import merges as insights_merges
+
+        insights_merges.merged(
+            db, "genre", source.id, target.id
+        )  # Phase 43: saved filters, dashboards, reports
         db.delete(source)
     db.flush()
     target.needs_review = False

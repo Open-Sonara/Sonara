@@ -20,7 +20,8 @@ from sqlalchemy import select
 from sonara.core.timeutil import utcnow
 from sonara.services.flow import expr
 
-MODES = ("interval", "hourly", "daily", "weekly", "monthly", "once", "cron")
+MODES = ("interval", "hourly", "daily", "weekly", "monthly", "quarterly", "yearly", "once", "cron")
+CLOCK_MODES = ("daily", "weekly", "monthly", "quarterly", "yearly")  # those with a time of day
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _CRON_DOW = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 0}
 _TIME = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
@@ -50,10 +51,16 @@ def problems(config: dict[str, Any]) -> list[tuple[str | None, str]]:
         return [("mode", "Choose how often it repeats.")]
     if _zone(config.get("timezone")) is None:
         out.append(("timezone", "Unknown time zone; use a name like Europe/Berlin."))
-    if mode in ("daily", "weekly", "monthly") and not _TIME.fullmatch(
-        str(config.get("time") or "08:00").strip()
-    ):
+    if mode in CLOCK_MODES and not _TIME.fullmatch(str(config.get("time") or "08:00").strip()):
         out.append(("time", "Enter a time like 08:00."))
+    if mode == "quarterly" and not 1 <= _int(config.get("month_of_quarter"), 1) <= 3:
+        out.append(("month_of_quarter", "Choose the first, second or third month of the quarter."))
+    if mode == "yearly":
+        month, day = _int(config.get("month"), 1), _int(config.get("day_of_month"), 1)
+        if not 1 <= month <= 12:
+            out.append(("month", "Choose a month."))
+        elif day > calendar.monthrange(2024, month)[1]:  # a leap year: 29 February is fine
+            out.append(("day_of_month", f"{calendar.month_name[month]} has no day {day}."))
     if mode == "weekly":
         days = config.get("days", ["mon"])
         if not isinstance(days, list) or not days or any(d not in DAYS for d in days):
@@ -85,6 +92,13 @@ def describe(config: dict[str, Any]) -> str:
         return f"Weekly on {', '.join(days)} at {at}{suffix}"
     if mode == "monthly":
         return f"Monthly on day {_int(config.get('day_of_month'), 1)} at {at}{suffix}"
+    if mode == "quarterly":
+        which = ("first", "second", "third")[max(1, min(3, _int(config.get("month_of_quarter"), 1))) - 1]
+        day = _int(config.get("day_of_month"), 1)
+        return f"Quarterly on day {day} of the {which} month at {at}{suffix}"
+    if mode == "yearly":
+        month = calendar.month_name[max(1, min(12, _int(config.get("month"), 1)))]
+        return f"Yearly on {_int(config.get('day_of_month'), 1)} {month} at {at}{suffix}"
     if mode == "once":
         return f"Once at {config.get('at')}{suffix}"
     return f"Cron {config.get('cron')}{suffix}"
@@ -98,14 +112,18 @@ def _cron_next(expression: str, after: datetime, tz: ZoneInfo) -> datetime:
     return result.astimezone(after.tzinfo or tz)
 
 
-def _monthly_next(day: int, hour: int, minute: int, after: datetime, tz: ZoneInfo) -> datetime:
+def _monthly_next(
+    day: int, hour: int, minute: int, after: datetime, tz: ZoneInfo, months: tuple[int, ...] = ()
+) -> datetime:
+    """The next ``day`` of a month (its last one where it is shorter), in any month or only in ``months``."""
     local = after.astimezone(tz)
     year, month = local.year, local.month
     for _ in range(14):
-        last = calendar.monthrange(year, month)[1]
-        candidate = datetime(year, month, min(day, last), hour, minute, tzinfo=tz)
-        if candidate > local:
-            return candidate.astimezone(after.tzinfo or tz)
+        if not months or month in months:
+            last = calendar.monthrange(year, month)[1]
+            candidate = datetime(year, month, min(day, last), hour, minute, tzinfo=tz)
+            if candidate > local:
+                return candidate.astimezone(after.tzinfo or tz)
         month += 1
         if month > 12:
             month, year = 1, year + 1
@@ -130,8 +148,15 @@ def next_run(config: dict[str, Any], after: datetime, *, anchor: datetime | None
     if mode == "weekly":
         days = [d for d in DAYS if d in (config.get("days") or ["mon"])] or ["mon"]
         return _cron_next(f"{minute} {hour} * * {','.join(str(_CRON_DOW[d]) for d in days)}", after, tz)
-    if mode == "monthly":
-        return _monthly_next(max(1, min(31, _int(config.get("day_of_month"), 1))), hour, minute, after, tz)
+    if mode in ("monthly", "quarterly", "yearly"):
+        months: tuple[int, ...] = ()
+        if mode == "quarterly":
+            first = max(1, min(3, _int(config.get("month_of_quarter"), 1)))
+            months = (first, first + 3, first + 6, first + 9)
+        elif mode == "yearly":
+            months = (max(1, min(12, _int(config.get("month"), 1))),)
+        day = max(1, min(31, _int(config.get("day_of_month"), 1)))
+        return _monthly_next(day, hour, minute, after, tz, months)
     if mode == "once":
         at = expr.parse_date(config.get("at"))
         if at is None:

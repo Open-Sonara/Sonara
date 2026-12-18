@@ -3,6 +3,7 @@
 import { BarChart3, Compass, Gift, History, Home, Library, ListMusic, Search, Wrench, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useStatisticsPlace } from "@/lib/insights/use-place";
 import { cn } from "@/lib/utils";
 import { usePanels } from "@/lib/workspace/use-workspace";
 import { MOBILE_TABS, mobileTabs } from "@/lib/workspace/workspace";
@@ -15,6 +16,7 @@ const ICONS: Record<string, LucideIcon> = { home: Home, search: Search, discover
 export function MobileTabBar({ className }: { className?: string }) {
   const pathname = usePathname();
   const tabs = mobileTabs(usePanels().mobile_nav?.tabs);
+  const statistics = useStatisticsPlace(); // Phase 43: Insights, or Statistics while it's off
   const openPlayer = useUiStore((s) => s.setFullScreenPlayerOpen);
   const cls = (active: boolean) =>
     cn("relative flex h-14 w-full flex-col items-center justify-center gap-1 text-[0.68rem] font-medium outline-none transition-colors duration-150 focus-visible:bg-sidebar-accent", active ? "text-foreground" : "text-muted-foreground");
@@ -22,7 +24,7 @@ export function MobileTabBar({ className }: { className?: string }) {
     <nav aria-label="Tabs" className={cn("border-t border-sidebar-border bg-sidebar pb-safe", className)} data-testid="mobile-tab-bar">
       <ul className="grid" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
         {tabs.map((id) => {
-          const tab = MOBILE_TABS[id];
+          const tab = id === "statistics" ? statistics : MOBILE_TABS[id];
           const Icon = ICONS[id] ?? Home;
           const active = tab.href !== null && (tab.href === "/" ? pathname === "/" : isActivePath(pathname, tab.href));
           return (

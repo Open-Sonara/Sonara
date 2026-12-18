@@ -17,7 +17,7 @@ import { importedHistoryApi, importedHistoryKeys, type ImportedHistoryOverview, 
 import { SettingsSection } from "./settings-section";
 
 const USES: { key: "statistics" | "rewind" | "recommendations" | "timemachine"; title: string; description: string }[] = [
-  { key: "statistics", title: "Count in Statistics", description: "Your listening statistics and the numbers built on them." },
+  { key: "statistics", title: "Count in Statistics and Insights", description: "Your listening statistics and the numbers built on them." },
   { key: "rewind", title: "Count in Rewind", description: "Rewinds you’ve already saved change only when you update them." },
   { key: "recommendations", title: "Count for recommendations", description: "Discovery, radio, Watch and the listening facts Sonara Flow uses." },
   { key: "timemachine", title: "Show in Time Machine", description: "Your past periods, memories and historical soundtracks, with each source’s span." },

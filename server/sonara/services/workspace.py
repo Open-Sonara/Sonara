@@ -79,7 +79,15 @@ DESTINATIONS: tuple[Destination, ...] = (
     Destination("tracks", "Browse library", "library", "library.view", "Every track, with bulk editing."),
     Destination("playlists", "Playlists", "library", "library.view"),
     Destination("history", "Listening history", "library", "library.stream"),
-    Destination("statistics", "Statistics", "library", "library.stream"),
+    # Phase 43: Sonara Insights took its place; while that is off for the server or the person it is the old page again
+    # (destinations(user, db)). Its id stays, so it is still pinned for who pinned it.
+    Destination(
+        "statistics",
+        "Insights",
+        "library",
+        "library.stream",
+        "How you listen, and what is behind the numbers.",
+    ),
     Destination("rewind", "Rewind", "library", "library.stream"),
     # Phase 41: hidden while Time Machine is off for the server or the person (destinations(user, db))
     Destination(
@@ -199,13 +207,17 @@ _DESTINATIONS = {d.id: d for d in DESTINATIONS}
 
 
 def destinations(user: User, db: Session | None = None) -> list[Destination]:
-    """The pages ``user`` may open; with ``db``, Time Machine is left out while it's off for the server or them, and
-    Blends while they're off for the server."""
+    """The pages ``user`` may open; with ``db``, Time Machine is left out while it's off for the server or them,
+    Blends while they're off for the server, and Insights is called Statistics while it's off for the server or
+    them."""
     found = [d for d in DESTINATIONS if d.permission is None or user.has_permission(d.permission)]
     if db is not None and not _time_machine_on(db, user):
         found = [d for d in found if d.id != "time-machine"]
     if db is not None and not _blends_on(db):
         found = [d for d in found if d.id != "blends"]
+    if db is not None and not insights_on(db, user):
+        statistics = Destination("statistics", "Statistics", "library", "library.stream")
+        found = [statistics if d.id == "statistics" else d for d in found]
     return found
 
 
@@ -213,6 +225,13 @@ def _time_machine_on(db: Session, user: User) -> bool:
     from sonara.services.timemachine import config, preferences
 
     return config.enabled(db) and preferences.enabled_for(db, user)
+
+
+def insights_on(db: Session, user: User) -> bool:
+    """Whether Sonara Insights is on for the server and the person (else Statistics is in its place)."""
+    from sonara.services.insights import config, preferences
+
+    return config.enabled(db) and preferences.get(db, user).enabled
 
 
 def _blends_on(db: Session) -> bool:

@@ -148,3 +148,6 @@ def job_progress(db: Session, job: Any, *, final: bool = False) -> bool:
 def coverage_updated(db: Session, user_id: uuid.UUID, *, data_version: int, status: str) -> None:
     """``timemachine.coverage.updated``: the person's rollups or coverage changed (refetch what you show)."""
     publish(db, user_id, "timemachine.coverage.updated", {"data_version": data_version, "status": status})
+    from sonara.services.insights import signals  # Phase 43: Insights reads the same rollups
+
+    signals.send(db, "updated", user_id, data_version=data_version)

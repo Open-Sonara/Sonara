@@ -127,6 +127,9 @@ class WorkspaceOut(Schema):
     layouts: list[LayoutOut]
     presets: list[PresetOut]
     panels: dict[str, dict[str, Any]]
+    insights: bool = Field(
+        description="Whether the page behind `statistics` is Insights (off for the server or the person: Statistics)."
+    )
 
 
 class LayoutCreateIn(Schema):

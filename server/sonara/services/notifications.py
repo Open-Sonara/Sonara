@@ -168,6 +168,17 @@ CATEGORIES: dict[str, Category] = {
             "A ListenBrainz or Last.fm account that has to be connected again before more plays are sent.",
             "library.stream",
         ),
+        # Phase 43: Sonara Insights (services/insights/notify.py). Reports and files are told about at once; achievements
+        # only to who turned that on, at once or as a digest. Texts name no music and no numbers about listening, so
+        # webhooks and modules may get them; quiet hours hold what goes outside.
+        Category(
+            "insights",
+            "Insights",
+            "Reports and files you asked for that are ready or failed and, if you turn them on, your listening "
+            "achievements.",
+            "library.stream",
+            digest=True,
+        ),
         Category(
             "account",
             "Account and security",
@@ -216,6 +227,7 @@ DIGEST_DEFAULTS = {
     "watch": "watch",
     "vault": "vault",
     "blend": "blend",
+    "insights": "insights",
 }
 
 
@@ -285,6 +297,7 @@ CATEGORY_HOOKS: dict[str, str] = {
     "vault": "sonara.services.vault.notify",
     "timemachine": "sonara.services.timemachine.notify",
     "blend": "sonara.services.blend.notify",
+    "insights": "sonara.services.insights.notify",
 }
 # ``data[OUTBOUND]`` is "deferred" while a notification's webhooks and module delivery wait
 OUTBOUND = "outbound"

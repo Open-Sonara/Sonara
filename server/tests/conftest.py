@@ -202,10 +202,12 @@ def _fresh_scrobbling_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _forget_insights_settings() -> None:
-    """The ``insights`` settings group is cached per process for 5 s; a test that changes it mustn't leak."""
-    from sonara.services.insights import config
+    """The ``insights`` settings group is cached per process for 5 s; a test that changes it mustn't leak. Handlers of
+    Insights' signals fail loudly in tests (in production a failing one is logged and skipped)."""
+    from sonara.services.insights import config, signals
 
     config.invalidate()
+    signals.strict = True
 
 
 @pytest.fixture(autouse=True)

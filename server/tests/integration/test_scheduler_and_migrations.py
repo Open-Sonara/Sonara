@@ -57,6 +57,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "flow.tick",
         "hooks.retry",
         "inbox.run",
+        "insights.tick",
         "library.scan_scheduled",
         "lyrics.fetch",
         "maintenance.disk_check",
@@ -132,6 +133,8 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
     # Phase 42: Blend's tick (a few indexed lookups while there are no Blends)
     blend_tick = by_name["blend.tick"]
     assert (blend_tick.interval_seconds, blend_tick.enabled) == (900, True)
+    insights_tick = by_name["insights.tick"]  # also while Insights is off: files that were to be deleted are
+    assert (insights_tick.interval_seconds, insights_tick.enabled) == (900, True)
 
 
 def test_claim_due_advances_and_skips_locked(db: Session) -> None:

@@ -92,7 +92,9 @@ def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) ->
         dispatch.after_commit(db, blend_config.invalidate)
     if group == "insights":
         from sonara.services.insights import config as insights_config
+        from sonara.services.insights import methodology
 
+        methodology.remember(db, previous, validated)
         insights_config.invalidate()
         dispatch.after_commit(db, insights_config.invalidate)
     if group == "scrobbling":

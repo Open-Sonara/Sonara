@@ -96,6 +96,22 @@ from sonara.models.flow import (
 )
 from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.inbox import InboxItem, InboxRun, WatchedFolder
+from sonara.models.insights import (
+    InsightsAchievement,
+    InsightsDashboard,
+    InsightsExport,
+    InsightsExtensionResult,
+    InsightsFilter,
+    InsightsJob,
+    InsightsLedgerEntry,
+    InsightsLink,
+    InsightsProfile,
+    InsightsReport,
+    InsightsReportRecipient,
+    InsightsReportRun,
+    InsightsShare,
+    InsightsShareRecipient,
+)
 from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
     Album,
@@ -393,6 +409,20 @@ __all__ = [
     "ImportedPlayStatistic",
     "InboxItem",
     "InboxRun",
+    "InsightsAchievement",
+    "InsightsDashboard",
+    "InsightsExport",
+    "InsightsExtensionResult",
+    "InsightsFilter",
+    "InsightsJob",
+    "InsightsLedgerEntry",
+    "InsightsLink",
+    "InsightsProfile",
+    "InsightsReport",
+    "InsightsReportRecipient",
+    "InsightsReportRun",
+    "InsightsShare",
+    "InsightsShareRecipient",
     "Invite",
     "LibraryRoot",
     "LibraryScan",

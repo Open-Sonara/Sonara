@@ -130,6 +130,7 @@ def _workspace(db: DB, user: CurrentUser) -> WorkspaceOut:
         layouts=[_layout(lay) for lay in svc.layouts(db, user)],
         presets=[PresetOut.from_preset(p) for p in svc.presets()],
         panels=svc.panels(db, user),
+        insights=svc.insights_on(db, user),
     )
 
 

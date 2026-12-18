@@ -5,7 +5,7 @@
  * `schedule.time`…) are shown next to the matching field.
  * Not desktop-synced; no `next/*` imports.
  */
-import type { PolicyFields, PolicySchedule, VaultPolicy } from "./types";
+import type { PolicyFields, PolicySchedule, ScheduleMode, VaultPolicy } from "./types";
 
 export const RETENTION_COUNTS = ["last", "hourly", "daily", "weekly", "monthly", "yearly"] as const;
 
@@ -62,14 +62,20 @@ function finite(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/** Modes that run at a time of day, and those on a day of a month. */
+export const TIMED_MODES: ReadonlySet<ScheduleMode> = new Set<ScheduleMode>(["daily", "weekly", "monthly", "quarterly", "yearly"]);
+export const DAY_OF_MONTH_MODES: ReadonlySet<ScheduleMode> = new Set<ScheduleMode>(["monthly", "quarterly", "yearly"]);
+
 /** Only the keys a schedule mode uses (and empty numbers dropped), so the server checks what was meant. */
 export function scheduleBody(schedule: PolicySchedule): PolicySchedule {
   const out: PolicySchedule = { mode: schedule.mode, timezone: schedule.timezone?.trim() || null, catch_up: schedule.catch_up ?? true };
   if (schedule.mode === "manual") return out;
   out.jitter_s = finite(schedule.jitter_s) ? schedule.jitter_s : 0;
-  if (schedule.mode === "daily" || schedule.mode === "weekly" || schedule.mode === "monthly") out.time = schedule.time || "03:00";
+  if (TIMED_MODES.has(schedule.mode)) out.time = schedule.time || "03:00";
   if (schedule.mode === "weekly") out.days = schedule.days?.length ? schedule.days : ["sun"];
-  if (schedule.mode === "monthly") out.day_of_month = finite(schedule.day_of_month) ? schedule.day_of_month : 1;
+  if (DAY_OF_MONTH_MODES.has(schedule.mode)) out.day_of_month = finite(schedule.day_of_month) ? schedule.day_of_month : 1;
+  if (schedule.mode === "quarterly") out.month_of_quarter = finite(schedule.month_of_quarter) ? schedule.month_of_quarter : 1;
+  if (schedule.mode === "yearly") out.month = finite(schedule.month) ? schedule.month : 1;
   if (schedule.mode === "hourly") out.minute = finite(schedule.minute) ? schedule.minute : 0;
   if (schedule.mode === "interval") out.every_minutes = finite(schedule.every_minutes) ? schedule.every_minutes : null;
   if (schedule.mode === "cron") out.cron = schedule.cron?.trim() ?? "";

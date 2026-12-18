@@ -45,6 +45,12 @@ DENIED: tuple[re.Pattern[str], ...] = tuple(
                     # Phase 42: what a Blend knows about people, and who may do what in it. Keys read only what the rule
                     # below names, without anyone's name; this keeps the rest out of reach if that rule ever grows.
                     r"^/blends/(invitations|people|taste|preferences|extensions|administration)(/|$)",
+                    # Phase 43: the server's numbers, and what leaves the server or is set up for people, are for
+                    # signed-in sessions; keys read the person's own listening and ask questions about it.
+                    r"^/insights/(storage|bandwidth|costs|acquisition|automation|server|exports|shares|"
+                    r"shared-with-me|links|profile|embeds|preferences|extensions|jobs|recount|validation|retention|"
+                    r"history/delete|data)(/|$)",
+                    r"^/insights/reports/[^/]+/recipients(/|$)",
                     r"^/blends/[^/]+/(members|invitations|guests|join|leave|consent|privacy|transfer|feedback|votes|"
                     r"suggestions|exclusions|compatibility|analysis|statistics|influence|history|recaps|discoveries|"
                     r"challenges|notifications|extensions|jobs)(/|$)")
@@ -64,6 +70,10 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
         (r"^/tracks/[^/]+/version-types/module$", "library:read", "versions:write"),  # modules' service keys
         (r"^/me/history$", "statistics:read", None),
         (r"^/(statistics|rewind)(/|$)", "statistics:read", None),
+        # Phase 43: questions to Sonara Insights are POSTs that change nothing; everything else there is read-only for
+        # keys. Administrative datasets are refused to keys by the query engine itself (query/context.py).
+        (r"^/insights/(query|compare|items)$", "statistics:read", "statistics:read"),
+        (r"^/insights(/|$)", "statistics:read", None),
         # Phase 41: Sonara Time Machine, read-only for keys (anything that changes it needs a signed-in session)
         (r"^/timemachine(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),

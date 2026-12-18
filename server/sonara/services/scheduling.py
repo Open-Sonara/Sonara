@@ -169,6 +169,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         # Scrobbling (Phase 43): accounts whose wait is over, plays a worker left behind, what is too old
         # (services/scrobble/sender.py). Also while it's off: what was queued still has to expire
         SystemSchedule("scrobble.tick", 300),
+        # Sonara Insights (Phase 43): reports that are due and the steps the Insights modules register
+        # (services/insights/tick.py; Insights jobs are reconciled by the scheduler itself). Also while Insights is off:
+        # then only the steps run that delete what was promised to be gone (files of exports, finished jobs)
+        SystemSchedule("insights.tick", 900),
     ]
 
 

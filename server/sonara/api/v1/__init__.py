@@ -28,6 +28,18 @@ from sonara.api.v1 import (
     flow,
     imports,
     inbox,
+    insights,
+    insights_automation,
+    insights_dashboards,
+    insights_data,
+    insights_exports,
+    insights_infrastructure,
+    insights_library,
+    insights_listening,
+    insights_public,
+    insights_reports,
+    insights_sharing,
+    insights_taste,
     integrations,
     library,
     lyrics,
@@ -222,6 +234,20 @@ for module in (
     blends,
     # Phase 43 (Sonara Insights): scrobbling, independent of Insights itself
     scrobbling,
+    # Phase 43 (Sonara Insights): /insights and /public/insights, one router per area (IA, IB, IC, IN, IE, IF, IG, IP +
+    # foundation). The foundation's is last, like Blend's.
+    insights_listening,
+    insights_taste,
+    insights_library,
+    insights_infrastructure,
+    insights_dashboards,
+    insights_reports,
+    insights_exports,
+    insights_sharing,
+    insights_public,
+    insights_automation,
+    insights_data,
+    insights,
 ):
     router.include_router(module.router)
 router.include_router(blends_guests.public_router)

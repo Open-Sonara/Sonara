@@ -118,6 +118,9 @@ TRANSIENT_TABLES: dict[str, str] = {
     "agree to now.",
     "scrobble_queue": "Plays waiting for ListenBrainz and Last.fm, and the list of those sent: what was waiting when the "
     "backup was made has been sent since, and would be sent twice.",
+    "insights_jobs": "Sonara Insights' own job queue: restoring it would run old reports and exports again.",
+    "insights_exports": "Files made from Insights: the files themselves aren't backed up, and are made again when asked.",
+    "insights_extension_results": "What modules last answered for Insights: they are asked again.",
 }
 
 # Rows whose state was only true on the server that made the backup, set right after they are loaded (on every way to
@@ -167,6 +170,7 @@ JOB_TABLES: dict[str, JobTable] = {
     "vault_restore_tests": JobTable("status", ("queued", "running"), message_column=None),
     "vault_verifications": JobTable("status", ("running",), failed="error", message_column=None),
     "vault_operations": JobTable("status", ("protecting", "running")),
+    "insights_report_runs": JobTable("status", ("queued", "running"), message_column=None),
 }  # fmt: skip
 
 

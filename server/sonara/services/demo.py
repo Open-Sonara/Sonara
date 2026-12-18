@@ -52,6 +52,7 @@ RESTRICTED: dict[str, str] = {
     "migration": "Migrations from other music apps (Sonara Migration): connecting sources, uploading exports and "
     "importing or exporting data",
     "vault": "Sonara Vault: backups, recovery points, the recycle bin, revision history and restores",
+    "insights": "Sonara Insights: saving filters, dashboards and reports, exporting, sharing and connecting scrobbling",
 }
 
 

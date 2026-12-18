@@ -1648,7 +1648,7 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 
 **Layouts.** A layout is `{ left: { style (library | simple), mode (collapsed | compact | standard | expanded), view (list | detailed | grid), width 72–720 }, right: { open, view (now_playing | queue | lyrics | video | details | artist | related | history | module), module_panel, width 260–640 }, player (bar | fullscreen), density (comfortable | compact), home (default | discovery | library | management) }`.
 The **live layout** (what is on screen) is kept apart from **saved layouts** (named snapshots), so resizing a panel never creates or changes a saved layout. The right panel starts closed. The Classic and Discovery Focus presets open it.
-- `GET /me/workspace` → `{ layout, active_layout_id, layouts: [{ id, name, preset, active, config, updated_at }], presets: [{ id, name, description, config }], panels }`.
+- `GET /me/workspace` → `{ layout, active_layout_id, layouts: [{ id, name, preset, active, config, updated_at }], presets: [{ id, name, description, config }], panels, insights }`. `insights`: Sonara Insights is on for the server and for you, so its pages take the place of Statistics.
   - `layout` is the live layout (defaults until changed).
   - `active_layout_id` is the saved layout applied last, if any.
   - Presets: `classic`, `compact`, `library_focus`, `fullscreen_player`, `discovery_focus`, `simple_sidebar`, `management`.
@@ -2602,7 +2602,7 @@ Modules declare workflow triggers and actions in their manifest's `automation` s
 - Events caused by a running workflow carry its origin (also as `origin: { execution_id, workflow_id, correlation_id, depth }` in event-webhook and module deliveries). That includes what jobs it started cause later: storage jobs, collection jobs and downloads (Phase 35: `download_jobs.origin`) keep the step's origin, so `download.started`, `download.completed`, `download.failed`, `track.imported` and the `collection.*` events of a workflow's download run inside it. They start other workflows only when those have `chain_events` on (default off: they're ignored silently); then a run deeper than `max_depth`, or of a workflow already in the chain, is recorded as `skipped` (`depth_exceeded`, `loop_prevented`). The same rules apply to sub-workflows (`logic.subflow`, `action.flow.run_workflow`).
 - One execution per workflow, trigger node and event (`dedup_key`). Rate limits and cooldowns skip runs; 5 failed runs in a row, or hitting the hourly limit 3 hours running, suspends the workflow and notifies its owner (`flow.manage` for system workflows).
 - Per execution: `max_actions` action steps, `max_minutes` running time (waits excluded; then `timed_out`), `max_loop_items` items per For Each or Filter, 10,000 steps. Acquisition actions also count against `daily_acquisitions` per workflow.
-- Schedules (`trigger.schedule`: `interval`, `hourly`, `daily`, `weekly`, `monthly`, `once`, `cron`, with a time zone) are checked every minute; after downtime a schedule runs once for what it missed. Waits and approval expiry are also checked every minute, so a wait lasts at least about a minute.
+- Schedules (`trigger.schedule`: `interval`, `hourly`, `daily`, `weekly`, `monthly`, `quarterly` (`month_of_quarter` 1–3 and `day_of_month`), `yearly` (`month` and `day_of_month`; 29 February runs on the 28th in other years), `once`, `cron`, with a time zone) are checked every minute; after downtime a schedule runs once for what it missed. Waits and approval expiry are also checked every minute, so a wait lasts at least about a minute.
 
 ### Trigger events
 
@@ -4002,7 +4002,7 @@ Everything here needs `vault.manage`.
   - `name` (1–100, unique: 409 `name_taken`), `description`, `enabled` [true], `needs_review` [false; an imported policy arrives with it; enabling needs it cleared in the same change];
   - `backup_type`: `full` | `incremental` | `differential` | `metadata` | `media` | `configuration` [full]; `categories` from the registry (`database`, `configuration`, `secret_key` (opt-in), `artwork`, `audio`, `retired_audio`, `videos`, `originals` (the inbox quarantine, the duplicates backup folder, the compilations archive and, Phase 41, Time Machine's memory and chapter images), `extensions`; `database` always brings `configuration`; metadata backups hold only database, configuration and secret key; configuration backups only configuration and secret key; media backups need a media category); `library_root_ids` (null: every library);
   - `destination_ids` (each must exist and be enabled while the policy is enabled), `encryption_required` [false] (every destination encrypted), `compression`: `auto` | `none` | `gzip` [auto] (`auto`: the database archive, configuration snapshot, files list and catalog are compressed, media and the secret key are stored as they are; `gzip`: media and the secret key are compressed too; `none`: nothing is compressed — the database archive and the lists keep their gzip files, written without compression, and the configuration snapshot is stored as it is. A content object stored compressed is gzip, then encrypted when the destination is, and named `objects/<2 hex>/<64 hex>.gz`; its SHA-256 and size are those of the original bytes. Content a destination already holds is reused however it was stored, so changing `compression` never stores a file twice. Restores, Explorer, verification, restore tests, garbage collection and `sonara vault` read either kind; each point's manifest records the `compression` it was written with); `secret_key` on an unencrypted destination away from this server needs the Storage setting `remote_backups_include_secret_key`;
-  - `schedule`: `{ mode: "manual"|"interval"|"hourly"|"daily"|"weekly"|"monthly"|"cron", time: "HH:MM", days: ["mon",…], day_of_month, every_minutes (15–10080), minute, cron, timezone (null: the `vault.timezone` setting), jitter_s (0–21600, at most half the interval; a fixed delay per policy), catch_up [true] }` (Sonara Flow's schedule rules);
+  - `schedule`: `{ mode: "manual"|"interval"|"hourly"|"daily"|"weekly"|"monthly"|"quarterly"|"yearly"|"cron", time: "HH:MM", days: ["mon",…], day_of_month, month_of_quarter (1–3, quarterly), month (1–12, yearly), every_minutes (15–10080), minute, cron, timezone (null: the `vault.timezone` setting), jitter_s (0–21600, at most half the interval; a fixed delay per policy), catch_up [true] }` (Sonara Flow's schedule rules);
   - `full_every`: `{ runs, days }` (incremental and differential: start a new full after that many runs or days);
   - `retention`: `{ last, hourly, daily, weekly, monthly, yearly (counts, -1 unlimited), within_days, min_verified [1] }` — at least one rule;
   - `verification`: `{ every_days, sample_percent, full_every_days }`; `restore_test`: `{ every_days, scope: "metadata"|"sample_media"|"full" }`;
@@ -5306,6 +5306,125 @@ Actions need `blend.use` and run in personal workflows only, as the workflow's o
 Modules are asked by background jobs only, within the extension's `timeout_ms` (500 to 10,000; 5,000 unless it says otherwise). They get the participants who have `modules` on, as references (`m1`) with the parts of their taste their other switches allow, in proportions: no names, accounts, roles, titles, numbers of plays, and not which Blend it is (compatibility also needs `compatibility`; statistics `statistics`; challenges `statistics` and `attribution`, and nobody anonymous). An answer that doesn't fit is dropped whole. When a module doesn't answer, was turned off or answers something that doesn't fit, Sonara's own way is used and the playlist has the warning `module_failed:<key>`. What is kept of an answer (statistics, questions) counts only while the people it was about still allow what they allowed then; that is checked whenever it's read. Votes of people who don't allow extensions still count, by the Blend's own rule. A `voting` extension is asked once per playlist, with the votes that count now as counts (the latest 500 recordings), and decides for the people whose votes it got: what it leaves out (`keep: false`) is missing from the generated part of that playlist; under an approval rule a track it keeps counts as approved by them, while the others' votes go through the rule, so a track stays only when both keep it. Vetoes (`any`, `threshold`) act at once and count for everyone either way; tracks added or pinned by hand answer to the Blend's own rule only. Its word holds until the playlist is stored (votes that come in meanwhile are counted, the module isn't asked again).
 
 ---
+
+## Insights 🚧 (`library.stream`)
+
+Sonara Insights (Phase 43) counts a person's listening, the library and the server. Routes are under `/insights`. Reading one's own numbers needs `library.stream`, like the Statistics page; dashboards, reports, exports and sharing also need **`insights.use`** (administrators, library managers and users; restricted accounts and demo guests don't have it); numbers about the server need the permission that guards them everywhere else (`storage.manage`, `flow.manage`, …). Nobody sees another person's listening, whatever their role.
+
+**Off.** While Insights is off every route except the preferences answers **409 `insights_disabled`**, `details.reason`: `server` (the settings group below) or `person` (their own switch). Plays are still recorded, and Statistics, Rewind, Time Machine, Blends and scrobbling go on.
+
+**API keys** with `statistics:read` may read what is about their owner's listening and ask `/insights/query`, `/insights/items` and `/insights/compare` (POSTs that change nothing). They never reach administrative data, whatever the owner may see, and these parts not at all: jobs, preferences, exports, shares, links, profile, embeds, extensions, storage, bandwidth, costs, acquisition, automation, server, recounting, validation, retention, deleting, recipients of reports.
+
+**Limits.** Questions that have to be counted: `query_rate_per_minute` a minute per person (answers from the cache don't count, up to ten times as many). Files: 10 an hour. Reports started by hand: 20 an hour. Pages without an account: 120 a minute per address. Over a limit: 429 with `Retry-After`.
+
+**Settings.** `GET` / `PUT /settings/insights` (`system.manage`): `{ enabled (true), play_min_seconds (30; 1–600), play_min_percent (50; 1–100), complete_percent (90; 50–100), query_timeout_s (10; 1–120), query_rate_per_minute (60; 5–600), max_dashboards (12; 1–100, per person), max_reports (50; 1–500, per person), max_exports (3; 1–20, at once per person), max_concurrent_jobs (1; 1–4), public_sharing (false), link_max_days (365; 1–3650), meter_local_streams (true), diagnostics (true), record_offers (true), aggregation_interval_min (60; 15–1440), digest_frequency (off | daily | weekly), retention: { play_details, raw_plays, report_runs, sessions (days or null: kept), offers (180), exports (7), metrics (730), acquisition (730) } }`. A change of the three thresholds counts for plays from then on; what was in force before is kept and shown (`GET /insights/methodology`).
+
+**Real time.** Channel `insights` (signed-in sessions with `library.stream`, the person only; never API keys): `insights.updated` `{ data_version, again_in_s }` (newer numbers; at most every five minutes, so ask once more after `again_in_s`), `insights.aggregation_completed` `{ months }`, `insights.milestone_reached` `{ achievement_id, key }`, `insights.dashboard_updated` `{ dashboard_id, version, deleted }`, `insights.report_started` `{ run_id, report_id }`, `insights.report_completed` (also `warnings`), `insights.report_failed` (also `code`), `insights.export_completed` `{ export_id, status: ready | failed }`, `insights.job_updated` `{ job_id, kind, status, step, waiting_for, percent }` (at most every 2 s per job while it runs) and `insights.threshold_reached` `{ source: disk | cache | bandwidth | requests | budget, percent, scope, scope_id }` (holders of `storage.manage`). Ids, counts and codes only: fetch what changed.
+
+**Events** for workflows, event webhooks and modules: `insights.milestone_reached` `{ key, value, achievement_id, date }`, `insights.streak_reached` `{ days, date }`, `insights.favorite_artist_changed` `{ artist_id, previous_artist_id, plays }`, `insights.genre_discovered` `{ genre_id, track_id, date }`, `insights.report_ready` `{ run_id, report_id, scope, warnings }`, `insights.report_failed` (`code` instead of `warnings`), `insights.export_ready` `{ export_id, kind, format }` (one's own), and `insights.completeness_dropped` `{ check, before, after, missing }` (the server). A favorite that comes back is Time Machine's event, reached limits are the events of Storage.
+
+**Notifications.** Category `insights`: reports and files that are ready or couldn't be made, and achievements for people who turned that on (those can come as a daily or weekly summary). `data.event`: `report_ready | report_failed | export_ready | achievement | digest`, with ids. The texts name no music and no numbers, because they can reach Discord and webhooks.
+
+### Asking questions
+
+- `POST /insights/query?background=false` → `InsightsResult`. The body:
+
+```jsonc
+{ "dataset": "history_days",
+  "metrics": ["plays", "listened_ms"],              // 1 to 6
+  "dimensions": ["month"],                          // 0 to 3; none: only the totals
+  "period": { "preset": "last_30" },                // or { "from", "to" } (days, both included), or { "spec": "year:2015" } (a Time Machine period)
+  "compare": "previous",                            // or "year_before", a period, or null
+  "filters": { "all": [ { "field": "weekday", "op": "in", "value": ["6", "7"] } ] },
+  "sort": [ { "by": "plays", "direction": "desc" } ],
+  "limit": 20, "offset": 0,                         // at most 500; with several dimensions, values of the first one that is ranked
+  "other": false }                                  // a row for everything below the last one shown
+```
+
+  Presets: `today`, `yesterday`, `last_7`, `last_30`, `last_90`, `last_365`, `week`, `month`, `quarter`, `year`, `last_week`, `last_month`, `last_quarter`, `last_year`, `lifetime`. Days are the person's, in their time zone.
+
+  Filters are `{"all": […]}`, `{"any": […]}`, `{"not": …}` or `{"field", "op", "value"}`, at most 5 levels, 60 conditions and 200 values in a list. Operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`, `between` (`[from, to]`), `contains`, `not_contains`, `empty`, `not_empty`; which of them a field takes is in `GET /insights/datasets`. What isn't known matches the opposites (`ne`, `not_in`, `not_contains`) and `empty`.
+
+  422 `validation_failed` names the place (`filters.all[0].value`) and what is allowed there; 403 names the missing permission. **422 `query_too_heavy`** (`details: { reason: size | timeout, can_queue }`): counting it takes longer than the server allows. With `background=true` a job counts for up to two minutes: **202** `{ job }`, and `GET /insights/jobs/{id}/result` has the answer (not with API keys).
+
+  **`InsightsResult`**:
+
+```jsonc
+{ "query": { … },                                   // as it was understood, ready to be stored
+  "labels": { "<id>": "Rock" },                     // names of the ids in its filters
+  "period": { "from": "2026-12-01", "to": "2026-12-18", "end": "2026-12-31", "days": 18, "kind": "month",
+              "label": "December 2026", "running": true },
+  "comparison": { "period": { … }, "enough_data": true, "same_part": true } | null,
+  "columns": [ { "key": "plays", "label": "Plays", "kind": "metric", "unit": "count", "type": null, "entity": null,
+                 "grain": null, "basis": "measured", "definition": "plays", "additive": true } ],
+  "rows": [ { "keys": { "month": { "id": "2026-12", "label": "December 2026", "image": null, "detail": null } },
+              "values": { "plays": { "value": 412, "previous": 388, "change": 24, "percent": 6.2, "new": false } },
+              "drill": { … } | null,                // the filter that leads to what is behind the row
+              "rank": 1 | null, "rank_change": 2 | null } ],
+  "other": [], "totals": { "plays": { "value": 412, … } }, "total_rows": 1,
+  "coverage": [ { "key": "listened_ms", "known": 401, "total": 412, "of": "starts", "since": null } ],
+  "basis": "measured" | "estimated" | "incomplete",
+  "warnings": [ { "code": "day_not_over", "message": "Today isn't over yet." } ],
+  "computed_at": "…", "data_through": "2026-12-18", "calculation_version": 1, "cached": false }
+```
+
+  `value: null` means not known, never 0. A period that isn't over is compared with the same part of the earlier one (`same_part`). `percent` is null with fewer than 20 plays in either period, for rates and scores (their change is in points), and where the earlier value was 0 (`new`). Rows of days, weeks and months without plays are there with 0 from the first known play on. Warnings: `too_little_data`, `comparison_too_little_data`, `comparison_before_history`, `day_not_over`, `before_history`, `other_overlaps`, `truncated` (more than 5,000 rows), `entity_gone`, `hidden` (`count`: left out because of the account's library restrictions), `stale`, `module_failed`.
+
+- `POST /insights/items` `{ dataset, filters?, period?, limit? (50; at most 200), offset? }` → `{ items: [{ key, track_id, title, artist, album, image, values }], total, hidden, period, next_offset }`: the recordings behind a filter (a row's `drill`). `track_id` null: not in your library (any more). 422 for data without tracks behind it (`has_items` false).
+- `POST /insights/compare` `{ period, to?: "previous" | "year_before" | period, sections?: [key] }` → `{ period, to, same_part, sections: [{ key, title, status: ready | empty | too_heavy | unavailable | failed, data, message? }], computed_at, calculation_version }`: two periods side by side. A section that fails or takes too long says so; the others are there. The foundation's section `listening` has an `InsightsResult` as its `data`.
+- `GET /insights/datasets` → `{ datasets: [{ key, label, description, scope: personal | library | administrative, listening, timeless, has_items, metrics: [{ key, label, unit, additive, basis, definition, description }], dimensions: [{ key, label, kind: entity | choice | time | cyclic | bucket, entity, grain, overlaps, basis, description, values: [{ id, label }] }], fields: [{ key, label, kind, entity, grain, ops, unit, minimum, maximum, group, values }] }], periods: [{ id, label }], units, widget_types: [{ id, label, dimensions: [fewest, most], metrics: [fewest, most], parts, time, query }], comparison: [{ key, title }], limits: { metrics, dimensions, rows, dashboards, reports } }`: what this person may ask, and nothing else.
+- `GET /insights/methodology` → `{ calculation_version, minimum_plays, groups: [{ id, label }], definitions: [{ key, label, unit, sentence, needs, group, version }], units, bases, thresholds: { play_min_seconds, play_min_percent, complete_percent }, thresholds_before: [{ until, … }] }`: how every number is calculated, in words, with this server's and your own values.
+
+**Dataset `history_days`** (your listening per day, imported plays included as far as you let Statistics and Insights use them). Metrics `listened_ms`, `plays`, `starts`, `completed`, `skips`, `active_days`, `average_per_active_day`; dimensions and filters `day`, `week`, `month`, `quarter`, `year`, `weekday` (`1` Monday to `7`), `origin` (`sonara`, `imported`).
+
+### Status, preferences, filters and jobs
+
+- `GET /insights/status` → `{ enabled, recording (your history is on), today, timezone, timezone_chosen, week_starts, default_period, history: { first_day, last_day, counted_through, counting }, features: { diversity_score, achievements, public_sharing }, can_create (you hold `insights.use`) }`: what the pages open with. `counting`: your history is being summarized; answers are right meanwhile, only slower.
+- `GET /insights/preferences` (also while Insights is off) → `{ enabled, default_period (last_30; last_7 | last_30 | last_90 | last_365 | week | month | year | lifetime), diversity_score (false), achievements (true), achievement_notifications (false), record_outcomes (true), learn_from_outcomes (false), diagnostics (true), device_names (true), share_plays_with_services (false), quiet_hours: { enabled, start, end }, session_gap_min, week_starts, timezone, available (Insights is on for the server), default_periods: [{ id, label }] }`. `PUT /insights/preferences` any subset → the same. `session_gap_min` and `week_starts` are Time Machine's preferences and `timezone` is the person's for all of Sonara: one value each, shown and changed here too (`timezone: null`: UTC). A new time zone counts the days again.
+- `GET /insights/filters?dataset=` → `{ items: [{ id, name, dataset, filters, available, missing: [{ field, entity, id }], labels, created_at, updated_at }] }`, by name. `POST /insights/filters { name, dataset, filters }` → 201; `GET`, `PATCH { name?, filters? }`, `DELETE /insights/filters/{id}`. At most 100; names are unique per person (409). Every id must lead somewhere when it's saved (422 "no longer in your library"); later, ones that are gone are listed in `missing` and match nothing. When two artists, albums, genres, songs or tracks are merged, saved filters follow. Demo guests can't save (403 `demo_restricted`).
+- `GET /insights/jobs?kind=&limit=20` (1–100) → `{ items: [InsightsJob] }`, your latest, newest first, and those about the server that you may see. `GET /insights/jobs/{id}` → `InsightsJob` = `{ id, kind (query | report | export | recount | achievements | extension | snapshot | playlist | cleanup | validate), label, status (queued | running | waiting | completed | failed | cancelled), origin, step, waiting_for, percent, result (ids, counts and codes), has_result, error, cancel_requested, next_attempt_at, created_at, started_at, finished_at }`; 404 when it isn't yours.
+- `POST /insights/jobs/{id}/cancel` → `InsightsJob`: at once when it hasn't started, else at its next step.
+- `GET /insights/jobs/{id}/result` → the `InsightsResult` a `query` job counted, kept for seven days. 409 while it isn't there (`details.status`) or when what your account may see has changed since (`outdated`); 403 without the permissions it needs.
+
+### Listening
+
+<!-- Builder IA: `insights_listening`: overview, rankings, heatmaps, sessions, history, artists, albums and tracks. -->
+Not built yet.
+
+### Taste, discovery and recommendations
+
+<!-- Builder IB: `insights_taste`. -->
+Not built yet.
+
+### Library, metadata and quality
+
+<!-- Builder IC: `insights_library`. -->
+Not built yet.
+
+### Storage, bandwidth, costs, acquisition, automation and the server
+
+<!-- Builder IN: `insights_infrastructure`. -->
+Not built yet.
+
+### Dashboards, reports, exports and playlists
+
+<!-- Builder IE: `insights_dashboards`, `insights_reports`, `insights_exports`. -->
+Not built yet.
+
+### Sharing, public pages and achievements
+
+<!-- Builder IF: `insights_sharing`, `insights_public`. -->
+Not built yet.
+
+### Automation and modules
+
+<!-- Builder IG: `insights_automation`. -->
+Not built yet.
+
+### Deleting, keeping and checking data
+
+<!-- Builder IP: `insights_data`. -->
+Not built yet.
 
 ## Planned endpoints
 

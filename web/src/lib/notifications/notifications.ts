@@ -1,5 +1,6 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import type { AppNotification, NotificationsPage } from "@/lib/api/types";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 
 const UUID = /^[0-9a-f-]{36}$/i;
 /** A Rewind period key: 2026, 2026-Q4, 2026-11, 2026-W47, all, or a custom range. */
@@ -28,6 +29,8 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.category === "blend") return id("blend_id") ? `/blends/${id("blend_id")}` : "/blends";
   // Phase 43: an account at ListenBrainz or Last.fm that has to be connected again.
   if (n.category === "scrobbling") return "/settings/integrations/scrobbling";
+  // Phase 43: Sonara Insights notifications (category `insights`, `data.event` says which) open the page they're about.
+  if (n.category === "insights") return insightsTarget(n.data?.event, id("report_id"));
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
   // An export's "ready" or "failed" notification (`data.kind: "migration_export"`, no job) opens the Exports page.
@@ -55,6 +58,13 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   if (n.data?.kind === "recognition") return "/library/recognition";
   if (n.data?.kind === "duplicates") return "/library/duplicates";
   return null;
+}
+
+function insightsTarget(event: unknown, report: string | null): string {
+  if ((event === "report_ready" || event === "report_failed") && insightsPageBuilt("reports")) return report ? `/insights/reports/${report}` : "/insights/reports";
+  if (event === "export_ready" && insightsPageBuilt("exports")) return "/insights/exports";
+  if (event === "achievement" && insightsPageBuilt("achievements")) return "/insights/achievements";
+  return "/insights";
 }
 
 /**
