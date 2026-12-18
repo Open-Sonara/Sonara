@@ -36,7 +36,7 @@ export const URL_EXPIRY_MAX = 604_800;
 
 // --- provider types -----------------------------------------------------------------------------------------------
 
-export const S3_FLAVOR_ORDER = ["aws", "r2", "b2", "wasabi", "minio", "garage", "gcs", "generic"] as const;
+export const S3_FLAVOR_ORDER = ["aws", "r2", "b2", "wasabi", "mega", "minio", "garage", "gcs", "generic"] as const;
 export const LOCAL_FLAVORS: { value: LocalFlavor; label: string; description: string }[] = [
   { value: "disk", label: "A folder on this server", description: "A disk or folder the Sonara containers can reach." },
   { value: "smb", label: "SMB/CIFS share", description: "A Windows or NAS share mounted into the containers." },
@@ -438,8 +438,11 @@ export interface OptionsDraft {
   thresholds: { monthly_cost_warning: number | null; daily_egress_gb_limit: number | null; restrict_background: boolean; count_estimated?: boolean };
 }
 
-/** The keys the location form edits; anything else in a location's prices is kept as it is. */
-const FORM_PRICING_KEYS = new Set(["currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days"]);
+/**
+ * The keys the location form edits; anything else in a location's prices is kept as it is. `valid_from` and `history`
+ * aren't sent back: the server keeps the prices before for the days before.
+ */
+const FORM_PRICING_KEYS = new Set(["valid_from", "history", "currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days"]);
 
 export function initialOptions(flavor?: Pick<Flavor, "flavor"> | null, defaultUrlExpiry = 300): OptionsDraft {
   return {

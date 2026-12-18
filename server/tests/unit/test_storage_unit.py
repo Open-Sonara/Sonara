@@ -106,10 +106,11 @@ def test_multipart_checksums_are_never_content_checksums() -> None:
     assert full_object_sha256({}) is None
 
 
-def test_flavor_table() -> None:
+def test_flavor_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(flavors, "_module_loaders", [])  # modules add theirs from the database
     listing = {(f.kind, f.flavor): f for f in flavors.listing()}
     assert {("local", "disk"), ("local", "smb"), ("local", "nfs"), ("s3", "aws"), ("s3", "r2"), ("s3", "b2"),
-            ("s3", "wasabi"), ("s3", "minio"), ("s3", "garage"), ("s3", "gcs"), ("s3", "generic")} <= set(listing)  # fmt: skip
+            ("s3", "wasabi"), ("s3", "mega"), ("s3", "minio"), ("s3", "garage"), ("s3", "gcs"), ("s3", "generic")} <= set(listing)  # fmt: skip
     r2 = listing[("s3", "r2")]
     assert (
         r2.endpoint_for(region=None, options={"account_id": "a" * 32})
@@ -121,6 +122,9 @@ def test_flavor_table() -> None:
         == "https://s3.us-west-004.backblazeb2.com"
     )
     assert listing[("s3", "wasabi")].pricing_defaults == {"minimum_storage_days": 90}
+    mega = listing[("s3", "mega")]  # its endpoints come from MEGA's own list, and no price is assumed
+    assert mega.requires_endpoint and mega.endpoint_for(region="eu-amsterdam", options={}) is None
+    assert mega.pricing_defaults == {} and not mega.storage_classes
     generic = listing[("s3", "generic")].to_dict()
     assert generic["capabilities"] == ["delete", "head", "list", "range_read", "read", "write"]
     fields = {f["key"]: f for f in listing[("s3", "aws")].to_dict()["fields"]}

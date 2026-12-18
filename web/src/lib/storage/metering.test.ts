@@ -3,6 +3,9 @@ import {
   DEFAULT_BUDGET,
   buildBudget,
   buildPricing,
+  earlierPrices,
+  hasPrices,
+  pricingFieldErrors,
   budgetSentence,
   draftFromPreset,
   groupLabel,
@@ -69,6 +72,41 @@ describe("pricing profile drafts", () => {
     expect(draft.billingCycleDay).toBe(3);
     expect(buildPricing(draft)).toMatchObject({ source: "preset", preset: "b2", preset_as_of: "2025-06-01", billing_cycle_day: 3 });
     expect(buildPricing(markEdited(draft))).not.toHaveProperty("preset");
+  });
+
+  it("reads and saves the unit, the fees and a formula, and since when they apply", () => {
+    const stored = { currency: "EUR", unit: "gb" as const, fixed_monthly: 4.9, minimum_monthly: 7, formula: "prices * 1.19" };
+    const draft = pricingDraftFrom(stored);
+    expect(draft).toMatchObject({ unit: "gb", formula: "prices * 1.19", from: "today" });
+    expect(buildPricing(draft)).toEqual({ ...stored, source: "manual" });
+    expect(buildPricing({ ...draft, from: "always" })).toEqual({ ...stored, source: "manual", valid_from: null });
+    expect(buildPricing({ ...draft, from: "day", fromDay: "2026-03-01" })).toEqual({ ...stored, source: "manual", valid_from: "2026-03-01" });
+    expect(validatePricingDraft({ ...draft, from: "day" }).fromDay).toMatch(/first day/);
+    expect(validatePricingDraft({ ...pricingDraftFrom({}), formula: "1" }).currency).toMatch(/currency/);
+    expect(validatePricingDraft({ ...draft, formula: "1+".repeat(300) }).formula).toMatch(/500/);
+    // without a price there is nothing to apply from a day
+    expect(buildPricing({ ...pricingDraftFrom({}), from: "always" })).toEqual({});
+  });
+
+  it("lists the prices kept for earlier days", () => {
+    const pricing = {
+      currency: "USD", per_gb_month: 0.03, valid_from: "2026-11-20",
+      history: [{ currency: "USD", per_gb_month: 0.01 }, { currency: "USD", unit: "gb" as const, per_gb_month: 0.02, formula: "prices + 1", valid_from: "2026-03-01" }],
+    };
+    expect(earlierPrices(pricing, (n, c) => `${n} ${c}`)).toEqual([
+      { from: "2026-03-01", to: "2026-11-19", prices: [{ label: "Storage per GB-month", value: "0.02 USD" }, { label: "Formula", value: "prices + 1" }] },
+      { from: null, to: "2026-02-28", prices: [{ label: "Storage per GiB-month", value: "0.01 USD" }] },
+    ]);
+    expect(earlierPrices({}, String)).toEqual([]);
+    expect(hasPrices(pricing)).toBe(true);
+    expect(hasPrices({ currency: "USD", billing_cycle_day: 4, minimum_storage_days: 90 })).toBe(false);
+    expect(hasPrices({ formula: "5" })).toBe(true);
+  });
+
+  it("puts the server's messages on the form's fields", () => {
+    expect(pricingFieldErrors({ "pricing.formula": "Character 1: a isn't known.", "pricing.valid_from": "x", "pricing.per_gb_month": "y" })).toEqual({
+      formula: "Character 1: a isn't known.", fromDay: "x", per_gb_month: "y",
+    });
   });
 });
 

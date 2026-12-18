@@ -123,7 +123,7 @@ def estimate(prices: dict[str, Any], *, stored: int, uploaded: int = 0, download
              requests: int = 0) -> float:  # fmt: skip
     """A month's estimated cost at flat prices: storage at ``stored`` bytes for the month, uploads, downloads and
     requests (priced as writes, the dearer class)."""
-    gb = pricing.GB
+    gb = pricing.unit_bytes(prices)
     return round(stored / gb * pricing.unit_price(prices, "storage")
                  + uploaded / gb * pricing.unit_price(prices, "ingress")
                  + downloaded / gb * pricing.unit_price(prices, "egress")

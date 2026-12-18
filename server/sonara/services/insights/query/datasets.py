@@ -281,7 +281,8 @@ class Dataset:
     permission). ``listening``: it reads plays, so the engine knows the first known play, gives no numbers before it and
     sends the person's history scope along (``ctx.history``). ``evidence``: the metric that says whether there is
     enough to compare (fewer than ``registry.MIN_PLAYS``: no percentages). ``timeless``: it counts what is there now, so
-    the period says nothing and there is nothing to compare with. ``tiebreak``: what decides between rows with
+    the period says nothing and there is nothing to compare with. ``recorded``: ``first_day`` is when Sonara began to write it
+    down, so what happened before isn't known (instead of 0). ``tiebreak``: what decides between rows with
     the same value. ``dynamic``: what it has depends on the server or the person (modules): :meth:`for_context`."""
 
     key: str = ""
@@ -291,6 +292,7 @@ class Dataset:
     scope: Literal["personal", "library", "administrative"] = "personal"
     listening: bool = False
     timeless: bool = False
+    recorded: bool = False
     metrics: tuple[Metric, ...] = ()
     dimensions: tuple[Dimension, ...] = ()
     fields: tuple[Field, ...] = ()

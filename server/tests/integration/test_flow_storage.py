@@ -303,11 +303,14 @@ def test_a_workflow_decides_by_the_projected_cost(
 
 
 def test_suggestions_say_what_could_go_and_change_nothing(
-    admin: ApiClient, db: Session, dispatched: list[Any], lib: dict[str, Any]
+    admin: ApiClient, db: Session, dispatched: list[Any], lib: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two outdated variants of 3 MB each on the server's disk; nothing else is found."""
+    """Two outdated variants of 3 MB each on the server's disk; nothing else is found, until a disk is nearly full."""
     from sonara.models import AudioFile, AudioVariant
+    from sonara.services.quality import optimize
 
+    full: dict[str, Any] = {"count": 0, "bytes": 0, "savings_bytes": None}
+    monkeypatch.setattr(optimize, "_nearly_full", lambda _db: dict(full))  # not this computer's disk
     step = one_action(admin, dispatched, "action.storage.suggestions", scope="system")
     assert step["state"] == "completed", step
     assert step["output"] == {
@@ -327,6 +330,10 @@ def test_suggestions_say_what_could_go_and_change_nothing(
         assert (output["count"], output["savings_bytes"]) == (1, 6 * 1024**2)
         assert output["summary"] == "Obsolete streaming variants: 2 (would free about 6.0 MB)"
         assert output["items"][0]["kind"] == "obsolete_variants"
+    full |= {"count": 1, "bytes": 5 * 1024**3}
+    output = one_action(admin, dispatched, "action.storage.suggestions", scope="system")["output"]
+    assert (output["count"], output["savings_bytes"]) == (2, 6 * 1024**2)
+    assert output["summary"].endswith("\nStorage that is nearly full: 1 (5.0 GB free)")
     db.expire_all()
     assert db.scalar(select(func.count()).select_from(AudioVariant)) == 2
 

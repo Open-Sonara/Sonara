@@ -665,7 +665,9 @@ def _suggestion(item: dict[str, Any]) -> str:
     from sonara.services.storage.jobs.common import size_text
 
     count, saves = int(item["count"]), item["savings_bytes"]
-    size = f"would free about {size_text(saves)}" if saves else size_text(item["bytes"])
+    # what the bytes are, where they aren't the size of the files
+    of = {"nearly_full": " free", "busy_locations": " downloaded lately"}.get(item["kind"], "")
+    size = f"would free about {size_text(saves)}" if saves else f"{size_text(item['bytes'])}{of}"
     return f"{item['label']}: {count:,} ({size})"
 
 
