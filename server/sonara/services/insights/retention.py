@@ -70,8 +70,10 @@ RULES: dict[str, Rule] = {rule.key: rule for rule in (
     Rule("raw_plays", "Single plays", "play", "plays", "would be summarized",
          ("the list of single plays", "which songs a listening session had, and in which order",
           "which song was played at what hour, on which device or from which list",
+          "how often one playlist or Blend was played",
           "counting again with other rules for what a play is",
-          "deleting plays by device, app or session"),
+          "deleting plays by device, app or session",
+          "undoing the import they came with, and taking them along to another Sonara server"),
          "Plays, listening time, skips and first plays per day, song, artist and album stay, and so do the hours, devices "
          "and lists per day. Every number stays what it is."),
     Rule("play_details", "Details of plays", "play", "plays", "would lose its details",

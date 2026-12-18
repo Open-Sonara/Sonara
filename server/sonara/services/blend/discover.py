@@ -67,7 +67,7 @@ from sonara.services.blend.jobs import JobContext
 from sonara.services.external_discovery import engine
 from sonara.services.external_discovery import sources as providers
 from sonara.services.library.text import fold
-from sonara.services.timemachine import keys
+from sonara.services.timemachine import keys, sealing
 from sonara.services.timemachine.preferences import zone_name
 from sonara.services.timemachine.strategies import seed_for
 
@@ -479,19 +479,33 @@ class _Finder:
             for track_id, external_id in found:
                 out.update(tracks[i] for i in (track_id,) if i in tracks)
                 out.update(outside[i] for i in (external_id,) if i in outside)
+            since = self._since(member, user)
+            for row in sealing.recordings(self.db, user, tracks=tracks, keys_=[f"x:{i}" for i in outside],
+                                          imported="recommendations", since=None if since is None else since.date(),
+                                          private=config.Sharing.read(member.sharing).on("private_sessions")):  # fmt: skip
+                if row.plays:
+                    out.update(tracks[i] for i in (row.track_id,) if i in tracks)
+                    out.update(outside[i] for i in (row.external_recording_id,) if i in outside)
         return out
+
+    def _since(self, member: BlendMember, user: User) -> datetime | None:
+        """From when on their plays count here (None: all of them)."""
+        found = (
+            [] if config.Sharing.read(member.sharing).on("historical") else [self.now - timedelta(days=365)]
+        )
+        if member.history_from is not None:
+            zone = ZoneInfo(zone_name(self.db, user))
+            found.append(datetime.combine(member.history_from, time(), tzinfo=zone))
+        return max(found, default=None)
 
     def _allowed_plays(self, member: BlendMember, user: User) -> list[Any]:
         sharing = config.Sharing.read(member.sharing)
         where = imported_history.conditions(self.db, user, "recommendations")
         if not sharing.on("private_sessions"):
             where.append(private_sessions.exclude())
-        since = member.history_from
+        since = self._since(member, user)
         if since is not None:
-            first = datetime.combine(since, time(), tzinfo=ZoneInfo(zone_name(self.db, user)))
-            where.append(ListeningEvent.started_at >= first)
-        if not sharing.on("historical"):
-            where.append(ListeningEvent.started_at >= self.now - timedelta(days=365))
+            where.append(ListeningEvent.started_at >= since)
         return where
 
     # --- storing ------------------------------------------------------------------------------------------------------

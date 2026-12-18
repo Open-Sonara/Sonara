@@ -49,7 +49,7 @@ from sonara.services.blend.appearances import Shown, shown
 from sonara.services.blend.naming import People, Person, join_names
 from sonara.services.blend.period import day_of
 from sonara.services.blend.taste.document import MemberTaste
-from sonara.services.timemachine import keys
+from sonara.services.timemachine import keys, sealing
 
 __all__ = [
     "KINDS",
@@ -289,6 +289,15 @@ def _listens(
             .where(*where)
             .group_by(e.track_id)
         ).all()
+        listens = {t: _Listens(first, int(n)) for t, first, n in rows if t is not None}
+        start = plays.since(db, member, joined=False)
+        for row in sealing.recordings(db, user, tracks=ids, imported="recommendations", since=start.date(),
+                                      private=sharing.on("private_sessions")):  # fmt: skip
+            if row.track_id is None or row.first_at is None:
+                continue
+            one = listens.setdefault(row.track_id, _Listens())
+            one.first_at = min(one.first_at or row.first_at, row.first_at)
+            one.plays += row.plays if row.first_at >= member.joined_at else 0
         prefs = imported_history.get(db, user)
         undated: set[uuid.UUID] = set()
         if prefs.includes("recommendations"):
@@ -300,7 +309,7 @@ def _listens(
             if prefs.excluded_source_ids:
                 imported = imported.where(ImportedPlayStatistic.source_id.notin_(prefs.excluded_source_ids))
             undated = {t for t in db.scalars(imported) if t is not None}
-    return {t: _Listens(first, int(n)) for t, first, n in rows if t is not None}, undated
+    return listens, undated
 
 
 def _growth(

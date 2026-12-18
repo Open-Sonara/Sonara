@@ -176,12 +176,16 @@ def composition_plays(db: Session, user: User, composition_id: uuid.UUID) -> dic
     if not members:
         return {}
     from sonara.services import imported_history
-    from sonara.services.timemachine import counting
+    from sonara.services.timemachine import counting, sealing
 
     rows = db.execute(select(ListeningEvent.track_id, func.count()).where(
         *imported_history.mine(db, user), counting.is_play(), ListeningEvent.track_id.in_(members))
         .group_by(ListeningEvent.track_id)).all()  # fmt: skip
-    return {track_id: int(count) for track_id, count in rows if track_id is not None}
+    plays = {track_id: int(count) for track_id, count in rows if track_id is not None}
+    for row in sealing.recordings(db, user, tracks=members, imported=imported_history.current_scope()):
+        if row.track_id is not None and row.plays:
+            plays[row.track_id] = plays.get(row.track_id, 0) + row.plays
+    return plays
 
 
 def top_compositions(db: Session, played: Mapping[uuid.UUID, tuple[int, int]], *, limit: int = 50

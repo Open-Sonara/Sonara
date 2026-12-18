@@ -697,17 +697,23 @@ WHERE m.user_id = :user_id AND m.sealed AND m.recording_key = ANY(:keys)"""),
     return out
 
 
+def private_days(db: Session, user_id: uuid.UUID, tz: str, last: date) -> set[date]:
+    """The local days up to ``last`` on which a private session was on."""
+    zone = ZoneInfo(tz)
+    days: set[date] = set()
+    for start, stop in db.execute(text("SELECT started_at, ends_at FROM private_sessions WHERE user_id = :user_id"),
+                                  {"user_id": user_id}):  # fmt: skip
+        day, until = start.astimezone(zone).date(), min(stop.astimezone(zone).date(), last)
+        while day <= until:
+            days.add(day)
+            day += timedelta(days=1)
+    return days
+
+
 def _sealed_unknown(db: Session, sc: HistoryScope, edge: date) -> set[date]:
     """The days up to ``edge`` whose sealed plays may be some that ``sc.left_out`` leaves out, without saying which."""
     assert sc.left_out is not None
-    zone = ZoneInfo(sc.tz)
-    days: set[date] = set()
-    for start, stop in db.execute(text("SELECT started_at, ends_at FROM private_sessions WHERE user_id = :user_id"),
-                                  {"user_id": sc.user_id}):  # fmt: skip
-        day, last = start.astimezone(zone).date(), min(stop.astimezone(zone).date(), edge)
-        while day <= last:
-            days.add(day)
-            day += timedelta(days=1)
+    days = private_days(db, sc.user_id, sc.tz, edge)
     if sc.left_out.playlists:
         days.update(db.scalars(text("SELECT DISTINCT day FROM listening_hours WHERE user_id = :user_id AND sealed "
                                     "AND (context_type = 'playlist' OR source_kind = 'playlist')"), {"user_id": sc.user_id}))  # fmt: skip
@@ -1569,6 +1575,34 @@ def recording_totals(db: Session, sc: HistoryScope, wanted: Sequence[str]) -> di
     rows = recordings(db, sc, month_start(bounds[0]), max(bounds[1], sc.today), keys=list(dict.fromkeys(wanted)),
                       played_only=False)  # fmt: skip
     return {r.key: r for r in rows}
+
+
+def summarized(
+    db: Session,
+    sc: HistoryScope,
+    *,
+    keys: Sequence[str] | None = None,
+    since: date | None = None,
+    private: bool = True,
+) -> dict[str, RecordingRow]:
+    """Per recording key, only the plays that aren't kept one by one any more (``sealing.py``), of all time or ``since`` a
+    day: what readers of single plays miss. Nothing without any. ``private`` False: without the days that had a private
+    session."""
+    bounds = _sealed_bounds(db, sc)
+    if bounds is None or (keys is not None and not keys):
+        return {}
+    spans = [(max(bounds[0], since) if since is not None else bounds[0], bounds[1])]
+    if not private:
+        spans = _without(spans, private_days(db, sc.user_id, sc.tz, bounds[1]))
+    only = Only(keys=tuple(dict.fromkeys(keys))) if keys is not None else Only()
+    out: dict[str, RecordingRow] = {}
+    for g in _sealed_grouped(db, sc, spans, detail=True, only=only):
+        out[str(g.key)] = row = out.get(str(g.key)) or _row_for(str(g.key))
+        part = RecordingRow(row.key, g.track_id, g.ext_id, g.title, g.artist, g.album, first_at=g.first_at,
+                            last_at=g.last_at, sources=frozenset({g.source_key}))  # fmt: skip
+        vars(part).update((name, g.counts[name]) for name in ROW_COUNTS)
+        row.merge(part)
+    return out
 
 
 def played_before(db: Session, sc: HistoryScope, wanted: Sequence[str], day: date) -> set[str]:

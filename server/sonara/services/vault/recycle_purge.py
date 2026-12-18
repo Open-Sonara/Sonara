@@ -37,6 +37,7 @@ from sonara.models import (
     AudioFile,
     ListeningEvent,
     PlaylistEntry,
+    TimeMachineMonth,
     Track,
     TrackArtist,
     User,
@@ -46,6 +47,7 @@ from sonara.models import (
     VaultProtectedAsset,
     VaultRecycleBin,
 )
+from sonara.services.timemachine import sealing
 from sonara.services.vault import config, deletions, events, jobs, maintenance, protection, recycle
 from sonara.services.vault.recycle import GROUP_TYPES, LIBRARY_TYPES, OPEN_STATES, TRASH_DIR
 from sonara.services.vault.recycle_entities import ENTITIES
@@ -119,6 +121,8 @@ def _shared(db: Session, track_ids: list[uuid.UUID]) -> dict[str, Any]:
             CollectionRequirement.satisfied_track_id.in_(track_ids)))) or 0  # fmt: skip
     plays = db.scalar(select(func.count()).select_from(ListeningEvent)
                       .where(ListeningEvent.track_id.in_(track_ids))) or 0  # fmt: skip
+    # and those that are only left in sums
+    plays += db.scalar(select(func.sum(TimeMachineMonth.events)).where(*sealing.of_tracks(track_ids))) or 0
     return {"playlist_slots": int(slots[0] or 0), "playlists": int(slots[1] or 0), "favorites": int(favorites),
             "collection_requirements": int(requirements), "plays": int(plays),
             "compilation_parts": _parts(db, track_ids)}  # fmt: skip

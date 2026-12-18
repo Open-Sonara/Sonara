@@ -171,12 +171,18 @@ def overview(db: Session, user: User) -> dict[str, Any]:
     play counts per source, whether it's left out)."""
     from sqlalchemy import func, select
 
-    from sonara.models import ImportedPlayStatistic, MigrationSource
+    from sonara.models import ImportedPlayStatistic, MigrationSource, TimeMachineDay
 
     prefs = get(db, user)
-    events = dict(db.execute(select(ListeningEvent.migration_source_id, func.count())
+    events: dict[uuid.UUID | None, int] = dict(db.execute(select(ListeningEvent.migration_source_id, func.count())
                              .where(ListeningEvent.user_id == user.id, ListeningEvent.origin.isnot(None))
                              .group_by(ListeningEvent.migration_source_id)).all())  # fmt: skip
+    summed = select(TimeMachineDay.source_key, func.sum(TimeMachineDay.events)).where(
+        TimeMachineDay.user_id == user.id, TimeMachineDay.sealed, TimeMachineDay.source_key != "native"
+    )
+    for key, n in db.execute(summed.group_by(TimeMachineDay.source_key)):  # plays that are only left in sums
+        source = uuid.UUID(key) if key != "imported" else None
+        events[source] = events.get(source, 0) + int(n or 0)
     counts = dict(db.execute(select(ImportedPlayStatistic.source_id, func.count())
                              .where(ImportedPlayStatistic.user_id == user.id)
                              .group_by(ImportedPlayStatistic.source_id)).all())  # fmt: skip

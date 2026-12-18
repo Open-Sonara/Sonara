@@ -34,9 +34,21 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Interval, bindparam, func, select, text, update
+from sqlalchemy import (
+    DateTime,
+    Integer,
+    Interval,
+    Select,
+    bindparam,
+    func,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Session
 
+from sonara.core.sql import in_values
 from sonara.models import (
     ImportedPlayStatistic,
     TimeMachineDirty,
@@ -44,6 +56,7 @@ from sonara.models import (
     TimeMachineState,
     User,
 )
+from sonara.services import imported_history
 from sonara.services.timemachine import aggregates, counting, history, keys, preferences, sessions
 from sonara.services.timemachine.counting import COUNT_NAMES, LOCAL_DAY_SQL, NO_HOUR
 from sonara.services.timemachine.exclusions import ExclusionSet
@@ -52,6 +65,7 @@ from sonara.services.timemachine.history import ROW_COUNTS, SourceFilter, month_
 __all__ = [
     "Outcome",
     "Removed",
+    "anybodys",
     "border",
     "client_renamed",
     "clients_cleared",
@@ -60,7 +74,11 @@ __all__ = [
     "forget",
     "held",
     "matched",
+    "months",
+    "of_tracks",
     "plays_on",
+    "private_plays",
+    "recordings",
     "recounted",
     "renamed",
     "seal",
@@ -96,6 +114,72 @@ def held(db: Session, user_id: uuid.UUID) -> bool:
     """Whether the person has plays that are only left in sums."""
     state = db.get(TimeMachineState, user_id)
     return state is not None and state.sealed_before is not None
+
+
+def recordings(
+    db: Session,
+    user: User,
+    *,
+    tracks: Collection[uuid.UUID] | None = None,
+    keys_: Collection[str] | None = None,
+    imported: imported_history.Scope = "statistics",
+    private: bool = True,
+    since: date | None = None,
+) -> list[history.RecordingRow]:
+    """What readers of single plays (``imported_history.mine``) miss: per recording, the plays that are only left in sums.
+    ``tracks``, ``keys_``: only these; ``since``: only days from then on; ``private`` False: without the days that had
+    a private session (which of their plays were private isn't known any more). Empty, after one lookup, for people who have
+    none: without a limit for single plays, everybody."""
+    if not held(db, user.id):
+        return []
+    sc = history.scope(db, user, ensure=False, imported=imported)
+    wanted = None
+    if tracks is not None or keys_ is not None:
+        wanted = [*(keys_ or ()), *(f"t:{t}" for t in tracks or ())]
+    found = history.summarized(db, sc, keys=wanted, since=since, private=private)
+    return list(found.values())
+
+
+def months(
+    db: Session, user: User, *, imported: imported_history.Scope = "statistics", since: date | None = None
+) -> Select[uuid.UUID | None, int]:
+    """``(track_id, plays)`` of the summarized months (from the first whole one after ``since`` on), for a reader that counts
+    in SQL: to put beside the single plays of ``imported_history.mine``."""
+    m, prefs = TimeMachineMonth, imported_history.get(db, user)
+    found = select(m.track_id, m.plays).where(
+        m.user_id == user.id, m.sealed, m.plays > 0, m.track_id.is_not(None)
+    )
+    if not prefs.includes(imported):
+        found = found.where(m.source_key == keys.NATIVE)
+    elif prefs.excluded_source_ids:
+        found = found.where(m.source_key.not_in([str(i) for i in prefs.excluded_source_ids]))
+    return found if since is None else found.where(m.month >= since)
+
+
+def anybodys(people: Collection[uuid.UUID], native: Collection[uuid.UUID]) -> Select[Any]:
+    """``(track_id, plays, at)`` of the summarized plays of these people together, without the days with a private session
+    (which of their plays were private isn't known any more), and of ``native`` only those in Sonara."""
+    rows = text("""SELECT m.track_id, sum((d.value->>'plays')::int)::int AS plays,
+  max((m.month + (d.key::int - 1))::timestamp AT TIME ZONE s.tz) AS at
+FROM timemachine_months m JOIN timemachine_state s ON s.user_id = m.user_id
+CROSS JOIN LATERAL jsonb_each(m.by_day) d
+WHERE m.user_id = ANY(:summed_people) AND m.sealed AND m.track_id IS NOT NULL AND d.value ? 'plays'
+  AND (m.source_key = 'native' OR NOT m.user_id = ANY(:summed_native))
+  AND NOT EXISTS (SELECT 1 FROM private_sessions p WHERE p.user_id = m.user_id
+    AND p.started_at < (m.month + d.key::int)::timestamp AT TIME ZONE s.tz
+    AND p.ends_at > (m.month + (d.key::int - 1))::timestamp AT TIME ZONE s.tz)
+GROUP BY m.track_id""").bindparams(summed_people=list(people), summed_native=list(native))  # fmt: skip
+    found = rows.columns(track_id=UUID(as_uuid=True), plays=Integer, at=DateTime(timezone=True)).subquery(
+        "summed"
+    )
+    return select(found.c.track_id, found.c.plays, found.c.at)
+
+
+def of_tracks(track_ids: Collection[uuid.UUID]) -> list[Any]:
+    """Conditions on ``TimeMachineMonth``: anybody's summarized plays of these tracks. Reads nothing where nobody has any."""
+    people = select(TimeMachineState.user_id).where(TimeMachineState.sealed_before.is_not(None))
+    m = TimeMachineMonth
+    return [m.user_id.in_(people), in_values(m.track_id, list(track_ids)), m.sealed]
 
 
 def first_open_month(db: Session, user_id: uuid.UUID, before: date) -> date | None:
@@ -933,6 +1017,28 @@ def sessions_cleared(db: Session, user_id: uuid.UUID, before: date) -> int:
     if count:
         _counted_again(db, user_id)
     return count
+
+
+def private_plays(db: Session, user_id: uuid.UUID, tz: str, first: date | None, last: date | None
+                  ) -> list[tuple[date, str, str, int, int, int, int, int]]:  # fmt: skip
+    """Summarized plays of the days with a private session: which of them were private isn't known any more, so whoever
+    takes private plays out takes all of them. ``(day, source key, recording key, events, plays, skipped, completed, ms)``."""
+    state = db.get(TimeMachineState, user_id)
+    if state is None or state.sealed_before is None:
+        return []
+    edge = state.sealed_before - timedelta(days=1)
+    days = history.private_days(db, user_id, tz, min(edge, last) if last is not None else edge)
+    days = {d for d in days if first is None or d >= first}
+    if not days:
+        return []
+    rows = db.execute(text("""SELECT m.month + (d.key::int - 1) AS day, m.source_key, m.recording_key,
+  coalesce((d.value->>'events')::bigint, 0), coalesce((d.value->>'plays')::bigint, 0),
+  coalesce((d.value->>'skipped')::bigint, 0), coalesce((d.value->>'completed')::bigint, 0),
+  coalesce((d.value->>'listened_ms')::bigint, 0)
+FROM timemachine_months m CROSS JOIN LATERAL jsonb_each(m.by_day) d
+WHERE m.user_id = :u AND m.sealed AND m.month = ANY(:months) AND m.month + (d.key::int - 1) = ANY(:days)"""),
+                      {"u": user_id, "months": sorted({month_start(d) for d in days}), "days": sorted(days)})  # fmt: skip
+    return [(r[0], r[1], r[2], int(r[3]), int(r[4]), int(r[5]), int(r[6]), int(r[7])) for r in rows]
 
 
 def plays_on(

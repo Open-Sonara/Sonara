@@ -69,6 +69,7 @@ from sonara.models import (
     StorageJobItem,
     StorageLocation,
     StorageMigrationJob,
+    TimeMachineMonth,
     User,
     UserRating,
 )
@@ -86,6 +87,7 @@ from sonara.services.migrate.engine import (
     wake,
 )
 from sonara.services.migrate.records import LibraryRecord, TrackRecord
+from sonara.services.timemachine import sealing
 
 logger = logging.getLogger("sonara.migrate.media")
 
@@ -926,6 +928,8 @@ def root_references(
             ("listening history", select(ListeningEvent.id).where(
                 ListeningEvent.track_id.in_(chunk), ListeningEvent.migration_job_id.is_distinct_from(job.id),
                 outside(ListeningEvent.created_at))),
+            # plays that are only left in sums: which import they came with isn't known any more
+            ("listening history", select(TimeMachineMonth.user_id).where(*sealing.of_tracks(chunk))),
         )  # fmt: skip
         for label, query in checks:
             if db.scalar(query.limit(1)) is not None:
