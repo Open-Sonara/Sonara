@@ -66,7 +66,7 @@ function Downloads({ data, retry, details }: Context) {
               <KeyNumbers
                 testId="acquisition-numbers"
                 items={numbersOf(total, ["success_rate", "completed", "failed"], { good: GOOD, href: (m) => (m === "completed" ? details.href("downloads", null, { all: true }) : null) }).concat(numbersOf(more, ["received_bytes", "average_time"], { good: { average_time: "down" } }))}
-                note={others.length > 0 ? `${others.join(", and ")}. Neither counts for the success rate.` : undefined}
+                note={others.length > 0 ? `${others.join(", and ")}. That doesn’t count for the success rate.` : undefined}
               />
               <Warnings result={total} />
               <Course overTime={over_time} />
@@ -87,9 +87,9 @@ function Course({ overTime }: { overTime: Data<"downloads">["over_time"] }) {
         <ViewChoice label="Over time" value={shown} options={[{ value: "downloads", label: "Downloads" }, { value: "data", label: "Data received" }]} onChange={setShown} testId="acquisition-course" />
       </div>
       {shown === "downloads" ? (
-        <StackedMeasures result={withMetrics(overTime, ["completed", "failed"])} title="Downloads over time" height={240} />
+        <StackedMeasures result={withMetrics(overTime, ["completed", "failed"])} title="Downloads over time" height={240} headingLevel={3} />
       ) : (
-        <Chart type="column" result={overTime} options={{ metric: "received_bytes" }} title="Data received over time" height={240} />
+        <Chart type="column" result={overTime} options={{ metric: "received_bytes" }} title="Data received over time" height={240} headingLevel={3} />
       )}
     </div>
   );

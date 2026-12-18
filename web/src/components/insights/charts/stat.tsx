@@ -149,7 +149,8 @@ export function Stat({ label, value, unit, previous, previousLabel = "the earlie
     );
   }
   return (
-    <section className={cn("ins-chart grid min-w-0 content-start gap-1", !bare && "rounded-2xl border bg-card p-4", className)} aria-labelledby={`${id}-label`} data-chart="stat" data-state={state?.kind ?? "ready"} data-testid={testId}>
+    // A card of its own is a landmark; one number among others isn't
+    <section role={bare ? "group" : undefined} className={cn("ins-chart grid min-w-0 content-start gap-1", !bare && "rounded-2xl border bg-card p-4", className)} aria-labelledby={`${id}-label`} data-chart="stat" data-state={state?.kind ?? "ready"} data-testid={testId}>
       <div className={cn("flex min-w-0 items-center gap-0.5 self-end", labelEnd !== undefined && "min-h-6")}>
         <p id={`${id}-label`} className="min-w-0 text-xs font-medium break-words text-muted-foreground">
           {label}

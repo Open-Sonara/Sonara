@@ -55,7 +55,7 @@ function Health({ data, retry }: Context) {
           return (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" data-testid="server-health">
               <HealthBadge status="ok" />
-              <span className="text-muted-foreground">{parts.map((p) => p.label).join(", ")} are running.</span>
+              <span className="text-muted-foreground">{new Intl.ListFormat("en", { type: "conjunction" }).format(parts.map((p) => p.label))} are running.</span>
             </p>
           );
         return (
@@ -112,7 +112,7 @@ function Streams({ data, retry, details }: Context) {
               ]}
             />
             <Warnings result={total} />
-            <CourseChart result={over_time} metrics={["streams_peak", "streams_average"]} param="streams" title={(m) => `${m} over time`} />
+            <CourseChart result={over_time} metrics={["streams_peak", "streams_average"]} param="streams" title={(m) => `${m} over time`} headingLevel={3} />
           </div>
         );
       }}
@@ -259,8 +259,8 @@ function Caches({ data, retry }: Context) {
                 <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                   <h4 className="font-medium">{c.label}</h4>
                   {settings && hasPermission(user, settings.permission) && (
-                    <TextLink href={settings.href} className="text-xs">
-                      Change the limit<span className="sr-only"> of {c.label.toLowerCase()}</span>
+                    <TextLink href={settings.href} className="text-xs" label={`Change the limit: ${c.label}`}>
+                      Change the limit
                     </TextLink>
                   )}
                 </div>

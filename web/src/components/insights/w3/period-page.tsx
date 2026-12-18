@@ -138,7 +138,7 @@ export function Ways<T>({ section, name, onRetry, param, ways, metric, chartTitl
  * Several measures of the same days, one at a time: their units differ, and one line is read faster than five. What adds up
  * is drawn as columns, rates and averages as a line.
  */
-export function CourseChart({ result, metrics = result.columns.flatMap((c) => (c.kind === "metric" ? c.key : [])), param, title, onSelect, height = 240 }: { result: InsightsResult; metrics?: readonly string[]; param: string; title: (metric: string) => string; onSelect?: ChartOpen; height?: number }) {
+export function CourseChart({ result, metrics = result.columns.flatMap((c) => (c.kind === "metric" ? c.key : [])), param, title, onSelect, height = 240, headingLevel = 4 }: { result: InsightsResult; metrics?: readonly string[]; param: string; title: (metric: string) => string; onSelect?: ChartOpen; height?: number; headingLevel?: 3 | 4 }) {
   const offered = metrics.flatMap((m) => result.columns.find((c) => c.kind === "metric" && c.key === m) ?? []);
   const [metric, setMetric] = useAddressChoice(
     param,
@@ -153,6 +153,7 @@ export function CourseChart({ result, metrics = result.columns.flatMap((c) => (c
       options={{ metric: shown.key }}
       title={title(shown.label)}
       height={height}
+      headingLevel={headingLevel}
       onSelect={onSelect}
       actions={
         offered.length > 1 ? (

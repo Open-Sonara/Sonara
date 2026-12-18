@@ -91,7 +91,7 @@ function InCurrency({ currencies, retry, section, open }: { currencies: Currency
             <ViewChoice label="Currency" value={costs.currency} options={currencies.map((c) => ({ value: c.currency, label: c.currency }))} onChange={setCurrency} testId="costs-currency" />
           </div>
         )}
-        <Chart type="column" result={costs.over_time} options={{ metric: "cost" }} title={`Estimated cost over time, in ${costs.currency}`} height={240} onSelect={open("cost", base)} />
+        <Chart type="column" result={costs.over_time} options={{ metric: "cost" }} title={`Estimated cost over time, in ${costs.currency}`} height={240} headingLevel={3} onSelect={open("cost", base)} />
       </div>
       <Ways
         title="What it is for"

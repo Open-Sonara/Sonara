@@ -76,8 +76,8 @@ function Runs({ data, retry, details }: Context) {
               note={skipped > 0 ? `${skipped === 1 ? "Once" : plural(skipped, "time")}, a workflow was triggered but didn’t run, for example because it had reached a limit. That doesn’t count as a run.` : undefined}
             />
             <Warnings result={total} />
-            <StackedMeasures result={withMetrics(over_time, ["completed", "partial", "failures", "cancelled"])} title="Runs over time" height={240} />
-            {by_trigger.rows.length > 1 && <Chart type="bar" result={by_trigger} options={{ metric: "runs" }} title="Runs by what started them" onSelect={details.open("runs")} />}
+            <StackedMeasures result={withMetrics(over_time, ["completed", "partial", "failures", "cancelled"])} title="Runs over time" height={240} headingLevel={3} />
+            {by_trigger.rows.length > 1 && <Chart type="bar" result={by_trigger} options={{ metric: "runs" }} title="Runs by what started them" headingLevel={3} onSelect={details.open("runs")} />}
           </div>
         );
       }}
@@ -189,8 +189,8 @@ function RunRow({ run, startedBy }: { run: AutomationRun; startedBy: string }) {
     <li>
       <Link href={`/flow/runs/${encodeURIComponent(run.id)}`} className="flex min-w-0 items-center gap-3 px-4 py-3 text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset md:px-5" data-testid={`run-${run.id}`}>
         <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="line-clamp-2 font-medium break-words" dir="auto">
-            {run.workflow || "Deleted workflow"}
+          <span className="line-clamp-2 font-medium break-words">
+            <bdi>{run.workflow || "Deleted workflow"}</bdi>
           </span>
           <span className="text-xs text-pretty text-muted-foreground">
             {[at && formatDateTime(at), startedBy, run.state !== "skipped" && run.running_ms > 0 && `ran ${writeValue(run.running_ms, "latency_ms")}`].filter(Boolean).join(" · ")}

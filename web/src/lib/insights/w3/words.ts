@@ -98,7 +98,7 @@ export function roomText(room: StorageRoom): string {
   if (room.full_on) return `At this pace it’s full around ${formatDay(room.full_on)}.`;
   if (room.note === "far") return "At this pace it isn’t full within five years.";
   if (room.note === "not_growing") return "What Sonara stores here isn’t growing.";
-  return `No date yet: that takes sizes of at least 14 days, and there are ${plural(room.measured_days, "day")}.`;
+  return `No date yet: that takes sizes of at least 14 days, and there ${room.measured_days === 1 ? "is" : "are"} ${plural(room.measured_days, "day")}.`;
 }
 
 /** What the pace rests on. */

@@ -122,9 +122,7 @@ function DeviceRow({ device: d, href, onEdit }: { device: DeviceUse; href: strin
       <DeviceIcon type={(d.type ?? "other") as DeviceType} className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
       <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="grid min-w-0 flex-1 basis-48 gap-0.5">
-          <span className="font-medium break-words" dir="auto">
-            {href ? <TextLink href={href}>{d.name}</TextLink> : d.name}
-          </span>
+          <bdi className="font-medium break-words">{href ? <TextLink href={href}>{d.name}</TextLink> : d.name}</bdi>
           <span className="text-xs text-pretty break-words text-muted-foreground">
             {[kind, app !== d.name && app, d.group && `in ${d.group}`, own, d.hidden && "not used for a long time", d.last_active_at && `last seen ${formatRelativeTime(d.last_active_at)}`].filter(Boolean).join(" · ")}
           </span>

@@ -28,9 +28,9 @@ import { ExplainButton } from "../methodology";
 export const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** A link inside a sentence, or a row of them under a section. */
-export function TextLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
+export function TextLink({ href, children, className, label }: { href: string; children: ReactNode; className?: string; label?: string }) {
   return (
-    <Link href={href} className={cn(LINK, className)}>
+    <Link href={href} className={cn(LINK, className)} aria-label={label}>
       {children}
     </Link>
   );
@@ -359,8 +359,7 @@ export function Reasons({ items, label }: { items: readonly Reason[]; label?: st
           </div>
           <span className="flex min-h-6 shrink-0 items-center tabular-nums">
             {r.href ? (
-              <TextLink href={r.href}>
-                <span className="sr-only">{r.label}: </span>
+              <TextLink href={r.href} label={`${r.count}: ${r.label}`}>
                 {r.count}
               </TextLink>
             ) : (
@@ -391,23 +390,21 @@ export function Facts({ items, label, testId }: { items: readonly Fact[]; label?
     <div className="@container min-w-0 rounded-2xl border bg-card px-4 py-1.5 md:px-5" data-testid={testId}>
       <dl className="grid grid-cols-1 gap-x-10 @2xl:grid-cols-2" aria-label={label}>
         {items.map((f) => (
-          <div key={f.key} className="grid min-w-0 content-start gap-0.5 border-b py-2.5 last:border-b-0 @2xl:nth-last-2:odd:border-b-0" data-testid={`fact-${f.key}`}>
-            <div className="flex min-w-0 items-start justify-between gap-4 text-sm">
-              <dt className="flex min-h-6 min-w-0 items-center gap-0.5">
-                <span className="min-w-0 break-words">{f.label}</span>
-                <Explain term={f.term} label={f.label} />
-              </dt>
-              <dd className="flex min-h-6 max-w-[60%] shrink-0 items-center text-right font-medium break-words tabular-nums">
-                {f.href ? (
-                  <Link href={f.href} className={cn(LINK, "underline-offset-4")} aria-label={typeof f.value === "string" ? `${f.value}: ${f.label}` : undefined}>
-                    {f.value}
-                  </Link>
-                ) : (
-                  <span className="min-w-0">{f.value}</span>
-                )}
-              </dd>
-            </div>
-            {f.note && <dd className="text-xs text-pretty text-muted-foreground">{f.note}</dd>}
+          <div key={f.key} className="grid min-w-0 grid-cols-[minmax(40%,1fr)_auto] content-start gap-x-4 gap-y-0.5 border-b py-2.5 text-sm last:border-b-0 @2xl:nth-last-2:odd:border-b-0" data-testid={`fact-${f.key}`}>
+            <dt className="flex min-h-6 min-w-0 items-center gap-0.5">
+              <span className="min-w-0 break-words">{f.label}</span>
+              <Explain term={f.term} label={f.label} />
+            </dt>
+            <dd className="flex min-h-6 min-w-0 items-center justify-end text-right font-medium break-words tabular-nums">
+              {f.href ? (
+                <Link href={f.href} className={cn(LINK, "underline-offset-4")} aria-label={typeof f.value === "string" ? `${f.value}: ${f.label}` : undefined}>
+                  {f.value}
+                </Link>
+              ) : (
+                <span className="min-w-0">{f.value}</span>
+              )}
+            </dd>
+            {f.note && <dd className="col-span-2 text-xs text-pretty text-muted-foreground">{f.note}</dd>}
           </div>
         ))}
       </dl>
