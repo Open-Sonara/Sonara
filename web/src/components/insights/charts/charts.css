@@ -1,0 +1,147 @@
+/*
+ * Sonara Insights: the chart kit's colors (lib/insights/chart/color.ts uses them by name).
+ *
+ * Every mark has at least 3:1 against the card. The hues are Sonara's tokens; only their lightness is set here, because
+ * a pale accent (lime, gold) is nearly invisible on white. Browsers without relative colors keep the tokens as they are.
+ * Where color can't carry meaning (forced colors, print, more contrast) textures and dashes per slot take over.
+ */
+.ins-chart {
+  --ins-ink: var(--foreground);
+  --ins-ink-quiet: var(--muted-foreground);
+  --ins-paper: var(--card);
+  --ins-grid: color-mix(in oklab, var(--border) 80%, transparent);
+  --ins-base: color-mix(in oklab, var(--muted-foreground) 55%, var(--card));
+  --ins-track: var(--muted);
+  --ins-quiet: color-mix(in oklab, var(--muted-foreground) 72%, var(--card));
+  --ins-one: color-mix(in oklab, var(--brand) var(--chart-mix, 100%), black);
+}
+
+@supports (color: oklch(from red l c h)) {
+  .ins-chart {
+    --ins-one: oklch(from var(--brand) min(l, 0.64) c h);
+    --ins-1: oklch(from var(--chart-3) min(l, 0.64) c h);
+    --ins-2: oklch(from var(--chart-1) min(l, 0.64) c h);
+    --ins-3: oklch(from var(--chart-4) min(l, 0.64) c h);
+    --ins-4: oklch(from var(--chart-2) min(l, 0.64) c h);
+    --ins-5: oklch(from var(--chart-5) 0.47 c h);
+    --ins-6: oklch(from var(--chart-4) 0.44 c h);
+    --ins-7: oklch(from var(--chart-5) 0.59 c h);
+    --ins-heat-1: oklch(from var(--brand) 0.64 c h);
+    --ins-heat-2: oklch(from var(--brand) 0.56 c h);
+    --ins-heat-3: oklch(from var(--brand) 0.48 c h);
+    --ins-heat-4: oklch(from var(--brand) 0.4 c h);
+  }
+  @media not print {
+    .dark .ins-chart {
+      --ins-one: oklch(from color-mix(in oklab, var(--brand) 88%, black) clamp(0.54, l, 0.74) c h);
+      --ins-1: oklch(from color-mix(in oklab, var(--chart-3) 88%, black) max(l, 0.54) c h);
+      --ins-2: oklch(from color-mix(in oklab, var(--chart-1) 88%, black) max(l, 0.54) c h);
+      --ins-3: oklch(from color-mix(in oklab, var(--chart-4) 88%, black) max(l, 0.54) c h);
+      --ins-4: oklch(from var(--chart-2) 0.66 c h);
+      --ins-5: oklch(from var(--chart-5) 0.53 c h);
+      --ins-6: oklch(from var(--chart-4) 0.68 c h);
+      --ins-7: oklch(from var(--chart-5) 0.7 calc(c * 0.9) h);
+      --ins-heat-1: oklch(from var(--brand) 0.54 c h);
+      --ins-heat-2: oklch(from var(--brand) 0.63 c h);
+      --ins-heat-3: oklch(from var(--brand) 0.72 calc(c * 0.9) h);
+      --ins-heat-4: oklch(from var(--brand) 0.81 calc(c * 0.65) h);
+    }
+  }
+}
+
+/* Labels on top of marks keep a rim in the card's color. */
+.ins-chart .ins-halo {
+  paint-order: stroke;
+  stroke: var(--ins-paper);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* Textures per slot: only where color isn't enough. */
+.ins-chart .ins-texture {
+  display: none;
+}
+@media (forced-colors: active), (prefers-contrast: more), print {
+  .ins-chart .ins-texture {
+    display: inline;
+  }
+  .ins-chart [data-slot-line="2"] {
+    stroke-dasharray: 8 3;
+  }
+  .ins-chart [data-slot-line="3"] {
+    stroke-dasharray: 3 3;
+  }
+  .ins-chart [data-slot-line="4"] {
+    stroke-dasharray: 10 3 2 3;
+  }
+  .ins-chart [data-slot-line="5"] {
+    stroke-dasharray: 14 4;
+  }
+  .ins-chart [data-slot-line="6"] {
+    stroke-dasharray: 5 5;
+  }
+  .ins-chart [data-slot-line="7"] {
+    stroke-dasharray: 2 5;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .ins-chart {
+    --ins-grid: var(--muted-foreground);
+    --ins-base: var(--foreground);
+    --ins-quiet: var(--muted-foreground);
+    --ins-ink-quiet: var(--foreground);
+  }
+}
+
+/* Windows high contrast and the like: SVG keeps its own colors there, so they are the system's by hand. */
+@media (forced-colors: active) {
+  .ins-chart,
+  .dark .ins-chart {
+    --ins-ink: CanvasText;
+    --ins-ink-quiet: CanvasText;
+    --ins-paper: Canvas;
+    --ins-grid: color-mix(in srgb, GrayText 45%, Canvas);
+    --ins-base: CanvasText;
+    --ins-track: Canvas;
+    --ins-quiet: GrayText;
+    --ins-one: Highlight;
+    --ins-1: CanvasText;
+    --ins-2: CanvasText;
+    --ins-3: CanvasText;
+    --ins-4: CanvasText;
+    --ins-5: CanvasText;
+    --ins-6: CanvasText;
+    --ins-7: CanvasText;
+    --ins-heat-1: CanvasText;
+    --ins-heat-2: CanvasText;
+    --ins-heat-3: CanvasText;
+    --ins-heat-4: CanvasText;
+  }
+  .ins-chart .ins-track {
+    stroke: GrayText;
+  }
+}
+
+/* On paper: light colors whatever the theme, nothing that only works on a screen, no chart cut in half. */
+@media print {
+  .ins-chart {
+    --card: #ffffff;
+    --foreground: #0f1217;
+    --muted: #eceef2;
+    --muted-foreground: #525d6c;
+    --border: #c9cfd8;
+    --popover: #ffffff;
+    --chart-mix: 100%;
+    color: var(--foreground);
+    box-shadow: none;
+    break-inside: avoid;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .ins-chart .ins-screen,
+  .ins-chart .ins-table:not([open]),
+  .ins-chart .ins-table > summary {
+    display: none !important;
+  }
+}
