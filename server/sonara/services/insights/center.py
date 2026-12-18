@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.models import User, UserPreferences
-from sonara.services.insights import compare, config, preferences, registry
+from sonara.services.insights import compare, config, preferences, registry, report_schedule
 from sonara.services.insights.preferences import DefaultPeriod
 from sonara.services.insights.query import engine, periods, schema
 from sonara.services.insights.query.context import Context
@@ -126,3 +126,4 @@ def _set_timezone(db: Session, user: User, name: str | None) -> None:
     aggregates.invalidate(db, user.id, everything=True)  # days are the person's days: count them again
     row.timezone = name
     db.flush()
+    report_schedule.sync_person(db, user.id)  # reports without a time zone of their own run by the person's

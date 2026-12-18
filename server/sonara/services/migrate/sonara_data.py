@@ -58,6 +58,7 @@ from sonara.models.playlists import Favorite
 from sonara.services.migrate import records as rec
 
 BUNDLE_ADAPTER = "sonara_bundle"
+HISTORY_ADAPTER = "sonara_history"  # an Insights history file: its plays keep their ids too
 CHUNK = 1000
 TAG_CHUNK = 1000  # recordings per TagRecord (a tag on more is split into several records with the same id)
 LYRICS_SOURCES = ("user", "lrclib")  # lyrics that may travel: entered by people or shared through LRCLIB
@@ -374,6 +375,13 @@ class Reader:
         ).all()  # fmt: skip
         origins = self.origins("smart_playlist", [p.id for p, _ in rows])
         for playlist, smart in rows:
+            if (
+                smart.question is not None
+            ):  # what it asks Insights names things of this server: its tracks travel
+                yield rec.SmartPlaylistRecord(source_id=self.sid("smart_playlist", playlist.id, origins),
+                                              name=playlist.name, format="insights", items=self._items(playlist.id),
+                                              created_at=playlist.created_at)  # fmt: skip
+                continue
             rules = {"rules": self._labelled(smart.rules), "sort": smart.sort, "sort_direction": smart.sort_direction,
                      "limit_tracks": smart.limit_tracks, "limit_minutes": smart.limit_minutes,
                      "distinct_recordings": smart.distinct_recordings}  # fmt: skip
@@ -517,7 +525,8 @@ class Reader:
             for event_id, source_event_id in self.db.execute(
                 select(ListeningEventSource.event_id, ListeningEventSource.source_event_id)
                 .join(MigrationSource, MigrationSource.id == ListeningEventSource.source_id)
-                .where(MigrationSource.adapter == BUNDLE_ADAPTER, in_values(ListeningEventSource.event_id, ids))
+                .where(MigrationSource.adapter.in_((BUNDLE_ADAPTER, HISTORY_ADAPTER)),
+                       in_values(ListeningEventSource.event_id, ids))
             ):  # fmt: skip
                 if origin_of(str(source_event_id)):
                     origins.setdefault(event_id, str(source_event_id))

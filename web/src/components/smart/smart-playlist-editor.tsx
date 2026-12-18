@@ -173,7 +173,7 @@ function EditorForm({ catalog, existing, initialTemplate }: { catalog: SmartFiel
     description: existing?.playlist.description ?? initialTemplate?.description ?? "",
     sort: existing?.sort ?? initialTemplate?.sort ?? "added",
     direction: existing?.sort_direction ?? initialTemplate?.sort_direction ?? "desc",
-    limitTracks: existing?.limit_tracks ?? null,
+    limitTracks: existing?.limit_tracks ?? initialTemplate?.limit_tracks ?? null,
     limitMinutes: existing?.limit_minutes ?? null,
   }));
   const [extraLabels, setExtraLabels] = useState<Record<string, string>>({});
@@ -195,7 +195,7 @@ function EditorForm({ catalog, existing, initialTemplate }: { catalog: SmartFiel
 
   const applyTemplate = (t: SmartTemplate) => {
     dispatch({ type: "reset", root: fromApi(t.rules) });
-    setForm((f) => ({ ...f, name: f.name.trim() ? f.name : t.name, description: f.description.trim() ? f.description : t.description, sort: t.sort, direction: t.sort_direction }));
+    setForm((f) => ({ ...f, name: f.name.trim() ? f.name : t.name, description: f.description.trim() ? f.description : t.description, sort: t.sort, direction: t.sort_direction, limitTracks: t.limit_tracks ?? f.limitTracks }));
     setErrors({});
   };
 
@@ -364,6 +364,8 @@ export function SmartPlaylistEditor({ playlistId }: { playlistId?: string }) {
         <ErrorState error={existing.error} title="Couldn’t load this smart playlist" onRetry={() => void existing.refetch()} />
       ) : existing.data && !existing.data.playlist.is_owner ? (
         <ErrorState error={new Error("Only the owner can change the rules. Duplicate it for an editable copy.")} title="This isn’t your playlist" />
+      ) : existing.data?.insights ? (
+        <ErrorState error={new Error("Sonara Insights fills it once a day. Make a smart playlist of your own to choose the rules.")} title="This playlist has no rules" />
       ) : (
         catalog.data && <EditorForm key={existing.data?.playlist.id ?? template?.name ?? "new"} catalog={catalog.data} existing={existing.data} initialTemplate={template} />
       )}
