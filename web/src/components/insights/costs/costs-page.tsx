@@ -317,7 +317,7 @@ function Used({ data, retry, details }: Context) {
       <SectionPart title="What the providers were used for" testId="costs-usage" description="Counted by Sonara: what it sent them, fetched from them and asked them for." section={data.usage} name="the use of providers" onRetry={retry}>
         {({ total, over_time }) => (
           <>
-            <KeyNumbers items={numbersOf(total, USED, { href: (m) => (m === "downloaded_bytes" ? details.href("provider_usage", null, { all: true }) : null) })} testId="costs-usage-numbers" />
+            <KeyNumbers items={numbersOf(total, USED, { href: (m) => (m === "downloaded_bytes" ? details.href("provider_usage", null, { all: true }) : null) })} again testId="costs-usage-numbers" />
             <CourseChart result={over_time} metrics={USED} param="used" title={(m) => `${m} over time`} />
           </>
         )}

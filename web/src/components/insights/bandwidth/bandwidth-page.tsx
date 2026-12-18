@@ -105,7 +105,7 @@ function Course({ overTime, byWay, open: select }: { overTime: Data<"traffic">["
         <ViewChoice label="Data sent over time: split by" value={split} options={[{ value: "basis", label: "Counted and estimated" }, { value: "way", label: "Way" }]} onChange={setSplit} testId="bandwidth-course" />
       </div>
       {split === "basis" ? (
-        <StackedMeasures result={withMetrics(overTime, ["counted_bytes", "estimated_bytes"])} title="Data sent over time" height={260} headingLevel={3} />
+        <StackedMeasures result={withMetrics(overTime, ["counted_bytes", "estimated_bytes"], { estimated_bytes: "Through signed links" })} title="Data sent over time" height={260} headingLevel={3} />
       ) : (
         <Chart type="stacked" result={byWay} title="Data sent over time, by way" height={260} headingLevel={3} onSelect={drills ? select : undefined} />
       )}
