@@ -245,7 +245,7 @@ def _remote_locations(db: Session) -> dict[uuid.UUID, StorageLocation]:
             if not media._is_local(db, loc)}  # fmt: skip
 
 
-def _redundant(db: Session, user: User) -> dict[str, Any]:
+def _redundant(db: Session, user: User | None) -> dict[str, Any]:
     """Files with copies on more than one remote location (backups and protected copies left out): the extra
     copies' bytes and, per priced location, what storing them costs a month (estimated)."""
     remote = _remote_locations(db)
@@ -276,7 +276,7 @@ def _redundant(db: Session, user: User) -> dict[str, Any]:
         "bytes": nbytes,
         "savings_bytes": nbytes,
     }
-    if user.has_permission("storage.manage") and extra:
+    if (user is None or user.has_permission("storage.manage")) and extra:
         out["costs"] = _monthly_costs(db, {remote[k]: v for k, v in extra.items()})
     return out
 
@@ -368,7 +368,7 @@ def _popular_not_remote(db: Session) -> dict[str, Any]:
             "evidence": [_evidence("Played at least", POPULAR_PLAYS, "count"), _evidence("Last played within", POPULAR_DAYS, "days")]}  # fmt: skip
 
 
-def _idle_copies(db: Session, user: User) -> dict[str, Any]:
+def _idle_copies(db: Session, user: User | None) -> dict[str, Any]:
     """Copies on one remote location only (several are ``redundant_copies``)."""
     from sonara.models import UserTrackStatistics
 
@@ -389,7 +389,7 @@ def _idle_copies(db: Session, user: User) -> dict[str, Any]:
     rows = [(location_id, int(n or 0), int(size or 0)) for location_id, n, size in found]
     out: dict[str, Any] = {"count": sum(n for _id, n, _size in rows), "bytes": sum(size for _id, _n, size in rows),
                            "savings_bytes": None, "evidence": [_evidence("Not played for", ARCHIVE_AFTER_DAYS, "days")]}  # fmt: skip
-    if rows and user.has_permission("storage.manage"):
+    if rows and (user is None or user.has_permission("storage.manage")):
         out["costs"] = _monthly_costs(db, {remote[i]: [size] for i, _n, size in rows})
     return out
 
@@ -493,12 +493,16 @@ def _variant_items(db: Session) -> dict[str, dict[str, Any]]:
     return {k: {**v, "savings_bytes": v["bytes"]} for k, v in totals.items()}
 
 
-def report(db: Session, user: User, *, filters: dict[str, Any] | None = None) -> dict[str, Any]:
-    """``{"estimated": true, "savings_bytes", "items": [{"kind", "label", "bytes", "count", "action"}], …}``."""
+def report(db: Session, user: User | None, *, filters: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``{"estimated": true, "savings_bytes", "items": [{"kind", "label", "bytes", "count", "action"}], …}``. ``user``
+    None: for the server itself (a system workflow), which has everything."""
     asked = _filters(filters)
-    wanted = asked if user.has_permission("storage.manage") else asked - set(STORAGE_ONLY)
-    if not (user.has_permission("storage.manage") or user.has_permission("quality.manage")):
-        wanted -= set(MANAGERS_ONLY)
+    wanted = asked
+    if user is not None:
+        storage_manager = user.has_permission("storage.manage")
+        wanted = asked if storage_manager else asked - set(STORAGE_ONLY)
+        if not (storage_manager or user.has_permission("quality.manage")):
+            wanted -= set(MANAGERS_ONLY)
     items: list[dict[str, Any]] = []
     if wanted & {"obsolete_variants", "oversized_variants"}:
         variants = _variant_items(db)

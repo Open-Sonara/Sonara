@@ -13,6 +13,12 @@ isn't "released in the last 7 days" because its day is unknown); a reissue (its 
 date) counts by its original year. Unknown dates match neither ``in_last`` nor ``not_in_last`` (use ``empty``). "Today"
 is the playlist owner's, in their time zone. ``artist_followed``, ``artist_monitored`` and ``composition_monitored``
 read the owner's own follows, monitored artists and monitored compositions (Watch).
+
+Phase 43 (Sonara Insights): ``plays_in_period`` and ``listened_in_period`` carry a ``period`` (``{"preset": "year"}`` or
+``{"from": …, "to": …}``), ``skip_rate`` and ``completion_rate`` may; without one they go by everything the owner played.
+These and ``first_played`` are counted as Statistics counts (``listening_rules.py``). ``label`` is the album's.
+``artist_explored``: how many of an artist's tracks in the library the owner has played. ``blend_discovery``: a Blend the
+owner is in showed it as new. ``original_of_favorite_cover``: the original of a song of which the owner liked a cover.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import (
     ColumnElement,
@@ -41,6 +47,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
@@ -59,6 +66,8 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
+from sonara.services.discovery import listening_rules
+from sonara.services.discovery.listening_rules import Reads
 from sonara.services.library.text import fold
 from sonara.services.metadata import categories, genres
 
@@ -81,6 +90,7 @@ class FieldSpec:
     unit: str | None = None
     minimum: float | None = None
     maximum: float | None = None
+    period: Literal["needed", "possible"] | None = None  # Phase 43: the condition carries a period
 
 
 FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
@@ -133,12 +143,27 @@ FIELDS: dict[str, FieldSpec] = {f.name: f for f in (
     FieldSpec("artist_followed", "Artist you follow", "bool", ("eq",)),
     FieldSpec("artist_monitored", "Artist you monitor", "bool", ("eq",)),
     FieldSpec("composition_monitored", "Song you monitor (new versions)", "bool", ("eq",)),
+    # Phase 43 (Sonara Insights): what the owner played in a period, and what it led to
+    FieldSpec("plays_in_period", "Plays in a period", "number", NUMBER_OPS[:5], personal=True, minimum=0,
+              maximum=1_000_000, period="needed"),
+    FieldSpec("listened_in_period", "Listening time in a period", "number", ("gt", "lt", "between"), personal=True,
+              unit="minutes", minimum=0, maximum=10_000_000, period="needed"),
+    FieldSpec("skip_rate", "Skip rate", "number", NUMBER_OPS[2:], personal=True, unit="%", minimum=0, maximum=100,
+              period="possible"),
+    FieldSpec("completion_rate", "Completion rate", "number", NUMBER_OPS[2:], personal=True, unit="%", minimum=0,
+              maximum=100, period="possible"),
+    FieldSpec("first_played", "First played", "date", DATE_OPS, personal=True),
+    FieldSpec("artist_explored", "Share of the artist's tracks you have played", "number", NUMBER_OPS[:5], personal=True,
+              unit="%", minimum=0, maximum=100),
+    FieldSpec("blend_discovery", "Discovered through a Blend", "bool", ("eq",)),
+    FieldSpec("original_of_favorite_cover", "Original of a cover you liked", "bool", ("eq",), personal=True),
+    FieldSpec("label", "Record label", "text", (*TEXT_OPS, "empty", "not_empty")),
 )}  # fmt: skip
 ALBUM_TYPES = ("album", "single", "ep", "compilation", "live", "soundtrack", "remix", "other")
 CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma", "ape", "wavpack")
 CAMELOT = tuple(f"{n}{m}" for n in range(1, 13) for m in ("A", "B"))
 SORTS = ("added", "title", "artist", "album", "year", "last_played", "play_count", "rating", "bpm", "energy",
-         "duration", "random", "release_date")  # fmt: skip
+         "duration", "random", "release_date", "plays_in_period")  # fmt: skip
 
 
 def _fail(path: str, message: str) -> ValidationFailed:
@@ -163,6 +188,13 @@ def _condition(raw: dict[str, Any], path: str, db: Session) -> dict[str, Any]:
     if op not in spec.ops:
         raise _fail(path, f"{spec.label}: '{op}' is not available; use one of {', '.join(spec.ops)}")
     out: dict[str, Any] = {"field": spec.name, "op": op}
+    if spec.period is not None and (spec.period == "needed" or raw.get("period") is not None):
+        if raw.get("period") is None:
+            raise _fail(path, f"{spec.label}: choose a period")
+        try:
+            out["period"] = listening_rules.check_period(raw["period"])
+        except ValueError as exc:
+            raise _fail(path, f"{spec.label}: {exc}") from None
     if op in ("empty", "not_empty"):
         return out
     value = raw.get("value")
@@ -425,9 +457,63 @@ def _composition_genre(db: Session, op: str, value: Any) -> ColumnElement[bool]:
     return _negate(op, performs.where(CompositionGenre.genre_id.in_(ids)).exists())
 
 
-def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID) -> ColumnElement[bool]:
+def _label(db: Session, op: str, value: Any) -> ColumnElement[bool]:
+    """Phase 43: the album's record label. A library has few of them, so they are compared here, spelled as ``_text`` does."""
+    mine = _album_value(Album.label)
+    if op in ("empty", "not_empty"):
+        return _text(mine, op, None)
+    key, part = fold(str(value)), op in ("contains", "not_contains")
+    names = [n for n in db.scalars(select(Album.label).where(Album.label.is_not(None)).distinct()) if n
+             and (key in fold(n) if part else fold(n) == key)]  # fmt: skip
+    has = Track.album_id.in_(select(Album.id).where(in_values(Album.label, names))) if names else false()
+    return has if op in ("eq", "contains") else or_(not_(has), Track.album_id.is_(None))
+
+
+def _blend_discovery(value: bool, user_id: uuid.UUID) -> ColumnElement[bool]:
+    """Phase 43: a Blend the owner is in showed the track as music new to everybody in it."""
+    from sonara.models import BlendDiscovery, BlendMember
+
+    blends = select(BlendMember.blend_id).where(
+        BlendMember.user_id == user_id, BlendMember.status == "active"
+    )
+    shown = select(func.coalesce(BlendDiscovery.resolved_track_id, BlendDiscovery.track_id)).where(
+        BlendDiscovery.blend_id.in_(blends),
+        func.coalesce(BlendDiscovery.resolved_track_id, BlendDiscovery.track_id).is_not(None))  # fmt: skip
+    return Track.id.in_(shown) if value else Track.id.not_in(shown)
+
+
+def _original_of_favorite_cover(value: bool, user_id: uuid.UUID) -> ColumnElement[bool]:
+    """Phase 43: the original recording of a composition of which the owner liked a cover (links and version types that
+    aren't rejected, as "version type" reads them)."""
+    from sonara.models import Composition, RecordingRelationship, RecordingVersionAssignment
+
+    covers = (
+        select(RecordingRelationship.composition_id)
+        .join(Favorite, and_(Favorite.entity_type == "track", Favorite.entity_id == RecordingRelationship.track_id))
+        .join(RecordingVersionAssignment, RecordingVersionAssignment.track_id == RecordingRelationship.track_id)
+        .where(Favorite.user_id == user_id, RecordingRelationship.kind == "recording_of",
+               RecordingRelationship.status != "rejected", RecordingRelationship.composition_id.is_not(None),
+               RecordingVersionAssignment.status != "rejected", RecordingVersionAssignment.version_slug == "cover")
+    )  # fmt: skip
+    originals = select(Composition.original_track_id).where(Composition.id.in_(covers), Composition.original_track_id.is_not(None))  # fmt: skip
+    return Track.id.in_(originals) if value else Track.id.not_in(originals)
+
+
+def _condition_sql(db: Session, c: dict[str, Any], user_id: uuid.UUID, reads: Reads) -> ColumnElement[bool]:
     name, op, value = c["field"], c["op"], c.get("value")
     spec = FIELDS[name]
+    if name in ("plays_in_period", "listened_in_period", "skip_rate", "completion_rate"):
+        return reads.number(name, op, value, c.get("value2"), c.get("period"))
+    if name == "first_played":
+        return reads.first_played(op, value)
+    if name == "artist_explored":
+        return listening_rules.artist_explored(op, value, c.get("value2"), user_id)
+    if name == "blend_discovery":
+        return _blend_discovery(bool(value), user_id)
+    if name == "original_of_favorite_cover":
+        return _original_of_favorite_cover(bool(value), user_id)
+    if name == "label":
+        return _label(db, op, value)
     if name == "title":
         return _text(Track.title_normalized, op, value)
     if name == "artist":
@@ -728,11 +814,17 @@ def mentions(rules: dict[str, Any], field: str) -> bool:
     )
 
 
-def compile_rules(db: Session, rules: dict[str, Any], user_id: uuid.UUID) -> ColumnElement[bool]:
+def compile_rules(
+    db: Session, rules: dict[str, Any], user_id: uuid.UUID, reads: Reads | None = None
+) -> ColumnElement[bool]:
+    """The tree as a condition on ``Track``. ``reads``: what was read of the owner's listening, to use it again for sorting."""
+    reads = reads or Reads(db, user_id)
     parts: list[ColumnElement[bool]] = []
     for item in rules.get("rules", []):
         parts.append(
-            compile_rules(db, item, user_id) if "rules" in item else _condition_sql(db, item, user_id)
+            compile_rules(db, item, user_id, reads)
+            if "rules" in item
+            else _condition_sql(db, item, user_id, reads)
         )
     if not parts:
         return true()

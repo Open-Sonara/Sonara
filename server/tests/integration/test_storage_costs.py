@@ -14,8 +14,16 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import AudioFile, LibraryRoot, Notification, StorageLocation, StorageUsageRecord
-from sonara.services.storage import costs, media, usage
+from sonara.models import (
+    AudioFile,
+    LibraryRoot,
+    Notification,
+    StorageLocation,
+    StorageProvider,
+    StorageUsageRecord,
+)
+from sonara.services.settings import StorageBudgetSettings
+from sonara.services.storage import budgets, costs, media, usage
 from sonara.services.storage.costs import GB
 from tests.helpers import complete_setup
 from tests.integration.flow_action_helpers import make_user
@@ -117,6 +125,58 @@ def test_locations_without_prices_have_no_estimate(admin: Any, music_dir: Path) 
     assert item["month_to_date_estimate"] is None and item["totals"]["estimated_cost"] is None
     assert all(d["estimated_cost"] is None for d in item["days"])
     assert any("No prices" in note for note in item["notes"])
+
+
+def _item(
+    location: StorageLocation, cost: float | None, projected: float | None, currency: str | None
+) -> dict[str, Any]:
+    return {"location": {"id": str(location.id)}, "currency": currency, "month_to_date_estimate": cost,
+            "projected_month_estimate": projected}  # fmt: skip
+
+
+def test_outlook_of_a_report_against_the_allowance(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a workflow gets to decide by: one currency, unknown stays unknown, and what isn't in the sum is counted."""
+    provider = StorageProvider(name="Cloud", kind="s3", flavor="generic")
+    db.add(provider)
+    db.flush()
+    cloud = [
+        StorageLocation(provider_id=provider.id, name=f"Cloud {i}", bucket="b", prefix=f"{i}")
+        for i in range(2)
+    ]
+    disk = StorageLocation(provider_id=db.scalars(select(StorageProvider.id).where(StorageProvider.kind == "local")).first(),
+                           name="Disk", base_path="/srv/copies")  # fmt: skip
+    db.add_all([*cloud, disk])
+    db.flush()
+    budget = StorageBudgetSettings(currency="EUR", monthly_allowance=10)
+    monkeypatch.setattr(budgets, "settings", lambda _: budget)
+    one, two = cloud
+
+    def of(*items: dict[str, Any]) -> dict[str, Any]:
+        return budgets.outlook(db, {"locations": list(items)})
+
+    unpriced_disk = _item(disk, None, None, None)
+    assert of(_item(one, 4, 8.5, "EUR"), _item(two, 1.25, 4, "EUR"), unpriced_disk) == {
+        "currency": "EUR", "cost": 5.25, "projected": 12.5, "budget": 10, "projected_percent": 125.0,
+        "over_budget": True, "left_out": 0}  # fmt: skip
+    # a remote location without a price, and one priced in another currency, aren't in the numbers
+    assert of(_item(one, 4, 8.5, "EUR"), _item(two, None, None, None))["left_out"] == 1
+    assert of(_item(one, 4, 8.5, "EUR"), _item(two, 3, 5, "USD")) == {
+        "currency": "EUR", "cost": 4, "projected": 8.5, "budget": 10, "projected_percent": 85.0, "over_budget": False,
+        "left_out": 1}  # fmt: skip
+    # all in a currency the allowance isn't in: the costs are known, how they compare isn't
+    assert of(_item(one, 4, 8.5, "USD")) == {
+        "currency": "USD", "cost": 4, "projected": 8.5, "budget": None, "projected_percent": None, "over_budget": None,
+        "left_out": 0}  # fmt: skip
+    # no projection yet, no price at all, no allowance
+    early = of(_item(one, 4, None, "EUR"))
+    assert (early["cost"], early["projected"], early["over_budget"]) == (4, None, None)
+    nothing = of(unpriced_disk)
+    assert nothing["cost"] is None and nothing["currency"] is None and nothing["over_budget"] is None
+    assert nothing["left_out"] == 0
+    budget = StorageBudgetSettings()
+    free = of(_item(one, 4, 8.5, "EUR"), _item(two, 3, 5, "USD"))
+    assert free["cost"] is None and free["left_out"] == 2, "two currencies and none chosen: no sum"
+    assert of(_item(one, 4, 8.5, "EUR"))["budget"] is None
 
 
 def test_usage_needs_storage_manage(admin: Any, client: TestClient) -> None:

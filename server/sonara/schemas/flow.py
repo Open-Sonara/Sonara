@@ -26,6 +26,7 @@ class FlowOptionsIn(_In):
     timeout_minutes: int | None = Field(default=None, ge=1, le=1440)
     max_actions: int | None = Field(default=None, ge=1, le=10000)
     daily_acquisitions: int | None = Field(default=None, ge=0, le=1000)
+    daily_insights: int | None = Field(default=None, ge=0, le=1000)
     concurrency: int | None = Field(default=None, ge=1, le=10)
     retry: RetryOptions | None = None
     on_failure: Literal["stop", "continue"] | None = None

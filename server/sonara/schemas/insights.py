@@ -51,6 +51,9 @@ class InsightsColumn(Schema):
     basis: Basis
     definition: str | None
     additive: bool
+    external: str | None = Field(
+        default=None, description="The module that reports it (its name): not counted by Sonara"
+    )
 
 
 class InsightsKey(Schema):

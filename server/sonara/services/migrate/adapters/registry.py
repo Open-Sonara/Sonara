@@ -44,6 +44,7 @@ _BUILTIN: dict[str, str] = {
     "filesystem": "sonara.services.migrate.adapters.filesystem",
     "s3": "sonara.services.migrate.adapters.filesystem",
     "sonara_bundle": "sonara.services.migrate.adapters.sonara_bundle",
+    "sonara_history": "sonara.services.migrate.adapters.sonara_history",
 }
 
 

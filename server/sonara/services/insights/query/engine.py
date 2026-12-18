@@ -137,7 +137,10 @@ def _dataset(ctx: Context, key: str) -> Dataset:
         known = ", ".join(d.key for d in datasets.all_datasets() if ctx.has(d.permission))
         raise ValidationFailed({"dataset": [f"there is no data called {key!r}; there are {known}"]})
     ctx.require(ds.permission, ds.label)
-    return ds
+    mine = ds.for_context(ctx)
+    if mine is None:
+        raise ValidationFailed({"dataset": [f"{ds.label}: there is nothing for you yet"]})
+    return mine
 
 
 def _named(
@@ -436,18 +439,20 @@ def items(ctx: Context, request: ItemsRequest) -> dict[str, Any]:
 def available(ctx: Context) -> list[dict[str, Any]]:
     """The datasets this person may use, with what they may use of each (``GET /insights/datasets``)."""
     out = []
-    for ds in datasets.all_datasets():
-        if not ctx.has(ds.permission):
+    for found in datasets.all_datasets():
+        ds = found.for_context(ctx) if ctx.has(found.permission) else None
+        if ds is None:
             continue
         fields = [f for f in ds.filter_fields().values() if ctx.has(f.permission)]
         out.append({
             "key": ds.key, "label": ds.label, "description": ds.description, "scope": ds.scope,
             "listening": ds.listening, "timeless": ds.timeless, "has_items": ds.has_items,
             "metrics": [{"key": m.key, "label": m.label, "unit": m.unit, "additive": m.additive, "basis": m.basis,
-                         "definition": m.explained_by(), "description": m.description}
+                         "definition": m.explained_by(), "description": m.description, "external": m.external}
                         for m in ds.metrics if ctx.has(m.permission)],
             "dimensions": [{"key": d.key, "label": d.label, "kind": d.kind, "entity": d.entity, "grain": d.grain,
                             "overlaps": d.overlaps, "basis": d.basis, "description": d.description,
+                            "external": d.external,
                             "values": [{"id": c, "label": n} for c, n in d.values]}
                            for d in ds.dimensions if ctx.has(d.permission)],
             "fields": [{"key": f.key, "label": f.label, "kind": f.kind, "entity": f.entity, "grain": f.grain,

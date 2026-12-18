@@ -319,6 +319,37 @@ def _apply_budget(db: Session, cfg: StorageBudgetSettings, state: StorageBudgetS
     return len(crossings)
 
 
+def outlook(db: Session, report: dict[str, Any]) -> dict[str, Any]:
+    """The estimated costs of a :func:`costs.usage_report` against the installation's allowance: ``{currency, cost,
+    projected, budget, projected_percent, over_budget, left_out}`` for the current billing periods. One currency: the
+    locations', when they share one, otherwise the budget's. ``left_out``: how many locations aren't in the numbers (a
+    remote one without a price, or one priced in another currency). What isn't known is None, never 0."""
+    cfg = settings(db)
+    remote = {str(i) for i in db.scalars(
+        select(StorageLocation.id).join(StorageProvider, StorageProvider.id == StorageLocation.provider_id)
+        .where(StorageProvider.kind != "local"))}  # fmt: skip
+    priced = [i for i in report["locations"] if i["month_to_date_estimate"] is not None]
+    currencies = {i["currency"] for i in priced}
+    currency = next(iter(currencies)) if len(currencies) == 1 else cfg.currency
+    counted = [i for i in priced if i["currency"] == currency or len(currencies) == 1]
+    unpriced = [
+        i
+        for i in report["locations"]
+        if i["month_to_date_estimate"] is None and i["location"]["id"] in remote
+    ]
+    projections = [i["projected_month_estimate"] for i in counted]
+    projected = round(sum(projections), 4) if projections and None not in projections else None
+    allowance = cfg.monthly_allowance if currency is None or cfg.currency in (None, currency) else None
+    return {
+        "currency": currency if counted else None,
+        "cost": round(sum(i["month_to_date_estimate"] for i in counted), 4) if counted else None,
+        "projected": projected, "budget": allowance,
+        "projected_percent": round(100 * projected / allowance, 1) if projected is not None and allowance else None,
+        "over_budget": projected > allowance if projected is not None and allowance else None,
+        "left_out": len(priced) - len(counted) + len(unpriced),
+    }  # fmt: skip
+
+
 def _budgets(db: Session, cfg: StorageBudgetSettings, today: date, install: StorageBudgetState,
              provider_states: dict[uuid.UUID, StorageBudgetState], providers: list[StorageProvider]) -> int:  # fmt: skip
     crossings = 0

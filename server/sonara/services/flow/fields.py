@@ -233,6 +233,12 @@ for _id, _label, _type, _key in (
 ):
     _track_field(_id, _label, LISTENING, _type, _key)  # type: ignore[arg-type]
 
+# Sonara Insights (Phase 43): what became of the owner's plays, as Insights counts them (system workflows: not known)
+_track_field("listening.skip_rate", "Skip rate (%)", LISTENING, "number", "skip_rate")
+_track_field("listening.completion_rate", "Completion rate (%)", LISTENING, "number", "completion_rate")
+_track_field("listening.first_played", "First played", LISTENING, "date", "first_played")
+_track_field("track.label", "Record label", METADATA, "text", "label")
+
 
 # --- system information ---------------------------------------------------------------------------------------
 
@@ -816,7 +822,8 @@ def _migration_options() -> dict[str, tuple[tuple[str, str], ...]]:
                                                       "listenbrainz": "ListenBrainz", "lastfm": "Last.fm",
                                                       "spotify_api": "Spotify", "tidal_api": "TIDAL",
                                                       "subsonic": "Subsonic or Navidrome", "s3": "S3 storage",
-                                                      "sonara_bundle": "Sonara bundle"}),
+                                                      "sonara_bundle": "Sonara bundle",
+                                                      "sonara_history": "Sonara listening history"}),
         "kind": _labelled(JOB_KINDS, {"export_bundle": "Bundle export"}),
         "state": _labelled(JOB_STATES, {"ready": "Waiting for approval",
                                         "completed_with_errors": "Completed with errors"}),
