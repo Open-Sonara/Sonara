@@ -282,6 +282,8 @@ def join(
     member = BlendMember(
         blend_id=blend.id, user_id=user.id, role=role, color=next_color(db, blend.id), joined_at=now
     )
+    if choices.anonymous:
+        member.id = uuid.uuid4()  # a UUIDv7 would say when they joined
     db.add(member)
     db.flush()
     consent.record(db, blend, member, as_viewer(choices) if role == "viewer" else choices, now=now)

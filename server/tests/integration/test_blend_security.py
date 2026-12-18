@@ -6,6 +6,7 @@ already.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests import blend_helpers as h
+from tests import blend_people_helpers as p
 from tests.blend_guests_helpers import Visitor, error, ok, party
 from tests.helpers import complete_setup, login
 
@@ -35,6 +37,14 @@ def place(client: TestClient, app: Any, db: Session) -> dict[str, Any]:
 def _guest_link(place: dict[str, Any], who: str) -> str:
     path = ok(place["api"][who].post(f"{place['url']}/guests", json={}), 201)["path"]
     return str(path.split("#")[1])
+
+
+def _join(place: dict[str, Any], who: str, *, anonymous: bool) -> dict[str, Any]:
+    """``who`` is invited by name by Ana and joins with the API, the way people do."""
+    user = place[who]
+    ok(place["api"]["ana"].post(f"{place['url']}/invitations", json={"user_id": str(user.id)}), 201)
+    choices = p.choices(anonymous=anonymous)
+    return ok(place["api"][who].post(f"{place['url']}/join", json={"consent_version": 1, "choices": choices}))  # type: ignore[no-any-return]
 
 
 # --- guest links close with what their maker may do ---------------------------------------------------------------
@@ -60,3 +70,37 @@ def test_a_guest_link_stops_when_its_maker_may_not_make_links_anymore(
     error(Visitor(app).invitation(other), 404, "blend_invitation_invalid")
     error(Visitor(app).join(other), 404, "blend_invitation_invalid")
     ok(Visitor(app).join(owners), 201)
+
+
+# --- nothing tells when somebody without a name joined -------------------------------------------------------------
+
+
+def test_the_id_of_someone_without_a_name_doesnt_tell_when_they_joined(
+    place: dict[str, Any], app: Any
+) -> None:
+    """Attacker: anyone in the Blend (Ana, who invited Cleo by name at a known moment). The list of participants leaves out
+    the day someone anonymous joined, and the guests' list should too; but member ids were UUIDv7, which carry the
+    millisecond they were made, so ``member_id`` gave the moment back."""
+    _join(place, "cleo", anonymous=True)
+    listed = ok(place["api"]["ben"].get(f"{place['url']}/members"))["items"]
+    hidden = [e for e in listed if e["anonymous"]]
+    assert len(hidden) == 1 and hidden[0]["joined_at"] is None
+    assert uuid.UUID(hidden[0]["member_id"]).version != 7
+    guest = Visitor(app)
+    ok(guest.join(_guest_link(place, "ana"), anonymous=True), 201)
+    shown = ok(place["api"]["ana"].get(f"{place['url']}/guests"))["guests"]
+    assert len(shown) == 1 and shown[0]["anonymous"]
+    assert shown[0]["joined_at"] is None
+    assert uuid.UUID(shown[0]["member_id"]).version != 7
+
+
+def test_the_faces_of_a_blend_dont_place_someone_anonymous_among_the_others(
+    place: dict[str, Any], db: Session
+) -> None:
+    """Attacker: anyone in the Blend. The faces on the Blend's page and in the list were in the order people joined, so a
+    "Participant" between Ben and Dan had joined between them (whose days the list of participants shows)."""
+    _join(place, "cleo", anonymous=True)
+    _join(place, "dan", anonymous=False)
+    names = [f["name"] for f in ok(place["api"]["dan"].get(place["url"]))["people"]]
+    assert names[0] == place["ana"].display_name and names[-1] == "Participant"
+    assert names.count("Participant") == 1

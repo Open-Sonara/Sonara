@@ -22,7 +22,8 @@ export interface BlendGuest {
   name: string;
   color: number | null;
   anonymous: boolean;
-  joined_at: ISODateTime;
+  /** Null for anonymous guests. */
+  joined_at: ISODateTime | null;
   expires_at: ISODateTime;
   /** A day ("2026-12-17"); null before the first visit and for anonymous guests. */
   last_seen_on: string | null;

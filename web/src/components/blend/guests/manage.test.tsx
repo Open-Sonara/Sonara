@@ -90,11 +90,11 @@ describe("managing guests", () => {
   });
 
   it("says nothing about what an anonymous guest did", async () => {
-    api.list.mockResolvedValue(answer({ guests: [{ ...guest, name: "Participant", color: null, anonymous: true, last_seen_on: null, added_music: null }] }));
+    api.list.mockResolvedValue(answer({ guests: [{ ...guest, name: "Participant", color: null, anonymous: true, joined_at: null, last_seen_on: null, added_music: null }] }));
     show();
     const guests = await screen.findByRole("list", { name: "Guests" });
     expect(guests).toHaveTextContent("Participant");
-    expect(guests).not.toHaveTextContent(/last here|entered/);
+    expect(guests).not.toHaveTextContent(/joined|last here|entered/i);
   });
 
   it("stops taking guests only after saying that they are removed", async () => {

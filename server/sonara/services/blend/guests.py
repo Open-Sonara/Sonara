@@ -600,6 +600,8 @@ def join(
     settings = config.load(blend)
     member = BlendMember(blend_id=blend.id, kind="guest", role="guest", color=members.next_color(db, blend.id),
                          joined_at=now)  # fmt: skip
+    if anonymous:
+        member.id = uuid.uuid4()  # a UUIDv7 would say when they joined
     db.add(member)
     db.flush()
     viewer = viewer_of(db, blend, settings, member.id)

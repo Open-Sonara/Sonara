@@ -120,7 +120,8 @@ function linkUse(link: GuestLink): string {
 }
 
 function guestFacts(guest: BlendGuest): string {
-  const facts = [`Joined ${formatDate(guest.joined_at)}`, `until ${formatDateTime(guest.expires_at)}`];
+  const until = formatDateTime(guest.expires_at);
+  const facts = guest.joined_at ? [`Joined ${formatDate(guest.joined_at)}`, `until ${until}`] : [`Until ${until}`];
   // The day is the server's (UTC); noon keeps it the same day here.
   if (guest.last_seen_on) facts.push(`last here ${formatDate(`${guest.last_seen_on}T12:00:00`)}`);
   if (guest.added_music === false) facts.push("hasn’t entered any music yet");
