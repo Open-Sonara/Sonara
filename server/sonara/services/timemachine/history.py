@@ -1613,6 +1613,13 @@ def events(db: Session, sc: HistoryScope, start_dt: datetime, end_dt: datetime, 
     )
 
 
+def events_named(db: Session, sc: HistoryScope, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, EventRow]:
+    """These plays and starts of the person, as far as the scope has them."""
+    if not ids:
+        return {}
+    return {e.id: e for e in _events(db, sc, " AND le.id = ANY(CAST(:ids AS uuid[]))", {"ids": list(ids)})}
+
+
 def day_events(db: Session, sc: HistoryScope, first: date, last: date, *,
                only: Only | None = None) -> Iterator[EventRow]:  # fmt: skip
     """The person's events whose local day lies in ``first``…``last`` (the day rule applied), oldest first."""

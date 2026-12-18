@@ -130,10 +130,12 @@ class ItemsRequest(_Strict):
 
 
 class CompareRequest(_Strict):
-    """Two periods side by side (58.20). ``sections``: only these (default: every one this person may see)."""
+    """Two to four periods side by side (58.20). ``more``: up to two others ``period`` is compared with besides ``to``.
+    ``sections``: only these (default: every one this person may see)."""
 
     period: Period
     to: Compare | Period = "previous"
+    more: list[Period] = Field(default_factory=list, max_length=2)
     sections: list[Key] | None = Field(default=None, max_length=30)
 
 

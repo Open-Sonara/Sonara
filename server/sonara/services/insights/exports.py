@@ -403,23 +403,32 @@ def _compared(found: dict[str, Any], title: str) -> Page:
     says is in JSON files only."""
     sections = []
     for item in found["sections"]:
-        name, status = item["title"], item["status"]
-        if status == "ready":
-            parts = [Part(title=called, result=answer) for called, answer in _answers_in(item["data"], name)]
-            if (rest := _without_answers(item["data"])) is not None:
-                parts.append(Part(title=name, type="text", data=rest))
-        else:
-            parts = [
-                Part(title=name, type="text", error=item.get("message") or _STATUS.get(status, NOT_MADE))
-            ]
-        sections.append((name, parts))
+        parts = _said(item, item["title"])
+        for other, said in zip(found["more"], item["more"], strict=True):
+            parts += _said(said, f"{item['title']}, against {export_files.days_of(other['period'])}")
+        sections.append((item["title"], parts))
     more = {
         "to": found["to"],
+        "more": found["more"],
         "same_part": found["same_part"],
         "calculation_version": found["calculation_version"],
     }
-    return Page(title, "comparison", sections, period=found["period"], lines=[f"Compared with {export_files.days_of(found['to'])}"],
-                as_of=found["computed_at"], data=more)  # fmt: skip
+    against = [found["to"], *(other["period"] for other in found["more"])]
+    return Page(title, "comparison", sections, period=found["period"],
+                lines=[f"Compared with {export_files.days_of(period)}" for period in against], as_of=found["computed_at"],
+                data=more)  # fmt: skip
+
+
+def _said(item: dict[str, Any], name: str) -> list[Part]:
+    """What a section said about one pair of periods."""
+    if item["status"] != "ready":
+        return [
+            Part(title=name, type="text", error=item.get("message") or _STATUS.get(item["status"], NOT_MADE))
+        ]
+    parts = [Part(title=called, result=answer) for called, answer in _answers_in(item["data"], name)]
+    if (rest := _without_answers(item["data"])) is not None:
+        parts.append(Part(title=name, type="text", data=rest))
+    return parts
 
 
 def _is_answer(value: Any) -> bool:

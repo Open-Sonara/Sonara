@@ -27,6 +27,7 @@ from sonara.services.analytics.breakdown import Breakdown, breakdowns
 from sonara.services.analytics.catalog import FullCatalog
 from sonara.services.timemachine import history, sessions
 from sonara.services.timemachine.history import EventRow, HistoryScope, RecordingRow
+from sonara.services.timemachine.sessions import SessionRow
 
 __all__ = ["OUTCOMES", "Energy", "EnergyPoint", "Outcome", "Outcomes", "SessionDetail", "outcome", "read"]
 
@@ -81,11 +82,13 @@ class Outcomes:
 
 @dataclass
 class SessionDetail:
-    """A session's plays the person may see, oldest first. ``truncated``: it went on longer than a session shows."""
+    """A session's plays the person may see, oldest first. ``truncated``: it went on longer than a session shows. ``whole``:
+    the session as lists show it, the plays they may not see among its numbers."""
 
     id: uuid.UUID
     gap_min: int
     truncated: bool
+    whole: SessionRow
     events: list[EventRow]
     hidden: int = 0
     _rows: dict[str, RecordingRow] = field(default_factory=dict)
@@ -143,7 +146,8 @@ def read(
     tracks = list({e.track_id for e in events if e.track_id is not None})
     seen = history.visible_tracks(db, sc, tracks)
     shown = [e for e in events if e.track_id is None or e.track_id in seen]
-    return SessionDetail(session_id, gap, truncated, shown, hidden=len(events) - len(shown))
+    whole = sessions.row_of(events, gap, truncated)
+    return SessionDetail(session_id, gap, truncated, whole, shown, hidden=len(events) - len(shown))
 
 
 def _rows(events: Sequence[EventRow]) -> Iterable[RecordingRow]:

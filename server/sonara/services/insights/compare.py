@@ -1,4 +1,4 @@
-"""Two periods side by side (58.20, ``POST /insights/compare``): a page made of sections, each with its own subject.
+"""Two to four periods side by side (58.20, ``POST /insights/compare``): a page made of sections, each with its own subject.
 
 A builder adds a section at import time::
 
@@ -10,6 +10,9 @@ A builder adds a section at import time::
 what was asked, for sections that ask the query engine. None: there is nothing to show. Sections only read: they run with
 the person's restrictions, in a savepoint that is rolled back, and share one time limit. One that fails or takes too long
 says so in its place, and the others are still there.
+
+``more``: up to two other periods. Every section is asked again for each, as if it were ``to``, and has what it said in
+``more``, in their order: each of them is compared with ``period``, never with another.
 """
 
 from __future__ import annotations
@@ -99,16 +102,26 @@ def page(ctx: Context, request: CompareRequest) -> dict[str, Any]:
             else request.to,
             field="to",
         )
+        others = [
+            periods.earlier(now, engine.span_for(ctx, None, p, field=f"more[{n}]"), field=f"more[{n}]")
+            for n, p in enumerate(request.more)
+        ]
         chosen = _chosen(ctx, request)
         _ = (
             ctx.history
         )  # opened here: the first time it writes the state of the rollups, which a section can't
         ends = time.monotonic() + ctx.timeout_s * BUDGET
         shown = [_one(ctx, s, request, now, then, late=time.monotonic() > ends) for s in chosen]
+        for period, span in zip(request.more, others, strict=True):
+            asked = request.model_copy(update={"to": period})
+            for place, s in zip(shown, chosen, strict=True):
+                said = _one(ctx, s, asked, now, span, late=time.monotonic() > ends)
+                place["more"].append({k: v for k, v in said.items() if k not in ("key", "title", "more")})
     return {
         "period": now.out(),
         "to": then.out(),
         "same_part": now.running and then.last < then.end,
+        "more": [{"period": s.out(), "same_part": now.running and s.last < s.end} for s in others],
         "sections": shown,
         "computed_at": utc_iso(ctx.now),
         "calculation_version": registry.CALCULATION_VERSION,
@@ -118,7 +131,7 @@ def page(ctx: Context, request: CompareRequest) -> dict[str, Any]:
 def _one(
     ctx: Context, item: Section, request: CompareRequest, now: Span, then: Span, *, late: bool
 ) -> dict[str, Any]:
-    out: dict[str, Any] = {"key": item.key, "title": item.title, "status": "ready", "data": None}
+    out: dict[str, Any] = {"key": item.key, "title": item.title, "status": "ready", "data": None, "more": []}
     if late:
         return {**out, "status": "too_heavy"}
     try:
