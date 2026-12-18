@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api/errors";
 import { challengeProgress, challengesApi, closesText, genrePeople, goalDescription, goalText, kindBlocked, madeChallenge, nextStep, refusalText, rightText, type Challenge } from "./challenges";
 import { analysisEmpty, basisWords, coverageText, pairName, scoreText, whoText } from "./compatibility";
 import { blendDetail, blendItem, blendReference } from "./fixtures";
-import { changeWords, countedText, dayText, monthLabel, newestRecap, recapPath, statisticsPeriods, type RecapListItem } from "./history";
+import { changeWords, countedText, dayText, isoDay, monthLabel, newestRecap, recapPath, statisticsPeriods, type RecapListItem } from "./history";
 import { blendKeys } from "./keys";
 import { extensionChoices, kindOn, saveItemsAsPlaylist } from "./notifications";
 import { staleKeys } from "./realtime";
@@ -94,6 +94,14 @@ describe("history", () => {
     expect(changeWords(0)).toBe("the same");
     expect(countedText({ participants: 3, of: 4 })).toBe("3 of 4 participants are counted");
     expect(countedText({ participants: 4, of: 4 })).toBe("All 4 participants are counted");
+  });
+
+  it("says which day a moment is in the Blend's time zone", () => {
+    const evening = new Date("2026-12-18T01:15:00Z"); // still the 17th in New York
+    expect(isoDay(evening, "America/New_York")).toBe("2026-12-17");
+    expect(isoDay(evening, "UTC")).toBe("2026-12-18");
+    expect(isoDay(new Date("2026-12-17T20:00:00Z"), "Asia/Tokyo")).toBe("2026-12-18");
+    expect(isoDay(new Date(2026, 11, 17, 23, 0), "Not/AZone")).toBe("2026-12-17"); // local time
   });
 
   it("finds the newest Blend Rewind that was made, and its address", () => {

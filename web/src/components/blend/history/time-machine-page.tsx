@@ -63,8 +63,9 @@ export function TimeMachinePage({ blend }: { blend: BlendDetail }) {
 // --- on a day ----------------------------------------------------------------------------------------------------------
 
 function OnADay({ blend }: { blend: BlendDetail }) {
-  const first = blend.created_at.slice(0, 10);
-  const today = isoDay(new Date());
+  // days in the Blend's time zone, as the server reads them: the UTC date of its making could lie after today here
+  const first = isoDay(new Date(blend.created_at), blend.timezone);
+  const today = isoDay(new Date(), blend.timezone);
   const [draft, setDraft] = useState(today);
   const [day, setDay] = useState<string | null>(null);
   const id = useId();
