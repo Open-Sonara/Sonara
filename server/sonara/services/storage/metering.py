@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, select, text
+from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.responses import FileResponse
@@ -233,7 +233,7 @@ def _without_gone(
 _FORGET = text("""
 WITH gone AS (
     DELETE FROM transfer_usage_records t
-    WHERE t.user_id IS NOT NULL AND (t.user_id = ANY(:users)
+    WHERE (t.user_id IS NOT NULL OR t.device_id IS NOT NULL) AND (t.user_id = ANY(:users) OR t.day < CAST(:before AS date)
           OR (:everyone AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id)))
     RETURNING *
 )
@@ -253,7 +253,24 @@ ON CONFLICT ON CONSTRAINT uq_transfer_usage_records_dims DO UPDATE SET
 def forget(db: Session, user_ids: Collection[uuid.UUID] = ()) -> None:
     """Keep the totals of these accounts' traffic without the person and the device (Phase 43). Without ids: of every
     account that doesn't exist any more (the daily clean-up, for accounts removed some other way)."""
-    db.execute(_FORGET, {"users": list(user_ids), "everyone": not user_ids})
+    db.execute(_FORGET, {"users": list(user_ids), "everyone": not user_ids, "before": None})
+
+
+def forget_before(db: Session, before: date) -> int:
+    """Keep the totals of the days before ``before`` without whose traffic it was and on which device
+    (``insights.retention.transfers``). Returns how many rows were added up."""
+    mine = or_(TransferUsageRecord.user_id.is_not(None), TransferUsageRecord.device_id.is_not(None))
+    count = (
+        db.scalar(
+            select(func.count())
+            .select_from(TransferUsageRecord)
+            .where(TransferUsageRecord.day < before, mine)
+        )
+        or 0
+    )
+    if count:
+        db.execute(_FORGET, {"users": [], "everyone": False, "before": before})
+    return count
 
 
 def export(db: Session, user_id: uuid.UUID) -> Iterator[dict[str, Any]]:

@@ -431,7 +431,7 @@ def _apply(db: Session, item: dict[str, Any], skipped: list[dict[str, Any]], *, 
         if owner is None:
             return 0
         return insights_privacy.analytics_again(
-            db, owner, dashboards=subject.get("dashboards") is True, before=at
+            db, owner, dashboards=subject.get("dashboards") is True, before=at, replaced=replaced
         )
     if kind == "watch_data":
         user_id = _uuid(subject.get("user_id"))

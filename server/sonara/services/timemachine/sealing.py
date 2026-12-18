@@ -61,6 +61,7 @@ __all__ = [
     "held",
     "matched",
     "plays_on",
+    "recounted",
     "renamed",
     "seal",
     "session_changed",
@@ -115,7 +116,7 @@ WHERE day < :before"""), {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "bef
 @dataclass(frozen=True)
 class Outcome:
     """``sealed``; ``waiting`` (the month's rollups aren't ready: ``reason``); ``refused`` (the numbers differ: ``reason``
-    says where; nothing was deleted)."""
+    says where; nothing was deleted). Of :func:`recounted`: ``right``, ``corrected`` or ``waiting``."""
 
     status: str
     month: date
@@ -128,10 +129,10 @@ class _Differs(Exception):
     """Something doesn't add up: nothing is deleted."""
 
 
-def seal(db: Session, user: User, month: date) -> Outcome:
-    """Turn the single plays of ``month`` into sums (see the module docstring). Runs in the caller's transaction; what it
-    writes is undone when it refuses, apart from a corrected month. Months go oldest first: the caller asks
-    :func:`first_open_month`."""
+def recounted(db: Session, user: User, month: date) -> Outcome:
+    """Count ``month``'s rollups again from its single plays and compare: ``right``, ``corrected`` (they were wrong and are
+    right now) or ``waiting`` (they aren't ready). Summarized plays can't be counted again. Runs in the caller's
+    transaction, under the person's lock."""
     user_id, last = user.id, month_end(month)
     aggregates.lock(db, user_id)
     state = db.get(TimeMachineState, user_id, populate_existing=True)
@@ -158,7 +159,23 @@ def seal(db: Session, user: User, month: date) -> Outcome:
     if _fingerprint(db, params) != stored:
         state.data_version += 1
         db.flush()
+        return Outcome("corrected", month, reason="rollups")
+    return Outcome("right", month)
+
+
+def seal(db: Session, user: User, month: date) -> Outcome:
+    """Turn the single plays of ``month`` into sums (see the module docstring). Runs in the caller's transaction; what it
+    writes is undone when it refuses, apart from a corrected month. Months go oldest first: the caller asks
+    :func:`first_open_month`."""
+    counted = recounted(db, user, month)
+    if counted.status == "waiting":
+        return counted
+    if counted.status == "corrected":
         return Outcome("refused", month, reason="rollups")  # they're right now; the next run goes on
+    state = db.get_one(TimeMachineState, user.id)
+    last = month_end(month)
+    lo, hi = history.event_bounds(month, last)
+    params = {"user_id": user.id, "tz": state.tz, "lo": lo, "hi": hi, "first": month, "last": last}
     try:
         with db.begin_nested():
             events, plays = _seal(db, user, state, month, params)

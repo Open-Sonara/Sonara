@@ -800,14 +800,21 @@ def delete_analytics(db: Session, user: User, *, dashboards: bool = False) -> An
     return out
 
 
-def analytics_again(db: Session, user: User, *, dashboards: bool, before: datetime) -> int:
-    """Apply a recorded deletion again after a restore."""
-    out = _analytics_gone(db, user, dashboards=dashboards, before=before, dry_run=False)
+def analytics_again(db: Session, user: User, *, dashboards: bool, before: datetime, replaced: bool) -> int:
+    """Apply a recorded deletion again after a restore. Only when the whole database is the backup's (``replaced``) are
+    the preferences the old ones; else they are what the person has chosen since."""
+    out = _analytics_gone(db, user, dashboards=dashboards, before=before, dry_run=False, preferences=replaced)
     return sum(a["count"] for a in out.also)
 
 
 def _analytics_gone(
-    db: Session, user: User, *, dashboards: bool, before: datetime | None, dry_run: bool
+    db: Session,
+    user: User,
+    *,
+    dashboards: bool,
+    before: datetime | None,
+    dry_run: bool,
+    preferences: bool = True,
 ) -> Analytics:
     from sonara.services.insights import jobs
     from sonara.services.insights.query import engine
@@ -843,7 +850,8 @@ def _analytics_gone(
     out.notes.append({"code": "history_stays", "count": None,
                       "text": "Your listening history and the numbers in Statistics, Rewind and Time Machine stay."})  # fmt: skip
     if not dry_run:
-        _forget_preferences(db, user.id)
+        if preferences:
+            _forget_preferences(db, user.id)
         engine.forget(user.id)
         db.flush()
     return out
@@ -860,16 +868,26 @@ def _drop_setup(db: Session, model: Any, where: list[Any]) -> None:
     db.flush()
 
 
+KEPT_PREFERENCES = (
+    "enabled",
+    "achievements",
+    "record_outcomes",
+    "diagnostics",
+    "device_names",
+    "taste_since",
+)
+
+
 def _forget_preferences(db: Session, user_id: uuid.UUID) -> None:
-    """Their Insights preferences go back to the defaults, except for switches that say what may be kept: nobody is
-    recorded again because they cleaned up."""
+    """Their Insights preferences go back to the defaults, except for what says what may be kept or used: nobody is
+    recorded again because they cleaned up, and a taste that began anew doesn't get its old plays back."""
     from sonara.services.insights import preferences
 
     row = db.get(UserPreferences, user_id)
     if row is None or preferences.KEY not in (row.preferences or {}):
         return
     current = preferences.get(db, user_id).model_dump(mode="json")
-    kept = {k: current[k] for k in ("enabled", "achievements", "record_outcomes", "diagnostics", "device_names") if k in current}  # fmt: skip
+    kept = {k: current[k] for k in KEPT_PREFERENCES if k in current}  # fmt: skip
     row.preferences = {**(row.preferences or {}), preferences.KEY: kept}
 
 
