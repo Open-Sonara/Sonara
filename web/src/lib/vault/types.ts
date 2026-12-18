@@ -375,7 +375,7 @@ export interface DestinationTest {
 
 // --- policies --------------------------------------------------------------------------------------------------------
 
-export type ScheduleMode = "manual" | "interval" | "hourly" | "daily" | "weekly" | "monthly" | "cron";
+export type ScheduleMode = "manual" | "interval" | "hourly" | "daily" | "weekly" | "monthly" | "quarterly" | "yearly" | "cron";
 export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
@@ -384,6 +384,10 @@ export interface PolicySchedule {
   time?: string;
   days?: Weekday[];
   day_of_month?: number | null;
+  /** `yearly`: 1 to 12. */
+  month?: number | null;
+  /** `quarterly`: the first, second or third month of each quarter. */
+  month_of_quarter?: number | null;
   every_minutes?: number | null;
   minute?: number | null;
   cron?: string | null;

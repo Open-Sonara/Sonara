@@ -181,6 +181,8 @@ describe("policy form", () => {
     });
     expect(scheduleBody({ mode: "hourly", minute: 15 }).minute).toBe(15);
     expect(scheduleBody({ mode: "cron", cron: " 0 3 * * * " }).cron).toBe("0 3 * * *");
+    expect(scheduleBody({ mode: "quarterly", time: "04:00", month: 6 })).toEqual({ mode: "quarterly", timezone: null, catch_up: true, jitter_s: 0, time: "04:00", day_of_month: 1, month_of_quarter: 1 });
+    expect(scheduleBody({ mode: "yearly", month: 6, day_of_month: 31, month_of_quarter: 2 })).toEqual({ mode: "yearly", timezone: null, catch_up: true, jitter_s: 0, time: "03:00", day_of_month: 31, month: 6 });
   });
 
   it("drops empty numbers and copies a policy's fields", () => {

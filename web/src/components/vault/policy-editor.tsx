@@ -44,7 +44,8 @@ import {
   SCHEDULE_MODE_LABELS,
   SEVERITY_LABELS,
 } from "@/lib/vault/labels";
-import { draftProblems, emptyPolicy, fromPolicy, policyBody, RETENTION_COUNTS, serverProblems, TYPE_CATEGORIES } from "@/lib/vault/policy-form";
+import { monthName } from "@/lib/stats/stats";
+import { DAY_OF_MONTH_MODES, draftProblems, emptyPolicy, fromPolicy, policyBody, RETENTION_COUNTS, serverProblems, TIMED_MODES, TYPE_CATEGORIES } from "@/lib/vault/policy-form";
 import { BACKUP_TYPES, CATEGORIES, WEEKDAYS, type AssignmentTarget, type PolicyFields, type ScheduleMode, type VaultPolicy, type Weekday } from "@/lib/vault/types";
 import { BackUpNowDialog } from "./back-up-now";
 import { Badge, CheckList, IntInput, Panel, QueryState, Section, VaultPage } from "./shared";
@@ -65,10 +66,18 @@ const FIELD_NAMES: Record<string, string> = {
   "schedule.timezone": "Time zone",
   "schedule.days": "Days",
   "schedule.day_of_month": "Day of the month",
+  "schedule.month": "Month",
+  "schedule.month_of_quarter": "Month of the quarter",
   protection_target: "3-2-1 target",
   encryption_required: "Require encryption",
 };
 
+const MONTHS = Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: monthName(i + 1) }));
+const MONTHS_OF_QUARTER = [
+  { value: "1", label: "First month (January, April, July, October)" },
+  { value: "2", label: "Second month (February, May, August, November)" },
+  { value: "3", label: "Third month (March, June, September, December)" },
+];
 const RETENTION_LABELS: Record<string, string> = { last: "Newest points", hourly: "Hourly points", daily: "Daily points", weekly: "Weekly points", monthly: "Monthly points", yearly: "Yearly points" };
 const DAY_LABELS: Record<Weekday, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 const SCOPE_LABELS: Record<string, string> = { metadata: "Database and configuration", sample_media: "Also a sample of media files", full: "Everything" };
@@ -406,7 +415,7 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
                 {...c}
                 value={s.mode}
                 onValueChange={(v) => setIn("schedule", { mode: v as ScheduleMode })}
-                options={(["manual", "interval", "hourly", "daily", "weekly", "monthly", "cron"] as const).map((m) => ({ value: m, label: label(SCHEDULE_MODE_LABELS, m) }))}
+                options={(["manual", "interval", "hourly", "daily", "weekly", "monthly", "quarterly", "yearly", "cron"] as const).map((m) => ({ value: m, label: label(SCHEDULE_MODE_LABELS, m) }))}
               />
             )}
           </FormField>
@@ -420,7 +429,7 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
               {(c) => <IntInput {...c} min={0} max={59} value={s.minute ?? 0} onValueChange={(v) => setIn("schedule", { minute: v })} />}
             </FormField>
           )}
-          {(s.mode === "daily" || s.mode === "weekly" || s.mode === "monthly") && (
+          {TIMED_MODES.has(s.mode) && (
             <FormField label="Time" error={err("schedule.time")}>
               {(c) => <Input {...c} type="time" className="max-w-40" value={s.time ?? "03:00"} onChange={(e) => setIn("schedule", { time: e.target.value })} />}
             </FormField>
@@ -428,7 +437,17 @@ function Editor({ policy }: { policy: VaultPolicy | null }) {
           {s.mode === "weekly" && (
             <CheckList legend="Days" options={WEEKDAYS.map((d) => ({ value: d, label: DAY_LABELS[d] }))} chosen={s.days ?? []} onChange={(next) => setIn("schedule", { days: next as Weekday[] })} error={err("schedule.days")} />
           )}
-          {s.mode === "monthly" && (
+          {s.mode === "quarterly" && (
+            <FormField label="In its" error={err("schedule.month_of_quarter")}>
+              {(c) => <SelectField {...c} value={String(s.month_of_quarter ?? 1)} onValueChange={(v) => setIn("schedule", { month_of_quarter: Number(v) })} options={MONTHS_OF_QUARTER} />}
+            </FormField>
+          )}
+          {s.mode === "yearly" && (
+            <FormField label="In" error={err("schedule.month")}>
+              {(c) => <SelectField {...c} value={String(s.month ?? 1)} onValueChange={(v) => setIn("schedule", { month: Number(v) })} options={MONTHS} className="max-w-60" />}
+            </FormField>
+          )}
+          {DAY_OF_MONTH_MODES.has(s.mode) && (
             <FormField label="Day of the month" error={err("schedule.day_of_month")} hint="31 runs on the last day of shorter months.">
               {(c) => <IntInput {...c} min={1} max={31} value={s.day_of_month ?? 1} onValueChange={(v) => setIn("schedule", { day_of_month: v })} />}
             </FormField>

@@ -3,10 +3,11 @@ scheduled policy (``task_name="vault.policy"``, ``entity_id`` = the policy), its
 overdue policies.
 
 **Schedules** are Sonara Flow schedule configs (``services/flow/schedule.py``: ``mode`` ``interval`` | ``hourly`` |
-``daily`` | ``weekly`` | ``monthly`` | ``cron``, with ``time``, ``days``, ``day_of_month``, ``every_minutes``,
-``minute``, ``cron``) plus ``manual`` (never scheduled), ``timezone`` (null: the ``vault.timezone`` setting),
-``jitter_s`` (a fixed delay of ``crc32(policy id) % jitter_s`` seconds, so policies due at the same minute don't all
-start together, and the same delay every time) and ``catch_up`` (after downtime, run once for the runs that were
+``daily`` | ``weekly`` | ``monthly`` | ``quarterly`` | ``yearly`` | ``cron``, with ``time``, ``days``,
+``day_of_month``, ``month_of_quarter``, ``month``, ``every_minutes``, ``minute``, ``cron``) plus ``manual`` (never
+scheduled), ``timezone`` (null: the ``vault.timezone`` setting), ``jitter_s`` (a fixed delay of ``crc32(policy id) %
+jitter_s`` seconds, so policies due at the same minute don't all start together, and the same delay every time) and
+``catch_up`` (after downtime, run once for the runs that were
 missed; off: record the late run as skipped and wait for the next one).
 
 **Claiming** (``scheduling.claim_due`` calls :func:`claim` for ``vault.policy`` rows): the next run is computed

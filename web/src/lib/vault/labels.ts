@@ -272,6 +272,8 @@ export const SCHEDULE_MODE_LABELS: Record<string, string> = {
   daily: "Every day",
   weekly: "On chosen days",
   monthly: "Every month",
+  quarterly: "Every quarter",
+  yearly: "Every year",
   cron: "Cron expression",
 };
 
