@@ -31,7 +31,7 @@ describe("BlendItemActions", () => {
     render(<BlendItemActions items={items} blendId="b1" label="Road trip" />);
     expect(screen.getByTestId("blend-left-out")).toHaveTextContent("2 tracks can’t be played by you: they stay in the list and are left out of playback, the queue and saved playlists.");
     await userEvent.setup().click(screen.getByRole("button", { name: "Shuffle Road trip" }));
-    expect(play).toHaveBeenCalledWith([items[0].track, items[2].track], 0, { context: { type: "blend", id: "b1" }, shuffle: true });
+    expect(play).toHaveBeenCalledWith([items[0].track, items[2].track], 0, { context: { type: "blend", id: "b1" }, shuffle: true, source: { kind: "blend" } });
     expect(screen.queryByTestId("blend-save-playlist")).toBeNull(); // only through the area's own route
   });
 

@@ -17,7 +17,7 @@ function skippedNote(skipped: number): string {
 export function playTracks(
   tracks: ApiTrack[],
   startIndex = 0,
-  options: { context?: PlaybackContext | null; shuffle?: boolean; source?: PlaySource } = {},
+  options: { context?: PlaybackContext | null; shuffle?: boolean; source?: PlaySource | null } = {},
 ): boolean {
   const offline = !useOfflineStore.getState().online;
   const available = offline ? tracks.filter((t) => playableNow(t.id)) : tracks;

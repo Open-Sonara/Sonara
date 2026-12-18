@@ -301,7 +301,18 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
         yield ("" if first else ",") + ",".join(json.dumps(change, ensure_ascii=False) for change in changes)
         first = False
         db.expunge_all()
-    yield "]}\n"
+    yield "]"
+
+    from sonara.services.insights.discovery import offers
+
+    yield ', "recommendations": ['  # Phase 43: what Sonara recommended, and what is left of older ones
+    first = True
+    for offered in offers.export(db, user_id):
+        yield ("" if first else ",") + ",".join(json.dumps(offer, ensure_ascii=False) for offer in offered)
+        first = False
+        db.expunge_all()
+    yield '], "recommendation_days": ' + json.dumps(offers.export_days(db, user_id), ensure_ascii=False)
+    yield "}\n"
 
 
 def delete_history(db: Session, user: User, *, since: datetime | None = None) -> int:
@@ -351,6 +362,9 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
     preference_changes.history_deleted(db, user.id, since=since)  # Phase 43: when likes and ratings changed
+    from sonara.services.insights.discovery import offers
+
+    offers.history_deleted(db, user.id, since=since)  # Phase 43: what Sonara recommended to them
     scrobble.history_deleted(db, user.id, since=since)  # Phase 43: what waits to be sent goes too
     from sonara.services.videos import plays as video_plays
 

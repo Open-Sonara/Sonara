@@ -120,8 +120,8 @@ export function useInsightsComparison(request: CompareRequest) {
 }
 
 /** Your preferences; also there while Insights is off. */
-export function useInsightsPreferences(enabled = true) {
-  return useQuery({ queryKey: insightsKeys.preferences, queryFn: insightsApi.preferences, retry: retryInsights, enabled });
+export function useInsightsPreferences(enabled = true, staleTime?: number) {
+  return useQuery({ queryKey: insightsKeys.preferences, queryFn: insightsApi.preferences, retry: retryInsights, enabled, staleTime });
 }
 
 /** Save some of them. Everything Insights shows may be different then, and the menu too when it was turned on or off. */

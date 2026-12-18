@@ -11,6 +11,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { ApiTrack, TrackSort } from "@/lib/api/types";
 import { playTracks } from "@/lib/library/play";
 import type { PlaybackContext } from "@/lib/player/types";
+import { PlaySourceScope, usePlaySource } from "./play-source-scope";
 import { TrackRow } from "./track-list";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "./track-selection";
 
@@ -54,6 +55,7 @@ export function PagedTrackList({
   const tracks: ApiTrack[] = useMemo(() => pages.data?.pages.flatMap((p) => p.items) ?? [], [pages.data]);
   const order = useMemo(() => tracks.map((t) => t.id), [tracks]);
   const selection = useTrackSelection(order);
+  const playSource = usePlaySource();
   const canEdit = useCanEditMetadata();
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -94,39 +96,41 @@ export function PagedTrackList({
   if (tracks.length === 0) return <>{empty}</>;
 
   return (
-    <div className="grid min-w-0 gap-2">
-      {canEdit && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
-      <div ref={listRef} role="list" aria-label={label} className="relative min-w-0" style={{ height: virtualizer.getTotalSize() }} data-testid="paged-track-list">
-        {items.map((item) => {
-          const track = tracks[item.index];
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              ref={virtualizer.measureElement}
-              className="absolute left-0 top-0 w-full"
-              style={{ transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)` }}
-            >
-              {track ? (
-                <TrackRow
-                  track={track}
-                  number={item.index + 1}
-                  onPlay={() => playTracks(tracks, item.index, { context })}
-                  showAlbum={showAlbum}
-                  showArtwork
-                  selected={canEdit && selection.isSelected(track.id)}
-                  leading={canEdit ? <SelectCheckbox selection={selection} id={track.id} label={track.title} /> : undefined}
-                  rowProps={{ "aria-posinset": item.index + 1 }}
-                />
-              ) : (
-                <div className="px-2 py-1.5" aria-hidden>
-                  <Skeleton className="h-10" />
-                </div>
-              )}
-            </div>
-          );
-        })}
+    <PlaySourceScope context={context}>
+      <div className="grid min-w-0 gap-2">
+        {canEdit && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
+        <div ref={listRef} role="list" aria-label={label} className="relative min-w-0" style={{ height: virtualizer.getTotalSize() }} data-testid="paged-track-list">
+          {items.map((item) => {
+            const track = tracks[item.index];
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                ref={virtualizer.measureElement}
+                className="absolute left-0 top-0 w-full"
+                style={{ transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)` }}
+              >
+                {track ? (
+                  <TrackRow
+                    track={track}
+                    number={item.index + 1}
+                    onPlay={() => playTracks(tracks, item.index, { context, source: playSource(context) })}
+                    showAlbum={showAlbum}
+                    showArtwork
+                    selected={canEdit && selection.isSelected(track.id)}
+                    leading={canEdit ? <SelectCheckbox selection={selection} id={track.id} label={track.title} /> : undefined}
+                    rowProps={{ "aria-posinset": item.index + 1 }}
+                  />
+                ) : (
+                  <div className="px-2 py-1.5" aria-hidden>
+                    <Skeleton className="h-10" />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
-    </div>
+    </PlaySourceScope>
   );
 }

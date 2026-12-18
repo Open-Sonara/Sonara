@@ -238,6 +238,7 @@ def test_a_comparison_of_three_periods(db: Session, ana: User) -> None:
 def test_a_taste_profile_is_whatever_its_area_says(
     db: Session, ana: User, some_facts: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    jobs.load_modules()  # the real one registers itself while its module is imported
     monkeypatch.setattr(exports, "_contents", {})
     with pytest.raises(Conflict) as none:
         made(db, ana, kind="taste", format="csv")

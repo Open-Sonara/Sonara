@@ -90,7 +90,7 @@ export function AutoplayContinuation() {
     tried.current = current.uid;
     const queued = usePlayerStore.getState().queue.map((e) => e.track.id);
     radioApi
-      .track(current.track.id, excludeIds(queued))
+      .track(current.track.id, excludeIds(queued), undefined, "autoplay")
       .then(({ tracks }) => {
         const state = usePlayerStore.getState();
         if (state.queue[state.queue.length - 1]?.uid !== current.uid) return; // the queue changed meanwhile

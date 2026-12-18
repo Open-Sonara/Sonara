@@ -40,7 +40,7 @@ describe("ItemActions", () => {
     render(<ItemActions items={items} label="Summer 2019" contextId="mix:1" />);
     expect(screen.getByTestId("timemachine-left-out")).toHaveTextContent("1 recording can’t be played now: it stays in the list and is left out of playback, the queue and playlists.");
     await userEvent.setup().click(screen.getByRole("button", { name: "Shuffle Summer 2019" }));
-    expect(play).toHaveBeenCalledWith([items[0].track, items[2].track], 0, { context: { type: "timemachine", id: "mix:1" }, shuffle: true });
+    expect(play).toHaveBeenCalledWith([items[0].track, items[2].track], 0, { context: { type: "timemachine", id: "mix:1" }, shuffle: true, source: { kind: "time_machine" } });
   });
 
   it("saves the playable tracks as a new playlist and counts the references left out", async () => {
