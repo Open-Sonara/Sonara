@@ -51,7 +51,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from sonara.core.errors import ServiceUnavailable
 from sonara.models import Artwork, AudioFile, Track, VirtualTrack
-from sonara.services import demo
+from sonara.services import demo, metrics
 from sonara.services import playlists as playlist_service
 from sonara.services.library import artwork as artwork_service
 from sonara.services.library import browse, streaming, transcode
@@ -150,9 +150,11 @@ def stream_options(ctx: Ctx, track: Track) -> StreamOptions:
 
 def mark(ctx: Ctx, purpose: str) -> None:
     """Tell the storage guard what this request is (``/rest`` URLs carry no ``purpose`` and no Sonara session): its
-    traffic class, and the app's credential and name as the "device" whose stream lease it refreshes."""
+    traffic class, and the app's credential and name as the "device" whose stream lease it refreshes. The transfer is
+    recorded under the credential (``meter_device``): a person makes one per app or device."""
     ctx.request.state.stream_purpose = purpose
     ctx.request.state.stream_session = f"subsonic:{ctx.credential.id}:{ctx.client}"
+    ctx.request.state.meter_device = ctx.credential.id
 
 
 # --- stream and download ------------------------------------------------------------------------------------------
@@ -306,6 +308,7 @@ def _claim(cleanup: _Cleanup) -> None:
     for old in mine[: max(0, len(mine) - LIVE_PER_PERSON + 1)]:
         old.stop()
     if not transcode.acquire_slot():
+        metrics.count("transcode", None, "busy", "live")
         raise ServiceUnavailable("The server is busy transcoding other tracks; try again shortly.")
     cleanup.slot = True
     with _pipes_lock:
@@ -351,7 +354,7 @@ def _live_response(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options
     command = transcode.live_command(binary, source, plan, offset_s=options.offset_s) if source else None
     response: Response = LiveTranscode(
         command, media_type=transcode.LIVE_MEDIA_TYPES[plan.codec], headers=headers, length=length,
-        on_done=on_done, cleanup=cleanup, failed=_error_document(ctx),
+        on_done=on_done, cleanup=cleanup, failed=_error_document(ctx), codec=plan.codec,
     )  # fmt: skip
     if authorized is not None:
         response = authorized.guard_transcode(response)
@@ -437,8 +440,9 @@ class LiveTranscode(Response):
 
     def __init__(self, command: list[str] | None, *, media_type: str, headers: dict[str, str], length: int | None,
                  on_done: Callable[[int], None] | None, cleanup: _Cleanup,
-                 failed: Callable[[str], Response]) -> None:  # fmt: skip
+                 failed: Callable[[str], Response], codec: str | None = None) -> None:  # fmt: skip
         self.command = command
+        self.codec = codec
         self.status_code = 200
         self.background = None
         self.media_type = media_type
@@ -492,6 +496,7 @@ class LiveTranscode(Response):
             assert proc.stdout is not None
             read = cast(io.BufferedReader, proc.stdout).read1
             first = await anyio.to_thread.run_sync(read, CHUNK)
+            metrics.later("transcode", self.codec, "made" if first else "failed", "live")
             if not first:
                 await anyio.to_thread.run_sync(proc.wait)
                 await self._error("This song couldn't be played from that point.")(scope, receive, send)

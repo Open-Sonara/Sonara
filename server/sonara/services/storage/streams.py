@@ -7,6 +7,10 @@ live in Redis sorted sets (member: the stream id, score: when the lease runs out
 a stream limit. :func:`open_stream` checks every group's limit and adds the lease atomically (Lua), so parallel
 requests can't pass a limit together. A lease lasts ``storage_protection.stream_lease_s`` (90 s) after the last
 stream request or playback report (:func:`heartbeat`, :func:`touch`); the web player reports playback every 15 s.
+
+A server with nothing to enforce opens no leases. So that it can still say how many streams were playing (Phase 43),
+:func:`seen` keeps a separate count there, without leases: the set ``seen`` holds an unreadable id per person and
+track, says nothing else about them, isn't in :func:`listing` and is in no limit. :func:`sample` adds both up.
 """
 
 from __future__ import annotations
@@ -238,6 +242,46 @@ def touch(user_id: uuid.UUID, track_id: uuid.UUID | None = None, *, final: bool 
         return 0
 
 
+SEEN_AGAIN_S = 30.0  # a track's many range requests tell Redis at most this often
+_seen: dict[str, float] = {}
+
+
+def seen(user_id: uuid.UUID, track_id: uuid.UUID, *, remote: bool | None = None, final: bool = False,
+         ttl_s: int = DEFAULT_TTL_S) -> None:  # fmt: skip
+    """Someone is playing a track on a server without leases, or stopped (``final``): for the number of streams only.
+    ``remote``: where a stream request came from (None: a playback report, which doesn't say). Never raises."""
+    sid = stream_id_for(user_id, f"seen:{track_id}")
+    now = time.time()
+    try:
+        if remote is not None and now - _seen.get(sid, 0.0) < SEEN_AGAIN_S:
+            return
+        pipe = get_redis().pipeline()
+        if final:
+            _seen.pop(sid, None)
+            pipe.zrem(_zset("seen"), sid)
+            pipe.zrem(_zset("seen-remote"), sid)
+        else:
+            if len(_seen) > 5000:
+                _seen.clear()
+            _seen[sid] = now
+            pipe.zadd(_zset("seen"), {sid: now + ttl_s})
+            pipe.zadd(_zset("seen-remote"), {sid: now + ttl_s}, xx=not remote)
+            pipe.expire(_zset("seen"), ttl_s + 60)
+            pipe.expire(_zset("seen-remote"), ttl_s + 60)
+        pipe.execute()
+    except Exception:
+        logger.debug("stream not seen", exc_info=True)
+
+
+def sample() -> tuple[int, int] | None:
+    """How many streams are playing now, and how many of them outside the local network; None when Redis can't be
+    reached (unknown, not 0)."""
+    try:
+        return _count("all") + _count("seen"), _count("remote") + _count("seen-remote")
+    except redis.RedisError:
+        return None
+
+
 def listing(*, limit: int = 200) -> list[dict[str, Any]]:
     """The streams playing now, newest lease first (for the Usage protection and Cloud Usage pages)."""
     try:
@@ -265,6 +309,8 @@ __all__ = [
     "heartbeat",
     "listing",
     "open_stream",
+    "sample",
+    "seen",
     "stream_id_for",
     "touch",
 ]

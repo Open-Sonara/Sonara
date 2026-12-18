@@ -26,6 +26,7 @@ from sonara.models import (
     StorageUsageRecord,
     Track,
     TransferUsageRecord,
+    User,
 )
 from sonara.services.library import scanner
 from sonara.services.storage import budgets, costs, media, metering, objects, usage
@@ -185,15 +186,30 @@ def test_local_and_cached_deliveries_on_a_hybrid_server(
     assert sum(t.requests for t in _transfers(db)) == 1
 
 
-def test_a_local_only_server_meters_nothing(admin: ApiClient, db: Session, music_dir: Path) -> None:
-    tracks = _scan_library(admin, music_dir, db)
-    media.invalidate_remote_flag()
-    r = admin.get(f"{API}/tracks/{tracks['Alpha']}/stream")
-    assert r.status_code == 200
-    assert _transfers(db) == []
+def test_a_local_only_server_is_metered_unless_that_is_off(
+    admin: ApiClient, db: Session, music_dir: Path
+) -> None:
+    """Phase 43 (II1): servers without cloud storage have traffic to show too."""
     from sonara.core.redis import get_redis
 
+    tracks = _scan_library(admin, music_dir, db)
+    media.invalidate_remote_flag()
+    settings = admin.get(f"{API}/settings").json()["insights"]
+    assert (
+        admin.put(f"{API}/settings/insights", json=settings | {"meter_local_streams": False}).status_code
+        == 200
+    )
+    assert admin.get(f"{API}/tracks/{tracks['Alpha']}/stream").status_code == 200
+    assert _transfers(db) == []
     assert not get_redis().keys("storage:transfer:*")
+
+    assert admin.put(f"{API}/settings/insights", json=settings).status_code == 200
+    r = admin.get(f"{API}/tracks/{tracks['Alpha']}/stream", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206
+    (row,) = _transfers(db)
+    assert (row.delivery, row.traffic_class, row.media_type) == ("local", "interactive", "audio")
+    assert (row.exact_bytes, row.requests, row.estimated_bytes, row.presigns) == (100, 1, 0, 0)
+    assert row.user_id == db.scalars(select(User.id)).one()
 
 
 def test_stream_info_carries_the_purpose(admin: ApiClient, cloud: dict[str, Any]) -> None:
@@ -208,14 +224,16 @@ def test_stream_info_carries_the_purpose(admin: ApiClient, cloud: dict[str, Any]
 def test_record_transfer_and_flush(admin: ApiClient, db: Session, moto_s3: str) -> None:
     made = s3_location(admin, moto_s3)
     location_id = uuid.UUID(made["location"]["id"])
-    user = uuid.uuid4()
+    user = db.scalars(select(User.id)).one()
     for _ in range(2):
         metering.record_transfer(location_id=location_id, user_id=user, media_type="video", traffic_class="sync",
                                  delivery="gateway", exact_bytes=1000, requests=1, network="remote")  # fmt: skip
     metering.record_transfer(
         location_id=location_id, traffic_class="nonsense", delivery="proxied", exact_bytes=5
     )
-    metering.record_transfer(location_id=None, traffic_class="interactive", delivery="local", exact_bytes=7)
+    metering.record_transfer(
+        location_id=None, user_id=uuid.uuid4(), traffic_class="interactive", delivery="local", exact_bytes=7
+    )
     today = utcnow().date()
     live = metering.rows(db, today, today)  # before the flush: from Redis
     assert sum(r["exact_bytes"] for r in live) == 2007
@@ -223,7 +241,8 @@ def test_record_transfer_and_flush(admin: ApiClient, db: Session, moto_s3: str) 
     gateway = next(r for r in rows if r.delivery == "gateway")
     assert gateway.exact_bytes == 2000 and gateway.requests == 2 and gateway.network == "remote"
     assert gateway.user_id == user and gateway.media_type == "video" and gateway.traffic_class == "sync"
-    assert next(r for r in rows if r.delivery == "local").location_id is None
+    local = next(r for r in rows if r.delivery == "local")
+    assert local.location_id is None and local.user_id is None  # an account deleted meanwhile isn't kept
     assert not any(r.traffic_class == "nonsense" for r in rows)
     assert (
         sum(r["exact_bytes"] for r in metering.rows(db, today, today)) == 2007

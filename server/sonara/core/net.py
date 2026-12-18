@@ -50,6 +50,19 @@ def client_ip(conn: HTTPConnection) -> str | None:
     return str(hops[0]) if hops else str(peer)
 
 
+def client_known(conn: HTTPConnection) -> bool:
+    """Whether :func:`client_ip` is the client's own address. False when the request came from a trusted proxy that
+    sent no readable ``X-Forwarded-For``: the address is then the proxy's, and says nothing about where the client
+    is."""
+    peer = _parse_ip(conn.client.host) if conn.client else None
+    if peer is None:
+        return False
+    if not _trusted(peer, get_settings().trusted_networks):
+        return True
+    forwarded = conn.headers.get("x-forwarded-for") or ""
+    return any(_parse_ip(part) is not None for part in forwarded.split(","))
+
+
 def request_is_https(conn: HTTPConnection) -> bool:
     if conn.url.scheme == "https":
         return True

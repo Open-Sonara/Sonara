@@ -485,6 +485,8 @@ def test_streams_and_downloads_are_metered_with_their_purpose(
     assert r.status_code == 200 and r.content == cloud["body"]  # proxied from the bucket
     (row,) = transfers(db)
     assert (row.delivery, row.traffic_class, row.user_id) == ("proxied", "interactive", fan.user_id)
+    # Phase 43: the app password that was used, the nearest thing to a device
+    assert row.device_id == fan.password_credential_id
     assert row.exact_bytes == len(cloud["body"]) and row.location_id == cloud["location_id"]
     d = binary(rest, "download", {"id": alpha})
     assert d.status_code == 200 and d.content == cloud["body"]

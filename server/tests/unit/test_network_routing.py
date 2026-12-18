@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 
 from sonara.core import network
+from sonara.core.net import client_known
 from sonara.models import AudioFile, StorageLocation
 from sonara.services.library import media_key, transcode
-from sonara.services.storage import media
+from sonara.services.storage import media, metering
 
 LOCAL = network.parse_networks(network.DEFAULT_LOCAL_NETWORKS)
 
@@ -86,6 +87,18 @@ def test_client_network_honours_trusted_proxies_and_ignores_spoofing(monkeypatch
     # a remote client claiming a local address in its own header isn't believed (its peer isn't a trusted proxy)
     assert network.client_network(conn("203.0.113.9", "192.168.1.30"), networks=LOCAL) == "remote"
     assert network.client_network(conn(None), networks=LOCAL) == "remote"
+
+
+def test_what_is_recorded_when_a_proxy_does_not_say_who_the_client_is() -> None:
+    """Phase 43 (II14): playback still goes by the proxy's address, but nobody writes down "at home" for everyone."""
+    silent, unreadable = conn("10.0.0.2"), conn("10.0.0.2", "unknown")
+    for request in (silent, unreadable):
+        assert network.client_network(request, networks=LOCAL) == "local"
+        assert not client_known(request) and metering.client_network(request) is None
+    assert metering.client_network(conn("10.0.0.2", "192.168.1.30")) == "local"
+    assert metering.client_network(conn("10.0.0.2", "203.0.113.9")) == "remote"
+    assert metering.client_network(conn("203.0.113.9")) == "remote"  # no proxy in between
+    assert metering.client_network(conn(None)) is None
 
 
 def _location(name: str, priority: int = 100, local: str = "allow", remote: str = "allow") -> StorageLocation:

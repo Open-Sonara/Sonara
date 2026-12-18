@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import Field, model_validator
 
 from sonara.api.deps import DB, ClientIP, no_demo, require
-from sonara.core.net import client_ip
+from sonara.core.net import client_ip, client_known
 from sonara.core.network import client_network
 from sonara.models import User
 from sonara.schemas.common import Schema
@@ -28,6 +28,7 @@ NO_DEMO = [Depends(no_demo("outbound"))]
 class NetworkOut(Schema):
     network: Literal["local", "remote"]
     client_ip: str | None
+    client_known: bool
 
 
 class VariantProfileOut(Schema):
@@ -65,8 +66,11 @@ class GenerateOut(Schema):
 
 @router.get("/network", response_model=NetworkOut)
 def network(request: Request, _: Manager) -> NetworkOut:
-    """Where the server thinks this browser is (local or remote), for checking the local networks setting."""
-    return NetworkOut(network=client_network(request), client_ip=client_ip(request))
+    """Where the server thinks this browser is (local or remote), for checking the local networks setting.
+    ``client_known`` false: a trusted proxy in front of Sonara doesn't send ``X-Forwarded-For``, so the address is the
+    proxy's and every listener counts as being there. Transfers are then recorded without a network."""
+    return NetworkOut(network=client_network(request), client_ip=client_ip(request),
+                      client_known=client_known(request))  # fmt: skip
 
 
 @router.get("/variants", response_model=VariantsOut)

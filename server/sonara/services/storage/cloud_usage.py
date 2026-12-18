@@ -21,7 +21,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import Device, StorageBilledCharge, StorageLocation, StorageProvider, User
+from sonara.models import (
+    Device,
+    StorageBilledCharge,
+    StorageLocation,
+    StorageProvider,
+    SubsonicCredential,
+    User,
+)
 from sonara.services.storage import metering, pricing
 
 logger = logging.getLogger("sonara.storage.cloud_usage")
@@ -59,7 +66,13 @@ def _names(db: Session, rows: list[dict[str, Any]]) -> dict[str, dict[Any, str]]
         "user": {u.id: u.username for u in db.scalars(select(User).where(User.id.in_(users)))}
         if users
         else {},
-        "device": {d.id: d.name for d in db.scalars(select(Device).where(Device.id.in_(devices)))}
+        "device": {  # a Subsonic app's traffic is recorded under its credential (Phase 43)
+            **{
+                c.id: c.name
+                for c in db.scalars(select(SubsonicCredential).where(SubsonicCredential.id.in_(devices)))
+            },
+            **{d.id: d.name for d in db.scalars(select(Device).where(Device.id.in_(devices)))},
+        }
         if devices
         else {},
         "location": {loc.id: loc.name for loc in db.scalars(select(StorageLocation))},

@@ -100,7 +100,7 @@ export function groupLabel(group: TransferGroup, dim: TransferDimension): string
   if (dim === "traffic_class") return TRAFFIC_LABELS[key ?? ""] ?? key ?? "Unknown";
   if (dim === "media_type") return MEDIA_LABELS[key ?? ""] ?? key ?? "Unknown";
   if (dim === "network") return key ? (NETWORK_LABELS[key] ?? key) : "Not detected";
-  if (dim === "user") return key ? (label ?? "Deleted user") : "No user (shared links, background)";
+  if (dim === "user") return key ? (label ?? "Deleted user") : "No user (shared links, background, deleted accounts)";
   if (dim === "device") return key ? (label ?? "Deleted device") : "No device given";
   if (dim === "provider" || dim === "location") return key ? (label ?? key) : "This server’s folders";
   return label ?? key ?? "Unknown";
