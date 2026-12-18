@@ -19,6 +19,7 @@ export interface InsightsRetention {
   exports: number;
   metrics: number;
   acquisition: number;
+  transfers: number | null;
 }
 
 export interface InsightsServerSettings {
@@ -161,8 +162,9 @@ export const SERVER_GROUPS: readonly ServerGroup[] = [
     description: "What is older is deleted once a day. Sums per day and month stay, so totals don’t change.",
     settings: [
       { type: "keep", key: "play_details", label: "Details of plays", hint: "Pauses, jumps and device names.", min: 30, max: 36500, forever: true, needs: ["retention"] },
-      { type: "keep", key: "raw_plays", label: "Single plays", hint: "Their months are summed up first. Without them, lists of plays and times of day end there.", min: 400, max: 36500, forever: true, needs: ["retention"] },
-      { type: "keep", key: "sessions", label: "Listening sessions", hint: "They can be worked out again while the plays are kept.", min: 90, max: 36500, forever: true, needs: ["retention"] },
+      { type: "keep", key: "raw_plays", label: "Single plays", hint: "Their months are summed up first, so totals stay. Lists of plays, and which song was played at what hour, end there.", min: 400, max: 36500, forever: true, needs: ["retention"] },
+      { type: "keep", key: "sessions", label: "Listening sessions", hint: "Only those of months without single plays: the others are worked out from the plays.", min: 90, max: 36500, forever: true, needs: ["retention"] },
+      { type: "keep", key: "transfers", label: "Traffic per person", hint: "Whose traffic it was, and on which device. The server’s totals per day stay.", min: 30, max: 36500, forever: true, needs: ["retention"] },
       { type: "keep", key: "report_runs", label: "Finished reports", hint: "The report itself stays; its older editions go.", min: 7, max: 36500, forever: true, needs: ["retention"] },
       { type: "keep", key: "exports", label: "Exported files", hint: "They can be made again.", min: 1, max: 90, forever: false, needs: ["retention"] },
       { type: "keep", key: "offers", label: "Recommendations shown", hint: "Sums per month stay.", min: 30, max: 3650, forever: false, needs: ["retention"] },
