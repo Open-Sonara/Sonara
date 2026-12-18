@@ -286,6 +286,8 @@ export const TYPE_LABELS: Record<string, string> = {
   collection_profile: "Collection profile",
   workflow: "Workflow",
   blend: "Blend",
+  insights_dashboard: "Dashboard",
+  insights_report: "Report",
   settings: "Settings",
   audio_file: "Audio file",
   music_video: "Music video",
