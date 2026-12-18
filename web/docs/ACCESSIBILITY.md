@@ -46,7 +46,7 @@ These were checked by hand in Chromium with a keyboard and the browser's accessi
 ## Known limitations
 
 - **Drag and drop.** Dragging to reorder works with a mouse only. Touch screens use the row menu ("Move up/down/to top/to bottom"), and keyboards use Alt+arrows.
-- **Charts.** On the statistics and Wrapped pages the charts are images to assistive technology: one summary sentence each, with a "Show as a table" disclosure holding every value. The per-bar hover tooltips are mouse-only; the table carries the same information.
+- **Charts.** On the statistics and Wrapped pages the charts are images to assistive technology: one summary sentence each, with a "Show as a table" disclosure holding every value. The per-bar hover tooltips are mouse-only; the table carries the same information. The charts of Insights ([CHARTS.md](CHARTS.md)) can be read value by value with the arrow keys and by touch; they take the arrow keys through `role="application"`, which hasn't been tried with every screen reader.
 - **Screen readers.** These haven't been systematically tested with NVDA, JAWS, VoiceOver and TalkBack. Reports are welcome (below).
 - **Synced lyrics.** The active line is marked with `aria-current` but not announced as it changes, on purpose: announcing every line would be noisy.
 - **The Wrapped share image** is a picture of text. The text is also given as its accessible description; the downloaded PNG itself carries no text alternative.
