@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -94,6 +94,54 @@ def test_what_was_made_from_deleted_plays_goes(
     assert held.left(db, ana) == stays
     assert file.exists() == ("exports" in stays)
     assert held.left(db, two["ben"]) == EVERYTHING
+
+
+def _answer(name: str, dataset: str, days: tuple[int, int], earlier: tuple[int, int] | None, now: Any) -> dict[str, Any]:  # fmt: skip
+    """What a report keeps of one widget: counted from ``days`` ago to ``days`` ago, compared with ``earlier``."""
+
+    def span(ago: tuple[int, int]) -> dict[str, str]:
+        return {"from": (now - timedelta(days=ago[0])).date().isoformat(),
+                "to": (now - timedelta(days=ago[1])).date().isoformat()}  # fmt: skip
+
+    compared = {"period": span(earlier), "enough_data": True, "same_part": False} if earlier else None
+    return {"id": name, "type": "stat", "title": name, "state": "ready", "query": {"dataset": dataset}, "module": None,
+            "result": {"period": span(days), "comparison": compared, "rows": []}, "error": None}  # fmt: skip
+
+
+def test_a_finished_report_loses_what_it_counted_from_deleted_plays(db: Session, two: dict[str, Any]) -> None:
+    """Alpha was played ten days ago. What was counted from that day goes, also as the time that is compared with, and what
+    a module said. Other days, the library and texts stay, and so does a report without anything of that day."""
+    ana, now = two["ana"], two["now"]
+    db.execute(delete(held.InsightsReportRun))
+    module = {
+        **_answer("module", "", (3, 1), None, now),
+        "result": None,
+        "module": {"text": "You like Alpha"},
+    }
+    text = {**_answer("text", "", (3, 1), None, now), "result": None, "query": None}
+    answers = [_answer("that day", "history_days", (12, 8), None, now), _answer("compared", "history_days", (4, 1), (12, 8), now),
+               _answer("later", "history_days", (4, 1), (7, 5), now), _answer("library", "growth", (12, 8), None, now),
+               module, text]  # fmt: skip
+    for title, kept, keep in (("May", answers, True), ("Later", [answers[2], text], False),
+                              ("Only that day", [answers[0], text], True)):  # fmt: skip
+        db.add(held.InsightsReportRun(user_id=ana.id, title=title, status="ready", calculation_version=1, keep=keep,
+                                      scope="administrative", data={"answers": kept, "config": {}}))  # fmt: skip
+    db.commit()
+    done = privacy.delete(db, ana, Selection(tracks=(two["alpha"].id,)))
+    db.commit()
+    assert [a["count"] for a in done.also if a["code"] == "report_runs"] == [2]
+    runs = {
+        r.title: r
+        for r in db.scalars(select(held.InsightsReportRun).where(held.InsightsReportRun.user_id == ana.id))
+    }
+    assert set(runs) == {"May", "Later"}  # nothing was left of the third
+    states = {a["id"]: (a["state"], (a["error"] or {}).get("code")) for a in runs["May"].data["answers"]}
+    gone = ("failed", "history_deleted")
+    assert states == {"that day": gone, "compared": gone, "later": ("ready", None), "library": ("ready", None),
+                      "module": gone, "text": ("ready", None)}  # fmt: skip
+    assert "Alpha" not in str(runs["May"].data) and runs["May"].data["config"] == {}
+    assert [w["widget"] for w in runs["May"].warnings] == ["that day", "compared", "module"]
+    assert runs["Later"].data["answers"] == [answers[2], text] and runs["Later"].warnings == []
 
 
 def test_a_finished_quiz_keeps_its_result_without_the_questions(db: Session, two: dict[str, Any]) -> None:

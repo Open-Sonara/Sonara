@@ -221,7 +221,9 @@ class LeftOut:
     cache keys.
 
     Plays that are only left as sums (``sealing.py``) can't be told apart any more: of those, a day with a private session
-    is left out whole, and with ``playlists`` a day with plays started from any (:func:`_sealed_unknown`)."""
+    is left out whole, and with ``playlists`` a day with plays started from any (:func:`_sealed_unknown`). Of the others only
+    the day is told, not the hour, the device or the list: on days with something left out those aren't known, and that
+    would show on which."""
 
     key: str
     playlists: frozenset[uuid.UUID] = frozenset()
@@ -671,23 +673,21 @@ def _sealed_grouped(
         return []
     excluded = sc.exclusions.recording_keys if sc.exclusions.recordings else None
     by_hour = bool(only.dimensions) or not set(by) <= _BY_DAY
-    if detail or only.keys is not None or ((excluded or sc.left_out is not None) and not by_hour):
+    if detail or only.keys is not None or sc.left_out is not None or (excluded and not by_hour):
         return _sealed_recordings(db, sc, spans, by=by, only=only, played_on=played_on)
-    lost: set[date] = set()
+    lost: list[date] = []
     if excluded:
-        lost.update(
-            db.scalars(
+        lost = [
+            day
+            for day in db.scalars(
                 text("""SELECT DISTINCT m.month + (d::int - 1)
 FROM timemachine_months m CROSS JOIN LATERAL jsonb_object_keys(m.by_day) d
 WHERE m.user_id = :user_id AND m.sealed AND m.recording_key = ANY(:keys)"""),
                 {"user_id": sc.user_id, "keys": sorted(excluded)},
             )
-        )
-    if sc.left_out is not None:  # (none of recordings that aren't in the library)
-        lost.update(db.scalars(text("SELECT DISTINCT day FROM timemachine_days "
-                                    "WHERE user_id = :user_id AND sealed AND unmatched > 0"), {"user_id": sc.user_id}))  # fmt: skip
-    lost = {day for day in lost if any(a <= day <= b for a, b in spans)}
-    rows = _hour_rollups(db, sc, spans, (*by, "source_key"), only, sealed=True, without=sorted(lost))
+            if any(a <= day <= b for a, b in spans)
+        ]
+    rows = _hour_rollups(db, sc, spans, (*by, "source_key"), only, sealed=True, without=lost)
     out = [
         _RawGroup(key[:-1], key[-1], None, None, None, None, None, None, counts, None, None)
         for key, counts in rows
@@ -785,8 +785,8 @@ class DayTotals(Counts):
 
 def _apart(sc: HistoryScope) -> bool:
     """Excluded recordings are taken away from the rollups' days by reading their raw events. Sealed days have none: they
-    are read recording by recording instead (:func:`_sealed_grouped`)."""
-    return sc.sealed_before is not None and bool(sc.exclusions.recordings)
+    are read recording by recording instead (:func:`_sealed_grouped`), and so are all of them for other people."""
+    return sc.sealed_before is not None and (bool(sc.exclusions.recordings) or sc.left_out is not None)
 
 
 def _day_rollups(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]]) -> list[tuple[Any, ...]]:
