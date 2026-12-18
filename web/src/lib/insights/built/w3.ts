@@ -4,7 +4,7 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  library: false,
+  library: true,
   quality: false,
   /** `/insights/devices`: linked from pages, not in the section list. */
   devices: false,
