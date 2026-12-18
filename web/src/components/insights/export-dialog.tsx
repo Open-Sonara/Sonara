@@ -11,7 +11,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { type ComponentProps, useId, useState } from "react";
+import { type ComponentProps, useId, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SwitchRow } from "@/components/ui/form-field";
@@ -24,13 +25,15 @@ import { retryInsights } from "@/lib/insights/api";
 import type { ChartType } from "@/lib/insights/chart";
 import { insightsKeys } from "@/lib/insights/keys";
 import { insightsPageBuilt } from "@/lib/insights/nav";
-import type { InsightsResult } from "@/lib/insights/types";
+import { periodText, samePeriod } from "@/lib/insights/period";
+import type { InsightsResult, Period } from "@/lib/insights/types";
 import { useDataset } from "@/lib/insights/use-insights";
 import { exportsApi } from "@/lib/insights/w4/api";
 import type { ExportAsk, ExportFile, ExportFormat, ModuleExportFormat } from "@/lib/insights/w4/types";
 import { useOpener } from "@/lib/insights/w4/use-opener";
 import { formatCount } from "@/lib/stats/stats";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
+import { PeriodPicker } from "./toolbar";
 
 type Ask = Pick<ExportAsk, "kind" | "period" | "query" | "run_id" | "dashboard_id" | "widget" | "compare">;
 
@@ -44,6 +47,8 @@ const WHAT: Record<Exclude<ExportFormat, "module">, string> = {
   svg: "The chart as a drawing that stays sharp at any size.",
   pdf: "To read and print.",
 };
+
+const PLAYS = { csv: "For a spreadsheet: one line for each play.", json: "For programs: all plays in one piece.", jsonl: "For programs: one line of JSON for each play." };
 
 /** The formats there are for what is saved (docs/API.md, "Exports"). */
 export function formatsFor(ask: Ask, chart: boolean): Exclude<ExportFormat, "module">[] {
@@ -85,6 +90,7 @@ export function ExportDialog({
   const offered = modules.data?.items ?? [];
   const [format, setFormat] = useState<string>(formats[0]);
   const [names, setNames] = useState(false);
+  const [period, setPeriod] = useState<Period>(ask.period ?? { preset: "lifetime" });
   const own = offered.find((m) => moduleKey(m) === format);
   const make = useMutation({
     mutationFn: () => {
@@ -92,8 +98,9 @@ export function ExportDialog({
       const drawn = kind === "png" || kind === "svg" || kind === "pdf";
       return exportsApi.create({
         ...ask,
+        ...(ask.kind === "history" ? { period } : {}),
         format: kind,
-        title: name.slice(0, 120),
+        title: (ask.kind === "history" && !samePeriod(period, { preset: "lifetime" }) ? `${name}, ${periodText(period)}` : name).slice(0, 120),
         names,
         ...(own ? { module: { module_id: own.module_id, key: own.key } } : {}),
         ...(chart && drawn ? { chart: { type: chart.type, ...(chart.metric ? { metric: chart.metric } : {}), dark: false } } : {}),
@@ -101,7 +108,7 @@ export function ExportDialog({
     },
     onSuccess: (file) => {
       client.setQueryData([...insightsKeys.exports, "file", file.id], file);
-      void client.invalidateQueries({ queryKey: insightsKeys.exports, exact: true });
+      void client.invalidateQueries({ queryKey: [...insightsKeys.exports, "list"] });
     },
   });
   const made = make.data;
@@ -125,11 +132,19 @@ export function ExportDialog({
               make.mutate();
             }}
           >
+            {ask.kind === "history" && (
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium" aria-hidden>
+                  Which plays
+                </span>
+                <PeriodPicker period={period} onChange={setPeriod} className="sm:w-full" />
+              </div>
+            )}
             <fieldset className="grid gap-2">
               <legend className="mb-2 text-sm font-medium">Kind of file</legend>
               <RadioGroup value={format} onValueChange={setFormat} className="grid gap-1" aria-label="Kind of file">
                 {formats.map((f) => (
-                  <Choice key={f} id={`${id}-${f}`} value={f} label={FORMAT_LABELS[f]} text={WHAT[f]} />
+                  <Choice key={f} id={`${id}-${f}`} value={f} label={FORMAT_LABELS[f]} text={ask.kind === "history" ? PLAYS[f as keyof typeof PLAYS] : WHAT[f]} />
                 ))}
                 {offered.map((m) => (
                   <Choice key={moduleKey(m)} id={`${id}-${moduleKey(m)}`} value={moduleKey(m)} label={m.label} text={m.allowed ? `${m.description ?? ""} Made by ${m.module_name}, which gets this table.`.trim() : `Turn it on under “What modules add” first (${m.module_name}).`} disabled={!m.allowed} />
@@ -189,7 +204,7 @@ function Contents({ ask, result }: { ask: Ask; result?: InsightsResult }) {
   const rows = result ? result.rows.length + result.other.length : 0;
   const text =
     ask.kind === "history"
-      ? "One line for each play: when it was, what was played, and how long you listened."
+      ? "One entry for each play: when it was, what was played, and how long you listened. Sonara Migration can read it again, here or on another server."
       : result
         ? `${formatCount(rows)} ${rows === 1 ? "row" : "rows"} with ${result.columns.map((c) => c.label.toLocaleLowerCase()).join(", ")}. ${timeless ? "" : `Days: ${result.period.label}. `}What isn’t known stays empty.`
         : ask.kind === "report"
@@ -203,11 +218,34 @@ function Contents({ ask, result }: { ask: Ask; result?: InsightsResult }) {
   );
 }
 
-/** The link that saves the file. */
+/** The link that saves the file, or says why it can't be saved any more. */
 export function DownloadLink({ file, label = "Save it", ...button }: { file: ExportFile; label?: string } & Omit<ComponentProps<typeof Button>, "children" | "asChild">) {
+  const link = useRef<HTMLAnchorElement>(null);
+  const checked = useRef(false);
+  const check = useMutation({
+    mutationFn: () => exportsApi.check(file.id),
+    onSuccess: () => {
+      checked.current = true;
+      link.current?.click();
+    },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save the file.")),
+  });
   return (
     <Button asChild {...button}>
-      <a href={exportsApi.href(file.id)} download={file.filename ?? ""} data-testid="export-download">
+      <a
+        ref={link}
+        href={exportsApi.href(file.id)}
+        download={file.filename ?? ""}
+        data-testid="export-download"
+        onClick={(e) => {
+          if (checked.current) {
+            checked.current = false;
+            return;
+          }
+          e.preventDefault();
+          if (!check.isPending) check.mutate();
+        }}
+      >
         <Download aria-hidden /> {label}
         {button.size?.toString().startsWith("icon") ? null : file.size_bytes ? ` (${formatBytes(file.size_bytes)})` : ""}
       </a>

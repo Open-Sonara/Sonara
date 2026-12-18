@@ -7,5 +7,5 @@ export const BUILT = {
   dashboards: true,
   reports: true,
   /** `/insights/exports`: linked from pages, not in the section list. */
-  exports: false,
+  exports: true,
 };

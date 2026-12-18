@@ -3,6 +3,7 @@
  * Not desktop-synced; no `next/*` imports.
  */
 import { api } from "@/lib/api/client";
+import { apiErrorFromResponse } from "@/lib/api/errors";
 import type { UUID } from "@/lib/api/types";
 import { insightsApi } from "../api";
 import type { InsightsJob } from "../types";
@@ -91,6 +92,12 @@ export const exportsApi = {
   formats: () => api.get<{ items: ModuleExportFormat[] }>(`${EXPORTS}/formats`),
   /** For a link with `download`: the browser sends the session along. */
   href: (id: UUID) => `/api/v1${EXPORTS}/${id}/file`,
+  /** Throws why a file can't be saved any more: what the account may see is looked at again each time. A browser's own download only says that it failed. */
+  check: async (id: UUID) => {
+    const answer = await fetch(exportsApi.href(id), { credentials: "same-origin", cache: "no-store", headers: { Range: "bytes=0-0" } });
+    if (!answer.ok) throw apiErrorFromResponse(answer.status, await answer.json().catch(() => null), answer.headers);
+    void answer.body?.cancel().catch(() => undefined);
+  },
 };
 
 export const insightsPlaylistsApi = {
