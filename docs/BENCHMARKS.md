@@ -198,6 +198,43 @@ What Insights reads, at 1 000 000 events:
 
 The target for a lifetime's overview numbers was 400 ms.
 
+The pages of Insights about listening (`--part listening`), each counted anew with everything on it and, where it compares, the year or the 30 days before. Three runs on 18 December 2026, the best of them for each number; other test runs kept the machine 50 to 100 % busy meanwhile, so the times are pessimistic. The person played nearly all of the 5 000 tracks in every year, which is the expensive case: what the library says has to be read for all of them.
+
+| Measured | Time |
+|---|---:|
+| Overview, 30 days | 384 ms (624) |
+| Overview, last year | 567 ms (681) |
+| Overview, this year | 629 ms (731) |
+| Overview, all time | 671 ms (806) |
+| Overview, last year, one genre | 145 ms (346) |
+| Ranking, tracks, last year | 143 ms (291) |
+| Ranking, artists, last year | 161 ms (318) |
+| Ranking, albums, last year | 157 ms (343) |
+| Ranking, genres, last year | 158 ms (331) |
+| Ranking, playlists, last year | 161 ms (166) |
+| Ranking, producers, last year | 130 ms (142) |
+| Ranking, versions, last year | 167 ms (193) |
+| Ranking, artists, all time | 202 ms (368) |
+| Ranking, artists by consistency, all time | 745 ms (1042) |
+| Hours and weekdays, last year | 13 ms (13) |
+| Hours and weekdays, last year, one genre | 70 ms (245) |
+| Hours and weekdays, all time, one genre | 184 ms (340) |
+| History, all time, first 50 | 23 ms (25) |
+| History, all time, one genre | 175 ms (360) |
+| Sessions, all time, the longest | 339 ms (558) |
+| One session | 75 ms (77) |
+| Four sessions compared | 218 ms (367) |
+| One artist, all time | 421 ms (674) |
+| Five artists compared, all time | 399 ms (414) |
+| One album, all time | 98 ms (111) |
+| Albums never heard in full | 241 ms (389) |
+| One track, all time | 153 ms (169) |
+| Favorites without a play for long | 67 ms (82) |
+| Last year beside the year before, nine sections | 941 ms (1056) |
+| Last year beside three other years, nine sections | 2194 ms (2338) |
+
+The targets were 400 ms for an overview, 500 ms for a ranking and 1 s for a heatmap with a filter. The overview of 30 days, the rankings by plays and the heatmaps meet them. **An overview of a year or of all time doesn't** (about 0.6 to 0.7 s), and neither does a ranking of all time by consistency, for which every week of every recording is looked at. Pages are kept for ten minutes or until something new was counted, so opening one again doesn't count it again.
+
 Plays recorded from 1.15 on also say on which device and from what they were played, in which quality, over which network and which parts were heard. With all native plays saying so (`--described`, three devices), counting everything took 25.4 s, the overview numbers of a lifetime 255 ms (403), by device 63 ms (64), and the statistics overview of all time 765 ms (903). The summaries of those 1 000 000 plays take 273 MB with their indexes (months 181, hours 58, sessions 32, days 2), the plays themselves 685 MB.
 
 Reproduce (from `server/`, with an empty database you can throw away; a run with `--part pages` also works in a checkout of an older version, with this folder copied there):

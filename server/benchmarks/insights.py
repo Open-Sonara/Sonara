@@ -15,7 +15,8 @@ Measured in this process and against the database only (two warm-up runs, then t
 * counting: the full rebuild and the rebuild after one changed month;
 * ``--part reader``: a year, the lifetime's overview numbers, streaks, hours by weekday, by device, a year's sessions;
 * ``--part pages``: what the statistics page and Rewind ask for. It uses nothing newer than 1.14, so it also runs in a
-  checkout of an older version, for comparing (copy this folder there).
+  checkout of an older version, for comparing (copy this folder there);
+* ``--part listening``: the pages of Insights about listening, each counted anew (nothing is kept between two runs).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import argparse
 import random
 import sys
 import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
@@ -137,14 +139,106 @@ def page_reads(db: Any, user: Any) -> list[tuple[str, Callable[[], Any]]]:
     ]  # fmt: skip
 
 
+def _nothing(*args: Any, **kwargs: Any) -> None:
+    return None
+
+
+def listening_reads(db: Any, user: Any) -> list[tuple[str, Callable[[], Any]]]:
+    from sqlalchemy import select, text
+
+    from sonara.core import cache
+    from sonara.models import TrackArtist, TrackGenre
+    from sonara.services.insights import compare, jobs, query
+    from sonara.services.insights.listening import (
+        albums,
+        artists,
+        heatmaps,
+        overview,
+        plays,
+        rankings,
+        session_pages,
+        tracks,
+    )
+    from sonara.services.insights.listening.asking import SESSIONS, Asked
+    from sonara.services.insights.query import CompareRequest, Period
+
+    jobs.load_modules()
+    # Redis isn't part of what's measured, and every page is counted
+    cache.get, cache.generation = lambda cache_key: None, lambda name: 0
+    cache.put = lambda cache_key, value, ttl_s: False
+    most_played = db.scalar(text("""SELECT track_id FROM timemachine_months WHERE user_id = :u AND track_id IS NOT NULL
+GROUP BY 1 ORDER BY sum(plays) DESC LIMIT 1"""), {"u": user.id})  # fmt: skip
+    artist, album = db.execute(text("""SELECT a.artist_id, t.album_id FROM tracks t JOIN track_artists a ON a.track_id = t.id
+WHERE t.id = :t LIMIT 1"""), {"t": most_played}).one()  # fmt: skip
+    many = list(db.scalars(select(TrackArtist.artist_id).where(TrackArtist.artist_id != artist).distinct()
+                           .order_by(TrackArtist.artist_id).limit(4)))  # fmt: skip
+    of_genre = {"field": "genre", "op": "eq", "value": str(db.scalar(select(TrackGenre.genre_id).limit(1)))}
+
+    def asked(preset: str, *, earlier: bool = True, **more: Any) -> Asked:
+        return Asked(Period(preset=preset), "previous" if earlier else None, optional=True, **more)
+
+    def page(fn: Callable[..., Any], *args: Any, **more: Any) -> Callable[[], Any]:
+        return lambda: fn(query.context(db, user), *args, **more)
+
+    def sections(**more: Any) -> Callable[[], Any]:
+        keys = [
+            "listening",
+            "artists",
+            "tracks",
+            "albums",
+            "genres",
+            "versions",
+            "sound",
+            "sessions",
+            "library",
+        ]
+        return page(compare.page, CompareRequest(period=Period(preset="last_year"), sections=keys, **more))
+
+    evenings = session_pages.session_list(query.context(db, user), asked("lifetime", earlier=False, dataset=SESSIONS),
+                                          order="longest", limit=4)["items"]  # fmt: skip
+    found = [uuid.UUID(s["id"]) for s in evenings]
+    ranked = [(f"Ranking, {kind}, last year", page(rankings.ranking, asked("last_year"), kind))
+              for kind in ("tracks", "artists", "albums", "genres", "playlists", "producers", "versions")]  # fmt: skip
+    return [
+        *((f"Overview, {name}", page(overview.overview, asked(preset))) for name, preset in (
+            ("30 days", "last_30"), ("last year", "last_year"), ("this year", "year"), ("all time", "lifetime"))),
+        ("Overview, last year, one genre", page(overview.overview, asked("last_year", filters=of_genre))),
+        *ranked,
+        ("Ranking, artists, all time", page(rankings.ranking, asked("lifetime"), "artists")),
+        ("Ranking, artists by consistency, all time",
+         page(rankings.ranking, asked("lifetime"), "artists", order="consistency")),
+        ("Hours and weekdays, last year", page(heatmaps.heatmap, asked("last_year", earlier=False), "hour_weekday")),
+        ("Hours and weekdays, last year, one genre",
+         page(heatmaps.heatmap, asked("last_year", earlier=False, filters=of_genre), "hour_weekday")),
+        ("Hours and weekdays, all time, one genre",
+         page(heatmaps.heatmap, asked("lifetime", earlier=False, filters=of_genre), "hour_weekday")),
+        ("History, all time, first 50", page(plays.history_page, asked("lifetime", earlier=False))),
+        ("History, all time, one genre", page(plays.history_page, asked("lifetime", earlier=False, filters=of_genre))),
+        ("Sessions, all time, the longest",
+         page(session_pages.session_list, asked("lifetime", earlier=False, dataset=SESSIONS), order="longest")),
+        ("One session", page(session_pages.session, found[0])),
+        ("Four sessions compared", page(session_pages.compare, found)),
+        ("One artist, all time", page(artists.artist, asked("lifetime", earlier=False), artist)),
+        ("Five artists compared, all time",
+         page(artists.compare, asked("lifetime", earlier=False), [artist, *many])),
+        ("One album, all time", page(albums.album, asked("lifetime", earlier=False), album)),
+        ("Albums never heard in full", page(albums.unfinished)),
+        ("One track, all time", page(tracks.track, asked("lifetime", earlier=False), str(most_played))),
+        ("Favorites without a play for long", page(tracks.unplayed_favorites)),
+        ("Last year beside the year before, nine sections", sections()),
+        ("Last year beside three years, nine sections",
+         sections(more=[Period(spec=f"year:{datetime.now(UTC).year - n}") for n in (3, 4)])),
+    ]  # fmt: skip
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--events", type=int, default=1_000_000)
     parser.add_argument("--seed", type=int, default=41)
     parser.add_argument("--described", action="store_true", help="native plays say what 1.15's do")
-    parser.add_argument("--part", choices=("counting", "reader", "pages"), action="append")
+    parser.add_argument("--part", choices=("counting", "reader", "pages", "listening"), action="append")
     args = parser.parse_args()
-    parts = args.part or ["counting", "reader", "pages"]
+    parts = args.part or ["counting", "reader", "pages", "listening"]
 
     from sqlalchemy import func, select
 
@@ -153,10 +247,7 @@ def main() -> int:
     from sonara.models import ListeningEvent, User
     from sonara.services import events as realtime
 
-    def no_realtime(*args: Any, **kwargs: Any) -> None:
-        return None
-
-    realtime.publish = no_realtime  # Redis isn't part of what's measured
+    realtime.publish = _nothing  # Redis isn't part of what's measured
     upgrade_to_head()
     rows: list[tuple[str, str]] = []
     with session_scope() as db:
@@ -173,7 +264,7 @@ def main() -> int:
         n = db.scalar(select(func.count()).select_from(ListeningEvent)) or 0
         if "counting" in parts:
             rows += counting(db, user)
-        for part, reads in (("reader", reader_reads), ("pages", page_reads)):
+        for part, reads in (("reader", reader_reads), ("pages", page_reads), ("listening", listening_reads)):
             for name, fn in reads(db, user) if part in parts else []:
                 median, slowest = timed(fn, runs=5)
                 rows.append((name, f"{median:.0f} ms ({slowest:.0f})"))
