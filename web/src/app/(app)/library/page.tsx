@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { useStatisticsPlace } from "@/lib/insights/use-place";
 import { AlbumsBrowser, ArtistsBrowser } from "@/components/library/browsers";
 import { PagedTrackList } from "@/components/library/paged-track-list";
 import { EmptyState } from "@/components/ui/states";
@@ -57,13 +58,14 @@ function LibraryLinks() {
   const canManage = hasPermission(user, "library.manage");
   const canEdit = hasPermission(user, "metadata.edit");
   const canStream = hasPermission(user, "library.stream");
+  const statistics = useStatisticsPlace(); // Phase 43: Insights, or Statistics while it's off
   if (!canManage && !canEdit && !canStream) return null;
   return (
     <>
       {canStream && (
         <Button asChild variant="outline" size="sm">
-          <Link href="/stats">
-            <ChartColumn aria-hidden /> Statistics
+          <Link href={statistics.href}>
+            <ChartColumn aria-hidden /> {statistics.label}
           </Link>
         </Button>
       )}

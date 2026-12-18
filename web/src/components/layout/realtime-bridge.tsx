@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { collectionEventHandler } from "@/lib/collections/realtime";
 import { blendEventHandler } from "@/lib/blend/realtime";
+import { insightsEventHandler } from "@/lib/insights/realtime";
 import { canUseMigration } from "@/lib/migration/nav";
 import { migrationEventHandler } from "@/lib/migration/realtime";
 import { canUseQuality } from "@/lib/quality/nav";
@@ -37,7 +38,7 @@ export function RealtimeBridge() {
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration", canVault && "vault", canStream && "timemachine", canStream && "blend"].filter(
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration", canVault && "vault", canStream && "timemachine", canStream && "blend", canStream && "insights"].filter(
       (c): c is string => Boolean(c),
     );
     // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
@@ -54,6 +55,8 @@ export function RealtimeBridge() {
     const timeMachine = timeMachineEventHandler(queryClient);
     // Phase 42: Sonara Blend (the Blends you're in: playlists, votes, people, jobs); participants only, session-only channel.
     const blends = blendEventHandler(queryClient);
+    // Phase 43: Sonara Insights (newer numbers, achievements, reports, exports, jobs); owner only, session-only channel.
+    const insights = insightsEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
@@ -66,6 +69,7 @@ export function RealtimeBridge() {
       if (canVault) vault.resync();
       if (canStream) timeMachine.resync();
       if (canStream) blends.resync();
+      if (canStream) insights.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -92,6 +96,7 @@ export function RealtimeBridge() {
         else if (type.startsWith("vault.")) vault.handle(event);
         else if (type.startsWith("timemachine.")) timeMachine.handle(event);
         else if (type.startsWith("blend.")) blends.handle(event);
+        else if (type.startsWith("insights.")) insights.handle(event);
       },
     });
     client.start();
@@ -104,6 +109,7 @@ export function RealtimeBridge() {
       vault.stop();
       timeMachine.stop();
       blends.stop();
+      insights.stop();
     };
   }, [userId, canStream, canView, canDownload, canCollect, canQuality, canMigrate, canVault, queryClient]);
 

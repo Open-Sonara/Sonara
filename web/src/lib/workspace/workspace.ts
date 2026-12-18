@@ -244,7 +244,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   compilations: "/compilations",
   discover: "/discover",
   history: "/recent",
-  statistics: "/stats",
+  // Phase 43: Sonara Insights (the server calls it Statistics while Insights is off, and `/insights` then goes to `/stats`)
+  statistics: "/insights",
   rewind: "/rewind",
   genres: "/genres",
   "smart-playlists": "/smart-playlists",
@@ -387,7 +388,7 @@ export const MOBILE_TABS: Record<string, { label: string; href: string | null }>
   library: { label: "Library", href: "/your-library" },
   now_playing: { label: "Now Playing", href: null },
   rewind: { label: "Rewind", href: "/rewind" },
-  statistics: { label: "Statistics", href: "/stats" },
+  statistics: { label: "Insights", href: "/insights" }, // or Statistics: `useStatisticsPlace()`
   history: { label: "History", href: "/recent" },
   management: { label: "Manage", href: "/manage" },
 };

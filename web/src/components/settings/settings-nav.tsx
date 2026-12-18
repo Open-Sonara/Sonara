@@ -10,6 +10,7 @@ import {
   AudioWaveform,
   Bell,
   Blend,
+  ChartColumn,
   Clapperboard,
   Code2,
   Compass,
@@ -54,6 +55,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasAnyPermission, hasPermission } from "@/lib/auth/permissions";
 import { useGuestDemo } from "@/lib/auth/use-demo";
 import { blendPageBuilt } from "@/lib/blend/nav";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 import { migrationSettingsAvailable } from "@/lib/migration/nav";
 import { timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { cn } from "@/lib/utils";
@@ -94,6 +96,8 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/discovery", label: "Discovery", icon: Radar },
   { href: "/settings/notifications", label: "Notifications", icon: Bell },
   { href: "/settings/privacy", label: "Privacy", icon: Shield },
+  // Phase 43: your Insights preferences; administrators find the `insights` settings group on the same page
+  { href: "/insights/settings", label: "Insights", icon: ChartColumn, permission: "library.stream", available: insightsPageBuilt("settings") },
   { href: "/settings/sessions", label: "Sessions", icon: MonitorSmartphone },
   { href: "/settings/integrations", label: "Integrations", icon: Plug },
   { href: "/settings/videos", label: "Videos", icon: Clapperboard, permission: "library.stream" },

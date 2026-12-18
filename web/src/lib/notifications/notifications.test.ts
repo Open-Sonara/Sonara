@@ -62,6 +62,8 @@ describe("notifications", () => {
     expect(notificationTarget({ category: "blend", data: { event: "invitation", blend_id: PID, invitation_id: PID } })).toBe(`/blends/invitations?blend=${PID}`);
     expect(notificationTarget({ category: "blend", data: { event: "invitation" } })).toBe("/blends/invitations");
     expect(notificationTarget({ category: "blend", data: { event: "member_joined", blend_id: PID } })).toBe(`/blends/${PID}`);
+    // Phase 43: the page it's about once that page is built; `report_id` and the rest never lead anywhere else
+    for (const event of ["report_ready", "report_failed", "export_ready", "achievement", "digest"]) expect(notificationTarget({ category: "insights", data: { event, report_id: PID, playlist_id: PID } })).toMatch(/^\/insights(\/|$)/);
     // Sonara Migration (services/migrate/events.notify): category `migration`, no `data.kind`.
     expect(notificationTarget({ category: "migration", data: { job_id: PID, source_id: PID, event: "completed" } })).toBe(`/migration/jobs/${PID}`);
     expect(notificationTarget({ category: "migration", data: { event: "failed" } })).toBe("/migration");

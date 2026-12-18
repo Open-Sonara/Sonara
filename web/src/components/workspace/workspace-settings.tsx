@@ -21,6 +21,7 @@ import { workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { Workspace } from "@/lib/api/types";
 import { useLayout, useSavePanel, WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
+import { statisticsPlace } from "@/lib/insights/use-place";
 import { MOBILE_TABS, mobileTabs, SIDEBAR_STYLES, sidebarStyle } from "@/lib/workspace/workspace";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { cn } from "@/lib/utils";
@@ -269,7 +270,7 @@ function Options({ workspace }: { workspace: Workspace }) {
                 <li key={id} className="flex items-center gap-2">
                   <Checkbox id={`tab-${id}`} checked={on} disabled={locked || savePanel.isPending} onCheckedChange={(v) => toggleTab(id, v === true)} />
                   <Label htmlFor={`tab-${id}`} className="font-normal">
-                    {MOBILE_TABS[id].label}
+                    {id === "statistics" ? statisticsPlace(workspace.insights).label : MOBILE_TABS[id].label}
                   </Label>
                 </li>
               );

@@ -17,13 +17,15 @@ import { InstallMenuItem } from "./pwa";
 import { hasPermission, roleLabel } from "@/lib/auth/permissions";
 import type { Permission } from "@/lib/api/types";
 import { canSeeFlow } from "@/lib/flow/flow-access";
+import { useStatisticsPlace } from "@/lib/insights/use-place";
 import { usePendingApprovals } from "@/components/flow/use-approvals";
 
 /** Pages that left the sidebar: reachable here, and pinnable with + → Add library shortcut. */
 const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permission?: Permission }[] = [
   { href: "/library", label: "Browse the library", icon: Library, permission: "library.view" },
   { href: "/recent", label: "Listening history", icon: History },
-  { href: "/stats", label: "Statistics", icon: BarChart3, permission: "library.stream" },
+  // Phase 43: Sonara Insights, or Statistics while it's off (the page destination "statistics")
+  { href: "/insights", label: "Insights", icon: BarChart3, permission: "library.stream" },
   { href: "/rewind", label: "Rewind", icon: Gift, permission: "library.stream" },
   // Phase 41: Sonara Time Machine (pinnable as the page destination "time-machine")
   { href: "/time-machine", label: "Time Machine", icon: Hourglass, permission: "library.stream" },
@@ -73,7 +75,9 @@ function FlowMenuItem() {
 
 export function UserMenu() {
   const { user, signOut } = useAuth();
+  const statistics = useStatisticsPlace();
   if (!user) return null;
+  const pages = LIBRARY_PAGES.map((p) => (p.href === "/insights" ? { ...p, ...statistics } : p));
   const name = user.display_name || user.username;
   return (
     <DropdownMenu>
@@ -132,7 +136,7 @@ export function UserMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Library pages</DropdownMenuLabel>
-          {LIBRARY_PAGES.filter((p) => !p.permission || hasPermission(user, p.permission)).map((p) => (
+          {pages.filter((p) => !p.permission || hasPermission(user, p.permission)).map((p) => (
             <DropdownMenuItem key={p.href} asChild>
               <Link href={p.href}>
                 <p.icon aria-hidden /> {p.label}

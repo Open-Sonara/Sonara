@@ -54,13 +54,13 @@ describe("ImportedHistorySection", () => {
     api.get.mockResolvedValue(overview());
     api.save.mockResolvedValue(overview({ preferences: { statistics: false, rewind: true, recommendations: true, timemachine: true, excluded_source_ids: [] } }));
     renderSection();
-    const statistics = await screen.findByRole("switch", { name: "Count in Statistics" });
+    const statistics = await screen.findByRole("switch", { name: "Count in Statistics and Insights" });
     expect(statistics).toBeChecked();
     expect(screen.getByText("1,200 plays")).toBeInTheDocument();
     expect(screen.getByText("play counts for 30 tracks")).toBeInTheDocument();
     await userEvent.click(statistics);
     await waitFor(() => expect(api.save).toHaveBeenCalledWith({ statistics: false }));
-    await waitFor(() => expect(screen.getByRole("switch", { name: "Count in Statistics" })).not.toBeChecked());
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Count in Statistics and Insights" })).not.toBeChecked());
   });
 
   it("keeps imported history out of Time Machine (Phase 41)", async () => {
