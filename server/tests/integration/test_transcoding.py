@@ -137,6 +137,48 @@ def test_stream_transcodes_once_and_supports_ranges(
     assert transcode.trim(0) == 1 and transcode.cache_usage() == (0, 0)
 
 
+def test_what_is_counted(
+    lib: ApiClient, db: Session, fake_ffmpeg: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 43: transcodes by outcome. One play asks for its file many times and is one transcode."""
+    from sonara.core.redis import get_redis
+    from sonara.services import metrics
+
+    today = utcnow().date()
+
+    def outcomes() -> dict[str, int]:
+        rows = metrics.days(db, "transcode", today, today, group_by=("codec", "outcome", "kind"))
+        assert {(r["codec"], r["kind"]) for r in rows} <= {("opus", "cache")}
+        return {r["outcome"]: r["count"] for r in rows}
+
+    url = f"/api/v1/tracks/{tracks(db)['Lossless'].id}/stream"
+    for start in (0, 100, 200, 300):
+        r = lib.client.get(url, params={"quality": "standard"},
+                           headers={"Range": f"bytes={start}-{start + 99}"})  # fmt: skip
+        assert r.status_code == 206
+    assert outcomes() == {"made": 1}
+    for key in get_redis().keys("metrics:seen:*"):  # ten minutes later, another play
+        get_redis().delete(key)
+    for _ in range(3):
+        assert lib.get(url, params={"quality": "standard"}).status_code == 200
+    assert outcomes() == {"made": 1, "hit": 1}
+
+    def broken(args: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(args, 1, b"", b"no such codec")
+
+    def slow(args: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        raise subprocess.TimeoutExpired(args, 1)
+
+    for run in (broken, slow):
+        monkeypatch.setattr(transcode.subprocess, "run", run)
+        original = lib.get(url, params={"quality": "high"})  # the browser plays FLAC: the original instead
+        assert original.status_code == 200 and "x-sonara-transcoded" not in original.headers
+    assert outcomes() == {"made": 1, "hit": 1, "failed": 1, "timeout": 1}
+    requests = metrics.days(db, "range_request", today, today, group_by=("delivery", "kind"))
+    assert [(r["delivery"], r["kind"], r["count"]) for r in requests] == [
+        ("local", "full", 2), ("transcoded", "full", 3), ("transcoded", "range", 4)]  # fmt: skip
+
+
 def test_without_ffmpeg(lib: ApiClient, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(transcode, "ffmpeg_binary", lambda: None)
     track_id = tracks(db)["Lossless"].id
