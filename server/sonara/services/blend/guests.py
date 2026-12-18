@@ -234,7 +234,8 @@ def end(db: Session, blend: Blend, member: BlendMember, *, refresh: bool = True)
     """End a guest's part the way it ends when they leave (the Blend's row is locked): everything they entered, voted and
     rated goes (``members.erase``), and ``member_left`` lets what was made of it go too. For the Vault: a Blend that goes
     into the recycle bin, and guests a restore brought back. ``refresh`` False: the caller plans the next playlist itself
-    (a restore), or there won't be one (a Blend that is being deleted)."""
+    (a restore), or there won't be one (a Blend that is being deleted); no clean-up job is queued either, as no job from
+    before is still at work."""
     if member.kind != "guest":
         raise ValueError("only a guest's part is ended here")
     if member.status == "active":
@@ -258,7 +259,8 @@ def _end(
     )  # fmt: skip
     if counted and refresh:
         service.mark_dirty(db, [blend.id], "leave")
-    members.clean_up_later(db, blend, member)
+    if refresh:  # the Vault's ways: nothing that ran before a restore, or for a Blend being deleted, runs on
+        members.clean_up_later(db, blend, member)
 
 
 def stored(row: BlendGuest) -> GuestInput:
