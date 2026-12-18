@@ -740,6 +740,11 @@ def backup_text(summary: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+# What a deletion can't reach, on the privacy page and in the preview of one
+DOWNLOADED = ("Files that were downloaded, sent by email or saved by a module before can't be taken back: an export of "
+              "Insights, your personal data, a picture of a card. Deleting here removes Sonara's own copies.")  # fmt: skip
+
+
 def retention_text(summary: dict[str, Any], *, what: str, done: bool) -> str:
     """What deleting ``what`` leaves in backups. ``done``: the deletion already happened (else: it would)."""
     lead = "was deleted from Sonara" if done else "is deleted from Sonara right away"
@@ -748,8 +753,8 @@ def retention_text(summary: dict[str, Any], *, what: str, done: bool) -> str:
 
 def explain(db: Session, user: User) -> dict[str, Any]:
     """The privacy page for ``user``: their recorded deletions (listening history, all or selected, Insights data, Watch
-    data, Time Machine data, Blends they left) with the recovery points that still hold the deleted data, and what deleting their history or account,
-    or leaving a Blend, would leave in backups now."""
+    data, Time Machine data, Blends they left) with the recovery points that still hold the deleted data, and what
+    deleting their history or account, or leaving a Blend, would leave in backups now."""
     now = points_summary(db)
     records = list(db.scalars(
         select(VaultDeletionRecord)
@@ -776,8 +781,7 @@ def explain(db: Session, user: User) -> dict[str, Any]:
         "history_deletion": retention_text(now, what="your listening history", done=False),
         "selection_deletion": retention_text(now, what="the listening you choose", done=False),
         "insights_deletion": retention_text(now, what="what Insights keeps about you", done=False),
-        "downloaded_files": "Files that were downloaded, sent by email or saved by a module before can't be taken back: an "
-        "export of Insights, your personal data, a picture of a card. Deleting here removes Sonara's own copies.",
+        "downloaded_files": DOWNLOADED,
         "watch_deletion": retention_text(now, what="your Watch data", done=False),
         "timemachine_deletion": retention_text(now, what="your Time Machine data", done=False),
         "blend_deletion": retention_text(

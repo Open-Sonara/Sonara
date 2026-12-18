@@ -415,9 +415,13 @@ def test_a_records_subject_names_nobody_and_no_device(db: Session) -> None:
     insights_privacy.delete(db, user, Selection(devices=("l:Zora's phone",)))
     record = db.scalars(select(VaultDeletionRecord)).one()
     assert record.kind == "listening_selection" and "Zora" not in str(record.subject)
-    assert set(record.subject) == {"user_id", "before", "tz", "since", "until", "ids", "complete", "devices"}
+    assert set(record.subject) == {"user_id", "before", "tz", "since", "until", "ids", "complete", "devices",
+                                   "plays"}  # fmt: skip
     chosen = selections.from_subject(record.subject)
     assert chosen is not None and chosen.complete and len(chosen.ids) == 1
+    assert chosen.same_play(_at(1), f"t:{song.id}", within=0) and not chosen.same_play(
+        _at(2), f"t:{song.id}", within=60
+    )
 
 
 def test_a_subject_that_cant_be_read_deletes_nothing() -> None:
