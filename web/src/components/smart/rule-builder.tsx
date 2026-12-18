@@ -8,6 +8,7 @@ import type { SmartField, SmartFieldCatalog } from "@/lib/api/types";
 import { opLabel } from "@/lib/smart/format";
 import { canAddCondition, canAddGroup, changeField, changeOp, opNeedsValue, type EditorCondition, type EditorGroup, type RuleAction, type RuleLimits } from "@/lib/smart/rules";
 import { cn } from "@/lib/utils";
+import { PeriodEditor } from "./period-editor";
 import { ValueEditor } from "./value-editor";
 
 interface BuilderContext {
@@ -72,6 +73,15 @@ function ConditionRow({ ctx, condition, index, count }: { ctx: BuilderContext; c
               invalid={Boolean(error)}
             />
           </div>
+        )}
+        {field?.period && (
+          <PeriodEditor
+            needed={field.period === "needed"}
+            period={condition.period}
+            presets={ctx.catalog.periods ?? []}
+            onChange={(period) => ctx.dispatch({ type: "update", id: condition.id, patch: { period } })}
+            invalid={Boolean(error)}
+          />
         )}
         <div className="ml-auto flex shrink-0 items-center">
           <MoveButtons ctx={ctx} id={condition.id} index={index} count={count} />

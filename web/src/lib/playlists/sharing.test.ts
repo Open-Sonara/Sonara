@@ -164,6 +164,9 @@ describe("activity sentences", () => {
     expect(say("blend_updated", { count: 12, blend_id: "b" }, null)).toBe("Sonara Blend updated it (12 tracks)");
     expect(say("blend_updated", { count: 1 }, null)).toBe("Sonara Blend updated it (1 track)");
     expect(say("blend_updated", {}, null)).toBe("Sonara Blend updated it");
+    expect(say("insights_updated", { count: 12 }, null)).toBe("Sonara Insights filled it again (12 tracks)");
+    expect(say("insights_updated", { count: 1 }, null)).toBe("Sonara Insights filled it again (1 track)");
+    expect(say("insights_updated", {}, null)).toBe("Sonara Insights filled it again");
   });
 
   it("handles deleted users and the signed-in user", () => {
