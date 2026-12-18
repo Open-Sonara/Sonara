@@ -115,6 +115,14 @@ def test_a_run_that_was_cut_off_goes_on_where_it_stopped(
     assert set(_today(db)) == set(SECTIONS)
 
 
+def test_what_anybody_plays_is_kept_for_a_day_only(db: Session, dispatched: Dispatched) -> None:
+    yesterday = utcnow().date() - timedelta(days=1)
+    days.store(db, {"utilization": {"enough": True, "people": 3}, "totals": {"tracks": 7}}, day=yesterday)
+    db.commit()
+    assert "utilization" in _count(db, dispatched)
+    assert [row.data for row in days.history(db, yesterday, yesterday)] == [{"totals": {"tracks": 7}}]
+
+
 def test_once_a_day(db: Session, dispatched: Dispatched) -> None:
     now = utcnow()
     assert snapshots._daily(db, now) == 1
@@ -243,12 +251,17 @@ def test_a_part_that_takes_too_long_says_so(db: Session, monkeypatch: pytest.Mon
     kid = h.make_user(db, "kid", role="restricted", hide_explicit=True)
     h.small_library(db)
 
+    tried: list[int] = []
+
     def slow(*_: Any) -> dict[str, Any]:
+        tried.append(1)
         raise QueryTooHeavy("too much")
 
     monkeypatch.setitem(SECTIONS, "health", slow)
-    found = _read(db, kid)
-    assert found.state == "too_large" and found.data is None and found.live
+    for _ in range(2):
+        found = _read(db, kid)
+        assert found.state == "too_large" and found.data is None and found.live
+    assert len(tried) == 1  # not again with the next page
 
 
 def test_another_version_is_counted_again(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:

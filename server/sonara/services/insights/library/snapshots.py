@@ -2,7 +2,8 @@
 
 The job ``snapshot`` counts every section of :data:`SECTIONS` over the whole library and stores it in the day's row of
 ``library_snapshots``, beside the ``totals`` and ``files`` the server's own numbers keep there. Each section has its own
-``at``: pages say when it was counted. "Check again" starts the same job.
+``at``: pages say when it was counted. "Check again" starts the same job. Only the last ``utilization`` is kept, which is
+about people.
 
 :func:`read` gives a section to a page:
 
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Float, Integer, func, select
+from sqlalchemy import Float, Integer, func, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core import cache
@@ -57,6 +58,7 @@ PERMISSION = "library.manage"  # who sees the job
 SMALL = 20_000  # tracks a request may count when nothing is stored yet
 LIVE_TTL_S = 3600  # what was counted for a person with restrictions
 FIRST_TTL_S = 300  # what was counted because nothing was stored yet
+TOO_LARGE_TTL_S = 900  # that it took too long: nobody should wait for it again with every page
 CACHE = "insights.library"
 
 Progress = Callable[[float], None]
@@ -89,10 +91,19 @@ def _count(ctx: jobs.JobContext) -> dict[str, Any]:
         if name == "health":
             _tell_drop(ctx.db, found)
         snapshots.store(ctx.db, {name: {**found, "at": utc_iso(utcnow())}})
+        if name == "utilization":
+            _forget_before_today(ctx.db)
         done.append(name)
         ctx.checkpoint(percent=round(100 * (n + 1) / len(SECTIONS)), done=list(done))
     cache.bump(CACHE)
     return {"sections": len(done)}
+
+
+def _forget_before_today(db: Session) -> None:
+    """What anybody plays is kept for one day only: nobody who turned their history off since should still be in it."""
+    row = LibrarySnapshot
+    db.execute(update(row).where(row.root_id.is_(None), row.day < utcnow().date(), row.data.has_key("utilization"))
+               .values(data=row.data.op("-")("utilization")).execution_options(synchronize_session=False))  # fmt: skip
 
 
 def start(db: Session, *, origin: str = "system", actor_id: Any = None) -> tuple[InsightsJob, bool]:
@@ -197,8 +208,11 @@ def _read(ctx: Context, name: str, inside: bool) -> Section:
             with nullcontext() if inside else alone(ctx):
                 kept = {**SECTIONS[name](Reader(db, now=ctx.now), None), "at": utc_iso(ctx.now)}
         except QueryTooHeavy:
+            cache.put(key, {}, TOO_LARGE_TTL_S)
             return Section("too_large", live=partly, **running)
         cache.put(key, kept, LIVE_TTL_S if partly else FIRST_TTL_S)
+    if not kept:
+        return Section("too_large", live=partly, **running)
     return Section("ready", kept, kept["at"], live=partly, **running)
 
 

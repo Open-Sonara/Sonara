@@ -64,19 +64,19 @@ def _order(tracks: Tracks, sort: str) -> list[Any]:
     if sort == "size":
         return [tracks.file.size_bytes.desc().nulls_last(), Track.id]
     if sort == "spread":
-        return _taking_turns(tracks.reader.now.date())
+        return _taking_turns(tracks.main_artist.id, tracks.reader.now.date())
     return [Track.added_at.desc(), Track.id]
 
 
-def _taking_turns(day: date) -> list[Any]:
+def _taking_turns(artist: Any, day: date) -> list[Any]:
     """One track of every artist, then a second one of each… in an order that is another one tomorrow, so a playlist made
     of it again doesn't begin with the same songs."""
-    link = TrackArtist.__table__
-    artist = (select(func.min(cast(link.c.artist_id, String))).where(link.c.track_id == Track.id,
-                                                                    link.c.role == "primary").scalar_subquery())  # fmt: skip
-    shuffled = func.md5(func.concat(cast(Track.id, String), day.isoformat()))
-    turn = func.row_number().over(partition_by=artist, order_by=shuffled)
-    return [turn, func.md5(func.concat(artist, day.isoformat())), Track.id]
+
+    def shuffled(column: Any) -> Any:
+        return func.hashtextextended(cast(column, String), day.toordinal())
+
+    turn = func.row_number().over(partition_by=artist, order_by=(shuffled(Track.id), Track.id))
+    return [turn, shuffled(artist), Track.id]
 
 
 def listing(

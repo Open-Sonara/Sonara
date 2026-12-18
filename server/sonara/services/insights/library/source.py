@@ -113,6 +113,16 @@ class Tracks:
             self._joined["own_plays"] = (found, found.c.track_id == Track.id)
         return self._joined["own_plays"][0].c
 
+    @property
+    def main_artist(self) -> Any:
+        """One of a track's primary artists (the same each time), as ``id``."""
+        if "main_artist" not in self._joined:
+            link = TrackArtist.__table__
+            first = select(link.c.track_id, func.min(cast(link.c.artist_id, String)).label("id")).where(
+                link.c.role == "primary").group_by(link.c.track_id).subquery("main_artist")  # fmt: skip
+            self._joined["main_artist"] = (first, first.c.track_id == Track.id)
+        return self._joined["main_artist"][0].c
+
     # --- facts with one value ---
 
     def column(self, name: str) -> Any:

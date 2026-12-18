@@ -50,33 +50,29 @@ def _squeezed(name: Any) -> Any:
 
 
 def artists(db: Session) -> list[Group]:
+    names = select(Artist.id.label("id"), Artist.name_normalized.label("name"), Artist.musicbrainz_id.label("mbid"),
+                   _squeezed(Artist.name_normalized).label("key")).where(Artist.name_normalized != "").cte("names")  # fmt: skip
+    first, second = names.alias("first"), names.alias("second")
+    same = first.c.name == second.c.name
+    close = db.execute(
+        select(first.c.id, second.c.id, and_(first.c.mbid.is_not(None), second.c.mbid.is_not(None)), same)
+        .join(second, and_(second.c.key == first.c.key, second.c.id > first.c.id))
+        .where(or_(func.length(first.c.key) >= 2, same)).limit(MAX_PAIRS)
+    ).all()  # fmt: skip
     a, b = aliased(Artist), aliased(Artist)
     other = ArtistAlias.__table__
-    pairs: list[tuple[uuid.UUID, uuid.UUID, str, bool]] = []
-    differ = and_(a.musicbrainz_id.is_not(None), b.musicbrainz_id.is_not(None))
-    named = select(a.id, b.id, differ).join(b, and_(b.name_normalized == a.name_normalized, b.id > a.id)).where(
-        a.name_normalized != "").limit(MAX_PAIRS)  # fmt: skip
-    pairs += [(x, y, "same_name", bool(d)) for x, y, d in db.execute(named)]
-    known_as = (
-        select(a.id, b.id, differ)
+    known_as = db.execute(
+        select(a.id, b.id, and_(a.musicbrainz_id.is_not(None), b.musicbrainz_id.is_not(None)))
         .join(other, other.c.artist_id == a.id)
         .join(b, and_(b.name_normalized == other.c.name_normalized, b.id != a.id))
         .where(other.c.name_normalized != "", b.name_normalized != a.name_normalized)
-        .distinct()
-        .limit(MAX_PAIRS)
-    )
-    pairs += [(x, y, "alias", bool(d)) for x, y, d in db.execute(known_as)]
-    ids_of = select(Artist.id.label("id"), Artist.name_normalized.label("name"), Artist.musicbrainz_id.label("mbid"),
-                    _squeezed(Artist.name_normalized).label("key")).cte("squeezed")  # fmt: skip
-    first, second = ids_of.alias("first"), ids_of.alias("second")
-    spelled = (
-        select(first.c.id, second.c.id, and_(first.c.mbid.is_not(None), second.c.mbid.is_not(None)))
-        .join(second, and_(second.c.key == first.c.key, second.c.id > first.c.id))
-        .where(func.length(first.c.key) >= 2, first.c.name != second.c.name)
-        .limit(MAX_PAIRS)
-    )
-    pairs += [(x, y, "spelling", bool(d)) for x, y, d in db.execute(spelled)]
-    return _grouped(pairs)
+        .distinct().limit(MAX_PAIRS)
+    ).all()  # fmt: skip
+    return _grouped([
+        *((x, y, "same_name", bool(differ)) for x, y, differ, alike in close if alike),
+        *((x, y, "alias", bool(differ)) for x, y, differ in known_as),
+        *((x, y, "spelling", bool(differ)) for x, y, differ, alike in close if not alike),
+    ])  # fmt: skip
 
 
 def albums(db: Session) -> list[Group]:
