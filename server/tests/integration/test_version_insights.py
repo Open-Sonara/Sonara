@@ -92,7 +92,7 @@ def test_artist_statistics_credit_the_performance(lib: dict[str, Any], db: Sessi
     ids_for_other = db.scalars(stats.artist_track_ids(
         db.scalar(select(Artist.id).where(Artist.name == "Other Band")))).all()  # fmt: skip
     assert ids["drive"] in ids_for_other and ids["other_band"] in ids_for_other
-    assert ids["drive"] in collections._build_raw(db, user, "lifetime", p, "favorite_artists")
+    assert ids["drive"] in collections.build(db, user, "lifetime", p, "favorite_artists")
 
 
 def test_songs_count_confirmed_links_only(lib: dict[str, Any], db: Session) -> None:  # noqa: F811

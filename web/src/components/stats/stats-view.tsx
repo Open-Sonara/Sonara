@@ -92,7 +92,7 @@ function Overview({ data }: { data: StatsOverview }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" data-testid="stats-overview">
       <StatTile label="Listening time" value={formatListening(data.listening_ms)} testId="stat-listening" />
-      <StatTile label="Plays" value={formatCount(data.plays)} detail={`${formatCount(data.tracks)} tracks · ${formatCount(data.artists)} artists`} testId="stat-plays" />
+      <StatTile label="Plays" value={formatCount(data.plays)} detail={`${formatCount(data.tracks)} tracks${data.unmatched_tracks ? ` (${formatCount(data.unmatched_tracks)} not in the library)` : ""} · ${formatCount(data.artists)} artists`} testId="stat-plays" />
       <StatTile label="Daily average" value={formatListening(data.daily_average_ms)} detail={`over ${formatCount(data.period.days)} days`} />
       <StatTile label="Active days" value={formatCount(data.active_days)} detail={`of ${formatCount(data.period.days)}`} />
       <StatTile label="Top hour" value={data.top_hour === null ? "—" : formatHourRange(data.top_hour, "en-US")} />
@@ -319,7 +319,7 @@ export function StatsView() {
           <Overview data={overview.data} />
           <CoverageNote coverage={overview.data.coverage} />
           <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-            <HistoryChart bucket="hour" params={params} keyPart={keyPart} description={`Listening time by hour of the day, in ${tz.replace(/_/g, " ")} time.`} />
+            <HistoryChart bucket="hour" params={params} keyPart={keyPart} description={`Listening time by hour of the day, in ${overview.data.period.tz.replace(/_/g, " ")} time.`} />
             <HistoryChart bucket="weekday" params={params} keyPart={keyPart} description="Listening time by day of the week." />
             {trendBuckets(choice).map((bucket) => (
               <div key={bucket} className="lg:col-span-2">

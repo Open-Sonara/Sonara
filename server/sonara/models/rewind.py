@@ -37,9 +37,11 @@ class RewindReport(UUIDPrimaryKey, Timestamps, Base):
     # Phase 41: the name of a saved historical Rewind (kind ``custom``, ``period_key`` "saved:" + 12 hex), e.g.
     # "Summer 2020 Rewind". Saved reports are never auto-stored, finalized or overwritten.
     label: Mapped[str | None] = mapped_column(String(120))
+    # Phase 43 (migration 0104): what the report is about: "" everything, "artist:<id>" or "genre:<id>".
+    scope_key: Mapped[str] = mapped_column(String(48), nullable=False, server_default="")
 
     __table_args__ = (
-        Index("uq_rewind_reports_user_period", "user_id", "period_key", unique=True),
+        Index("uq_rewind_reports_user_period", "user_id", "period_key", "scope_key", unique=True),
         CheckConstraint("kind IN ('week', 'month', 'quarter', 'year', 'custom')", name="kind"),
     )
 

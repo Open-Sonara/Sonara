@@ -342,7 +342,7 @@ def _after_rebuild(db: Session, user: User) -> None:
                        params={"window": preferences.get(db, user).era_window, "reason": "history_changed"})  # fmt: skip
 
 
-aggregates.after_rebuild.register("eras", _after_rebuild, order=50)
+aggregates.after_rebuild.register("eras", _after_rebuild, order=50, timemachine=True)
 
 
 # --- the person's changes -------------------------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Artwork } from "@/components/player/artwork";
 import type { ReactNode } from "react";
 import type { RewindArtistSnap, RewindCard, RewindPersonality, RewindReport, RewindTrackSnap } from "@/lib/api/types";
-import { artworkSrc, changeText, plural, sharePercent, slideTitle, spanWords, type StorySlide } from "@/lib/rewind/rewind";
+import { artworkSrc, beforeWords, changeText, plural, sharePercent, slideTitle, spanWords, type StorySlide } from "@/lib/rewind/rewind";
 import { formatDay, formatHourRange } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { ModuleSource } from "@/components/modules/blocks";
@@ -80,10 +80,19 @@ function RunnersUp({ items }: { items: { label: string; plays: number }[] }) {
   );
 }
 
-function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindReport, "kind"> }) {
+/** What the cards read of the report they're in. */
+export type CardReport = Pick<RewindReport, "kind" | "compared_with">;
+
+/** When a first or last track was played: an import may know only the day. */
+function playedWhen(card: { played_at: string; date?: string; timed?: boolean }): string {
+  if (card.date && card.timed === false) return formatDay(card.date);
+  return new Date(card.played_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function CardBody({ card, report }: { card: RewindCard; report: CardReport }) {
   switch (card.type) {
     case "listening_time": {
-      const change = changeText(card.minutes, card.previous_minutes);
+      const change = changeText(card.minutes, card.previous_minutes, beforeWords(report));
       return (
         <>
           <Big>{card.minutes.toLocaleString("en-US")}</Big>
@@ -98,6 +107,33 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
         </>
       );
     }
+    case "share_of_listening":
+      return (
+        <>
+          <Big>{sharePercent(card.share)}</Big>
+          <Line>
+            of your plays were {card.name}: {card.plays.toLocaleString("en-US")} of {card.of_plays.toLocaleString("en-US")}.
+          </Line>
+          {card.place !== null && card.among !== null && card.among > 1 && (
+            <Line muted>{card.place === 1 ? `The artist you played most, of ${card.among.toLocaleString("en-US")}.` : `Number ${card.place.toLocaleString("en-US")} of the ${card.among.toLocaleString("en-US")} artists you played.`}</Line>
+          )}
+        </>
+      );
+    case "tracks_discovered":
+      return (
+        <>
+          <Big>{card.count.toLocaleString("en-US")}</Big>
+          <Line>
+            of the {plural(card.of, "track")} you played {card.count === 1 ? "was" : "were"} new to you.
+          </Line>
+        </>
+      );
+    case "first_listen":
+      return card.track ? (
+        <TrackHero track={card.track}>
+          <Line muted>{card.in_period ? `The first time you heard them, as far as Sonara knows: ${formatDay(card.date)}.` : `You first played them on ${formatDay(card.date)}, as far as Sonara knows.`}</Line>
+        </TrackHero>
+      ) : null;
     case "variety":
       return (
         <>
@@ -178,7 +214,8 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
         <>
           <Big>{formatDay(card.date)}</Big>
           <Line>
-            {plural(card.minutes, "minute")} and {plural(card.plays, "play")}: your busiest day.
+            {/* no minutes: an import that knows the plays and not how long they lasted */}
+            {card.minutes > 0 ? `${plural(card.minutes, "minute")} and ${plural(card.plays, "play")}` : plural(card.plays, "play")}: your busiest day.
           </Line>
         </>
       );
@@ -195,7 +232,7 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
         <TrackHero track={card.track}>
           <Line muted>
             {card.type === "first_track" ? `The first thing you played in ${spanWords(report.kind)}` : `The last thing you played in ${spanWords(report.kind)}`},{" "}
-            {new Date(card.played_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.
+            {playedWhen(card)}.
           </Line>
         </TrackHero>
       ) : null;
@@ -211,7 +248,7 @@ function CardBody({ card, report }: { card: RewindCard; report: Pick<RewindRepor
       return (
         <ArtistHero artist={card.artist}>
           <Line muted>
-            {plural(card.plays, "play")}, up from {card.previous_plays.toLocaleString("en-US")} the period before.
+            {plural(card.plays, "play")}, up from {card.previous_plays.toLocaleString("en-US")} in {beforeWords(report)}.
           </Line>
         </ArtistHero>
       );
@@ -356,7 +393,7 @@ function PersonalityBody({ personality }: { personality: RewindPersonality }) {
 }
 
 /** One slide of the story: the card's own heading and only the numbers the report has. */
-export function SlideContent({ slide, report, headingId }: { slide: StorySlide; report: Pick<RewindReport, "kind">; headingId?: string }) {
+export function SlideContent({ slide, report, headingId }: { slide: StorySlide; report: CardReport; headingId?: string }) {
   return (
     <div className="grid min-w-0 content-start gap-4">
       <h2 id={headingId} className="text-sm font-semibold uppercase tracking-[0.08em] text-brand-text">

@@ -17,7 +17,7 @@ import { ItemList } from "@/components/timemachine/shared/item-list";
 import { Button } from "@/components/ui/button";
 import { ErrorState, ListSkeleton } from "@/components/ui/states";
 import { retryUnlessDisabled, timeMachineApi, timeMachineKeys } from "@/lib/timemachine/api";
-import { countLabel, formatDay, formatListening } from "@/lib/timemachine/format";
+import { busiestDetail, countLabel, formatDay, formatListening } from "@/lib/timemachine/format";
 import { timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { dateWords } from "@/lib/timemachine/on-this-day";
 import { onThisDayDate, type TimelinePlace } from "@/lib/timemachine/timeline";
@@ -95,7 +95,7 @@ function Body({ stats, spec, today, opens, onOpen }: { stats: PeriodStatistics; 
           <Stat label="Recordings" value={t.recordings.toLocaleString("en-US")} detail={stats.discoveries > 0 ? `${stats.discoveries.toLocaleString("en-US")} first known listens` : undefined} />
           <Stat label="Artists" value={t.artists.toLocaleString("en-US")} />
           <Stat label="Albums" value={t.albums.toLocaleString("en-US")} />
-          {stats.busiest_day && <Stat label="Busiest day" value={formatDay(stats.busiest_day.day)} detail={countLabel(stats.busiest_day.plays, "play")} />}
+          {stats.busiest_day && <Stat label="Busiest day" value={formatDay(stats.busiest_day.day)} detail={busiestDetail(stats.busiest_day)} />}
           {t.unmatched_plays > 0 && <Stat label="Plays not matched to your library" value={t.unmatched_plays.toLocaleString("en-US")} />}
         </dl>
       )}

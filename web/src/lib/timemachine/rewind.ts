@@ -33,6 +33,8 @@ export type HistoricalReport = Omit<RewindReport, "stored"> & {
   id?: string | null;
   label?: string | null;
   created_at?: ISODateTime;
+  /** Being counted again in the background, because listening it was counted from was deleted. */
+  recounting?: boolean;
 };
 
 export interface SavedHeadline {
@@ -44,9 +46,13 @@ export interface SavedHeadline {
   last_day: string;
   tz: string;
   available: boolean;
-  plays: number;
-  minutes: number;
-  artists: number;
+  /** Null while `recounting` (listening it was counted from was deleted): opening it counts it again. */
+  plays: number | null;
+  minutes: number | null;
+  artists: number | null;
+  recounting?: boolean;
+  /** Counted by an older Sonara, which counted some things differently. */
+  counted_before?: string | null;
   generated_at: ISODateTime;
   created_at: ISODateTime;
   stale: boolean;

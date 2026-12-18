@@ -36,12 +36,10 @@ from sonara.core.sql import in_values
 from sonara.models import (
     Album,
     Artist,
-    AudioFeatures,
     DiscoveryFeedback,
     ExternalRecording,
     Favorite,
     ListeningEvent,
-    Mood,
     PrivateSession,
     PublicProfile,
     RecommendationHide,
@@ -53,6 +51,9 @@ from sonara.models import (
     UserTrackStatistics,
 )
 from sonara.services import imported_history, private_sessions, statistics
+from sonara.services.analytics import catalog as shared
+from sonara.services.analytics.catalog import artists_named
+from sonara.services.analytics.genres import GenreTree
 from sonara.services.blend.taste.document import (
     NOW_DAYS,
     YEAR_DAYS,
@@ -68,9 +69,9 @@ from sonara.services.blend.taste.document import (
     Window,
 )
 from sonara.services.library.text import fold, split_artists
-from sonara.services.metadata.genres import GenreIndex, genre_key
-from sonara.services.timemachine import analytics, forgotten, history, keys
+from sonara.services.metadata.genres import genre_key
 from sonara.services.timemachine import config as tm_config
+from sonara.services.timemachine import forgotten, history, keys
 from sonara.services.timemachine import preferences as tm_preferences
 from sonara.services.timemachine.history import HistoryScope, RecordingRow, SourceFilter
 
@@ -480,19 +481,6 @@ def language_of(value: str) -> str | None:
     return code.lower() if code is not None else None
 
 
-def artists_named(db: Session, names: Iterable[str]) -> dict[str, uuid.UUID]:
-    """``{folded name: artist id}`` of the library's artists with exactly these names (none when two share it)."""
-    table = Artist.__table__
-    wanted = [n for n in dict.fromkeys(fold(name) for name in names) if n]
-    found: dict[str, list[uuid.UUID]] = defaultdict(list)
-    if wanted:
-        for name, artist_id in db.execute(
-            select(table.c.name_normalized, table.c.id).where(in_values(table.c.name_normalized, wanted))
-        ):
-            found[name].append(artist_id)
-    return {name: ids[0] for name, ids in found.items() if len(ids) == 1}
-
-
 def _found(artists: Mapping[str, uuid.UUID], names: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(str(a) for n in names if (a := artists.get(fold(n))) is not None))
 
@@ -503,38 +491,24 @@ class Catalog:
 
     def __init__(self, db: Session) -> None:
         self.db = db
-        self.index = GenreIndex.load(db)
-        self._facts = analytics.Catalog(db)
+        self._tree = GenreTree(db)
+        self.index = self._tree.index
+        self._facts = shared.Catalog(db)
         self._known: dict[uuid.UUID, Known] = {}
-        self._roots: dict[uuid.UUID, uuid.UUID] = {}
-        self._split: dict[frozenset[uuid.UUID], tuple[list[str], list[str]]] = {}
         self._moods: dict[uuid.UUID, str] | None = None
 
     def root(self, genre_id: uuid.UUID) -> uuid.UUID:
         """The top-level genre above this one (itself when it is one)."""
-        if genre_id not in self._roots:
-            top, seen = genre_id, {genre_id}
-            while (parent := self.index.parents.get(top)) is not None and parent not in seen:
-                seen.add(parent)
-                top = parent
-            self._roots[genre_id] = top
-        return self._roots[genre_id]
+        return self._tree.root(genre_id)
 
     def genres(self, ids: Iterable[uuid.UUID]) -> tuple[list[str], list[str]]:
         """``(top-level genres, subgenres)`` of a recording's genres."""
-        found = frozenset(ids)
-        if found not in self._split:  # (many recordings have the same)
-            self._split[found] = (
-                sorted({str(self.root(g)) for g in found}),
-                sorted({str(g) for g in found if self.root(g) != g}),
-            )
-        return self._split[found]
+        return self._tree.split(ids)
 
     def mood(self, mood_id: uuid.UUID) -> str | None:
         """The slug of a mood (None for listening activities, such as "driving")."""
         if self._moods is None:
-            rows = self.db.execute(select(Mood.id, Mood.slug).where(Mood.kind == "mood"))
-            self._moods = dict(rows.all())
+            self._moods = {i: m.slug for i, m in shared.moods(self.db).items() if m.kind == "mood"}
         return self._moods.get(mood_id)
 
     def genre_named(self, name: str) -> uuid.UUID | None:
@@ -546,7 +520,7 @@ class Catalog:
         missing = [t for t in wanted if t not in self._known]
         if missing:
             facts = self._facts.facts(missing)
-            camelot = self._camelot(list(facts))
+            camelot = {t: [k] for t, k in shared.camelot_keys(self.db, list(facts)).items()}
             for track_id, f in facts.items():
                 tops, subs = self.genres(f.genres)
                 decade = decade_of(f.year)
@@ -559,22 +533,6 @@ class Catalog:
                            if value is not None and not (name == "bpm" and value <= 0)},
                 )  # fmt: skip
         return {t: self._known[t] for t in wanted if t in self._known}
-
-    def _camelot(self, ids: list[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
-        table = Track.__table__
-        out: dict[uuid.UUID, list[str]] = {}
-        for start in range(0, len(ids), 5000):
-            for track_id, key in self.db.execute(
-                select(table.c.id, AudioFeatures.camelot)
-                .join(AudioFeatures, AudioFeatures.audio_file_id == table.c.primary_audio_file_id)
-                .where(
-                    in_values(table.c.id, ids[start : start + 5000]),
-                    AudioFeatures.status == "ok",
-                    AudioFeatures.camelot.is_not(None),
-                )
-            ):
-                out[track_id] = [key]
-        return out
 
     def references(self, ids: Sequence[uuid.UUID], named: Mapping[str, str]) -> dict[str, Known]:
         """Recordings from outside the library, as far as their names lead to artists and genres of the library: ``ids``

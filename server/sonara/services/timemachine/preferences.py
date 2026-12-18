@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import User, UserPreferences
+from sonara.models import TimeMachineState, User, UserPreferences
 
 KEY = "timemachine"
 CLOCK_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -137,7 +137,8 @@ def get(db: Session, user: User | uuid.UUID) -> TimeMachinePreferences:
 
 def update(db: Session, user: User, changes: dict[str, Any]) -> TimeMachinePreferences:
     """Change some preferences (a field given replaces the stored one; nested objects as a whole) and store them.
-    Raises ValidationFailed with per-field messages. Nothing is rebuilt: every preference applies at read time."""
+    Raises ValidationFailed with per-field messages. Preferences apply at read time; only ``session_gap_min`` has a job
+    split the stored sessions again (reads with the new gap work from raw plays until it's done)."""
     current = get(db, user).model_dump(mode="json")
     try:
         merged = TimeMachinePreferences.model_validate({**current, **changes})
@@ -154,6 +155,13 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> TimeMachinePrefe
         db.flush()
     row.preferences = {**(row.preferences or {}), KEY: merged.model_dump(mode="json")}
     db.flush()
+    if merged.session_gap_min != current["session_gap_min"]:
+        from sonara.services.timemachine import aggregates
+
+        if db.get(TimeMachineState, user.id) is not None:
+            aggregates.queue(
+                db, user.id, origin="user", actor_id=user.id
+            )  # the stored sessions are split again
     if merged.enabled != current["enabled"]:
         from sonara.services.blend import taste
 

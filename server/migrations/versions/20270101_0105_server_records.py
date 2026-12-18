@@ -12,7 +12,7 @@
 * ``transfer_usage_records``: rows of accounts that are gone lose the person and the device.
 
 Revision ID: 0105
-Revises: 0103
+Revises: 0104
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -25,7 +25,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0105"
-down_revision: str | None = "0103"
+down_revision: str | None = "0104"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

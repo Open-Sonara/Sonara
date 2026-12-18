@@ -2707,7 +2707,9 @@ export interface StatsOverview {
   plays: number;
   completed: number;
   skips: number;
+  /** Different recordings played; `unmatched_tracks` (Phase 43) of them aren't in the library. */
   tracks: number;
+  unmatched_tracks?: number;
   artists: number;
   albums: number;
   active_days: number;
@@ -3262,7 +3264,8 @@ export type RewindCard =
   | { type: "longest_streak"; days: number; start: string; end: string }
   | { type: "busiest_day"; date: string; minutes: number; plays: number }
   | { type: "top_hour"; hour: number }
-  | { type: "first_track" | "last_track"; track: RewindTrackSnap | null; played_at: string }
+  /** `date`: the local day; `timed` false: only the day is known (an import). Reports made before 1.15 have neither. */
+  | { type: "first_track" | "last_track"; track: RewindTrackSnap | null; played_at: string; date?: string; timed?: boolean }
   | { type: "repeat_day"; track: RewindTrackSnap | null; date: string; plays: number }
   | { type: "rising_artist"; artist: RewindArtistSnap; plays: number; previous_plays: number }
   | { type: "new_favorites"; artists: { artist: RewindArtistSnap; plays: number }[] }
@@ -3284,7 +3287,13 @@ export type RewindCard =
   | { type: "favorite_remix"; track: RewindTrackSnap | null; plays: number; remixers: string[] }
   | { type: "favorite_remixer"; name: string; plays: number }
   /** `count`: versions of one song you played or liked in the period (`played`, `liked`); Phase 18 reports counted the library's. */
-  | { type: "most_versions"; title: string; original_artist: string | null; count: number; played?: number; liked?: number };
+  | { type: "most_versions"; title: string; original_artist: string | null; count: number; played?: number; liked?: number }
+  /** Phase 43, the Rewind of one artist or genre: its part of all plays, and (an artist) its place among `among` artists. */
+  | { type: "share_of_listening"; name: string; plays: number; of_plays: number; share: number; place: number | null; among: number | null }
+  /** Phase 43, same: `count` of the `of` tracks played were new to the listener. */
+  | { type: "tracks_discovered"; count: number; of: number }
+  /** Phase 43, the Rewind of one artist: the first play ever known, in this period or before it. */
+  | { type: "first_listen"; track: RewindTrackSnap | null; date: string; in_period: boolean };
 
 export type RewindCardType = RewindCard["type"];
 
@@ -3297,11 +3306,26 @@ export interface RewindPersonality {
   note: string;
 }
 
+/** Phase 43: what a Rewind is about when it isn't all of the listening. */
+export interface RewindScope {
+  kind: "artist" | "genre";
+  id: string;
+  name: string;
+  artwork_id: string | null;
+}
+
 export interface RewindReport {
   version: number;
   kind: RewindKind;
+  /** Phase 43: the artist or genre it's about; null for all listening. */
+  scope?: RewindScope | null;
+  /** Phase 43: the days it's compared with; `same_part`: a running period against the same part of the one before. */
+  compared_with?: { first_day: string; last_day: string; same_part: boolean } | null;
+  /** Phase 43: stored before this Sonara version, which counts some things differently (regenerating counts it again). */
+  counted_before?: string | null;
   period: { key: string; start: string | null; end: string | null; first_day: string; last_day: string; days: number; tz: string };
-  totals: { listening_ms: number; plays: number; completed: number; skips: number; tracks: number; artists: number; albums: number; active_days: number };
+  /** `unmatched_tracks` (Phase 43): those of `tracks` that aren't in the library. */
+  totals: { listening_ms: number; plays: number; completed: number; skips: number; tracks: number; unmatched_tracks?: number; artists: number; albums: number; active_days: number };
   available: boolean;
   cards: RewindCard[];
   personality: RewindPersonality | null;
@@ -3347,6 +3371,11 @@ export interface RewindArchiveItem {
   top_artist: RewindArtistSnap | null;
   personality: string | null;
   generated_at: string;
+  /** Phase 43. */
+  scope?: RewindScope | null;
+  stale?: boolean;
+  stale_at?: string | null;
+  counted_before?: string | null;
 }
 
 export interface RewindPlaylist {

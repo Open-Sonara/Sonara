@@ -291,21 +291,19 @@ def test_the_tick_queues_people_who_need_work_and_reconcile_requeues_lost_jobs(
     db.commit()
     assert sent(dispatched) == 2
     assert run_jobs_inline(dispatched) == ["completed", "skipped"]
-    # off for the person or the server: nothing is queued
-    aggregates.invalidate_at(db, user.id, [west(2025, 3, 5)], queue_job=False)
-    db.commit()
-    assert user.id in aggregates.needing_work(db, now=later)
+    # the rollups are everyone's (Statistics, Rewind and Insights read them): they're kept up while Time Machine is off,
+    # for the person or for the server
     set_prefs(db, user, enabled=False)
-    assert (
-        aggregates.queue(db, user.id) is None
-        and jobs.tick(db, now=later + timedelta(days=40))["aggregate"] == 0
-    )
-    set_prefs(db, user, enabled=True)
-    set_settings(db, enabled=False)
-    assert (
-        aggregates.queue(db, user.id) is None
-        and jobs.tick(db, now=later + timedelta(days=40))["aggregate"] == 0
-    )
+    for _ in range(2):
+        aggregates.invalidate_at(db, user.id, [west(2025, 3, 5)], queue_job=False)
+        db.commit()
+        assert aggregates.needing_work(db, now=later) == [user.id]
+        assert jobs.tick(db, now=later)["aggregate"] == 1
+        db.commit()
+        assert run_jobs_inline(dispatched) == ["completed"]
+        assert dirty(db, user) == set()
+        set_prefs(db, user, enabled=True)
+        set_settings(db, enabled=False)
 
 
 def test_history_pauses_are_recorded(db: Session, listener: tuple[User, Any, Any]) -> None:

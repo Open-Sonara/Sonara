@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound
@@ -59,6 +59,15 @@ def _views(user_id: uuid.UUID, devices: list[Device]) -> list[DeviceView]:
     return [DeviceView(d, d.id in online, d.id == active and d.id in online) for d in devices]
 
 
+def remove(db: Session, device: Device) -> None:
+    """Delete a device. Its plays keep its name (``device_label``): the months it played in are counted again under
+    it, since the rollups tell devices apart (Phase 43)."""
+    from sonara.services.timemachine import aggregates
+
+    aggregates.invalidate_device(db, device.id, device.user_id)
+    db.delete(device)
+
+
 def _make_room(db: Session, user_id: uuid.UUID) -> bool:
     """Hide the devices that have been away the longest until there's room for one more (never one that is connected).
     False when all of them are connected."""
@@ -82,12 +91,14 @@ def _make_room(db: Session, user_id: uuid.UUID) -> bool:
         device.hidden_at = now
     db.flush()
     oldest = (
-        select(Device.id)
+        select(Device)
         .where(Device.user_id == user_id, Device.hidden_at.is_not(None))
         .order_by(Device.hidden_at.desc(), Device.id.desc())
         .offset(MAX_HIDDEN)
     )
-    db.execute(delete(Device).where(Device.id.in_(oldest)))
+    for device in list(db.scalars(oldest)):
+        remove(db, device)
+    db.flush()
     return bool(away)
 
 

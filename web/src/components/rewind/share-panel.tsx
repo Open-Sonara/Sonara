@@ -10,6 +10,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { RewindReport } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { canvasToBlob, composeShare, drawShare, SHARE_FORMATS, shareData, shareFileName, shareStrings, shareSupport, type ShareFormat } from "@/lib/rewind/share-card";
+import { reportTitle } from "@/lib/rewind/rewind";
 import { useDeviceWords } from "@/lib/desktop/use-device-words";
 import { collectionInsights } from "@/components/collections/rewind-insights";
 import { collectionShareLine } from "@/lib/collections/insights";
@@ -40,7 +41,7 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
     return extra.length ? { ...base, footer: [base.footer, ...extra].filter(Boolean).join(" · ") } : base;
   }, [report, periodTitle, withName, user.display_name, withCollected, collectedLine, withQuality, qualityLine]);
   const description = shareStrings(content).join(". ");
-  const fileName = shareFileName(report.period.key, format);
+  const fileName = shareFileName(report.period.key, format, report.scope?.name);
 
   useEffect(() => {
     const el = canvas.current;
@@ -82,7 +83,7 @@ export function SharePanel({ report, periodTitle }: { report: RewindReport; peri
   const share = async () => {
     if (!png) return;
     try {
-      await navigator.share(shareData(png.file, periodTitle));
+      await navigator.share(shareData(png.file, reportTitle(report.period.key, report.scope)));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return; // closed the share sheet
       toast.error("Couldn’t open the share sheet. Download the image instead.");
