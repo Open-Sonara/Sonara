@@ -36,6 +36,7 @@ export function FilterDialog({
   onClose,
   title = "Filter",
   description,
+  canSave: savable = true,
   tooLong = "This filter is too long for the page’s address. Leave something out.",
 }: {
   dataset: DatasetInfo;
@@ -45,12 +46,14 @@ export function FilterDialog({
   onClose: () => void;
   title?: string;
   description?: string;
+  /** False where a filter is about several kinds of data at once: those can't be saved under one. */
+  canSave?: boolean;
   tooLong?: string;
 }) {
   const queryClient = useQueryClient();
   const draft = useFilterDraft(value, dataset.fields);
-  const canSave = useInsightsStatus().data?.can_create ?? false;
-  const saved = useSavedFilters(dataset.key);
+  const canSave = (useInsightsStatus().data?.can_create ?? false) && savable;
+  const saved = useSavedFilters(dataset.key, savable);
   const [view, setView] = useState<"edit" | "saved">("edit");
   /** The saved filter this one began as. */
   const [from, setFrom] = useState<SavedFilter | null>(null);

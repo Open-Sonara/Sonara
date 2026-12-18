@@ -34,6 +34,8 @@ export interface StatProps {
   state?: ChartState | null;
   /** Makes the number a button that opens what's behind it. */
   onSelect?: () => void;
+  /** Buttons beside the label. */
+  actions?: ReactNode;
   bare?: boolean;
   className?: string;
   testId?: string;
@@ -62,7 +64,7 @@ function Change({ value, previous, unit, before, good, percentages }: { percenta
   );
 }
 
-export function Stat({ label, value, unit, previous, previousLabel = "the earlier period", percentages, estimated, missing, note, trend, good, state, onSelect, bare, className, testId }: StatProps) {
+export function Stat({ label, value, unit, previous, previousLabel = "the earlier period", percentages, estimated, missing, note, trend, good, state, onSelect, actions, bare, className, testId }: StatProps) {
   const id = useId();
   const loading = state?.kind === "loading";
   let body: ReactNode;
@@ -140,9 +142,12 @@ export function Stat({ label, value, unit, previous, previousLabel = "the earlie
   }
   return (
     <section className={cn("ins-chart grid min-w-0 content-start gap-1", !bare && "rounded-2xl border bg-card p-4", className)} aria-labelledby={`${id}-label`} data-chart="stat" data-state={state?.kind ?? "ready"} data-testid={testId}>
-      <p id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-        {label}
-      </p>
+      <div className="flex min-w-0 items-start gap-2">
+        <p id={`${id}-label`} className="min-w-0 flex-1 text-xs font-medium break-words text-muted-foreground">
+          {label}
+        </p>
+        {actions && <div className="ins-screen shrink-0">{actions}</div>}
+      </div>
       {body}
     </section>
   );

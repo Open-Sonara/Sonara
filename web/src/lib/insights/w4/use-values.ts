@@ -15,7 +15,8 @@ import { insightsApi, retryInsights } from "../api";
 import { valueName } from "../filters";
 import { insightsKeys } from "../keys";
 import type { DatasetInfo, FieldInfo, FilterNode, InsightsResult } from "../types";
-import { entityIds, knownNames, rememberNames, useNames } from "./names";
+import type { PageFields } from "./dashboard";
+import { entitiesOf, knownNames, rememberNames, useNames } from "./names";
 
 export interface ValueOption {
   id: string;
@@ -64,7 +65,11 @@ export async function valuesInData(dataset: DatasetInfo, key: string): Promise<{
   throw refused;
 }
 
-export function useFieldValues(dataset: DatasetInfo, field: FieldInfo, query: string, open: boolean): FieldValues {
+/** For a filter over a whole page (`pageFields`) each field has the dataset its values come from. */
+const homeOf = (dataset: DatasetInfo, key: string): DatasetInfo => (dataset as Partial<PageFields>).homes?.[key] ?? dataset;
+
+export function useFieldValues(space: DatasetInfo, field: FieldInfo, query: string, open: boolean): FieldValues {
+  const dataset = homeOf(space, field.key);
   const entity = field.kind === "entity" ? field.entity : null;
   const searches = entity !== null && SEARCHED.has(entity);
   const q = useDebouncedValue(query.trim(), 250);
@@ -102,17 +107,27 @@ export function useFieldValues(dataset: DatasetInfo, field: FieldInfo, query: st
 export function useFilterNames(dataset: DatasetInfo | null | undefined, filter: FilterNode | null | undefined, given?: Readonly<Record<string, string>>): { names: Record<string, string>; waiting: boolean } {
   const known = useNames();
   useEffect(() => rememberNames(given), [given]);
-  const ids = dataset ? entityIds(filter, dataset.fields) : [];
-  const missing = ids.filter((id) => !given?.[id] && !known[id]);
+  const missing = dataset ? entitiesOf(filter, dataset.fields).filter(({ id }) => !given?.[id] && !known[id]) : [];
   const ask = useQuery({
-    queryKey: [...insightsKeys.numbers, "names", dataset?.key, [...missing].sort()],
+    queryKey: [...insightsKeys.numbers, "names", missing.map(({ field, id }) => `${homeOf(dataset!, field).key}:${field}:${id}`).sort()],
     queryFn: async () => {
-      const result = await insightsApi.query({ dataset: dataset!.key, metrics: [dataset!.metrics[0].key], filters: filter, ...(dataset!.timeless ? {} : { period: { preset: "today" } }) });
-      rememberNames(result.labels);
-      return result.labels;
+      // An answer's `labels` name everything its filter names that is still there.
+      const homes = new Map<DatasetInfo, Map<string, string[]>>();
+      for (const { field, id } of missing) {
+        const fields = homes.get(homeOf(dataset!, field)) ?? new Map<string, string[]>();
+        homes.set(homeOf(dataset!, field), fields.set(field, [...(fields.get(field) ?? []), id]));
+      }
+      const answers = await Promise.all(
+        [...homes].map(([ds, fields]) => {
+          const parts = [...fields].map(([field, ids]): FilterNode => ({ field, op: "in", value: ids }));
+          return insightsApi.query({ dataset: ds.key, metrics: [ds.metrics[0].key], filters: parts.length > 1 ? { any: parts } : parts[0], ...(ds.timeless ? {} : { period: { preset: "today" } }) });
+        }),
+      );
+      const labels: Record<string, string> = Object.assign({}, ...answers.map((a) => a.labels));
+      rememberNames(labels);
+      return labels;
     },
-    // An answer's `labels` name everything its filter names that is still there.
-    enabled: Boolean(dataset?.metrics.length) && given === undefined && missing.length > 0,
+    enabled: Boolean(dataset) && given === undefined && missing.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
   });

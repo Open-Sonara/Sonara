@@ -91,7 +91,7 @@ export function PlaylistDialog({
   const [into, setInto] = useState(NEW);
   const [problems, setProblems] = useState<Record<string, string>>({});
   const index = usePlaylistsIndex();
-  const own = (index.data?.playlists ?? []).filter((p) => p.is_owner && p.kind === "custom");
+  const own = (index.data?.playlists ?? []).filter((p) => p.is_owner && (p.kind === "custom" || p.kind === "imported"));
   const done = useRef<HTMLHeadingElement>(null);
   const gone = useRef(false);
   useEffect(() => {

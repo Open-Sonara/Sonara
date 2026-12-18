@@ -36,13 +36,14 @@ export function useNames(): Readonly<Record<string, string>> {
   );
 }
 
-/** The ids of things a filter names (artists, albums, places …), whose names have to be looked up. */
-export function entityIds(node: FilterNode | null | undefined, fields: readonly FieldInfo[]): string[] {
+/** The things a filter names by id (artists, albums, places …), whose names have to be looked up; each once. */
+export function entitiesOf(node: FilterNode | null | undefined, fields: readonly FieldInfo[]): { field: string; id: string }[] {
   if (!node) return [];
   if (isCondition(node)) {
     if (fields.find((f) => f.key === node.field)?.kind !== "entity" || node.value === undefined) return [];
-    return (Array.isArray(node.value) ? node.value : [node.value]).map(String);
+    return (Array.isArray(node.value) ? node.value : [node.value]).map((id) => ({ field: node.field, id: String(id) }));
   }
   const parts = "not" in node ? [node.not] : "all" in node ? node.all : node.any;
-  return [...new Set(parts.flatMap((p) => entityIds(p, fields)))];
+  const found = new Map(parts.flatMap((p) => entitiesOf(p, fields)).map((e) => [`${e.field}:${e.id}`, e]));
+  return [...found.values()];
 }
