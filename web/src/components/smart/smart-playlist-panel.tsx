@@ -59,10 +59,23 @@ export function SmartPlaylistPanel({ id, isOwner }: { id: string; isOwner: boole
           )}
         </span>
       </div>
-      <p className="text-sm text-pretty" data-testid="smart-summary">
-        {catalog.data ? ruleSummary(s.rules, catalog.data.fields, lookup) : "…"}
-      </p>
-      <p className="text-xs text-muted-foreground">{orderSummary(s)}.</p>
+      {s.insights ? (
+        <>
+          <p className="text-sm text-pretty" data-testid="smart-summary">
+            {s.insights.summary ? `From Sonara Insights: ${s.insights.summary}` : "Filled by Sonara Insights"}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Counted again once a day{s.limit_tracks ? `, up to ${s.limit_tracks.toLocaleString("en-US")} tracks` : ""}. It has no rules to edit.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-pretty" data-testid="smart-summary">
+            {catalog.data ? ruleSummary(s.rules, catalog.data.fields, lookup) : "…"}
+          </p>
+          <p className="text-xs text-muted-foreground">{orderSummary(s)}.</p>
+        </>
+      )}
       {s.uses_listening_data && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <History className="size-3.5" aria-hidden /> Uses {isOwner ? "your" : "the owner’s"} listening history.
@@ -70,17 +83,20 @@ export function SmartPlaylistPanel({ id, isOwner }: { id: string; isOwner: boole
       )}
       {s.error && (
         <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {s.error} The last entries are kept until the rules are fixed.
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {s.error}
+          {!s.insights && " The last entries are kept until the rules are fixed."}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {isOwner && (
           <>
-            <Button asChild size="sm" variant="outline">
-              <Link href={`/smart-playlists/${id}/edit`}>
-                <Pencil aria-hidden /> Edit rules
-              </Link>
-            </Button>
+            {!s.insights && (
+              <Button asChild size="sm" variant="outline">
+                <Link href={`/smart-playlists/${id}/edit`}>
+                  <Pencil aria-hidden /> Edit rules
+                </Link>
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
               <RefreshCw aria-hidden /> {refresh.isPending ? "Refreshing…" : "Refresh now"}
             </Button>

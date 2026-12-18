@@ -33,6 +33,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # without its question a playlist would have no rules, and those match every track: it becomes an ordinary one
+    op.execute("UPDATE playlists SET kind = 'custom' WHERE id IN "
+               "(SELECT playlist_id FROM smart_playlists WHERE question IS NOT NULL)")  # fmt: skip
+    op.execute("DELETE FROM smart_playlists WHERE question IS NOT NULL")
     op.drop_column("smart_playlists", "question")
     op.execute("DELETE FROM insights_exports WHERE format = 'module'")
     op.drop_constraint(op.f(NAME), "insights_exports", type_="check")

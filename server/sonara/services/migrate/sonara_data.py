@@ -375,6 +375,13 @@ class Reader:
         ).all()  # fmt: skip
         origins = self.origins("smart_playlist", [p.id for p, _ in rows])
         for playlist, smart in rows:
+            if (
+                smart.question is not None
+            ):  # what it asks Insights names things of this server: its tracks travel
+                yield rec.SmartPlaylistRecord(source_id=self.sid("smart_playlist", playlist.id, origins),
+                                              name=playlist.name, format="insights", items=self._items(playlist.id),
+                                              created_at=playlist.created_at)  # fmt: skip
+                continue
             rules = {"rules": self._labelled(smart.rules), "sort": smart.sort, "sort_direction": smart.sort_direction,
                      "limit_tracks": smart.limit_tracks, "limit_minutes": smart.limit_minutes,
                      "distinct_recordings": smart.distinct_recordings}  # fmt: skip

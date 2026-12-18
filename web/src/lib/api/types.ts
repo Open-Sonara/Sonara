@@ -2108,11 +2108,15 @@ export interface RecognitionSettings {
 
 export type RuleMatch = "all" | "any";
 
+/** The period a condition goes by (Phase 43): a preset of the catalog's `periods`, or two dates (both included). */
+export type RulePeriod = { preset: string } | { from: string; to: string };
+
 export interface RuleCondition {
   field: string;
   op: string;
   value?: unknown;
   value2?: unknown;
+  period?: RulePeriod | null;
 }
 
 export interface RuleGroup {
@@ -2131,10 +2135,14 @@ export interface SmartField {
   unit: string | null;
   minimum: number | null;
   maximum: number | null;
+  /** Since 1.15.0: a condition on it carries a period, or may (without one: all time). */
+  period?: "needed" | "possible" | null;
 }
 
 export interface SmartFieldCatalog {
   fields: SmartField[];
+  /** Since 1.15.0: the presets a condition's `period` may name. */
+  periods?: { value: string; label: string }[];
   sorts: string[];
   formats: string[];
   keys: string[];
@@ -2159,6 +2167,7 @@ export interface SmartTemplate {
   rules: RuleGroup;
   sort: string;
   sort_direction: SmartSortDirection;
+  limit_tracks?: number | null;
 }
 
 export interface SmartPreview {
@@ -2179,6 +2188,8 @@ export interface SmartPlaylist {
   refreshed_at: ISODateTime | null;
   error: string | null;
   uses_listening_data: boolean;
+  /** Since 1.15.0: it has no rules, Sonara Insights fills it once a day. What it asks is told to its owner only. */
+  insights?: { summary: string | null; question: Record<string, unknown> | null } | null;
 }
 
 export interface CreateSmartPlaylistBody extends SmartConfig {
@@ -2267,6 +2278,9 @@ export interface SearchExtras {
   tags: { id: UUID; name: string }[];
   /** Phase 42 (absent on older servers): Blends you're in, by name; `kind` is always "blend". */
   blends?: { id: UUID; name: string; kind: string }[];
+  /** Phase 43 (absent on older servers): your Insights dashboards and reports by name; a report's `kind` is its scope. */
+  insights_dashboards?: { id: UUID; name: string }[];
+  insights_reports?: { id: UUID; name: string; kind: string }[];
 }
 
 export interface SearchSuggestion {
@@ -5120,6 +5134,11 @@ export interface TemplateApplyResult {
   widget_id?: string;
   organization_template?: string;
   added?: number;
+  /** Phase 43: `insights_dashboard`, `insights_report`, `insights_card`. */
+  dashboard_id?: string;
+  report_id?: string;
+  design_id?: string;
+  review?: Record<string, unknown>;
 }
 
 /** `GET /tracks/{id}/waveform`: 160 loudness bars (0–255). */
