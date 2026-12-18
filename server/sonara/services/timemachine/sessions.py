@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Interval, bindparam, select, text
@@ -53,10 +53,12 @@ __all__ = [
     "events_of",
     "get",
     "list_sessions",
+    "row_of",
     "rows",
     "store",
     "summarize",
     "totals",
+    "tracks_of",
 ]
 
 LOOKBACK = timedelta(
@@ -283,6 +285,7 @@ class PeriodSessions:
         return max(self.rows, key=lambda r: r.length_ms, default=None)
 
 
+Leading = Literal["length_ms", "plays", "listened_ms"]
 _SESSION_COUNTS = ("events", "plays", "listened_ms", "unknown_duration", "completed", "skipped", "minute_precision",
                    "known_outcome", "known_plays")  # fmt: skip
 _STORED = ("day", "started_at", "ended_at", "source_key", "client_key", "gap_min", *_SESSION_COUNTS, "tracks",
@@ -418,11 +421,13 @@ def rows(
     gap_min: int | None = None,
     clients: Sequence[str] | None = None,
     max_live_days: int = MAX_LIVE_DAYS,
+    leading: tuple[Leading, int] | None = None,
 ) -> PeriodSessions:
     """The sessions that began on the local days ``first``…``last`` (default gap: the person's preference), sources and
     exclusions applied, oldest first; ``clients`` keeps those played there (``counting.py``'s client keys). At most
     ``max_live_days`` days, the latest ones, are put together from raw plays; older ones that aren't stored are
-    ``missing``."""
+    ``missing``. ``leading``: at least the so many with the most plays, the most music or the longest, and not all the
+    others (to put them in order is the caller's)."""
     gap = _gap(db, sc, gap_min)
     out = PeriodSessions([], gap)
     if last < first:
@@ -430,8 +435,15 @@ def rows(
     stored, live = _stored_days(sc, gap, first, last)
     if stored:
         where, params = _of_days(sc, stored)
-        stmt = text(f"""SELECT first_event_id, {", ".join(_STORED)} FROM listening_sessions
-WHERE {where}""")  # noqa: S608 - fixed SQL, values are bound
+        most = ""
+        if leading is not None:
+            what = _LENGTH if leading[0] == "length_ms" else f"s.{leading[0]}"
+            most = (
+                f" AND s.plays > 0 ORDER BY {what} DESC, s.started_at DESC, s.first_event_id LIMIT :leading"
+            )
+            params["leading"] = leading[1]
+        stmt = text(f"""SELECT first_event_id, {", ".join(_STORED)} FROM listening_sessions s
+WHERE {where}{most}""")  # noqa: S608 - fixed SQL, values are bound
         for r in db.execute(stmt, params):
             row = SessionRow(r[0], **dict(zip(_STORED, r[1:], strict=True)))
             row.started_at, row.ended_at = history.in_utc(row.started_at), history.in_utc(row.ended_at)
@@ -473,6 +485,35 @@ def _to_put_together(
     return spans, missing
 
 
+def tracks_of(
+    db: Session, sc: HistoryScope, found: Sequence[SessionRow]
+) -> dict[uuid.UUID, dict[uuid.UUID, int]]:
+    """``{session: {library track: its plays}}`` of some sessions, read together. Recordings that aren't in the library, and
+    starts that weren't plays, aren't in it."""
+    if not found:
+        return {}
+    filters, params = history.raw_filters(sc)
+    # OFFSET 0: one look into the plays' index per session, instead of one through all of somebody's plays for all of them
+    stmt = text(f"""SELECT s.id, e.track_id, count(*) FROM
+  unnest(CAST(:ids AS uuid[]), CAST(:starts AS timestamptz[]), CAST(:ends AS timestamptz[]), CAST(:sources AS text[]),
+         CAST(:clients AS text[])) AS s(id, began, ended, source_key, client_key)
+  CROSS JOIN LATERAL (SELECT le.track_id FROM listening_events le
+    WHERE le.user_id = :user_id AND le.started_at >= s.began AND le.started_at <= s.ended
+      AND le.started_at < s.began + :longest AND le.track_id IS NOT NULL AND le.time_precision IS DISTINCT FROM 'day'
+      AND {keys.SOURCE_KEY_SQL} = s.source_key AND {counting.CLIENT_SQL} = s.client_key AND {counting.PLAY_SQL}{filters}
+    OFFSET 0) e
+GROUP BY 1, 2""").bindparams(bindparam("longest", type_=Interval()))  # noqa: S608 - fixed SQL, values are bound
+    out: dict[uuid.UUID, dict[uuid.UUID, int]] = {r.id: {} for r in found}
+    for ident, track, plays in db.execute(stmt, {
+        "user_id": sc.user_id, "longest": MAX_SESSION, "ids": [r.id for r in found],
+        "starts": [r.started_at for r in found], "ends": [r.ended_at for r in found],
+        "sources": [r.source_key for r in found], "clients": [r.client_key for r in found], **params,
+    }):  # fmt: skip
+        out[ident][track] = int(plays)
+    return out
+
+
+_LENGTH = "floor(extract(epoch FROM s.ended_at - s.started_at) * 1000)::bigint"
 _ADDED = ("length_ms", "plays", "listened_ms", "completed", "known_plays", "skipped", "known_outcome")
 
 
@@ -506,11 +547,10 @@ def _longer(row: SessionRow) -> tuple[int, int, float]:
 
 def _totals_sql(source: str, names: str) -> str:
     """One row: what the sessions ``s`` of ``source`` add up to, then the longest of them."""
-    length = "floor(extract(epoch FROM s.ended_at - s.started_at) * 1000)::bigint"
-    added = ", ".join(f"coalesce(sum({length if c == 'length_ms' else f's.{c}'}), 0)" for c in _ADDED)
+    added = ", ".join(f"coalesce(sum({_LENGTH if c == 'length_ms' else f's.{c}'}), 0)" for c in _ADDED)
     return f"""SELECT t.*, l.* FROM (SELECT count(*), {added} FROM {source} WHERE s.plays > 0) t
 LEFT JOIN (SELECT s.first_event_id, {", ".join(f"s.{c}" for c in _STORED)}, {names} FROM {source} WHERE s.plays > 0
-  ORDER BY {length} DESC, s.listened_ms DESC, s.started_at, s.first_event_id LIMIT 1) l ON true"""  # noqa: S608 - fixed SQL
+  ORDER BY {_LENGTH} DESC, s.listened_ms DESC, s.started_at, s.first_event_id LIMIT 1) l ON true"""  # noqa: S608 - fixed SQL
 
 
 def totals(
@@ -566,6 +606,11 @@ def _live(db: Session, sc: HistoryScope, gap: int, first: date, last: date) -> l
 def _row(session: _Built, gap: int) -> SessionRow:
     """A session put together in Python, as a row."""
     shown, truncated = _cut(session)
+    return row_of(shown, gap, truncated)
+
+
+def row_of(shown: Sequence[EventRow], gap: int, truncated: bool) -> SessionRow:
+    """The row of the session made of these plays, oldest first (:func:`events_of` gives them)."""
     start = shown[0]
     return SessionRow(
         start.id, start.local_day, start.started_at, max(_end(e) for e in shown), start.source_key, start.client_key,
