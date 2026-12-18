@@ -63,7 +63,7 @@ def _read(
     sc = scope.listening_scope(db, user, ensure=False)
     known = history.first_last(db, sc)
     found: dict[uuid.UUID, tuple[int, datetime | None]] = {}
-    for row in history.recordings(db, sc, *known) if known is not None else ():
+    for row in history.recordings(db, sc, *known, brief=True) if known is not None else ():
         if row.track_id is not None and row.plays:
             found[row.track_id] = (row.plays, row.last_at)
     if prefs.includes("statistics"):

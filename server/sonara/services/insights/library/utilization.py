@@ -42,6 +42,7 @@ from sonara.services.insights.library.checks import (
     Reader,
 )
 from sonara.services.insights.registry import Definition
+from sonara.services.timemachine import counting
 
 __all__ = ["CONVERSION_DAYS", "MIN_PEOPLE", "SUGGESTIONS", "elsewhere", "everybody", "own"]
 
@@ -194,7 +195,7 @@ def _downloads(reader: Reader, *, anybody: Any = None) -> dict[str, Any]:
     )  # fmt: skip
     first = (
         select(func.min(event.started_at))
-        .where(event.track_id == got.c.track_id, event.started_at >= got.c.at, event.counted.is_(True),
+        .where(event.track_id == got.c.track_id, event.started_at >= got.c.at, counting.is_play(event),
                event.origin.is_(None), *listeners)
         .scalar_subquery()
     )  # fmt: skip
@@ -236,7 +237,7 @@ class _Anybody:
         native = {i for i in people if _leaves_imports_out(db, i)}
         single = native | set(db.scalars(had))
         plain = [i for i in people if i not in single]
-        counts = [event.user_id.in_(single), event.counted.is_(True), event.track_id.is_not(None),
+        counts = [event.user_id.in_(single), counting.is_play(event), event.track_id.is_not(None),
                   or_(event.origin.is_(None), event.user_id.not_in(native)), private_sessions.exclude()]  # fmt: skip
         # somebody whose plays all stay out is nobody the numbers could hide among
         heard = set(db.scalars(select(event.user_id).where(*counts).distinct())) if single else set()

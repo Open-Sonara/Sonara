@@ -216,6 +216,20 @@ def test_two_people_and_one_who_only_played_in_private_are_two(db: Session, libr
     assert _everybody(db) == {"enough": False}
 
 
+def test_a_play_that_went_on_elsewhere_is_one_play(db: Session, library: h.Library) -> None:
+    """Dan began Beta 2 on one device and finished it on another, twice: two plays, not four."""
+    *_, dan = _people(db, library, "ana", "ben", "cleo", "dan")
+    private_session(db, dan, LONG_AGO - HOUR, LONG_AGO)  # so Dan is counted from single plays
+    for n in (1, 2):
+        begun = LATELY + n * HOUR
+        h.listen(db, dan, Listen(library["Beta 2"], begun, 60_000, more={"continued_by": f"rest-{n}"}),
+                 Listen(library["Beta 2"], begun + HOUR / 60, 100_000, more={"client_event_id": f"rest-{n}"}))  # fmt: skip
+    reader = Reader(db, now=NOW)
+    plays = utilization._Anybody(db).plays
+    counted = select(plays.c.plays).where(plays.c.track_id == library["Beta 2"].id)
+    assert reader.db.scalar(counted) == 2
+
+
 def test_imports_somebody_left_out_stay_out(db: Session, library: h.Library) -> None:
     *_, dan = _people(db, library, "ana", "ben", "cleo", "dan")
     source = h.make_source(db, dan)
