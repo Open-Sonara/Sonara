@@ -258,8 +258,8 @@ def test_a_request_that_runs_out_of_time_gives_what_it_has(
         dashboards.data(ctx_of(db, ana), row, ids=["b"])
         clock = SimpleNamespace(monotonic=iter([0.0, 100.0]).__next__)
         monkeypatch.setattr(widget_answers, "time", clock)
-        answer = widget_answers.answers(ctx_of(db, ana), dashboards._stored(row).widgets,
-                                        dashboards.frame_of(ctx_of(db, ana), dashboards._stored(row)), budget_s=1)  # fmt: skip
+        answer = widget_answers.answers(ctx_of(db, ana), dashboards.stored(row).widgets,
+                                        dashboards.frame_of(ctx_of(db, ana), dashboards.stored(row)), budget_s=1)  # fmt: skip
         monkeypatch.undo()
         assert [w["state"] for w in answer] == [
             "waiting",

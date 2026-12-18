@@ -7,13 +7,14 @@ from typing import Any
 
 import pytest
 
-from sonara.services.insights import dashboard_templates, registry, widgets
+from sonara.services.insights import dashboard_templates, registry, report_schedule, report_templates, widgets
 from sonara.services.insights.dashboard_templates import Slot
-from sonara.services.insights.query import InsightsQuery, datasets
+from sonara.services.insights.query import InsightsQuery, datasets, filters
 
 DASHBOARDS = [
     (t.key, slot) for t in dashboard_templates.TEMPLATES for _, slots in t.sections for slot in slots
 ]
+REPORTS = [(t.key, slot) for t in report_templates.TEMPLATES for slot in t.slots]
 
 
 def fits(slot: Slot, raw: dict[str, Any]) -> list[str]:
@@ -24,6 +25,7 @@ def fits(slot: Slot, raw: dict[str, Any]) -> list[str]:
         return []
     out = [f"no metric {m}" for m in asked.metrics if ds.metric(m) is None]
     out += [f"no dimension {d}" for d in asked.dimensions if ds.dimension(d) is None]
+    out += [f"no filter {f}" for f in filters.used_fields(asked.filters) if f not in ds.filter_fields()]
     return out or widgets.reasons(slot.type, asked, slot.options.get("metric"))
 
 
@@ -35,7 +37,17 @@ def test_the_seven_templates() -> None:
     assert len(DASHBOARDS) >= 45
 
 
-@pytest.mark.parametrize(("template", "slot"), DASHBOARDS, ids=lambda v: v if isinstance(v, str) else v.title)
+def test_the_six_example_reports() -> None:
+    assert [t.key for t in report_templates.TEMPLATES] == [
+        "nightcore_remote", "weekend_genres", "lossless_unheard", "video_bandwidth", "blend_artists", "provider_completion",
+    ]  # fmt: skip
+    for template in report_templates.TEMPLATES:
+        assert report_schedule.validate(dict(template.schedule)) == dict(template.schedule)
+
+
+@pytest.mark.parametrize(
+    ("template", "slot"), DASHBOARDS + REPORTS, ids=lambda v: v if isinstance(v, str) else v.title
+)
 def test_each_slot_has_something_that_fits(template: str, slot: Slot) -> None:
     """Once the data of a slot is registered, at least one of its questions is right. Wrong names show here, not as a widget
     that is silently missing."""

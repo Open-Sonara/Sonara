@@ -184,13 +184,15 @@ def put_preferences(body: PreferencesIn, db: DB, user: CurrentUser) -> Preferenc
     incoming = sound.keep_default_eq(prefs.preferences, body.preferences)  # older players can't drop the EQ
     incoming = quality_playback.keep_mode(prefs.preferences, incoming)  # nor the playback mode (Phase 36)
     prefs.preferences = {**{k: v for k, v in incoming.items() if k not in SERVER_MANAGED}, **kept}
-    if "timezone" in body.model_fields_set:
-        if body.timezone != prefs.timezone:
-            from sonara.services.timemachine import aggregates as timemachine_aggregates
+    if "timezone" in body.model_fields_set and body.timezone != prefs.timezone:
+        from sonara.services.insights import report_schedule
+        from sonara.services.timemachine import aggregates as timemachine_aggregates
 
-            # Phase 41: Time Machine's rollups are per local day: rebuild them in the new time zone
-            timemachine_aggregates.invalidate(db, user.id, everything=True)
+        # Phase 41: Time Machine's rollups are per local day: rebuild them in the new time zone
+        timemachine_aggregates.invalidate(db, user.id, everything=True)
         prefs.timezone = body.timezone
+        db.flush()
+        report_schedule.sync_person(db, user.id)  # Phase 43: scheduled reports run by the person's clock
     if "theme_id" in body.model_fields_set and body.theme_id != prefs.theme_id:
         # an unchanged choice is kept even if the theme was switched off since (clients may send the whole object)
         from sonara.services import themes

@@ -29,8 +29,6 @@ counterpart there compare both with one list.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -70,7 +68,6 @@ __all__ = [
     "get",
     "needs_of",
     "no_data",
-    "params_hash",
     "preset",
     "problems",
     "question",
@@ -290,7 +287,6 @@ Kind = Literal["stat", "line", "area", "bar", "stacked", "donut", "scatter", "hi
 WidgetId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")]
 Title = Annotated[str, Field(max_length=120)]
 MAX_TEXT = 4000
-MAX_PARAMS = 4096  # bytes of a module widget's parameters
 
 
 class Strict(BaseModel):
@@ -307,17 +303,11 @@ class Size(Strict):
 
 
 class ModuleOptions(Strict):
-    """Which part of which module a ``module`` widget shows, and what it was set to."""
+    """Which part of which module a ``module`` widget shows. What the person set it to is kept with their consent
+    (``insights_preferences``), not here."""
 
     module_id: str = Field(min_length=1, max_length=200)
     key: str = Field(min_length=1, max_length=64)
-    params: dict[str, Any] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def _small(self) -> ModuleOptions:
-        if len(json.dumps(self.params, ensure_ascii=False).encode()) > MAX_PARAMS:
-            raise ValueError("the settings of a module's widget may have 4 KB")
-        return self
 
 
 class Options(Strict):
@@ -702,15 +692,6 @@ def usable(ctx: Context, item: Preset) -> bool:
     except (Forbidden, ValidationFailed):
         return False
     return True
-
-
-def params_hash(params: Mapping[str, Any] | None) -> str:
-    """The key of a module's stored answer for these settings (``insights_extension_results.params_hash``; nothing set:
-    an empty text)."""
-    if not params:
-        return ""
-    text = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 # --- the foundation's ---------------------------------------------------------------------------------------------------

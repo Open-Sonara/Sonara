@@ -4,53 +4,40 @@ Each widget has an answer of its own (``state``):
 
 * ``ready``: ``result`` is what the query engine answered (``schemas.insights.InsightsResult``), or ``module`` what a
   module answered last, or it is a text.
-* ``waiting``: there was no time left in this request; ask again for these ``ids``.
+* ``waiting``: there was no time left in this request; ask again for these ``ids``. A module's widget waits for its
+  module (``module.job_id``).
 * ``failed``: ``error`` says why (``code``, ``message``), and the others are still there.
 
 :func:`answers` gives what is in the cache first and then counts for at most :data:`BUDGET_S` seconds, in the order of the
 page. A widget can be drawn another way than it was when it was saved only if its data changed: ``reasons`` says what
 doesn't fit. ``notes`` are sentences for the person, ``missing`` what its filters name that isn't in the library any more.
 
-**Modules.** Their widgets show the stored answer in ``insights_extension_results``; nobody is asked while a page waits.
-:func:`on_module_widget` registers what should happen when there is none or it is old (asking in a job).
+**Modules.** ``extensions.content`` says what a module answered for these days (a page never waits for one: it has the
+module asked in a job when that is due); while a report is made ``extensions.fetch`` asks it at once (``fetching``).
 """
 
 from __future__ import annotations
 
+import importlib
 import logging
 import time
-import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
-from sqlalchemy import or_, select
-
 from sonara.core.errors import Forbidden, RateLimited, SonaraError
-from sonara.models import InsightsExtensionResult, Module
 from sonara.services.insights import registry, widgets
 from sonara.services.insights.query import datasets, engine, refs
 from sonara.services.insights.query.context import Context
-from sonara.services.insights.query.schema import InsightsQuery
+from sonara.services.insights.query.schema import InsightsQuery, Period
 from sonara.services.insights.scope import as_person
 from sonara.services.insights.widgets import Frame, ModuleOptions, Widget
 
-__all__ = ["BUDGET_S", "answer", "answers", "module_answer", "on_module_widget"]
+__all__ = ["BUDGET_S", "answer", "answers"]
 
 log = logging.getLogger("sonara.insights")
 
 BUDGET_S = 12.0  # a page's widgets are counted for this long in one request
 NOT_COUNTED = "This couldn't be counted. Sonara's log has the details."
-
-ModuleAsked = Callable[[Context, ModuleOptions], None]
-_module_asked: list[ModuleAsked] = []
-
-
-def on_module_widget(fn: ModuleAsked) -> ModuleAsked:
-    """Decorator: ``fn(ctx, options)`` runs when a module's widget is shown and its stored answer is missing or old. It
-    queues a job; it never asks the module itself."""
-    if fn not in _module_asked:
-        _module_asked.append(fn)
-    return fn
 
 
 class _NotCached(Exception):
@@ -101,15 +88,18 @@ def _prepare(ctx: Context, widget: Widget, frame: Frame) -> tuple[dict[str, Any]
     return out, query
 
 
-def answer(ctx: Context, widget: Widget, frame: Frame, *, fresh: bool = False) -> dict[str, Any]:
+def answer(
+    ctx: Context, widget: Widget, frame: Frame, *, fresh: bool = False, fetching: bool = False
+) -> dict[str, Any]:
     """The answer of one widget (see the module). Nothing is raised for a question that can't be answered, except that
-    the person has asked too much (RateLimited)."""
+    the person has asked too much (RateLimited). ``fetching``: a module may be asked now; only in a job, with everything
+    committed."""
     out = _blank(widget)
     if widget.type == "text":
         return {**out, "state": "ready"}
     if widget.type == "module":
         assert widget.options.module is not None
-        return _module(ctx, out, widget.options.module)
+        return _module(ctx, out, widget.options.module, widget.period or frame.period, fetching)
     try:
         out, query = _prepare(ctx, widget, frame)
         out["result"] = engine.answer(ctx, query, fresh=fresh)
@@ -172,38 +162,35 @@ def answers(
 # --- what a module said -------------------------------------------------------------------------------------------------
 
 
-def module_answer(ctx: Context, asked: ModuleOptions) -> InsightsExtensionResult | None:
-    """The stored answer of a module for this person (or the same for everybody) with these settings."""
-    own: uuid.UUID = ctx.user_id
-    return ctx.db.scalars(
-        select(InsightsExtensionResult)
-        .where(
-            InsightsExtensionResult.module_id == asked.module_id,
-            InsightsExtensionResult.extension_key == asked.key,
-            InsightsExtensionResult.params_hash == widgets.params_hash(asked.params),
-            or_(InsightsExtensionResult.user_id == own, InsightsExtensionResult.user_id.is_(None)),
-        )
-        .order_by(InsightsExtensionResult.user_id.is_(None))
-        .limit(1)
-    ).first()
+_MODULE_STATES = {
+    "gone": ("module_gone", "The module this came from isn't installed any more, or no longer offers this."),
+    "off": ("module_off", "The module this comes from is turned off, or may not add to Insights."),
+    "not_allowed": ("module_not_allowed", "You haven't turned this part of the module on."),
+}
 
 
-def _module(ctx: Context, out: dict[str, Any], asked: ModuleOptions) -> dict[str, Any]:
-    module = ctx.db.get(Module, asked.module_id)
-    if module is None or module.status != "enabled":
-        return _failed(out, "module_gone", "The module this came from isn't installed or is turned off.")
+def _module(
+    ctx: Context, out: dict[str, Any], asked: ModuleOptions, period: Period, fetching: bool
+) -> dict[str, Any]:
     if ctx.via_key:
         refused = Forbidden("API keys can't read what modules answered.")
         return _failed(out, refused.code, refused.message)
-    row = module_answer(ctx, asked)
-    old = row is None or (row.expires_at is not None and row.expires_at <= ctx.now)
-    if old:
-        for fn in _module_asked:
-            fn(ctx, asked)
-    if row is None:
-        return _failed(out, "module_waiting", "The module hasn't answered yet.")
-    if row.data is None:
-        return _failed(out, "module_failed", registry.WARNINGS["module_failed"])
-    shown = {"module_id": asked.module_id, "name": module.name, "key": asked.key, "data": row.data,
-             "computed_at": row.computed_at.isoformat(), "stale": old}  # fmt: skip
-    return {**out, "state": "ready", "module": shown}
+    try:
+        # by name: what modules add to Insights is another builder's, and a server without it has no such widgets
+        extensions = importlib.import_module("sonara.services.insights.extensions")
+    except ImportError:
+        return _failed(out, *_MODULE_STATES["gone"])
+    try:
+        with as_person(ctx.db, ctx.user):
+            span = engine.span_for(ctx, None, period)
+        ask = extensions.fetch if fetching else extensions.content
+        found = ask(ctx.db, ctx.user, asked.module_id, asked.key, span.first, span.last)
+    except SonaraError as exc:
+        return _failed(out, exc.code, exc.message, exc.details)
+    status = found["status"]
+    if status == "ready":
+        return {**out, "state": "ready", "module": found}
+    if status == "waiting" and not fetching:
+        return {**out, "state": "waiting", "module": found}
+    code, message = _MODULE_STATES.get(status, ("module_failed", registry.WARNINGS["module_failed"]))
+    return _failed(out, code, message)

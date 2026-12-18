@@ -217,8 +217,11 @@ def next_run(task: ScheduledTask, after: datetime) -> datetime:
 
 # Rows whose next run isn't ``interval_seconds``/``cron`` (Phase 40): task name → "module:function" taking
 # (db, row, now) and returning (next run, start it now). Sonara Vault's policies run on Flow schedules in their own
-# time zone with jitter, and may skip a due run (overlap, catch-up off, recovery mode).
-NEXT_RUN_RULES: dict[str, str] = {"vault.policy": "sonara.services.vault.policies_schedule:claim"}
+# time zone with jitter, and may skip a due run (overlap, catch-up off, recovery mode). Insights reports likewise.
+NEXT_RUN_RULES: dict[str, str] = {
+    "vault.policy": "sonara.services.vault.policies_schedule:claim",
+    "insights.report": "sonara.services.insights.report_schedule:claim",
+}
 _rules: dict[str, Callable[[Session, ScheduledTask, datetime], tuple[datetime, bool]]] = {}
 
 

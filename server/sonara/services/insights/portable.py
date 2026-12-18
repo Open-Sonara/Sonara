@@ -225,20 +225,7 @@ def pack(ctx: Context, config: Mapping[str, Any]) -> Packed:
             if isinstance(value, list)
             else token(value, kind, widget, leaf)
         )
-    for widget in _widgets(out.config):
-        _pack_params(widget, out)
     return out
-
-
-def _pack_params(widget: dict[str, Any], out: Packed) -> None:
-    """What a module's widget was set to stays, except for ids."""
-    module = (widget.get("options") or {}).get("module")
-    if not isinstance(module, dict) or not isinstance(module.get("params"), dict):
-        return
-    for key, value in list(module["params"].items()):
-        if _UUID.search(str(value)):
-            del module["params"][key]
-            out.left_out.append({**_called(widget), "field": key, "kind": None})
 
 
 def _pack_periods(ctx: Context, out: Packed) -> None:

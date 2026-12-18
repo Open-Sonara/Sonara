@@ -68,6 +68,7 @@ __all__ = [
     "read_config",
     "search",
     "set_default",
+    "stored",
     "templates",
     "update_dashboard",
 ]
@@ -151,7 +152,7 @@ def needs_of(config: Config) -> Needs:
     return widgets.needs_of(config.widgets, config.filters)
 
 
-def _stored(row: InsightsDashboard) -> Config:
+def stored(row: InsightsDashboard) -> Config:
     """What is stored, as far as it can still be read (a kind of widget from a newer version is left out)."""
     raw = row.config or {}
     sections = []
@@ -188,7 +189,7 @@ def listing(db: Session, user: User) -> list[InsightsDashboard]:
 
 def summary(row: InsightsDashboard) -> dict[str, Any]:
     """A dashboard in a list."""
-    config = _stored(row)
+    config = stored(row)
     needs = needs_of(config)
     return {"id": row.id, "name": row.name, "description": row.description, "icon": row.icon, "position": row.position,
             "is_default": row.is_default, "template_key": row.template_key, "version": row.version,
@@ -199,7 +200,7 @@ def summary(row: InsightsDashboard) -> dict[str, Any]:
 def out(ctx: Context, row: InsightsDashboard) -> dict[str, Any]:
     """A dashboard to show or edit: its definition, the names of everything its filters name, and what of that isn't there
     any more. ``titles``: what its widgets are called when they have no title of their own."""
-    config = _stored(row)
+    config = stored(row)
     names, gone = describe(ctx, config.widgets, config.filters)
     return {**summary(row), "config": config.dump(), "labels": names, "missing": gone,
             "titles": {w.id: widgets.title_of(w) for w in config.widgets}, "origin": row.origin}  # fmt: skip
@@ -230,7 +231,7 @@ def describe(
 
 def data(ctx: Context, row: InsightsDashboard, **asked: Any) -> dict[str, Any]:
     """What its widgets show now (``widget_answers.answers``; for what can be asked differently see :func:`preview`)."""
-    return {**_answered(ctx, _stored(row), **asked), "dashboard_id": row.id, "version": row.version}
+    return {**_answered(ctx, stored(row), **asked), "dashboard_id": row.id, "version": row.version}
 
 
 def preview(ctx: Context, raw: Any, **asked: Any) -> dict[str, Any]:
@@ -371,7 +372,7 @@ def update_dashboard(
         row.icon = _icon(icon)
     if config is not None:
         read = read_config(config)
-        _check(ctx, read, _stored(row))
+        _check(ctx, read, stored(row))
         row.config = read.dump()
     row.version += 1
     db.flush()
@@ -414,7 +415,7 @@ def duplicate(ctx: Context, dashboard_id: uuid.UUID, name: str | None = None) ->
     """A copy to change. Nothing in it is checked again."""
     row = get(ctx.db, ctx.user, dashboard_id)
     called = _name(name) if name else f"{row.name[: NAME_MAX - 7]} (copy)"
-    return _add(ctx, name=called, description=row.description, icon=row.icon, config=_stored(row),
+    return _add(ctx, name=called, description=row.description, icon=row.icon, config=stored(row),
                 template_key=row.template_key, origin=row.origin)  # fmt: skip
 
 
@@ -464,7 +465,7 @@ def from_template(
 def export_file(ctx: Context, dashboard_id: uuid.UUID) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The dashboard as a file for another person or server, and what stays here (``portable.pack``)."""
     row = get(ctx.db, ctx.user, dashboard_id)
-    packed = portable.pack(ctx, _stored(row).dump())
+    packed = portable.pack(ctx, stored(row).dump())
     made = {"format": portable.FORMAT, "format_version": portable.FORMAT_VERSION, "kind": "dashboard", "name": row.name,
             "description": row.description, "icon": row.icon, "config": packed.config, "entities": packed.entities,
             "min_sonara": __version__}  # fmt: skip

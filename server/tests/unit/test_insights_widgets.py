@@ -138,16 +138,12 @@ def test_what_is_wrong_is_said_in_its_place(raw: dict[str, Any], place: str) -> 
     assert list(_fields(**raw)) == [place]
 
 
-def test_module_settings_are_small_and_their_key_does_not_depend_on_the_order() -> None:
+def test_a_modules_widget_says_only_which_one_it_is() -> None:
+    """What a person set it to is kept with their consent."""
+    found = widgets.read({"type": "module", "options": {"module": {"module_id": "a", "key": "b"}}})
+    assert found.options.module is not None and found.options.module.key == "b"
     with pytest.raises(ValidationFailed):
-        widgets.read(
-            {
-                "type": "module",
-                "options": {"module": {"module_id": "a", "key": "b", "params": {"x": "y" * 5000}}},
-            }
-        )
-    assert widgets.params_hash({"a": 1, "b": 2}) == widgets.params_hash({"b": 2, "a": 1}) != ""
-    assert widgets.params_hash({}) == widgets.params_hash(None) == ""
+        widgets.read({"type": "module", "options": {"module": {"module_id": "a", "key": "b", "params": {}}}})
 
 
 # --- on a page ----------------------------------------------------------------------------------------------------------

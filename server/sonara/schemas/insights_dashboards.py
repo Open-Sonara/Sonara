@@ -45,7 +45,8 @@ class WidgetPresetList(Schema):
 
 class WidgetError(Schema):
     """Why a widget shows nothing: ``code`` as of any error of the API (``forbidden``, ``validation_error``,
-    ``query_too_heavy`` with ``details.can_queue``…), or ``module_gone``, ``module_waiting``, ``module_failed``."""
+    ``query_too_heavy`` with ``details.can_queue``…), or ``module_gone``, ``module_off``, ``module_not_allowed`` (the
+    person hasn't turned it on), ``module_failed``."""
 
     code: str
     message: str
@@ -62,19 +63,32 @@ class WidgetMissing(Schema):
     id: str
 
 
-class ModuleData(Schema):
-    """What a module answered last."""
+class ModuleContent(Schema):
+    """What a module answered for these days. ``blocks``: as in a module's own pages (``docs/API.md``, "Modules"), and
+    ``{type: "chart", chart, title, result}`` with an answer like the query engine's. ``stale``: an older answer; a new one
+    is on its way."""
+
+    model_config = ConfigDict(extra="ignore")
 
     module_id: str
-    name: str
+    module_name: str | None
     key: str
-    data: dict[str, Any]
-    computed_at: str
+    kind: str | None
+    label: str | None
+    status: str
+    title: str | None
+    blocks: list[dict[str, Any]]
+    from_: str = Field(alias="from")
+    to: str
+    computed_at: UTCDateTime | None
     stale: bool
+    warning: dict[str, Any] | None
+    job_id: uuid.UUID | None
 
 
 class WidgetAnswer(Schema):
-    """What a widget shows. ``state`` ``waiting``: there was no time left; ask again for it. ``query``: the complete
+    """What a widget shows. ``state`` ``waiting``: there was no time left; ask again for it (with a ``module``: once the
+    job ``module.job_id`` is done). ``query``: the complete
     question, with the page's period, comparison and filters in it (it opens in the builder as it is). ``reasons``: why the answer
     can't be drawn the way the widget says, though it could when it was saved: show a table. ``notes``: sentences to
     show with it."""
@@ -85,7 +99,7 @@ class WidgetAnswer(Schema):
     state: Literal["ready", "waiting", "failed"]
     query: dict[str, Any] | None
     result: InsightsResult | None
-    module: ModuleData | None
+    module: ModuleContent | None
     error: WidgetError | None
     notes: list[str]
     missing: list[WidgetMissing]
