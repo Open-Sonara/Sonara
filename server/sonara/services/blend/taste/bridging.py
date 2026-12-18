@@ -10,6 +10,10 @@ Two genres are **opposites** when some participants play much of the first and h
 other way round. A genre belongs to two families when its name says so (industrial metal, electronic rock) or when it is
 below one and named after the other.
 
+**Artists like others** come from the library alone (genres, moods, credits). A playlist asks about many artists at once
+(:func:`similar_to_each`): every query is made once for all of them, and the answers are kept in the worker's memory for
+an hour at most, by artist, until the library changes (spec 57.38). Nothing about who asked is kept.
+
 Everything here is about the whole library: call it from a job, or inside ``analysis.whole_library``, never in someone's
 restricted session (BT1). Callers filter for the person asking.
 """
@@ -17,6 +21,8 @@ restricted session (BT1). Callers filter for the person asking.
 from __future__ import annotations
 
 import re
+import threading
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -34,13 +40,16 @@ from sonara.models import (
     Artist,
     CompositionGenre,
     Genre,
+    MetadataLock,
     RecordingArtistCredit,
     RecordingRelationship,
+    RecordingVersionAssignment,
     Track,
     TrackArtist,
     TrackGenre,
+    TrackMood,
 )
-from sonara.services import statistics
+from sonara.services import restrictions, statistics
 from sonara.services.blend import config
 from sonara.services.blend.taste.build import Catalog, Known
 from sonara.services.blend.taste.document import MemberTaste
@@ -48,7 +57,15 @@ from sonara.services.blend.taste.fit import Fit, alike
 from sonara.services.metadata import categories
 from sonara.services.metadata.genres import genre_key
 
-__all__ = ["ENJOYED", "MIN_CONFIDENCE", "Bridge", "bridges", "similar_artists"]
+__all__ = [
+    "ENJOYED",
+    "MIN_CONFIDENCE",
+    "Bridge",
+    "bridges",
+    "library_stamp",
+    "similar_artists",
+    "similar_to_each",
+]
 
 MIN_CONFIDENCE = 0.5  # 50 plays or 10 likes: below that nobody's taste is "different"
 ENJOYED = 0.25  # an affinity from here on counts as liking it
@@ -517,6 +534,8 @@ def bridges(
 SEED_GENRES = 12
 CLOSER = 250  # artists looked at more closely
 MOOD_TRACKS = 8  # per artist
+KEPT_S = 3600  # how long :func:`similar_to_each` keeps an answer, unless the library changes first
+KEPT_MOST = 20_000  # answers kept per process
 
 
 def similar_artists(
@@ -524,143 +543,331 @@ def similar_artists(
 ) -> dict[uuid.UUID, float]:
     """Artists of the library like these, 0 to 1 (strongest first), from genres, moods and credits: shared tracks, remixes
     and covers of each other. Never from anyone's listening. The artists asked about aren't in it."""
-    seeds = set(artist_ids)
+    seeds = frozenset(artist_ids)
     if not seeds or limit < 1:
         return {}
-    t, tg, artist = Track.__table__, TrackGenre.__table__, Artist.__table__
-    here = (t.c.available.is_(True), t.c.deleted_at.is_(None))
-    catalog = catalog if catalog is not None else Catalog(db)
+    return _Alike(db, catalog).answers([seeds], limit)[seeds]
 
-    everyone = statistics.credited_artists()
-    own = select(everyone.c.track_id).where(in_values(everyone.c.artist_id, list(seeds)))
-    seed_tracks = set(db.scalars(select(t.c.id).where(t.c.id.in_(own), *here)))
-    if not seed_tracks:
-        return {}
-    facts = catalog.tracks(list(seed_tracks)[:5000])
-    genres: dict[str, float] = defaultdict(float)
-    moods: dict[str, float] = defaultdict(float)
-    for known in facts.values():
-        for g in known.subgenres or known.genres:
-            genres[g] += 1.0 / len(known.subgenres or known.genres)
-        for m in known.moods:
-            moods[m] += 1.0 / len(known.moods)
 
-    linked = _credited_together(db, seeds, seed_tracks)
-    shares: dict[uuid.UUID, dict[str, float]] = defaultdict(dict)
-    counts: dict[uuid.UUID, int] = {}
-    weights: dict[str, float] = {}
-    if genres:
-        # a genre half the library has says little about who is like whom
-        spread: dict[uuid.UUID, int] = dict(
-            db.execute(
-                select(tg.c.genre_id, func.count(tg.c.track_id.distinct()))
-                .where(in_values(tg.c.genre_id, _uuids(genres)))
-                .group_by(tg.c.genre_id)
-            ).all()
-        )
-        total = db.scalar(select(func.count()).select_from(t).where(*here)) or 1
-        weights = {g: n * log(1 + total / max(1, spread.get(uuid.UUID(g), 1))) for g, n in genres.items()}
-        weights = dict(sorted(weights.items(), key=lambda r: (-r[1], r[0]))[:SEED_GENRES])
-        ids = _uuids(weights)
-        scope = select(tg.c.track_id).join(t, t.c.id == tg.c.track_id).where(tg.c.genre_id.in_(ids), *here)
-        effective = statistics.effective_genres(scope)
-        credited = statistics.credited_artists(scope)
-        tracks = func.count(effective.c.track_id.distinct())
-        for artist_id, genre_id, n in db.execute(
-            select(credited.c.artist_id, effective.c.genre_id, tracks)
-            .join(effective, effective.c.track_id == credited.c.track_id)
-            .where(effective.c.genre_id.in_(ids))
-            .group_by(credited.c.artist_id, effective.c.genre_id)
+def similar_to_each(
+    db: Session, artist_ids: Iterable[uuid.UUID], *, limit: int = 50
+) -> dict[uuid.UUID, dict[uuid.UUID, float]]:
+    """:func:`similar_artists` of each of these artists on its own: the same answers, with every query made once for all of
+    them, and kept in this process for a while (:class:`_Kept`), so a playlist's search for discoveries, its plan and the
+    next jobs ask the library only once. In someone's restricted session nothing is kept or taken from what is."""
+    wanted = list(dict.fromkeys(artist_ids))
+    if not wanted or limit < 1:
+        return {a: {} for a in wanted}
+    if restrictions.current(db) is not None:
+        found = _Alike(db, None).answers([frozenset((a,)) for a in wanted], limit)
+        return {a: found[frozenset((a,))] for a in wanted}
+    stamp = library_stamp(db)
+    kept = _KEPT.get(stamp, [(a, limit) for a in wanted])
+    missing = [a for a in wanted if (a, limit) not in kept]
+    if missing:
+        found = _Alike(db, None).answers([frozenset((a,)) for a in missing], limit)
+        new = {(a, limit): found[frozenset((a,))] for a in missing}
+        _KEPT.put(stamp, new)
+        kept.update(new)
+    return {a: dict(kept[(a, limit)]) for a in wanted}
+
+
+def library_stamp(db: Session) -> tuple[Any, ...]:
+    """What changes when the answer of :func:`similar_artists` may: how many rows the tables it reads have, and when the
+    latest of them was written. Tracks added, removed or edited, artists and genres merged (one of them goes), renamed
+    or moved, and changes to genres, moods, credits, versions and links of recordings."""
+    t = Track.__table__
+    parts: list[Any] = [
+        select(func.count()).select_from(t).where(t.c.available.is_(True), t.c.deleted_at.is_(None)),
+        select(func.max(t.c.updated_at)),
+    ]
+    for model, column in (
+        (Artist, "updated_at"), (Genre, "updated_at"), (TrackGenre, "created_at"), (TrackArtist, None),
+        (RecordingArtistCredit, "created_at"), (RecordingRelationship, "updated_at"), (TrackMood, "created_at"),
+        (RecordingVersionAssignment, "updated_at"), (MetadataLock, None),
+    ):  # fmt: skip
+        table = model.__table__
+        parts.append(select(func.count()).select_from(table))
+        if column is not None:
+            parts.append(select(func.max(table.c[column])))
+    return tuple(db.execute(select(*(p.scalar_subquery() for p in parts))).one())
+
+
+class _Kept:
+    """What :func:`similar_to_each` found, in this process's memory: ``(artist, limit) → {artist like it: likeness}``. Only
+    what the library says (genres, moods, credits): nothing about who asked, for which Blend, or what anyone plays.
+    Everything goes when :func:`library_stamp` changes, an answer after ``KEPT_S``, the oldest beyond ``KEPT_MOST``. It
+    needs no Redis: each worker process keeps its own."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stamp: tuple[Any, ...] | None = None
+        self._answers: dict[tuple[uuid.UUID, int], tuple[float, dict[uuid.UUID, float]]] = {}
+
+    def get(
+        self, stamp: tuple[Any, ...], keys: Iterable[tuple[uuid.UUID, int]]
+    ) -> dict[tuple[uuid.UUID, int], dict[uuid.UUID, float]]:
+        now = time.monotonic()
+        with self._lock:
+            if stamp != self._stamp:
+                self._stamp, self._answers = stamp, {}
+            out = {}
+            for key in keys:
+                kept = self._answers.get(key)
+                if kept is not None and now - kept[0] < KEPT_S:
+                    out[key] = kept[1]
+            return out
+
+    def put(
+        self, stamp: tuple[Any, ...], answers: Mapping[tuple[uuid.UUID, int], dict[uuid.UUID, float]]
+    ) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if stamp != self._stamp:
+                self._stamp, self._answers = stamp, {}
+            for key, answer in answers.items():
+                self._answers.pop(key, None)
+                self._answers[key] = (now, dict(answer))
+            while len(self._answers) > KEPT_MOST:
+                self._answers.pop(next(iter(self._answers)))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._stamp, self._answers = None, {}
+
+    def __len__(self) -> int:
+        return len(self._answers)
+
+
+_KEPT = _Kept()
+
+
+class _Alike:
+    """:func:`similar_artists` for several groups of seed artists at once: each query made once for all of them, every
+    group's answer the same as if it were asked alone."""
+
+    def __init__(self, db: Session, catalog: Catalog | None) -> None:
+        self.db = db
+        self.catalog = catalog if catalog is not None else Catalog(db)
+
+    def answers(
+        self, groups: Sequence[frozenset[uuid.UUID]], limit: int
+    ) -> dict[frozenset[uuid.UUID], dict[uuid.UUID, float]]:
+        db, catalog = self.db, self.catalog
+        out: dict[frozenset[uuid.UUID], dict[uuid.UUID, float]] = {g: {} for g in groups}
+        t, tg, artist = Track.__table__, TrackGenre.__table__, Artist.__table__
+        here = (t.c.available.is_(True), t.c.deleted_at.is_(None))
+
+        everyone = statistics.credited_artists()
+        seeds = list({a for g in out for a in g})
+        of_seed: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        for artist_id, track_id in db.execute(
+            select(everyone.c.artist_id, t.c.id)
+            .join(t, t.c.id == everyone.c.track_id)
+            .where(in_values(everyone.c.artist_id, seeds), *here)
         ):
-            shares[artist_id][str(genre_id)] = float(n)
-    rough = {a: sum(weights[g] * min(n, 5.0) for g, n in found.items()) for a, found in shares.items()}
-    for a, by in linked.items():
-        rough[a] = rough.get(a, 0.0) + 100 * by
-    named = set(
-        db.scalars(
-            select(artist.c.id).where(in_values(artist.c.id, list(rough)), func.lower(artist.c.name).in_(NOT_ARTISTS))
-        )
-    ) if rough else set()  # fmt: skip
-    closest = sorted((a for a in rough if a not in seeds and a not in named), key=lambda a: (-rough[a], str(a)))[
-        : max(CLOSER, limit * 2)
-    ]  # fmt: skip
-    if not closest:
-        return {}
-    credited = statistics.credited_artists()
-    theirs: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
-    place = func.row_number().over(
-        partition_by=credited.c.artist_id, order_by=func.md5(cast(credited.c.track_id, Text))
-    )
-    many = func.count().over(partition_by=credited.c.artist_id)
-    ranked = (
-        select(credited.c.artist_id, credited.c.track_id, place.label("place"), many.label("many"))
-        .join(t, t.c.id == credited.c.track_id)
-        .where(in_values(credited.c.artist_id, closest), *here)
-        .subquery()
-    )
-    for artist_id, track_id, _, n in db.execute(select(ranked).where(ranked.c.place <= MOOD_TRACKS)):
-        theirs[artist_id].append(track_id)
-        counts[artist_id] = int(n)
-    by_track = categories.effective_moods(db, [i for ids in theirs.values() for i in ids]) if moods else {}
+            of_seed[artist_id].append(track_id)
+        seed_tracks = {g: {i for a in g for i in of_seed.get(a, ())} for g in out}
+        groups = [g for g in out if seed_tracks[g]]
+        if not groups:
+            return out
+        read = {g: list(seed_tracks[g])[:5000] for g in groups}
+        catalog.tracks(i for g in groups for i in read[g])
+        genres: dict[frozenset[uuid.UUID], dict[str, float]] = {}
+        moods: dict[frozenset[uuid.UUID], dict[str, float]] = {}
+        for g in groups:
+            genres[g], moods[g] = defaultdict(float), defaultdict(float)
+            for known in catalog.tracks(read[g]).values():
+                for x in known.subgenres or known.genres:
+                    genres[g][x] += 1.0 / len(known.subgenres or known.genres)
+                for m in known.moods:
+                    moods[g][m] += 1.0 / len(known.moods)
+        linked = _credited_together(db, {g: seed_tracks[g] for g in groups})
 
-    out: dict[uuid.UUID, float] = {}
-    mood_total = sum(moods.values())
-    for a in closest:
-        parts: list[tuple[float, float]] = []
-        if weights:
-            n = max(counts.get(a, 0), 1)
-            found = shares.get(a, {})
-            # of the seeds' genres, how many this artist has, and of this artist's tracks, how many are in them
-            covered = sum(weights[g] for g in found) / sum(weights.values())
-            inside = min(1.0, sum(found.values()) / n)
-            parts.append((0.75, sqrt(covered * inside)))
-        if moods:
-            mine: dict[str, float] = defaultdict(float)
-            for track_id in theirs.get(a, ()):
-                slugs = [s for m in by_track.get(track_id, ()) if (s := catalog.mood(m)) is not None]
-                for s in slugs:
-                    mine[s] += 1.0 / len(slugs)
-            if mine:
-                n_mine = sum(mine.values())
-                parts.append(
-                    (0.25, sum(min(mine[s] / n_mine, moods[s] / mood_total) for s in mine if s in moods))
-                )
-        like = sum(w * s for w, s in parts) / sum(w for w, _ in parts) if parts else 0.0
-        like = 1 - (1 - like) * (1 - linked.get(a, 0.0))
-        if like >= 0.1:
-            out[a] = round(like, 4)
-    return dict(sorted(out.items(), key=lambda r: (-r[1], str(r[0])))[:limit])
+        # a genre half the library has says little about who is like whom
+        weights: dict[frozenset[uuid.UUID], dict[str, float]] = {g: {} for g in groups}
+        asked = _uuids({x for g in groups for x in genres[g]})
+        if asked:
+            spread: dict[uuid.UUID, int] = dict(
+                db.execute(
+                    select(tg.c.genre_id, func.count(tg.c.track_id.distinct()))
+                    .where(in_values(tg.c.genre_id, asked))
+                    .group_by(tg.c.genre_id)
+                ).all()
+            )
+            total = db.scalar(select(func.count()).select_from(t).where(*here)) or 1
+            for g in groups:
+                found = {
+                    x: n * log(1 + total / max(1, spread.get(uuid.UUID(x), 1))) for x, n in genres[g].items()
+                }
+                weights[g] = dict(sorted(found.items(), key=lambda r: (-r[1], r[0]))[:SEED_GENRES])
+        # how many tracks each artist has in each of those genres (a track's effective genres are among its own, so
+        # for every genre counted here it is in the scope of each group that asks for that genre)
+        in_genre: dict[str, list[tuple[uuid.UUID, float]]] = defaultdict(list)
+        chosen = _uuids({x for g in groups for x in weights[g]})
+        if chosen:
+            scope = (
+                select(tg.c.track_id)
+                .join(t, t.c.id == tg.c.track_id)
+                .where(in_values(tg.c.genre_id, chosen), *here)
+            )
+            effective = statistics.effective_genres(scope)
+            credited = statistics.credited_artists(scope)
+            tracks = func.count(effective.c.track_id.distinct())
+            for artist_id, genre_id, n in db.execute(
+                select(credited.c.artist_id, effective.c.genre_id, tracks)
+                .join(effective, effective.c.track_id == credited.c.track_id)
+                .where(in_values(effective.c.genre_id, chosen))
+                .group_by(credited.c.artist_id, effective.c.genre_id)
+            ):
+                in_genre[str(genre_id)].append((artist_id, float(n)))
+        named = set(db.scalars(select(artist.c.id).where(func.lower(artist.c.name).in_(NOT_ARTISTS))))
+
+        shares: dict[frozenset[uuid.UUID], dict[uuid.UUID, dict[str, float]]] = {}
+        closest: dict[frozenset[uuid.UUID], list[uuid.UUID]] = {}
+        for g in groups:
+            shares[g] = defaultdict(dict)
+            for x in weights[g]:
+                for artist_id, n in in_genre.get(x, ()):
+                    shares[g][artist_id][x] = n
+            rough = {
+                a: sum(weights[g][x] * min(n, 5.0) for x, n in found.items())
+                for a, found in shares[g].items()
+            }
+            for a, by in linked[g].items():
+                rough[a] = rough.get(a, 0.0) + 100 * by
+            others = [a for a in rough if a not in g and a not in named]
+            closest[g] = sorted(others, key=lambda a: (-rough[a], str(a)))[: max(CLOSER, limit * 2)]
+        looked_at = list({a for g in groups for a in closest[g]})
+        if not looked_at:
+            return out
+        credited = statistics.credited_artists()
+        theirs: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        counts: dict[uuid.UUID, int] = {}
+        place = func.row_number().over(
+            partition_by=credited.c.artist_id, order_by=func.md5(cast(credited.c.track_id, Text))
+        )
+        many = func.count().over(partition_by=credited.c.artist_id)
+        ranked = (
+            select(credited.c.artist_id, credited.c.track_id, place.label("place"), many.label("many"))
+            .join(t, t.c.id == credited.c.track_id)
+            .where(in_values(credited.c.artist_id, looked_at), *here)
+            .subquery()
+        )
+        for artist_id, track_id, _, n in db.execute(select(ranked).where(ranked.c.place <= MOOD_TRACKS)):
+            theirs[artist_id].append(track_id)
+            counts[artist_id] = int(n)
+        mooded = {a for g in groups if moods[g] for a in closest[g]}
+        by_track = (
+            categories.effective_moods(db, [i for a in theirs if a in mooded for i in theirs[a]])
+            if mooded
+            else {}
+        )
+
+        for g in groups:
+            out[g] = self._likeness(
+                closest[g], weights[g], shares[g], counts, moods[g], theirs, by_track, linked[g], limit
+            )
+        return out
+
+    def _likeness(
+        self, closest: Sequence[uuid.UUID], weights: Mapping[str, float], shares: Mapping[uuid.UUID, Mapping[str, float]],
+        counts: Mapping[uuid.UUID, int], moods: Mapping[str, float], theirs: Mapping[uuid.UUID, Sequence[uuid.UUID]],
+        by_track: Mapping[uuid.UUID, Sequence[uuid.UUID]], linked: Mapping[uuid.UUID, float], limit: int,
+    ) -> dict[uuid.UUID, float]:  # fmt: skip
+        out: dict[uuid.UUID, float] = {}
+        mood_total = sum(moods.values())
+        for a in closest:
+            parts: list[tuple[float, float]] = []
+            if weights:
+                n = max(counts.get(a, 0), 1)
+                found = shares.get(a, {})
+                # of the seeds' genres, how many this artist has, and of this artist's tracks, how many are in them
+                covered = sum(weights[g] for g in found) / sum(weights.values())
+                inside = min(1.0, sum(found.values()) / n)
+                parts.append((0.75, sqrt(covered * inside)))
+            if moods:
+                mine: dict[str, float] = defaultdict(float)
+                for track_id in theirs.get(a, ()):
+                    slugs = [s for m in by_track.get(track_id, ()) if (s := self.catalog.mood(m)) is not None]
+                    for s in slugs:
+                        mine[s] += 1.0 / len(slugs)
+                if mine:
+                    n_mine = sum(mine.values())
+                    parts.append(
+                        (0.25, sum(min(mine[s] / n_mine, moods[s] / mood_total) for s in mine if s in moods))
+                    )
+            like = sum(w * s for w, s in parts) / sum(w for w, _ in parts) if parts else 0.0
+            like = 1 - (1 - like) * (1 - linked.get(a, 0.0))
+            if like >= 0.1:
+                out[a] = round(like, 4)
+        return dict(sorted(out.items(), key=lambda r: (-r[1], str(r[0])))[:limit])
 
 
 def _credited_together(
-    db: Session, seeds: set[uuid.UUID], seed_tracks: set[uuid.UUID]
-) -> dict[uuid.UUID, float]:
-    """Who worked with these artists: 0.5 for a track together or a remix, 0.35 for a cover (confirmed links)."""
+    db: Session, tracks: Mapping[frozenset[uuid.UUID], set[uuid.UUID]]
+) -> dict[frozenset[uuid.UUID], dict[uuid.UUID, float]]:
+    """Who worked with each group of artists (``tracks``: their tracks): 0.5 for a track together or a remix of theirs,
+    0.4 for a track they remixed or that names them as its original artist, 0.35 for another recording of one of their
+    songs (confirmed links)."""
     link, credit, r = (m.__table__ for m in (TrackArtist, RecordingArtistCredit, RecordingRelationship))
-    out: dict[uuid.UUID, float] = {}
-    mine, tracks = list(seeds), list(seed_tracks)
+    every_track = list({i for ids in tracks.values() for i in ids})
+    seeds = list({a for g in tracks for a in g})
+    recorded = (r.c.kind == "recording_of", r.c.status == "confirmed")
 
-    def add(ids: Iterable[uuid.UUID | None], by: float) -> None:
-        for i in ids:
-            if i is not None and i not in seeds:
-                out[i] = max(out.get(i, 0.0), by)
-
-    add(db.scalars(select(link.c.artist_id).where(in_values(link.c.track_id, tracks),
-                                                  link.c.role.in_(statistics.ARTIST_ROLES)).distinct()), 0.5)  # fmt: skip
-    add(db.scalars(select(credit.c.artist_id).where(in_values(credit.c.track_id, tracks),
-                                                    credit.c.role == "remixer").distinct()), 0.5)  # fmt: skip
-    theirs = select(credit.c.track_id).where(
-        in_values(credit.c.artist_id, mine), credit.c.role.in_(("remixer", "original_artist"))
-    )
-    by_them = statistics.credited_artists(theirs)
-    add(db.scalars(select(by_them.c.artist_id).distinct()), 0.4)
-    songs = select(r.c.composition_id).where(
-        in_values(r.c.track_id, tracks), r.c.kind == "recording_of", r.c.status == "confirmed"
-    )
-    others = statistics.credited_artists(
-        select(r.c.track_id).where(
-            r.c.composition_id.in_(songs), r.c.kind == "recording_of", r.c.status == "confirmed"
+    # track → who else is credited on it, or remixed it
+    together: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for track_id, artist_id in db.execute(
+        select(link.c.track_id, link.c.artist_id)
+        .where(in_values(link.c.track_id, every_track), link.c.role.in_(statistics.ARTIST_ROLES))
+        .union(
+            select(credit.c.track_id, credit.c.artist_id).where(
+                in_values(credit.c.track_id, every_track), credit.c.role == "remixer"
+            )
         )
+    ):
+        together[track_id].add(artist_id)
+    # artist → tracks they remixed or that name them as their original artist
+    did: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    theirs = select(credit.c.artist_id, credit.c.track_id).where(
+        in_values(credit.c.artist_id, seeds), credit.c.role.in_(("remixer", "original_artist"))
     )
-    add(db.scalars(select(others.c.artist_id).distinct()), 0.35)
+    for artist_id, track_id in db.execute(theirs):
+        did[artist_id].add(track_id)
+    by: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)  # track → whose it is
+    if did:
+        by_them = statistics.credited_artists(select(theirs.subquery().c.track_id))
+        for track_id, artist_id in db.execute(select(by_them.c.track_id, by_them.c.artist_id).distinct()):
+            by[track_id].add(artist_id)
+    songs: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)  # track → the songs it's a recording of
+    for track_id, song in db.execute(
+        select(r.c.track_id, r.c.composition_id).where(in_values(r.c.track_id, every_track), *recorded)
+    ):
+        songs[track_id].add(song)
+    versions: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)  # song → its recordings
+    performers: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)  # recording → who it's by
+    every_song = list({s for found in songs.values() for s in found})
+    if every_song:
+        of_songs = select(r.c.composition_id, r.c.track_id).where(
+            in_values(r.c.composition_id, every_song), *recorded
+        )
+        for song, track_id in db.execute(of_songs):
+            versions[song].add(track_id)
+        others = statistics.credited_artists(select(of_songs.subquery().c.track_id))
+        for track_id, artist_id in db.execute(select(others.c.track_id, others.c.artist_id).distinct()):
+            performers[track_id].add(artist_id)
+
+    out: dict[frozenset[uuid.UUID], dict[uuid.UUID, float]] = {}
+    for group, mine in tracks.items():
+        found: dict[uuid.UUID, float] = {}
+        covered = {s for i in mine for s in songs.get(i, ())}
+        for ids, value in (
+            ((a for i in mine for a in together.get(i, ())), 0.5),
+            ((a for s in group for i in did.get(s, ()) for a in by.get(i, ())), 0.4),
+            ((a for s in covered for i in versions.get(s, ()) for a in performers.get(i, ())), 0.35),
+        ):
+            for a in ids:
+                if a is not None and a not in group:
+                    found[a] = max(found.get(a, 0.0), value)
+        out[group] = found
     return out

@@ -187,18 +187,28 @@ SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_blend 
 
 ### Playlists (generation)
 
-The same data and script, for Blends of 2, 5 and 10 of those people (the heavy listener in each) with playlists of 50 and 200 tracks: the first playlist and a refresh, each as the worker runs the `generate` job (`jobs.run`: profiles checked, the search for discoveries, the plan, storing it with what follows it), and the plan alone (`generate_plan.make`, median of 3). Everything that uses Redis kept it in memory. Measured on 2026-12-17 while two other builders' test runs used the machine and the same Postgres (62 % CPU load on 16 logical processors when it started), so the times are pessimistic. The taste rows above, measured again in the same run, came out close to their earlier values (the heavy profile 5.0 s, the analysis jobs 1.9, 3.4 and 4.0 s, every page within 100 ms but one slow run of 473 ms).
+The same data and script, for Blends of 2, 5 and 10 of those people (the heavy listener in each) with playlists of 50 and 200 tracks: the first playlist and a refresh, each as the worker runs the `generate` job (`jobs.run`: profiles checked, the search for discoveries, the plan, storing it with what follows it), and the plan alone (`generate_plan.make`, median of 3). Each of these starts with nothing kept of artists like others (see below), as on another worker process or after the library changed; one more refresh uses what the jobs before it kept. Everything that uses Redis kept it in memory.
 
-| Blend | First playlist (the job) | Refresh (the job) | The plan alone |
-|---|---:|---:|---:|
-| 2 people, 50 tracks | 15.7 s | 9.0 s | 8.7 s |
-| 2 people, 200 tracks | 17.0 s | 9.3 s | 8.8 s |
-| 5 people, 50 tracks | 35.9 s | 20.1 s | 18.9 s |
-| 5 people, 200 tracks | 35.3 s | 19.1 s | 19.0 s |
-| 10 people, 50 tracks | 54.4 s | 30.3 s | 29.1 s |
-| 10 people, 200 tracks | 58.1 s | 30.4 s | 29.8 s |
+Measured on 2026-12-17, before and after the change below, in one session against the same seeded database: three runs of each, taken in turns, and the table has the medians. Other builders' test runs used the machine and the same Postgres all along: 19 to 100 % CPU load on 16 logical processors when a run started, mostly 40 to 60 %, so single runs differed by up to a third (the slowest "before" of a 10-person first playlist took 80 s).
 
-The length of the playlist hardly matters; the number of people does. Profiling a plan of two people (10.3 s under the profiler) puts two thirds of it in `generate_pools.learn_similar`: one `analysis.similar_artists` per seed artist (16 for two people, up to 60 for ten), each about 0.4 s of queries over the tracks of the seed's genres. The first playlist costs about twice a refresh because the search for discoveries (`discover.first`) asks the same seeds again in the same job. Not changed yet: sharing those answers within a job, working out the genre shares once for all seeds of a run, and keeping each artist's similar artists for a while (they come from the library, not from anyone's listening) are the obvious next steps.
+| Blend | First playlist (the job) | Refresh (the job) | Refresh, similar artists kept | The plan alone |
+|---|---:|---:|---:|---:|
+| 2 people, 50 tracks | 24.5 s → **9.1 s** | 9.4 s → **3.9 s** | **3.1 s** | 12.0 s → **4.2 s** |
+| 2 people, 200 tracks | 19.0 s → **5.7 s** | 9.7 s → **4.8 s** | **3.5 s** | 9.4 s → **4.5 s** |
+| 5 people, 50 tracks | 35.3 s → **7.8 s** | 20.0 s → **6.3 s** | **4.4 s** | 19.4 s → **6.3 s** |
+| 5 people, 200 tracks | 38.2 s → **8.2 s** | 19.5 s → **6.7 s** | **4.7 s** | 19.0 s → **6.7 s** |
+| 10 people, 50 tracks | 58.7 s → **12.6 s** | 28.9 s → **8.4 s** | **6.2 s** | 28.4 s → **9.2 s** |
+| 10 people, 200 tracks | 58.0 s → **14.3 s** | 30.6 s → **10.3 s** | **7.8 s** | 30.0 s → **9.4 s** |
+
+Every Blend is well within the target of 30 s, a 10-person first playlist with more than half of it to spare. (The first job of a process also loads what Python and SQLAlchemy load once, so the first row's first playlist is slower than the second's.) The whole script, run once more after the change on a fresh database (33 to 40 % load), gave 12.6 and 13.7 s for the 10-person first playlists, 10.2 and 10.0 s for their refreshes, and taste rows close to those above: the heavy profile 5.1 s (again 4.5 s), the analysis jobs 2.0, 3.2 and 4.3 s, every page within 100 ms but one slow run of 607 ms.
+
+**Where the time went.** Profiled per function and per SQL statement, before the change: `generate_pools.learn_similar` asked `analysis.similar_artists` once per seed artist (16 for two people, 40 for five, 60 for ten), 0.36 to 0.46 s each: 60 to 80 % of every plan (ten people: 22 of 29 s). A first playlist did it twice, in the search for discoveries (`discover.first`, 26 s for ten people) and in the plan. The next largest part was looking for bridges (`analysis.bridges`): 1.8 to 3.8 s a plan.
+
+**What changed.** `bridging.similar_to_each` answers for all seed artists of a run together. Each query is made once for all of them (the seeds' tracks and what is known about them, who they worked with, how many tracks each artist has in each of the seeds' genres, the tracks of the artists looked at more closely), and each seed gets the answer it got alone: for ten people about 2 s instead of 21 s. The answers are facts of the library only (genres, moods, credits; never anyone's listening, nor who asked), so the worker keeps them in memory, by artist, for up to an hour: the search for discoveries and the plan of a first playlist ask once, and later jobs on the same worker don't ask again while the library stays as it was. Checking that takes 50 to 80 ms: a count and the latest change of each table the answers come from (tracks, artists, genres and their tags, credits, versions and links of recordings, moods, locked fields). Any change there drops everything kept.
+
+**The same playlists.** The discoveries, the first playlist and a refresh of each of these six Blends, made before and after the change with the same seeds and times, are identical (tracks, order, reasons with their people and seeds, shares, counts and warnings). In the test suite, every answer about similar artists (3,227 artists in 97 tests) was also worked out by the code from before, and all were the same.
+
+**The largest part now** is looking for bridges: 3.8 s of a 10-person plan, 3.2 s of it in 266 SQL statements. The tracks of each pair of opposite genres (`bridging._sql_sides`) are worked out again in each of the four or five queries about that pair; working them out once per pair is the next step if plans need to get faster still.
 
 Reproduce: the command above; the generation rows come at the end of the same table.
 
