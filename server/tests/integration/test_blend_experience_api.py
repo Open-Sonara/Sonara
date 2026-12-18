@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.models import (
@@ -22,7 +22,9 @@ from sonara.models import (
     BlendRecap,
     BlendSnapshot,
     LibraryRoot,
+    ListeningEvent,
     User,
+    UserTrackStatistics,
 )
 from sonara.services.blend import evolution, influence, period
 from tests import blend_experience_helpers as x
@@ -347,6 +349,11 @@ def test_the_clip_of_a_question(group: dict[str, Any], db: Session, music_dir: P
     n = _ok(g["ben"].post(f"{one}/start"))["mine"]["next_question"]
     assert g["ben"].get(f"{one}/questions/{n}/clip").status_code == 404  # not asked yet
     answers = {q["track"]: i for i, q in enumerate(db.scalars(select(BlendChallenge.questions)).one())}
+    heard = (
+        select(func.count()).select_from(ListeningEvent),
+        select(func.coalesce(func.sum(UserTrackStatistics.play_count), 0)),
+    )
+    before = [db.scalar(q) for q in heard]
     while n is not None:
         question = _ok(g["ben"].get(f"{one}/questions/{n}"))
         if n == answers.get(str(songs[0].id)):
@@ -358,6 +365,8 @@ def test_the_clip_of_a_question(group: dict[str, Any], db: Session, music_dir: P
             )
             assert g["dan"].get(question["media"]["clip"]["url"]).status_code == 409  # they haven't started
         n = _ok(g["ben"].post(f"{one}/answers", json={"question": n, "choice": 0}))["next_question"]
+    db.expire_all()
+    assert [db.scalar(q) for q in heard] == before  # a clip is no play: no listening event, no play count
 
 
 def test_demo_guests_start_nothing(

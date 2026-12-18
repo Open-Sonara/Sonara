@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Brain, Check, ChevronRight, Flame, Play, Square, Trophy, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Artwork } from "@/components/player/artwork";
@@ -107,28 +107,62 @@ export function QuizStart({ initialPeriod }: { initialPeriod: string | null }) {
  * Plays a question's clip without saying what it is: the server cuts just those seconds (no tags) and serves them
  * through the quiz, so nothing here names the track. No media session; it stops on its own. Phase 42: Blend challenges
  * play their questions' clips with it too.
+ *
+ * A clip doesn't touch normal playback: what was playing pauses while it runs and goes on when it stops or ends, or when
+ * the question or the quiz closes; the queue and the position stay as they were. The clip is its own audio element, so
+ * it's no play: nothing is reported as listened. Starting the player during a clip stops the clip.
  */
 export function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const running = useRef(false); // the clip runs or is starting
+  const paused = useRef(false); // it paused the player, which goes on afterwards
   const src = streamUrlWith(clip.url, { formats: usePlaybackSettings.getState().formats });
+
+  const giveBack = useCallback(() => {
+    if (!paused.current) return;
+    paused.current = false;
+    const player = usePlayerStore.getState();
+    if (!player.isPlaying) player.play();
+  }, []);
 
   useEffect(() => {
     const el = audio.current;
+    const unsubscribe = usePlayerStore.subscribe((now, before) => {
+      if (now.isPlaying && !before.isPlaying && running.current) {
+        paused.current = false; // they started it themselves
+        running.current = false;
+        el?.pause();
+      }
+    });
     return () => {
+      unsubscribe();
+      running.current = false;
       el?.pause();
+      giveBack();
     };
-  }, []);
+  }, [giveBack]);
 
-  const stop = () => {
-    audio.current?.pause();
+  const finished = () => {
+    running.current = false;
     setPlaying(false);
+    giveBack();
+  };
+  const stop = () => {
+    running.current = false;
+    audio.current?.pause();
+    finished();
   };
   const play = async () => {
     const el = audio.current;
     if (!el) return;
-    usePlayerStore.getState().pause();
+    const player = usePlayerStore.getState();
+    if (player.isPlaying) {
+      paused.current = true;
+      player.pause();
+    }
+    running.current = true;
     try {
       if (el.readyState < 1) {
         el.load();
@@ -137,11 +171,16 @@ export function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
           el.addEventListener("error", () => reject(new Error("load")), { once: true });
         });
       }
+      if (!running.current) return; // stopped while it loaded
       el.currentTime = 0;
       await el.play();
+      if (!running.current) {
+        el.pause();
+        return;
+      }
       setPlaying(true);
     } catch {
-      setPlaying(false);
+      finished();
       toast.error("Couldn’t play the clip.");
     }
   };
@@ -156,8 +195,8 @@ export function ClipPlayer({ clip, label }: { clip: QuizClip; label: string }) {
           setProgress(Math.max(0, Math.min(1, t / clip.duration_s)));
           if (t >= clip.duration_s) stop();
         }}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onPause={() => (running.current ? finished() : setPlaying(false))}
+        onEnded={finished}
       />
       <div className="flex items-center gap-3">
         <Button type="button" size="lg" onClick={() => (playing ? stop() : void play())} aria-label={playing ? "Stop the clip" : label} data-testid="quiz-clip-play">

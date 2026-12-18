@@ -227,9 +227,9 @@ function Runner({ blend, challenge: c, index }: { blend: BlendDetail; challenge:
         )}
         {q.media.clip && (
           <div className="grid gap-1">
-            <ClipPlayer clip={q.media.clip} label={`Play the clip (${q.media.clip.duration_s} seconds)`} />
+            <ClipPlayer key={at} clip={q.media.clip} label={`Play the clip (${q.media.clip.duration_s} seconds)`} />
             <p className="text-xs text-muted-foreground">
-              This question needs sound: the clip is {q.media.clip.duration_s} seconds of a track, without its name. Play starts it, Stop ends it, and you can play it as often as you like. What was playing pauses while it runs.
+              This question needs sound: the clip is {q.media.clip.duration_s} seconds of a track, without its name. Play starts it, Stop ends it, and you can play it as often as you like. What was playing pauses while it runs and goes on after it.
             </p>
           </div>
         )}
