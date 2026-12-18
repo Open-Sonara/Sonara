@@ -1,0 +1,783 @@
+"""A person's listening added up by several things at once: by what a play says about itself and by what is known about its
+recording, narrowed by both (Phase 43; Sonara Insights' dataset ``listening`` reads through it).
+
+``history.py`` adds up by day, by hour and by recording. This goes on from there, with the same plan (which months are
+counted and which are read play by play), the same definitions (``counting.py``) and the same scope with its sources and
+exclusions, so the numbers are the same as everywhere else.
+
+* An :class:`Axis` is one thing to group by: a day, week, hour… (:func:`time_axis`), a column of what a play says about itself
+  (:func:`column_axis`), a value looked up by recording or by device (:func:`lookup_axis`: an artist, a genre, a group of
+  devices; one key can have several values, so a play can count in several rows), or the recording itself (:data:`RECORDING`).
+* A :class:`Condition` narrows what is counted; conditions are put together with :func:`all_of`, :func:`any_of` and :func:`negated`.
+* Axes and conditions say what they ``need``, and :func:`source_for` picks the cheapest place that has it: the days, the hours, the
+  recordings by month, or the plays themselves. Months that aren't counted yet always come from the plays.
+
+Every function returns ``{(a value per axis): …}``; None is "not known". Nothing here knows names, permissions or restrictions:
+callers leave out what somebody may not see.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any, Literal, cast
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from sonara.services.timemachine import counting, history, keys
+from sonara.services.timemachine.history import ROW_COUNTS, HistoryScope
+
+__all__ = [
+    "COUNTS",
+    "RECORDING",
+    "Axis",
+    "Condition",
+    "Cost",
+    "all_of",
+    "any_of",
+    "between_days",
+    "column_axis",
+    "column_in",
+    "cost",
+    "counts",
+    "day_of",
+    "days_played",
+    "different",
+    "events_in",
+    "first_with",
+    "list_axis",
+    "lookup_axis",
+    "names_of",
+    "negated",
+    "origin_axis",
+    "pairs",
+    "played_tracks",
+    "recording_in",
+    "source_for",
+    "started_from",
+    "starts_with",
+    "time_axis",
+    "time_in",
+    "weeks_played",
+]
+
+COUNTS = ROW_COUNTS  # what can be added up here (the counters the recordings' months have)
+Source = Literal["days", "hours", "months", "plays"]
+ListKind = Literal["playlist", "collection"]
+Key = tuple[Any, ...]
+
+_EPOCH = "DATE '1970-01-01'"
+_DAY = f"(e.day - {_EPOCH})"
+# days since 1970-01-01, a Thursday: cheaper than taking dates apart a million times
+_TIME: dict[str, tuple[str, str]] = {
+    "day": (_DAY, "day"),
+    "week:monday": (f"({_DAY} - ({_DAY} + 3) % 7)", "day"),
+    "week:sunday": (f"({_DAY} - ({_DAY} + 4) % 7)", "day"),
+    "month": (f"(date_trunc('month', e.day::timestamp)::date - {_EPOCH})", "month"),
+    "quarter": (f"(date_trunc('quarter', e.day::timestamp)::date - {_EPOCH})", "month"),
+    "year": ("extract(year FROM e.day)::int", "month"),
+    "month_of_year": ("extract(month FROM e.day)::int", "month"),
+    "day_of_month": ("extract(day FROM e.day)::int", "day"),
+    "weekday": (f"(({_DAY} + 3) % 7 + 1)", "day"),
+    "hour": ("NULLIF(e.hour, -1)", "hour"),
+}
+_COLUMNS = ("source_key", *counting.DIMENSIONS)
+# What each source has. Everything else is only in the plays.
+_HAS: tuple[tuple[Source, frozenset[str]], ...] = (
+    ("days", frozenset({"day", "month", "source_key"})),
+    ("hours", frozenset({"day", "month", "hour", *_COLUMNS})),
+    ("months", frozenset({"month", "recording", "source_key"})),
+)
+_ORDINAL = date(1970, 1, 1).toordinal()
+
+
+def day_of(number: int) -> date:
+    """The date of a ``day``, ``week``, ``month`` or ``quarter`` value."""
+    return date.fromordinal(_ORDINAL + number)
+
+
+# --- conditions -------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Bound:
+    """A value in a condition: always a parameter, never text."""
+
+    value: Any
+    kind: str
+
+
+Pieces = tuple[str | Bound, ...]
+
+
+@dataclass(frozen=True)
+class Condition:
+    """What a row ``e`` must be: SQL with its values in between, and what it ``needs`` (see the module). ``months``: how it's
+    said of the recordings' months, where that differs."""
+
+    pieces: Pieces
+    needs: frozenset[str] = frozenset()
+    months: Pieces | None = None
+
+    def sql(self, source: Source) -> tuple[str, dict[str, Any]]:
+        pieces = self.months if source == "months" and self.months is not None else self.pieces
+        out: list[str] = []
+        params: dict[str, Any] = {}
+        for piece in pieces:
+            if isinstance(piece, Bound):
+                params[f"w{len(params)}"] = piece.value
+                piece = f"CAST(:w{len(params) - 1} AS {piece.kind})"
+            out.append(piece)
+        return "".join(out), params
+
+
+def _join(word: str, conditions: Sequence[Condition]) -> Condition:
+    if len(conditions) == 1:
+        return conditions[0]
+
+    def joined(of: Iterable[Pieces]) -> Pieces:
+        out: list[str | Bound] = []
+        for pieces in of:
+            out += [f" {word} " if out else "(", *pieces]
+        return (*out, ")")
+
+    return Condition(joined(c.pieces for c in conditions), frozenset().union(*(c.needs for c in conditions)),
+                     joined(c.months or c.pieces for c in conditions))  # fmt: skip
+
+
+def all_of(*conditions: Condition | None) -> Condition | None:
+    found = [c for c in conditions if c is not None]
+    return _join("AND", found) if found else None
+
+
+def any_of(*conditions: Condition) -> Condition:
+    return _join("OR", conditions) if conditions else Condition(("false",))
+
+
+def negated(condition: Condition) -> Condition:
+    """What isn't so, or isn't known."""
+
+    def opposite(pieces: Pieces) -> Pieces:
+        return ("(NOT coalesce(", *pieces, ", false))")
+
+    return Condition(
+        opposite(condition.pieces), condition.needs, opposite(condition.months or condition.pieces)
+    )
+
+
+def column_in(column: str, values: Iterable[Any]) -> Condition:
+    """What the play says about itself is one of these (``""``, or -1 for the hour: it wasn't recorded)."""
+    assert column in (*_COLUMNS, "hour")
+    kind = "int[]" if column == "hour" else "text[]"
+    return Condition((f"(e.{column} = ANY(", Bound(list(values), kind), "))"), frozenset({column}))
+
+
+def starts_with(column: str, prefix: str) -> Condition:
+    """What the play says about itself begins with this (``d:``: a registered device)."""
+    assert column in _COLUMNS
+    return Condition((f"(starts_with(e.{column}, ", Bound(prefix, "text"), "))"), frozenset({column}))
+
+
+def started_from(kind: ListKind, ids: Iterable[uuid.UUID] | None = None) -> Condition:
+    """Started from one of these playlists or collections (None: any), while the recording is in it (:func:`list_axis`)."""
+    some: Pieces = () if ids is None else (" AND e.context_id = ANY(", Bound(list(ids), "uuid[]"), ")")
+    return Condition(
+        (f"(e.context_type = '{kind}'", *some, f" AND EXISTS ({_INSIDE[kind]}))"), frozenset({"play"})
+    )
+
+
+def time_in(name: str, values: Iterable[int]) -> Condition:
+    """The ``weekday``, ``month_of_year`` or ``day_of_month`` is one of these."""
+    sql, needs = _TIME[name]
+    return Condition((f"({sql} = ANY(", Bound(list(values), "int[]"), "))"), frozenset({needs}))
+
+
+def between_days(first: date | None, last: date | None, *, months: bool = False) -> Condition:
+    """The local day lies in ``first``…``last`` (None: open). ``months``: these are the ends of months, so what is counted by
+    month can answer it."""
+    pieces: list[str | Bound] = ["(true"]
+    if first is not None:
+        pieces += [" AND e.day >= ", Bound(first, "date")]
+    if last is not None:
+        pieces += [" AND e.day <= ", Bound(last, "date")]
+    return Condition((*pieces, ")"), frozenset({"month" if months else "day"}))
+
+
+def recording_in(tracks: Iterable[uuid.UUID], *, unmatched: bool = False, others: Iterable[str] = (),
+                 names: Iterable[tuple[str, str]] = ()) -> Condition:  # fmt: skip
+    """The recording is one of these library tracks, or any that isn't in the library (``unmatched``), or one of ``others``
+    (their recording keys; ``names``: the titles and artists of plays with such a key that are known only by name, which no
+    database can make a key of)."""
+    need = frozenset({"recording"})
+    parts = []
+    if ids := list(tracks):
+        parts.append(Condition(("e.track_id = ANY(", Bound(ids, "uuid[]"), ")"), need))
+    if unmatched:
+        parts.append(Condition(("e.track_id IS NULL",), need))
+    elif found := list(others):
+        refs = [r for k in found if (r := keys.external_id(k)) is not None]
+        called = list(names)
+        parts.append(Condition(
+            ("(e.track_id IS NULL AND (e.ext_id = ANY(", Bound(refs, "uuid[]"), ") OR (e.ext_id IS NULL AND EXISTS (SELECT 1 "
+             "FROM unnest(", Bound([t for t, _ in called], "text[]"), ", ", Bound([a for _, a in called], "text[]"), ") AS n(t, a) "
+             "WHERE n.t = coalesce(e.title_s, '') AND n.a = coalesce(e.artist_s, '')))))"),
+            need, ("(e.track_id IS NULL AND e.recording_key = ANY(", Bound(found, "text[]"), "))"),
+        ))  # fmt: skip
+    return _join("OR", parts) if parts else Condition(("false",), need)
+
+
+# --- axes ---------------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Axis:
+    """One thing to group by (see the module). ``sql`` gives its value from a row ``e``. ``by`` and ``values``: what is looked
+    up (``{x}`` is then the name of the joined values)."""
+
+    sql: str
+    needs: frozenset[str]
+    kind: Literal["int", "text"] = "int"
+    by: str | None = None
+    values: tuple[list[Any], list[int]] = ([], [])
+    calendar: bool = False  # no two months share a value
+
+
+RECORDING = Axis("", frozenset({"recording"}), "text")
+
+
+def time_axis(name: str) -> Axis:
+    """``day``, ``week:monday``, ``week:sunday``, ``month``, ``quarter`` (days since 1970, of their first day: :func:`day_of`),
+    ``year``, ``month_of_year``, ``day_of_month``, ``weekday`` (1 Monday) or ``hour``."""
+    sql, needs = _TIME[name]
+    return Axis(sql, frozenset({needs}), calendar=name in ("day", "month"))
+
+
+def column_axis(column: str) -> Axis:
+    assert column in _COLUMNS
+    return Axis(f"NULLIF(e.{column}, '')", frozenset({column}), "text")
+
+
+_INSIDE = {
+    "playlist": "SELECT 1 FROM playlist_entries p WHERE p.playlist_id = e.context_id AND p.track_id = e.track_id",
+    "collection": "SELECT 1 FROM collection_requirements p WHERE p.collection_id = e.context_id "
+                  "AND p.satisfied_track_id = e.track_id",
+}  # fmt: skip
+
+
+def list_axis(kind: ListKind) -> Axis:
+    """The playlist or collection a play was started from. The context belongs to the whole queue ("Play next" and what
+    follows by itself carry it too), so it counts only when the recording is in the list today."""
+    return Axis(f"(CASE WHEN e.context_type = '{kind}' AND EXISTS ({_INSIDE[kind]}) THEN e.context_id::text END)",
+                frozenset({"play"}), "text")  # fmt: skip
+
+
+def origin_axis() -> Axis:
+    """``sonara`` or ``imported``: where it was played."""
+    return Axis(
+        "(CASE WHEN e.source_key = 'native' THEN 'sonara' ELSE 'imported' END)",
+        frozenset({"source_key"}),
+        "text",
+    )
+
+
+def lookup_axis(values: Mapping[Any, Iterable[int]], *, by: str = "recording") -> Axis:
+    """Values looked up by the library track (``by="recording"``) or by a column (``client_key``): ``{key: numbers}``. A key with
+    several counts in each, one without any in None."""
+    made: tuple[list[Any], list[int]] = ([], [])
+    for key, found in values.items():
+        for number in found:
+            made[0].append(key)
+            made[1].append(number)
+    return Axis("{x}.v", frozenset({by}), by=by, values=made)
+
+
+# --- where it is read ----------------------------------------------------------------------------------------------------
+
+
+def source_for(needs: frozenset[str]) -> Source:
+    return next((name for name, has in _HAS if needs <= has), "plays")
+
+
+def _source(sc: HistoryScope, axes: Iterable[Axis], where: Condition | None, tracks: Sequence[uuid.UUID] | None,
+            *more: str) -> Source:  # fmt: skip
+    """The cheapest source for a question. Only the months and the plays can leave a recording out."""
+    by_recording = ("recording",) if tracks is not None or sc.exclusions.recordings else ()
+    return source_for(
+        frozenset((*more, *by_recording)).union(*(a.needs for a in axes), where.needs if where else ())
+    )
+
+
+@dataclass(frozen=True)
+class _Part:
+    """One stretch of the answer: a FROM with its WHERE, over rows ``e``."""
+
+    source: Source
+    sql: str
+    params: dict[str, Any]
+
+
+def _parts(db: Session, sc: HistoryScope, first: date, last: date, source: Source, where: Condition | None,
+           tracks: Sequence[uuid.UUID] | None) -> list[_Part]:  # fmt: skip
+    """The counted months or days and the rest of a period. ``tracks``: nothing but these can match (the plays are then found
+    by recording)."""
+    if last < first:
+        return []
+    plan = (history._Plan(raw=[(first, last)]) if source == "plays"
+            else history._plan(sc, first, last, grain="month" if source == "months" else "day"))  # fmt: skip
+    out = []
+    rolled: tuple[str, dict[str, Any]] | None = None
+    if source == "months" and plan.rollup_months:
+        table = "(SELECT m.*, m.month AS day FROM timemachine_months m)"
+        rolled = history._months_sql(plan.rollup_months)
+    elif source in ("days", "hours") and plan.rollup_days:
+        table = "timemachine_days" if source == "days" else "listening_hours"
+        rolled = history._spans_sql(sc, plan.rollup_days)
+    if rolled is not None:
+        src, params = sc.sources.rollup_sql("e.source_key")
+        only = ""
+        if tracks is not None:
+            only += " AND e.track_id = ANY(CAST(:only_tracks AS uuid[]))"
+            params["only_tracks"] = list(tracks)
+        if sc.exclusions.recording_keys:
+            only += " AND NOT (e.recording_key = ANY(:ex_keys))"
+            params["ex_keys"] = sorted(sc.exclusions.recording_keys)
+        sql, more = where.sql(source) if where is not None else ("true", {})
+        out.append(_Part(source, f"FROM {table} e{{joins}} WHERE e.user_id = :user_id{rolled[0]}{src}{only} AND {sql}",
+                         {"user_id": sc.user_id, **rolled[1], **params, **more}))  # fmt: skip
+    if plan.raw:
+        if sc.exclusions.snapshot_keys:  # only Python can tell which plays these are
+            left_out = sorted(sc.exclusions.snapshot_keys)
+            called = names_of(db, sc)
+            names = [n for key in left_out for n in called.get(key, ())]
+            where = all_of(where, negated(recording_in((), others=left_out, names=names)))
+        out += [_plays(sc, a, b, where, tracks) for a, b in plan.raw]
+    return out
+
+
+def _plays(sc: HistoryScope, first: date, last: date, where: Condition | None,
+           tracks: Sequence[uuid.UUID] | None) -> _Part:  # fmt: skip
+    filters, params = history.raw_filters(sc)
+    if tracks is not None:
+        filters += " AND le.track_id = ANY(CAST(:only_tracks AS uuid[]))"
+        params["only_tracks"] = list(tracks)
+    condition, more = where.sql("plays") if where is not None else ("true", {})
+    lo, hi = history.event_bounds(first, last)
+    sql = f"""FROM (SELECT {counting.EVENT_SQL}, le.context_id AS context_id FROM listening_events le
+  WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi{filters}) e{{joins}}
+WHERE e.day BETWEEN :first AND :last AND {condition}"""  # noqa: S608 - fixed SQL, values are bound
+    return _Part("plays", sql, {"user_id": sc.user_id, "tz": sc.tz, "lo": lo, "hi": hi, "first": first, "last": last,
+                                **params, **more})  # fmt: skip
+
+
+_PLAY_COLUMNS = ("e.track_id", "e.ext_id", "e.title_s", "e.artist_s")
+
+
+class _Grouped:
+    """The axes as columns of a SELECT from one part, and the way back from its rows."""
+
+    def __init__(self, axes: Sequence[Axis], part: _Part) -> None:
+        self.axes, self.source = list(axes), part.source
+        self.columns: list[str] = []
+        self.joins = ""
+        self.params: dict[str, Any] = {}
+        for axis in axes:
+            if axis is not RECORDING:
+                self.columns.append(axis.sql)
+            elif part.source == "months":
+                self.columns.append("e.recording_key")
+            else:
+                self.columns += _PLAY_COLUMNS
+            if axis.by is not None:
+                name = f"x{len(self.params) // 2}"
+                column, kind = ("track_id", "uuid") if axis.by == "recording" else (axis.by, "text")
+                self.columns[-1] = axis.sql.replace("{x}", name)
+                self.joins += (f" LEFT JOIN unnest(CAST(:{name}k AS {kind}[]), CAST(:{name}v AS int[])) AS {name}(k, v) "
+                               f"ON {name}.k = e.{column}")  # fmt: skip
+                self.params.update({f"{name}k": axis.values[0], f"{name}v": axis.values[1]})
+        self._names: dict[tuple[str | None, str | None], str] = {}
+
+    @property
+    def width(self) -> int:
+        return len(self.columns)
+
+    @property
+    def group_by(self) -> str:
+        return f" GROUP BY {', '.join(str(n + 1) for n in range(self.width))}" if self.columns else ""
+
+    def key(self, row: Sequence[Any]) -> Key:
+        if self.source == "months" or RECORDING not in self.axes:
+            return tuple(row[: self.width])
+        out: list[Any] = []
+        at = 0
+        for axis in self.axes:
+            if axis is RECORDING:
+                out.append(self.recording(*row[at : at + 4]))
+                at += 4
+            else:
+                out.append(row[at])
+                at += 1
+        return tuple(out)
+
+    def recording(
+        self, track_id: uuid.UUID | None, ext_id: uuid.UUID | None, title: str | None, artist: str | None
+    ) -> str:
+        if track_id is not None or ext_id is not None:
+            return keys.recording_key(track_id, ext_id, None, None)
+        if (title, artist) not in self._names:
+            self._names[(title, artist)] = keys.snapshot_key(title, artist)
+        return self._names[(title, artist)]
+
+
+def _read(db: Session, part: _Part, grouped: _Grouped, select: str, tail: str) -> Any:
+    sql = part.sql.replace("{joins}", grouped.joins, 1)
+    return db.execute(text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params})
+
+
+# --- counting --------------------------------------------------------------------------------------------------------------
+
+
+def counts(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    axes: Sequence[Axis],
+    *,
+    where: Condition | None = None,
+    tracks: Sequence[uuid.UUID] | None = None,
+    names: Sequence[str] = COUNTS,
+) -> dict[Key, dict[str, int]]:
+    """The counters ``names`` (:data:`COUNTS`) of every group that has a play or a start."""
+    names = tuple(dict.fromkeys(("events", *names)))
+    out: dict[Key, dict[str, int]] = {}
+    for part in _parts(db, sc, first, last, _source(sc, axes, where, tracks), where, tracks):
+        grouped = _Grouped(axes, part)
+        sums = (counting.counts_sql(names) if part.source == "plays"
+                else ", ".join(f"sum(e.{name})" for name in names))  # fmt: skip
+        select = ", ".join([*grouped.columns, sums])
+        for row in _read(db, part, grouped, select, grouped.group_by):
+            found = [int(v or 0) for v in row[grouped.width :]]
+            if not found[0]:
+                continue
+            key = grouped.key(row)
+            have = out.get(key)
+            if have is None:
+                out[key] = dict(zip(names, found, strict=True))
+            else:
+                for name, value in zip(names, found, strict=True):
+                    have[name] += value
+    return out
+
+
+def _played(part: _Part) -> str:
+    return " AND e.play" if part.source == "plays" else " AND e.plays > 0"
+
+
+def different(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    axes: Sequence[Axis],
+    what: Axis = RECORDING,
+    *,
+    where: Condition | None = None,
+    tracks: Sequence[uuid.UUID] | None = None,
+) -> dict[Key, int]:
+    """How many different values of ``what`` were played in each group: recordings (:data:`RECORDING`), or the artists, albums…
+    of a :func:`lookup_axis`."""
+    parts = _parts(db, sc, first, last, _source(sc, [*axes, what], where, tracks), where, tracks)
+    out: dict[Key, int] = defaultdict(int)
+    if len(parts) <= 1 or any(a.calendar for a in axes):  # what one part has, no other has
+        for part in parts:
+            for key, count in _different_in(db, part, axes, what).items():
+                out[key] += count
+        return dict(out)
+    found: set[Key] = set()
+    for part in parts:
+        if part.source == "plays":
+            found |= _pairs_in(db, part, axes, what)
+    rolled = next((p for p in parts if p.source != "plays"), None)
+    if rolled is None:
+        for pair in found:
+            out[pair[:-1]] += 1
+        return dict(out)
+    # The rest is in tens of thousands of rows: what was found in the plays is sent there instead
+    whole = [*axes, what]
+    grouped = _Grouped(whole, rolled)
+    columns = ", ".join(f"{sql}{'::text' if a.kind == 'text' else ''} AS c{n}"
+                        for n, (sql, a) in enumerate(zip(grouped.columns, whole, strict=True)))  # fmt: skip
+    pushed = {f"p{n}": [pair[n] for pair in found] for n in range(len(whole))}
+    arrays = ", ".join(f"CAST(:p{n} AS {a.kind}[])" for n, a in enumerate(whole))
+    groups = [f"c{n}" for n in range(len(axes))]
+    inner = rolled.sql.replace("{joins}", grouped.joins, 1) + _played(rolled)
+    last_column = f"c{len(axes)}"
+    stmt = text(f"""SELECT {"".join(g + ", " for g in groups)}count(*) FROM (
+  SELECT DISTINCT {columns} {inner} UNION SELECT * FROM unnest({arrays})) d WHERE {last_column} IS NOT NULL
+{"GROUP BY " + ", ".join(groups) if groups else ""}""")  # noqa: S608 - fixed SQL, values are bound
+    for row in db.execute(stmt, {**rolled.params, **grouped.params, **pushed}):
+        out[tuple(row[:-1])] = int(row[-1])
+    return dict(out)
+
+
+def _different_in(db: Session, part: _Part, axes: Sequence[Axis], what: Axis) -> dict[Key, int]:
+    if RECORDING in axes:  # a recording can have rows under several names
+        return _count(_pairs_in(db, part, axes, what))
+    grouped, both = _Grouped(axes, part), _Grouped([*axes, what], part)
+    counted = both.columns[-1]
+    if what is RECORDING:
+        counted = "e.recording_key" if part.source == "months" else "e.track_id"
+    out: dict[Key, int] = defaultdict(int)
+    select = ", ".join([*grouped.columns, f"count(DISTINCT {counted})"])
+    for row in _read(db, part, both, select, _played(part) + grouped.group_by):
+        if row[-1]:
+            out[grouped.key(row)] += int(row[-1])
+    if what is RECORDING and part.source == "plays":
+        # Those known only by name: two spellings can be one recording, which only Python can tell
+        for key, count in _count(_pairs_in(db, part, axes, what, more=" AND e.track_id IS NULL")).items():
+            out[key] += count
+    return dict(out)
+
+
+def _count(pairs_: Iterable[Key]) -> dict[Key, int]:
+    out: dict[Key, int] = defaultdict(int)
+    for pair in pairs_:
+        out[pair[:-1]] += 1
+    return dict(out)
+
+
+def _pairs_in(db: Session, part: _Part, axes: Sequence[Axis], what: Axis, *, more: str = "") -> set[Key]:
+    grouped = _Grouped([*axes, what], part)
+    rows = _read(db, part, grouped, "DISTINCT " + ", ".join(grouped.columns), _played(part) + more)
+    return {key for row in rows if (key := grouped.key(row))[-1] is not None}
+
+
+def pairs(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    axes: Sequence[Axis],
+    *,
+    where: Condition | None = None,
+    tracks: Sequence[uuid.UUID] | None = None,
+) -> set[Key]:
+    """Every group with every recording played in it: ``(a value per axis…, recording key)``. For few recordings (``tracks``)."""
+    out: set[Key] = set()
+    for part in _parts(db, sc, first, last, _source(sc, [*axes, RECORDING], where, tracks), where, tracks):
+        out |= _pairs_in(db, part, axes, RECORDING)
+    return out
+
+
+# --- days and weeks with a play ----------------------------------------------------------------------------------------------
+
+
+def days_played(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    axes: Sequence[Axis],
+    *,
+    where: Condition | None = None,
+    tracks: Sequence[uuid.UUID] | None = None,
+) -> dict[Key, int]:
+    """On how many different days each group was played."""
+    source = _source(sc, axes, where, tracks)
+    if source == "months":  # the months have the days of each recording, as bits
+        out: dict[Key, int] = defaultdict(int)
+        for part in _parts(db, sc, first, last, source, where, tracks):
+            for key, days in (
+                _masked(db, part, axes) if part.source == "months" else _days_in(db, part, axes)
+            ).items():
+                out[key] += days
+        return dict(out)
+    out = defaultdict(int)
+    for part in _parts(db, sc, first, last, _source(sc, axes, where, tracks, "day"), where, tracks):
+        for key, days in _days_in(db, part, axes).items():  # (a day is in one part)
+            out[key] += days
+    return dict(out)
+
+
+def _days_in(db: Session, part: _Part, axes: Sequence[Axis]) -> dict[Key, int]:
+    grouped = _Grouped(axes, part)
+    select = ", ".join([*grouped.columns, "count(DISTINCT e.day)"])
+    out: dict[Key, int] = defaultdict(int)
+    if (
+        part.source == "plays" and RECORDING in axes
+    ):  # two spellings can be one recording, so days can't be added up
+        found = _Grouped([*axes, _DAYS], part)
+        rows = _read(db, part, found, "DISTINCT " + ", ".join(found.columns), _played(part))
+        return _count({found.key(row) for row in rows})
+    for row in _read(db, part, grouped, select, _played(part) + grouped.group_by):
+        if row[-1]:
+            out[grouped.key(row)] += int(row[-1])
+    return dict(out)
+
+
+_DAYS = time_axis("day")
+_MONTHS = Axis("e.month", frozenset({"month"}))
+
+
+def _masked(db: Session, part: _Part, axes: Sequence[Axis]) -> dict[Key, int]:
+    grouped = _Grouped([*axes, _MONTHS], part)
+    inner = part.sql.replace("{joins}", grouped.joins, 1) + " AND e.day_mask <> 0"
+    columns = ", ".join(f"{sql} AS c{n}" for n, sql in enumerate(grouped.columns))
+    groups = [f"c{n}" for n in range(len(axes))]
+    stmt = text(f"""SELECT {"".join(g + ", " for g in groups)}sum(bit_count(days::bit(31))) FROM (
+  SELECT {columns}, bit_or(e.day_mask) AS days {inner}{grouped.group_by}) d
+{"GROUP BY " + ", ".join(groups) if groups else ""}""")  # noqa: S608 - fixed SQL, values are bound
+    rows = db.execute(stmt, {**part.params, **grouped.params})
+    return {tuple(row[:-1]): int(row[-1]) for row in rows if row[-1]}
+
+
+def weeks_played(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    axes: Sequence[Axis],
+    *,
+    week_starts: str = "monday",
+    where: Condition | None = None,
+    tracks: Sequence[uuid.UUID] | None = None,
+) -> dict[Key, int]:
+    """In how many different weeks each group was played. A week can lie in two months, and so in two parts of the answer."""
+    week = time_axis(f"week:{week_starts}")
+    source = _source(sc, axes, where, tracks)
+    found: set[Key] = set()
+    out: dict[Key, int] = defaultdict(int)
+    parts = _parts(
+        db,
+        sc,
+        first,
+        last,
+        source if source == "months" else _source(sc, [*axes, week], where, tracks),
+        where,
+        tracks,
+    )
+    rolled = next((p for p in parts if p.source == "months"), None)
+    for part in parts:
+        if part is not rolled:
+            grouped = _Grouped([*axes, week], part)
+            rows = _read(db, part, grouped, "DISTINCT " + ", ".join(grouped.columns), _played(part))
+            found |= {grouped.key(row) for row in rows}
+    if rolled is None:
+        return _count(found)
+    grouped = _Grouped([*axes, _MONTHS], rolled)
+    inner = rolled.sql.replace("{joins}", grouped.joins, 1) + " AND e.day_mask <> 0"
+    columns = ", ".join(f"{sql}{'::text' if a.kind == 'text' else ''} AS c{n}"
+                        for n, (sql, a) in enumerate(zip(grouped.columns, [*axes, _MONTHS], strict=True))
+                        if a is not _MONTHS)  # fmt: skip
+    groups = [f"c{n}" for n in range(len(axes))]
+    weeks = _weeks_of(history.months_between(first, last), week_starts)
+    pushed = {f"p{n}": [pair[n] for pair in found] for n in range(len(axes) + 1)}
+    arrays = ", ".join(f"CAST(:p{n} AS {a.kind}[])" for n, a in enumerate([*axes, week]))
+    stmt = text(f"""WITH d AS (SELECT {columns}{", " if columns else ""}e.month AS month, bit_or(e.day_mask) AS days
+  {inner}{grouped.group_by}),
+w AS (SELECT * FROM unnest(CAST(:wm AS date[]), CAST(:ww AS int[]), CAST(:wd AS int[])) AS w(month, week, days))
+SELECT {"".join(g + ", " for g in groups)}count(DISTINCT week) FROM (
+  SELECT {"".join(f"d.{g}, " for g in groups)}w.week FROM d JOIN w ON w.month = d.month AND (w.days & d.days) <> 0
+  UNION ALL SELECT * FROM unnest({arrays})) q
+{"GROUP BY " + ", ".join(groups) if groups else ""}""")  # noqa: S608 - fixed SQL, values are bound
+    bound = {"wm": [m for m, _, _ in weeks], "ww": [w for _, w, _ in weeks], "wd": [d for _, _, d in weeks]}
+    for row in db.execute(stmt, {**rolled.params, **grouped.params, **pushed, **bound}):
+        if row[-1]:
+            out[tuple(row[:-1])] = int(row[-1])
+    return dict(out)
+
+
+def _weeks_of(months: Iterable[date], week_starts: str) -> list[tuple[date, int, int]]:
+    """``(month, its week's first day since 1970, the days of the month in it as bits)``."""
+    out: dict[tuple[date, int], int] = defaultdict(int)
+    shift = 3 if week_starts == "monday" else 4
+    for month in months:
+        day = month
+        while day.month == month.month:
+            number = day.toordinal() - _ORDINAL
+            out[(month, number - (number + shift) % 7)] |= 1 << (day.day - 1)
+            day += timedelta(days=1)
+    return [(month, week, bits) for (month, week), bits in out.items()]
+
+
+# --- what was played at all ----------------------------------------------------------------------------------------------------
+
+
+def played_tracks(db: Session, sc: HistoryScope, first: date, last: date) -> set[uuid.UUID]:
+    """Every library track started in the period."""
+    out: set[uuid.UUID] = set()
+    for part in _parts(db, sc, first, last, "months", None, None):
+        sql = part.sql.replace("{joins}", "", 1)
+        rows = db.execute(text(f"SELECT DISTINCT e.track_id {sql} AND e.track_id IS NOT NULL"), part.params)
+        out.update(row[0] for row in rows)
+    return out
+
+
+def first_with(db: Session, sc: HistoryScope, column: str) -> date | None:
+    """The first day this was recorded: a column of what plays say about themselves, or the counter ``wall_events`` or
+    ``covered_events``. None: never."""
+    assert column in (*counting.DIMENSIONS, "wall_events", "covered_events")
+    if sc.complete_through is not None:
+        there = f"{column} > 0" if column.endswith("_events") else f"{column} <> ''"
+        table = "timemachine_days" if column.endswith("_events") else "listening_hours"
+        found = db.scalar(text(f"SELECT min(day) FROM {table} WHERE user_id = :u AND day < :until AND {there}"),  # noqa: S608
+                          {"u": sc.user_id, "until": sc.complete_through})  # fmt: skip
+        if found is not None:
+            return cast(date, found)
+    wanted = {"wall_events": "e.wall_ms IS NOT NULL", "covered_events": "e.covered_ms IS NOT NULL"}
+    where = Condition((f"({wanted.get(column, f"e.{column} <> ''")})",), frozenset({"play"}))
+    part = _plays(sc, sc.complete_through or date(1970, 1, 1), sc.today + timedelta(days=1), where, None)
+    found = db.scalar(text(f"SELECT min(e.day) {part.sql.replace('{joins}', '', 1)}"), part.params)
+    return cast("date | None", found)
+
+
+def names_of(db: Session, sc: HistoryScope) -> dict[str, list[tuple[str, str]]]:
+    """Plays known only by their names: ``{recording key: the titles and artists it was played under}``."""
+    src, params = sc.sources.raw_sql()
+    rows = db.execute(text(f"""SELECT DISTINCT coalesce(le.title_snapshot, ''), coalesce(le.artist_snapshot, '')
+FROM listening_events le WHERE le.user_id = :user_id AND le.track_id IS NULL AND le.external_recording_id IS NULL{src}"""),  # noqa: S608
+                      {"user_id": sc.user_id, **params})  # fmt: skip
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for title, artist in rows:
+        out[keys.snapshot_key(title, artist)].append((title, artist))
+    return dict(out)
+
+
+@dataclass(frozen=True)
+class Cost:
+    """About how many rows a read goes through (:func:`cost`)."""
+
+    rows: int
+    source: Source
+
+
+def cost(sc: HistoryScope, first: date, last: date, axes: Sequence[Axis], where: Condition | None,
+         tracks: Sequence[uuid.UUID] | None, events: int) -> Cost:  # fmt: skip
+    """What this takes, when the period has about ``events`` plays and starts (:func:`events_in`)."""
+    source = _source(sc, axes, where, tracks)
+    days = (last - first).days + 1
+    if source == "days":
+        return Cost(days, source)
+    if source == "plays":
+        return Cost(events, source)
+    plan = history._plan(sc, first, last, grain="month" if source == "months" else "day")
+    share = sum((b - a).days + 1 for a, b in plan.raw) / days  # how much of it isn't counted yet
+    return Cost(round(events * share + events * (1 - share) / (4 if source == "months" else 6)), source)
+
+
+def events_in(db: Session, sc: HistoryScope, first: date, last: date) -> int:
+    """About how many plays and starts a period has: from what is counted, and of the days since then as they are."""
+    total, after = 0, first
+    if sc.complete_through is not None:
+        total = int(db.scalar(text("SELECT sum(events) FROM timemachine_days WHERE user_id = :u AND day BETWEEN :a AND :b"),
+                              {"u": sc.user_id, "a": first, "b": last}) or 0)  # fmt: skip
+        after = max(first, sc.complete_through)
+    if after <= last:
+        lo, hi = history.event_bounds(after, last)
+        total += int(db.scalar(text("SELECT count(*) FROM listening_events WHERE user_id = :u AND started_at >= :lo "
+                                    "AND started_at < :hi"), {"u": sc.user_id, "lo": lo, "hi": hi}) or 0)  # fmt: skip
+    return total
