@@ -20,6 +20,7 @@ import { ListSkeleton, ErrorState } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
+import { useShown } from "@/lib/insights/use-shown";
 import { retryUnlessDisabled } from "@/lib/timemachine/api";
 import { evidenceSummary, type TimeMachineItem } from "@/lib/timemachine/items";
 import { RECOMMENDATION_MODES, recommendationKeys, recommendationsApi, releaseNote, wishlistBody, type RecommendationMode } from "@/lib/timemachine/recommendations";
@@ -51,8 +52,9 @@ export function RecommendationsPanel({ period, name }: { period: string; name: s
   const info = RECOMMENDATION_MODES.find((m) => m.mode === mode);
   const suggestions = mode !== "authentic";
   const label = `${info?.label ?? "Recommendations"} for ${name}`;
+  const shown = useShown("time_machine", suggestions && list.data ? mode : null, list.data);
   return (
-    <section aria-labelledby={titleId} className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="timemachine-recommendations">
+    <section ref={shown} aria-labelledby={titleId} className="grid min-w-0 gap-3 rounded-2xl border bg-card p-4" data-testid="timemachine-recommendations">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={titleId} className="text-base font-semibold tracking-tight">
           Listen back

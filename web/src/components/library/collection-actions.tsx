@@ -18,6 +18,7 @@ import { usePlayerStore } from "@/stores/player-store";
 import { useState } from "react";
 import { dropdownKit, type MenuKit } from "./menu-kit";
 import { MenuSheet, sheetKit, usePhone } from "./menu-sheet";
+import { usePlaySource } from "./play-source-scope";
 import { AddToPlaylistSub } from "./track-menu";
 
 /**
@@ -55,6 +56,7 @@ export function CollectionActions({
   const toggleFavorite = useToggleFavorite((favorite?.type ?? "album") as Exclude<FavoriteType, "track">, ids);
   const liked = favorite ? Boolean(favorites.data?.has(favorite.id)) : false;
   const cannotPlay = disabled || !playable;
+  const playSource = usePlaySource();
   // This collection is what the queue holds: Play continues where the listener is (its track and position) instead of
   // starting over, and pauses while it plays. Shuffle always starts afresh.
   const current = usePlayerStore((s) => (s.queue.length > 0 ? s.context : null));
@@ -66,10 +68,10 @@ export function CollectionActions({
   const extra = (kit: MenuKit) => (typeof extraMenu === "function" ? extraMenu(kit) : extraMenu);
   const rows = (kit: MenuKit) => (
     <>
-      <kit.Item disabled={cannotPlay} onSelect={() => playNextTracks(tracks)}>
+      <kit.Item disabled={cannotPlay} onSelect={() => playNextTracks(tracks, playSource(context))}>
         <ListStart aria-hidden /> Play next
       </kit.Item>
-      <kit.Item disabled={cannotPlay} onSelect={() => addTracksToQueue(tracks)}>
+      <kit.Item disabled={cannotPlay} onSelect={() => addTracksToQueue(tracks, playSource(context))}>
         <ListEnd aria-hidden /> Add to queue
       </kit.Item>
       {addPayload && <AddToPlaylistSub kit={kit} payload={addPayload} label={label} disabled={tracks.length === 0} />}
@@ -89,7 +91,7 @@ export function CollectionActions({
         disabled={cannotPlay && !isCurrent}
         onClick={() => {
           if (isCurrent) return playing ? usePlayerStore.getState().pause() : usePlayerStore.getState().play();
-          return onPlay ? onPlay(false) : playTracks(tracks, 0, { context, shuffle: false });
+          return onPlay ? onPlay(false) : playTracks(tracks, 0, { context, shuffle: false, source: playSource(context) });
         }}
         aria-label={`${playLabel} ${label}`}
         data-testid="collection-play"
@@ -102,7 +104,7 @@ export function CollectionActions({
         size="lg"
         className="h-11 gap-2 rounded-full px-4"
         disabled={cannotPlay}
-        onClick={() => (onPlay ? onPlay(true) : playTracks(tracks, 0, { context, shuffle: true }))}
+        onClick={() => (onPlay ? onPlay(true) : playTracks(tracks, 0, { context, shuffle: true, source: playSource(context) }))}
         aria-label={`Shuffle ${label}`}
       >
         <Shuffle className="size-4" aria-hidden /> Shuffle

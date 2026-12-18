@@ -81,7 +81,7 @@ function EntryRow({ entry, onChooseMatch }: { entry: SubscriptionEntry; onChoose
     if (!entry.track_id) return;
     try {
       const track = await tracksApi.get(entry.track_id);
-      playTracks([track], 0, { context: { type: "library", id: null } });
+      playTracks([track], 0, { context: { type: "library", id: null }, source: { kind: "library" } });
     } catch (error) {
       toast.error(errorMessage(error, "That track isn’t available."));
     }

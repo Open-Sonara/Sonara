@@ -409,6 +409,13 @@ export interface InsightsPreferences {
 
 export type InsightsPreferenceChanges = Partial<Omit<InsightsPreferences, "available" | "default_periods">>;
 
+/** A list of recommendations that was on the screen, with the name the server gave it: a mix's id, a section of Discover
+ *  ("because:Nena"), `artist:<id>` for the artists related to one, `blend:<id>`, a mode of Time Machine, `radar`. */
+export interface ShownList {
+  surface: "mix" | "related" | "discover" | "watch" | "blend" | "time_machine";
+  set: string;
+}
+
 export interface SavedFilter {
   id: UUID;
   name: string;
