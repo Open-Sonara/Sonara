@@ -747,10 +747,18 @@ def test_the_export_has_what_was_found_about_one(trio: dict[str, Any], db: Sessi
     recaps and what extensions said about him; nothing of Ana's or Cleo's, not even who liked a track with him."""
     blend, one, two = trio["blend"], h.song(db, "One", artist="Ida"), h.song(db, "Two", artist="Ida")
     ana, ben, cleo = (h.member(db, blend, trio[n]) for n in ("ana", "ben", "cleo"))
-    day, what = date(2026, 5, 1), {"blend_id": blend.id, "certainty": "confirmed", "occurred_on": date(2026, 5, 1)}
+    day, what = (
+        date(2026, 5, 1),
+        {"blend_id": blend.id, "certainty": "confirmed", "occurred_on": date(2026, 5, 1)},
+    )
 
     def on(track: Any) -> dict[str, Any]:
-        return {"recording_key": f"t:{track.id}", "track_id": track.id, "title": track.title, "subject_key": str(track.id)}
+        return {
+            "recording_key": f"t:{track.id}",
+            "track_id": track.id,
+            "title": track.title,
+            "subject_key": str(track.id),
+        }
 
     db.add_all([
         BlendInfluence(listener_id=ben.id, introducer_ids=[ana.id], kind="first_play", evidence={"plays": 3}, **on(one),
@@ -783,7 +791,11 @@ def test_the_export_has_what_was_found_about_one(trio: dict[str, Any], db: Sessi
         "found_through_you": {"confirmed": 1, "inferred": 0},  # Ana liked Two, which came from him
     }  # fmt: skip
     [recap] = mine["recaps"]
-    assert (recap["plays"], recap["listened_ms"], recap["contributed"]) == (5, 900_000, {"tracks": 2, "added": 1})
+    assert (recap["plays"], recap["listened_ms"], recap["contributed"]) == (
+        5,
+        900_000,
+        {"tracks": 2, "added": 1},
+    )
     assert [(t["title"], t["plays"]) for t in recap["tracks"]] == [("One", 5)]
     assert ([t["title"] for t in recap["liked"]], recap["forgotten"]) == (["One"], [])
     assert mine["module_statistics"] == [{"module_id": "blender", "key": "cards", "as_of": "2026-05-02T00:00:00Z",
