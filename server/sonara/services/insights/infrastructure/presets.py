@@ -31,7 +31,7 @@ _add("storage_growth", "Storage growth", "bar", "storage_days", ["growth_bytes"]
 # --- traffic ---
 _add("traffic_total", "Data sent", "stat", "traffic", ["bytes", "estimated_bytes", "remote_share"], [],
         "What was sent to players, the estimated part of it, and how much of it left the home network.")  # fmt: skip
-_add("traffic_over_time", "Data sent per day", "area", "traffic", ["counted_bytes", "estimated_bytes"], ["day"],
+_add("traffic_over_time", "Data sent per day", "line", "traffic", ["counted_bytes", "estimated_bytes"], ["day"],
         "Counted and estimated bytes sent to players on each day.", size=(4, 1))  # fmt: skip
 _add("traffic_by_way", "How data was sent", "donut", "traffic", ["bytes"], ["delivery"],
         "From this server's folders, its cache, converted, or straight from a storage provider.")  # fmt: skip
@@ -65,8 +65,8 @@ _add("flow_failing_steps", "Steps that fail", "bar", "flow_steps", ["failed_step
         "The steps of workflows that failed the most.", limit=10)  # fmt: skip
 
 # --- the server ---
-_add("server_streams", "Streams at the same time", "line", "server", ["streams_average", "streams_peak"], ["day"],
-        "How many streams ran at the same time, on average and at most.", size=(4, 1))  # fmt: skip
+_add("server_streams", "Streams at the same time", "line", "server", ["streams_peak"], ["day"],
+        "The most streams that ran at the same time on each day.", size=(4, 1))  # fmt: skip
 _add("server_tasks", "Background tasks", "stat", "server", ["tasks", "task_failures", "task_success_rate"], [],
         "Background tasks that ended, those that failed, and the part that worked.")  # fmt: skip
 _add("server_failing_tasks", "Tasks that fail", "bar", "server", ["task_failures"], ["task"],
