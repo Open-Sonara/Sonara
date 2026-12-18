@@ -43,6 +43,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
+from sonara.services import scrobble
 
 logger = logging.getLogger(__name__)
 PLAY_THRESHOLD_MS = 30_000
@@ -68,24 +69,30 @@ def set_favorite(db: Session, user: User, entity_type: str, entity_id: uuid.UUID
             .on_conflict_do_nothing()
             .returning(Favorite.entity_id)
         ).first()
-        if added is not None and entity_type in ("track", "album", "artist"):
+        changed = added is not None
+        if changed and entity_type in ("track", "album", "artist"):
             from sonara.services import hooks
 
             # track.liked, and since Phase 35 album.liked / artist.liked (Flow triggers and templates; enrollment reads
             # favorites in its daily pass instead)
             hooks.emit(db, f"{entity_type}.liked", {f"{entity_type}_id": str(entity_id)}, user_id=user.id)
     else:
-        db.execute(
-            delete(Favorite).where(
+        removed = db.execute(
+            delete(Favorite)
+            .where(
                 Favorite.user_id == user.id,
                 Favorite.entity_type == entity_type,
                 Favorite.entity_id == entity_id,
             )
-        )
+            .returning(Favorite.entity_id)
+        ).first()
+        changed = removed is not None
     if entity_type in ("track", "artist"):  # artist: smart playlists with "Artist you liked" (Phase 35)
         _listening_changed(db, user)
     if entity_type != "playlist":
         _taste_changed(db, user.id)
+    if changed and entity_type == "track":
+        scrobble.loved(db, user, entity_id, liked)
 
 
 def _can_open(db: Session, playlist: Playlist, user: User) -> bool:
@@ -438,6 +445,9 @@ def record_event(
     # Phase 34: a playback report keeps the device's stream lease alive (ends it with the play); cheap, never raises
     enforce.heartbeat_playback(db, user, track_id, final=final)
     if not user.history_enabled:
+        # nothing is kept here; the person's scrobbling accounts may still get the play (they decide, off by default)
+        scrobble.enqueue(db, user, scrobble.Play(client_event_id, track_id, started_at, played_ms, final, counted=None,
+                                                 subsonic=device_label is not None))  # fmt: skip
         return EventOutcome(False, False, False, False)
     if not client_event_id or len(client_event_id) > 64:
         raise ValidationFailed({"client_event_id": ["must be 1-64 characters"]})
@@ -493,7 +503,8 @@ def record_event(
         extra["network"] = network
     if client_cached is not None:
         extra["client_cached"] = bool(client_cached)
-    if event.played_ms == 0:
+    first = event.played_ms == 0
+    if first:
         hooks.emit(db, "playback.started", {"track_id": str(track_id), "event_id": client_event_id,
                                             "started_at": started_at.isoformat(), **extra}, user_id=user.id)  # fmt: skip
         if track.primary_audio_file_id is not None:
@@ -577,6 +588,8 @@ def record_event(
     if (newly_counted or delta) and hooks.wanted(db, "listening.milestone"):
         _milestones(db, user, track_id, play_count if newly_counted else None, delta)
     _listening_changed(db, user)
+    scrobble.enqueue(db, user, scrobble.Play(client_event_id, track_id, event.started_at, event.played_ms, final,
+                                             counted=event.counted, first=first, subsonic=device_label is not None))  # fmt: skip
     return EventOutcome(True, event.counted, event.completed, event.skipped)
 
 

@@ -160,6 +160,14 @@ CATEGORIES: dict[str, Category] = {
             "library.stream",
             digest=True,
         ),
+        # Phase 43: scrobbling (services/scrobble/sender.py). One notification when a service no longer accepts a
+        # person's sign-in, until it is read; everything else is on the page.
+        Category(
+            "scrobbling",
+            "Scrobbling",
+            "A ListenBrainz or Last.fm account that has to be connected again before more plays are sent.",
+            "library.stream",
+        ),
         Category(
             "account",
             "Account and security",
@@ -397,7 +405,7 @@ def deliver_deferred(db: Session, *, limit: int = DEFERRED_PER_RUN) -> int:
 
 # Notifications modules never receive (notification.created), even for people who share their activity.
 # Phase 41: personal history stays private; Phase 42: so do the people of a Blend
-PRIVATE_CATEGORIES = frozenset({"account", "timemachine", "blend"})
+PRIVATE_CATEGORIES = frozenset({"account", "timemachine", "blend", "scrobbling"})
 
 
 def _to_modules(db: Session, user_id: uuid.UUID, row: Notification) -> None:

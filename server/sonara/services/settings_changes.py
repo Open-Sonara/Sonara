@@ -95,6 +95,13 @@ def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) ->
 
         insights_config.invalidate()
         dispatch.after_commit(db, insights_config.invalidate)
+    if group == "scrobbling":
+        from sonara.services.scrobble import accounts as scrobble_accounts
+        from sonara.services.scrobble import config as scrobble_config
+
+        scrobble_config.invalidate()
+        dispatch.after_commit(db, scrobble_config.invalidate)
+        scrobble_accounts.settings_changed(db, validated)
     if group == "flow":
         from sonara.services.flow import intake
 

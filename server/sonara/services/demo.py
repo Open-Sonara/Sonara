@@ -44,7 +44,8 @@ RESTRICTED: dict[str, str] = {
     "acquisition": "Finding and requesting music from download sources",
     "outbound": "Subscriptions, feeds, YouTube imports and webhooks (addresses Sonara would contact for you)",
     "public_sharing": "Sharing playlists with other people, public profiles and widgets",
-    "account": "Passwords, email, two-step sign-in, linked accounts (Spotify, TIDAL, single sign-on) and API keys",
+    "account": "Passwords, email, two-step sign-in, linked accounts (Spotify, TIDAL, ListenBrainz, Last.fm, "
+    "single sign-on) and API keys",
     "paid_services": "Paid recognition services (recognition modules still work)",
     "shared_changes": "Changes other people would see (fetching lyrics, original recordings, compilation tracks)",
     "automations": "Automations (Sonara Flow): creating, changing and running workflows",

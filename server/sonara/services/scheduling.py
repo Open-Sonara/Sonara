@@ -164,6 +164,9 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         # the scheduler itself). Also while Blend is off: then only the steps run that delete what was promised to be
         # gone (guests whose time is over), one indexed lookup
         SystemSchedule("blend.tick", 900),
+        # Scrobbling (Phase 43): accounts whose wait is over, plays a worker left behind, what is too old
+        # (services/scrobble/sender.py). Also while it's off: what was queued still has to expire
+        SystemSchedule("scrobble.tick", 300),
     ]
 
 

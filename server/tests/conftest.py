@@ -190,6 +190,17 @@ def _forget_blend_settings() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_scrobbling_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``scrobbling`` settings group is cached per process for 5 s, and ListenBrainz gets one request per second:
+    no test waits for that."""
+    from sonara.services.scrobble import config
+    from sonara.services.scrobble.clients import listenbrainz
+
+    config.invalidate()
+    monkeypatch.setattr(listenbrainz, "MIN_INTERVAL_MS", 0)
+
+
+@pytest.fixture(autouse=True)
 def _forget_insights_settings() -> None:
     """The ``insights`` settings group is cached per process for 5 s; a test that changes it mustn't leak."""
     from sonara.services.insights import config

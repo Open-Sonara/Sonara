@@ -37,6 +37,8 @@ EVENT_STREAM = "events"
 DENIED: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern)
     for pattern in (r"^/migration(/|$)", r"^/me/subsonic(/|$)", r"^/subsonic(/|$)", r"^/vault(/|$)",
+                    # Phase 43: a person's accounts at ListenBrainz and Last.fm
+                    r"^/scrobbling(/|$)",
                     r"^/timemachine/(images|shares|shared-with-me)(/|$)",
                     # Vault's playlist versions, recycle bin and recovery points (as /vault): signed-in sessions only
                     r"^/timemachine/(playlists|library/points)(/|$)",

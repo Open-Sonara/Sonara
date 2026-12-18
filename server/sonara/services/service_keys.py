@@ -66,9 +66,21 @@ SERVICES: tuple[Service, ...] = (
         "lastfm",
         "Last.fm",
         "Last.fm tags fill in genres and suggest moods (with Last.fm ticked under Server settings → Library), and power "
-        "Discover sections such as Similar to Your Favorite Songs.",
+        "Discover sections such as Similar to Your Favorite Songs. With the shared secret, people can send their plays "
+        "to Last.fm.",
         "https://www.last.fm/api/account/create",
-        (KeyField("lastfm_api_key", "API key", secret=True, max_length=64),),
+        (
+            KeyField("lastfm_api_key", "API key", secret=True, max_length=64),
+            KeyField(
+                "lastfm_api_secret",
+                "Shared secret",
+                secret=True,
+                required=False,
+                max_length=64,
+                hint="Only for scrobbling: with it, people can connect their Last.fm accounts under Settings → "
+                "Integrations → Scrobbling. Last.fm shows it next to the API key.",
+            ),
+        ),
     ),
     Service(
         "acoustid",
