@@ -162,15 +162,15 @@ def list_workflows(
 # --- creating and editing ---------------------------------------------------------------------------------------
 
 
+# per-workflow limits only Flow administrators raise above the server's defaults
+RAISED_BY_ADMINS = ("max_runs_per_hour", "daily_acquisitions", "daily_insights")
+
+
 def _check_options(user: User, options: dict[str, Any], settings: FlowSettings) -> dict[str, Any]:
     """Options may lower anything; raising a per-workflow default above the server's needs ``flow.manage``, and
     hard limits (actions, minutes) can only be lowered (they're clamped at run time)."""
     if not user.has_permission("flow.manage"):
-        raised = []
-        if (options.get("max_runs_per_hour") or 0) > settings.max_runs_per_hour:
-            raised.append("max_runs_per_hour")
-        if (options.get("daily_acquisitions") or 0) > settings.daily_acquisitions:
-            raised.append("daily_acquisitions")
+        raised = [key for key in RAISED_BY_ADMINS if (options.get(key) or 0) > getattr(settings, key)]
         if raised:
             raise Forbidden("Only Flow administrators can raise these above the server's defaults.",
                             details={"fields": raised})  # fmt: skip
@@ -377,8 +377,7 @@ def duplicate(db: Session, user: User, workflow: FlowWorkflow) -> FlowWorkflow:
     scope = "system" if workflow.scope == "system" else "personal"
     copy = create(db, user, name=f"{workflow.name[:190]} (copy)", description=workflow.description, scope=scope,
                   graph=None, options=dict(workflow.options or {}) if user.has_permission("flow.manage") else
-                  {k: v for k, v in (workflow.options or {}).items() if k not in ("max_runs_per_hour",
-                                                                                   "daily_acquisitions")})  # fmt: skip
+                  {k: v for k, v in (workflow.options or {}).items() if k not in RAISED_BY_ADMINS})  # fmt: skip
     copy.draft = json.loads(json.dumps(draft))
     db.flush()
     return copy

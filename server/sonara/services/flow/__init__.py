@@ -132,7 +132,7 @@ step errors). Destructive actions take ``confirm_permanent`` and refuse to act u
         idempotent = True                   # safe to run again after a crash (see below)
         emits = ("playlist.updated",)       # events it can cause (static loop warnings)
         dry_run = "simulated"               # test runs call simulate() instead of run()
-        quota = None                        # "acquisition": counts against daily_acquisitions
+        quota = None                        # "acquisition": counts against daily_acquisitions; "insights": daily_insights
 
         def describe(self, ctx, config):    # what simulate() reports ("would")
             return f"Add “{track title}” to “{playlist name}”"

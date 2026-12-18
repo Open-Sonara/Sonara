@@ -1137,6 +1137,8 @@ class FlowSettings(_Group):
     chain_events: bool = False
     max_loop_items: int = Field(default=500, ge=1, le=10000)
     daily_acquisitions: int = Field(default=25, ge=0, le=1000)
+    # reports, files, playlists and cards from Insights (Phase 43)
+    daily_insights: int = Field(default=25, ge=0, le=1000)
     history_days: int = Field(default=30, ge=1, le=365)
 
 

@@ -104,6 +104,14 @@ kinds and their keys:
   discovery_status, suggestion_status; lazily: participants (who may vote), likes, dislikes, all_liked, state (of the
   vote: none, open, approved, rejected or vetoed), in_playlist, missing_recording_id, quality_compliance. Counts only:
   never who (``services/blend/flow.py``).
+* ``genre`` (``genre_id``): id, name, family (its parent genre, or itself).
+* ``previous_artist`` (``previous_artist_id``): an event's other artist, with the keys of ``artist``.
+* ``report`` (``run_id``; Sonara Insights, Phase 43): a report that was made, when its viewer may open it; system
+  workflows only see those about the server, shared ones none — id, report_id, title, scope, status, warnings (parts that couldn't be
+  counted), from, to, currency, url, finished_at, and the totals of every widget as ``report.<widget>.<metric>`` (also
+  ``_before``, ``_change``, ``_percent``, ``rows`` and ``currency``; the same under ``widgets``). Also behind a step that
+  made one: ``nodes.<step>.report`` (``outputs``). Its numbers are never stored with a workflow's run unless a step
+  writes them somewhere (``services/insights/flow.py``).
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -171,6 +179,8 @@ class EntityKind:
     label: str
     together: tuple[str, ...] = ()  # payload keys that name one together, when none of ``keys`` is there
     from_data: DataLoader | None = None
+    outputs: bool = False  # also resolved from a step's output (``nodes.<step>.report`` from its ``run_id``)
+    private: bool = False  # nothing in a shared workflow: people who may edit it would read the owner's
 
 
 ENTITIES: dict[str, EntityKind] = {}
@@ -179,14 +189,17 @@ KEYS: dict[str, str] = {}
 
 
 def entity(kind: str, *, keys: tuple[str, ...] = (), label: str | None = None, together: tuple[str, ...] = (),
-           from_data: DataLoader | None = None) -> Callable[[Loader], Loader]:  # fmt: skip
+           from_data: DataLoader | None = None, outputs: bool = False,
+           private: bool = False) -> Callable[[Loader], Loader]:  # fmt: skip
     """Register a loader for ``kind``; ``keys`` are the payload keys holding its id (default ``<kind>_id``).
-    ``together`` and ``from_data``: payload keys that name one only together, and the loader that reads them."""
+    ``together`` and ``from_data``: payload keys that name one only together, and the loader that reads them.
+    ``outputs``: the steps of a workflow can have one too (``nodes.<step>.<kind>``). ``private``: not in shared
+    workflows."""
 
     def decorator(loader: Loader) -> Loader:
         names = keys or (f"{kind}_id",)
         ENTITIES[kind] = EntityKind(kind, loader, names, label or kind.replace("_", " ").capitalize(), together,
-                                    from_data)  # fmt: skip
+                                    from_data, outputs, private)  # fmt: skip
         for key in names:
             KEYS[key] = kind
         return loader
@@ -214,17 +227,19 @@ def as_uuid(value: Any) -> uuid.UUID | None:
 
 
 class Entities:
-    """Per-execution cache of resolved entities, seen by ``viewer``."""
+    """Per-execution cache of resolved entities, seen by ``viewer``. ``shared``: for a workflow other people take part
+    in, which get no ``private`` ones."""
 
-    def __init__(self, db: Session, viewer: User | None) -> None:
+    def __init__(self, db: Session, viewer: User | None, *, shared: bool = False) -> None:
         self.db = db
         self.viewer = viewer
+        self.shared = shared
         self._cache: dict[tuple[str, Any], dict[str, Any] | None] = {}
 
     def get(self, kind: str, entity_id: Any) -> dict[str, Any] | None:
         spec = ENTITIES.get(kind)
         key = as_uuid(entity_id)
-        if spec is None or key is None:
+        if spec is None or key is None or (spec.private and self.shared):
             return None
         cache_key = (kind, key)
         if cache_key not in self._cache:
@@ -302,6 +317,27 @@ class LazyDict(dict[str, Any]):
 
     def __repr__(self) -> str:
         return f"LazyDict({dict.__repr__(self)}, pending={sorted(self._pending)})"
+
+
+class StepOutput(dict[str, Any]):
+    """What a step put out. Asking it for an entity that steps can have (``EntityKind.outputs``) loads the one its ids
+    name; looking at the whole output shows what was stored, so nothing is loaded and kept by the way."""
+
+    __slots__ = ("_entities",)
+
+    def __init__(self, output: Mapping[str, Any], entities: Entities) -> None:
+        super().__init__(output)
+        self._entities = entities
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in self:
+            return dict.get(self, key, default)
+        spec = ENTITIES.get(key)
+        if spec is None or not spec.outputs:
+            return default
+        named = next((value for name in spec.keys if (value := dict.get(self, name))), None)
+        found = self._entities.get(key, named) if named else None
+        return default if found is None else found
 
 
 def _once(compute: Callable[[], Any]) -> Callable[[], Any]:
@@ -1258,3 +1294,23 @@ def _blend_track(db: Session, row_id: uuid.UUID, viewer: User | None) -> dict[st
     from sonara.services.blend import flow as blend_flow
 
     return blend_flow.track_values(db, row_id, viewer)
+
+
+@entity("genre", keys=("genre_id",))
+def _genre(db: Session, genre_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.insights import flow as insights_flow
+
+    return insights_flow.genre_values(db, genre_id)
+
+
+@entity("previous_artist", keys=("previous_artist_id",), label="Previous artist")
+def _previous_artist(db: Session, artist_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    return _artist(db, artist_id, viewer)
+
+
+@entity("report", keys=("run_id",), label="Report", outputs=True, private=True)
+def _report(db: Session, run_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """A report of Sonara Insights (Phase 43) with its numbers, when the viewer may open it."""
+    from sonara.services.insights import flow as insights_flow
+
+    return insights_flow.run_values(db, run_id, viewer)
