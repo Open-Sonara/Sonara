@@ -13,9 +13,10 @@ import { desktopBridge, deviceWords, inDesktopApp } from "@/lib/desktop/bridge";
 import { HEARTBEAT_INTERVAL_MS, ReportScheduler, interpolatePosition, stateValidAt, type ServerEvent } from "@/lib/connect/protocol";
 import { devicesApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
+import { currentPlayId, expectPlay, handOverPlay } from "@/lib/player/play-reporting";
 import { flushQueueSync, reloadServerQueue, queueSyncVersion } from "@/lib/player/queue-sync-controller";
 import { AUTOPLAY_BLOCKED_EVENT, playableFormats } from "@/lib/player/sound";
-import type { RepeatMode } from "@/lib/player/types";
+import type { PlaySourceKind, RepeatMode } from "@/lib/player/types";
 import { applyLiveNotification } from "@/components/notifications/use-notifications";
 import { useConnectStore } from "@/stores/connect-store";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
@@ -42,6 +43,7 @@ function localState(): ConnectState | null {
   const entry = selectCurrentEntry(s);
   if (!entry) return null;
   const duration = s.duration > 0 ? s.duration : entry.track.duration_ms / 1000;
+  const playId = currentPlayId(entry.track.id);
   return {
     track_id: entry.track.id,
     position_ms: Math.max(0, Math.round(s.currentTime * 1000)),
@@ -51,6 +53,9 @@ function localState(): ConnectState | null {
     shuffle: s.shuffle,
     repeat: s.repeat,
     ...(queueSyncVersion() !== undefined ? { queue_version: queueSyncVersion() } : {}),
+    // Phase 43: the device that takes over goes on with this play, and knows what started the song.
+    ...(playId ? { play_id: playId } : {}),
+    ...(entry.source ? { source_kind: entry.source.kind, ...(entry.source.ref ? { source_ref: entry.source.ref } : {}) } : {}),
   };
 }
 
@@ -102,8 +107,10 @@ function followRemoteQueue(state: ConnectState): void {
   }, 1_500);
 }
 
+/** Another device plays now. The play here isn't a skip: it may go on there (Phase 43). */
 function pauseLocal(): void {
   const player = usePlayerStore.getState();
+  handOverPlay();
   if (player.isPlaying) player.pause();
 }
 
@@ -148,11 +155,13 @@ async function takeOver(event: Extract<ServerEvent, { type: "transfer" }>): Prom
   const validAt = state && connect.state?.updated_at === state.updated_at ? connect.stateAt : stateValidAt(state, now, false);
   const positionMs = state ? Math.round(interpolatePosition(state, validAt, now)) : undefined;
   // Playback moves here: this device's index goes back to the server (following another device writes nothing).
-  const loaded = await reloadServerQueue({ trackId: state?.track_id ?? null, positionMs, claim: true });
+  const source = state?.source_kind ? { kind: state.source_kind as PlaySourceKind, ...(state.source_ref ? { ref: state.source_ref } : {}) } : null;
+  const loaded = await reloadServerQueue({ trackId: state?.track_id ?? null, positionMs, claim: true, source });
   if (!loaded) {
     toast.error("Couldn’t load the queue to continue playback here. Try again.");
     return;
   }
+  expectPlay({ id: state?.play_id, trackId: state?.track_id, position: (positionMs ?? 0) / 1000 });
   if (!event.play) return;
   let blocked = false;
   const onBlocked = () => {

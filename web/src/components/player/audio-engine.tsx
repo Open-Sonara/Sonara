@@ -20,6 +20,18 @@ import {
 } from "@/lib/player/stream-recovery";
 import { endedWithoutPlaying } from "@/lib/player/ended";
 import { ListeningReporter } from "@/lib/player/listening-reporter";
+import { mediaErrorCode, PlayDiagnostics } from "@/lib/player/play-diagnostics";
+import {
+  cutOffPlays,
+  onReportingAccount,
+  playOutbox,
+  reportClient,
+  reportVersion,
+  richReports,
+  setActiveReporter,
+  setReportingSession,
+  watchConnection,
+} from "@/lib/player/play-reporting";
 import {
   registerMediaSessionHandlers,
   setMediaMetadata,
@@ -115,10 +127,15 @@ function nextEntry(state: PlayerData): QueueEntry | null {
   return null;
 }
 
-/** Mirrors preferences.playback into the playback settings store and detects playable codecs. */
+/** Mirrors preferences.playback into the playback settings store, detects playable codecs and says who plays. */
 function PlaybackSettingsSync() {
-  const { preferences, user } = useAuth();
+  const { preferences, user, features } = useAuth();
   const userId = user?.id ?? null;
+  const version = features?.playback_events ?? 1;
+  useEffect(() => {
+    setReportingSession({ account: userId, version, client: inDesktopApp() ? "desktop" : "web" });
+  }, [userId, version]);
+  useEffect(() => watchConnection(), []);
   useEffect(() => {
     // Songs' own EQs belong to the person signed in: forget them when someone else signs in.
     resetTrackEqs();
@@ -170,7 +187,19 @@ export function AudioEngine() {
     /** Position and length as the listener sees them: within the span for a part of a compilation. */
     const times = (d: Deck) => displayTimes(d.el.currentTime, Number.isFinite(d.el.duration) ? d.el.duration : Number.NaN, d.span);
 
-    const reporter = new ListeningReporter({ send: (body, { keepalive }) => playbackApi.event(body, { keepalive }) });
+    const offline = () => navigator.onLine === false;
+    // Plays go through the outbox: what can't be sent now waits there (Phase 43).
+    const reporter = new ListeningReporter({
+      send: (body, options) => playOutbox.deliver(body, options),
+      version: reportVersion,
+      memory: cutOffPlays,
+      describe: () => ({ client: reportClient(), device_id: useConnectStore.getState().deviceId, offline: offline(), shuffle: store().shuffle, repeat_mode: store().repeat }),
+    });
+    const diagnostics = new PlayDiagnostics({
+      send: (body, options) => playbackApi.diagnostics(body, options),
+      describe: () => (richReports() ? { client: reportClient(), delivery: offline() ? "offline" : "stream" } : null),
+    });
+    const unsubscribeAccount = onReportingAccount(() => diagnostics.reset());
     let reportingUid: string | null = null;
     let currentUid: string | null = null;
     let pendingSeek: number | null = null;
@@ -421,6 +450,7 @@ export function AudioEngine() {
     };
 
     const playSafely = (d: Deck) => {
+      if (d === deck() && !d.played && d.el.readyState < 3) diagnostics.asked();
       ensureGraph();
       // iOS 17+: a media app's audio session (keeps playing with the ringer switch on silent and in the background).
       const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
@@ -447,6 +477,7 @@ export function AudioEngine() {
           // message); stopping here would leave a recovered stream loaded but paused.
           if (error instanceof DOMException && error.name === "NotSupportedError") return;
           store().setPlaying(false);
+          diagnostics.stopped();
           if (error instanceof DOMException && error.name === "NotAllowedError") {
             // The browser wants a click first (e.g. playback handed over from another device).
             window.dispatchEvent(new Event(AUTOPLAY_BLOCKED_EVENT));
@@ -457,10 +488,14 @@ export function AudioEngine() {
       }
     };
 
-    const finishReport = (keepalive = false) => {
-      reporter.finish({ keepalive });
+    /** The play is over. `cutOff`: here, but it may go on after a reload or on another device. */
+    const finishReport = (options: { keepalive?: boolean; cutOff?: boolean } = {}) => {
+      reporter.finish(options);
+      diagnostics.finish(options);
       reportingUid = null;
     };
+    const reporting = () => reportingUid !== null && reportingUid === currentUid;
+    setActiveReporter(reporter, () => finishReport({ cutOff: true }));
 
     /** Phase 34: whether buffering ahead is allowed now (the listener's setting and the connection). */
     const mayPreload = () => preloadAllowed(settings().prefs.preload_next, currentConnection());
@@ -498,6 +533,9 @@ export function AudioEngine() {
         setMediaMetadata(entry?.track ?? null);
         if (!entry) {
           pendingSeek = null;
+          // A fade ends with its decks; the next song starts without one under way.
+          reporter.endFade();
+          transitioning = false;
           unload(decks[0]);
           unload(decks[1]);
           setMediaPlaybackState("none");
@@ -510,6 +548,8 @@ export function AudioEngine() {
             active = 1 - active;
             stopFade(deck());
             deck().fade = 1;
+            // Back to the song that was fading out: it never stopped, so its play goes on (and no "playing" event comes).
+            if (reporter.resumeFade(entry.track.id, times(deck()).position)) reportingUid = entry.uid;
           } else {
             load(deck(), entry, 1);
           }
@@ -533,6 +573,16 @@ export function AudioEngine() {
         return;
       }
 
+      const jumped = Boolean(previous && state.seekRequest && state.seekRequest !== previous.seekRequest);
+      const stopped = Boolean(previous?.isPlaying) && !state.isPlaying;
+      if (jumped && stopped && state.seekRequest?.time === 0) finishReport(); // "next" on the last song: it's over
+      else if (reporting()) {
+        if (jumped) {
+          reporter.seek();
+          diagnostics.stopped();
+        }
+        if (stopped && videoOwner) reporter.pause();
+      }
       // While a video owns playback, seeks and play/pause are the video's (lib/videos/handoff).
       if (state.seekRequest && state.seekRequest !== previous?.seekRequest && !videoOwner) {
         try {
@@ -566,6 +616,8 @@ export function AudioEngine() {
       const old = deck();
       const incoming = idle();
       transitioning = true;
+      // The end of the old song sounds under the next one: its play is told when that's over.
+      if (reporting()) reporter.fade(times(old).position);
       finishReport();
       active = 1 - active;
       currentUid = next.uid;
@@ -576,6 +628,8 @@ export function AudioEngine() {
       store().handleEnded();
       fadeTo(incoming, 1, seconds);
       fadeTo(old, 0, seconds, () => {
+        reporter.fadeProgress(times(old).position);
+        reporter.endFade();
         // Phase 34: only now, after the fade, the old track stops downloading too.
         if (old !== deck()) release(old);
         transitioning = false;
@@ -584,13 +638,14 @@ export function AudioEngine() {
     };
 
     const onTime = (d: Deck) => () => {
+      if (d !== deck() && transitioning) reporter.fadeProgress(times(d).position);
       if (d !== deck() || videoOwner) return;
       const el = d.el;
       if (el.currentTime > d.reached) d.reached = el.currentTime;
       const shown = times(d);
       store().setProgress(shown.position, Number.isFinite(shown.duration) ? shown.duration : undefined);
       setMediaPositionState(shown.duration, shown.position, el.playbackRate);
-      if (!el.paused && reportingUid === currentUid) reporter.progress(shown.position);
+      if (!el.paused && reporting()) reporter.progress(shown.position);
       if (el.paused || transitioning) return;
       if (spanEnded(el.currentTime, d.span)) {
         finishSpan(d);
@@ -652,11 +707,13 @@ export function AudioEngine() {
       if (d !== deck() || transitioning) return;
       d.spanStop = true;
       d.el.pause();
+      if (reporting()) reporter.progress(times(d).position);
       finishReport();
       advance(d);
     };
     const onEnded = (d: Deck) => () => {
       if (d !== deck() || videoOwner) return;
+      if (reporting()) reporter.progress(times(d).position); // the last quarter second or so
       finishReport();
       if (!d.played && !store().isPlaying) {
         // The song reached its end without playing: a position restored at or past its end (another device's saved
@@ -713,15 +770,21 @@ export function AudioEngine() {
       if (d !== deck() || videoOwner) return;
       consecutiveSkips = 0;
       store().setStatus("ready");
+      diagnostics.playing();
       const entry = selectCurrentEntry(store());
       if (!entry) return;
       if (reportingUid !== entry.uid) {
-        reporter.start(entry.track.id, times(d).position, store().context);
+        reporter.start(entry.track.id, times(d).position, store().context, { source: entry.source, speed: d.el.playbackRate });
         reportingUid = entry.uid;
       } else reporter.resync(times(d).position);
     };
     const onSeeked = (d: Deck) => () => {
       if (d === deck()) reporter.resync(times(d).position);
+    };
+    const onRate = (d: Deck) => () => {
+      if (d !== deck()) return;
+      if (videoOwner) reporter.rate(songRate());
+      else reporter.rate(d.el.playbackRate, d.el.paused ? undefined : times(d).position);
     };
     const onPause = (d: Deck) => () => {
       if (d.spanStop) {
@@ -730,10 +793,16 @@ export function AudioEngine() {
       }
       if (d !== deck() || !d.el.paused || videoOwner) return;
       setMediaPlaybackState("paused");
+      if (!d.el.ended && reporting()) {
+        reporter.pause(times(d).position);
+        diagnostics.stopped();
+      }
       if (!d.el.ended && d.el.src && store().isPlaying && d.el.readyState > 0 && !transitioning) store().setPlaying(false);
     };
     const onWaiting = (d: Deck) => () => {
-      if (d === deck() && !videoOwner) store().setStatus("buffering");
+      if (d !== deck() || videoOwner) return;
+      store().setStatus("buffering");
+      if (d.played && !d.el.seeking && !d.el.paused) diagnostics.waiting();
     };
     const onCanPlay = (d: Deck) => () => {
       if (d === deck() && !videoOwner) store().setStatus("ready");
@@ -746,6 +815,7 @@ export function AudioEngine() {
       }
       // The paused deck behind a video: its stream is loaded again when the song comes back (see playSong).
       if (!d.el.src || !currentUid || d.recovering || videoOwner) return;
+      diagnostics.error(mediaErrorCode(d.el.error?.code));
       const entry = selectCurrentEntry(store());
       // Phase 31: on a server with remote storage, ask why first (direct-stream fallback, expired URLs, unreadable
       // tracks). Servers that store everything locally go straight to the error, as before.
@@ -766,6 +836,7 @@ export function AudioEngine() {
     };
     /** A track that can't be read now (its location is unavailable, or it's archived): say so and move on. */
     const skip = (entry: QueueEntry, reason: SkipReason) => {
+      diagnostics.error("unavailable");
       finishReport();
       consecutiveSkips += 1;
       const moveOn = selectCanNext(store()) && consecutiveSkips < store().queue.length;
@@ -781,6 +852,7 @@ export function AudioEngine() {
     };
     /** Phase 34: a stream the server refused on purpose: say why, never retry; move on when another track may play. */
     const deny = (entry: QueueEntry, denial: Denial, skippable: boolean) => {
+      diagnostics.error("denied");
       finishReport();
       consecutiveSkips += 1;
       const moveOn = skippable && selectCanNext(store()) && consecutiveSkips < store().queue.length;
@@ -975,7 +1047,7 @@ export function AudioEngine() {
       preloadNext: () => maybePreload(true),
       nextFromVideo,
       reportProgress: (position) => {
-        if (currentUid && reportingUid === currentUid) reporter.progress(position);
+        if (reporting()) reporter.progress(position);
       },
     });
 
@@ -991,14 +1063,20 @@ export function AudioEngine() {
       add("play", onPlay(d));
       add("playing", onPlaying(d));
       add("seeked", onSeeked(d));
+      add("ratechange", onRate(d));
       add("pause", onPause(d));
       add("waiting", onWaiting(d));
       add("canplay", onCanPlay(d));
       add("ended", onEnded(d));
       add("error", onError(d));
     }
-    const onPageHide = () => finishReport(true);
+    const onPageHide = () => finishReport({ keepalive: true, cutOff: true });
     window.addEventListener("pagehide", onPageHide);
+    // Phones may end a hidden page without another word: say where the play is now.
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") reporter.flush({ keepalive: true });
+    };
+    document.addEventListener("visibilitychange", onHidden);
 
     sync();
     const unsubscribe = usePlayerStore.subscribe((state, previous) => sync(state, previous));
@@ -1064,7 +1142,9 @@ export function AudioEngine() {
     });
 
     return () => {
-      finishReport(true);
+      finishReport({ keepalive: true, cutOff: true });
+      setActiveReporter(null);
+      unsubscribeAccount();
       setVideoEngine(null);
       disconnectVideo();
       unsubscribe();
@@ -1079,6 +1159,7 @@ export function AudioEngine() {
       for (const d of decks) stopFade(d);
       for (const [d, event, fn] of listeners) d.el.removeEventListener(event, fn);
       window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onHidden);
       setSpectrumSource(null);
       for (const d of decks) {
         d.eqDefault?.dispose();

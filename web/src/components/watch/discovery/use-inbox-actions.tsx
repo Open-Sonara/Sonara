@@ -75,7 +75,7 @@ export function useInboxActions({ onBulkDone }: { onBulkDone?: () => void } = {}
   const play = useMutation({
     mutationFn: async (item: InboxItem) => {
       if (!item.track_id) throw new Error("Nothing to play.");
-      playTracks([await tracksApi.get(item.track_id)]);
+      playTracks([await tracksApi.get(item.track_id)], 0, { source: { kind: "watch" } });
     },
     onError: (e) => toast.error(errorMessage(e, "Couldn’t play that.")),
   });

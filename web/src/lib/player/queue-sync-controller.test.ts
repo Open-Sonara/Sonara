@@ -7,6 +7,7 @@ import { initialPlayerData, selectCurrentEntry, usePlayerStore } from "@/stores/
 vi.mock("@/lib/api/endpoints", () => ({ playbackApi: { queue: vi.fn(), putQueue: vi.fn(), patchQueue: vi.fn() } }));
 
 import { playbackApi } from "@/lib/api/endpoints";
+import { setReportingSession } from "./play-reporting";
 import { POSITION_SAVE_INTERVAL_MS, QUEUE_SYNC_DEBOUNCE_MS, QueueSyncController, reloadServerQueue } from "./queue-sync-controller";
 
 /**
@@ -266,6 +267,31 @@ describe("opening Sonara or following another device never writes over the queue
     expect(patch).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
     expect(server.version).toBe(4);
+  });
+
+  it("keeps what put the tracks there, with servers that know it (Phase 43)", async () => {
+    const sources = () => usePlayerStore.getState().queue.map((e) => e.source?.kind ?? null);
+    server = { ...server, trackIds: ["a", "b"], index: 0, version: 4 };
+    vi.mocked(playbackApi.queue).mockImplementation(async () => ({ ...queueOut(), sources: server.trackIds.map((id) => (id === "b" ? "autoplay" : "context")) }));
+    setReportingSession({ account: "me", version: 2 });
+    try {
+      await startController();
+      expect(sources()).toEqual([null, "autoplay"]);
+      usePlayerStore.getState().addToQueue([track("c")], { kind: "autoplay" });
+      await advance(QUEUE_SYNC_DEBOUNCE_MS);
+      expect(put.mock.lastCall![0].sources).toEqual(["context", "autoplay", "autoplay"]);
+
+      // Playback moves here: the other device said what started its song.
+      await reloadServerQueue({ trackId: "a", positionMs: 5_000, claim: true, source: { kind: "radio", ref: "track:a" } });
+      expect(selectCurrentEntry(usePlayerStore.getState())?.source).toEqual({ kind: "radio", ref: "track:a" });
+
+      setReportingSession({ version: 1 });
+      usePlayerStore.getState().addToQueue([track("d")], { kind: "autoplay" });
+      await advance(QUEUE_SYNC_DEBOUNCE_MS);
+      expect(put.mock.lastCall![0]).not.toHaveProperty("sources");
+    } finally {
+      setReportingSession({ account: null, version: 1 });
+    }
   });
 
   it("does save the index when playback moves here (a transfer)", async () => {

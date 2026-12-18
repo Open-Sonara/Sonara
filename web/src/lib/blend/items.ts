@@ -195,7 +195,7 @@ export function playItemsNext(items: readonly BlendItem[]): boolean {
     toast.error(NOTHING_PLAYABLE);
     return false;
   }
-  playNextTracks(tracks);
+  playNextTracks(tracks, { kind: "blend" });
   return true;
 }
 
@@ -206,6 +206,6 @@ export function queueItems(items: readonly BlendItem[]): boolean {
     toast.error(NOTHING_PLAYABLE);
     return false;
   }
-  addTracksToQueue(tracks);
+  addTracksToQueue(tracks, { kind: "blend" });
   return true;
 }

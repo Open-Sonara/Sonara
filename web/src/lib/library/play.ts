@@ -2,20 +2,22 @@
 
 import { toast } from "sonner";
 import type { ApiTrack } from "@/lib/api/types";
-import type { PlaybackContext } from "@/lib/player/types";
+import type { PlaybackContext, PlaySource } from "@/lib/player/types";
 import { playableNow, useOfflineStore } from "@/stores/offline-store";
 import { usePlayerStore } from "@/stores/player-store";
+import { sourceHere } from "./play-source";
 import { TRANSCODING_REQUIRED_MESSAGE, isPlayable, preparePlayback, toPlayerTrack } from "./track-mapping";
 
 function skippedNote(skipped: number): string {
   return `${skipped} track${skipped === 1 ? "" : "s"} skipped.`;
 }
 
-/** Replaces the queue with `tracks` and starts at `startIndex`. */
+/** Replaces the queue with `tracks` and starts at `startIndex`. `source` (Phase 43): what it's played from, where the
+ *  context and the page don't say so already. */
 export function playTracks(
   tracks: ApiTrack[],
   startIndex = 0,
-  options: { context?: PlaybackContext | null; shuffle?: boolean } = {},
+  options: { context?: PlaybackContext | null; shuffle?: boolean; source?: PlaySource } = {},
 ): boolean {
   const offline = !useOfflineStore.getState().online;
   const available = offline ? tracks.filter((t) => playableNow(t.id)) : tracks;
@@ -36,7 +38,7 @@ export function playTracks(
   const store = usePlayerStore.getState();
   if (options.shuffle !== undefined && options.shuffle !== store.shuffle) store.toggleShuffle();
   const start = options.shuffle ? Math.floor(Math.random() * prepared.tracks.length) : prepared.startIndex;
-  store.setQueue(prepared.tracks, start, { autoplay: true, context: options.context ?? null });
+  store.setQueue(prepared.tracks, start, { autoplay: true, context: options.context ?? null, source: options.source ?? sourceHere(options.context) });
   if (prepared.startUnplayable) toast.info("That track can’t be played, so playback starts with the next one.");
   else if (prepared.skipped > 0) toast.info(skippedNote(prepared.skipped));
   return true;
@@ -49,16 +51,16 @@ function playableOnly(tracks: ApiTrack[]): ApiTrack[] {
   return playable;
 }
 
-export function playNextTracks(tracks: ApiTrack[]): void {
+export function playNextTracks(tracks: ApiTrack[], source: PlaySource | null = sourceHere(null)): void {
   const playable = playableOnly(tracks);
   if (playable.length === 0) return;
-  usePlayerStore.getState().playNext(playable.map(toPlayerTrack));
+  usePlayerStore.getState().playNext(playable.map(toPlayerTrack), source);
   toast.success(playable.length === 1 ? `“${playable[0].title}” plays next` : `${playable.length} tracks play next`);
 }
 
-export function addTracksToQueue(tracks: ApiTrack[]): void {
+export function addTracksToQueue(tracks: ApiTrack[], source: PlaySource | null = sourceHere(null)): void {
   const playable = playableOnly(tracks);
   if (playable.length === 0) return;
-  usePlayerStore.getState().addToQueue(playable.map(toPlayerTrack));
+  usePlayerStore.getState().addToQueue(playable.map(toPlayerTrack), source);
   toast.success(playable.length === 1 ? `Added “${playable[0].title}” to the queue` : `Added ${playable.length} tracks to the queue`);
 }

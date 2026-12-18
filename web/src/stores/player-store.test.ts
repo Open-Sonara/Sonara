@@ -356,6 +356,41 @@ describe("volume, seek and persistence", () => {
   });
 });
 
+describe("what put a track into the queue", () => {
+  const sources = () => state().queue.map((e) => [e.track.id, e.source?.kind ?? null]);
+  const mix = { kind: "mix", ref: "daily-1" } as const;
+
+  it("stays with it when the queue is reordered, shuffled and added to", () => {
+    state().setQueue(tracks("a", "b", "c"), 0, { source: mix });
+    state().addToQueue(track("d"), { kind: "autoplay" });
+    state().playNext(track("e"), { kind: "search" });
+    state().playNext(track("f"));
+    expect(sources()).toEqual([["a", "mix"], ["f", null], ["e", "search"], ["b", "mix"], ["c", "mix"], ["d", "autoplay"]]);
+    expect(selectCurrentEntry(state())?.source).toEqual(mix);
+    state().moveInQueue(5, 1);
+    state().toggleShuffle();
+    expect(Object.fromEntries(sources())).toEqual({ a: "mix", b: "mix", c: "mix", d: "autoplay", e: "search", f: null });
+    state().toggleShuffle();
+    expect(Object.fromEntries(sources())).toEqual({ a: "mix", b: "mix", c: "mix", d: "autoplay", e: "search", f: null });
+  });
+
+  it("survives a reload", async () => {
+    state().setQueue(tracks("a", "b"), 1, { source: mix });
+    const reloaded = createPlayerStore(pickFirst);
+    await reloaded.persist.rehydrate();
+    expect(selectCurrentEntry(reloaded.getState())?.source).toEqual(mix);
+  });
+
+  it("comes with a remembered queue, and what's known here isn't lost when another device changes the queue", () => {
+    state().restoreQueue(tracks("a", "b", "c"), 0, { positionSeconds: 0, shuffle: false, repeat: "off", context: null, sources: [null, { kind: "autoplay" }] });
+    expect(sources()).toEqual([["a", null], ["b", "autoplay"], ["c", null]]);
+
+    state().setQueue(tracks("a", "b", "c"), 0, { source: mix });
+    state().rebaseQueue(tracks("x", "a", "c", "y"), 1, { shuffle: false, repeat: "off", context: null, sources: [{ kind: "autoplay" }, null, null, null] });
+    expect(sources()).toEqual([["x", "autoplay"], ["a", "mix"], ["c", "mix"], ["y", null]]);
+  });
+});
+
 describe("taking another device's queue while playing", () => {
   it("keeps the playing entry and playback, and takes the rest", () => {
     state().setQueue(tracks("a", "b", "c"), 1);

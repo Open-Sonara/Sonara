@@ -4,7 +4,7 @@ import { safeStorage } from "@/lib/utils/safe-storage";
 import { indexAfterMove, moveItem, shuffled, toEntries } from "@/lib/player/queue";
 import { separateVersionsOn, spreadVersions } from "@/lib/versions/versions";
 
-import type { PlaybackContext, PlaybackStatus, QueueEntry, RepeatMode, Track } from "@/lib/player/types";
+import type { PlaybackContext, PlaybackStatus, PlaySource, QueueEntry, RepeatMode, Track } from "@/lib/player/types";
 
 /** With the “keep versions apart” preference, recordings of one song are spread out (the current one stays first). */
 function keepVersionsApart(order: QueueEntry[]): QueueEntry[] {
@@ -38,11 +38,18 @@ export interface PlayerData {
   context: PlaybackContext | null;
 }
 
+/** Phase 43: what put each track of a remembered queue there, in the tracks' order (nothing for those not known). */
+export type EntrySources = readonly (PlaySource | null | undefined)[];
+
+function entriesWithSources(tracks: Track[], sources: EntrySources | undefined): QueueEntry[] {
+  return toEntries(tracks).map((entry, i) => (sources?.[i] ? { ...entry, source: sources[i] } : entry));
+}
+
 export interface PlayerActions {
   setQueue: (
     tracks: Track[],
     startIndex?: number,
-    options?: { autoplay?: boolean; context?: PlaybackContext | null },
+    options?: { autoplay?: boolean; context?: PlaybackContext | null; source?: PlaySource | null },
   ) => void;
   /**
    * Replaces the queue with a remembered one (server queue) without playing:
@@ -51,7 +58,7 @@ export interface PlayerActions {
   restoreQueue: (
     tracks: Track[],
     index: number,
-    options: { positionSeconds: number; shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null },
+    options: { positionSeconds: number; shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null; sources?: EntrySources },
   ) => void;
   /**
    * Takes a remembered queue (another device changed it) without touching playback: `tracks[keepAt]` is the song
@@ -61,10 +68,10 @@ export interface PlayerActions {
   rebaseQueue: (
     tracks: Track[],
     keepAt: number,
-    options: { shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null },
+    options: { shuffle: boolean; repeat: RepeatMode; context: PlaybackContext | null; sources?: EntrySources },
   ) => void;
-  playNext: (tracks: Track | Track[]) => void;
-  addToQueue: (tracks: Track | Track[]) => void;
+  playNext: (tracks: Track | Track[], source?: PlaySource | null) => void;
+  addToQueue: (tracks: Track | Track[], source?: PlaySource | null) => void;
   removeFromQueue: (uid: string) => void;
   /** New details of tracks in the queue (after an edit): titles, artists, covers change; playback doesn't. */
   updateTracks: (tracks: Track[]) => void;
@@ -144,7 +151,7 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           }
           const autoplay = options.autoplay ?? true;
           const context = options.context ?? null;
-          const entries = toEntries(tracks);
+          const entries = toEntries(tracks, options.source);
           const start = clamp(Math.trunc(startIndex), 0, entries.length - 1);
           const baseOrder = entries.map((e) => e.uid);
           if (get().shuffle) {
@@ -156,12 +163,12 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           }
         },
 
-        restoreQueue: (tracks, index, { positionSeconds, shuffle, repeat, context }) => {
+        restoreQueue: (tracks, index, { positionSeconds, shuffle, repeat, context, sources }) => {
           if (tracks.length === 0) {
             set({ ...resetPlayback(), queue: [], baseOrder: [], shuffle, repeat, context: null });
             return;
           }
-          const entries = toEntries(tracks);
+          const entries = entriesWithSources(tracks, sources);
           const start = clamp(Math.trunc(index), 0, entries.length - 1);
           const time = Math.max(0, positionSeconds);
           set({
@@ -176,17 +183,19 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           });
         },
 
-        rebaseQueue: (tracks, keepAt, { shuffle, repeat, context }) => {
+        rebaseQueue: (tracks, keepAt, { shuffle, repeat, context, sources }) => {
           const { queue, index } = get();
           const current = index >= 0 ? queue[index] : undefined;
           if (!current || keepAt < 0 || keepAt >= tracks.length || tracks[keepAt].id !== current.track.id) return;
-          const entries = toEntries(tracks);
+          // It's the queue this device plays, changed elsewhere: what put its tracks there is still known here.
+          const known = new Map(queue.filter((e) => e.source).map((e) => [e.track.id, e.source]));
+          const entries = entriesWithSources(tracks, tracks.map((t, i) => sources?.[i] ?? known.get(t.id)));
           entries[keepAt] = current;
           set({ queue: entries, baseOrder: entries.map((e) => e.uid), index: keepAt, shuffle, repeat, context });
         },
 
-        playNext: (tracks) => {
-          const entries = toEntries(asArray(tracks));
+        playNext: (tracks, source) => {
+          const entries = toEntries(asArray(tracks), source);
           if (entries.length === 0) return;
           const { queue, baseOrder, index } = get();
           if (queue.length === 0) {
@@ -204,8 +213,8 @@ export const createPlayerStore = (random: () => number = Math.random) =>
           set({ queue: nextQueue, baseOrder: nextBase });
         },
 
-        addToQueue: (tracks) => {
-          const entries = toEntries(asArray(tracks));
+        addToQueue: (tracks, source) => {
+          const entries = toEntries(asArray(tracks), source);
           if (entries.length === 0) return;
           const { queue, baseOrder } = get();
           const uids = entries.map((e) => e.uid);

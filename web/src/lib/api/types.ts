@@ -197,6 +197,8 @@ export interface SessionFeatures {
   webhooks: boolean;
   single_sign_on: boolean;
   demo?: DemoFeatures | null;
+  /** Phase 43: what `POST /playback/events` understands: 2 = the optional fields, batches and diagnostics. */
+  playback_events?: number;
 }
 
 export interface SessionResponse {
@@ -903,7 +905,11 @@ export interface PlaybackQueue {
   context: QueueContext | null;
   version: number;
   updated_at: ISODateTime;
+  /** Phase 43: what put each track there, in `tracks`' order (absent on older servers). */
+  sources?: QueueEntrySource[];
 }
+
+export type QueueEntrySource = "context" | "user" | "autoplay";
 
 export interface PutQueueRequest {
   track_ids: UUID[];
@@ -913,6 +919,8 @@ export interface PutQueueRequest {
   repeat_mode: RepeatModeApi;
   context?: QueueContext | null;
   expected_version?: number;
+  /** One per track id. Only for servers with `features.playback_events` 2 or more. */
+  sources?: QueueEntrySource[];
 }
 
 export interface PatchQueueRequest {
@@ -930,6 +938,36 @@ export interface PlaybackEventRequest {
   played_ms: number;
   final: boolean;
   context?: QueueContext | null;
+
+  // From here on only for servers with `features.playback_events` 2 or more (Phase 43).
+  schema_version?: number;
+  /** This device's clock when it sends the report: the server corrects a wrong one. */
+  client_time?: ISODateTime;
+  /** This device's clock when the play last moved. */
+  ended_at?: ISODateTime;
+  client?: string;
+  device_id?: UUID;
+  source_kind?: string;
+  source_ref?: string;
+  /** Time at the clock while it played. */
+  wall_ms?: number;
+  /** Distinct parts of the track heard. */
+  covered_ms?: number;
+  /** How long its end went on under the next song. */
+  crossfade_ms?: number;
+  start_position_ms?: number;
+  end_position_ms?: number;
+  /** Average over the play. */
+  speed?: number;
+  offline?: boolean;
+  shuffle?: boolean;
+  repeat_mode?: RepeatModeApi;
+  /** The `client_event_id` of the part before (another device, or this page before a reload). */
+  continues?: string;
+  /** Over here, but it may go on elsewhere. */
+  interrupted?: boolean;
+  pauses?: number;
+  seeks?: number;
 }
 
 export interface PlaybackEventResponse {
@@ -937,6 +975,31 @@ export interface PlaybackEventResponse {
   counted: boolean;
   completed: boolean;
   skipped: boolean;
+  /** Why it wasn't recorded: `history_off`, `shared` (only passed on to the person's services: go on), `deleted`. */
+  reason?: string | null;
+}
+
+export interface PlaybackEventBatchRequest {
+  client_time: ISODateTime;
+  /** At most 100. */
+  events: PlaybackEventRequest[];
+}
+
+export interface PlaybackEventBatchResponse {
+  /** One per event, in their order. None is worth sending again. */
+  results: { client_event_id: string | null; status: "recorded" | "duplicate" | "refused"; reason?: string | null }[];
+}
+
+export type PlaybackErrorCode = "network" | "decode" | "not_supported" | "not_found" | "denied" | "unavailable" | "stalled" | "other";
+
+/** `POST /playback/diagnostics`: how playing a song went, without saying which. */
+export interface PlaybackDiagnosticsRequest {
+  client: string;
+  delivery: "stream" | "offline";
+  startup_ms?: number;
+  stalls?: number;
+  stalled_ms?: number;
+  errors?: PlaybackErrorCode[];
 }
 
 export interface HistoryItem {
@@ -2455,6 +2518,10 @@ export interface ConnectState {
   queue_version?: number;
   device_id?: UUID;
   updated_at?: ISODateTime;
+  /** Phase 43: the play being reported and what started the track, for the device that takes over. */
+  play_id?: string;
+  source_kind?: string;
+  source_ref?: string;
 }
 
 export interface ConnectStatus {

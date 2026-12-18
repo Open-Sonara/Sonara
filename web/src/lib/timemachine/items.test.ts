@@ -62,9 +62,9 @@ describe("time machine items", () => {
     expect(play.addTracksToQueue).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith("None of these recordings can be played now.");
     queueItems([item(0), reference(1)]);
-    expect(play.addTracksToQueue).toHaveBeenCalledWith([expect.objectContaining({ id: "t0" })]);
+    expect(play.addTracksToQueue).toHaveBeenCalledWith([expect.objectContaining({ id: "t0" })], { kind: "time_machine" });
     playItemsNext([item(0)]);
-    expect(play.playNextTracks).toHaveBeenCalledWith([expect.objectContaining({ id: "t0" })]);
+    expect(play.playNextTracks).toHaveBeenCalledWith([expect.objectContaining({ id: "t0" })], { kind: "time_machine" });
   });
 
   it("names why a reference can't play, in the API's words first", () => {

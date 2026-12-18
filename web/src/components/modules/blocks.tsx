@@ -187,7 +187,7 @@ function renderBlock(b: UiBlock, i: number, ctx: BlockContext): ReactNode {
             return (
               <li key={j} className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-accent/40">
                 {track && (
-                  <Button size="icon-sm" variant="ghost" aria-label={`Play ${track.title}`} onClick={() => playTracks([track])}>
+                  <Button size="icon-sm" variant="ghost" aria-label={`Play ${track.title}`} onClick={() => playTracks([track], 0, { source: { kind: "module" } })}>
                     <Play aria-hidden />
                   </Button>
                 )}

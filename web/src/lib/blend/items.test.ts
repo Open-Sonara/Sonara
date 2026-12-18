@@ -46,7 +46,7 @@ describe("Blend items", () => {
     expect(next).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledTimes(3);
     expect(queueItems([blendItem(0), blendReference(1)])).toBe(true);
-    expect(queue).toHaveBeenCalledWith([blendItem(0).track]);
+    expect(queue).toHaveBeenCalledWith([blendItem(0).track], { kind: "blend" });
   });
 
   it("says what plays instead only when another recording does", () => {

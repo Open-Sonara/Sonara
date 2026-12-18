@@ -209,7 +209,7 @@ export function playItemsNext(items: readonly TimeMachineItem[]): boolean {
     toast.error(NOTHING_PLAYABLE);
     return false;
   }
-  playNextTracks(tracks);
+  playNextTracks(tracks, { kind: "time_machine" });
   return true;
 }
 
@@ -220,6 +220,6 @@ export function queueItems(items: readonly TimeMachineItem[]): boolean {
     toast.error(NOTHING_PLAYABLE);
     return false;
   }
-  addTracksToQueue(tracks);
+  addTracksToQueue(tracks, { kind: "time_machine" });
   return true;
 }

@@ -1,5 +1,5 @@
-import type { PatchQueueRequest, PutQueueRequest, RepeatModeApi } from "@/lib/api/types";
-import { serverContext, type PlaybackContext, type QueueEntry, type RepeatMode } from "./types";
+import type { PatchQueueRequest, PutQueueRequest, QueueEntrySource, RepeatModeApi } from "@/lib/api/types";
+import { serverContext, type PlaybackContext, type PlaySource, type QueueEntry, type RepeatMode } from "./types";
 
 /** The parts of the local queue the server remembers. */
 export interface QueueSnapshot {
@@ -7,6 +7,16 @@ export interface QueueSnapshot {
   index: number;
   shuffle: boolean;
   repeat: RepeatMode;
+  /** Phase 43: what put each track there, as far as the server keeps it. Not compared: it never changes by itself. */
+  sources?: QueueEntrySource[];
+}
+
+/** The server keeps whether Sonara added a track by itself; anything else is "context" there. */
+const sourceForServer = (source: PlaySource | undefined): QueueEntrySource => (source?.kind === "autoplay" ? "autoplay" : "context");
+
+/** What the server's queue says about its tracks' sources, for the player. */
+export function sourcesFromServer(sources: readonly QueueEntrySource[] | undefined): (PlaySource | null)[] {
+  return (sources ?? []).map((source) => (source === "autoplay" ? { kind: "autoplay" } : null));
 }
 
 export type QueueSyncPlan =
@@ -22,6 +32,7 @@ export function snapshotOf(state: { queue: QueueEntry[]; index: number; shuffle:
     index: state.index < 0 ? 0 : state.index,
     shuffle: state.shuffle,
     repeat: state.repeat,
+    sources: state.queue.map((e) => sourceForServer(e.source)),
   };
 }
 
@@ -64,9 +75,11 @@ export function serverHolds(server: QueueSnapshot, local: QueueSnapshot): boolea
 export function putBodyFor(
   snapshot: QueueSnapshot,
   positionMs: number,
-  options: { context?: PlaybackContext | null; expectedVersion?: number } = {},
+  options: { context?: PlaybackContext | null; expectedVersion?: number; /** The server knows `sources`. */ withSources?: boolean } = {},
 ): PutQueueRequest {
   const windowed = windowForServer(snapshot.trackIds, snapshot.index);
+  const start = snapshot.index - windowed.index;
+  const sources = options.withSources ? snapshot.sources?.slice(start, start + windowed.trackIds.length) : undefined;
   return {
     track_ids: windowed.trackIds,
     current_index: windowed.index,
@@ -75,5 +88,6 @@ export function putBodyFor(
     repeat_mode: snapshot.repeat as RepeatModeApi,
     context: serverContext(options.context),
     ...(options.expectedVersion !== undefined ? { expected_version: options.expectedVersion } : {}),
+    ...(sources?.some((s) => s !== "context") ? { sources } : {}),
   };
 }

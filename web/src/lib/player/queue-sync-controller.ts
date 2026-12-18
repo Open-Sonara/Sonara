@@ -3,7 +3,9 @@ import { isApiError } from "@/lib/api/errors";
 import type { PlaybackQueue } from "@/lib/api/types";
 import { preparePlayback } from "@/lib/library/track-mapping";
 import { selectCurrentEntry, usePlayerStore } from "@/stores/player-store";
-import { planQueueSync, putBodyFor, serverHolds, snapshotOf, type QueueSnapshot } from "./queue-sync";
+import { richReports } from "./play-reporting";
+import { planQueueSync, putBodyFor, serverHolds, snapshotOf, sourcesFromServer, type QueueSnapshot } from "./queue-sync";
+import type { PlaySource } from "./types";
 
 export const QUEUE_SYNC_DEBOUNCE_MS = 1000;
 export const POSITION_SAVE_INTERVAL_MS = 15_000;
@@ -54,6 +56,8 @@ export interface ReloadOptions {
   trackId?: string | null;
   positionMs?: number;
   claim?: boolean;
+  /** Phase 43: what started `trackId` on the device that played it. */
+  source?: PlaySource | null;
 }
 
 /**
@@ -197,7 +201,7 @@ export class QueueSyncController {
       const result =
         plan.kind === "put"
           ? await playbackApi.putQueue(
-              putBodyFor(snapshot, state.currentTime * 1000, { context: state.context, expectedVersion: this.version }),
+              putBodyFor(snapshot, state.currentTime * 1000, { context: state.context, expectedVersion: this.version, withSources: richReports() }),
               { keepalive },
             )
           : await playbackApi.patchQueue({ ...plan.fields, ...this.positionWithIndex(plan.fields.current_index, state.currentTime), expected_version: this.version }, { keepalive });
@@ -262,21 +266,29 @@ export class QueueSyncController {
   }
 
   /** Replaces the local queue with the server's (paused, at the saved position). Writes nothing back. */
-  private adopt(server: PlaybackQueue, override: { trackId?: string | null; positionMs?: number } = {}): void {
+  private adopt(server: PlaybackQueue, override: Pick<ReloadOptions, "trackId" | "positionMs" | "source"> = {}): void {
     const preferred = override.trackId ? server.tracks.findIndex((t) => t.id === override.trackId) : -1;
     const start = preferred >= 0 ? preferred : server.current_index;
     const prepared = preparePlayback(server.tracks, start);
     // The saved position belongs to the server's current song; another song starts from its beginning.
     const positionMs = override.positionMs ?? (start === server.current_index ? server.position_ms : 0);
+    const sources = this.sourcesOf(server, prepared.tracks.length);
+    if (override.source && preferred >= 0 && prepared.startIndex >= 0) sources[prepared.startIndex] = override.source;
     usePlayerStore.getState().restoreQueue(prepared.tracks, Math.max(0, prepared.startIndex), {
       positionSeconds: positionMs / 1000,
       shuffle: server.shuffle,
       repeat: server.repeat_mode,
       context: server.context,
+      sources,
     });
     // What this browser holds now came from the server: nothing to send back (sending it would make the playing
     // device's next save conflict, for nothing).
     this.synced = snapshotOf(usePlayerStore.getState());
+  }
+
+  /** The tracks' sources as the server kept them; none when some tracks can't be played here (the two lists differ). */
+  private sourcesOf(server: PlaybackQueue, playable: number): (PlaySource | null)[] {
+    return server.sources?.length === playable ? sourcesFromServer(server.sources) : [];
   }
 
   /**
@@ -295,7 +307,7 @@ export class QueueSyncController {
         prepared.tracks[prepared.startIndex]?.id === playing.track.id
           ? prepared.startIndex
           : prepared.tracks.findIndex((t) => t.id === playing.track.id);
-      if (keepAt >= 0) player.rebaseQueue(prepared.tracks, keepAt, { shuffle: server.shuffle, repeat: server.repeat_mode, context: server.context });
+      if (keepAt >= 0) player.rebaseQueue(prepared.tracks, keepAt, { shuffle: server.shuffle, repeat: server.repeat_mode, context: server.context, sources: this.sourcesOf(server, prepared.tracks.length) });
     }
     this.schedule();
   }
