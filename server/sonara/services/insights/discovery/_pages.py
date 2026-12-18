@@ -27,9 +27,11 @@ TTL_S = 600
 NAMESPACE = "insights"
 
 
-def asked(ctx: Context, period: str | None, first: date | None, last: date | None) -> Period:
+def asked(
+    ctx: Context, period: str | None, first: date | None, last: date | None, default: str | None = None
+) -> Period:
     """The period as the address has it: a preset (``last_30``), a Time Machine period (``year:2015``) or two days; none
-    of them: the one the person's pages open with."""
+    of them: ``default``, or the one the person's pages open with."""
     from sonara.core.errors import ValidationFailed
 
     if first is not None or last is not None:
@@ -41,7 +43,7 @@ def asked(ctx: Context, period: str | None, first: date | None, last: date | Non
             raise ValidationFailed({"to": ["a period ends on or after the day it starts"]})
         return Period(from_=first, to=last)
     if period is None:
-        return Period(preset=preferences.get(ctx.db, ctx.user).default_period)
+        return Period(preset=default or preferences.get(ctx.db, ctx.user).default_period)
     return Period(preset=period) if period in PRESETS else Period(spec=period)
 
 
@@ -57,6 +59,7 @@ class Page:
     basis: str = "measured"
     enough: bool = True
     enough_before: bool = True
+    time_machine: str | None = None  # the period for Time Machine's pages (None: the person can't use it)
 
     def warn(self, code: str, **details: Any) -> None:
         if all(w["code"] != code for w in self.warnings):
@@ -73,7 +76,7 @@ class Page:
                           "same_part": self.span.running and self.earlier.last < self.earlier.end}  # fmt: skip
         return {
             "period": self.span.out(), "comparison": comparison, **body,
-            "coverage": [c.out() for c in self.coverage], "warnings": self.warnings, "basis": self.basis,
+            "time_machine": self.time_machine, "coverage": [c.out() for c in self.coverage], "warnings": self.warnings, "basis": self.basis,
             "computed_at": utc_iso(self.ctx.now), "calculation_version": registry.CALCULATION_VERSION, "cached": False,
         }  # fmt: skip
 
@@ -84,6 +87,8 @@ def answer(
 ) -> dict[str, Any]:  # fmt: skip
     """Build a page as the person sees it, read only and within the time one question may take, or take it from the
     cache. ``key``: what else the answer depends on."""
+    from sonara.services.insights.taste import time_machine
+
     with as_person(ctx.db, ctx.user):
         span = engine.span_for(ctx, None, period)
         before = None
@@ -92,17 +97,18 @@ def answer(
                 span, engine.span_for(ctx, None, compare, field="compare") if isinstance(compare, Period) else compare
             )  # fmt: skip
         tm = timemachine_preferences.get(ctx.db, ctx.user)
+        spec = None if time_machine.on(ctx.db, ctx.user) else time_machine.spec_of(span)
         cache_key = cache.key(
             NAMESPACE, "page", name, registry.CALCULATION_VERSION, ctx.user_id,
             cache.generation(f"{NAMESPACE}:{ctx.user_id}"), restriction_signature(ctx.user), ctx.history.cache_key,
             imported_history.get(ctx.db, ctx.user).model_dump(mode="json"), ctx.tz, tm.week_starts, ctx.today,
-            span.out(), before.out() if before else None, key,
+            span.out(), before.out() if before else None, spec, key,
         )  # fmt: skip
         if (found := cache.get(cache_key)) is not None:
             return {**found, "cached": True}
         if ctx.before_counting is not None:
             ctx.before_counting()
-        page = Page(ctx, span, before)
+        page = Page(ctx, span, before, time_machine=spec)
         _ = ctx.known  # opened before the read-only stretch, like the rollups' state
         if ctx.first_day is None or span.first < ctx.first_day:
             page.warn("before_history")

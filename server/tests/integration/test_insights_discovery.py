@@ -128,6 +128,40 @@ def test_an_import_of_older_plays_moves_a_discovery(db: Session) -> None:
     assert h.totals(h.ask(db, ana, ["new_tracks"], **question)) == {"new_tracks": 0}
 
 
+def test_new_artists_of_a_blend_and_genres_of_weekends(db: Session) -> None:
+    """Two of the reports of §58.38: "Artists discovered through Blend" and "Most discovered genres during weekends"."""
+    ana = h.make_user(db, "ana")
+    known, fresh, guest = (h.make_artist(db, n) for n in ("Known", "Fresh", "Guest"))
+    old = h.song(db, "Old", artist=known)
+    other = h.song(db, "Other", artist=known, genres=["Rock"])
+    duet = h.song(db, "Duet", artist=fresh, featured=[guest], genres=["Jazz"])
+    searched = h.song(db, "Searched", artist=guest, genres=["Jazz"])
+    h.listen(
+        db, ana,
+        Listen(old, datetime(2026, 2, 1, 10)),
+        Listen(other, datetime(2026, 3, 7, 10), more=_via("blend", "b")),  # a Saturday
+        Listen(duet, datetime(2026, 3, 8, 10), more=_via("blend", "b")),  # a Sunday
+        Listen(searched, datetime(2026, 3, 9, 10), more=_via("search")),  # a Monday
+    )  # fmt: skip
+    ds: dict[str, Any] = {"dataset": "discovery", "period": MARCH}
+    blend = h.ask(
+        db,
+        ana,
+        ["new_artists", "new_tracks"],
+        ["artist"],
+        filters={"field": "source", "op": "eq", "value": "blend"},
+        **ds,
+    )
+    assert h.rows(blend, "new_artists") == {str(known.id): 0, str(fresh.id): 1, str(guest.id): 1}
+    assert h.rows(blend, "new_tracks") == {str(known.id): 1, str(fresh.id): 1, str(guest.id): 1}
+    assert h.totals(blend) == {"new_artists": 2, "new_tracks": 2}
+    weekend = {"field": "weekday", "op": "in", "value": ["6", "7"]}
+    genres = h.ask(db, ana, ["new_tracks"], ["genre"], filters=weekend, **ds)
+    assert sorted(h.rows(genres, "new_tracks").values()) == [1, 1] and h.totals(genres) == {"new_tracks": 2}
+    days = h.rows(h.ask(db, ana, ["new_tracks"], ["weekday"], **ds), "new_tracks")
+    assert {d for d, n in days.items() if n} == {"1", "6", "7"}
+
+
 def test_the_page_about_discovery(db: Session) -> None:
     """24 new songs in March: 20 from a mix (12 of them played again, 4 liked), 4 from search."""
     ana = h.make_user(db, "ana")

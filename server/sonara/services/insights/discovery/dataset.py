@@ -34,6 +34,7 @@ from sonara.services.insights.query.datasets import (
     Value,
     register,
 )
+from sonara.services.insights.query.history_days import WEEKDAYS
 from sonara.services.insights.registry import Definition, define
 from sonara.services.timemachine import history
 
@@ -141,6 +142,9 @@ class Discovery(Dataset):
         Dimension("algorithm", "Recommended by",
                   values=tuple((k, a.label) for k, a in algorithms.ALGORITHMS.items())),
         Dimension("genre", "Genre", "entity", entity="genre", overlaps=True, subject="music"),
+        Dimension("artist", "Artist", "entity", entity="artist", overlaps=True, subject="music",
+                  description="A duet counts for both. New artists is 1 for an artist you hadn't played before."),
+        Dimension("weekday", "Weekday", "cyclic", values=WEEKDAYS),
         Dimension("release", "Release", values=(("new", "Newly released"), ("older", "Older music"))),
         Dimension("origin", "Where it was played", values=(("sonara", "Played in Sonara"), ("imported", "Imported"))),
         *(Dimension(g, g.capitalize(), "time", grain=g) for g in GRAINS),  # type: ignore[arg-type]
@@ -159,7 +163,8 @@ class Discovery(Dataset):
         dated = "release" in used or "new_music" in plan.metrics
         found = firsts.read(ctx.db, ctx.history, plan.span.first, plan.span.last, entities=entities,
                             catalog=catalog if dated else None)  # fmt: skip
-        facts = catalog.facts([f.track_id for f in found.found if f.track_id]) if "genre" in used else {}
+        wanted = [f.track_id for f in found.found if f.track_id] if used & {"genre", "artist"} else []
+        facts = catalog.facts(wanted) if wanted else {}
         return found, facts
 
     def run(self, ctx: Context, plan: Plan) -> Table:
@@ -200,6 +205,13 @@ def _values(ctx: Context, facts: dict[Any, Any]) -> Any:
         if key == "genre":
             known = facts.get(fact.track_id)
             return known.genres if known is not None else ()
+        if key == "artist":
+            if fact.what == "artist":  # (the one that is new, not whom its first song also has)
+                return (fact.id,)
+            known = facts.get(fact.track_id)
+            return known.artists if known is not None else ()
+        if key == "weekday":
+            return (str(fact.day.isoweekday()),)
         if key == "release":
             return () if fact.new_music is None else ("new" if fact.new_music else "older",)
         if key == "origin":
