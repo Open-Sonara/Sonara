@@ -507,7 +507,8 @@ def test_a_guest_who_shows_their_name_again(place: dict[str, Any], app: Any, db:
 
 
 def test_entering_music_says_nothing_about_ratings(place: dict[str, Any], app: Any, db: Session) -> None:
-    """A guest without a name who rated something counts as new when they first enter music: the reason would tell."""
+    """What a guest without a name enters marks the playlist out of date at the next tick, with the reason every held change
+    has, whether or not they rated something before: neither the moment nor the reason tells."""
     blend = place["blend"]
     for rated in (False, True):
         visitor = Visitor(app)
@@ -518,7 +519,9 @@ def test_entering_music_says_nothing_about_ratings(place: dict[str, Any], app: A
             v.run_tick(db)
         _clean(db, blend)
         ok(visitor.patch("/me/music", json={"artists": [{"name": "Ada"}]}))
-        assert _dirty(db, blend) == ["join"], rated
+        assert _dirty(db, blend) == [], rated
+        v.run_tick(db)
+        assert _dirty(db, blend) == ["feedback"], rated
 
 
 def test_forgetting_the_ratings(place: dict[str, Any], db: Session) -> None:

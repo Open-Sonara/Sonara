@@ -74,6 +74,7 @@ logger = logging.getLogger(__name__)
 APPROVAL_RULES = ("majority", "unanimous", "host")  # a proposal needs votes for it
 REMOVAL_RULES = ("any", "threshold")  # votes against take a track out
 HELD = "votes_held"  # ledger: this Blend has votes or exclusions for the next tick to publish
+ENTERED = "guest_music_held"  # ledger: a guest without a name entered music; the tick marks the playlist out of date
 
 Verdict = Literal["approved", "rejected", "vetoed"]
 
@@ -517,6 +518,13 @@ def hold(db: Session, blend: Blend) -> None:
     ledger.once(db, blend.id, HELD)
 
 
+def hold_entries(db: Session, blend: Blend) -> None:
+    """A guest without a name entered or changed music: the playlist is marked out of date at the next tick, with everything
+    else that waited, so the moment doesn't tell the host that they did (what they entered counts at once)."""
+    ledger.once(db, blend.id, ENTERED)
+    hold(db, blend)
+
+
 @signals.on("updated", order=50)
 def _rules_changed(db: Session, blend: Blend, data: signals.Updated) -> None:
     """A new voting rule, or other people who may vote, can change what stands at once."""
@@ -550,7 +558,7 @@ def _each(db: Session, blends: Iterable[Blend], step: str, work: Any) -> int:
 @tick.step("votes.publish", order=43)
 def _publish(db: Session, now: datetime) -> int:
     """From now on the votes and exclusions people gave without their name count, with everything that follows, and so do
-    the ratings of guests without a name."""
+    the ratings of guests without a name; what such guests entered marks the playlist out of date now."""
     from sonara.services.blend import exclusions, feedback, guests
 
     since = (
@@ -568,8 +576,9 @@ def _publish(db: Session, now: datetime) -> int:
 
     def publish(blend: Blend) -> None:
         ledger.forget(db, blend.id, HELD)
+        entered = ledger.forget(db, blend.id, ENTERED) > 0
         keys = feedback.publish(db, blend)
-        others = [exclusions.publish(db, blend), guests.publish_ratings(db, blend)]
+        others = [exclusions.publish(db, blend), guests.publish_ratings(db, blend), entered]
         if any(others) and not keys:  # the same reason for all of them: another one would tell what it was
             service.mark_dirty(db, [blend.id], "feedback", now=now)
         settle(db, blend, keys, anonymous=True, now=now)

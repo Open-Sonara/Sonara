@@ -101,7 +101,7 @@ def genre_slugs(db: Session, ids: Iterable[uuid.UUID]) -> list[str]:
 
 def _store(db: Session, guest: Guest, changes: Mapping[str, Any]) -> None:
     """Put new parts into what the guest entered. The first time the playlist is out of date as if somebody joined, later as
-    after any change of taste."""
+    after any change of taste; for a guest without a name from the next tick (``voting.hold_entries``)."""
     before = stored(guest.row)
     try:
         after = GuestInput.model_validate({**before.model_dump(), **changes})
@@ -111,8 +111,9 @@ def _store(db: Session, guest: Guest, changes: Mapping[str, Any]) -> None:
         return
     guest.row.taste = after.model_dump(mode="json")
     db.flush()
-    if guest.unnamed:  # "taste" instead of "join" would tell that they had rated something
-        before = before.model_copy(update={"ratings": []})
+    if guest.unnamed:  # the moment would tell the host that they entered something: the tick marks it
+        voting.hold_entries(db, guest.blend)
+        return
     last = guest.blend.last_generated_at
     fresh = before.empty or last is None or last < guest.member.joined_at
     service.mark_dirty(db, [guest.blend.id], "join" if fresh else "taste")

@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from sonara.services.blend import tick
 from tests import blend_helpers as h
 from tests import blend_people_helpers as p
 from tests.blend_guests_helpers import Visitor, error, link, ok, party
@@ -128,16 +129,12 @@ def test_pages_of_the_playlist_dont_show_where_hidden_tracks_are(app: Any, db: S
 # --- what the host sees of a guest without a name -------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an anonymous guest's first entries mark the playlist out of date at once (guest_page._store); holding that "
-    "until the tick, as their ratings are, changes when Blends refresh",
-)
 def test_the_host_doesnt_see_when_a_guest_without_a_name_enters_music(
     place: dict[str, Any], app: Any, db: Session
 ) -> None:
     """Attacker: the host, who looks at the Blend's page. The list of guests leaves out whether an anonymous guest entered
-    anything, but the playlist is marked out of date ("join") the moment they do, and the page says why it is."""
+    anything, and the playlist was marked out of date ("join") the moment they did; now the tick marks it, with the reason
+    every held change has."""
     guest = Visitor(app)
     ok(guest.join(_guest_link(place, "ana"), anonymous=True), 201)
     place["blend"].dirty_since, place["blend"].dirty_reasons = None, []
@@ -145,3 +142,5 @@ def test_the_host_doesnt_see_when_a_guest_without_a_name_enters_music(
     assert ok(place["api"]["ana"].get(place["url"]))["outdated"] == []
     ok(guest.patch("/me/music", json={"artists": [{"name": "Somebody"}]}))
     assert ok(place["api"]["ana"].get(place["url"]))["outdated"] == []
+    assert tick.run(only="votes.publish") == {"votes.publish": 1}
+    assert ok(place["api"]["ana"].get(place["url"]))["outdated"] == ["feedback"]
