@@ -289,7 +289,7 @@ class TimeMachineState(Timestamps, Base):
     and algorithm the rollups were built with, the watermark (months before ``complete_through`` are aggregated unless
     dirty), ``data_version`` (bumped on every rebuilt month; part of every cache key), the coverage summary,
     history-collection pauses recorded from 1.13 and the local date of the last daily run. Stored sessions were split
-    with ``session_gap_min`` and go up to ``sessions_through`` (null: none). ``followed_version``: the data version Time
+    with ``session_gap_min`` and began before ``sessions_through`` (null: none). ``followed_version``: the data version Time
     Machine's own computations (milestones, forgotten favorites, eras) were last told about."""
 
     __tablename__ = "timemachine_state"

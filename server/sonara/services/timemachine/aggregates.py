@@ -23,12 +23,15 @@ lost. After the loop: coverage is recomputed, ``after_rebuild`` follow-ups run (
 listening-era invalidation register here), and the owner gets ``timemachine.coverage.updated``.
 
 **Sessions** depend on the plays of the days around them: rebuilding a month refreshes the stored sessions of the days
-its plays reach (``sessions.BEFORE``/``AFTER``). ``sessions_through`` says how far stored sessions go; a change of the
-person's ``session_gap_min`` starts them over, one month per transaction, and touches nothing else.
+its plays reach (``sessions.BEFORE``/``AFTER``). Stored sessions began before ``sessions_through``, which follows
+``complete_through`` at ``sessions.BEFORE`` days, so each day is split once, when every play that can belong to it is
+in a month that's aggregated. A change of the person's ``session_gap_min`` starts them over, one month per transaction,
+and touches nothing else.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Callable, Iterable
@@ -342,7 +345,7 @@ class _Due:
 def _due(db: Session, now: datetime) -> list[_Due]:
     """Who needs an ``aggregate`` job: people with listening history and no active job, with changed months or a
     watermark behind first, then those whose months are all built (again): first use, another time zone or algorithm."""
-    from sonara.services.timemachine import config
+    from sonara.services.timemachine import config, sessions
 
     rows = db.execute(
         text("""SELECT u.id, s.user_id IS NOT NULL AS known, s.tz, s.algorithm_version, s.complete_through,
@@ -361,7 +364,8 @@ WHERE NOT EXISTS (SELECT 1 FROM timemachine_jobs j WHERE j.job_key = 'aggregate:
         ct: date | None = r.complete_through
         full = not r.known or r.tz != tz or r.algorithm_version != ALGORITHM_VERSION or ct is None
         behind = ct is not None and ct < watermark(now.astimezone(ZoneInfo(tz)).date())
-        sessions_due = r.session_gap_min != prefs.session_gap_min or r.sessions_through != ct
+        sessions_due = r.session_gap_min != prefs.session_gap_min or r.sessions_through is None or (
+            ct is not None and r.sessions_through < ct - sessions.BEFORE)  # fmt: skip
         # Time Machine was off when the months were counted last: its own computations haven't heard of it
         unfollowed = server_on and prefs.enabled and r.followed_version != r.data_version
         if full or r.dirty or behind or sessions_due or unfollowed:
@@ -394,11 +398,12 @@ def queue_due(db: Session, *, now: datetime | None = None, full: int = FULL_PER_
 _HOUR_NAMES = tuple(n for n in counting.COUNT_NAMES if n != "day_precision")  # hour -1 holds exactly those
 _HOUR_KEYS = ("day", "hour", "source_key", *counting.DIMENSIONS)
 
-# One pass over the month's events (``e``) fills the hours, the days and the recordings of the month.
+# One pass over the month's events (``e``) fills the hours, the days and the recordings of the month (``OFFSET 0`` keeps
+# the planner from working out each event's day again for the condition on it).
 _MONTH_SQL = f"""WITH e AS MATERIALIZED (
   SELECT * FROM (SELECT {counting.EVENT_SQL}
     FROM listening_events le
-    WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi) x
+    WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi OFFSET 0) x
   WHERE x.day BETWEEN :first AND :last
 ), h AS (
   INSERT INTO listening_hours (user_id, {", ".join(_HOUR_KEYS)}, {", ".join(_HOUR_NAMES)})
@@ -484,14 +489,25 @@ def _build_month(db: Session, user_id: uuid.UUID, tz: str, month: date) -> None:
             slot["first_at"] = r["first_at"]
         if r["last_at"] is not None and (slot["last_at"] is None or r["last_at"] > slot["last_at"]):
             slot["last_at"] = r["last_at"]
-    if merged:
-        rows = list(merged.values())
-        for row in rows:
-            for label in ("title", "artist", "album"):
-                if row[label] is not None:
-                    row[label] = str(row[label])[:500]
-        for start in range(0, len(rows), 1000):
-            db.execute(insert(TimeMachineMonth).values(rows[start : start + 1000]))
+    for row in merged.values():
+        for label in ("title", "artist", "album"):
+            if row[label] is not None:
+                row[label] = str(row[label])[:500]
+    store_rows(db, "timemachine_months", merged.values())
+
+
+def store_rows(db: Session, table: str, rows: Iterable[dict[str, Any]]) -> None:
+    """Insert rollup rows (all with the same columns; ``table``: one of ours) as one value: a statement with a
+    thousand rows of 25 parameters takes longer to plan than to run."""
+    found = list(rows)
+    if not found:
+        return
+    columns = ", ".join(found[0])
+    db.execute(
+        text(f"""INSERT INTO {table} ({columns})
+SELECT {columns} FROM jsonb_populate_recordset(NULL::{table}, CAST(:rows AS jsonb))"""),  # noqa: S608 - fixed names
+        {"rows": json.dumps(found, default=lambda v: v.isoformat() if isinstance(v, date) else str(v))},
+    )
 
 
 def _build_sessions(db: Session, user_id: uuid.UUID, tz: str, gap: int, first: date, last: date) -> None:
@@ -500,9 +516,7 @@ def _build_sessions(db: Session, user_id: uuid.UUID, tz: str, gap: int, first: d
 
     db.execute(delete(ListeningSession).where(ListeningSession.user_id == user_id,
                                               ListeningSession.day.between(first, last)))  # fmt: skip
-    found = sessions.built(db, user_id, tz, gap, first, last)
-    for start in range(0, len(found), 1000):
-        db.execute(insert(ListeningSession), found[start : start + 1000])
+    store_rows(db, "listening_sessions", sessions.store(db, user_id, tz, gap, first, last))
 
 
 def _first_month(db: Session, user_id: uuid.UUID, tz: str) -> date | None:
@@ -534,6 +548,10 @@ def _refresh(db: Session, user_id: uuid.UUID) -> TimeMachineState:
 
 MAX_RESTARTS = 3
 ANALYZE_AFTER_MONTHS = 12  # months rebuilt in one build after which the rollup tables are analyzed
+# ... in the columns reads choose and group by: titles and counters take most of the time and change no plan
+ANALYZED = (f"timemachine_days (user_id, day, source_key), timemachine_months (user_id, month, source_key, recording_key, "
+            f"track_id, plays, day_mask), listening_hours (user_id, {', '.join(_HOUR_KEYS)}), "
+            "listening_sessions (user_id, day)")  # fmt: skip
 
 
 def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now: datetime | None = None
@@ -564,7 +582,8 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
             first = _first_month(db, user_id, tz)
             state.tz, state.algorithm_version = tz, ALGORITHM_VERSION
             state.complete_through = min(first, target) if first is not None else target
-            state.sessions_through, state.session_gap_min = state.complete_through, _current_gap(db, user_id)
+            state.sessions_through = state.complete_through - sessions.BEFORE
+            state.session_gap_min = _current_gap(db, user_id)
             state.status = "building"
             state.data_version += 1
             db.commit()
@@ -575,7 +594,8 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
             # sessions split with another gap: they alone start over
             db.execute(delete(ListeningSession).where(ListeningSession.user_id == user_id))
             first = _first_month(db, user_id, tz)
-            state.session_gap_min, state.sessions_through = gap, min(first, ct) if first is not None else ct
+            state.session_gap_min = gap
+            state.sessions_through = (min(first, ct) if first is not None else ct) - sessions.BEFORE
             db.commit()
             continue
         db.execute(
@@ -586,13 +606,13 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
         if month is None and ct < target:
             month = ct
         if month is None:
-            through = state.sessions_through
-            if through < ct:
-                _build_sessions(db, user_id, tz, gap, through, month_end(through))
-                state.sessions_through = _next_month(through)
+            through, until = state.sessions_through, ct - sessions.BEFORE
+            if through < until:
+                state.sessions_through = min(_next_month(through), until)
+                _build_sessions(db, user_id, tz, gap, through, state.sessions_through - timedelta(days=1))
                 split += 1
             db.commit()
-            if through >= ct:
+            if through >= until:
                 break
             if checkpoint is not None:
                 checkpoint(sessions=split, month=through.isoformat())
@@ -600,8 +620,8 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
         _build_month(db, user_id, tz, month)
         if month == ct:
             state.complete_through = _next_month(ct)
-            if state.sessions_through == ct:
-                state.sessions_through = _next_month(ct)
+            if state.sessions_through >= ct - sessions.BEFORE:
+                state.sessions_through = state.complete_through - sessions.BEFORE
         reach = min(month_end(month) + sessions.AFTER, state.sessions_through - timedelta(days=1))
         if month - sessions.BEFORE <= reach:
             _build_sessions(db, user_id, tz, gap, month - sessions.BEFORE, reach)
@@ -613,7 +633,7 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
     if built >= ANALYZE_AFTER_MONTHS:
         # A first build or full rebuild writes most of the person's rollups at once: refresh the planner's statistics
         # now rather than whenever autovacuum gets there (reads planned without them were twice as slow at 1M plays).
-        db.execute(text("ANALYZE timemachine_days, timemachine_months, listening_hours, listening_sessions"))
+        db.execute(text(f"ANALYZE {ANALYZED}"))
         db.commit()
     state = _refresh(db, user_id)
     state.status = "ready"

@@ -53,6 +53,7 @@ __all__ = [
     "get",
     "list_sessions",
     "rows",
+    "store",
     "summarize",
 ]
 
@@ -299,9 +300,51 @@ def built(
 ) -> list[dict[str, Any]]:
     """The sessions that began on the local days ``first``…``last``, as rows of ``listening_sessions``: the rule of
     :func:`_sessionize` and :func:`_cut` in SQL. ``filters``: conditions on the events ``le`` that count."""
+    found = _found(db, user_id, tz, gap, first, last, "SELECT * FROM found", filters, params)
+    return [_with_names(dict(r)) for r in found]
+
+
+def store(
+    db: Session, user_id: uuid.UUID, tz: str, gap: int, first: date, last: date
+) -> list[dict[str, Any]]:
+    """Insert the sessions :func:`built` gives into ``listening_sessions``, without reading them here: only those with
+    plays known by their names (whose keys are made in Python) are returned instead, for the caller to insert."""
+    columns = ", ".join(("user_id", "first_event_id", *_STORED))
+    then = f""", kept AS (
+  INSERT INTO listening_sessions ({columns}) SELECT {columns} FROM found WHERE names IS NULL
+)
+SELECT * FROM found WHERE names IS NOT NULL"""  # noqa: S608 - fixed SQL
+    rest = _found(db, user_id, tz, gap, first, last, then)
+    return [_with_names(dict(r)) for r in rest]
+
+
+def _with_names(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of :func:`_found` with its recordings known only by their names counted, in Python's types."""
+    names = {keys.snapshot_key(title, artist) for title, artist in (row.pop("names") or ())}
+    for name in (*_SESSION_COUNTS, "tracks"):
+        row[name] = int(row[name])
+    row["tracks"] += len(names)
+    row["started_at"], row["ended_at"] = history.in_utc(row["started_at"]), history.in_utc(row["ended_at"])
+    return row
+
+
+def _found(
+    db: Session,
+    user_id: uuid.UUID,
+    tz: str,
+    gap: int,
+    first: date,
+    last: date,
+    then: str,
+    filters: str = "",
+    params: dict[str, Any] | None = None,
+) -> Any:
+    """What the statement ``then`` makes of ``found``, the sessions as rows. Within a stream the plays are put in order
+    once: a play starts a session when it comes later than the gap after the one before; its session began at the last
+    such start; a session goes on beyond what it shows when a shown play is followed, within the gap, by one too far
+    from its start."""
     lo = _local_start(first, tz) - LOOKBACK - timedelta(minutes=gap)
     hi = _read_until(_local_start(last + timedelta(days=1), tz), gap)
-    stream = "PARTITION BY e.source_key, e.client_key"
     stmt = text(f"""WITH plays AS (
   SELECT e.*, least(CASE WHEN e.stopped_at > e.started_at THEN e.stopped_at
                          WHEN NOT e.unknown AND e.played_ms > 0 THEN e.started_at + e.played_ms * interval '1 ms'
@@ -311,35 +354,31 @@ def built(
     WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi
       AND le.time_precision IS DISTINCT FROM 'day'{filters}) e
 ), marked AS (
-  SELECT e.*, lag(e.end_at) OVER ({stream} ORDER BY e.started_at, e.id) AS before FROM plays e
-), numbered AS (
-  SELECT e.*, count(*) FILTER (WHERE e.before IS NULL OR e.started_at > e.before + :gap)
-    OVER ({stream} ORDER BY e.started_at, e.id) AS n FROM marked e
+  SELECT e.*, coalesce(e.started_at > lag(e.end_at) OVER stream + :gap, true) AS starts,
+    lead(e.started_at) OVER stream AS next_at
+  FROM plays e WINDOW stream AS (PARTITION BY e.source_key, e.client_key ORDER BY e.started_at, e.id)
 ), placed AS (
-  SELECT e.*, min(e.started_at) OVER ({stream}, e.n) AS began, max(e.started_at) OVER ({stream}, e.n) AS latest
-  FROM numbered e
-)
-SELECT (array_agg(e.id ORDER BY e.started_at, e.id))[1] AS first_event_id, (e.began AT TIME ZONE :tz)::date AS day,
-  e.began AS started_at, max(e.end_at) AS ended_at, e.source_key, e.client_key, {counting.counts_sql(_SESSION_COUNTS)},
-  count(DISTINCT coalesce(e.track_id, e.ext_id)) AS tracks,
-  array_agg(DISTINCT ARRAY[coalesce(e.title_s, ''), coalesce(e.artist_s, '')])
-    FILTER (WHERE e.track_id IS NULL AND e.ext_id IS NULL) AS names,
-  e.latest >= e.began + :longest AS truncated
-FROM placed e
-WHERE e.started_at < e.began + :longest AND (e.began AT TIME ZONE :tz)::date BETWEEN :first AND :last
-GROUP BY e.source_key, e.client_key, e.n, e.began, e.latest""").bindparams(  # noqa: S608 - fixed SQL, values are bound
+  SELECT e.*, max(e.started_at) FILTER (WHERE e.starts)
+    OVER (PARTITION BY e.source_key, e.client_key ORDER BY e.started_at, e.id) AS began
+  FROM marked e
+), found AS (
+  SELECT * FROM (
+    SELECT CAST(:user_id AS uuid) AS user_id, (array_agg(e.id) FILTER (WHERE e.starts))[1] AS first_event_id,
+      (e.began AT TIME ZONE :tz)::date AS day, e.began AS started_at, max(e.end_at) AS ended_at, e.source_key,
+      e.client_key, CAST(:gap_min AS int) AS gap_min, {counting.counts_sql(_SESSION_COUNTS)},
+      count(DISTINCT coalesce(e.track_id, e.ext_id)) AS tracks,
+      coalesce(bool_or(e.next_at <= e.end_at + :gap AND e.next_at >= e.began + :longest), false) AS truncated,
+      array_agg(DISTINCT ARRAY[coalesce(e.title_s, ''), coalesce(e.artist_s, '')])
+        FILTER (WHERE e.track_id IS NULL AND e.ext_id IS NULL) AS names
+    FROM placed e WHERE e.started_at < e.began + :longest
+    GROUP BY e.source_key, e.client_key, e.began OFFSET 0) s
+  WHERE s.day BETWEEN :first AND :last
+){then}""").bindparams(  # noqa: S608 - fixed SQL, values are bound
         bindparam("gap", type_=Interval()), bindparam("lookback", type_=Interval()),
         bindparam("longest", type_=Interval()))  # fmt: skip
-    out = []
-    for r in db.execute(stmt, {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "gap": timedelta(minutes=gap),
-                               "lookback": LOOKBACK, "longest": MAX_SESSION, "first": first, "last": last,
-                               **(params or {})}).mappings():  # fmt: skip
-        named = {keys.snapshot_key(title, artist) for title, artist in (r["names"] or ())}
-        out.append({"user_id": user_id, "first_event_id": r["first_event_id"], "gap_min": gap,
-                    "started_at": history.in_utc(r["started_at"]), "ended_at": history.in_utc(r["ended_at"]),
-                    **{k: r[k] for k in ("day", "source_key", "client_key", "truncated")},
-                    **{k: int(r[k]) for k in _SESSION_COUNTS}, "tracks": int(r["tracks"]) + len(named)})  # fmt: skip
-    return out
+    return db.execute(stmt, {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "gap": timedelta(minutes=gap),
+                             "gap_min": gap, "lookback": LOOKBACK, "longest": MAX_SESSION, "first": first, "last": last,
+                             **(params or {})}).mappings().all()  # fmt: skip
 
 
 def _stored_days(sc: HistoryScope, gap: int, first: date, last: date

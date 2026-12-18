@@ -199,6 +199,42 @@ def test_sessions_are_the_same_stored_in_sql_and_in_python(db: Session, seed: in
         assert read() == split(w.events, 45)
 
 
+def test_a_session_longer_than_is_shown_is_stored_as_it_is_read(db: Session) -> None:
+    """Three days of music without a pause over the end of a month: the session stops at two days and says so. One that
+    ends just before that doesn't, and neither do the plays of another device at the same time."""
+    user, track = make_user(db, "tm-marathon"), make_track(db, "Endless")
+    start = datetime(2025, 8, 30, 20, tzinfo=UTC)
+    hour = timedelta(hours=1)
+
+    def stream(client: str, hours: int) -> list[Play]:
+        return [Play(start + n * hour, track, played_ms=3_500_000, client=client) for n in range(hours)]
+
+    ids = seed_events(db, user, [*stream("web", 72), *stream("android", 48)])
+    db.commit()
+
+    def read() -> list[tuple[Any, ...]]:
+        sc = history.statistics_scope(db, user, ensure=False, now=NOW)
+        found = history.sessions(db, sc, date(2025, 8, 1), date(2025, 9, 30), max_live_days=2000)
+        return sorted(
+            (r.client_key, r.id, r.day, r.started_at, r.ended_at, r.events, r.truncated) for r in found.rows
+        )
+
+    until = start + 47 * hour + timedelta(milliseconds=3_500_000)
+    want = [
+        ("c:android", ids[72], date(2025, 8, 30), start, until, 48, False),
+        ("c:web", ids[0], date(2025, 8, 30), start, until, 48, True),
+    ]
+    assert read() == want
+    sc = history.statistics_scope(db, user, ensure=False, now=NOW)
+    built = sessions._sessionize(history.events(db, sc, start, NOW), timedelta(minutes=30))
+    assert sorted((r.client_key, r.events, r.truncated) for r in (sessions._row(b, 30) for b in built)) == [
+        ("c:android", 48, False), ("c:web", 48, True)]  # fmt: skip
+    rebuild_now(db, user, now=NOW)
+    assert db.scalars(select(ListeningSession.truncated).where(ListeningSession.user_id == user.id)
+                      .order_by(ListeningSession.client_key)).all() == [False, True]  # fmt: skip
+    assert read() == want
+
+
 def test_average_and_longest_session_and_what_isnt_split_yet(db: Session) -> None:
     w = world(db, 40, events=120)
     rebuild_now(db, w.user, now=NOW)
@@ -218,6 +254,9 @@ def test_average_and_longest_session_and_what_isnt_split_yet(db: Session) -> Non
     assert not other.complete and other.missing == [(first, date(2025, 11, 30))]
     assert all(r.day >= date(2025, 12, 1) for r in other.rows)
     assert history.sessions(db, sc, last, first).rows == []
+    # days read already give the same totals
+    assert history.totals(db, sc, first, last, read=history.days(db, sc, first, last)) == history.totals(
+        db, sc, first, last)  # fmt: skip
 
 
 # --- for everyone ---------------------------------------------------------------------------------------------------

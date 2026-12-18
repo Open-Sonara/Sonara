@@ -457,11 +457,13 @@ class Counts:
     estimate_ms: int = 0
 
     def add(self, counts: dict[str, int], sign: int = 1) -> None:
-        for name in COUNT_NAMES:
-            setattr(self, name, getattr(self, name) + sign * counts.get(name, 0))
+        mine = vars(self)  # a lifetime adds up 18 counters of every day it has: not through setattr
+        for name, value in counts.items():
+            mine[name] += sign * value
 
     def counts(self) -> dict[str, int]:
-        return {name: getattr(self, name) for name in COUNT_NAMES}
+        mine = vars(self)
+        return {name: mine[name] for name in COUNT_NAMES}
 
     @property
     def completion_rate(self) -> float | None:
@@ -807,12 +809,11 @@ def unique_days(
         if wanted is not None and wanted.keys is not None:
             where += " AND recording_key = ANY(:only_keys)"
             params["only_keys"] = list(wanted.keys)
+        inside, bound = _months_sql(plan.rollup_months)
         stmt = text(f"""SELECT recording_key, month, bit_or(day_mask)
-FROM timemachine_months WHERE user_id = :user_id AND month = ANY(:months) AND day_mask <> 0{where}
+FROM timemachine_months WHERE user_id = :user_id{inside} AND day_mask <> 0{where}
 GROUP BY recording_key, month""")  # noqa: S608 - fixed SQL, values are bound
-        for key, month, bits in db.execute(
-            stmt, {"user_id": sc.user_id, "months": plan.rollup_months, **params}
-        ):
+        for key, month, bits in db.execute(stmt, {"user_id": sc.user_id, **bound, **params}):
             out.setdefault(key, {})[month] = int(bits)
     for group in _raw_grouped(db, sc, plan.raw, detail=True, only=wanted, played_on=True):
         assert group.key is not None
@@ -914,11 +915,13 @@ class Totals(Counts):
     active_days: int = 0
 
 
-def totals(db: Session, sc: HistoryScope, start: date, end: date, *, only: Only | None = None) -> Totals:
-    """What ``start`` to ``end`` adds up to."""
+def totals(db: Session, sc: HistoryScope, start: date, end: date, *, only: Only | None = None,
+           read: Sequence[DayTotals] | None = None) -> Totals:  # fmt: skip
+    """What ``start`` to ``end`` adds up to. ``read``: what :func:`days` gave for the same range, when it was read
+    already (:func:`busiest` and :func:`streaks_of` go by the same days)."""
     out = Totals()
     played: set[date] = set()
-    for d in days(db, sc, start, end, only=only):
+    for d in days(db, sc, start, end, only=only) if read is None else read:
         out.add(d.counts())
         if d.plays > 0:
             played.add(d.day)
@@ -951,17 +954,23 @@ def _played_recordings(
     if only is not None and only.keys is not None:
         where += " AND recording_key = ANY(:only_keys)"
         params["only_keys"] = list(only.keys)
-    base = (
-        f"""FROM timemachine_months WHERE user_id = :user_id AND month = ANY(:months) AND plays > 0{where}"""
-    )
-    bound = {"user_id": sc.user_id, "months": plan.rollup_months, **params}
-    stmt = text(f"""SELECT count(*), count(*) FILTER (WHERE left(k, 2) <> 't:')
-FROM (SELECT DISTINCT recording_key AS k {base}) d""")  # noqa: S608 - fixed SQL, values are bound
-    row = db.execute(stmt, bound).one()
-    if raw:
-        raw -= set(db.scalars(text(f"SELECT DISTINCT recording_key {base} AND recording_key = ANY(:raw_keys)"),
-                              {**bound, "raw_keys": sorted(raw)}))  # fmt: skip
-    return int(row[0]) + len(raw), int(row[1]) + sum(1 for k in raw if not k.startswith("t:"))
+    inside, bound = _months_sql(plan.rollup_months)
+    stmt = text(f"""SELECT count(*), count(*) FILTER (WHERE left(k, 2) <> 't:') FROM (
+  SELECT * FROM (SELECT DISTINCT recording_key::text AS k FROM timemachine_months
+                 WHERE user_id = :user_id{inside} AND plays > 0{where}) m
+  UNION SELECT unnest(CAST(:raw_keys AS text[]))) d""")  # noqa: S608 - fixed SQL, values are bound
+    row = db.execute(stmt, {"user_id": sc.user_id, "raw_keys": sorted(raw), **bound, **params}).one()
+    return int(row[0]), int(row[1])
+
+
+def _months_sql(months_: Iterable[date]) -> tuple[str, dict[str, Any]]:
+    """The condition that a rollup's ``month`` is one of these, by runs of months: a lifetime is one comparison, not
+    150 for each row."""
+    parts, params = [], {}
+    for i, (a, b) in enumerate(merge_spans((m, month_end(m)) for m in months_)):
+        parts.append(f"month BETWEEN :ma{i} AND :mb{i}")
+        params[f"ma{i}"], params[f"mb{i}"] = a, b
+    return f" AND ({' OR '.join(parts) or 'false'})", params
 
 
 # --- recordings -----------------------------------------------------------------------------------------------------
@@ -1065,6 +1074,8 @@ def _month_rollups(
     if keys_filter is not None:
         where += " AND recording_key = ANY(:only_keys)"
         params["only_keys"] = list(keys_filter)
+    inside, bound = _months_sql(months_)
+    params.update(bound)
     having = " HAVING sum(plays) > 0" if played_only else ""
     tail = ""
     if order is not None:
@@ -1075,14 +1086,21 @@ def _month_rollups(
         elif limit is not None:
             tail += " LIMIT :lim OFFSET :off"
             params.update(lim=limit, off=offset)
-    stmt = text(f"""SELECT recording_key, {", ".join(f"sum({c}) AS {c}" for c in ROW_COUNTS)},
-  min(first_at) AS first_at, max(last_at) AS last_at,
-  (array_agg(title ORDER BY month DESC))[1] AS title, (array_agg(artist ORDER BY month DESC))[1] AS artist,
-  (array_agg(album ORDER BY month DESC))[1] AS album, array_agg(DISTINCT source_key) AS sources
-FROM timemachine_months WHERE user_id = :user_id AND month = ANY(:months){where}
-GROUP BY recording_key{having}{tail}""")  # noqa: S608
+    # By source first: what is left to sort is a few rows per recording, not every month of every recording. The labels
+    # are those of its latest month, looked up for the recordings that are returned.
+    stmt = text(f"""WITH s AS (
+  SELECT recording_key, source_key, {", ".join(f"sum({c}) AS {c}" for c in ROW_COUNTS)},
+    min(first_at) AS first_at, max(last_at) AS last_at, max(month) AS latest
+  FROM timemachine_months WHERE user_id = :user_id{inside}{where} GROUP BY recording_key, source_key
+), r AS (
+  SELECT recording_key, {", ".join(f"sum({c}) AS {c}" for c in ROW_COUNTS)}, min(first_at) AS first_at,
+    max(last_at) AS last_at, max(latest) AS latest, array_agg(source_key ORDER BY latest DESC, source_key) AS sources
+  FROM s GROUP BY recording_key{having}{tail}
+)
+SELECT r.*, m.title, m.artist, m.album FROM r LEFT JOIN timemachine_months m ON m.user_id = :user_id
+  AND m.month = r.latest AND m.source_key = r.sources[1] AND m.recording_key = r.recording_key""")  # noqa: S608
     out = []
-    for r in db.execute(stmt, {"user_id": sc.user_id, "months": list(months_), **params}).mappings():
+    for r in db.execute(stmt, {"user_id": sc.user_id, **params}).mappings():
         row = _row_for(r["recording_key"])
         row.title, row.artist, row.album = r["title"], r["artist"], r["album"]
         for name in ROW_COUNTS:
@@ -1090,6 +1108,8 @@ GROUP BY recording_key{having}{tail}""")  # noqa: S608
         row.first_at, row.last_at = _moment(r["first_at"]), _moment(r["last_at"])
         row.sources = frozenset(r["sources"] or ())
         out.append(row)
+    if order is not None:
+        out.sort(key=_sort_key(order))  # looking up the labels doesn't keep the order
     return out
 
 
@@ -1348,13 +1368,14 @@ def recording_months(db: Session, sc: HistoryScope, start: date, end: date, *, k
         if top is not None:
             where += " AND left(recording_key, 2) = 't:'"
             params["top"] = top
+        inside, bound = _months_sql(plan.rollup_months)
         rank = "row_number() OVER (PARTITION BY month ORDER BY sum(plays) DESC, sum(listened_ms) DESC, recording_key)"
         stmt = text(f"""SELECT recording_key, month, plays, listened_ms, days FROM (
   SELECT recording_key, month, sum(plays) AS plays, sum(listened_ms) AS listened_ms, bit_or(day_mask) AS days,
     {rank if top is not None else "0"} AS n
-  FROM timemachine_months WHERE user_id = :user_id AND month = ANY(:months){where}
+  FROM timemachine_months WHERE user_id = :user_id{inside}{where}
   GROUP BY recording_key, month) m{" WHERE n <= :top" if top is not None else ""}""")  # noqa: S608 - fixed SQL
-        for r in db.execute(stmt, {"user_id": sc.user_id, "months": plan.rollup_months, **params}):
+        for r in db.execute(stmt, {"user_id": sc.user_id, **bound, **params}):
             found[(r[1], r[0])] = MonthRow(r[0], r[1], int(r[2]), int(r[3]), int(r[4] or 0))
     only = Only(keys=list(keys)) if keys is not None else None
     for g in _raw_grouped(db, sc, plan.raw, by=("month",), detail=True, only=only, played_on=True):
