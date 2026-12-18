@@ -24,16 +24,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound, ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
     Artist,
     Genre,
-    ListeningEvent,
     RewindAchievement,
     RewindChallenge,
     RewindQuiz,
@@ -47,7 +47,8 @@ from sonara.services import statistics as stats
 from sonara.services.library.catalog import role_ids
 from sonara.services.library.text import fold
 from sonara.services.matching import core_title
-from sonara.services.rewind.report import _counted
+from sonara.services.timemachine import history as reader
+from sonara.services.timemachine import keys
 
 DIFFICULTIES_ORDER = ("easy", "normal", "hard", "expert")
 CLIP_S = {"easy": 15, "normal": 10, "hard": 5, "expert": 3}
@@ -103,15 +104,16 @@ class _Pool:
         self.db, self.user, self.p = db, user, p
         self.difficulty, self.rng, self.clips = difficulty, rng, clips
         self.plays: dict[uuid.UUID, int] = {}
+        self.reading: stats.Reading | None = None
+        self._months: list[tuple[uuid.UUID, reader.MonthRow]] | None = None
         if p is not None:
-            rows = db.execute(select(ListeningEvent.track_id, func.count()).where(*_counted(user, p),
-                              ListeningEvent.track_id.is_not(None)).group_by(ListeningEvent.track_id)).all()  # fmt: skip
-            self.plays = {r[0]: int(r[1]) for r in rows if r[0] is not None}
+            self.reading = stats.Reading(db, user, p)
+            self.plays = {t: row.plays for t, row in self.reading.visible.tracks.items() if row.plays > 0}
         library = list(
             db.scalars(select(Track.id).where(Track.available.is_(True)).order_by(func.random()).limit(400))
         )
         self.library = library
-        ranked = sorted(self.plays, key=lambda t: -self.plays[t])
+        ranked = sorted(self.plays, key=lambda t: (-self.plays[t], str(t)))
         n = len(ranked)
         if p is None or n == 0:
             self.targets = library
@@ -168,6 +170,11 @@ class _Pool:
         found = self._labels.get(track.id)
         return list(found[2]) if found else []
 
+    def artist_names_of(self, credits: Iterable[tuple[uuid.UUID, uuid.UUID]]) -> dict[uuid.UUID, str]:
+        """The names of the artists of (track, artist) pairs."""
+        ids = list({artist for _, artist in credits})
+        return dict(self.db.execute(select(Artist.id, Artist.name).where(in_values(Artist.id, ids))).all())
+
     # similarity (hard and expert)
 
     def index(self) -> Any:
@@ -216,69 +223,58 @@ class _Pool:
 
     # what the listener did in the period, per song and per artist
 
-    def _daily(self) -> list[tuple[uuid.UUID, date, int, int]]:
-        """(track, local day, counted plays, listening ms) in the period."""
-        assert self.p is not None
-        day = cast(stats._local(self.p), Date)
-        rows = self.db.execute(
-            select(ListeningEvent.track_id, day, func.count().filter(ListeningEvent.counted.is_(True)),
-                   func.coalesce(func.sum(ListeningEvent.played_ms), 0))
-            .where(*stats._where(self.user, self.p), ListeningEvent.track_id.is_not(None))
-            .group_by(ListeningEvent.track_id, day)
-        ).all()  # fmt: skip
-        return [(r[0], r[1], int(r[2]), int(r[3])) for r in rows if r[0] is not None and r[1] is not None]
+    def _monthly(self) -> list[tuple[uuid.UUID, reader.MonthRow]]:
+        """Each track's plays, listening time and days with a play, per month of the period (the tracks the listener
+        may see: those they only skipped have listening time too)."""
+        if self._months is None:
+            assert self.reading is not None
+            r = self.reading
+            rows = reader.recording_months(r.db, r.sc, r.first, r.last)
+            self._months = [(t, m) for m in rows if (t := keys.track_id(m.key)) in r.visible.tracks and t]
+        return self._months
 
     def songs(self) -> dict[str, _Item]:
         if self._songs is None:
             self._songs = {}
-            if self.p is not None:
-                daily = self._daily()
-                self._load_labels(t for t, _, _, _ in daily)
-                for track_id, day, plays, ms in daily:
+            if self.reading is not None:
+                monthly = self._monthly()
+                self._load_labels(t for t, _ in monthly)
+                for track_id, row in monthly:
                     found = self._labels.get(track_id)
                     if found is None:
                         continue
                     key = fold(found[0])
                     item = self._songs.setdefault(key, _Item(key, found[0], found[1]))
-                    _add(item, track_id, day, plays, ms)
+                    _add(item, track_id, row)
         return self._songs
 
     def artists(self) -> dict[str, _Item]:
         if self._artists is None:
             self._artists = {}
-            if self.p is not None:
-                daily = self._daily()
+            if self.reading is not None:
+                # credited like artist statistics: a nightcore edit counts for its original performers
+                names = self.artist_names_of(self.reading.credits)
                 credits: dict[uuid.UUID, list[str]] = defaultdict(list)
-                track_ids = list({t for t, _, _, _ in daily})
-                for start in range(0, len(track_ids), 1000):
-                    # credited like artist statistics: a nightcore edit counts for its original performers
-                    credited = stats.credited_artists(
-                        select(Track.id).where(Track.id.in_(track_ids[start : start + 1000]))
-                    )
-                    for track_id, name in self.db.execute(
-                        select(credited.c.track_id, Artist.name).join(
-                            Artist, Artist.id == credited.c.artist_id
-                        )
-                    ).all():
-                        credits[track_id].append(name)
-                for track_id, day, plays, ms in daily:
-                    for name in dict.fromkeys(credits.get(track_id, [])):
-                        key = fold(name)
-                        if not key:
-                            continue
-                        item = self._artists.setdefault(key, _Item(key, name, key))
-                        _add(item, track_id, day, plays, ms)
+                for track_id, artist_id in self.reading.credits:
+                    if artist_id in names:
+                        credits[track_id].append(names[artist_id])
+                for track_id, row in self._monthly():
+                    for key, name in {
+                        fold(n): n for n in sorted(credits.get(track_id, []), reverse=True)
+                    }.items():
+                        if key:
+                            _add(self._artists.setdefault(key, _Item(key, name, key)), track_id, row)
         return self._artists
 
 
-def _add(item: _Item, track_id: uuid.UUID, day: date, plays: int, ms: int) -> None:
+def _add(item: _Item, track_id: uuid.UUID, row: reader.MonthRow) -> None:
     item.tracks.add(track_id)
-    item.plays += plays
-    item.listening_ms += ms
-    if plays:
-        item.days.add(day)
-        month = day.strftime("%Y-%m")
-        item.months[month] = item.months.get(month, 0) + plays
+    item.plays += row.plays
+    item.listening_ms += row.listened_ms
+    if row.plays:
+        item.days.update(reader.days_in([{row.month: row.days}]))
+        month = row.month.strftime("%Y-%m")
+        item.months[month] = item.months.get(month, 0) + row.plays
 
 
 def _song_key(track: Track) -> str:
@@ -477,9 +473,9 @@ def _hours_label(a: int, b: int) -> str:
 
 
 def q_listening_time(pool: _Pool) -> dict[str, Any] | None:
-    if pool.p is None:
+    if pool.reading is None:
         return None
-    hours = stats.totals(pool.db, pool.user, pool.p)["listening_ms"] / 3_600_000
+    hours = pool.reading.counts.listened_ms / 3_600_000
     if hours < 1:
         return None
     rounded = max(1, round(hours))
@@ -490,43 +486,36 @@ def q_listening_time(pool: _Pool) -> dict[str, Any] | None:
             "explanation": f"You listened for {hours:.1f} hours: about {rounded}."}  # fmt: skip
 
 
-def _first_plays(pool: _Pool, variant: str) -> dict[str, tuple[str, datetime, str]]:
-    """key -> (label, first counted play ever, core) of the songs or artists played in the period."""
+def _first_plays(pool: _Pool, variant: str) -> dict[str, tuple[str, date, str]]:
+    """key -> (label, day of the first play ever, core) of the songs or artists played in the period."""
     assert pool.p is not None
     played = pool.songs() if variant == "song" else pool.artists()
-    out: dict[str, tuple[str, datetime, str]] = {}
+    out: dict[str, tuple[str, date, str]] = {}
     track_ids = list({t for item in played.values() for t in item.tracks})
     if not track_ids:
         return out
-    conds = (*stats._ever(pool.user), ListeningEvent.counted.is_(True))
+    r = pool.reading
+    assert r is not None
     if variant == "song":
-        firsts: dict[uuid.UUID, datetime] = {}
-        for start in range(0, len(track_ids), 1000):
-            for track_id, first in pool.db.execute(
-                select(ListeningEvent.track_id, func.min(ListeningEvent.started_at))
-                .where(*conds, ListeningEvent.track_id.in_(track_ids[start : start + 1000]))
-                .group_by(ListeningEvent.track_id)
-            ).all():  # fmt: skip
-                if track_id is not None and first is not None:
-                    firsts[track_id] = first
+        firsts = reader.first_days(
+            pool.db, r.sc, [keys.recording_key(t, None, None, None) for t in track_ids]
+        )
         for key, item in played.items():
-            times = [firsts[t] for t in item.tracks if t in firsts]
-            if times:
-                out[key] = (item.label, min(times), item.core)
+            days = [
+                firsts[k] for t in item.tracks if (k := keys.recording_key(t, None, None, None)) in firsts
+            ]
+            if days:
+                out[key] = (item.label, min(days), item.core)
         return out
-    ever = stats.credited_artists(
-        select(ListeningEvent.track_id).where(*conds)
-    )  # as artist statistics credit them
-    rows = pool.db.execute(
-        select(Artist.name, func.min(ListeningEvent.started_at))
-        .join(ever, ever.c.artist_id == Artist.id)
-        .join(ListeningEvent, ListeningEvent.track_id == ever.c.track_id)
-        .where(*conds)
-        .group_by(Artist.id, Artist.name)
-    ).all()
-    for name, first in rows:
-        key = fold(name)
-        if key in played and (key not in out or first < out[key][1]):
+    # an artist's other recordings count too, those not played in the period included
+    names = {a: fold(name) for a, name in pool.artist_names_of(r.credits).items()}
+    credited = stats.tracks_of_artists(pool.db, [a for a, key in names.items() if key in played])
+    shown = reader.visible_tracks(pool.db, r.sc, list({t for t, _ in credited}))
+    firsts = reader.first_days(pool.db, r.sc, [keys.recording_key(t, None, None, None) for t in shown])
+    for track_id, artist_id in credited:
+        first = firsts.get(keys.recording_key(track_id, None, None, None))
+        key = names[artist_id]
+        if first is not None and (key not in out or first < out[key][1]):
             out[key] = (played[key].label, first, key)
     return out
 
@@ -536,18 +525,16 @@ def q_timeline(pool: _Pool) -> dict[str, Any] | None:
     played on different days, so exactly one is the earliest."""
     if pool.p is None:
         return None
-    tz = pool.p.tz
     variants = ["artist", "song"]
     pool.rng.shuffle(variants)
     for variant in variants:
         firsts = _first_plays(pool, variant)
-        by_day: dict[date, tuple[str, str, datetime]] = {}
+        by_day: dict[date, str] = {}
         cores: set[str] = set()
-        for key, (label, first, core) in sorted(firsts.items(), key=lambda kv: (kv[1][1], kv[0])):
-            day = first.astimezone(tz).date()
+        for _, (label, day, core) in sorted(firsts.items(), key=lambda kv: (kv[1][1], kv[0])):
             if day in by_day or core in cores:
                 continue  # one per day: no ties; one version of a song
-            by_day[day] = (key, label, first)
+            by_day[day] = label
             cores.add(core)
         days = sorted(by_day)
         if len(days) < 4:
@@ -563,13 +550,13 @@ def q_timeline(pool: _Pool) -> dict[str, Any] | None:
         else:
             picked = sorted(pool.rng.sample(days, 4))
         earliest = by_day[picked[0]]
-        answer_item = {"label": earliest[1]}
-        others = [{"label": by_day[d][1]} for d in picked[1:]]
+        answer_item = {"label": earliest}
+        others = [{"label": by_day[d]} for d in picked[1:]]
         choices, answer = _choices(pool.rng, answer_item, others)
         noun = "artists" if variant == "artist" else "songs"
         return {"type": "timeline", "prompt": f"Which of these {noun} did you discover first?", "media": {},
                 "choices": choices, "answer": answer,
-                "explanation": f"You first played {earliest[1]} on {picked[0].isoformat()}; "
+                "explanation": f"You first played {earliest} on {picked[0].isoformat()}; "
                                f"the next of them on {picked[1].isoformat()}."}  # fmt: skip
     return None
 

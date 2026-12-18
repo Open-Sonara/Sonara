@@ -66,7 +66,7 @@ The first run at 100 000 and 300 000 tracks found real problems, fixed before th
 
 - **The first recommendations of the day** take 7 s at 100 000 tracks and 17 s at 300 000. They're built once per listener per day and cached, so only that first visit waits.
 - **Smart playlist previews, phrase search and genre counts** scan the whole library. At 300 000 tracks they take about a second. Saved smart playlists refresh in the background, so playing them isn't affected.
-- **Statistics for all time and Wrapped** take about a second for 100 000 plays.
+- **Statistics for all time and Wrapped** take about a second for 100 000 plays. With long histories they are several times faster from 1.15 on ([Counting for Insights](#counting-for-insights-phase-43)).
 
 Everything people do constantly (browsing, paging, search, playlists, Liked Songs, the cached home page) stays within about 100 ms at 300 000 tracks on this machine. Expect roughly 2–5 times these numbers on typical NAS hardware.
 
@@ -144,6 +144,69 @@ Seeding took 46 s and the full rebuild 25.5 s on that shared machine. Era analys
 ```bash
 SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_tm uv run python -m benchmarks.timemachine_eras --events 1000000
 ```
+
+## Counting for Insights (Phase 43)
+
+One heavy listener's history as Statistics, Rewind and Insights read it: counting it into summaries (per recording and month, per day, per hour with device, source and quality, and listening sessions) and the numbers on their pages. Measured with `server/benchmarks/insights.py` on the machine above, against an empty database, in one process without HTTP.
+
+- **Data:** the library and the person of the Time Machine benchmark: 5 000 tracks, 12 years, Europe/Berlin, imported and unmatched plays among them.
+- **What's timed:** two warm-up runs, then the median and, in brackets, the slowest of 5. Counting is timed once per run.
+- **Before and after:** 1.15's counting against the version before it, one after the other, each on its own database with the same seed. Other test runs used the same machine and Postgres at the time, so the times are pessimistic and vary: the tables show the better of two runs for each number (of three at 100 000 plays).
+
+| 1 000 000 listening events | Before | 1.15 |
+|---|---:|---:|
+| Counting everything (143 months) | 24.2 s | 23.9 s |
+| Counting one changed month again | 0.16 s | 0.21 s |
+| Statistics overview, all time | 3722 ms (4042) | 728 ms (752) |
+| Statistics overview, 30 days | 884 ms (951) | 232 ms (404) |
+| Top tracks, all time | 113 ms (239) | 266 ms (329) |
+| Top artists, last year | 863 ms (895) | 301 ms (334) |
+| Daily history, last year | 70 ms (71) | 22 ms (24) |
+| Wrapped, this year | 4698 ms (4984) | 521 ms (625) |
+| Rewind of last year, built | 5055 ms (7546) | 1143 ms (1195) |
+
+Over six pairs of runs, counting everything took between 0.87 and 1.52 times as long as before and 1.11 times in total, with the load of the machine making most of the difference. It now fills two more summaries. The target was at most 1.2 times.
+
+| 100 000 listening events | Before | 1.15 |
+|---|---:|---:|
+| Counting everything (143 months) | 3.0 s | 5.4 s |
+| Counting one changed month again | 0.04 s | 0.07 s |
+| Statistics overview, all time | 358 ms (371) | 480 ms (534) |
+| Statistics overview, 30 days | 104 ms (112) | 100 ms (246) |
+| Top tracks, all time | 37 ms (38) | 83 ms (85) |
+| Top artists, last year | 28 ms (37) | 87 ms (285) |
+| Daily history, last year | 7 ms (9) | 10 ms (13) |
+| Wrapped, this year | 261 ms (297) | 234 ms (405) |
+| Rewind of last year, built | 468 ms (646) | 564 ms (624) |
+
+With 100 000 plays spread over 12 years, most recordings have one play a month, so the summaries are nearly as long as the history and reading them saves nothing: an overview of all time takes about 0.1 s longer than before, and counts more (recordings that aren't in the library, time with songs that were skipped). Counting everything takes longer too (a job in the background). An overview of all time used to grow with the history: ten times the plays took ten times as long, now 1.5 times.
+
+What Insights reads, at 1 000 000 events:
+
+| Measured | Time |
+|---|---:|
+| Overview numbers of a year (totals, different recordings, active days, most active day, streaks) | 21 ms (22) |
+| Overview numbers of a lifetime | 323 ms (401) |
+| Streaks of a lifetime | 56 ms (145) |
+| Hours by weekday, a year | 8 ms (10) |
+| Hours by weekday, a lifetime | 125 ms (126) |
+| By device, a lifetime | 69 ms (73) |
+| Top 50 artists of a year | 189 ms (278) |
+| Top 50 artists of a lifetime | 587 ms (642) |
+| Sessions of a year (stored) | 34 ms (124) |
+| Sessions of a year, another gap (put together from plays) | 336 ms (367) |
+
+The target for a lifetime's overview numbers was 400 ms.
+
+Plays recorded from 1.15 on also say on which device and from what they were played, in which quality, over which network and which parts were heard. With all native plays saying so (`--described`, three devices), counting everything took 25.4 s, the overview numbers of a lifetime 255 ms (403), by device 63 ms (64), and the statistics overview of all time 765 ms (903). The summaries of those 1 000 000 plays take 273 MB with their indexes (months 181, hours 58, sessions 32, days 2), the plays themselves 685 MB.
+
+Reproduce (from `server/`, with an empty database you can throw away; a run with `--part pages` also works in a checkout of an older version, with this folder copied there):
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_insights uv run python -m benchmarks.insights --events 1000000
+```
+
+**What the first runs found.** The first version counted in 48 s and read a lifetime's overview in 605 ms. Plays known by their names were written with a parameter per value, which took longer to plan than to run; sessions were put together twice around every month's end and sent through Python; the planner's statistics were refreshed for every column, titles included. Reading a lifetime sorted every month of every recording to find its latest title: adding up first and looking titles up afterwards took the first 50 tracks of all time from 1104 ms to 266 ms.
 
 ## Blend (Phase 42)
 

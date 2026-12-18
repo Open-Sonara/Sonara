@@ -32,6 +32,12 @@ export function countLabel(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
+/** The most active day's listening: "3 h 20 min, 48 plays"; the plays alone when no duration is known. */
+export function busiestDetail(day: { plays: number; listened_ms?: number }): string {
+  const plays = countLabel(day.plays, "play");
+  return day.listened_ms ? `${formatListening(day.listened_ms)}, ${plays}` : plays;
+}
+
 /** Listening time from milliseconds: "45 min", "12 h 5 min", "3 days 4 h". */
 export function formatListening(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);

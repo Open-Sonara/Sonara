@@ -8,7 +8,7 @@
 import { CoverageNote } from "@/components/timemachine/shared/coverage-note";
 import { ItemActions } from "@/components/timemachine/shared/item-actions";
 import { ItemList } from "@/components/timemachine/shared/item-list";
-import { countLabel, formatDay, formatListening } from "@/lib/timemachine/format";
+import { busiestDetail, countLabel, formatDay, formatListening } from "@/lib/timemachine/format";
 import type { PeriodStatistics } from "@/lib/timemachine/types";
 import { ShareBars } from "./share-bars";
 
@@ -22,7 +22,7 @@ export function PeriodStats({ statistics, name, contextId, testId = "timemachine
     { label: "Artists", value: t.artists.toLocaleString("en-US") },
     { label: "First known listens", value: statistics.discoveries.toLocaleString("en-US") },
   ];
-  if (statistics.busiest_day) facts.push({ label: "Busiest day", value: `${formatDay(statistics.busiest_day.day, "long")} (${countLabel(statistics.busiest_day.plays, "play")})` });
+  if (statistics.busiest_day) facts.push({ label: "Busiest day", value: `${formatDay(statistics.busiest_day.day, "long")} (${busiestDetail(statistics.busiest_day)})` });
   if (t.unknown_duration > 0) facts.push({ label: "Plays without a known length", value: t.unknown_duration.toLocaleString("en-US") });
   const artists = statistics.top.artists.filter((a) => a.name).slice(0, 8);
   const genres = statistics.top.genres.filter((g) => g.name).slice(0, 8);

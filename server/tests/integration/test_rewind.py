@@ -168,7 +168,7 @@ def assert_public_question(payload: dict[str, Any], ids: set[str]) -> None:
 
 def test_periods_parse_in_the_users_time_zone(history: dict[str, Any], db: Session) -> None:
     user = the_user(db, history)
-    tz = report.user_zone(user, "Europe/Berlin")
+    tz = report.user_zone(db, user, "Europe/Berlin")
     now = datetime(2026, 11, 29, 12, tzinfo=UTC)
     kind, p = report.parse(db, user, "2025-Q2", tz, now=now)
     assert kind == "quarter" and (p.first_day.isoformat(), p.last_day.isoformat()) == (
@@ -209,7 +209,7 @@ def test_annual_rewind_cards_and_personality(history: dict[str, Any], db: Sessio
     admin: ApiClient = history["admin"]
     data = admin.get(f"/api/v1/rewind/{YEAR}").json()
     assert data["available"] and data["kind"] == "year" and data["finalized"] and data["stored"]
-    assert data["version"] == 2 and data["personality_hidden"] is False
+    assert data["version"] == report.REPORT_VERSION and data["personality_hidden"] is False
     minutes = card(data, "listening_time")
     assert (
         minutes is not None
@@ -301,6 +301,13 @@ def test_personality_explanations_match_their_thresholds() -> None:
     ]
     assert report.personality(_metrics(night_share=0.6))["summary"].startswith("Most of your listening")  # type: ignore[index]
     assert report.personality(_metrics(night_share=0.34)) is None
+    # a share of the plays whose time of day is known says so, and needs enough of them
+    known = report.personality(_metrics(night_share=0.6, timed_plays=40))
+    assert known is not None and known["summary"] == (
+        "Most of your plays whose time of day is known were late at night."
+    )
+    assert "of your plays whose time of day is known were between" in known["reasons"][0]
+    assert report.personality(_metrics(night_share=0.9, timed_plays=19)) is None
 
     by_day = report.personality(_metrics(max_day_repeats=12))
     assert by_day is not None and by_day["code"] == "repeat_button"
@@ -383,7 +390,7 @@ def test_rewind_playlists_are_frozen_with_the_report(history: dict[str, Any], db
 
 
 def _quiz_with_every_type(db: Session, user: User) -> RewindQuiz:
-    _, p = report.parse(db, user, str(YEAR), report.user_zone(user))
+    _, p = report.parse(db, user, str(YEAR), report.user_zone(db, user))
     questions = []
     for kind in quizzes.PERSONAL_TYPES:
         found = quizzes.generate(db, user, p, "normal", 1, (kind,), seed=11, clips=True)
@@ -479,7 +486,7 @@ def _labels_ok(question: dict[str, Any]) -> None:
 
 def test_every_question_has_exactly_one_right_answer(history: dict[str, Any], db: Session) -> None:
     user = the_user(db, history)
-    _, p = report.parse(db, user, str(YEAR), report.user_zone(user))
+    _, p = report.parse(db, user, str(YEAR), report.user_zone(db, user))
     albums = {a.title: a for a in db.scalars(select(Album))}
     prompts: dict[str, set[str]] = {"timeline": set(), "reverse_rewind": set()}
     for seed in range(30):

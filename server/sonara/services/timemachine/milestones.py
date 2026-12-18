@@ -6,7 +6,7 @@ applied:
 
 * ``first_event``: the first known counted play; ``plays_100`` … ``plays_100000``: the Nth counted play,
   chronologically (day totals find the day, that day's events the exact play);
-* ``top_day``: the day with the most counted plays (the earliest of equal days); ``longest_session``: the longest
+* ``top_day``: the day with the most listening time (``history.busiest``); ``longest_session``: the longest
   reconstructed session (``sessions.list_sessions``, read year by year);
 * ``first_artist`` (one per artist credited on a played library recording, ``subject_key`` the artist id) and
   ``first_genre`` (one per top-level genre): the first known play of each;
@@ -148,14 +148,18 @@ def _from_days(db: Session, sc: HistoryScope, bounds: tuple[date, date], found: 
     goals = sorted(registry.MILESTONE_PLAY_COUNTS.items(), key=lambda item: item[1])
     total = 0
     sources: set[str] = set()
-    top: tuple[date, int] | None = None
+    top: dict[date, history.Counts] = {}  # the most active day so far
     first_done = False
     per_day: dict[date, dict[str, int]] = {}
     for n, year in enumerate(_year_days(db, sc, bounds[0], max(bounds[1], sc.today))):
         per_day.clear()
+        active: dict[date, history.Counts] = {}
         for d in year:
+            active.setdefault(d.day, history.Counts()).add(d.counts())
             if d.plays:
                 per_day.setdefault(d.day, {})[d.source_key] = d.plays
+        if (day := history.busiest({**active, **top})) is not None:
+            top = {day: active.get(day) or top[day]}
         for day in sorted(per_day):
             plays = sum(per_day[day].values())
             sources |= set(per_day[day])
@@ -174,13 +178,11 @@ def _from_days(db: Session, sc: HistoryScope, bounds: tuple[date, date], found: 
                         found.append(_play(kind, counted[index], label=KIND_TITLES[kind],
                                            evidence={"count": goal, "sources": sorted(sources)}))  # fmt: skip
             total += plays
-            if top is None or plays > top[1]:
-                top = (day, plays)
         if checkpoint is not None:
             checkpoint(step="days", years=n + 1)
-    if top is not None:
-        found.append(_Found("top_day", "day", "total", rediscovery.at_day(top[0]), "day", None,
-                            KIND_TITLES["top_day"], None, {"day": top[0].isoformat(), "plays": top[1]}))  # fmt: skip
+    for day, counts in top.items():
+        found.append(_Found("top_day", "day", "total", rediscovery.at_day(day), "day", None, KIND_TITLES["top_day"], None,
+                            {"day": day.isoformat(), "plays": counts.plays, "listened_ms": counts.listened_ms}))  # fmt: skip
     return total
 
 
@@ -730,7 +732,7 @@ def _register() -> None:
     from sonara.services.timemachine import aggregates, stats
 
     jobs.register("milestones", _job)
-    aggregates.after_rebuild.register("milestones", _after_rebuild, order=50)
+    aggregates.after_rebuild.register("milestones", _after_rebuild, order=50, timemachine=True)
     stats.register_marker("milestones", _markers, order=50)
 
 
