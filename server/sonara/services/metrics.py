@@ -126,7 +126,9 @@ _UUID = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 
 _MEDIA = _one_of(*TRANSFER_MEDIA_TYPES)
 _DELIVERY = _one_of(*DELIVERIES, "client_cache")  # the client's own cached copy
-_PLAYED = _one_of(*DELIVERIES, "client_cache", "stream")  # players know that this server sent it, not which way
+_PLAYED = _one_of(
+    *DELIVERIES, "client_cache", "stream"
+)  # players know that this server sent it, not which way
 _NETWORK = _one_of(*NETWORKS)
 _CODE = _matching(r"[a-z0-9_.:-]{1,80}")
 

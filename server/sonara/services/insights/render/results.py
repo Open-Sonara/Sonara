@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
 
+from pydantic import ValidationError
+
 from sonara.services.insights.render.spec import (
     HOURS,
     KINDS,
@@ -41,7 +43,10 @@ _LONG = ("week", "month", "quarter", "year")  # what can be only partly inside a
 # Dashboards have more kinds of charts than are drawn here; these come closest without saying anything else.
 _KINDS: dict[str, Kind] = {"bar": "bars", "column": "bars", "treemap": "donut", "scatter": "table", "radar": "table",
                            "sankey": "table", "timeline": "table"}  # fmt: skip
-_NO_GOAL = "progress needs a whole or a goal: a percentage, or a second measure of the same kind"
+_NO_GOAL = "Progress needs a whole or a goal: a percentage, or a second measure of the same kind."
+_CALLED: dict[str, str] = {"area": "An area chart", "line": "A line", "donut": "A donut", "heatmap": "A heatmap",
+                           "histogram": "A histogram", "calendar": "A calendar", "list": "A list",
+                           "stacked": "A stacked chart", "bars": "A bar chart", "progress": "Progress"}  # fmt: skip
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
 
 
@@ -50,8 +55,13 @@ def kind_for(widget: str) -> Kind:
     if widget in KINDS:
         return widget
     if widget not in _KINDS:
-        raise ValueError(f"a {widget[:40]} widget isn't a chart")
+        raise ValueError(f"A {widget[:40]} widget isn't a chart.")
     return _KINDS[widget]
+
+
+def _called(kind: str) -> str:
+    """A kind of chart at the start of a sentence for the person who chose it."""
+    return _CALLED.get(kind, f"A {kind}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,9 +99,9 @@ class Shape:
         found = next((m for m in self.metrics if m.key == key), None)
         if found is None:
             raise ValueError(
-                "choose something to measure"
+                "Choose something to measure."
                 if key is None
-                else f"there's no measure {key[:60]!r} in this answer"
+                else f"There's no measure {key[:60]!r} in this answer."
             )
         return found
 
@@ -299,11 +309,21 @@ def suggest(result: Mapping[str, Any]) -> Kind:
 def from_result(result: Mapping[str, Any], *, kind: str | None = None, title: str = "", subtitle: str = "",
                 metric: str | None = None, compared: str = "", week_start: Literal[0, 6] = 0,
                 target: float | None = None, notes: bool = True) -> ChartSpec:  # fmt: skip
-    """A chart of an answer. ValueError when this kind can't show it.
+    """A chart of an answer. ValueError when this kind can't show it, with the reason as a sentence for the person.
 
     ``kind``: one of :data:`~.spec.KINDS` or a type of widget (:func:`kind_for`); without it, what fits. ``metric``: which
     measure (default: the first; a table shows them all). ``compared``: what the earlier period is called (default: as the
     answer calls it). ``notes`` false: how complete the answer is stands elsewhere on the page."""
+    try:
+        return _drawable(result, kind, title, subtitle, metric, compared, week_start, target, notes)
+    except (
+        ValidationError
+    ) as error:  # the chart's own limits (ChartSpec): their sentence, not pydantic's report
+        raise ValueError(str(error.errors()[0]["msg"]).removeprefix("Value error, ")) from None
+
+
+def _drawable(result: Mapping[str, Any], kind: str | None, title: str, subtitle: str, metric: str | None, compared: str,
+              week_start: Literal[0, 6], target: float | None, notes: bool) -> ChartSpec:  # fmt: skip
     shape = Shape(result)
     chosen = kind_for(kind) if kind else suggest(result)
     main = shape.metric(metric)
@@ -325,14 +345,14 @@ def from_result(result: Mapping[str, Any], *, kind: str | None = None, title: st
     if chosen == "table":
         return _table(shape, [main] if metric else shape.metrics, base)
     if not shape.dimensions:
-        raise ValueError("one number without groups fits only a stat or a table")
+        raise ValueError("One number without groups fits only a number or a table.")
     if len(shape.dimensions) > 2:
-        raise ValueError("a chart shows two groupings at most; choose a table")
+        raise ValueError("A chart shows two groupings at most. Choose a table.")
     if chosen in ("heatmap", "stacked") and len(shape.dimensions) < 2:
-        raise ValueError(f"a {chosen} chart needs two groupings")
+        raise ValueError(f"{_called(chosen)} needs two groupings.")
     if len(shape.dimensions) == 2:
         if chosen not in ("heatmap", "stacked", "line", "area"):
-            raise ValueError(f"a {chosen} chart shows one grouping")
+            raise ValueError(f"{_called(chosen)} shows one grouping.")
         return _grid(shape, main, chosen, base)
     if chosen == "line" and metric is None and len(shape.metrics) > 1:
         return _lines(shape, base)
@@ -341,11 +361,11 @@ def from_result(result: Mapping[str, Any], *, kind: str | None = None, title: st
 
 def _parts(main: Column, dimensions: Iterable[Column], what: str) -> None:
     if not main.adds:
-        raise ValueError(f"{what} shows the parts of a whole, and {main.label.lower()} can't be added up")
+        raise ValueError(f"{what} shows the parts of a whole, and {main.label.lower()} can't be added up.")
     for dimension in dimensions:
         if not dimension.adds:
             raise ValueError(
-                f"{what} shows the parts of a whole, and one play can count for more than one {dimension.label.lower()}"
+                f"{what} shows the parts of a whole, and one play can count for more than one {dimension.label.lower()}."
             )
 
 
@@ -353,7 +373,7 @@ def _stat(shape: Shape, main: Column, base: dict[str, Any]) -> ChartSpec:
     before = shape.total(main, "previous")
     along = shape.dimensions[0] if len(shape.dimensions) == 1 else None
     if shape.dimensions and (along is None or along.axis == "name"):
-        raise ValueError("a number shows one value; remove the groupings or choose a table")
+        raise ValueError("A number shows one value. Remove the groupings or choose a table.")
     trend = [_value(r["values"].get(main.key)) for r in shape.rows] if along and along.axis == "time" else []
     return ChartSpec(**base, series=(Series(values=(shape.total(main),)),), previous=(before,) if before is not None else (),
                      trend=tuple(trend[:MAX_POINTS]) if len(trend) > 2 else ())  # fmt: skip
@@ -376,17 +396,19 @@ def _table(shape: Shape, metrics: Sequence[Column], base: dict[str, Any]) -> Cha
 def _simple(shape: Shape, main: Column, chosen: Kind, base: dict[str, Any]) -> ChartSpec:
     along = shape.dimensions[0]
     if chosen in ("line", "area") and along.axis == "name":
-        raise ValueError("a line needs something that runs in order, such as days or months; choose bars")
+        raise ValueError(
+            f"{_called(chosen)} needs something that runs in order, such as days or months. Choose bars."
+        )
     if chosen == "histogram" and along.axis != "ordinal":
-        raise ValueError("a histogram needs ranges of a number")
+        raise ValueError("A histogram needs ranges of a number.")
     if chosen == "calendar" and along.grain != "day":
-        raise ValueError("a calendar needs one value for each day")
+        raise ValueError("A calendar needs one value for each day.")
     rows = list(shape.rows)
     extra: dict[str, Any] = {}
     if chosen == "donut":
-        _parts(main, [along], "a donut")
+        _parts(main, [along], _called(chosen))
         if along.axis == "time":
-            raise ValueError("a donut shows parts, not a course over time; choose a line or bars")
+            raise ValueError("A donut shows parts, not a course over time. Choose a line or bars.")
         rows += shape.other or _rest(shape, main)
     elif chosen == "bars" and along.axis == "name":
         rows += shape.other
@@ -427,7 +449,9 @@ def _lines(shape: Shape, base: dict[str, Any]) -> ChartSpec:
     units = {m.unit for m in shape.metrics}
     if not all(caption(u) for u in units) and len(units) > 1:
         names = " and ".join(m.label.lower() for m in shape.metrics)
-        raise ValueError(f"{names} have different units and need a chart each; choose one or a table")
+        raise ValueError(
+            f"{names[:1].upper()}{names[1:]} have different units and need a chart each. Choose one, or a table."
+        )
     base["estimated"] = all(shape.estimated(m) for m in shape.metrics)
     each = [
         _simple(shape, m, "line", {**base, "unit": "" if len(units) > 1 else m.unit}) for m in shape.metrics
@@ -516,12 +540,12 @@ def _grid(shape: Shape, main: Column, chosen: Kind, base: dict[str, Any]) -> Cha
         )
         if steps is None and chosen != "stacked":
             raise ValueError(
-                "a line needs something that runs in order, such as days or months; choose a table"
+                f"{_called(chosen)} needs something that runs in order, such as days or months. Choose a table."
             )
         along = steps or first
     by = second if along is first else first
     if chosen in ("stacked", "area"):
-        _parts(main, shape.dimensions, "a stacked chart" if chosen == "stacked" else "an area chart")
+        _parts(main, shape.dimensions, _called(chosen))
     rows = [*shape.rows, *shape.other]
     places, groups = (
         _places(shape, rows, along, base["week_start"]),
@@ -544,7 +568,7 @@ def _grid(shape: Shape, main: Column, chosen: Kind, base: dict[str, Any]) -> Cha
     if chosen != "heatmap" and len(groups) > MAX_SERIES:
         if not main.adds or not by.adds:
             raise ValueError(
-                f"at most {MAX_SERIES} groups can be told apart by color; filter them or choose a table"
+                f"At most {MAX_SERIES} groups can be told apart by color. Filter them or choose a table."
             )
         groups, values = _together(groups, values)
     return ChartSpec(**base, ordered=along.axis != "name", labels=tuple(name for _, name in places),

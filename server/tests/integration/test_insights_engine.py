@@ -62,7 +62,9 @@ def test_amounts_say_their_currency(db: Session, admin: User) -> None:
         ask_costs = {"dataset": "test_costs", "dimensions": ["provider"]}
         found = insights_query.run(db, admin, InsightsQuery(metrics=["cost"], **ask_costs))
         assert (found["currency"], totals(found), found["basis"]) == ("EUR", {"cost": 3.2}, "estimated")
-        assert insights_query.run(db, admin, InsightsQuery(metrics=["bills"], **ask_costs))["currency"] is None
+        assert (
+            insights_query.run(db, admin, InsightsQuery(metrics=["bills"], **ask_costs))["currency"] is None
+        )
     finally:
         datasets.unregister("test_costs")
 

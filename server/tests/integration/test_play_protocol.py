@@ -260,7 +260,11 @@ def test_diagnostics_are_counted_without_anyone(api: ApiClient, db: Session, me:
     put_group(db, "insights", InsightsSettings())
     db.commit()
     config.invalidate()
-    offline = {"client": "tv", "delivery": "offline", "startup_ms": 90}  # a copy on the device, an unknown player
+    offline = {
+        "client": "tv",
+        "delivery": "offline",
+        "startup_ms": 90,
+    }  # a copy on the device, an unknown player
     assert api.post(url, json=offline).json() == {"recorded": True}
     assert ("other", "client_cache", 1, 90) in counted()["playback_start"]
 
@@ -411,8 +415,16 @@ def test_the_queue_remembers_what_put_each_track_there(api: ApiClient, db: Sessi
 
     songs = [song_of(db, f"Song {n}") for n in range(4)]
     url = f"{API}/playback/queue"
-    body: dict[str, Any] = {"track_ids": songs, "sources": ["radio:track:1\n", "mix:" + "x" * 200, "search:", "gremlin:1"]}
-    assert api.put(url, json=body).json()["sources"] == ["radio:track:1", "mix:" + "x" * 96, "search", "context"]
+    body: dict[str, Any] = {
+        "track_ids": songs,
+        "sources": ["radio:track:1\n", "mix:" + "x" * 200, "search:", "gremlin:1"],
+    }
+    assert api.put(url, json=body).json()["sources"] == [
+        "radio:track:1",
+        "mix:" + "x" * 96,
+        "search",
+        "context",
+    ]
     body["sources"] = ["context", "user", "autoplay", "gremlin"]
     assert api.put(url, json=body).json()["sources"] == ["context", "user", "autoplay", "context"]
     gone = db.get(Track, uuid.UUID(songs[0]))

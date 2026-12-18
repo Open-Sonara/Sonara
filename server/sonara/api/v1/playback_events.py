@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
@@ -30,7 +30,6 @@ Listener = Annotated[User, Depends(require("library.stream"))]
 
 BATCHES_PER_MINUTE = 60  # refused ones stay on the device and are sent again
 DIAGNOSTICS_PER_MINUTE = 60
-
 
 
 def _client_network(request: Request) -> str | None:

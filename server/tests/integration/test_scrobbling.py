@@ -300,7 +300,15 @@ def test_a_play_that_goes_on_elsewhere_is_sent_once(
         first = play(db, user, song, at, played_ms=phone, interrupted=True, schema_version=2)
         work(dispatched)
         assert fake.titles() == (["Long"] if phone > 150_000 else [])
-        play(db, user, song, at + timedelta(milliseconds=phone), played_ms=computer, continues=first, schema_version=2)
+        play(
+            db,
+            user,
+            song,
+            at + timedelta(milliseconds=phone),
+            played_ms=computer,
+            continues=first,
+            schema_version=2,
+        )
         work(dispatched)
         assert [(x.title, x.at) for x in fake.listens] == [("Long", int(at.timestamp()))]
 

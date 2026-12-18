@@ -170,7 +170,7 @@ def test_marks_on_a_scale_are_round_and_reach_the_highest_value() -> None:
     [
         ({"kind": "bars", "labels": ("a", "b"), "series": ({"values": (1,)},)}, "one for each label"),
         ({"kind": "donut", "labels": ("a",), "series": ({"values": (-1,)},)}, "below 0"),
-        ({"kind": "line", "labels": ("a",), "series": tuple({"values": (1,)} for _ in range(9))}, "at most 8 groups"),
+        ({"kind": "line", "labels": ("a",), "series": tuple({"values": (1,)} for _ in range(9))}, "At most 8 groups"),
         ({"kind": "bars", "labels": ("a",), "series": tuple({"values": (1,)} for _ in range(2))}, "one measure"),
         ({"kind": "line", "labels": ("a",), "series": ({"values": (1,), "unit": "ms"}, {"values": (1,), "unit": "bytes"})}, "chart each"),
         ({"kind": "calendar", "labels": ("yesterday",), "series": ({"values": (1,)},)}, "YYYY-MM-DD"),

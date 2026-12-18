@@ -684,9 +684,7 @@ def _announce_finished(db: Session, user: User, event: ListeningEvent, extra: di
             hooks.emit(db, "playback.queue_finished", finished, user_id=user.id)
 
 
-def _scrobble(
-    db: Session, user: User, event: ListeningEvent, *, final: bool, stored: bool = True
-) -> None:
+def _scrobble(db: Session, user: User, event: ListeningEvent, *, final: bool, stored: bool = True) -> None:
     """Hand a play to the person's scrobbling accounts (Phase 43; they decide, ``scrobble.enqueue`` never raises).
     ``final``: it's over and counts; otherwise it just started. A play that went on elsewhere is one play with the start
     of its first part and the time of all of them: a first part too short for a service may still become one, and one

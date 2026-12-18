@@ -266,7 +266,7 @@ def test_parts_of_a_whole_show_the_whole() -> None:
 @pytest.mark.parametrize(
     ("dims", "metrics", "kind", "reason"),
     [
-        ("artist", "plays", "donut", "one play can count for more than one artist"),
+        ("artist", "plays", "donut", "A donut .* one play can count for more than one artist.$"),
         ("genre", "completion", "donut", "can't be added up"),
         ("month artist", "plays", "stacked", "more than one artist"),
         ("month genre", "completion", "area", "can't be added up"),
@@ -277,7 +277,7 @@ def test_parts_of_a_whole_show_the_whole() -> None:
         ("genre", "plays", "heatmap", "two groupings"),
         ("genre track", "plays", "bars", "one grouping"),
         ("genre track month", "plays", "line", "two groupings at most"),
-        ("", "plays", "bars", "only a stat"),
+        ("", "plays", "bars", "only a number"),
         ("genre", "plays", "stat", "one value"),
         ("genre", "per_day", "progress", "a whole or a goal"),
         ("genre", "plays", "text", "isn't a chart"),
@@ -294,12 +294,18 @@ def test_what_a_chart_can_not_show_is_refused_with_the_reason(
         from_result(found, metric="nope")
 
 
+def test_the_limits_of_a_chart_are_refused_in_one_sentence() -> None:
+    losses = answer("genre", "plays", [("rock", -5), ("pop", 8)])
+    with pytest.raises(ValueError, match=r"^Parts of a whole can't be below 0\.$"):
+        from_result(losses, kind="donut")
+
+
 def test_more_lines_than_colors_are_refused_or_put_together() -> None:
     rates = answer("month genre", "completion", [("2026-01", f"g{g}", 50.0) for g in range(9)])
-    with pytest.raises(ValueError, match="at most 8 groups"):
+    with pytest.raises(ValueError, match=r"^At most 8 groups"):
         from_result(rates, kind="line")
     artists = answer("month artist", "plays", [("2026-01", f"g{g}", 5) for g in range(9)])
-    with pytest.raises(ValueError, match="at most 8 groups"):
+    with pytest.raises(ValueError, match=r"^At most 8 groups"):
         from_result(artists, kind="line")
     genres = answer("month genre", "plays", [("2026-01", f"g{g}", 5) for g in range(9)])
     assert from_result(genres, kind="line").series[-1].values == (10,)
@@ -346,7 +352,7 @@ def test_several_measures_are_a_line_each_when_they_share_a_scale() -> None:
     assert [(s.label, s.values) for s in spec.series] == [("Plays", (9, 7)), ("Skips", (2, None))]
     assert spec.unit == ""
     texts(spec)
-    with pytest.raises(ValueError, match="plays and listening time have different units"):
+    with pytest.raises(ValueError, match=r"^Plays and listening time have different units"):
         from_result(answer("month", "plays listened_ms", [("2026-01", 9, 2)]), kind="line")
     assert (
         from_result(

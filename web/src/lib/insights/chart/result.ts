@@ -58,7 +58,8 @@ export interface ResultCoverage {
 
 export interface InsightsResult {
   query?: ({ metrics?: string[]; dimensions?: string[] } & Record<string, unknown>) | null;
-  period?: { running?: boolean; label?: string | null } | null;
+  /** `from` and `to`: the first and the last day that is counted. */
+  period?: { running?: boolean; label?: string | null; from?: string | null; to?: string | null } | null;
   comparison?: { period?: { label?: string | null } | null; enough_data?: boolean } | null;
   columns: ResultColumn[];
   rows: ResultRow[];

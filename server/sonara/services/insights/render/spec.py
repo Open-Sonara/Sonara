@@ -98,21 +98,23 @@ class ChartSpec(_Part):
             if getattr(self, name) and len(getattr(self, name)) != count:
                 raise ValueError(f"{name}: one for each label, or none")
         if count > _MANY.get(self.kind, MAX_POINTS):
-            raise ValueError(f"a {self.kind} chart can show at most {_MANY[self.kind]} of them")
+            raise ValueError(f"A {self.kind} chart can show at most {_MANY[self.kind]} of them.")
         values = [v for s in self.series for v in s.values if v is not None]
         if self.kind in ("donut", "stacked") and any(v < 0 for v in values):
-            raise ValueError("parts of a whole can't be below 0")
+            raise ValueError("Parts of a whole can't be below 0.")
         if self.kind in ("line", "area", "stacked") and len(self.series) > MAX_SERIES:
-            raise ValueError(f"at most {MAX_SERIES} groups can be told apart by color; put the rest together")
+            raise ValueError(
+                f"At most {MAX_SERIES} groups can be told apart by color. Put the rest together."
+            )
         if self.kind in ("stat", "list", "bars", "donut", "histogram", "calendar") and len(self.series) > 1:
-            raise ValueError(f"a {self.kind} chart shows one measure")
+            raise ValueError(f"A {self.kind} chart shows one measure.")
         if (
             self.kind in ("line", "area", "stacked", "heatmap")
             and len({s.unit or self.unit for s in self.series}) > 1
         ):
-            raise ValueError("measures with different units need a chart each")
+            raise ValueError("Measures with different units need a chart each.")
         if self.kind == "progress" and len(self.series) > 2:
-            raise ValueError("a progress chart has the values and what is full")
+            raise ValueError("A progress chart has the values and what is full.")
         if self.kind == "calendar":
             for label in self.labels:
                 _iso(label)

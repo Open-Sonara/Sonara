@@ -488,7 +488,27 @@ function spansOf(rows: readonly Row[], time: ResultColumn, pointAt: (row: Row) =
   });
 }
 
-const STILL_RUNNING: Record<string, string> = { week: "The last week isn't over yet", month: "The last month isn't over yet", quarter: "The last quarter isn't over yet", year: "The last year isn't over yet" };
+const LONG = ["week", "month", "quarter", "year"];
+
+/**
+ * A month of which only a few days are counted looks like a bad month unless somebody says so. The server's charts say
+ * the same (`render/results.py`).
+ */
+function partly(result: InsightsResult, time: ResultColumn): string[] {
+  const grain = grainOf(time);
+  if (!grain || !LONG.includes(grain)) return [];
+  const steps = result.rows.map((r) => parseTimeKey(String(r.keys[time.key]?.id ?? ""))?.t).filter((t): t is number => t !== undefined);
+  if (steps.length === 0) return [];
+  const from = parseTimeKey(result.period?.from ?? "")?.t;
+  const to = parseTimeKey(result.period?.to ?? "")?.t;
+  const first = Math.min(...steps);
+  const last = Math.max(...steps);
+  const early = from !== undefined && first < from;
+  const late = to === undefined ? Boolean(result.period?.running) : addSteps(last, grain, 1) > addSteps(to, "day", 1);
+  const running = late && Boolean(result.period?.running);
+  if (early && late && !running) return [first === last ? `The ${grain} is only partly in this period` : `The first and the last ${grain} are only partly in this period`];
+  return [...(early ? [`The first ${grain} is only partly in this period`] : []), ...(late ? [running ? `The last ${grain} isn't over yet` : `The last ${grain} is only partly in this period`] : [])];
+}
 
 /** How complete and how sure the answer is, in short sentences. */
 function notesOf(result: InsightsResult, columns: readonly ResultColumn[], only: ResultColumn | undefined, along: ResultColumn | undefined, warnings: boolean): string[] {
@@ -502,7 +522,7 @@ function notesOf(result: InsightsResult, columns: readonly ResultColumn[], only:
     notes.push(`${name ? `${name}: known` : "Known"} for ${count(c.known)} of ${count(c.total)} ${c.of}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}`);
   }
   if (result.basis === "incomplete" && notes.length === 0) notes.push("Incomplete: not everything was recorded");
-  if (result.period?.running && along?.grain && STILL_RUNNING[along.grain] && result.rows.length > 0) notes.push(STILL_RUNNING[along.grain]);
+  if (along) notes.push(...partly(result, along));
   if (warnings) for (const w of result.warnings ?? []) notes.push(w.message.replace(/\.$/, ""));
   return notes;
 }
