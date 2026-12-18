@@ -142,15 +142,7 @@ def _counted(page: Page) -> list[dict[str, Any]]:
         "average_per_day": page.behind(["average_per_day", "plays"], ["weekday"]),
         "active_days": page.behind(["plays", "listened_ms"], ["day"] if page.span.days <= 366 else [step]),
     }  # fmt: skip
-    keys = list(behind)
-    found = page.ask(page.question(keys[:1]), also=keys[1:])
-    known = {c["key"]: c for c in found["coverage"] if c["known"] < c["total"] and c["of"] != "confirmed"}
-    return [
-        figure(column["key"], column["label"], column["unit"], found["totals"][column["key"]],
-               definition=column["definition"], basis=column["basis"], coverage=known.get(column["key"]),
-               question=behind[column["key"]])
-        for column in found["columns"]
-    ]  # fmt: skip
+    return page.figures(behind)
 
 
 def _sessions(page: Page) -> list[dict[str, Any]]:

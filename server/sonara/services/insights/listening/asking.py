@@ -30,7 +30,8 @@ from sonara.services.insights.query.schema import PRESETS, Compare, InsightsQuer
 from sonara.services.insights.scope import as_person, restriction_signature
 from sonara.services.timemachine import preferences as timemachine_preferences
 
-__all__ = ["BUDGET", "Asked", "Page", "both", "change", "figure", "grain_for", "is_", "key_of", "period_of"]
+__all__ = ["BUDGET", "Asked", "Page", "both", "change", "figure", "grain_for", "is_", "key_of", "period_of",
+           "reading"]  # fmt: skip
 
 LISTENING, SESSIONS = "listening", "sessions"
 NAMESPACE = "insights"
@@ -60,12 +61,15 @@ def period_of(ctx: Context, period: str | None, first: Any, last: Any, default: 
 @dataclass(frozen=True)
 class Asked:
     """What a page is asked for. ``compare``: None: nothing; ``optional``: leave it out where there is nothing earlier
-    (nobody asked for it, it is what the page usually shows)."""
+    (nobody asked for it, it is what the page usually shows). ``dataset``: what the filter is about.
+    ``about``: the one thing a page is about (an artist), as a condition beside the filter."""
 
     period: Period
     compare: Compare | Period | None = None
     filters: Node | None = None
     optional: bool = False
+    dataset: str = LISTENING
+    about: Node | None = None
 
 
 def is_(field: str, value: Any) -> Node:
@@ -73,6 +77,7 @@ def is_(field: str, value: Any) -> Node:
 
 
 both = filters.both
+reading = readings.of
 
 
 def grain_for(span: Span) -> Grain:
@@ -122,17 +127,27 @@ class Page:
 
     def __init__(self, ctx: Context, asked: Asked) -> None:
         self.ctx, self.asked = ctx, asked
-        listening = datasets.get(LISTENING)
-        assert listening is not None
-        self.dataset = listening
-        self.filters = engine.checked_filters(ctx, LISTENING, asked.filters)
-        self.span = engine.span_for(ctx, listening, asked.period)
+        about = datasets.get(asked.dataset)
+        assert about is not None
+        self.dataset = about
+        # Of all music (``without``), and of what the page is about.
+        self.without = engine.checked_filters(ctx, asked.dataset, asked.filters)
+        self.filters = both(self.without, engine.checked_filters(ctx, asked.dataset, asked.about))
+        self.span = engine.span_for(ctx, about, asked.period)
         self.compare = asked.compare
         self.earlier = self._earlier()
         self.read: Reading = readings.of(ctx)
         self.warnings: list[dict[str, Any]] = []
         self._comparison: dict[str, Any] | None = None
         self._ends: float | None = None
+        self._parts: list[Page] = []
+
+    def part(self, about: Node) -> Page:
+        """The same page about one of several things: it takes from this one's time, and what it warns of is this one's."""
+        out = Page(self.ctx, replace(self.asked, about=about))
+        out._ends, out.warnings = self._ends, self.warnings
+        self._parts.append(out)
+        return out
 
     def _earlier(self) -> Span | None:
         if self.compare is None:
@@ -150,14 +165,16 @@ class Page:
 
     # --- questions ---
 
-    def question(self, metrics: Sequence[str], dimensions: Sequence[str] = (), *, dataset: str = LISTENING,
+    def question(self, metrics: Sequence[str], dimensions: Sequence[str] = (), *, dataset: str | None = None,
                  filters: Node | None = None, sort: Sequence[tuple[str, str]] = (), limit: int | None = None, offset: int = 0,
-                 other: bool = False, compare: bool = True, period: Period | None = None, timeless: bool = False
+                 other: bool = False, compare: bool = True, period: Period | None = None, timeless: bool = False,
+                 everything: bool = False
                  ) -> InsightsQuery:  # fmt: skip
-        """One question about the page's days (or ``period``'s), narrowed by its filter and ``filters``."""
-        own = None if timeless else self.filters
+        """One question about the page's days (or ``period``'s), narrowed by its filter and ``filters``. ``everything``: not
+        only about what the page is about."""
+        own = None if timeless else self.without if everything else self.filters
         return InsightsQuery(
-            dataset=dataset, metrics=list(metrics), dimensions=list(dimensions), filters=both(own, filters),
+            dataset=dataset or self.dataset.key, metrics=list(metrics), dimensions=list(dimensions), filters=both(own, filters),
             period=period or self.asked.period, compare=self.compare if compare and period is None and not timeless else None,
             sort=[Sort(by=by, direction=way) for by, way in sort], limit=limit, offset=offset, other=other,
         )  # fmt: skip
@@ -176,6 +193,18 @@ class Page:
         if self._comparison is None and found["comparison"] is not None:
             self._comparison = found["comparison"]
         return found
+
+    def figures(self, behind: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        """Metrics of the page's dataset over all of its days, each with the question ``behind`` it: one question for all."""
+        keys = list(behind)
+        found = self.ask(self.question(keys[:1]), also=keys[1:])
+        known = {c["key"]: c for c in found["coverage"] if c["known"] < c["total"] and c["of"] != "confirmed"}
+        return [
+            figure(column["key"], column["label"], column["unit"], found["totals"][column["key"]],
+                   definition=column["definition"], basis=column["basis"], coverage=known.get(column["key"]),
+                   question=behind[column["key"]])
+            for column in found["columns"]
+        ]  # fmt: skip
 
     def behind(self, metrics: Sequence[str], dimensions: Sequence[str] = (), **more: Any) -> dict[str, Any]:
         """The question that shows what is behind a number, for ``POST /insights/query``."""
@@ -212,7 +241,9 @@ class Page:
     @property
     def enough(self) -> bool:
         """Both periods have the plays percentages need (known once a question was asked)."""
-        return self._comparison is not None and bool(self._comparison["enough_data"])
+        if self._comparison is None:
+            return any(part.enough for part in self._parts)
+        return bool(self._comparison["enough_data"])
 
     def names(self, entity: str, ids: Iterable[str]) -> dict[str, Label]:
         return refs.describe(self.ctx, entity, ids)
