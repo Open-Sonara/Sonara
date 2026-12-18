@@ -103,6 +103,8 @@ export const queryKeys = {
   lyricsContributions: (id: string) => ["lyrics", id, "contributions"] as const,
   lyricsCandidates: (id: string) => ["lyrics", id, "candidates"] as const,
   devices: ["devices"] as const,
+  /** With the hidden ones (Phase 43); under `devices`, so invalidating those refreshes it too. */
+  devicesAll: ["devices", "all"] as const,
   // Phase 9
   playlistMembers: (id: string) => ["playlists", "members", id] as const,
   playlistActivity: (id: string) => ["playlists", "activity", id] as const,

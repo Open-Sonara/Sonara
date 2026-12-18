@@ -712,6 +712,8 @@ export const videosApi = {
   unlink: (trackId: string, videoId: string) => api.delete<void>(`/tracks/${enc(trackId)}/videos/${enc(videoId)}`),
   review: () => api.get<{ items: { track_id: string; title: string; videos: VideoLink[] }[] }>("/videos/review"),
   get: (id: string) => api.get<Video>(`/videos/${enc(id)}`),
+  /** Phase 43: the video was watched for its `counts_after_ms`. Not counted with the history off or in a private session. */
+  played: (id: string) => api.post<{ counted: boolean }>(`/videos/${enc(id)}/plays`),
   download: (id: string) => api.post<{ job_id: string; state: string; created: boolean }>(`/videos/${enc(id)}/download`),
   scan: () => api.post<void>("/videos/scan"),
   summary: () => api.get<VideosSummary>("/videos"),
@@ -954,6 +956,8 @@ export const playbackApi = {
 /** Devices and Sonara Connect (the live socket is in lib/connect). */
 export const devicesApi = {
   list: () => api.get<ItemList<Device>>("/devices"),
+  /** Phase 43: with the ones past the 50 listed (`hidden`). */
+  listAll: () => api.get<ItemList<Device>>("/devices", { query: { include_hidden: true } }),
   create: (body: DeviceCreateRequest) => api.post<Device>("/devices", body),
   update: (id: string, body: DeviceUpdateRequest) => api.patch<Device>(`/devices/${enc(id)}`, body),
   remove: (id: string) => api.delete<void>(`/devices/${enc(id)}`),

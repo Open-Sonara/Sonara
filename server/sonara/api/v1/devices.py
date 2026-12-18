@@ -1,4 +1,4 @@
-"""Devices and Sonara Connect over HTTP: register, rename, quality overrides, status and playback transfer."""
+"""Devices and Sonara Connect over HTTP: register, rename, group, quality overrides, status and playback transfer."""
 
 from __future__ import annotations
 
@@ -19,26 +19,22 @@ router = APIRouter(tags=["connect"])
 Listener = Annotated[User, Depends(require("library.stream"))]
 
 
-def _out(db: DB, user: User, device_id: uuid.UUID) -> DeviceOut:
-    view = next(v for v in service.views(db, user.id) if v.device.id == device_id)
-    return DeviceOut.from_view(view)
-
-
 def _announce(db: DB, user: User) -> None:
     """Tell the user's connected devices that the device list changed."""
     connect.hub.publish(user.id, {"type": "devices", **service.snapshot(db, user.id)})
 
 
 @router.get("/devices", response_model=Items[DeviceOut])
-def list_devices(db: DB, user: Listener) -> Items[DeviceOut]:
-    return Items(items=[DeviceOut.from_view(v) for v in service.views(db, user.id)])
+def list_devices(db: DB, user: Listener, include_hidden: bool = False) -> Items[DeviceOut]:
+    items = service.views(db, user.id, include_hidden=include_hidden)
+    return Items(items=[DeviceOut.from_view(v) for v in items])
 
 
 @router.post("/devices", response_model=DeviceOut, status_code=status.HTTP_201_CREATED)
 def register_device(body: DeviceIn, db: DB, user: Listener) -> DeviceOut:
     device = service.register(db, user, name=body.name, device_type=body.device_type, client_name=body.client_name,
                               client_version=body.client_version, capabilities=body.capabilities)  # fmt: skip
-    return _out(db, user, device.id)
+    return DeviceOut.from_view(service.view(device))
 
 
 @router.patch("/devices/{device_id}", response_model=DeviceOut)
@@ -46,13 +42,15 @@ def update_device(device_id: uuid.UUID, body: DeviceUpdateIn, db: DB, user: List
     device = service.get_own(db, user, device_id)
     if body.name is not None:
         device.name = body.name.strip() or device.name
+    if "group_name" in body.model_fields_set:
+        device.group_name = body.group_name
     if "quality_override" in body.model_fields_set:
         device.quality_override = body.quality_override
     if "remote_quality_override" in body.model_fields_set:
         device.remote_quality_override = body.remote_quality_override
     db.flush()
     _announce(db, user)
-    return _out(db, user, device.id)
+    return DeviceOut.from_view(service.view(device))
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)

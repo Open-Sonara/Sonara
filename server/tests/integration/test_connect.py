@@ -9,11 +9,15 @@ from typing import Any
 import anyio
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from sonara.api import connect_ws
+from sonara.models import Device
 from tests.helpers import ApiClient, complete_setup, login
+from tests.integration.flow_action_helpers import make_user
 
 pytestmark = pytest.mark.integration
 
@@ -209,6 +213,64 @@ def test_device_limit(admin: ApiClient) -> None:
     names = [d["name"] for d in admin.get("/api/v1/devices").json()["items"]]
     assert len(names) == devices.MAX_DEVICES and "Newest" in names and "Oldest" not in names
     assert first not in {d["id"] for d in admin.get("/api/v1/devices").json()["items"]}
+
+
+def test_a_device_past_the_limit_is_hidden_and_comes_back_when_it_connects(
+    admin: ApiClient, client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 43: it used to be deleted, and what it had played lost its device."""
+    from sonara.services import devices
+
+    monkeypatch.setattr(devices, "MAX_DEVICES", 2)
+    oldest, middle = register(admin, "Oldest"), register(admin, "Middle")
+    newest = register(admin, "Newest")
+
+    def shown() -> list[str]:
+        return [d["id"] for d in admin.get("/api/v1/devices").json()["items"]]
+
+    assert shown() == [newest, middle]
+    everything = admin.get("/api/v1/devices", params={"include_hidden": True}).json()["items"]
+    assert {d["id"]: d["hidden"] for d in everything} == {newest: False, middle: False, oldest: True}
+    # a hidden one can still be renamed and put in a group; that isn't using it
+    r = admin.patch(f"/api/v1/devices/{oldest}", json={"name": "Attic", "group_name": " Old  ones "})
+    assert r.status_code == 200, r.text
+    assert (r.json()["name"], r.json()["group_name"], r.json()["hidden"]) == ("Attic", "Old ones", True)
+
+    with client.websocket_connect(f"/ws/connect?device_id={oldest}") as ws:
+        assert {d["name"] for d in recv(ws)["devices"]} == {"Attic", "Newest"}  # Middle made room
+    assert set(shown()) == {oldest, newest}
+
+    # with every other device connected it's shown beside them rather than refused
+    with (
+        client.websocket_connect(f"/ws/connect?device_id={oldest}") as a,
+        client.websocket_connect(f"/ws/connect?device_id={newest}") as b,
+        client.websocket_connect(f"/ws/connect?device_id={middle}") as c,
+    ):
+        recv(a), recv(b)
+        assert len(recv(c)["devices"]) == 3
+        assert admin.post("/api/v1/devices", json={"name": "One more"}).status_code == 409
+
+    # hidden ones don't pile up without end
+    monkeypatch.setattr(devices, "MAX_HIDDEN", 2)
+    for i in range(5):
+        register(admin, f"Browser {i}")
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(Device)) == 4
+
+
+def test_a_device_group(admin: ApiClient, client: TestClient) -> None:
+    device = register(admin, "Kitchen speaker", "speaker")
+    grouped = admin.patch(f"/api/v1/devices/{device}", json={"group_name": "Downstairs"})
+    assert grouped.json()["group_name"] == "Downstairs" and grouped.json()["name"] == "Kitchen speaker"
+    renamed = admin.patch(f"/api/v1/devices/{device}", json={"name": "Speaker"}).json()
+    assert renamed["group_name"] == "Downstairs"  # only what was sent changes
+    assert admin.patch(f"/api/v1/devices/{device}", json={"group_name": "x" * 65}).status_code == 422
+    for empty in (None, "  "):
+        admin.patch(f"/api/v1/devices/{device}", json={"group_name": "Again"})
+        cleared = admin.patch(f"/api/v1/devices/{device}", json={"group_name": empty})
+        assert cleared.status_code == 200 and cleared.json()["group_name"] is None
+    other, _ = make_user(admin, client, "sam")
+    assert other.patch(f"/api/v1/devices/{device}", json={"group_name": "Mine"}).status_code == 404
 
 
 def test_events_from_other_api_processes(admin: ApiClient, client: TestClient) -> None:

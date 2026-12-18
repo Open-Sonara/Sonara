@@ -78,7 +78,7 @@ def _authenticate(websocket: WebSocket, token: str | None, device_id: uuid.UUID)
         device = db.get(Device, device_id)
         if device is None or device.user_id != user.id:
             return UNKNOWN_DEVICE
-        device.last_active_at = utcnow()
+        device_service.used(db, device)
         ids = set(db.scalars(select(Device.id).where(Device.user_id == user.id)))
         db.commit()
         return _Identity(user.id, ids)
