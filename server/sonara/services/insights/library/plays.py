@@ -21,7 +21,7 @@ from sonara.services import imported_history
 from sonara.services.insights import scope
 from sonara.services.timemachine import history
 
-__all__ = ["mine"]
+__all__ = ["mine", "version"]
 
 
 def mine(db: Session, user: User) -> Any:
@@ -37,15 +37,24 @@ def mine(db: Session, user: User) -> Any:
         )
     found = _read(db, user, prefs)
     ids = list(found)
-    return (
+    rows = (
         func.unnest(
             bindparam(None, ids, type_=ARRAY(UUID(as_uuid=True))),
             bindparam(None, [found[i][0] for i in ids], type_=ARRAY(Integer)),
             bindparam(None, [found[i][1] for i in ids], type_=ARRAY(DateTime(timezone=True))),
         )
         .table_valued("track_id", "plays", "last_at")
-        .render_derived(name="own_plays")
+        .render_derived(name="known_plays")
     )
+    return select(rows.c.track_id, rows.c.plays, rows.c.last_at).subquery("own_plays")
+
+
+def version(db: Session, user: User) -> str:
+    """Changes when the person plays something or changes what of their imported history counts: part of cache keys."""
+    kept = UserTrackStatistics
+    last, plays = db.execute(select(func.max(kept.last_played_at), func.sum(kept.play_count))
+                             .where(kept.user_id == user.id)).one()  # fmt: skip
+    return f"{last}:{plays}:{imported_history.get(db, user).model_dump_json()}"
 
 
 def _read(

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from sonara.models import (
@@ -26,6 +27,7 @@ from sonara.models import (
 )
 from sonara.services.insights import scope
 from sonara.services.insights.library import checks, repairs
+from tests.blend_helpers import _root
 
 ALL_ON = repairs.Switches(musicbrainz=True, recognition=True, analysis=True, fingerprints=True, lyrics=True)
 
@@ -131,3 +133,52 @@ def downloaded(db: Session, user: User, track: Track, at: datetime, state: str =
                        job_key=source, provider="direct", source_kind="track", source_id=source,
                        source_url="https://example.org/a"))  # fmt: skip
     db.commit()
+
+
+@contextmanager
+def questions(db: Session) -> Iterator[list[str]]:
+    """Every statement the database gets inside the block."""
+    bind, asked = db.get_bind(), list[str]()
+
+    def seen(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        asked.append(statement)
+
+    event.listen(bind, "before_cursor_execute", seen)
+    try:
+        yield asked
+    finally:
+        event.remove(bind, "before_cursor_execute", seen)
+
+
+def many_tracks(db: Session, n: int) -> None:
+    """``n`` tracks by ``n / 50`` artists on ``n / 10`` albums, each with a file: every other one MP3, the rest FLAC. Every
+    fourth track has no year. Written by the database itself, so large numbers stay quick."""
+    root = _root(db, remote=False)
+    values = {"n": n, "artists": max(1, n // 50), "albums": max(1, n // 10), "root": root.id}
+    for statement in _MANY:
+        db.execute(text(statement), values)
+    db.commit()
+
+
+_MANY = (
+    """INSERT INTO artists (id, name, sort_name, name_normalized)
+       SELECT md5('artist' || i)::uuid, 'Many ' || i, 'Many ' || i, 'many ' || i FROM generate_series(0, :artists - 1) i""",
+    """INSERT INTO albums (id, title, title_normalized, album_artist_id)
+       SELECT md5('album' || i)::uuid, 'Record ' || i, 'record ' || i, md5('artist' || i % :artists)::uuid
+       FROM generate_series(0, :albums - 1) i""",
+    """INSERT INTO tracks (id, title, title_normalized, album_id, track_number, duration_ms, release_year, added_at)
+       SELECT md5('track' || i)::uuid, 'Song ' || i, 'song ' || i, md5('album' || i % :albums)::uuid, i / :albums + 1,
+              180000, CASE WHEN i % 4 = 0 THEN NULL ELSE 1960 + i % 60 END, '2025-01-01T00:00:00Z'
+       FROM generate_series(0, :n - 1) i""",
+    """INSERT INTO track_artists (track_id, artist_id, role, position)
+       SELECT md5('track' || i)::uuid, md5('artist' || (i % :albums) % :artists)::uuid, 'primary', 0
+       FROM generate_series(0, :n - 1) i""",
+    """INSERT INTO audio_files (id, track_id, library_root_id, relative_path, size_bytes, mtime, codec, container, lossless,
+                                status)
+       SELECT md5('file' || i)::uuid, md5('track' || i)::uuid, :root, i || '.audio', 5000000 + i, '2024-01-01T00:00:00Z',
+              CASE WHEN i % 2 = 0 THEN 'mp3' ELSE 'flac' END, CASE WHEN i % 2 = 0 THEN 'mp3' ELSE 'flac' END, i % 2 = 1,
+              'present'
+       FROM generate_series(0, :n - 1) i""",
+    """UPDATE tracks t SET primary_audio_file_id = f.id FROM audio_files f
+       WHERE f.track_id = t.id AND f.library_root_id = :root""",
+)

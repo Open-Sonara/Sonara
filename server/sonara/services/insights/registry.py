@@ -271,6 +271,7 @@ WARNINGS: dict[str, str] = {
     "hidden": "Some entries aren't shown because of your account's library restrictions.",
     "stale": "Newer plays aren't counted yet.",
     "module_failed": "A module didn't answer, so its part is missing.",
+    "not_counted": "The library hasn't been counted yet. It is once a day, and whenever somebody checks it again.",
 }
 
 

@@ -43,7 +43,7 @@ _ALL = (
            "Compares fingerprints to find out what unidentified tracks are.", "start", "metadata.edit",
            "/recognition/queue", {"all_unidentified": True}, needs="recognition"),
     Repair("analyze", "Analyze audio", "Analyzes and fingerprints the files that are due.", "start", "metadata.edit",
-           "/metadata/analysis/run", needs="analysis"),
+           "/metadata/analysis/run", needs="some_analysis"),
     Repair("find_duplicates", "Look for duplicates", "Compares the whole library again.", "start", "library.manage",
            "/library/duplicates/scan"),
     Repair("scan", "Scan the library", "Reads the library folders again and finds files that moved.", "start",
@@ -79,6 +79,11 @@ class Switches:
     analysis: bool
     fingerprints: bool
     lyrics: bool
+
+    @property
+    def some_analysis(self) -> bool:
+        """The job does what this server can: the sound, the fingerprints, or both."""
+        return self.analysis or self.fingerprints
 
 
 def switches(db: Session) -> Switches:

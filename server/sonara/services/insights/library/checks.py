@@ -106,7 +106,13 @@ class Reader:
 
     @cached_property
     def own_plays(self) -> Any:
+        """``(track_id, plays, last_at)`` of the tracks the person played, to be joined."""
         return plays.mine(self.db, self.person)
+
+    @cached_property
+    def heard(self) -> Any:
+        """The same for conditions, under a name of its own: a statement may have both."""
+        return self.own_plays.alias("heard_by_me")
 
     @cached_property
     def duplicate_artists(self) -> list[twins.Group]:
@@ -117,11 +123,20 @@ class Reader:
         return twins.albums(self.db)
 
     @cached_property
+    def forgotten_known(self) -> bool:
+        """Forgotten favorites are Time Machine's: there are none while it is off."""
+        from sonara.services.timemachine import config, preferences
+
+        return config.enabled(self.db) and preferences.enabled_for(self.db, self.person)
+
+    @cached_property
     def forgotten(self) -> list[uuid.UUID]:
         """The library tracks among the person's forgotten favorites (Time Machine's list; reading it marks nothing as
         shown)."""
         from sonara.services.timemachine import forgotten
 
+        if not self.forgotten_known:
+            return []
         rows = forgotten.candidates(self.db, self.person, limit=forgotten.MAX_STORED)
         return [r.track_id for r in rows if r.track_id is not None]
 
@@ -348,7 +363,7 @@ def _files(status: str) -> Where:
 
 
 def _played(reader: Reader, *where: Any) -> ColumnElement[bool]:
-    return exists().where(reader.own_plays.c.track_id == Track.id, *where)
+    return exists().where(reader.heard.c.track_id == Track.id, *where)
 
 
 def _recently_added(reader: Reader) -> ColumnElement[bool]:
@@ -364,33 +379,33 @@ def _new_never_played(reader: Reader) -> ColumnElement[bool]:
 
 
 def _rarely_played(reader: Reader) -> ColumnElement[bool]:
-    few = reader.own_plays.c.plays <= RARE_PLAYS
+    few = reader.heard.c.plays <= RARE_PLAYS
     return and_(Track.added_at < reader.since(NEW_DAYS), _played(reader, few))
 
 
 def _frequently_played(reader: Reader) -> ColumnElement[bool]:
-    return _played(reader, reader.own_plays.c.plays >= FREQUENT_PLAYS)
+    return _played(reader, reader.heard.c.plays >= FREQUENT_PLAYS)
 
 
 def _long_ago(reader: Reader) -> ColumnElement[bool]:
-    return _played(reader, reader.own_plays.c.last_at < reader.since(LONG_DAYS))
+    return _played(reader, reader.heard.c.last_at < reader.since(LONG_DAYS))
 
 
 def _large_rarely_played(reader: Reader) -> ColumnElement[bool]:
     return and_(Track.added_at < reader.since(NEW_DAYS), _file(AudioFile.__table__.c.size_bytes >= LARGE_BYTES),
-                ~_played(reader, reader.own_plays.c.plays > RARE_PLAYS))  # fmt: skip
+                ~_played(reader, reader.heard.c.plays > RARE_PLAYS))  # fmt: skip
 
 
 def _unheard_artists(reader: Reader) -> ColumnElement[bool]:
     """None of the track's artists was ever played, in any of their tracks."""
-    link, heard, own = TrackArtist.__table__, TrackArtist.__table__.alias("heard"), reader.own_plays
+    link, heard, own = TrackArtist.__table__, TrackArtist.__table__.alias("heard"), reader.heard
     known = select(heard.c.artist_id).where(heard.c.track_id == own.c.track_id)
     return and_(exists().where(link.c.track_id == Track.id),
                 ~exists().where(link.c.track_id == Track.id, link.c.artist_id.in_(known)))  # fmt: skip
 
 
 def _heard_albums(reader: Reader) -> Any:
-    heard, own = Track.__table__.alias("heard_track"), reader.own_plays
+    heard, own = Track.__table__.alias("heard_track"), reader.heard
     return select(heard.c.album_id).where(heard.c.id == own.c.track_id, heard.c.album_id.is_not(None))
 
 
