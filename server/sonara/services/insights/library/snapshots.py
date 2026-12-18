@@ -10,6 +10,8 @@ about people.
 * **the stored one** to whoever sees the whole library;
 * **counted while they wait** for people with library restrictions, over what they may see (kept for an hour), and for
   everybody on a small library that hasn't been counted yet;
+* **counted by a job of their own** when the part they may see is large: kept in the cache under their restrictions, shown
+  until the job has newer numbers, and counted again when the library was;
 * **none** otherwise, with the reason: it is being counted, or it would take too long.
 
 When the completeness score is ``insights.completeness_drop_points`` lower than on the last day before, the signal
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -31,7 +33,7 @@ from sqlalchemy.orm import Session
 from sonara.core import cache
 from sonara.core.errors import QueryTooHeavy
 from sonara.core.timeutil import utc_iso, utcnow
-from sonara.models import InsightsJob, LibrarySnapshot, Track
+from sonara.models import InsightsJob, LibrarySnapshot, Track, User
 from sonara.services import restrictions
 from sonara.services.insights import config, jobs, ledger, scope, signals, tick
 from sonara.services.insights.library import health, quality, statistics, utilization
@@ -58,6 +60,7 @@ PERMISSION = "library.manage"  # who sees the job
 SMALL = 20_000  # tracks a request may count when nothing is stored yet
 LIVE_TTL_S = 3600  # what was counted for a person with restrictions
 FIRST_TTL_S = 300  # what was counted because nothing was stored yet
+PART_TTL_S = 7 * 86400  # what a job counted of a large part: shown until the next one is done
 TOO_LARGE_TTL_S = 900  # that it took too long: nobody should wait for it again with every page
 CACHE = "insights.library"
 
@@ -78,6 +81,8 @@ VERSIONS = {"health": health.VERSION}
 @jobs.handler("snapshot")
 def _count(ctx: jobs.JobContext) -> dict[str, Any]:
     """Counts what a run before this one hadn't finished."""
+    if ctx.job.user_id is not None:
+        return _count_part(ctx)
     done = [name for name in ctx.progress.get("done", ()) if name in SECTIONS]
     for n, (name, count) in enumerate(SECTIONS.items()):
         if name in done:
@@ -99,6 +104,30 @@ def _count(ctx: jobs.JobContext) -> dict[str, Any]:
     return {"sections": len(done)}
 
 
+def _count_part(ctx: jobs.JobContext) -> dict[str, Any]:
+    """The same for somebody with library restrictions: over what they may see, kept in the cache under the restrictions
+    it was counted with."""
+    names = [name for name in SECTIONS if name != "utilization" or PERMISSION in ctx.user.permission_codes]
+    done = [name for name in ctx.progress.get("done", ()) if name in names]
+    for n, name in enumerate(names):
+        if name in done:
+            continue
+        ctx.step(name)
+
+        def progress(percent: float, n: int = n) -> None:
+            ctx.checkpoint(percent=round(100 * (n + percent / 100) / len(names)))
+
+        with ctx.as_person():
+            if not restricted(ctx.db):
+                return {"sections": len(done)}  # they see everything now
+            key, of = _part_key(name, ctx.user), generation()
+            found = SECTIONS[name](Reader(ctx.db), progress)
+        cache.put(key, {"generation": of, "data": {**found, "at": utc_iso(utcnow())}}, PART_TTL_S)
+        done.append(name)
+        ctx.checkpoint(percent=round(100 * (n + 1) / len(names)), done=list(done))
+    return {"sections": len(done)}
+
+
 def _forget_before_today(db: Session) -> None:
     """What anybody plays is kept for one day only: nobody who turned their history off since should still be in it."""
     row = LibrarySnapshot
@@ -115,6 +144,20 @@ def start(db: Session, *, origin: str = "system", actor_id: Any = None) -> tuple
 
 def active(db: Session) -> InsightsJob | None:
     return jobs.active(db, JOB_KEY)
+
+
+def _part_key(name: str, user: User) -> str:
+    return cache.key(CACHE, "part", name, VERSIONS.get(name), scope.restriction_signature(user))
+
+
+def _part_job_key(user: User) -> str:
+    return f"snapshot:{user.id}:{cache.digest(scope.restriction_signature(user))[:16]}"
+
+
+def _start_part(db: Session, user: User) -> InsightsJob:
+    return jobs.create(
+        db, "snapshot", user_id=user.id, job_key=_part_job_key(user), origin="user", actor_id=user.id
+    )
 
 
 @tick.step("library.snapshot", every=timedelta(hours=1))
@@ -184,36 +227,45 @@ def read(ctx: Context, name: str, *, inside: bool = False) -> Section:
 
 
 def _read(ctx: Context, name: str, inside: bool) -> Section:
-    db = ctx.db
+    db, user = ctx.db, ctx.user
     partly = restricted(db)
-    job = active(db)
-    running: dict[str, Any] = {
-        "counting": job is not None,
-        "percent": (job.progress or {}).get("percent") if job is not None else None,
-    }
-    if not partly:
+    job = (jobs.active(db, _part_job_key(user)) if partly else None) or active(db)
+
+    def section(state: str, found: dict[str, Any] | None = None) -> Section:
+        return Section(state, found, found["at"] if found else None, live=partly, counting=job is not None,
+                       percent=(job.progress or {}).get("percent") if job is not None else None)  # fmt: skip
+
+    def count_by_job() -> None:
+        nonlocal job
+        if job is None and not inside:
+            job = _start_part(db, user) if partly else start(db)[0]
+
+    if partly:
+        part = cache.get(_part_key(name, user))
+        if part is not None:
+            if part["generation"] != generation():
+                count_by_job()
+            return section("ready", part["data"])
+    else:
         row = snapshots.latest(db, section=name)
         found = row.data[name] if row is not None else None
         if found is not None and found.get("version") == VERSIONS.get(name):
-            return Section("ready", found, found["at"], **running)
-    key = cache.key(CACHE, name, VERSIONS, generation(), scope.restriction_signature(ctx.user))
+            return section("ready", found)
+    key = cache.key(CACHE, name, VERSIONS, generation(), scope.restriction_signature(user))
     kept = cache.get(key)
     if kept is None:
         size = db.scalar(select(func.count()).select_from(select(Track.id).limit(SMALL + 1).subquery())) or 0
-        if not partly and size > SMALL:
-            if job is None and not inside:
-                start(db)
-            return Section("counting", **{**running, "counting": True})
+        if size > SMALL and not (partly and inside):
+            count_by_job()
+            return replace(section("counting"), counting=True)
         try:
             with nullcontext() if inside else alone(ctx):
                 kept = {**SECTIONS[name](Reader(db, now=ctx.now), None), "at": utc_iso(ctx.now)}
         except QueryTooHeavy:
             cache.put(key, {}, TOO_LARGE_TTL_S)
-            return Section("too_large", live=partly, **running)
+            return section("too_large")
         cache.put(key, kept, LIVE_TTL_S if partly else FIRST_TTL_S)
-    if not kept:
-        return Section("too_large", live=partly, **running)
-    return Section("ready", kept, kept["at"], live=partly, **running)
+    return section("ready", kept) if kept else section("too_large")
 
 
 @contextmanager

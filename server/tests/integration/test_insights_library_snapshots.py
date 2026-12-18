@@ -3,6 +3,7 @@ score's history, and the word about a drop."""
 
 from __future__ import annotations
 
+import uuid
 from datetime import date, timedelta
 from typing import Any
 
@@ -10,7 +11,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import QueryTooHeavy
+from sonara.core.errors import NotFound, QueryTooHeavy
 from sonara.core.timeutil import utcnow
 from sonara.models import InsightsJob, LibrarySnapshot, User
 from sonara.services.insights import jobs, query, tick
@@ -237,6 +238,59 @@ def test_a_small_library_is_counted_at_once_a_large_one_by_the_job(
     assert h.run_jobs_inline(dispatched) == ["completed"]
     db.expire_all()
     assert _read(db, ana, "health").state == "ready"
+
+
+def test_a_large_part_is_counted_by_a_job_of_its_own(
+    db: Session, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody waits for it, and once it is counted there is always something to show."""
+    ana, kid = h.make_user(db, "ana"), h.make_user(db, "kid", role="restricted", hide_explicit=True)
+    h.small_library(db)
+    _count(db, dispatched)
+    monkeypatch.setattr(snapshots, "SMALL", 5)
+    first = _read(db, kid, "statistics")
+    assert (first.state, first.counting, first.live, first.data) == ("counting", True, True, None)
+    db.commit()
+    assert _read(db, kid, "health").counting
+    job = db.scalars(
+        select(InsightsJob).where(InsightsJob.user_id == kid.id)
+    ).one()  # one for all the sections
+    assert jobs.visible(db, kid, job.id) is job
+    with pytest.raises(NotFound):
+        jobs.visible(db, ana, job.id)
+    assert h.run_jobs_inline(dispatched) == ["completed"]
+    db.expire_all()
+    for name in ("statistics", "health", "quality"):
+        found = _read(db, kid, name)
+        assert found.state == "ready" and found.live and not found.counting
+        assert found.data is not None and found.data.get("tracks", 11) == 11, name
+    assert _read(db, kid, inside=True).data is not None
+    h.song(db, "New since")
+    _count(db, dispatched)  # the library was counted: theirs is counted again, and shown as it was until then
+    old = _read(db, kid, "statistics")
+    assert old.state == "ready" and old.counting and old.data is not None and old.data["tracks"] == 11
+    db.commit()
+    assert h.run_jobs_inline(dispatched) == ["completed"]
+    db.expire_all()
+    new = _read(db, kid, "statistics")
+    assert not new.counting and new.data is not None and new.data["tracks"] == 12
+
+
+def test_a_part_counted_under_other_restrictions_isnt_shown(
+    db: Session, dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kid = h.make_user(db, "kid", role="restricted", hide_explicit=True)
+    h.small_library(db)
+    monkeypatch.setattr(snapshots, "SMALL", 5)
+    _read(db, kid, "statistics")
+    db.commit()
+    assert h.run_jobs_inline(dispatched) == ["completed"]
+    db.expire_all()
+    assert _read(db, kid, "statistics").state == "ready"
+    kid.restrictions = {"hide_explicit": True, "library_root_ids": [str(uuid.uuid4())]}
+    db.commit()
+    now = _read(db, kid, "statistics")  # a small part: counted at once
+    assert now.state == "ready" and now.data is not None and now.data["tracks"] == 0
 
 
 def test_a_dataset_starts_nothing(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
