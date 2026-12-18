@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { playlistsApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
-import type { ApiTrack } from "@/lib/api/types";
 import { GATHER_MOST, gatherRows, type ListedTrack, type TrackSource, useTrackPages } from "@/lib/insights/w3/hooks";
 import { plural } from "@/lib/insights/w3/words";
 import { playTracks } from "@/lib/library/play";
@@ -96,11 +95,9 @@ export interface TrackPagesProps<T> {
   order?: ReactNode;
   /** Between the buttons and the list; `total` is how many there are. */
   children?: (known: { total: number | null; more: T }) => ReactNode;
-  /** Under a row. */
-  below?: (track: ApiTrack) => ReactNode;
 }
 
-export function TrackPages<T>({ source, label, contextId, empty, order, children, below }: TrackPagesProps<T>) {
+export function TrackPages<T>({ source, label, contextId, empty, order, children }: TrackPagesProps<T>) {
   const list = useTrackPages(source);
   const canEdit = useCanEditMetadata();
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.rows) ?? [], [list.data]);
@@ -155,7 +152,6 @@ export function TrackPages<T>({ source, label, contextId, empty, order, children
                   selected={canEdit && selection.isSelected(track.id)}
                   leading={canEdit ? <SelectCheckbox selection={selection} id={track.id} label={track.title} /> : undefined}
                   note={rowNote(row)}
-                  below={below?.(track)}
                 />
               );
             })}

@@ -17,7 +17,7 @@ import { formatCount } from "@/lib/stats/stats";
 import { LineChart, Progress } from "../charts";
 import { KeyNumbers, LINK, Part, Quiet, TextLink, ViewChoice } from "../w3/parts";
 import { useAddressChoice } from "../w3/use-details";
-import { CountedBody, LibraryFrame } from "./library-frame";
+import { CountedBody, LibraryFrame, NoMusic } from "./library-frame";
 
 const SPANS = ["90", "365"] as const;
 
@@ -27,7 +27,8 @@ export function LibraryCompleteness() {
   return (
     <LibraryFrame tab="completeness">
       <CountedBody<LibraryHealth> query={query} title="the completeness">
-        {(health) => (
+        {(health) =>
+          health.tracks === 0 ? <NoMusic description="Once the library has tracks, this page says what is missing in their metadata." /> : (
           <>
             <Score health={health} />
             <Parts health={health} />
@@ -53,7 +54,7 @@ function Score({ health }: { health: LibraryHealth }) {
       testId="library-score"
       items={[
         { key: "score", label: "Completeness", value: score, unit: "score", term: "completeness", missing: "Nothing to judge yet" },
-        { key: "complete", label: "Tracks with everything", value: complete, unit: "tracks", term: "complete_tracks", note: tracks ? `Of ${plural(tracks, "track")}` : undefined },
+        { key: "complete", label: "Tracks with everything", value: complete, unit: "count", term: "complete_tracks", note: tracks ? `Of ${plural(tracks, "track")}` : undefined },
       ]}
       note="The score is what is there of everything that could be, weighted as listed below. What this server can’t fill because the service is off costs nothing."
     />

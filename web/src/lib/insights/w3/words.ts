@@ -41,28 +41,41 @@ export function figureValue(figure: LibraryFigure): number | null {
   return value === 0 && coverage && coverage.known === 0 && coverage.total > 0 ? null : value;
 }
 
-/** Numbers that were rounded so they tell nothing about one person are written that way. */
-export const isAbout = (figure: LibraryFigure) => figure.basis === "estimated" && figure.definition === "used_by_anybody";
+/** What being known means where "Known for …" would be wrong: the number is there, but it misses something. */
+const COVERAGE_WORDS: Readonly<Record<string, (known: string, total: string) => string>> = {
+  different_recordings: (known, total) => `${known} of ${total} tracks have a fingerprint; copies of the others aren’t known`,
+  works: (known, total) => `${known} of ${total} tracks are linked to their song`,
+  incomplete_albums: (known, total) => `Looked at ${known} of ${total} albums`,
+};
 
-/** What a figure of the library rests on, in one quiet line ("35% of 4,017 · Known for 12 of 4,017 tracks"). */
-export function figureNote(figure: LibraryFigure): string | undefined {
+/**
+ * What a figure of the library rests on, in one quiet line ("35% of 4,017 · Known for 12 of 4,017 tracks"). `about`: it was
+ * rounded, so it already is a share.
+ */
+export function figureNote(figure: LibraryFigure, about = false): string | undefined {
   const parts: string[] = [];
   const value = figureValue(figure);
-  const share = isAbout(figure) ? null : shareOf(value, figure.of);
-  if (share && figure.of) parts.push(`${share} of ${writeValue(figure.of, figure.unit)}`);
-  else if (isAbout(figure) && value !== null && figure.of) parts.push(`Of ${writeValue(figure.of, figure.unit)}`);
-  if (figure.coverage && figure.coverage.known < figure.coverage.total) parts.push(coverageText(figure.coverage));
+  const { of, coverage } = figure;
+  if (value !== null && of) {
+    const whole = writeValue(of, figure.unit);
+    if (about || value === 0) parts.push(`Of ${whole}`);
+    else parts.push(`${shareOf(value, of)} of ${whole}`);
+  }
+  if (coverage && coverage.known < coverage.total) {
+    const words = COVERAGE_WORDS[figure.key];
+    parts.push(words ? words(formatCount(coverage.known), formatCount(coverage.total)) : coverageText(coverage));
+  }
   if (figure.note) parts.push(figure.note.replace(/\.$/, ""));
   return parts.length ? parts.join(" · ") : undefined;
 }
 
 /**
- * A figure's value as a row says it. What was rounded to steps of 5 % is written as that share: the number made from it
- * would look more exact than it is.
+ * A figure that was rounded, so that it tells nothing about one person. What was rounded to steps of 5 % is written as that
+ * share: the number made from it would look more exact than it is.
  */
 export function aboutText(figure: LibraryFigure): string {
   const value = figureValue(figure);
-  if (value === null || !isAbout(figure)) return writeValue(value, figure.unit);
+  if (value === null || figure.basis !== "estimated") return writeValue(value, figure.unit);
   if (figure.of) {
     const percent = Math.round((100 * value) / figure.of);
     return percent === 0 ? "Hardly any" : percent === 100 ? "Nearly all" : `About ${percent}%`;

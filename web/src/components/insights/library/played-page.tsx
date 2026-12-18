@@ -6,8 +6,6 @@
  * person alone; the second is rounded and names nobody. Nothing here deletes music.
  */
 import Link from "next/link";
-import { EmptyState } from "@/components/ui/states";
-import { Music } from "lucide-react";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { checkHref } from "@/lib/insights/w3/details";
@@ -18,7 +16,7 @@ import { formatCount, formatDay } from "@/lib/stats/stats";
 import { formatDuration } from "@/lib/utils/format";
 import { Facts, KeyNumbers, LINK, PageBody, Part, Quiet, TextLink } from "../w3/parts";
 import { figureFact, keyNumber, pick } from "./figures";
-import { CountedLine, LibraryFrame } from "./library-frame";
+import { CountedLine, LibraryFrame, NoMusic } from "./library-frame";
 
 const MAIN = ["played", "never_played", "albums_opened", "artists_never_heard"];
 const shareFirst = (figures: readonly LibraryFigure[]) => pick(figures, MAIN).map((f) => keyNumber(f));
@@ -39,7 +37,7 @@ export function LibraryPlayed() {
 
 function Own({ use }: { use: LibraryUse }) {
   const nothing = (use.figures.find((f) => f.key === "played")?.of ?? 0) === 0;
-  if (nothing) return <EmptyState icon={Music} title="There is no music here yet" description="Once the library has tracks, this page says how much of it you play." />;
+  if (nothing) return <NoMusic description="Once the library has tracks, this page says how much of it you play." />;
   return (
     <>
       <KeyNumbers
@@ -193,7 +191,7 @@ function AnybodyNumbers({ use }: { use: LibraryUseByAnybody }) {
   if (!use.enough) return <Quiet>Shown once at least {use.minimum_people} people listen here, so that the numbers name nobody.</Quiet>;
   return (
     <>
-      <Facts items={use.figures.map((f) => figureFact(f))} label="What anybody on this server plays" testId="library-anybody-facts" />
+      <Facts items={use.figures.map((f) => figureFact(f, "library", true))} label="What anybody on this server plays" testId="library-anybody-facts" />
       <p className="text-xs text-pretty text-muted-foreground">
         {use.people !== null && `From ${formatCount(use.people)} people. `}
         {use.rounding}

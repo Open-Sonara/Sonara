@@ -5,7 +5,7 @@
  * and what is shown while there is no count yet. Quality uses the counting parts, too.
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { Hourglass, RotateCw } from "lucide-react";
+import { Hourglass, Music, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
@@ -79,6 +79,25 @@ export function CountedBody<T extends Counted>({ query, title, children }: { que
         </>
       )}
     </PageBody>
+  );
+}
+
+/** There is no music yet; people who manage the library are shown where it comes from. */
+export function NoMusic({ description }: { description: string }) {
+  const manages = hasPermission(useCurrentUser(), "library.manage");
+  return (
+    <EmptyState
+      icon={Music}
+      title="There is no music here yet"
+      description={description}
+      action={
+        manages ? (
+          <Button asChild variant="outline">
+            <Link href="/settings/library">Open the library settings</Link>
+          </Button>
+        ) : undefined
+      }
+    />
   );
 }
 

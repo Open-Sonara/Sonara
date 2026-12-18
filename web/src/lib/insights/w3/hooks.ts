@@ -31,6 +31,8 @@ export const useLibraryHealth = (days: number) => useQuery({ ...counted<LibraryH
 export const useLibraryQuality = () => useQuery(counted<LibraryQuality>(w3Keys.quality, w3Api.quality));
 export const useLibraryUse = () => useQuery({ queryKey: w3Keys.use, queryFn: w3Api.use, staleTime: 60_000, retry: retryInsights });
 export const useLibraryUseByAnybody = (enabled: boolean) => useQuery(counted<LibraryUseByAnybody>(w3Keys.useByAnybody, w3Api.useByAnybody, enabled));
+/** What modules say storage providers charged. */
+export const useReportedCharges = (enabled: boolean) => useQuery({ queryKey: w3Keys.charges, queryFn: w3Api.charges, staleTime: 60_000, retry: retryInsights, enabled });
 export const useOptimization = (enabled: boolean) => useQuery({ queryKey: w3Keys.optimization, queryFn: w3Api.optimization, staleTime: 60_000, retry: retryInsights, enabled });
 
 /** One of the pages with a period: all its sections at once. While another period loads, the one before stays. */

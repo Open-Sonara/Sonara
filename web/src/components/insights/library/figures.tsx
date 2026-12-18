@@ -6,7 +6,7 @@
  */
 import type { LibraryFigure } from "@/lib/insights/w3/types";
 import { checkHref } from "@/lib/insights/w3/details";
-import { aboutText, figureNote, figureValue } from "@/lib/insights/w3/words";
+import { aboutText, figureNote, figureValue, writeValue } from "@/lib/insights/w3/words";
 import type { Fact, KeyNumber } from "../w3/parts";
 
 const hrefOf = (f: LibraryFigure, home: "library" | "quality") => (figureValue(f) === 0 ? null : f.check ? checkHref(f.check, home) : f.page);
@@ -18,6 +18,7 @@ export function keyNumber(figure: LibraryFigure, home: "library" | "quality" = "
   return { key: figure.key, label, value: figureValue(figure), unit: figure.unit, estimated: figure.basis === "estimated" && figureValue(figure) !== null, note: figureNote(figure), term: figure.definition, href: hrefOf(figure, home) };
 }
 
-export function figureFact(figure: LibraryFigure, home: "library" | "quality" = "library"): Fact {
-  return { key: figure.key, label: figure.label, value: aboutText(figure), note: figureNote(figure), term: figure.definition, href: hrefOf(figure, home) };
+/** `about`: what anybody uses, which is rounded. */
+export function figureFact(figure: LibraryFigure, home: "library" | "quality" = "library", about = false): Fact {
+  return { key: figure.key, label: figure.label, value: about ? aboutText(figure) : writeValue(figureValue(figure), figure.unit), note: figureNote(figure, about), term: figure.definition, href: hrefOf(figure, home) };
 }

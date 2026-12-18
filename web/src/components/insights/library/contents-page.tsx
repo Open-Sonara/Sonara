@@ -4,26 +4,31 @@
 import { useInsightsQuery } from "@/lib/insights/use-insights";
 import { grainFor } from "@/lib/insights/period";
 import { useLibraryContents } from "@/lib/insights/w3/hooks";
-import type { LibraryStatistics } from "@/lib/insights/w3/types";
+import type { LibraryFigure, LibraryStatistics } from "@/lib/insights/w3/types";
+import { checkHref } from "@/lib/insights/w3/details";
+import { writeValue } from "@/lib/insights/w3/words";
+import { formatDay } from "@/lib/stats/stats";
 import { AnswerBody } from "../parts";
 import { InsightsToolbar } from "../toolbar";
 import { useInsightsView } from "../use-view";
 import { Chart, Facts, KeyNumbers, numbersOf, Pair, Part, TextLink, ViewChoice } from "../w3/parts";
 import { useAddressChoice, useDetails } from "../w3/use-details";
 import { figureFact, keyNumber, pick } from "./figures";
-import { CountedBody, LibraryFrame } from "./library-frame";
+import { CountedBody, LibraryFrame, NoMusic } from "./library-frame";
 
 const MAIN = ["tracks", "albums", "artists", "duration_ms", "size"];
 /** Songs and recordings on one side, files on the other: a recording can have several files, and a file several tracks. */
-const RECORDINGS = ["different_recordings", "works", "genres", "added_7", "added_30", "added_365", "compilation_parts", "incomplete_albums", "missing_recordings"];
+const RECORDINGS = ["different_recordings", "works", "genres", "incomplete_albums", "missing_recordings", "compilation_parts"];
 const FILES = ["files", "missing_files", "unreadable_files", "duplicate_files", "possible_duplicates"];
 
 export function LibraryContents() {
   const query = useLibraryContents();
+  const known = query.data?.state === "ready" ? query.data.figures : [];
+  const empty = known.find((f) => f.key === "tracks")?.value === 0;
   return (
     <LibraryFrame tab="contents">
       <CountedBody<LibraryStatistics> query={query} title="what there is">
-        {({ figures }) => (
+        {({ figures }) => empty ? <NoMusic description="Once the library has tracks, this page says what there is and how it grew." /> : (
           <>
             <KeyNumbers items={pick(figures, MAIN).map((f) => keyNumber(f, "library", f.key === "size" ? "Size of all files" : f.label))} testId="library-numbers" />
             <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-2 xl:gap-4">
@@ -37,13 +42,17 @@ export function LibraryContents() {
           </>
         )}
       </CountedBody>
-      <Growth />
-      <MadeOf />
+      {!empty && (
+        <>
+          <Growth added={pick(known, ["added_7", "added_30", "added_365"])} />
+          <MadeOf />
+        </>
+      )}
     </LibraryFrame>
   );
 }
 
-function Growth() {
+function Growth({ added }: { added: LibraryFigure[] }) {
   const view = useInsightsView("growth");
   const details = useDetails("library");
   const { ask } = view;
@@ -59,14 +68,24 @@ function Growth() {
     >
       <InsightsToolbar view={view} labels={totals.result?.labels} />
       <AnswerBody answer={totals} title="the growth" rows={1}>
-        {(result) => <KeyNumbers items={numbersOf(result, ["added", "still_here"], { href: (m) => (m === "added" ? details.href("growth", ask?.filters ?? null, { all: true }) : null), notes: { still_here: `At the end of ${result.period.label.toLowerCase()}` } })} />}
+        {(result) => <KeyNumbers items={numbersOf(result, ["added", "still_here"], { href: (m) => (m === "added" ? details.href("growth", ask?.filters ?? null, { all: true }) : null), notes: { still_here: `On ${formatDay(result.period.to)}` } })} />}
       </AnswerBody>
+      {added.some((f) => f.value) && (
+        <p className="text-sm text-pretty text-muted-foreground" data-testid="library-added-lately">
+          {added.map((f, i) => (
+            <span key={f.key}>
+              {i > 0 && " · "}
+              {f.label}: {f.check && f.value ? <TextLink href={checkHref(f.check)}>{writeValue(f.value, f.unit)}</TextLink> : writeValue(f.value, f.unit)}
+            </span>
+          ))}
+        </p>
+      )}
       <AnswerBody answer={course} title="the course" rows={5}>
         {(result) => {
           const counted = (key: "tracks" | "size") => result.rows.some((r) => r.values[key].value !== null);
           return (
             <>
-              <Chart type="column" result={result} options={{ metric: "added" }} title={`Added tracks by ${step}`} onSelect={details.open("growth", ask?.filters)} height={240} said={false} />
+              <Chart type="column" result={result} options={{ metric: "added" }} title={`Added tracks by ${step}`} onSelect={details.open("growth", ask?.filters)} height={240} />
               <Pair>
                 <Chart
                   type="line"

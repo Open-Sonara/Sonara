@@ -349,6 +349,23 @@ export interface CurrencyCosts extends Answers<"total" | "over_time" | "by_categ
   currency: string;
 }
 
+/** What a module says a provider charged. Sonara didn't check it, so it's never added to its own numbers. */
+export interface ReportedCharge {
+  module_id: string;
+  module_name: string;
+  key: string;
+  label: string;
+  /** The provider's id. */
+  provider: UUID;
+  from: string;
+  to: string;
+  amount: number;
+  currency: string;
+  /** False: the period isn't billed yet. */
+  final: boolean;
+  computed_at: ISODateTime;
+}
+
 export interface CostsPage extends InsightsPageBase {
   estimates: InsightsSection<{ notice: string; currencies: CurrencyCosts[] }>;
   accounts: InsightsSection<ProviderAccount[]>;

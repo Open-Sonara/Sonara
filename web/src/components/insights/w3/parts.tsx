@@ -174,11 +174,21 @@ export type KeyNumber = Pick<StatProps, "value" | "previous" | "previousLabel" |
   term?: string | null;
 };
 
+/** Where there is room, full rows; otherwise as many beside each other as fit. */
+const COLUMNS: Readonly<Record<number, string>> = {
+  1: "@md:grid-cols-1",
+  2: "@md:grid-cols-2",
+  3: "@md:grid-cols-3",
+  4: "@xl:grid-cols-4",
+  5: "@md:grid-cols-3 @4xl:grid-cols-5",
+  6: "@md:grid-cols-3 @5xl:grid-cols-6",
+};
+
 /** The numbers people come for: one card, not one each. */
 export function KeyNumbers({ items, note, testId }: { items: readonly KeyNumber[]; note?: ReactNode; testId?: string }) {
   return (
-    <div className="grid min-w-0 gap-4 rounded-2xl border bg-card p-4 md:p-5" data-testid={testId}>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-x-5 gap-y-5 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
+    <div className="@container grid min-w-0 gap-4 rounded-2xl border bg-card p-4 md:p-5" data-testid={testId}>
+      <div className={cn("grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-5", COLUMNS[items.length])}>
         {items.map(({ key, term, label, ...item }) => (
           <Stat key={key} bare label={label} labelEnd={<ExplainButton term={term} label={label} />} missing={UNKNOWN_TEXT} testId={`number-${key}`} {...item} />
         ))}
@@ -207,7 +217,8 @@ export function numbersOf(
         key,
         label: options.labels?.[key] ?? column.label,
         value: numeric(value.value),
-        unit: countUnit(column.unit, key, result.currency),
+        // The label says what is counted.
+        unit: column.unit === "count" ? "count" : countUnit(column.unit, key, result.currency),
         ...(value.previous !== undefined ? { previous: numeric(value.previous), previousLabel: result.comparison?.period.label, percentages: result.comparison?.enough_data !== false } : {}),
         estimated: column.basis === "estimated",
         note: options.notes?.[key] ?? (known ? coverageText(known) : undefined),

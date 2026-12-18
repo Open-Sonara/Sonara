@@ -75,7 +75,7 @@ export function Repairs({ repairs, source, total }: { repairs: readonly LibraryR
         {repairs.map((repair) => {
           const href = repairHref(repair);
           if (!repair.available) return <Row key={repair.key} repair={repair} sentence="Turned off on this server, or it can’t do this. An administrator can change that." />;
-          if (perTrack(repair)) return <Row key={repair.key} repair={repair} sentence={`${repair.sentence.replace(/\.$/, "")}: open the track from the list below.`} />;
+          if (perTrack(repair)) return <Row key={repair.key} repair={repair} sentence={`${repair.kind === "page" ? "Correct one track at a time" : repair.sentence.replace(/\.$/, "")}: choose “Versions and credits” in a track’s menu below.`} />;
           return (
             <Row key={repair.key} repair={repair}>
               {href ? (

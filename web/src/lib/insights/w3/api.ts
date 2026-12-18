@@ -20,6 +20,7 @@ import type {
   LibraryUseByAnybody,
   OptimizationPage,
   PeriodPages,
+  ReportedCharge,
   TwinKind,
 } from "./types";
 
@@ -42,6 +43,7 @@ export const w3Api = {
   check: () => api.post<CheckStarted>(`${BASE}/library/check`),
   quality: () => api.get<LibraryQuality>(`${BASE}/quality`),
   page: <K extends PeriodPageKey>(page: K, period: Period, compare: CompareTo | null) => api.get<PeriodPages[K]>(`${BASE}/${page}`, { query: pageQuery(period, compare) }),
+  charges: () => api.get<{ items: ReportedCharge[] }>(`${BASE}/extensions/charges`),
   optimization: () => api.get<OptimizationPage>(`${BASE}/optimization`),
   /** What a repair does, through the route it names. */
   repair: (repair: LibraryRepair, trackIds: readonly string[] = []) => api.post<unknown>(repair.path, repair.kind === "tracks" ? { ...repair.body, track_ids: trackIds } : repair.body),
@@ -58,4 +60,5 @@ export const w3Keys = {
   quality: [...insightsKeys.library, "quality"] as const,
   page: (page: PeriodPageKey, period: Period, compare: CompareTo | null) => [...(page === "devices" ? insightsKeys.numbers : insightsKeys.server), page, period, compare] as const,
   optimization: [...insightsKeys.server, "optimization"] as const,
+  charges: [...insightsKeys.server, "charges"] as const,
 };
