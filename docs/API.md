@@ -4953,7 +4953,7 @@ People without an account, where the server (`guests_enabled`, off by default) a
 - `DELETE /blends/{id}/guests/links/{link}` → 204: nobody joins with it anymore; guests who did stay. Audited (`blend.guest_link.revoke`).
 - `DELETE /blends/{id}/guests/{member_id}` → 204: their access ends now, and their name, what they entered, their ratings and votes are deleted. Audited (`blend.guest.remove`).
 
-Links also close when the person who made them leaves, is removed or may not make any now. Turning `allow_guests` off in a Blend closes its links and removes its guests with everything they gave; turning `guests_enabled` off for the server only suspends them. A guest whose time is over is deleted by the next tick, also while Blend is off.
+Links also close when the person who made them leaves, is removed or gets a role that may not make any, and let nobody in while that person may not make any for another reason (the Blend's permissions, their own, or an account turned off). Turning `allow_guests` off in a Blend closes its links and removes its guests with everything they gave; turning `guests_enabled` off for the server only suspends them. A guest whose time is over is deleted by the next tick, also while Blend is off.
 
 **For guests**: `/public/blends`, the only Blend routes without a sign-in. Cookies and API keys aren't looked at. A link's token travels in the body, a guest's own in the header **`X-Blend-Guest: sbg_…`**; never put either in an address. Bodies are at most 1 MiB (413 `payload_too_large`). Limits (429): the first two routes 30 in 10 minutes per address, the others 240 a minute per address and 60 per guest.
 

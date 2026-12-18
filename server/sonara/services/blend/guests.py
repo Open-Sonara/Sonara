@@ -3,8 +3,9 @@ enter and see is in ``guest_page``. A guest is a member of kind ``guest`` with a
 through ``consent.record`` like anyone's.
 
 **Links.** Who runs a Blend makes one (``blend_invitations`` with ``for_guests``): a random token shown once and stored as
-its SHA-256, with one date that is both the last moment to join and the end of everybody's access who joined with it. Links
-for people with an account and guest links are never interchangeable.
+its SHA-256, with one date that is both the last moment to join and the end of everybody's access who joined with it. It
+lets people in only while whoever made it may still make links (:func:`_check_maker`). Links for people with an account
+and guest links are never interchangeable.
 
 **Tokens.** Joining gives the guest a token of their own (``sbg_…``, header ``X-Blend-Guest``), also shown once and stored
 as its hash. :func:`enter` decides whether it still opens anything: maintenance, the server's switches, the token, the
@@ -467,6 +468,17 @@ def _link(db: Session, token: str, now: datetime, *, lock: bool = False) -> Blen
     return row
 
 
+def _check_maker(db: Session, blend: Blend, link: BlendInvitation) -> None:
+    """Raise BlendInvitationInvalid unless whoever made the link may still make one: someone who lost the right (the
+    Blend's permissions, their server permissions, a turned-off account) may still know the links they made."""
+    maker = db.get(BlendMember, link.created_by_member_id) if link.created_by_member_id is not None else None
+    person = db.get(User, maker.user_id) if maker is not None and maker.user_id is not None else None
+    if maker is None or person is None or not person.is_active:
+        raise BlendInvitationInvalid(_NO_LINK)
+    if not access.access_of(blend, maker, person.permission_codes).guest_links:
+        raise BlendInvitationInvalid(_NO_LINK)
+
+
 def _until(link: BlendInvitation, blend: Blend) -> datetime:
     return min(link.expires_at, blend.expires_at) if blend.expires_at is not None else link.expires_at
 
@@ -500,6 +512,7 @@ def preview(db: Session, token: str, *, now: datetime | None = None) -> Preview:
     _check_blend(blend, now)
     settings = config.load(blend)
     restrictions.apply(db, viewer_of(db, blend, settings, link.id))
+    _check_maker(db, blend, link)  # after the owner: a Blend without one says so first
     try:
         service.check_room(db, blend, "guest")
         full = False
@@ -590,6 +603,7 @@ def join(
     db.add(member)
     db.flush()
     viewer = viewer_of(db, blend, settings, member.id)
+    _check_maker(db, blend, link)
     own = TOKEN_PREFIX + new_token()
     row = BlendGuest(member_id=member.id, invitation_id=link.id, display_name=shown_as, token_hash=hash_token(own),
                      taste=GuestInput().model_dump(mode="json"), consent_at=now, expires_at=_until(link, blend),
