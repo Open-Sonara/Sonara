@@ -46,12 +46,12 @@ from __future__ import annotations
 import calendar
 import logging
 import uuid
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import ColumnElement, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.responses import FileResponse
@@ -299,6 +299,33 @@ def rows(db: Session, since: date, until: date) -> list[dict[str, Any]]:
         if since <= day <= until:
             out.extend(pending(day))
     return out
+
+
+def grouped(db: Session, since: date, until: date, by: Sequence[str], *,
+            where: ColumnElement[bool] | None = None,
+            keep: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:  # fmt: skip
+    """Transfers from ``since`` to ``until`` (inclusive) added up by ``by`` (``day`` and :data:`DIMENSIONS`) in the
+    database, with today's and yesterday's counts that aren't written yet. ``where`` picks rows; ``keep`` has to say the
+    same of a row of :func:`pending`."""
+    columns = [getattr(TransferUsageRecord, name) for name in by]
+    stmt = select(*columns, *(func.sum(getattr(TransferUsageRecord, m)) for m in METRICS)).where(
+        TransferUsageRecord.day >= since, TransferUsageRecord.day <= until
+    )
+    if where is not None:
+        stmt = stmt.where(where)
+    out: dict[tuple[Any, ...], dict[str, int]] = {}
+    for row in db.execute(stmt.group_by(*columns) if columns else stmt).all():
+        values = [int(v or 0) for v in row[len(columns) :]]
+        out[tuple(row[: len(columns)])] = dict(zip(METRICS, values, strict=True))
+    today = utcnow().date()
+    for day in (today - timedelta(days=1), today):
+        for waiting in pending(day) if since <= day <= until else ():
+            if keep is not None and not keep(waiting):
+                continue
+            sums = out.setdefault(tuple(waiting[name] for name in by), dict.fromkeys(METRICS, 0))
+            for metric in METRICS:
+                sums[metric] += int(waiting[metric])
+    return [{**dict(zip(by, key, strict=True)), **sums} for key, sums in out.items()]
 
 
 # --- metering a response ------------------------------------------------------------------------------------------
@@ -596,6 +623,7 @@ __all__ = [
     "flavor_capabilities",
     "flush",
     "forget",
+    "grouped",
     "meter_for",
     "pending",
     "period_containing",
