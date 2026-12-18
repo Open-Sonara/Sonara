@@ -847,9 +847,8 @@ def set_cover(db: Session, playlist: Playlist, user: User, data: bytes) -> Playl
         art = artwork_service.store_image(db, data, source="user")
     except artwork_service.InvalidImage as exc:
         raise ValidationFailed({"file": [str(exc)]}) from exc
-    if (
-        art.source == "generated"
-    ):  # Sonara Blend drew it: it may show people's initials, and goes when they leave
+    # Sonara Blend drew it: it may show people's initials, and goes when they leave
+    if art.source == "generated":
         raise Conflict("This picture is a Blend's cover. Upload a different one.")
     _revision(db, playlist, user, "Before its cover changed")
     playlist.artwork_id = art.id
