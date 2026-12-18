@@ -5574,7 +5574,7 @@ A widget is the same thing in a dashboard, in a report and in what is shared:
                "note": "…" } }                 // a sentence under it
 ```
 
-Saving checks what is new or changed in a widget: its fields, its permissions, that every id is there and that the question can be drawn that way. 422 `validation_error` names the place (`sections[0].widgets[2].query.metrics[0]`). Something that goes away later never makes a page unreadable: the widget says what is wrong.
+Saving checks what is new or changed in a widget: its fields, its permissions, that every id is there and that the question can be drawn that way. 422 `validation_error` names the place (`config.sections[0].widgets[2].query.metrics[0]`). Something that goes away later never makes a page unreadable: the widget says what is wrong.
 
 **`WidgetAnswer`**, what a widget shows: `{ id, type, title, state: ready | waiting | failed, query (the complete question, ready for `POST /insights/query`), result: InsightsResult | null, module | null, error: { code, message, details } | null, notes: [sentence], missing: [{ widget, field, entity, id }], reasons: [sentence] }`. `waiting`: there was no time left in this request, or a module's job is still running (`module.job_id`); ask again. `reasons`: it can't be drawn as its `type` any more; show a table. `missing`: what its filters name and is gone. `module`: `{ module_id, module_name, key, kind, label, status, title, blocks, from, to, computed_at, stale, warning, job_id }`.
 
