@@ -289,7 +289,13 @@ class ListeningLabels(_Labelled):
         Metric("plays", "Plays"),
         Metric("listened_ms", "Listening time", "ms"),
         # a track that is played in two months counts in both
-        Metric("recordings", "Different tracks", additive=False, zero=True),
+        Metric(
+            "recordings",
+            "Different tracks",
+            additive=False,
+            zero=True,
+            description="How many different tracks you played.",
+        ),
     )
     dimensions = (
         Dimension("month", "Month", "time", grain="month"),
@@ -385,7 +391,10 @@ class LibraryLabels(_Labelled):
     description = "The tracks of the library by the groups a module sorted them into."
     scope = "library"
     timeless = True
-    metrics = (Metric("tracks", "Tracks"), Metric("duration_ms", "Length", "ms"))
+    metrics = (
+        Metric("tracks", "Tracks", description="Tracks in the library."),
+        Metric("duration_ms", "Length", "ms", description="How long these tracks are together."),
+    )
 
     def estimate(self, ctx: Context, plan: Plan) -> int:
         return ctx.db.scalar(select(func.count()).select_from(Track).where(Track.deleted_at.is_(None))) or 0
