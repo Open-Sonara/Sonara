@@ -5,7 +5,7 @@
  * with the back button. A set says which measures go together and by what they can be split (the server refuses the rest).
  * Not desktop-synced; no `next/*` imports.
  */
-import { fieldsOf, filterText } from "../filters";
+import { fieldsOf, filterText, isCondition, partsOf } from "../filters";
 import { type AddressReader, grainFor, keepPeriod } from "../period";
 import type { FilterNode, Grain } from "../types";
 
@@ -189,6 +189,23 @@ export function detailsHref(of: DetailSetId, filter: unknown, address: AddressRe
   if (options.by) params.set("by", options.by);
   if (!set.timeless) for (const [name, value] of new URLSearchParams(keepPeriod(address))) params.set(name, value);
   return `/insights/${options.home ?? set.homes[0]}/details?${params.toString()}`;
+}
+
+const THINGS: Readonly<Record<string, { name: string; href: (id: string) => string }>> = {
+  workflow: { name: "workflow", href: (id) => `/flow/${id}` },
+  artist: { name: "artist", href: (id) => `/artists/${id}` },
+  album: { name: "album", href: (id) => `/albums/${id}` },
+  genre: { name: "genre", href: (id) => `/genres/${id}` },
+};
+
+/** The page of the one thing these numbers are about, if they are about one that has a page for whoever sees them. */
+export function thingOf(filter: FilterNode | null): { name: string; href: string } | null {
+  for (const part of partsOf(filter)) {
+    if (!isCondition(part) || part.op !== "eq" || typeof part.value !== "string") continue;
+    const thing = Object.prototype.hasOwnProperty.call(THINGS, part.field) ? THINGS[part.field] : null;
+    if (thing) return { name: thing.name, href: thing.href(encodeURIComponent(part.value)) };
+  }
+  return null;
 }
 
 /** The list of a check, with what can be done about it. */

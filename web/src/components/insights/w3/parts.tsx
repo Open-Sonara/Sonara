@@ -6,21 +6,23 @@
  * are the kit's (`../charts`).
  */
 import type { UseQueryResult } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Clock, RotateCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CircleHelp, Clock, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId } from "react";
 import { Segmented } from "@/components/settings/storage/storage-parts";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState, LoadingRegion } from "@/components/ui/states";
-import { countUnit } from "@/lib/insights/chart";
+import { countUnit, fromResult } from "@/lib/insights/chart";
 import type { InsightsResult, Unit } from "@/lib/insights/types";
-import { useInsightsStatus } from "@/lib/insights/use-insights";
+import { useDataset, useInsightsStatus } from "@/lib/insights/use-insights";
 import type { InsightsSection } from "@/lib/insights/w3/types";
-import { coverageText } from "@/lib/insights/w3/words";
+import { coverageText, plural, UNKNOWN } from "@/lib/insights/w3/words";
+import { formatCount, formatDay } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
-import { ResultChart, type ResultChartProps, Stat, type StatProps } from "../charts";
+import { type ChartProps, ResultChart, type ResultChartProps, StackedBars, Stat, type StatProps } from "../charts";
 import { ExplainButton } from "../methodology";
 
 export const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -166,13 +168,60 @@ export function SectionPart<T>({ section, name, onRetry, children, ...part }: Om
 
 // --- numbers -------------------------------------------------------------------------------------------------------------------
 
+/** A measure of a dataset, for what its own sentence says. */
+export interface Measure {
+  dataset: string;
+  metric: string;
+}
+
+/**
+ * What a number means: its term in "How this is calculated", or, for what only these pages count, the sentence that comes
+ * with the measure. Nothing when there is neither.
+ */
+export function Explain({ term, label }: { term?: string | Measure | null; label: string }) {
+  if (!term) return null;
+  return typeof term === "string" ? <ExplainButton term={term} label={label} /> : <MeasureSentence {...term} label={label} />;
+}
+
+function MeasureSentence({ dataset, metric, label }: Measure & { label: string }) {
+  const sentence = useDataset(dataset)?.metrics.find((m) => m.key === metric)?.description;
+  if (!sentence) return null;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={`What “${label}” means`}>
+          <CircleHelp aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 max-w-[calc(100vw-2rem)] text-pretty" aria-label={label}>
+        {sentence}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export type KeyNumber = Pick<StatProps, "value" | "previous" | "previousLabel" | "percentages" | "estimated" | "missing" | "note" | "trend" | "good" | "href"> & {
   key: string;
   label: string;
   unit: Unit;
-  /** Its explanation in "How this is calculated". */
-  term?: string | null;
+  term?: string | Measure | null;
+  /** The earlier period in full; the card says it once. `nothingIn`: it has no numbers, and no warning says why. */
+  comparedWith?: string;
+  nothingIn?: string;
 };
+
+function KeyStat({ item }: { item: KeyNumber }) {
+  const { key, term, label, value, unit, previous, previousLabel, percentages, estimated, missing = UNKNOWN, note, trend, good, href } = item;
+  return (
+    <Stat
+      bare
+      className="row-span-2 grid-rows-subgrid"
+      testId={`number-${key}`}
+      labelEnd={<Explain term={term} label={label} />}
+      {...{ label, value, unit, previous, previousLabel, percentages, estimated, missing, note, trend, good, href }}
+    />
+  );
+}
 
 /** Where there is room, full rows; otherwise as many beside each other as fit. */
 const COLUMNS: Readonly<Record<number, string>> = {
@@ -184,21 +233,28 @@ const COLUMNS: Readonly<Record<number, string>> = {
   6: "@md:grid-cols-3 @5xl:grid-cols-6",
 };
 
-/** The numbers people come for: one card, not one each. */
-export function KeyNumbers({ items, note, testId }: { items: readonly KeyNumber[]; note?: ReactNode; testId?: string }) {
+/** The numbers people come for: one card, not one each. `again`: a card above already says which period they're compared with. */
+export function KeyNumbers({ items, note, testId, again = false }: { items: readonly KeyNumber[]; note?: ReactNode; testId?: string; again?: boolean }) {
+  const compared = again ? undefined : items.find((i) => i.comparedWith)?.comparedWith;
+  const nothing = again || compared ? undefined : items.find((i) => i.nothingIn)?.nothingIn;
   return (
     <div className="@container grid min-w-0 gap-4 rounded-2xl border bg-card p-4 md:p-5" data-testid={testId}>
       <div className={cn("grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-5", COLUMNS[items.length])}>
-        {items.map(({ key, term, label, ...item }) => (
-          <Stat key={key} bare className="row-span-2 grid-rows-subgrid" label={label} labelEnd={<ExplainButton term={term} label={label} />} missing={UNKNOWN_TEXT} testId={`number-${key}`} {...item} />
+        {items.map((item) => (
+          <KeyStat key={item.key} item={item} />
         ))}
       </div>
-      {note && <div className="text-xs text-pretty text-muted-foreground">{note}</div>}
+      {(note || compared || nothing) && (
+        <div className="grid gap-1 text-xs text-pretty text-muted-foreground">
+          {compared && <p>Compared with {compared}.</p>}
+          {nothing && <p>There are no numbers for {nothing} to compare with.</p>}
+          {note && <div>{note}</div>}
+        </div>
+      )}
     </div>
   );
 }
 
-const UNKNOWN_TEXT = "Not known";
 const numeric = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** The whole of an answer as numbers, with what they were before. Measures the answer doesn't have are left out. */
@@ -207,6 +263,9 @@ export function numbersOf(
   metrics: readonly string[],
   options: { labels?: Record<string, string>; good?: Readonly<Record<string, "up" | "down">>; href?: (metric: string) => string | null; notes?: Record<string, ReactNode>; coverage?: boolean } = {},
 ): KeyNumber[] {
+  // Nothing is known of the earlier period: the answer's warning says so once, instead of every number
+  const compared = result.comparison && metrics.some((m) => numeric(result.totals[m]?.previous) !== null) ? result.comparison : null;
+  const unknown = result.comparison && !compared && !result.warnings.some((w) => w.code.startsWith("comparison_")) ? result.comparison.period.label : undefined;
   return metrics.flatMap((key): KeyNumber[] => {
     const column = result.columns.find((c) => c.kind === "metric" && c.key === key);
     const value = result.totals[key];
@@ -219,12 +278,16 @@ export function numbersOf(
         value: numeric(value.value),
         // The label says what is counted.
         unit: column.unit === "count" ? "count" : countUnit(column.unit, key, result.currency),
-        ...(value.previous !== undefined ? { previous: numeric(value.previous), previousLabel: result.comparison?.period.label, percentages: result.comparison?.enough_data !== false } : {}),
+        ...(compared && value.previous !== undefined
+          ? { previous: numeric(value.previous), previousLabel: result.query.compare === "year_before" ? "the year before" : "the period before", comparedWith: compared.period.label, percentages: compared.enough_data !== false }
+          : {}),
+        nothingIn: unknown,
         estimated: column.basis === "estimated",
         note: options.notes?.[key] ?? (known ? coverageText(known) : undefined),
         good: options.good?.[key],
         href: options.href?.(key),
-        term: column.definition,
+        // A count says what it is; a rate, an average and an estimate don't.
+        term: column.definition ?? (column.additive && column.basis !== "estimated" ? null : { dataset: String(result.query.dataset), metric: key }),
       },
     ];
   });
@@ -234,10 +297,13 @@ export function numbersOf(
 export function Warnings({ result, except = [] }: { result: InsightsResult; except?: readonly string[] }) {
   const said = result.warnings.filter((w) => !except.includes(w.code));
   if (said.length === 0) return null;
+  // "The period starts before Sonara recorded this" is a riddle without the day it began
+  const days = result.coverage.find((c) => c.of === "days" && c.since);
+  const write = (w: (typeof said)[number]) => (w.code === "before_recording" && days?.since ? `Recorded since ${formatDay(days.since)}, so ${formatCount(days.known)} of ${plural(days.total, "day")} count.` : w.message);
   return (
     <ul className="grid gap-1 text-xs text-pretty text-muted-foreground" aria-label="About these numbers" data-testid="insights-warnings">
       {said.map((w) => (
-        <li key={w.code}>{w.message}</li>
+        <li key={w.code}>{write(w)}</li>
       ))}
     </ul>
   );
@@ -254,6 +320,14 @@ export function Chart({ result, options, said = true, ...props }: ResultChartPro
   return <ResultChart headingLevel={4} weekStarts={week} {...props} result={result && said ? unsaid(result) : result} options={{ warnings: !said, ...options }} />;
 }
 
+/** Measures that add up to one whole (counted and estimated), step by step: the parts are measures, not a second grouping. */
+export function StackedMeasures({ result, title, height, ...props }: Omit<ChartProps, "data" | "state"> & { result: InsightsResult }) {
+  const week = useInsightsStatus().data?.week_starts;
+  const made = fromResult(unsaid(result), { type: "column", warnings: false });
+  if (!made.ok) return <Quiet>{made.reason}</Quiet>;
+  return <StackedBars headingLevel={4} title={title} height={height} weekStarts={week} data={made.data} {...props} />;
+}
+
 /** Charts side by side where there's room for both. */
 export function Pair({ children }: { children: ReactNode }) {
   return <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">{children}</div>;
@@ -264,6 +338,41 @@ export function ViewChoice<T extends string>({ label = "Shown by", value, option
   return <Segmented label={label} value={value} options={options} onChange={onChange} testId={testId} />;
 }
 
+/** What went wrong, how often, and what can be done about it. */
+export interface Reason {
+  key: string;
+  label: string;
+  advice?: ReactNode;
+  /** "2 downloads". */
+  count: string;
+  href?: string | null;
+}
+
+export function Reasons({ items, label }: { items: readonly Reason[]; label?: string }) {
+  return (
+    <ul className="min-w-0 divide-y rounded-2xl border bg-card px-4 md:px-5" aria-label={label}>
+      {items.map((r) => (
+        <li key={r.key} className="flex min-w-0 items-start justify-between gap-4 py-3 text-sm" data-testid={`reason-${r.key}`}>
+          <div className="grid min-w-0 gap-0.5">
+            <span className="font-medium break-words">{r.label}</span>
+            {r.advice && <div className="max-w-xl text-pretty break-words text-muted-foreground">{r.advice}</div>}
+          </div>
+          <span className="flex min-h-6 shrink-0 items-center tabular-nums">
+            {r.href ? (
+              <TextLink href={r.href}>
+                <span className="sr-only">{r.label}: </span>
+                {r.count}
+              </TextLink>
+            ) : (
+              r.count
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // --- facts ------------------------------------------------------------------------------------------------------------------------------
 
 export interface Fact {
@@ -271,7 +380,7 @@ export interface Fact {
   label: string;
   value: ReactNode;
   note?: ReactNode;
-  term?: string | null;
+  term?: string | Measure | null;
   /** The value opens this. */
   href?: string | null;
 }
@@ -286,7 +395,7 @@ export function Facts({ items, label, testId }: { items: readonly Fact[]; label?
             <div className="flex min-w-0 items-start justify-between gap-4 text-sm">
               <dt className="flex min-h-6 min-w-0 items-center gap-0.5">
                 <span className="min-w-0 break-words">{f.label}</span>
-                <ExplainButton term={f.term} label={f.label} />
+                <Explain term={f.term} label={f.label} />
               </dt>
               <dd className="flex min-h-6 max-w-[60%] shrink-0 items-center text-right font-medium break-words tabular-nums">
                 {f.href ? (

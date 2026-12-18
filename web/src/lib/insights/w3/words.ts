@@ -84,6 +84,12 @@ export function aboutText(figure: LibraryFigure): string {
   return `About ${figure.unit === "bytes" ? formatBytes(value) : writeValue(value, figure.unit)}`;
 }
 
+/** "on Oct 9, 2026", "from Oct 9, 2026 to Nov 2, 2026", of two moments. */
+export function daysText(first: string, last: string): string {
+  const [a, b] = [formatDay(first.slice(0, 10)), formatDay(last.slice(0, 10))];
+  return a === b ? `on ${a}` : `from ${a} to ${b}`;
+}
+
 // --- storage ---------------------------------------------------------------------------------------------------------------
 
 /** When it is full, or why nobody can say. */
@@ -145,7 +151,7 @@ export const FAILURE_ADVICE: Record<string, string> = {
   unavailable: "The source doesn’t offer it, or no longer, or not where this server is. Another source may have it.",
   policy: "The server’s rules for downloads don’t allow it. An administrator can change them.",
   invalid: "What arrived wasn’t a file Sonara can use. Another source may have a better one.",
-  disk_full: "There wasn’t enough room. Free some space, or choose another folder for downloads.",
+  disk_full: "There wasn’t enough room on the server. It needs free space, or another folder for downloads.",
   internal: "Something went wrong in Sonara. The server’s log says more.",
   cancelled: "Somebody stopped it.",
 };

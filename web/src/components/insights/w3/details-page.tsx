@@ -5,9 +5,11 @@
  * what (`filter`), split by what (`by`) and in which period; a row leads one step further, until there is nothing left to
  * split by. Where there are tracks, they are listed below.
  */
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { PageIntro } from "@/components/settings/settings-section";
+import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/fields";
 import type { ChartPoint } from "@/lib/insights/chart";
 import { both } from "@/lib/insights/filters";
@@ -15,7 +17,7 @@ import { INSIGHTS_PAGES } from "@/lib/insights/nav";
 import { keepPeriod } from "@/lib/insights/period";
 import type { FilterNode, InsightsItems, InsightsResult } from "@/lib/insights/types";
 import { useInsightsQuery } from "@/lib/insights/use-insights";
-import { type DetailsHome, type DetailSet, detailSet, type DetailSetId, metricsFor, splitsOf, TIME, timeStep } from "@/lib/insights/w3/details";
+import { type DetailsHome, type DetailSet, detailSet, type DetailSetId, metricsFor, splitsOf, thingOf, TIME, timeStep } from "@/lib/insights/w3/details";
 import { filterSource } from "@/lib/insights/w3/hooks";
 import { formatCount } from "@/lib/stats/stats";
 import { AnswerBody, AnswerNotes, Note } from "../parts";
@@ -55,18 +57,29 @@ function Details({ set, home }: { set: DetailSet & { id: DetailSetId }; home: De
   const asked = params.get("by");
   const by = asked && splits.includes(asked) ? asked : (splits[0] ?? null);
   const known = metricsFor(set, null, filter);
+  const thing = thingOf(filter);
   const totals = useInsightsQuery(ask && { dataset: ask.dataset, metrics: known, filters: filter, ...(set.timeless ? {} : { period: ask.period, compare: ask.compare }) });
   const nameOf = (key: string) => (key === TIME ? "Time" : (dataset?.dimensions.find((d) => d.key === key)?.label ?? key));
 
   if (dataset === null) return <Quiet>Your role doesn’t include these numbers.</Quiet>;
   return (
     <>
-      <PageIntro title={set.label} description={filter ? undefined : set.timeless ? "Everything there is now." : "Everything in this period."} />
+      <PageIntro
+        title={set.label}
+        description={filter ? undefined : set.timeless ? "Everything there is now." : "Everything in this period."}
+        actions={
+          thing ? (
+            <Button asChild variant="outline" size="sm">
+              <Link href={thing.href}>Open the {thing.name}</Link>
+            </Button>
+          ) : undefined
+        }
+      />
       {set.timeless ? <FilterChips view={view} labels={totals.result?.labels} /> : <InsightsToolbar view={view} labels={totals.result?.labels} />}
       <AnswerBody answer={totals} title="these numbers" rows={2}>
         {(result) => (
           <>
-            <KeyNumbers items={numbersOf(result, known, { good: set.good, coverage: false })} note={result.comparison ? `${result.period.label}, compared with ${result.comparison.period.label}.` : undefined} testId="details-totals" />
+            <KeyNumbers items={numbersOf(result, known, { good: set.good, coverage: false })} testId="details-totals" />
             <AnswerNotes result={result} />
           </>
         )}
