@@ -32,7 +32,7 @@ from sonara.services.insights.query.datasets import Dimension, Field, Label
 from sonara.services.insights.query.history_days import ORIGINS, WEEKDAYS
 from sonara.services.timemachine import keys
 
-__all__ = ["DIMENSIONS", "FACETS", "FIELDS", "HOURS", "MONTHS", "RULES", "Facet", "Rule"]
+__all__ = ["DIMENSIONS", "FACETS", "FIELDS", "HOURS", "MONTHS", "RULES", "Facet", "Rule", "recording"]
 
 Kind = Literal["time", "said", "music", "recording", "list"]
 
@@ -189,7 +189,7 @@ DIMENSIONS: tuple[Dimension, ...] = tuple(f.dimension for f in _ALL)
 # --- fields with rules of their own ---------------------------------------------------------------------------------------
 
 
-def _track(value: Any) -> str:
+def recording(value: Any) -> str:
     """A library track's id, or the recording key of something else."""
     text = str(value) if isinstance(value, str) else ""
     try:
@@ -267,7 +267,7 @@ _RULED: tuple[tuple[Field, Rule], ...] = (
 
 RULES: dict[str, Rule] = {f.key: rule for f, rule in _RULED}
 FIELDS: tuple[Field, ...] = (
-    _with_check("track", _track),
+    _with_check("track", recording),
     _with_check("client", _short(130)),
     _with_check("import_source", _import),
     _with_check("label", _short(300)),

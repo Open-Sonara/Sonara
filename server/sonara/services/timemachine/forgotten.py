@@ -107,6 +107,7 @@ __all__ = [
     "restore",
     "surface",
     "thresholds",
+    "uncertainty",
 ]
 
 
@@ -204,7 +205,7 @@ def _allowed_months(
     return allowed, resolved
 
 
-def _uncertainty(db: Session, user: User, sc: HistoryScope, recent_days: int) -> str | None:
+def uncertainty(db: Session, user: User, sc: HistoryScope, recent_days: int) -> str | None:
     """Why recent listening may be incomplete (a :data:`UNCERTAIN` code), or None: collection off, a pause that
     reaches into the last ``recent_days`` days, or no included source with anything in them."""
     if not user.history_enabled:
@@ -405,7 +406,7 @@ def compute(db: Session, user: User, *, now: datetime | None = None,
     run = rediscovery.begin(db, user, "forgotten", now=now)
     rediscovered = _detect(db, user, sc, emit=True)
     found, facts = _found(db, user, sc, checkpoint=checkpoint)
-    reason = _uncertainty(db, user, sc, prefs.recent_days) if found else None
+    reason = uncertainty(db, user, sc, prefs.recent_days) if found else None
     stored, new = _store(db, user, found, reason, run)
     sent = 0
     if not run.quiet:
