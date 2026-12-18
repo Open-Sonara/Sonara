@@ -168,3 +168,19 @@ class VideoPreferences(Base):
             "auto_acquire IN ('never', 'requested', 'liked', 'playlists', 'artists')", name="auto_acquire"
         ),
     )
+
+
+class VideoPlay(Base):
+    """How often a person watched a video and when last (Phase 43), counted once per time it's really watched, also when
+    the video stands in for the song. The song's own play stays in ``listening_events``."""
+
+    __tablename__ = "video_plays"
+
+    video_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("music_videos.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    plays: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    last_at: Mapped[datetime] = mapped_column(server_default=text("now()"), nullable=False)
+
+    __table_args__ = (Index("ix_video_plays_user", "user_id", "last_at"),)

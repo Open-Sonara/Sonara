@@ -180,6 +180,10 @@ class Device(UUIDPrimaryKey, CreatedAt, Base):
     quality_override: Mapped[str | None] = mapped_column(String(16))
     # Phase 34: the device's quality on remote connections (None: its quality_override, else the user's).
     remote_quality_override: Mapped[str | None] = mapped_column(String(16))
+    # Phase 43: the person's own name for devices that belong together ("Living room"), and when a device went out of
+    # the list because the person has too many; it comes back when it's used again.
+    group_name: Mapped[str | None] = mapped_column(String(64))
+    hidden_at: Mapped[datetime | None]
 
     __table_args__ = (
         CheckConstraint(

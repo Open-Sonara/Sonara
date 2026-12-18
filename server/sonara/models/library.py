@@ -88,6 +88,8 @@ class Artwork(UUIDPrimaryKey, CreatedAt, Base):
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    # Phase 43: the original and its thumbnails together; NULL until the daily sizes job has measured an older image.
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     # Phase 31: NULL means the artwork folder; otherwise the storage location holding it (read through the cache).
     storage_location_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("storage_locations.id", ondelete="RESTRICT")
