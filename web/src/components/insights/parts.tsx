@@ -167,11 +167,13 @@ export function AnswerBody<M extends string, D extends string>({
 /** How much is known ("Listening time is known for 1,200 of 1,500 starts"), and what else there is to say. */
 export function AnswerNotes({ result, except = [] }: { result: InsightsResult; except?: readonly string[] }) {
   const label = (key: string) => result.columns.find((c) => c.key === key)?.label ?? key;
+  const amount = ({ known, total, of }: InsightsResult["coverage"][number]) =>
+    of === "bytes" ? `${formatBytes(known)} of ${formatBytes(total)}` : `${formatCount(known)} of ${formatCount(total)} ${of}`;
   const notes = [
     ...result.warnings.filter((w) => !except.includes(w.code)).map((w) => ({ key: w.code, text: w.message })),
     ...result.coverage.map((c) => ({
       key: `coverage-${c.key}`,
-      text: `${label(c.key)} is known for ${c.of === "bytes" ? `${formatBytes(c.known)} of ${formatBytes(c.total)}` : `${formatCount(c.known)} of ${formatCount(c.total)} ${c.of}`}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}.`,
+      text: `${label(c.key)} is known for ${amount(c)}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}.`,
     })),
   ];
   if (notes.length === 0) return null;

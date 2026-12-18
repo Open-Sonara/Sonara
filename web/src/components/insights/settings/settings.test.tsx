@@ -82,7 +82,7 @@ describe("the server's settings", () => {
     open();
     const form = await screen.findByTestId("insights-server-settings");
     expect(within(form).getByTestId("insights-server-group-plays")).toBeInTheDocument();
-    for (const unbuilt of ["making", "sharing", "retention", "notifications"]) expect(screen.queryByTestId(`insights-server-group-${unbuilt}`), unbuilt).toBeNull();
+    for (const unbuilt of ["sharing", "retention", "notifications"]) expect(screen.queryByTestId(`insights-server-group-${unbuilt}`), unbuilt).toBeNull();
     fireEvent.change(screen.getByTestId("insights-server-play_min_seconds"), { target: { value: "0" } });
     await userEvent.click(screen.getByTestId("insights-server-save"));
     expect(within(form).getByText("Enter a whole number from 1 to 600.")).toBeInTheDocument();

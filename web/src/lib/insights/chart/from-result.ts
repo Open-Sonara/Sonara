@@ -519,8 +519,8 @@ function notesOf(result: InsightsResult, columns: readonly ResultColumn[], only:
     // Nothing about a measure this chart doesn't show.
     if (only && about && about.kind !== "dimension" && about !== only) continue;
     const name = about?.label;
-    const amounts = c.of === "bytes" ? `${formatValue(c.known, "bytes")} of ${formatValue(c.total, "bytes")}` : `${count(c.known)} of ${count(c.total)} ${c.of}`;
-    notes.push(`${name ? `${name}: known` : "Known"} for ${amounts}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}`);
+    const amount = c.of === "bytes" ? `${formatValue(c.known, "bytes")} of ${formatValue(c.total, "bytes")}` : `${count(c.known)} of ${count(c.total)} ${c.of}`;
+    notes.push(`${name ? `${name}: known` : "Known"} for ${amount}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}`);
   }
   if (result.basis === "incomplete" && notes.length === 0) notes.push("Incomplete: not everything was recorded");
   if (along) notes.push(...partly(result, along));
