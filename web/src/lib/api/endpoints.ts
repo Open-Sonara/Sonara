@@ -652,8 +652,11 @@ export const inboxApi = {
 export const rewindApi = {
   periods: (tz?: string) => api.get<RewindPeriods>("/rewind/periods", { query: { tz } }),
   archive: () => api.get<ItemList<RewindArchiveItem>>("/rewind/archive"),
-  report: (period: string) => api.get<RewindReport>(`/rewind/${enc(period)}`),
-  regenerate: (period: string) => api.post<RewindReport>(`/rewind/${enc(period)}/regenerate`),
+  /** Phase 43: the stored Rewinds of one artist or genre. */
+  scopedArchive: () => api.get<ItemList<RewindArchiveItem>>("/rewind/archive", { query: { scoped: true } }),
+  /** `scope` (Phase 43): `artist:<id>` or `genre:<id>`; all listening without it. */
+  report: (period: string, scope?: string) => api.get<RewindReport>(`/rewind/${enc(period)}`, { query: { scope } }),
+  regenerate: (period: string, scope?: string) => api.post<RewindReport>(`/rewind/${enc(period)}/regenerate`, undefined, { query: { scope } }),
   playlists: (period: string) => api.get<RewindPlaylists>(`/rewind/${enc(period)}/playlists`),
   savePlaylist: (period: string, key: string, name?: string) =>
     api.post<{ playlist_id: string; name: string }>(`/rewind/${enc(period)}/playlists/${enc(key)}`, name ? { name } : {}),

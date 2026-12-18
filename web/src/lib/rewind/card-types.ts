@@ -7,6 +7,9 @@ import type { RewindCardType } from "../api/types";
 /** Card types this client draws, in the order the server sends them. Unknown future types are skipped. */
 export const CARD_TYPES: RewindCardType[] = [
   "listening_time",
+  "share_of_listening",
+  "tracks_discovered",
+  "first_listen",
   "variety",
   "albums_discovered",
   "top_track",

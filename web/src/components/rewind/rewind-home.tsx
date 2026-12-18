@@ -22,7 +22,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { COLLECTION_INSIGHTS } from "@/lib/collections/insights";
 import { QUALITY_INSIGHTS } from "@/lib/quality/automation";
 import { WATCH_INSIGHTS } from "@/lib/watch/automation";
-import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, rewindPreferences, toggleHiddenCard, VERSION_INSIGHTS, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
+import { browserTimeZone, customKey, difficultyLabel, monthKey, monthName, periodTitle, plural, quarterKey, reportTitle, rewindHref, rewindPreferences, toggleHiddenCard, VERSION_INSIGHTS, weekKey, weekKeyOfDay, weekRange, weeksByYear, yearKey } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 
@@ -285,6 +285,7 @@ function Archive() {
                         <Link href={`/rewind/${y.period_key}`} className="hover:underline">
                           {y.period_key}
                         </Link>
+                        {y.counted_before && <span className="block text-xs font-normal text-muted-foreground">counted before {y.counted_before}</span>}
                       </th>
                       <td className="px-3 py-2 text-right tabular-nums">{y.minutes.toLocaleString("en-US")}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{y.plays.toLocaleString("en-US")}</td>
@@ -296,25 +297,40 @@ function Archive() {
               </table>
             </div>
           )}
-          {others.length > 0 && <ArchiveList items={others} />}
+          {others.length > 0 && <ArchiveList items={others} label="Saved periods" />}
         </>
       )}
+      <ScopedArchive />
     </section>
   );
 }
 
-function ArchiveList({ items }: { items: RewindArchiveItem[] }) {
+/** Saved Rewinds of one artist or genre, when there are any. */
+function ScopedArchive() {
+  const archive = useQuery({ queryKey: queryKeys.rewindScopedArchive, queryFn: rewindApi.scopedArchive });
+  const items = archive.data?.items ?? [];
+  if (items.length === 0) return null;
   return (
-    <ul className="grid gap-2 sm:grid-cols-2" aria-label="Saved periods">
+    <div className="grid min-w-0 gap-2 border-t pt-4" data-testid="rewind-archive-scoped">
+      <h3 className="text-sm font-semibold">Artists and genres</h3>
+      <ArchiveList items={items} label="Saved Rewinds of artists and genres" />
+    </div>
+  );
+}
+
+function ArchiveList({ items, label }: { items: RewindArchiveItem[]; label: string }) {
+  return (
+    <ul className="grid gap-2 sm:grid-cols-2" aria-label={label}>
       {items.map((i) => (
-        <li key={i.period_key}>
+        <li key={`${i.period_key}|${i.scope?.id ?? ""}`}>
           <Link
-            href={`/rewind/${i.period_key}`}
+            href={rewindHref(i.period_key, i.scope)}
             className={cn("grid min-w-0 gap-0.5 rounded-xl border px-3 py-2 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring", !i.available && "border-dashed")}
           >
-            <span className="text-sm font-medium">{periodTitle(i.period_key)}</span>
+            <span className="text-sm font-medium">{reportTitle(i.period_key, i.scope)}</span>
             <span className="text-xs text-muted-foreground">
               {i.available ? `${plural(i.minutes, "minute")} · ${plural(i.plays, "play")}${i.top_artist ? ` · ${i.top_artist.name}` : ""}` : "Not enough listening"}
+              {i.counted_before ? ` · counted before ${i.counted_before}` : ""}
             </span>
           </Link>
         </li>

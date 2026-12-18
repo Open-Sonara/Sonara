@@ -4,7 +4,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { ArrowLeft, Brain, History, ListMusic, Play, Plus, RefreshCw, Rewind } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -15,11 +15,11 @@ import { modulesApi, rewindApi } from "@/lib/api/endpoints";
 import { useModuleItems } from "@/components/modules/use-extensions";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
-import type { RewindPlaylist, RewindReport } from "@/lib/api/types";
+import type { RewindPlaylist, RewindReport, RewindScope } from "@/lib/api/types";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { playTracks } from "@/lib/library/play";
-import { KIND_LABELS, parsePeriodKey, periodTitle, plural, storySlides, withModuleSlides, type StorySlide } from "@/lib/rewind/rewind";
+import { beforeWords, KIND_LABELS, parsePeriodKey, periodTitle, plural, reportTitle, rewindHref, scopeKey, storySlides, withModuleSlides, type StorySlide } from "@/lib/rewind/rewind";
 import { loadTracks } from "@/lib/rewind/tracks";
 import { formatDateTime } from "@/lib/utils/format";
 import { formatDay } from "@/lib/stats/stats";
@@ -27,6 +27,7 @@ import { RewindCollectionInsights } from "@/components/collections/rewind-insigh
 import { RewindQualityInsights } from "@/components/quality/automation/rewind-quality";
 import { RewindWatchInsights } from "@/components/watch/automation/rewind-watch";
 import { CoverageNote } from "@/components/stats/coverage-note";
+import { ScopeChooser } from "./scope-chooser";
 import { SharePanel } from "./share-panel";
 import { Story } from "./story";
 import { HistoricalRewindLink } from "@/components/timemachine/rewind/historical-rewind-link";
@@ -127,11 +128,13 @@ function ReportHeader({ report, title, onRegenerate, regenerating }: { report: R
       className="pb-0"
       actions={
         <>
-          <Button asChild variant="outline">
-            <Link href={`/rewind/quiz?period=${encodeURIComponent(p.key)}`}>
-              <Brain aria-hidden /> Quiz
-            </Link>
-          </Button>
+          {!report.scope && (
+            <Button asChild variant="outline">
+              <Link href={`/rewind/quiz?period=${encodeURIComponent(p.key)}`}>
+                <Brain aria-hidden /> Quiz
+              </Link>
+            </Button>
+          )}
           {report.finalized && report.stored && (
             <Button variant="outline" onClick={onRegenerate} disabled={regenerating} data-testid="rewind-regenerate">
               <RefreshCw aria-hidden /> {regenerating ? "Regenerating…" : "Regenerate"}
@@ -144,12 +147,26 @@ function ReportHeader({ report, title, onRegenerate, regenerating }: { report: R
   );
 }
 
-export function RewindPeriodView({ period }: { period: string }) {
+/** One line above the story, with the button that fixes it. */
+function Notice({ testId, children, action, onAction, disabled }: { testId: string; children: ReactNode; action: string; onAction: () => void; disabled: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" role="status" data-testid={testId}>
+      <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <p className="min-w-0 flex-1 basis-56 text-muted-foreground">{children}</p>
+      <Button size="sm" variant="outline" onClick={onAction} disabled={disabled} data-testid={`${testId}-action`}>
+        <RefreshCw aria-hidden /> {action}
+      </Button>
+    </div>
+  );
+}
+
+/** `scope`: the Rewind of one artist or genre instead of all listening. */
+export function RewindPeriodView({ period, scope = null }: { period: string; scope?: Pick<RewindScope, "kind" | "id"> | null }) {
   const queryClient = useQueryClient();
   const valid = parsePeriodKey(period) !== null;
-  const title = periodTitle(period);
+  const about = scope ? scopeKey(scope.kind, scope.id) : undefined;
   const [confirm, setConfirm] = useState(false);
-  const report = useQuery({ queryKey: queryKeys.rewindReport(period), queryFn: () => rewindApi.report(period), enabled: valid, retry: (n, e) => !(isApiError(e) && e.status < 500) && n < 2 });
+  const report = useQuery({ queryKey: queryKeys.rewindReport(period, about), queryFn: () => rewindApi.report(period, about), enabled: valid, retry: (n, e) => !(isApiError(e) && e.status < 500) && n < 2 });
   // Phase 19: module cards join the story once their content loads; a card that fails is left out.
   // Story slides are declarative: cards that name a custom component instead of a source aren't part of the story.
   const moduleCards = useModuleItems("rewind_cards").flatMap(({ module, item }) => (item.source ? [{ module, item, source: item.source }] : []));
@@ -160,9 +177,9 @@ export function RewindPeriodView({ period }: { period: string }) {
     moduleContent[i]?.isSuccess ? [{ kind: "module" as const, moduleId: module.id, moduleName: module.name, title: item.title, source }] : [],
   );
   const regenerate = useMutation({
-    mutationFn: () => rewindApi.regenerate(period),
+    mutationFn: () => rewindApi.regenerate(period, about),
     onSuccess: (fresh) => {
-      queryClient.setQueryData(queryKeys.rewindReport(period), fresh);
+      queryClient.setQueryData(queryKeys.rewindReport(period, about), fresh);
       void queryClient.invalidateQueries({ queryKey: queryKeys.rewindArchive });
       void queryClient.invalidateQueries({ queryKey: queryKeys.rewindPlaylists(period) });
       toast.success("Rebuilt from your current history and library.");
@@ -187,14 +204,35 @@ export function RewindPeriodView({ period }: { period: string }) {
       </div>
     );
   }
+  if (scope && report.isError && isApiError(report.error) && report.error.status === 404) {
+    return (
+      <div className="grid gap-4 pt-4">
+        {back}
+        <EmptyState
+          icon={Rewind}
+          title={scope.kind === "artist" ? "That artist isn’t in the library" : "That genre isn’t in the library"}
+          description="It may have been merged or removed since. Choose another, or see all your listening."
+          action={
+            <Button asChild variant="outline">
+              <Link href={rewindHref(period)}>All your listening</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
   if (report.isPending) return <Skeleton className="mt-6 h-[32rem]" />;
   if (report.isError) return <ErrorState error={report.error} title="Couldn’t load this Rewind" onRetry={() => void report.refetch()} />;
   const r = report.data;
-  const slides = r.available ? withModuleSlides(storySlides(r), moduleSlides) : [];
+  const title = reportTitle(period, r.scope);
+  // module cards are about all listening
+  const slides = r.available ? withModuleSlides(storySlides(r), r.scope ? [] : moduleSlides) : [];
+  const compared = r.available ? r.compared_with : null;
   return (
     <div className="grid min-w-0 gap-6 pt-4" data-testid="rewind-period">
       {back}
       <ReportHeader report={r} title={title} onRegenerate={() => setConfirm(true)} regenerating={regenerate.isPending} />
+      <ScopeChooser period={period} scope={scope} name={r.scope?.name} />
       {r.stale && r.stored && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3 text-sm" role="status" data-testid="rewind-stale">
           <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -206,12 +244,17 @@ export function RewindPeriodView({ period }: { period: string }) {
           </Button>
         </div>
       )}
+      {r.counted_before && r.stored && !r.stale && (
+        <Notice testId="rewind-counted-before" action="Count it again" onAction={() => setConfirm(true)} disabled={regenerate.isPending}>
+          <span className="font-medium text-foreground">Counted before Sonara {r.counted_before}.</span> Some numbers are counted differently since, so this saved Rewind can differ from your statistics.
+        </Notice>
+      )}
       <CoverageNote coverage={r.coverage} />
       {!r.available || slides.length === 0 ? (
         <EmptyState
           icon={ListMusic}
           title="Not enough listening yet"
-          description={`A Rewind needs at least five plays in the period; this one has ${plural(r.totals.plays, "play")}. Listen a little more, or pick a longer period.`}
+          description={`A Rewind needs at least five plays in the period; this one has ${plural(r.totals.plays, "play")}${r.scope ? ` of ${r.scope.name}` : ""}. Listen a little more, or pick a longer period.`}
           action={
             <Button asChild variant="outline">
               <Link href="/rewind">Choose another period</Link>
@@ -221,6 +264,11 @@ export function RewindPeriodView({ period }: { period: string }) {
       ) : (
         <>
           <Story slides={slides} report={r} title={`Your Rewind: ${title}`} />
+          {compared && (
+            <p className="-mt-3 text-sm text-muted-foreground" data-testid="rewind-compared-with">
+              Changes are against {beforeWords(r)}: {formatDay(compared.first_day)} – {formatDay(compared.last_day)}.
+            </p>
+          )}
           <MilestonesCard report={r} />
           {r.personality_hidden && (
             <p className="-mt-3 text-sm text-muted-foreground" data-testid="rewind-personality-hidden">
@@ -230,11 +278,11 @@ export function RewindPeriodView({ period }: { period: string }) {
               </Link>
             </p>
           )}
-          <Playlists period={r.period.key} />
+          {!r.scope && <Playlists period={r.period.key} />}
           <RewindCollectionInsights report={r} />
           <RewindQualityInsights report={r} />
           <RewindWatchInsights report={r} />
-          <SharePanel report={r} periodTitle={title} />
+          <SharePanel report={r} periodTitle={periodTitle(period)} />
         </>
       )}
       <ConfirmDialog
