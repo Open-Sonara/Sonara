@@ -69,10 +69,14 @@ export function unitFamily(unit: ChartUnit | null | undefined): string {
   return u in NOUNS ? "count" : u;
 }
 
-/** The engine counts everything in "count"; what is counted says more ("31 plays"). Money gets its currency. */
+/** Measures of work and waiting, which the engine has in "ms" like listening time: there, a second matters. */
+const WAITS = new Set(["average_time", "longest_time", "step_time", "transcode_time", "task_time", "start_time", "stall_time"]);
+
+/** The engine counts everything in "count"; what is counted says more ("31 plays"). Money gets its currency, and waiting isn't listening. */
 export function countUnit(unit: string | null | undefined, key: string, currency?: string | null): ChartUnit {
   const u = unitOf(unit ?? "count");
   if (u === "count" && key in NOUNS) return key;
+  if (u === "ms" && WAITS.has(key)) return "latency_ms";
   return u === "money" && currency ? `money:${currency}` : (unit ?? "count");
 }
 
@@ -103,7 +107,9 @@ function signed(value: number, write: (abs: number) => string): string {
 
 function percentText(percent: number): string {
   if (percent > 0 && percent < 0.1) return "under 0.1%";
-  return `${plain(percent, percent < 10 ? 1 : 0)}%`;
+  // 6 failures in 8,766 aren't "100%" that worked
+  if (percent > 99.9 && percent < 100) return "over 99.9%";
+  return `${plain(percent, percent < 10 || (percent > 99 && percent < 100) ? 1 : 0)}%`;
 }
 
 /** Whether a name already says what's counted ("Plays"): its numbers then don't have to. */
@@ -121,7 +127,10 @@ export function formatValue(value: number | null | undefined, unit: ChartUnit, o
     const n = signed(value, (v) => plain(v, 1));
     return opts.noun === false ? n : `${n} ${Math.abs(value) === 1 ? noun[0] : noun[1]}`;
   }
-  if (u.startsWith("money")) return signed(value, (v) => formatMoney(v, u.split(/[:_]/)[1]?.toUpperCase() ?? null));
+  if (u.startsWith("money")) {
+    const write = (v: number) => formatMoney(v, u.split(/[:_]/)[1]?.toUpperCase() ?? null);
+    return signed(value, (v) => (v > 0 && v < 0.005 ? `under ${write(0.01)}` : write(v)));
+  }
   return signed(value, (v) => {
     switch (u) {
       case "ms":
@@ -129,7 +138,7 @@ export function formatValue(value: number | null | undefined, unit: ChartUnit, o
       case "seconds":
         return formatListening(v * 1000);
       case "latency_ms":
-        return v >= 10_000 ? `${plain(v / 1000, 0)} s` : v >= 1000 ? `${plain(v / 1000, 1)} s` : `${plain(v, v < 10 ? 1 : 0)} ms`;
+        return v >= 120_000 ? formatListening(v) : v >= 10_000 ? `${plain(v / 1000, 0)} s` : v >= 1000 ? `${plain(v / 1000, 1)} s` : `${plain(v, v < 10 ? 1 : 0)} ms`;
       case "bytes":
         return formatBytes(Math.round(v));
       case "share":
@@ -189,6 +198,7 @@ export function axisUnit(unit: ChartUnit, largest: number): AxisUnit {
     if (max * ms >= 60_000) return { divisor: 60_000 / ms, suffix: " min", whole: false, sixties: true };
     return { divisor: 1000 / ms, suffix: " s", whole: false, sixties: true };
   }
+  if (u === "latency_ms" && max >= 180_000) return axisUnit("ms", largest);
   if (u === "latency_ms") return max >= 2000 ? { divisor: 1000, suffix: " s", whole: false } : { divisor: 1, suffix: " ms", whole: false };
   if (u === "bytes" || u === "bytes_per_second") {
     const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -213,7 +223,12 @@ export function tickText(value: number, axis: AxisUnit, largest: number): string
   const text = signed(value, (v) => {
     if (axis.raw) return String(v);
     const compact = Math.abs(largest) >= 10_000 && v > 0;
-    const n = compact ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(v) : plain(v, 3);
+    const cents = Boolean(axis.prefix) && !Number.isInteger(v);
+    const n = compact
+      ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(v)
+      : cents
+        ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 })
+        : plain(v, 3);
     return `${axis.prefix ?? ""}${n}`;
   });
   return value === 0 && !axis.prefix && axis.suffix !== "%" ? "0" : `${text}${axis.suffix}`;
