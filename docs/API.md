@@ -3425,7 +3425,7 @@ A source type's `auth_methods` say what `POST /migration/sources` needs; the Mig
 
 | `auth_methods` value | Source types | What to send |
 |---|---|---|
-| `upload` | `files`, `itunes_xml`, `spotify_export`, `apple_export`, `takeout_youtube`, `beets`, `sonara_bundle`, `listenbrainz` (its export ZIP) | `upload_ids` (your own ready uploads); no credential. `files` also takes `settings.playlist_folder`: the folder the playlist files were in on the other computer, for entries written relative to it. |
+| `upload` | `files`, `itunes_xml`, `spotify_export`, `apple_export`, `takeout_youtube`, `beets`, `sonara_bundle`, `sonara_history`, `listenbrainz` (its export ZIP) | `upload_ids` (your own ready uploads); no credential. `files` also takes `settings.playlist_folder`: the folder the playlist files were in on the other computer, for entries written relative to it. |
 | `username` | `lastfm`, `listenbrainz` | `account_ref`: the account's user name at the service; no credential (Last.fm reads with the server's own API key). |
 | `api_key`, `token`, `password` | `subsonic` (`api_key`, `password`), `jellyfin`, `emby`, `lidarr` (`api_key`), `plex` and `listenbrainz` (`token`, optional for ListenBrainz) | `credential: { kind, secret }`; a `password` with the account's user name in `credential.extra.username`. Server sources also take `base_url`, `credential.ca_pem` for a server with its own certificate and `settings.tls_verify: false` to skip the certificate check. |
 | `oauth` | `spotify_api`, `tidal_api` | Nothing secret: the source reads with your own connection (`provider_account_id`, else your connection to that service). Library access is asked for through [`POST /migration/connections/{service}/authorize`](#server-and-streaming-sources). |
@@ -3665,7 +3665,7 @@ Categories `history` (plays with dates) and `play_counts` (totals a source keeps
 - **After a person's pass** their per-track statistics are rebuilt once for the tracks the job touched (chunked), stored Rewind reports whose period the plays overlap are marked stale, and smart playlists refresh. A cancelled job skips this until its next run or rollback.
 - **Rollback** (by `migration_job_id`; plays aren't journaled row by row): the job's plays are deleted, except plays another source merged into, which are handed to that source; its provenance rows on plays that were already there go; native plays are never deleted. Play counts the job created are deleted and the ones it updated restored, unless a later job changed them; the affected people's per-track statistics are rebuilt afterwards. A duplicate merge (`POST /library/duplicates/{id}/resolve`) moves imported counts to the kept recording and rebuilds the statistics, so imported plays never turn into native ones; migration mappings (recordings, ratings, favorites, albums, artists) follow merged recordings, albums and artists too.
 - **Preview** (`categories.history.details`): `records`, `skipped` (by reason: podcast episodes, audiobooks, videos, "now playing" entries, superseded account data…), a sample's `already_imported`, `probable_duplicates`, `ambiguous`, `unknown_duration`, `day_precision`, `invalid` and identity estimate, and the options in force.
-- **Sources** (personal; `incremental` where marked): `listenbrainz` (a user name: public listens through the API, `min_ts` incremental; a token for private data; or the export ZIP: listens, loved recordings as favorites, JSPF playlists), `lastfm` (a user name; uses the operator's Last.fm API key from Settings → API keys: scrobbles, `from` incremental, loved tracks; "now playing" entries are skipped; Last.fm's error 33 — the key's owner needs Last.fm Pro since 1 December 2026 — makes the capability `needs_permission` with that reason and pauses tag lookups for a day), `spotify_export` (the "Download your data" ZIP: extended streaming history with exact times and Spotify ids, or account data to the minute; playlists; saved tracks and albums; followed artists; video history and podcasts skipped), `apple_export` (Apple's privacy export, nested ZIPs included: play activity as plays with the played time when the file has it, daily track totals as play counts, loved library tracks as favorites), `takeout_youtube` (Google Takeout for YouTube Music: watch-history entries marked YouTube Music as plays without a duration, other YouTube entries skipped; playlists by video id; library songs as favorites).
+- **Sources** (personal; `incremental` where marked): `listenbrainz` (a user name: public listens through the API, `min_ts` incremental; a token for private data; or the export ZIP: listens, loved recordings as favorites, JSPF playlists), `lastfm` (a user name; uses the operator's Last.fm API key from Settings → API keys: scrobbles, `from` incremental, loved tracks; "now playing" entries are skipped; Last.fm's error 33 — the key's owner needs Last.fm Pro since 1 December 2026 — makes the capability `needs_permission` with that reason and pauses tag lookups for a day), `spotify_export` (the "Download your data" ZIP: extended streaming history with exact times and Spotify ids, or account data to the minute; playlists; saved tracks and albums; followed artists; video history and podcasts skipped), `apple_export` (Apple's privacy export, nested ZIPs included: play activity as plays with the played time when the file has it, daily track totals as play counts, loved library tracks as favorites), `takeout_youtube` (Google Takeout for YouTube Music: watch-history entries marked YouTube Music as plays without a duration, other YouTube entries skipped; playlists by video id; library songs as favorites), `sonara_history` (a listening history exported from Insights, as CSV, JSON or JSON Lines: plays with what their precision and length were, and the ids they had where they were recorded; see [The history file](#the-history-file)).
 
 ### Review queue
 
@@ -5424,8 +5424,103 @@ Not built yet.
 
 ### Dashboards, reports, exports and playlists
 
-<!-- Builder IE: `insights_dashboards`, `insights_reports`, `insights_exports`. -->
-Not built yet.
+Everything here is the person's own. Reading needs `library.stream`; making, changing and starting anything needs `insights.use`. A widget over numbers that need a permission needs it when it is saved, when it is answered and when a report or a file of it is opened. API keys may read dashboards, reports and runs (`GET`), but none with administrative numbers (403 `details: { api_key: true }`); they never reach exports.
+
+#### Widgets
+
+A widget is the same thing in a dashboard, in a report and in what is shared:
+
+```jsonc
+{ "id": "w1",                                  // 1 to 40 letters, digits, - and _; unique in its page; made when left out
+  "type": "bar",                               // GET /insights/datasets → widget_types; text and module ask nothing
+  "title": "",                                 // "": the preset's, or one made from the question
+  "preset": "top_artists",                     // a ready-made one, or:
+  "query": { "dataset": "history_days", "metrics": ["plays"], "dimensions": ["month"], "limit": 10 },
+  "filters": { "field": "genre", "op": "eq", "value": "<id>" },   // added to the question's own
+  "period": { "preset": "year" },              // instead of the page's
+  "compare": "previous",                       // instead of the page's; "none": no comparison
+  "size": { "w": 2, "h": 1 },                  // 1 to 4 columns, 1 to 3 rows
+  "options": { "metric": "plays",              // the only one of its numbers to draw
+               "text": "…",                    // what a text widget says: simple Markdown, never HTML
+               "module": { "module_id": "…", "key": "…" },        // what a module widget shows
+               "note": "…" } }                 // a sentence under it
+```
+
+Saving checks what is new or changed in a widget: its fields, its permissions, that every id is there and that the question can be drawn that way. 422 `validation_error` names the place (`sections[0].widgets[2].query.metrics[0]`). Something that goes away later never makes a page unreadable: the widget says what is wrong.
+
+**`WidgetAnswer`**, what a widget shows: `{ id, type, title, state: ready | waiting | failed, query (the complete question, ready for `POST /insights/query`), result: InsightsResult | null, module | null, error: { code, message, details } | null, notes: [sentence], missing: [{ widget, field, entity, id }], reasons: [sentence] }`. `waiting`: there was no time left in this request, or a module's job is still running (`module.job_id`); ask again. `reasons`: it can't be drawn as its `type` any more; show a table. `missing`: what its filters name and is gone. `module`: `{ module_id, module_name, key, kind, label, status, title, blocks, from, to, computed_at, stale, warning, job_id }`.
+
+- `GET /insights/dashboards/widgets` → `{ items: [{ key, title, description, type, group, group_label, query, size, options }] }`: the ready-made widgets this person may use.
+
+#### Dashboards
+
+A dashboard's `config`: `{ sections: [{ title, widgets: [widget] }], period?, compare?, filters?, columns (4) }`; at most 40 widgets. Its filter counts for every widget whose data knows the field; the others say so in `notes`.
+
+- `GET /insights/dashboards` → `{ items: [DashboardSummary], limit }` in the person's order. `DashboardSummary` = `{ id, name, description, icon, position, is_default, template_key, version, widgets (how many), administrative, created_at, updated_at }`.
+- `POST /insights/dashboards { name, description?, icon?, config? }` → 201 `Dashboard` = the summary and `{ config, titles: { widget: title }, labels: { id: name }, missing, origin }`. 409 above `max_dashboards`.
+- `GET /insights/dashboards/{id}` → `Dashboard`. `PATCH /insights/dashboards/{id} { version, name?, description?, icon?, config? }`: `version` is the one the change was made from; 409 `details.current_version` when it was saved somewhere else since. `DELETE` → 204. `POST …/{id}/duplicate { name? }` → 201. `POST …/{id}/default { on }`: the one that opens first. `PUT /insights/dashboards/order { ids }`.
+- `POST /insights/dashboards/{id}/data { widgets?, period?, compare?, filters?, fresh? }` → `{ dashboard_id, version, period, widgets: [WidgetAnswer], waiting: [id] }`. An empty body answers the dashboard as it is; `period`, `compare` and `filters` only for this time. Answers from the cache come first and every widget has its own error. Ask again for those in `waiting` with `widgets`.
+- `POST /insights/dashboards/preview { config, … }`: the same for a definition that isn't saved.
+- `GET /insights/dashboards/templates` → `{ items: [{ key, name, description, icon, available, widgets: [title], left_out: [{ title, reason }] }] }`; `POST /insights/dashboards/from-template { template, name? }` → 201 `{ dashboard, left_out }`.
+- `POST /insights/dashboards/{id}/snapshot { title?, notify?, keep? }` → 202, as a report's run.
+
+#### Reports
+
+A report's `config`: `{ widgets: [widget], period?, compare?, filters? }`. Without a `period` each run is about what had just ended when it was due: a weekly report about last week, a monthly one about last month (`automatic_period`). A run is kept as it was made: its numbers never change afterwards.
+
+- `GET /insights/reports` → `{ items: [ReportSummary], received: [{ id, name, description, owner, scope, status: active | declined, added_at, schedule_text, last_run }], limit }`. `ReportSummary` = `{ id, name, description, scope: personal | administrative, widgets, schedule, schedule_text ("Monthly on day 1 at 06:00"), next_run_at, enabled, delivery: { notify }, formats, keep_runs, recipients, last_run, last_good_run, last_run_at, last_error: { code, message, advice, at }, version, created_at, updated_at }`.
+- `POST /insights/reports { name, description?, config, schedule?, enabled (true), notify (true), formats?: [pdf | csv | json | jsonl], keep_runs (12; 1–500) }` → 201 `Report` = the summary and `{ config, automatic_period, titles, labels, missing }`. 409 above `max_reports`. `GET`, `PATCH { version, … }` and `DELETE /insights/reports/{id}`; `POST …/{id}/duplicate` (a copy doesn't run by itself).
+- `schedule`: `{ mode, time, … }`: `daily`; `weekly` with `days` (`mon` to `sun`); `monthly` with `day_of_month` (a month that is too short uses its last day); `quarterly` with `month_of_quarter` and `day_of_month`; `yearly` with `month` and `day_of_month`; `cron` with five fields, at most once an hour. `timezone` null: the person's own, also when they change it. An hour that doesn't exist runs when the clock has jumped, one that comes twice runs once. After a time the server was off, only the latest missed run is made.
+- `POST /insights/reports/{id}/runs { deliver?, notify?, keep? }` → 202 `{ run, job, created }` (`created` false: it was being made already). `GET /insights/reports/runs?report=&dashboard=&cursor=&limit=` → `{ items: [ReportRunSummary], next_cursor }`; `ReportRunSummary` = `{ id, report_id, dashboard_id, title, scope, status: queued | running | ready | failed | cancelled, period, warnings: [{ code, message, widget, title, reason }], error, keep, origin, created_at, finished_at }`. `warnings`: the parts that couldn't be made; the others are there.
+- `GET /insights/reports/runs/{run_id}` → the summary and `{ own, owner, as_of, sections: [{ title, widgets: [id] }], widgets: [WidgetAnswer and size, text, note, metric], calculation_version, current_calculation_version, job_id }`. 403 `details.missing` without a permission its numbers needed. `PATCH { keep }` protects a run from `keep_runs`; `DELETE` takes it back, from its recipients too.
+- `GET /insights/reports/{id}/recipients` → `{ items: [{ user, status, can_open, added_at }], limit }`; `POST { user_id }` (201; somebody on this server who holds the same permissions, otherwise 422) and `DELETE …/recipients/{user_id}`. They get the runs made from then on when those are delivered (scheduled ones are). They see the owner's numbers, without filters and without links into them, and what their own account may not see has no name ("Not visible to you"). `POST /insights/reports/{id}/answer { accept }`: the recipient declines, or takes it after all.
+- `GET /insights/reports/templates`, `POST /insights/reports/from-template { template, name?, scheduled? }`, as for dashboards.
+
+#### Files of a definition
+
+`GET /insights/dashboards/{id}/file` and `GET /insights/reports/{id}/file` → `{ file, filename, left_out }`; `POST /insights/dashboards/import` and `/insights/reports/import { file, name?, preview? }` → 201 `{ dashboard | report, review: { name, widgets, unmatched: [{ widget, title, field, kind, name, reason: missing | several | private }], problems: [{ widget, title, reason }] } }` (200 with `preview`). The file names artists, albums, genres, tracks and songs, and holds no id of a person, a device, a playlist or a storage location. A condition that can't be matched stays and matches nothing until it is chosen again, so nobody sees wider numbers than the widget says. An imported report doesn't run by itself until it is turned on.
+
+#### Exports
+
+- `POST /insights/exports { kind, format, title?, names (false), notify (true), … }` → `Export`: **201** when it is there at once, **202** while a job makes it (a history of more than 5,000 plays, a dashboard, every PDF, a module's format). 10 an hour and `max_exports` (3) at once (409 `details.limit`).
+
+  | `kind` | Also takes | Formats |
+  |---|---|---|
+  | `history` | `period?` (everything when left out) | `csv`, `json`, `jsonl` |
+  | `query` | `query`, `chart?: { type, metric, dark }` | all, and `module` with `module: { module_id, key }` |
+  | `report` | `run_id` or `dashboard_id`; `widget?`: only this one, `chart?` | `csv`, `json`, `jsonl`, `pdf`; one widget also `png`, `svg` |
+  | `comparison` | `compare` (as `POST /insights/compare`) | `csv`, `json`, `jsonl`, `pdf` |
+  | `taste` | | `csv`, `json`, `jsonl`, `pdf` |
+
+- `Export` = `{ id, kind (a question about the library is `library`, one that needs a permission `administrative`), format, title, status: queued | running | ready | failed | cancelled | expired, filename, size_bytes, sha256, error: { code, message } | null, notes: [sentence], run_id, dashboard_id, job_id, percent, created_at, finished_at, expires_at }`. `notes`: what to know about the file, such as a chart that became a table.
+- `GET /insights/exports?cursor=&limit=` → `{ items, next_cursor, kept_days (7), limit }`. `GET /insights/exports/{id}`. `DELETE` → 204; one that is being made is stopped.
+- `GET /insights/exports/{id}/file`: the file, always as an attachment. Only for who made it, and their rights are looked at again: 403 `details.missing` without a permission its numbers need, 409 `details.reason: changed` when what their account may see has changed, 404 when it is over, or when the report it was made from was taken back.
+- `GET /insights/exports/formats` → `{ items: [{ module_id, module_name, key, label, description, file, media_type, allowed }] }`: the formats that modules add for an answer.
+
+**What is in the files.** One answer (`query`, or one widget) as CSV and JSON Lines has a line for each row: `rank`, each grouping by name and by id (`artist`, `artist_id`), each number in its plain unit (`listened_ms`), and with a comparison `_before`, `_change` and `_percent` beside it. A report, a dashboard or a comparison as CSV and JSON Lines is one long list, a line for each number: `section, part, title, rank, group_1, value_1, id_1, group_2, value_2, id_2, group_3, value_3, id_3, measure, unit, value, before, change, percent`. JSON holds the answers as the API gives them, with `format` (`sonara-insights-answer`, `-report`, `-dashboard`, `-comparison`, `-taste`), `version`, `title` and `exported_at`. What isn't known is empty or null, never 0. Text that a spreadsheet would run as a formula has an apostrophe before it in CSV files; JSON has it as it is. Other people are "Person 1", "Person 2" and their devices "Device 1", unless `names` is true. In pictures and PDFs a treemap is shown as a donut, and scatter plots, radar charts, flow diagrams and timelines as tables.
+
+#### The history file
+
+A `history` export is a documented format, `sonara-history` version 1, that stays readable: fields may be added, none changes its meaning or goes away within a version. JSON Lines has one play a line, CSV one a row (`artists` joined with `; `), JSON `{ "format": "sonara-history", "version": 1, "exported_at", "instance", "time_zone", "period", "plays": [ … ] }`. The oldest play comes first. A line:
+
+```json
+{"v":1,"id":"5f0c9b1e-8a8e-4b63-9b0a-0d7f5a3c2e11:0197c1a2-6b1f-7c55-9d0e-2f6f0c3b7a90","started_at":"2026-03-01T12:00:00Z","ended_at":"2026-03-01T12:03:20Z","time_precision":"second","local_date":"2026-03-01","played_ms":200000,"duration_ms":212000,"counted":true,"completed":true,"skipped":false,"title":"Example song","artists":["Example artist","Guest"],"album":"Example album","isrc":"GBAYE9400123","musicbrainz_recording_id":null,"origin":"sonara","imported_with":null,"device":"Phone","client":"web","source":"playlist","offline":false,"continued_in":null,"hidden":false}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | `<server>:<play>`: where it was recorded. It stays the same when the file is imported somewhere else and exported again. |
+| `started_at`, `ended_at` | UTC. `ended_at` is null when it isn't known. `time_precision`: `second`, `minute` or `day` (an import that only knew the day). |
+| `local_date` | The day it counts for, in the zone the person was in. |
+| `played_ms` | How much was heard; null when an import didn't say. `duration_ms`: how long the recording is, or null. |
+| `counted`, `completed`, `skipped` | By the thresholds in force when it was played. |
+| `title`, `artists`, `album`, `isrc`, `musicbrainz_recording_id` | As the library has them today; for recordings that are gone, what was kept. |
+| `origin` | `sonara` or `import`; `imported_with`: the kind of source. |
+| `device`, `client`, `source`, `offline` | Where and from what it was played, or null. |
+| `continued_in` | The `id` of the play it went on with on another device. |
+| `hidden` | The account may not see this recording, so it has no name here. |
+
+Sonara Migration imports it again, here or on another server (source type `sonara_history`). Plays that are already there are merged, not added.
 
 ### Sharing, public pages and achievements
 

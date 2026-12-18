@@ -58,6 +58,7 @@ from sonara.models.playlists import Favorite
 from sonara.services.migrate import records as rec
 
 BUNDLE_ADAPTER = "sonara_bundle"
+HISTORY_ADAPTER = "sonara_history"  # an Insights history file: its plays keep their ids too
 CHUNK = 1000
 TAG_CHUNK = 1000  # recordings per TagRecord (a tag on more is split into several records with the same id)
 LYRICS_SOURCES = ("user", "lrclib")  # lyrics that may travel: entered by people or shared through LRCLIB
@@ -517,7 +518,8 @@ class Reader:
             for event_id, source_event_id in self.db.execute(
                 select(ListeningEventSource.event_id, ListeningEventSource.source_event_id)
                 .join(MigrationSource, MigrationSource.id == ListeningEventSource.source_id)
-                .where(MigrationSource.adapter == BUNDLE_ADAPTER, in_values(ListeningEventSource.event_id, ids))
+                .where(MigrationSource.adapter.in_((BUNDLE_ADAPTER, HISTORY_ADAPTER)),
+                       in_values(ListeningEventSource.event_id, ids))
             ):  # fmt: skip
                 if origin_of(str(source_event_id)):
                     origins.setdefault(event_id, str(source_event_id))

@@ -100,10 +100,11 @@ def test_why_a_question_cannot_be_drawn_that_way() -> None:
     assert reasons("donut", ["active_days"], ["origin"]) == [
         "Donut shows parts of a whole, and Active days can't be added up."
     ]
-    assert reasons("line", ["plays"], ["weekday"]) == [
-        "Line chart runs along time, so its first grouping is days, weeks, months or years."
+    assert reasons("line", ["plays"], ["weekday"]) == []  # Monday to Sunday run in order, too
+    assert reasons("line", ["plays"], ["origin"]) == [
+        "Line chart needs something that runs in order, such as days, months or hours of the day."
     ]
-    assert reasons("stat", ["plays"], ["day"]) == ["Number takes no grouping, not 1."]
+    assert reasons("stat", ["plays"], ["day"]) == []  # the number, and how it went
     assert reasons("heatmap", ["plays"], ["weekday"]) == ["Heatmap takes 2 groupings, not 1."]
     assert reasons("text", ["plays"], []) == ["Text shows no numbers."]
 
