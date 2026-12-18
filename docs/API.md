@@ -5463,8 +5463,8 @@ The profile as a file: `POST /insights/exports { kind: "taste", format, period? 
 
   | `surface` | `set` |
   |---|---|
-  | `mix` | the id of a collection: `daily-1`, `discover`, `on-repeat`, `mood-chill` |
-  | `discover` | the id of a section of `GET /discover/recommendations`: `new_for_you`, `because:Nena` (kept as a hash) |
+  | `mix` | the id of a collection: `daily-1`, `discover`, `on-repeat`, `mood-relaxed` |
+  | `discover` | the id of a section of `GET /discover/external`: `new_for_you`, `because:Nena` (kept as a hash) |
   | `related` | `artist:<id>` (related artists), `track:<id>` (`GET /radio/track/{id}?purpose=related`) |
   | `watch` | `radar`, `radar-suggestions` |
   | `blend` | `blend:<id>` (its discoveries) |
