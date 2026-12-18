@@ -153,7 +153,7 @@ export const report = (over: Partial<Report> = {}): Report => ({
   created_at: "2026-11-01T08:00:00Z",
   updated_at: "2026-12-01T08:00:00Z",
   config: { widgets: [{ id: "a", type: "stat", title: "", preset: "plays", size: { w: 1, h: 1 } }] },
-  automatic_period: { preset: "last_week", label: "Last week" },
+  automatic_period: { preset: "last_week" },
   titles: { a: "Plays" },
   labels: {},
   missing: [],

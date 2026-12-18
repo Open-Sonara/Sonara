@@ -24,7 +24,8 @@ import { useInsightsStatus, useInsightsVocabulary } from "@/lib/insights/use-ins
 import { dashboardsApi, reportsApi } from "@/lib/insights/w4/api";
 import { addSection, addWidget, freshId, MAX_WIDGETS, updateWidget, widgetsOf, widgetTitle } from "@/lib/insights/w4/dashboard";
 import { type Draft, draftChanged, useDrafts } from "@/lib/insights/w4/drafts";
-import { widgetProblems } from "@/lib/insights/w4/problems";
+import { isGone, widgetProblems } from "@/lib/insights/w4/problems";
+import { reportOf } from "@/lib/insights/w4/report";
 import type { Dashboard, DashboardConfig, Widget } from "@/lib/insights/w4/types";
 import { useDashboardView } from "@/lib/insights/w4/use-dashboard-view";
 import { keepDashboard, refreshWidgets, useDashboard, useDashboards, usePresets } from "@/lib/insights/w4/use-dashboards";
@@ -47,14 +48,17 @@ const NO_PROBLEMS: { at: ReadonlyMap<string, string>; rest: string[] } = { at: n
 
 export function DashboardPage({ id }: { id: string }) {
   const found = useDashboard(id);
+  // Changes that aren't saved stay on the page, also when somebody deleted it meanwhile
+  const changing = useDrafts((s) => id in s.drafts);
   if (found.isPending)
     return (
       <LoadingRegion label="Loading the dashboard">
         <ListSkeleton rows={4} />
       </LoadingRegion>
     );
-  if (found.data) return <Shown key={found.data.id} dashboard={found.data} stale={found.isError} />;
-  if (isApiError(found.error) && (found.error.status === 404 || found.error.status === 422))
+  const gone = isGone(found.error);
+  if (found.data && (!gone || changing)) return <Shown key={found.data.id} dashboard={found.data} stale={found.isError} />;
+  if (gone)
     return (
       <EmptyState
         icon={LayoutDashboard}
@@ -157,7 +161,7 @@ function Shown({ dashboard, stale }: { dashboard: Dashboard; stale: boolean }) {
     onError: (error) => toast.error(errorMessage(error, "Couldn’t keep it.")),
   });
   const toReport = useMutation({
-    mutationFn: () => reportsApi.create({ name: dashboard.name, description: dashboard.description, config: { widgets, period: config.period ?? null, compare: config.compare ?? null, filters: config.filters ?? null } }),
+    mutationFn: () => reportsApi.create({ name: dashboard.name, description: dashboard.description, config: reportOf(config) }),
     onSuccess: (report) => {
       toast.success("Made a report of it");
       router.push(`/insights/reports/${report.id}`);

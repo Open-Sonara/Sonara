@@ -8,7 +8,7 @@ import Link from "next/link";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { insightsPageBuilt } from "@/lib/insights/nav";
 
-export function ShareItem({ kind, id }: { kind: "dashboard" | "report"; id: string }) {
+export function ShareItem({ kind, id }: { kind: "dashboard" | "report" | "run"; id: string }) {
   if (!insightsPageBuilt("shared")) return null;
   return (
     <DropdownMenuItem asChild>

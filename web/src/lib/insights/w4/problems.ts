@@ -9,6 +9,9 @@ import type { DashboardConfig, Widget } from "./types";
 const IN_SECTION = /^config\.sections\[(\d+)\]\.widgets\[(\d+)\]/;
 const FLAT = /^config\.widgets\[(\d+)\]/;
 
+/** It was deleted, taken back, or was never there: what is still shown of it goes too. */
+export const isGone = (error: unknown): boolean => isApiError(error) && (error.status === 404 || error.status === 422);
+
 export function widgetProblems(error: unknown, config: Pick<DashboardConfig, "sections"> | { widgets: Widget[] }): { at: Map<string, string>; rest: string[] } {
   const at = new Map<string, string>();
   const rest: string[] = [];

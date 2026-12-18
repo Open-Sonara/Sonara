@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { MAX_SECTIONS } from "@/lib/insights/w4/dashboard";
 
 export function EditBar({
+  what = "dashboard",
   changed,
   outdated,
   saving,
@@ -20,27 +21,31 @@ export function EditBar({
   onDiscard,
   onSave,
 }: {
+  what?: "dashboard" | "report";
   changed: boolean;
   outdated: boolean;
   saving: boolean;
   canUndo: boolean;
-  sections: number;
+  /** null: there are none to add (a report). */
+  sections: number | null;
   onConflict: () => void;
   onAdd: () => void;
-  onSection: () => void;
+  onSection?: () => void;
   onUndo: () => void;
   onDiscard: () => void;
   onSave: () => void;
 }) {
   return (
-    <div className="sticky top-2 z-30 grid gap-2 rounded-xl border bg-background p-2 print:hidden" role="group" aria-label="Changing the dashboard" data-testid="dashboard-editbar">
+    <div className="sticky top-2 z-30 grid gap-2 rounded-xl border bg-background p-2 print:hidden" role="group" aria-label={`Changing the ${what}`} data-testid="dashboard-editbar">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onAdd} data-testid="dashboard-add-widget">
           <Plus aria-hidden /> Widget
         </Button>
-        <Button variant="outline" onClick={onSection} disabled={sections >= MAX_SECTIONS} data-testid="dashboard-add-section">
-          <Plus aria-hidden /> Section
-        </Button>
+        {sections !== null && (
+          <Button variant="outline" onClick={onSection} disabled={sections >= MAX_SECTIONS} data-testid="dashboard-add-section">
+            <Plus aria-hidden /> Section
+          </Button>
+        )}
         <Button variant="ghost" size="icon" onClick={onUndo} disabled={!canUndo} aria-label="Undo">
           <Undo2 aria-hidden />
         </Button>
@@ -58,7 +63,7 @@ export function EditBar({
       </div>
       {outdated && (
         <p className="px-1 text-sm text-pretty">
-          This dashboard was saved somewhere else since you began.{" "}
+          This {what} was saved somewhere else since you began.{" "}
           <button type="button" className="rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onConflict}>
             Choose what to keep
           </button>

@@ -29,6 +29,10 @@
     --muted-foreground: #525d6c;
     --border: #c9cfd8;
   }
+  /* Sorting is for the screen. */
+  [data-print-root] th svg {
+    display: none !important;
+  }
   @page {
     margin: 14mm;
   }

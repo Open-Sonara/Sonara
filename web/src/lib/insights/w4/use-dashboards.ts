@@ -40,7 +40,8 @@ export function keepDashboard(client: QueryClient, dashboard: Dashboard) {
 }
 
 export function forgetDashboard(client: QueryClient, id: string) {
-  client.removeQueries({ queryKey: insightsKeys.dashboard(id) });
+  // Its page may still be leaving: it isn't asked for now, only when somebody comes back to it
+  void client.invalidateQueries({ queryKey: insightsKeys.dashboard(id), refetchType: "none" });
   void client.invalidateQueries({ queryKey: insightsKeys.dashboards, exact: true });
 }
 

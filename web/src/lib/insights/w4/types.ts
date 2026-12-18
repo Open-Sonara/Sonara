@@ -340,7 +340,7 @@ export interface ReportConfig {
 
 export interface Report extends ReportSummary {
   config: ReportConfig;
-  automatic_period: Period & { label?: string };
+  automatic_period: Period;
   titles: Record<string, string>;
   labels: Record<string, string>;
   missing: WidgetMissing[];

@@ -30,11 +30,12 @@ import { cn } from "@/lib/utils";
 import type { Behind } from "../behind/behind-sheet";
 import { WidgetCard } from "./widget-card";
 
-const GRID = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-4";
+/** Four columns where there is room for them, one on a phone. */
+export const GRID = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-4";
 /** As wide and high as it's sized, as far as there are columns. */
-const CELL = "relative flex min-w-0 flex-col rounded-2xl border bg-card p-4 md:p-5 @lg:[grid-column:span_var(--w2)] @lg:[grid-row:span_var(--h)] @3xl:[grid-column:span_var(--w4)] print:break-inside-avoid";
+export const CELL = "relative flex min-w-0 flex-col rounded-2xl border bg-card p-4 md:p-5 @lg:[grid-column:span_var(--w2)] @lg:[grid-row:span_var(--h)] @3xl:[grid-column:span_var(--w4)] print:break-inside-avoid";
 
-const span = (widget: Widget, onTwo: number): CSSProperties => {
+export const cellSpan = (widget: Pick<Widget, "size">, onTwo: number): CSSProperties => {
   const { w, h } = sizeOf(widget);
   return { "--w2": onTwo, "--w4": w, "--h": h } as CSSProperties;
 };
@@ -274,7 +275,7 @@ export function DashboardGrid({
                       mark === "before" && "before:max-@lg:-top-2.5 @lg:before:-left-2.5",
                       mark === "after" && "before:max-@lg:-bottom-2.5 @lg:before:-right-2.5",
                     )}
-                    style={span(widget, onTwo[i])}
+                    style={cellSpan(widget, onTwo[i])}
                     aria-label={titleOf(widget)}
                     data-widget={widget.id}
                     data-testid={`widget-${widget.id}`}
