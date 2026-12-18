@@ -44,7 +44,7 @@ _current: ContextVar[Scope] = ContextVar("imported_history_scope", default="stat
 
 @contextmanager
 def using(scope: Scope) -> Iterator[None]:
-    """Readers in the block (``statistics._where`` and the Rewind cards built on it) serve ``scope``."""
+    """Readers in the block (``statistics.scope`` and the Rewind cards built on it) serve ``scope``."""
     token = _current.set(scope)
     try:
         yield

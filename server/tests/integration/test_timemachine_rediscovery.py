@@ -366,7 +366,8 @@ def test_milestones_are_stored_with_provenance_and_move_earlier_keeping_their_id
     # the 100th play is the 9th of March's plays (1 + 60 + 30 before it)
     assert hundred.occurred_at == at(2020, 3, 1) + timedelta(minutes=8) and hundred.evidence["count"] == 100
     top = rows[("top_day", "total")]
-    assert top.precision == "day" and top.evidence == {"day": "2020-01-02", "plays": 60}
+    assert top.precision == "day"
+    assert top.evidence == {"day": "2020-01-02", "plays": 60, "listened_ms": 60 * 180_000}
     artists_first = {m.label: m for (k, _), m in rows.items() if k == "first_artist"}
     assert set(artists_first) == {"Mike", "November", "Oscar"} and artists_first["Oscar"].occurred_at == at(
         2020, 1, 2

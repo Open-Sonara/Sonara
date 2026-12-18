@@ -29,6 +29,20 @@ class GenreTree:
             self._roots[genre_id] = top
         return self._roots[genre_id]
 
+    def below(self, genre_id: uuid.UUID) -> set[uuid.UUID]:
+        """This genre and every one under it."""
+        children: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for child, parent in self.index.parents.items():
+            if parent is not None:
+                children.setdefault(parent, []).append(child)
+        found, waiting = {genre_id}, [genre_id]
+        while waiting:
+            for child in children.get(waiting.pop(), ()):
+                if child not in found:
+                    found.add(child)
+                    waiting.append(child)
+        return found
+
     def split(self, ids: Iterable[uuid.UUID]) -> tuple[list[str], list[str]]:
         """``(top-level genres, subgenres)`` of a recording's genres."""
         found = frozenset(ids)

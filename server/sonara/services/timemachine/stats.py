@@ -3,7 +3,7 @@
 
 :func:`period_statistics`: totals (plays, listening time from known durations, unknown durations, active days,
 distinct recordings, artists and albums), the top recordings (resolved through ``items.resolve``), artists, albums and
-genres, the count of first known listens, the busiest day and the period's coverage.
+genres, the count of first known listens, the busiest day (by listening time) and the period's coverage.
 
 :func:`timeline`: buckets for a zoom level (``year``: months plus a heatmap of days; ``month``: days; ``day``: hours
 from raw events), each with plays, listening time and a bucket state (``registry.BUCKET_STATES``: ``activity``,
@@ -80,17 +80,20 @@ def period_statistics(db: Session, user: User, sc: HistoryScope, period: Period,
                    discoveries=0, busiest_day=None, hidden=0, warnings=cov["warnings"])  # fmt: skip
         return out
     days = history.days(db, sc, first, last)
-    per_day: dict[date, int] = {}
+    per_day: dict[date, history.Counts] = {}
     totals = _empty_totals()
     for d in days:
         for name in ("events", "plays", "listened_ms", "unknown_duration", "day_precision", "unmatched"):
             totals[name] += getattr(d, name)
-        per_day[d.day] = per_day.get(d.day, 0) + d.plays
-    totals["active_days"] = sum(1 for p in per_day.values() if p)
-    rows = history.recordings(db, sc, first, last)
+        per_day.setdefault(d.day, history.Counts()).add(d.counts())
+    totals["active_days"] = sum(1 for c in per_day.values() if c.plays)
+    started = history.recordings(
+        db, sc, first, last, played_only=False
+    )  # skipped ones have listening time too
+    rows = [r for r in started if r.plays > 0]
     totals["recordings"] = len(rows)
     totals["unmatched_plays"] = sum(r.plays for r in rows if r.track_id is None)
-    split = history.visible_rows(db, sc, rows)
+    split = history.visible_rows(db, sc, started)
     artists = history.artists(db, sc, first, last, limit=top, rows=split)
     albums = history.albums(db, sc, first, last, limit=top, rows=split)
     genres = history.genres(db, sc, first, last, limit=top, rows=split)
@@ -101,9 +104,15 @@ def period_statistics(db: Session, user: User, sc: HistoryScope, period: Period,
         for r in rows[: top + 20]  # a few spare for hidden ones
     ])  # fmt: skip
     out["discoveries"] = _discoveries(db, sc, rows, first)
-    busiest = max(per_day.items(), key=lambda kv: (kv[1], -kv[0].toordinal()), default=None)
+    busiest = history.busiest(per_day)
     out["busiest_day"] = (
-        {"day": busiest[0].isoformat(), "plays": busiest[1]} if busiest and busiest[1] else None
+        {
+            "day": busiest.isoformat(),
+            "plays": per_day[busiest].plays,
+            "listened_ms": per_day[busiest].listened_ms,
+        }
+        if busiest is not None
+        else None
     )
     out["totals"] = totals
     out["top"] = {"recordings": [i.out() for i in resolved.items[:top]], "artists": _entities(db, artists, Artist,

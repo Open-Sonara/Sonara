@@ -25,7 +25,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
@@ -61,11 +61,13 @@ __all__ = [
     "NO_HOUR",
     "AggregateSummary",
     "Counts",
+    "DayRepeat",
     "DayTotals",
     "EntityCount",
     "EventRow",
     "Group",
     "HistoryScope",
+    "MonthRow",
     "Only",
     "Ranked",
     "RecordingRow",
@@ -86,6 +88,7 @@ __all__ = [
     "first_last",
     "genres",
     "hours",
+    "in_order",
     "in_utc",
     "in_zone",
     "local_day",
@@ -94,9 +97,11 @@ __all__ = [
     "month_start",
     "months",
     "months_between",
+    "most_in_a_day",
     "played_before",
     "raw_filters",
     "recording_count",
+    "recording_months",
     "recording_totals",
     "recordings",
     "scope",
@@ -250,11 +255,7 @@ def ensure(db: Session, user: User) -> None:
     it unless told not to; call it before opening a read-only transaction and pass ``ensure=False`` there."""
     from sonara.services.timemachine import aggregates
 
-    state = aggregates.ensure_state(db, user)
-    if state.algorithm_version != registry.ALGORITHM_VERSIONS["aggregate"]:
-        aggregates.queue_once(
-            db, user.id
-        )  # after an update of Sonara: whoever looks goes before the hourly tick
+    aggregates.follow(db, user)
 
 
 def scope(
@@ -371,6 +372,7 @@ class Only:
     """Narrows a read to some plays (None: any): recording ``keys``, and what a play says about itself: ``clients``
     (``counting.py``: ``d:<device id>``, ``l:<label>``, ``c:<client>``), ``contexts`` (the kind of list it was queued
     from), ``source_kinds`` (what started it), ``qualities`` and ``networks``. ``""`` stands for "not recorded".
+    ``hours`` are local hours of the day (0 to 23; plays known only to the day are in none).
     Everything but the keys is answered from ``listening_hours`` for aggregated months; with keys, a read goes through
     the index on (person, track, start)."""
 
@@ -380,23 +382,26 @@ class Only:
     source_kinds: Collection[str] | None = None
     qualities: Collection[str] | None = None
     networks: Collection[str] | None = None
+    hours: Collection[int] | None = None
 
     @property
     def empty(self) -> bool:
         return self.keys is None and not self.dimensions
 
     @property
-    def dimensions(self) -> dict[str, list[str]]:
-        """The conditions on what a play says about itself, by column (:data:`counting.DIMENSIONS`)."""
-        found = zip(counting.DIMENSIONS, (self.clients, self.contexts, self.source_kinds, self.qualities,
-                                          self.networks), strict=True)  # fmt: skip
+    def dimensions(self) -> dict[str, list[Any]]:
+        """The conditions on what a play says about itself, by column (:data:`counting.DIMENSIONS` and the hour)."""
+        found: Iterable[tuple[str, Collection[Any] | None]] = zip(
+            (*counting.DIMENSIONS, "hour"),
+            (self.clients, self.contexts, self.source_kinds, self.qualities, self.networks, self.hours), strict=True)  # fmt: skip
         return {column: sorted(values) for column, values in found if values is not None}
 
     def sql(self, table: str) -> tuple[str, dict[str, Any]]:
         """The same as SQL over ``table``'s columns (the events of :data:`counting.EVENT_SQL`, or the hours)."""
         parts, params = [], {}
         for column, values in self.dimensions.items():
-            parts.append(f" AND {table}.{column} = ANY(CAST(:on_{column} AS text[]))")
+            kind = "int" if column == "hour" else "text"
+            parts.append(f" AND {table}.{column} = ANY(CAST(:on_{column} AS {kind}[]))")
             params[f"on_{column}"] = values
         return "".join(parts), params
 
@@ -892,6 +897,13 @@ def streaks(
 # --- totals ---------------------------------------------------------------------------------------------------------
 
 
+def busiest(days: Mapping[date, Counts]) -> date | None:
+    """The most active day: by listening time, then plays (all there is to go by when no duration is known), then the
+    earliest. None without any listening."""
+    best = min(days.items(), key=lambda i: (-i[1].listened_ms, -i[1].plays, i[0]), default=None)
+    return best[0] if best is not None and (best[1].listened_ms > 0 or best[1].plays > 0) else None
+
+
 @dataclass
 class Totals(Counts):
     """A whole period: the counts, how many different recordings were played (``recordings``; ``unmatched_recordings`` of
@@ -1168,13 +1180,24 @@ def recordings(
             else:
                 merged[key] = part
         rows = [r for r in merged.values() if r.plays > 0 or not played_only]
+        if names:
+            return in_order(db, rows, order, limit=limit, offset=offset)
         rows.sort(key=_sort_key(order))
-        if names and limit is not None and len(rows) > offset + limit:
-            edge = rows[offset + limit - 1]  # rows tied with the last one may come before it by name
-            rows = [r for i, r in enumerate(rows) if i < offset + limit or _value(r) == _value(edge)]
     if names:
         rows = _by_name(db, rows, order)
     return rows[offset : offset + limit] if limit is not None else rows[offset:]
+
+
+def in_order(db: Session, rows: Iterable[RecordingRow], order: Order = "plays", *,
+             limit: int | None = None, offset: int = 0) -> list[RecordingRow]:  # fmt: skip
+    """Rows already read, ranked as lists people read are: by ``plays`` (then listening time) or ``listened`` (then
+    plays), ties by title, then key."""
+    ranked = sorted(rows, key=_sort_key(order))
+    if limit is not None and len(ranked) > offset + limit:
+        edge = ranked[offset + limit - 1]  # rows tied with the last one may come before it by name
+        ranked = [r for i, r in enumerate(ranked) if i < offset + limit or _value(r) == _value(edge)]
+    ranked = _by_name(db, ranked, order)
+    return ranked[offset : offset + limit] if limit is not None else ranked[offset:]
 
 
 def _value(row: RecordingRow) -> tuple[int, int]:
@@ -1272,6 +1295,130 @@ WHERE EXISTS (SELECT 1 FROM timemachine_months m WHERE m.user_id = :user_id AND 
             k for k, row in _raw_recordings(db, sc, plan.raw, Only(keys=rest)).items() if row.plays > 0
         )
     return found
+
+
+def first_days(db: Session, sc: HistoryScope, wanted: Sequence[str]) -> dict[str, date]:
+    """The local day of each recording's first known play ever (sources and exclusions applied); recordings never
+    played are left out."""
+    bounds = first_last(db, sc) if wanted else None
+    if bounds is None:
+        return {}
+    played = unique_days(
+        db, sc, month_start(bounds[0]), max(bounds[1], sc.today), keys=list(dict.fromkeys(wanted))
+    )
+    return {key: days_in([{min(masks): masks[min(masks)]}])[0] for key, masks in played.items()}
+
+
+# --- recordings by month and day ------------------------------------------------------------------------------------
+
+
+@dataclass
+class MonthRow:
+    """One recording in one month (within the range asked for). ``days``: bits as in :func:`unique_days`."""
+
+    key: str
+    month: date
+    plays: int = 0
+    listened_ms: int = 0
+    days: int = 0
+
+    @property
+    def most_in_a_day(self) -> int:
+        """The most plays a day of it can have had: each of its days had one."""
+        return self.plays - self.days.bit_count() + 1 if self.plays else 0
+
+
+def recording_months(db: Session, sc: HistoryScope, start: date, end: date, *, keys: Sequence[str] | None = None,
+                     top: int | None = None) -> list[MonthRow]:  # fmt: skip
+    """Every recording's plays, listening time and days with a play, month by month, oldest month first and the most
+    played first. ``top``: only so many library recordings a month (others aren't in the answer at all then)."""
+    if end < start:
+        return []
+    plan = _plan(sc, start, end, grain="month")
+    found: dict[tuple[date, str], MonthRow] = {}
+    if plan.rollup_months:
+        src, params = sc.sources.rollup_sql()
+        where = src
+        if sc.exclusions.recording_keys:
+            where += " AND NOT (recording_key = ANY(:ex_keys))"
+            params["ex_keys"] = sorted(sc.exclusions.recording_keys)
+        if keys is not None:
+            where += " AND recording_key = ANY(:only_keys)"
+            params["only_keys"] = list(keys)
+        if top is not None:
+            where += " AND left(recording_key, 2) = 't:'"
+            params["top"] = top
+        rank = "row_number() OVER (PARTITION BY month ORDER BY sum(plays) DESC, sum(listened_ms) DESC, recording_key)"
+        stmt = text(f"""SELECT recording_key, month, plays, listened_ms, days FROM (
+  SELECT recording_key, month, sum(plays) AS plays, sum(listened_ms) AS listened_ms, bit_or(day_mask) AS days,
+    {rank if top is not None else "0"} AS n
+  FROM timemachine_months WHERE user_id = :user_id AND month = ANY(:months){where}
+  GROUP BY recording_key, month) m{" WHERE n <= :top" if top is not None else ""}""")  # noqa: S608 - fixed SQL
+        for r in db.execute(stmt, {"user_id": sc.user_id, "months": plan.rollup_months, **params}):
+            found[(r[1], r[0])] = MonthRow(r[0], r[1], int(r[2]), int(r[3]), int(r[4] or 0))
+    only = Only(keys=list(keys)) if keys is not None else None
+    for g in _raw_grouped(db, sc, plan.raw, by=("month",), detail=True, only=only, played_on=True):
+        assert g.key is not None
+        if top is not None and g.track_id is None:
+            continue
+        row = found.setdefault((g.by[0], g.key), MonthRow(g.key, g.by[0]))
+        row.plays += g.counts["plays"]
+        row.listened_ms += g.counts["listened_ms"]
+        for day in g.played_on:
+            row.days |= _bit(day)
+    rows = sorted(found.values(), key=lambda r: (r.month, -r.plays, -r.listened_ms, r.key))
+    if top is None:
+        return rows
+    seen: dict[date, int] = defaultdict(int)
+    out = []
+    for row in rows:
+        seen[row.month] += 1
+        if seen[row.month] <= top:
+            out.append(row)
+    return out
+
+
+@dataclass(frozen=True)
+class DayRepeat:
+    """The day a recording was played most often on, and how often (the first of such days)."""
+
+    key: str
+    day: date
+    plays: int
+
+
+def most_in_a_day(db: Session, sc: HistoryScope, start: date, end: date, *, limit: int = 1, at_least: int = 2,
+                  keys: Sequence[str] | None = None) -> list[DayRepeat]:  # fmt: skip
+    """The library recordings played most often in a single day, most first (ties: the earlier day). A month's count and
+    days bound what a day of it can hold, so only the months that can still matter are read play by play."""
+    months_ = [r for r in recording_months(db, sc, start, end, keys=keys)
+               if r.key.startswith("t:") and r.most_in_a_day >= at_least]  # fmt: skip
+    months_.sort(key=lambda r: (-r.most_in_a_day, r.month, r.key))
+    best: dict[str, DayRepeat] = {}
+
+    def ranked() -> list[DayRepeat]:
+        return sorted(best.values(), key=lambda d: (-d.plays, d.day, d.key))[:limit]
+
+    step = max(50, 2 * limit)
+    for at in range(0, len(months_), step):
+        part = months_[at : at + step]
+        top = ranked()
+        if len(top) == limit and top[-1].plays > part[0].most_in_a_day:
+            break
+        by_month: dict[date, list[str]] = defaultdict(list)
+        for row in part:
+            by_month[row.month].append(row.key)
+        for month, wanted in by_month.items():
+            span = (max(start, month), min(end, month_end(month)))
+            counts: dict[tuple[str, date], int] = defaultdict(int)
+            for g in _raw_grouped(db, sc, [span], by=("day",), detail=True, only=Only(keys=wanted)):
+                assert g.key is not None
+                counts[(g.key, g.by[0])] += g.counts["plays"]
+            for (key, day), plays in counts.items():
+                known = best.get(key)
+                if plays >= at_least and (known is None or (-plays, day) < (-known.plays, known.day)):
+                    best[key] = DayRepeat(key, day, plays)
+    return ranked()
 
 
 # --- events ---------------------------------------------------------------------------------------------------------
@@ -1501,13 +1648,15 @@ def _page[T](items: list[T], limit: int | None, offset: int) -> list[T]:
 
 
 def artists(db: Session, sc: HistoryScope, start: date, end: date, *, limit: int | None = 50, offset: int = 0,
-            rows: Sequence[RecordingRow] | VisibleRows | None = None, order: Order = "plays") -> Ranked:  # fmt: skip
+            rows: Sequence[RecordingRow] | VisibleRows | None = None, order: Order = "plays",
+            credits: Iterable[tuple[uuid.UUID, uuid.UUID]] | None = None) -> Ranked:  # fmt: skip
     """Artists by plays over ``start``…``end``, credited through ``statistics.credited_artists`` (a duet counts for
     both performers, an edit for the original performers). ``rows``: recordings already read for the range (or
-    their :func:`visible_rows`), with ``played_only=False`` so that time counts starts that were skipped."""
+    their :func:`visible_rows`), with ``played_only=False`` so that time counts starts that were skipped; ``credits``:
+    their :func:`credited` pairs, when they were read too."""
     tracks, hidden, unmatched = _track_rows(db, sc, start, end, rows)
     groups: dict[uuid.UUID, list[RecordingRow]] = defaultdict(list)
-    for track_id, artist_id in credited(db, list(tracks)):
+    for track_id, artist_id in credited(db, list(tracks)) if credits is None else credits:
         groups[artist_id].append(tracks[track_id])
     ranked = _rank(db, groups, Artist, order)
     return Ranked(_page(ranked, limit, offset), len(ranked), hidden, unmatched)

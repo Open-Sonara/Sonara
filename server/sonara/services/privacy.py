@@ -277,8 +277,9 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
 
     Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
     consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
-    deleting recent history keeps them (they're totals as of a date, not plays in a period). Stored Rewind reports
-    are kept as generated. Time Machine's rollups and what it derived go (``timemachine.privacy.history_deleted``);
+    deleting recent history keeps them (they're totals as of a date, not plays in a period). The stored Rewind
+    reports it was counted in go too and are made again from what is left when they're opened
+    (``rewind.report.history_deleted``). Time Machine's rollups and what it derived go (``timemachine.privacy.history_deleted``);
     memories and life chapters stay. Recorded as a Sonara Vault operation (``privacy.delete``).
     """
     from sonara.services.vault import protection
@@ -299,6 +300,7 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
 def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     from sonara.services.blend import privacy as blend_privacy
     from sonara.services.discovery.smart import mark_dirty
+    from sonara.services.rewind import report as rewind_report
     from sonara.services.vault import deletions
 
     if since is not None and since.tzinfo is None:
@@ -315,6 +317,9 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     private_sessions.history_deleted(
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
+    rewind_report.history_deleted(
+        db, user.id, since=since
+    )  # Phase 43: and the stored Rewinds it was counted in
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

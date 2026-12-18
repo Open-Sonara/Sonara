@@ -37,7 +37,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, exists, select, text, update
+from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -144,6 +144,9 @@ def _has_history(db: Session, user_id: uuid.UUID) -> bool:
     return bool(db.scalar(select(exists().where(ListeningEvent.user_id == user_id))))
 
 
+_FOLLOW_LOCK = 4304  # advisory lock class: who looks after a person's state while reading
+
+
 def ensure_state(db: Session, user: User | uuid.UUID, *, build: bool = True) -> TimeMachineState:
     """The person's state row, created on first use (with ``build``, the first rollup build is queued when they have
     any listening events; reads work from raw events meanwhile)."""
@@ -159,6 +162,20 @@ def ensure_state(db: Session, user: User | uuid.UUID, *, build: bool = True) -> 
     if created is not None and build and _has_history(db, user_id):
         queue(db, user_id, origin="system")
     return state
+
+
+def follow(db: Session, user: User) -> None:
+    """What reading does for the rollups: create the person's state on their first use and queue what has to be built
+    (nothing yet, or an older algorithm's). Only one transaction at a time does it and nobody waits for it: a read that
+    comes while another is at it goes on from raw events."""
+    state = db.get(TimeMachineState, user.id)
+    if state is not None and state.algorithm_version == ALGORITHM_VERSION:
+        return
+    if not db.scalar(select(func.pg_try_advisory_xact_lock(_FOLLOW_LOCK, func.hashtext(str(user.id))))):
+        return
+    state = ensure_state(db, user)
+    if state.algorithm_version != ALGORITHM_VERSION:
+        queue_once(db, user.id)  # after an update of Sonara: whoever looks goes before the hourly tick
 
 
 def queue(db: Session, user_id: uuid.UUID, *, origin: str = "system", actor_id: uuid.UUID | None = None

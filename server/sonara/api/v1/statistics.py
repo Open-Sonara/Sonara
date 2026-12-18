@@ -76,6 +76,7 @@ class OverviewOut(Schema):
     completed: int
     skips: int
     tracks: int
+    unmatched_tracks: int  # of them, recordings that aren't in the library
     artists: int
     albums: int
     active_days: int
@@ -181,6 +182,7 @@ class WrappedOut(Schema):
     completed: int
     skips: int
     tracks: int
+    unmatched_tracks: int
     artists: int
     albums: int
     active_days: int
@@ -275,7 +277,8 @@ def top_compositions(db: DB, user: Listener, range_: RangeQ = "30d", year: Year 
     from sonara.services.versions import views
 
     p = _period(db, user, range_, year, month, tz)
-    rows = views.top_compositions(db, user, stats._where(user, p), limit=limit)
+    played = stats.Reading(db, user, p).visible.tracks
+    rows = views.top_compositions(db, {t: (r.plays, r.listened_ms) for t, r in played.items()}, limit=limit)
     ids = [t for r in rows for t, _ in r["recordings"]]
     tracks = {t.id: t for t in db.scalars(select_tracks(ids))} if ids else {}
     outs = {o.id: o for o in track_outs(db, user, list(tracks.values()))}
@@ -329,7 +332,7 @@ def wrapped(db: DB, user: Listener, year: Annotated[int, Query(ge=1970, le=2100)
         first_track = found[0].track if found else None
     return WrappedOut(
         **{k: w[k] for k in ("available", "listening_ms", "minutes", "plays", "completed", "skips", "tracks",
-                             "artists", "albums", "active_days", "new_artists", "genre_count", "genre_diversity",
+                             "unmatched_tracks", "artists", "albums", "active_days", "new_artists", "genre_count", "genre_diversity",
                              "top_hour", "top_weekday", "previous_listening_ms")},
         period=PeriodOut.model_validate(p.out()),
         top_tracks=_track_stats(db, user, w["top_tracks"]),

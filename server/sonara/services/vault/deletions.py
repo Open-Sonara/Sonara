@@ -497,11 +497,13 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
     from sonara.services import private_sessions
     from sonara.services.blend import privacy as blend_privacy
     from sonara.services.blend import vault as blend_vault
+    from sonara.services.rewind import report as rewind_report
 
     private_sessions.history_deleted(
         db, user_id, since=since, now=before
     )  # Phase 42: when they listened privately
     blend_privacy.history_deleted(db, user_id, since=since)  # and what Blends made of it
+    rewind_report.history_deleted(db, user_id, since=since, before=before)  # Phase 43: and its stored Rewinds
     deleted += blend_vault.forget_influence(
         db, user_id, since=since, before=before
     )  # (the Blends are locked)

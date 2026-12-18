@@ -285,3 +285,30 @@ def test_removing_a_device_keeps_its_plays_under_its_name(db: Session) -> None:
     assert key not in raw and sum(raw.values()) == sum(before.values())
     rebuild_now(db, w.user, now=NOW)
     assert by_client() == raw
+
+
+def test_reading_never_waits_for_another_reader(db: Session) -> None:
+    """The first read of somebody's history makes their state row and queues the count. Another read that comes before
+    that is committed doesn't wait for it: it reads the raw events."""
+    from sqlalchemy import text
+
+    from sonara.db.session import session_scope
+    from sonara.models import User
+
+    user = make_user(db, "waits")
+    seed_events(
+        db, user, [Play(datetime(2025, 3, day, 12, tzinfo=UTC), make_track(db, "Wait")) for day in (1, 2)]
+    )
+    db.commit()
+    history.statistics_scope(db, user)
+    assert db.get(TimeMachineState, user.id) is not None  # (not committed)
+    with session_scope() as other:
+        other.execute(text("SET LOCAL lock_timeout = '2s'"))
+        person = other.get(User, user.id)
+        assert person is not None
+        sc = history.statistics_scope(other, person)
+        assert sc.complete_through is None and other.get(TimeMachineState, user.id) is None
+        assert history.totals(other, sc, date(2025, 3, 1), date(2025, 3, 31)).plays == 2
+    db.commit()
+    rebuild_now(db, user)
+    assert history.statistics_scope(db, user).day_rollup(date(2025, 3, 1))
