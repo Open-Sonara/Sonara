@@ -472,6 +472,9 @@ def test_a_table_from_an_answer_of_the_engine() -> None:
     ):
         assert part in text
     assert "1,200 plays" not in text  # the head says it
+    result["columns"][3]["basis"] = "estimated"
+    table = p.table_from_result(result)
+    assert [c.label for c in table.columns] == ["Artist", "Plays", "Listening time", "Finished (estimated)"]
     whole = answer("", "plays", [], totals={"plays": {"value": 5}})
     assert "5" in words(make([p.table_from_result(whole)]))
 

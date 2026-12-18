@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from sonara.core.errors import ValidationFailed
 from sonara.services.insights.render.charts import Box, draw_chart
-from sonara.services.insights.render.fonts import BOLD, REGULAR, FontSet, clean
+from sonara.services.insights.render.fonts import BOLD, REGULAR, FontSet, clean, font_set
 from sonara.services.insights.render.scene import Gradient, Scene, picture
 from sonara.services.insights.render.spec import ChartSpec, Words, describe
 from sonara.services.insights.render.theme import (
@@ -395,12 +395,14 @@ def blend_numbers(*, blend: str, facts: Sequence[Fact], match: float | None = No
                        lead=Entry(title=blend, picture=picture), backdrop=picture, notes=tuple(notes))  # fmt: skip
 
 
-def digest(design: CardDesign, content: CardContent) -> str:
-    """Changes with everything that is drawn: whether a stored picture is still the right one."""
+def digest(design: CardDesign, content: CardContent, *, fonts: FontSet | None = None) -> str:
+    """Whether a stored picture is still the right one: changes with what is drawn, the names of its pictures and the
+    fonts (a name that couldn't be drawn is drawn after somebody adds a font for it)."""
     shown = {
         "design": design.model_dump(mode="json"),
         "content": content.model_dump(mode="json"),
         "renderer": RENDERER,
+        "fonts": (fonts or font_set()).key,
     }
     return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
 

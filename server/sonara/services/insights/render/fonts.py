@@ -14,6 +14,7 @@ from __future__ import annotations
 import bisect
 import contextlib
 import functools
+import hashlib
 import logging
 import math
 import re
@@ -324,6 +325,12 @@ class FontSet:
     def _sorted(self, weight: int) -> tuple[Face, ...]:
         """Which font is asked first: Sonara's own, then upright ones, the nearest weight, the file's name."""
         return tuple(sorted(self.faces, key=lambda f: (not f.trusted, f.italic, abs(f.weight - weight))))
+
+    @functools.cached_property
+    def key(self) -> str:
+        """Changes when there are other fonts or other letters in them: pictures drawn before may then look different."""
+        made_of = [(f.path.name, f.index, f.family, f.weight, f.italic, f.starts, f.ends) for f in self.faces]
+        return hashlib.sha256(repr((self.shaping, made_of)).encode()).hexdigest()[:16]
 
     def plain(self) -> FontSet:
         """The same fonts for a PDF, which holds a part of each font and can't shape letters."""

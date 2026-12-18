@@ -589,7 +589,9 @@ def _list(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     fitting = max(1, int((box.h + 1) / high))
     shown = len(spec.labels) if len(spec.labels) <= fitting else max(1, fitting - 1)
     most = max((abs(v) for v in spec.values if v is not None), default=0) or 1
-    rank = pen.width(str(shown), 14, BOLD) + 12 * u
+    ranks = spec.ranks or tuple(range(1, len(spec.labels) + 1))
+    numbers = [str(r) for r in ranks[:shown] if r is not None]
+    rank = max(pen.width(n, 14, BOLD) for n in numbers) + 12 * u if numbers else 0
     moves = 34 * u if spec.moves else 0
     side = 40 * u if spec.pictures else 0
     left = box.x + rank + moves + (side + 12 * u if side else 0)
@@ -597,7 +599,8 @@ def _list(pen: _Pen, spec: ChartSpec, box: Box) -> None:
         value, y = spec.values[n], box.y + n * high
         detail = spec.details[n] if spec.details else ""
         first = y + (17 if detail or not side else 22) * u
-        pen.text(box.x + rank - 12 * u, first, n + 1, 14, theme.muted, weight=BOLD, anchor="end")
+        if ranks[n] is not None:
+            pen.text(box.x + rank - 12 * u, first, ranks[n], 14, theme.muted, weight=BOLD, anchor="end")
         if spec.moves:
             _move(pen, spec.moves[n], box.x + rank + 2 * u, first)
         if side:

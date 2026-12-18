@@ -152,7 +152,7 @@ def table_from_result(result: Mapping[str, Any]) -> Table:
     """An answer of the query engine as a table with all its groupings and measures, what was left over ("Other") last."""
     shape = Shape(result)
     columns = [Column(d.label) for d in shape.dimensions]
-    columns += [Column(m.label, m.unit, number=True, unknown=m.unknown) for m in shape.metrics]
+    columns += [Column(shape.heading(m), m.unit, number=True, unknown=m.unknown) for m in shape.metrics]
     rows: list[Any] = [*shape.rows, *shape.other]
     if not shape.dimensions:
         rows = [{"keys": {}, "values": result.get("totals") or {}}]

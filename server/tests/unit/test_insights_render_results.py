@@ -91,7 +91,70 @@ def test_a_ranking() -> None:
     assert spec.details == ("Björk", "Кино", "X")
     assert spec.pictures == ("/a/1", None, None)
     assert spec.moves == (2, "new", None)  # no earlier place, though it was played then: not known, not new
+    assert spec.ranks == (1, 2, 3)
     assert {"20 plays", "Björk"} <= set(texts(spec))
+
+
+def test_numbers_of_a_list_are_the_ranks_of_the_answer() -> None:
+    found = answer("genre", "plays", [("a", 9), ("b", 4), (None, 5)], total_rows=13)
+    found["rows"][0]["rank"], found["rows"][1]["rank"] = 11, 12  # the second page
+    shown = texts(from_result(found, kind="list", title="Genres"))
+    assert {"11", "12", "Not known"} <= set(shown) and not {"1", "2", "3", "13"} & set(shown)
+    by_name = answer("genre", "plays", [("a", 4), ("b", 9)])  # in the order of the names nothing is first
+    assert not {"1", "2"} & set(texts(from_result(by_name, kind="list")))
+
+
+def test_only_the_estimated_one_of_several_measures_says_so() -> None:
+    found = answer("genre", "plays completion", [("a", 9, 50)], basis="estimated",
+                   totals={"plays": {"value": 9}, "completion": {"value": 50}})  # fmt: skip
+    found["columns"][2]["basis"] = "estimated"
+    assert from_result(found, metric="plays").estimated is False
+    assert from_result(found, metric="completion").estimated is True
+    table = from_result(found, kind="table")
+    assert [s.label for s in table.series] == ["Plays", "Finished (estimated)"] and table.estimated is False
+    assert {"Plays", "Finished (estimated)", "9", "50%"} <= set(texts(table))
+    found["columns"][1]["basis"] = "estimated"
+    table = from_result(found, kind="table")
+    assert [s.label for s in table.series] == ["Plays", "Finished"] and table.estimated is True
+    whole = answer("genre", "plays", [("a", 9)], basis="estimated")  # nothing but the answer says so
+    assert from_result(whole).estimated is True
+
+
+def test_several_numbers_without_groups_are_a_table() -> None:
+    totals = {"plays": {"value": 9}, "listened_ms": {"value": 60_000}}
+    spec = from_result(answer("", "plays listened_ms", [], totals=totals))
+    assert spec.kind == "table" and {"All", "9", "1 min"} <= set(texts(spec))
+    assert describe(spec) == "Table. Plays: 9 plays. Listening time: 1 min."
+    rows = [("a", 9, 60_000), ("b", 4, 120_000)]
+    assert describe(from_result(answer("genre", "plays listened_ms", rows))) == (
+        "Table. Plays: at most 9 plays (a in full). Listening time: at most 2 min (b in full)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("grain", "ids", "first", "last", "running", "notes"),
+    [
+        ("month", ("2026-02", "2026-03"), "2026-02-17", "2026-03-18", False,
+         "The first and the last month are only partly in this period."),
+        ("month", ("2026-01", "2026-03"), "2026-01-01", "2026-03-18", True, "The last month isn't over yet."),
+        ("month", ("2026-01", "2026-03"), "2026-01-01", "2026-03-31", True, ""),
+        ("month", ("2026-02", "2026-02"), "2026-02-03", "2026-02-20", False, "The month is only partly in this period."),
+        ("month", ("2026-02", "2026-12"), "2026-02-01", "2026-12-30", False, "The last month is only partly in this period."),
+        ("week", ("2026-02-16", "2026-03-16"), "2026-02-17", "2026-03-22", False,
+         "The first week is only partly in this period."),
+        ("quarter", ("2025-Q4", "2026-Q1"), "2025-10-01", "2026-03-31", False, ""),
+        ("quarter", ("2025-Q4", "2026-Q1"), "2025-10-02", "2026-03-31", False,
+         "The first quarter is only partly in this period."),
+        ("year", ("2024", "2026"), "2024-01-01", "2026-03-18", True, "The last year isn't over yet."),
+        ("day", ("2026-03-17", "2026-03-18"), "2026-03-17", "2026-03-18", True, ""),
+    ],
+)  # fmt: skip
+def test_a_part_of_a_month_is_not_a_bad_month(
+    grain: str, ids: tuple[str, str], first: str, last: str, running: bool, notes: str
+) -> None:
+    period = {"label": "", "from": first, "to": last, "running": running}
+    rows = [(i, 3) for i in dict.fromkeys(ids)]
+    assert " ".join(coverage_notes(answer(grain, "plays", rows, period=period))) == notes
 
 
 def test_one_number_with_its_earlier_value() -> None:
@@ -334,7 +397,9 @@ def test_an_average_of_nothing_has_no_value_rather_than_not_being_recorded() -> 
     spec = from_result(answer("", "per_day", [], totals={"per_day": {"value": None}}))
     assert "No value." in describe(spec)
     month = from_result(answer("month", "completion", [("2026-01", None), ("2026-02", 50.0)]), kind="table")
-    assert "no value" in texts(month)
+    assert "no value" in texts(month) and "1 place with no value." in describe(month)
+    both = answer("month", "plays completion", [("2026-01", None, None), ("2026-02", 3, 50.0)])
+    assert "1 value not recorded. 1 place with no value." in describe(from_result(both, kind="table"))
 
 
 @pytest.mark.parametrize("dims", ["genre", "month", "weekday", "month genre", "weekday hour", ""])

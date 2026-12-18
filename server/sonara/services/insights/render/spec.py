@@ -8,6 +8,7 @@ two measures on one axis, more colors than people can tell apart) is refused wit
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import date
 from typing import Annotated, Literal
 
@@ -54,8 +55,9 @@ class Series(_Part):
 
 class ChartSpec(_Part):
     """``labels``: the names along the chart (points of a line, bars, rows of a list or table, columns of a heatmap, ISO
-    dates of a calendar); every series has one value for each. ``details``, ``pictures`` and ``moves`` (places won since
-    the period before; ``"new"``) belong to the rows of a list. ``previous``: the first series in the period before,
+    dates of a calendar); every series has one value for each. ``ranks``, ``details``, ``pictures`` and ``moves`` (places
+    won since the period before; ``"new"``) belong to the rows of a list; without ``ranks`` it counts from 1, and a row
+    whose rank is None ("Not known") has no number. ``previous``: the first series in the period before,
     ``compared``: that period's name. ``ordered``: the labels have an order of their own, like months or speeds.
     ``estimated``: every value is an estimate, or the places of those that are. ``target``: a line to compare with, or
     what is full for a progress bar. ``trend``: how a single number came about. ``whole``: what the parts are parts of,
@@ -68,6 +70,7 @@ class ChartSpec(_Part):
     unit: str = Field(default="", max_length=24)
     labels: tuple[Words, ...] = Field(default=(), max_length=MAX_POINTS)
     series: tuple[Series, ...] = Field(min_length=1, max_length=400)
+    ranks: tuple[int | None, ...] = Field(default=(), max_length=MAX_POINTS)
     details: tuple[Words, ...] = Field(default=(), max_length=MAX_POINTS)
     pictures: tuple[str | None, ...] = Field(default=(), max_length=MAX_POINTS)
     moves: tuple[int | Literal["new"] | None, ...] = Field(default=(), max_length=MAX_POINTS)
@@ -91,7 +94,7 @@ class ChartSpec(_Part):
         for series in self.series:
             if len(series.values) != count:
                 raise ValueError(f"every series needs {plural(count, 'value')}, one for each label")
-        for name in ("details", "pictures", "moves", "previous"):
+        for name in ("ranks", "details", "pictures", "moves", "previous"):
             if getattr(self, name) and len(getattr(self, name)) != count:
                 raise ValueError(f"{name}: one for each label, or none")
         if count > _MANY.get(self.kind, MAX_POINTS):
@@ -170,6 +173,17 @@ def describe(spec: ChartSpec) -> str:
     elif spec.kind in ("list", "donut", "progress"):
         rows = [f"{label}: {spec.say(v)}" for label, v in zip(spec.labels, spec.values, strict=True)]
         out.append("; ".join(rows[:10]) + (f"; and {len(rows) - 10} more." if len(rows) > 10 else "."))
+    elif len({spec.unit if s.unit is None else s.unit for s in spec.series}) > 1:
+        # hours and plays have no highest value together
+        for s in spec.series[:MAX_SERIES]:
+            best = max(
+                (n for n, v in enumerate(s.values) if v is not None),
+                key=lambda n: s.values[n] or 0,
+                default=None,
+            )
+            if best is not None:
+                where = f" ({spec.labels[best]})" if len(spec.labels) > 1 else ""
+                out.append(f"{s.label}: {'at most ' if where else ''}{spec.say(s.values[best], s)}{where}.")
     else:
         if len(spec.series) > 1 and spec.kind != "heatmap":
             out.append(f"{', '.join(s.label for s in spec.series[:MAX_SERIES])}.")
@@ -181,10 +195,11 @@ def describe(spec: ChartSpec) -> str:
             value, n, series = pick
             where = ", ".join(p for p in (series.label if len(spec.series) > 1 else "", spec.labels[n]) if p)
             out.append(f"{name}: {spec.say(value, series)} ({where}).")
-    missing = sum(v is None for s in spec.series for v in s.values)
-    if missing and spec.kind not in ("stat", "list", "donut", "progress"):
-        where = "place" if spec.unknown != UNKNOWN else "value"
-        out.append(f"{plural(missing, where)}{' with' if where == 'place' else ''} {spec.unknown}.")
+    if spec.kind not in ("stat", "list", "donut", "progress"):
+        gaps = Counter(s.unknown or spec.unknown for s in spec.series for v in s.values if v is None)
+        for unknown, missing in gaps.items():
+            where = "place" if unknown != UNKNOWN else "value"
+            out.append(f"{plural(missing, where)}{' with' if where == 'place' else ''} {unknown}.")
     if spec.estimated:
         out.append("Estimated." if spec.estimated is True else "Some values are estimates.")
     return " ".join(out)

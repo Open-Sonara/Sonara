@@ -9,7 +9,7 @@ import calendar
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
 
 from sonara.services.insights.render.spec import (
@@ -37,8 +37,7 @@ _COUNTED = frozenset({"plays", "starts", "skips", "tracks", "recordings", "artis
                       "devices"})  # fmt: skip
 _MONTHS = tuple((str(n), calendar.month_abbr[n]) for n in range(1, 13))
 _CYCLES: dict[str, tuple[Place, ...]] = {"hour": HOURS, "weekday": WEEKDAYS, "month_of_year": _MONTHS}
-_RUNNING = {"week": "The last week isn't over yet.", "month": "The last month isn't over yet.",
-            "quarter": "The last quarter isn't over yet.", "year": "The last year isn't over yet."}  # fmt: skip
+_LONG = ("week", "month", "quarter", "year")  # what can be only partly inside a period
 # Dashboards have more kinds of charts than are drawn here; these come closest without saying anything else.
 _KINDS: dict[str, Kind] = {"bar": "bars", "column": "bars", "treemap": "donut", "scatter": "table", "radar": "table",
                            "sankey": "table", "timeline": "table"}  # fmt: skip
@@ -95,6 +94,17 @@ class Shape:
                 else f"there's no measure {key[:60]!r} in this answer"
             )
         return found
+
+    def estimated(self, metric: Column) -> bool:
+        """Whether the numbers of this measure are estimates. The whole answer says so as soon as one measure is; the
+        others stay what they are."""
+        if metric.estimated or any(d.estimated for d in self.dimensions):
+            return True
+        return self.result.get("basis") == "estimated" and not any(m.estimated for m in self.metrics)
+
+    def heading(self, metric: Column) -> str:
+        """What stands above a measure's numbers, where those beside it aren't all estimates."""
+        return f"{metric.label} (estimated)" if self.estimated(metric) else metric.label
 
     def total(self, metric: Column, what: str = "value") -> float | None:
         return _value((self.result.get("totals") or {}).get(metric.key), what)
@@ -213,24 +223,58 @@ def coverage_notes(result: Mapping[str, Any]) -> tuple[str, ...]:
     if result.get("basis") == "incomplete" and not out:
         out.append("Incomplete: not everything was recorded.")
     time = next((d for d in shape.dimensions if d.axis == "time"), None)
-    if (
-        time is not None
-        and (result.get("period") or {}).get("running")
-        and time.grain in _RUNNING
-        and shape.rows
-    ):
-        out.append(_RUNNING[time.grain])
+    if time is not None and time.grain in _LONG:
+        out += _partly(time.grain, shape, time)
     out += [
         str(w["message"]) for w in result.get("warnings") or [] if isinstance(w, Mapping) and w.get("message")
     ]
     return tuple(dict.fromkeys(out))[:6]
 
 
+def _partly(grain: str, shape: Shape, time: Column) -> list[str]:
+    """A month of which only a few days are counted looks like a bad month unless somebody says so."""
+    period = shape.result.get("period") or {}
+    ids = sorted(i for r in shape.rows if not (i := _ident(r["keys"].get(time.key))).startswith("\0"))
+    if not ids:
+        return []
+    try:
+        starts, ends = _span(grain, ids[0])[0], _span(grain, ids[-1])[1]
+        early = starts < date.fromisoformat(period["from"])
+        late = ends > date.fromisoformat(period["to"])
+    except (KeyError, TypeError, ValueError):  # a period without days
+        early, late = False, bool(period.get("running"))
+    running = late and bool(period.get("running"))
+    if early and late and not running:
+        which = f"The {grain} is" if ids[0] == ids[-1] else f"The first and the last {grain} are"
+        return [f"{which} only partly in this period."]
+    out = [f"The first {grain} is only partly in this period."] if early else []
+    if late:
+        out.append(
+            f"The last {grain} isn't over yet."
+            if running
+            else f"The last {grain} is only partly in this period."
+        )
+    return out
+
+
+def _span(grain: str, ident: str) -> tuple[date, date]:
+    """The first and the last day of a week, month, quarter or year, from its id."""
+    if grain == "week":
+        first = date.fromisoformat(ident)
+        return first, first + timedelta(days=6)
+    year = int(ident[:4])
+    if grain == "year":
+        return date(year, 1, 1), date(year, 12, 31)
+    last = int(ident[6:]) * 3 if grain == "quarter" else int(ident[5:])
+    start = last - 2 if grain == "quarter" else last
+    return date(year, start, 1), date(year, last, calendar.monthrange(year, last)[1])
+
+
 def suggest(result: Mapping[str, Any]) -> Kind:
     """The chart that fits an answer's shape when nobody chose one."""
     shape = Shape(result)
     if not shape.dimensions:
-        return "stat"
+        return "stat" if len(shape.metrics) < 2 else "table"
     if len(shape.metrics) > 1 or len(shape.dimensions) > 2:
         return "table"
     metric, first = shape.metric(None), shape.dimensions[0]
@@ -266,7 +310,7 @@ def from_result(result: Mapping[str, Any], *, kind: str | None = None, title: st
     comparison = result.get("comparison") or {}
     base: dict[str, Any] = {
         "kind": chosen, "title": title, "subtitle": subtitle, "unit": main.unit, "unknown": main.unknown,
-        "estimated": main.estimated or any(d.estimated for d in shape.dimensions) or result.get("basis") == "estimated",
+        "estimated": shape.estimated(main),
         "notes": coverage_notes(result) if notes else (), "week_start": week_start, "target": target,
         "compared": compared or str((comparison.get("period") or {}).get("label") or ""),
         "percentages": comparison.get("enough_data") is not False,
@@ -322,7 +366,8 @@ def _table(shape: Shape, metrics: Sequence[Column], base: dict[str, Any]) -> Cha
         else [{"keys": {}, "values": shape.result.get("totals") or {}}]
     )
     names = [shape.names(r) if shape.dimensions else "All" for r in rows]
-    series = tuple(Series(label=m.label, unit=m.unit, unknown=m.unknown,
+    base["estimated"] = all(shape.estimated(m) for m in metrics)
+    series = tuple(Series(label=m.label if base["estimated"] else shape.heading(m), unit=m.unit, unknown=m.unknown,
                           values=tuple(_value(r["values"].get(m.key)) for r in rows)) for m in metrics)  # fmt: skip
     return ChartSpec(**base, labels=tuple(names), series=series,
                      header=" \u00b7 ".join(d.label for d in shape.dimensions))  # fmt: skip
@@ -361,7 +406,8 @@ def _simple(shape: Shape, main: Column, chosen: Kind, base: dict[str, Any]) -> C
         details, pictures = [str(k.get("detail") or "") for k in keys], [k.get("image") or None for k in keys]
         moves = [_move(r, main, shape) for r in rows]
         places = [(i, _label(k)) for (i, _), k in zip(places, keys, strict=True)]
-        extra = {"details": details if any(details) else (), "pictures": pictures if any(pictures) else (),
+        extra = {"ranks": [r.get("rank") for r in rows] if any("rank" in r for r in rows) else (),
+                 "details": details if any(details) else (), "pictures": pictures if any(pictures) else (),
                  "moves": moves if any(m is not None for m in moves) else ()}  # fmt: skip
     if chosen == "progress" and "goal" in extra:
         series.append(extra.pop("goal"))
@@ -382,11 +428,13 @@ def _lines(shape: Shape, base: dict[str, Any]) -> ChartSpec:
     if not all(caption(u) for u in units) and len(units) > 1:
         names = " and ".join(m.label.lower() for m in shape.metrics)
         raise ValueError(f"{names} have different units and need a chart each; choose one or a table")
+    base["estimated"] = all(shape.estimated(m) for m in shape.metrics)
     each = [
         _simple(shape, m, "line", {**base, "unit": "" if len(units) > 1 else m.unit}) for m in shape.metrics
     ]
     series = tuple(
-        Series(label=m.label, values=spec.values) for m, spec in zip(shape.metrics, each, strict=True)
+        Series(label=m.label if base["estimated"] else shape.heading(m), values=spec.values)
+        for m, spec in zip(shape.metrics, each, strict=True)
     )
     return each[0].model_copy(update={"series": series, "previous": ()})
 

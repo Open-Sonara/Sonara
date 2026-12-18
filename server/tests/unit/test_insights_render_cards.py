@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import random
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,7 +19,7 @@ from sonara.services.insights.render.fonts import bundled
 from sonara.services.insights.render.scene import Picture, Scene, Text
 from sonara.services.insights.render.spec import HOURS, WEEKDAYS, ChartSpec, Series
 from sonara.services.insights.render.theme import worst
-from tests.insights_render_helpers import HOSTILE, hostile
+from tests.insights_render_helpers import GREEK, HOSTILE, fonts_with, hostile, make_font
 from tests.unit.test_insights_render_charts import box, check_layout
 
 LONG = "A very long title that goes on and on (Extended Night Version)"
@@ -228,6 +229,16 @@ def test_a_digest_changes_with_what_is_drawn() -> None:
     assert first == c.digest(c.CardDesign(), contents()["track"])
     assert first != c.digest(design, CONTENTS["artist"])
     assert first != c.digest(design.model_copy(update={"show_mark": False}), CONTENTS["track"])
+
+
+def test_a_digest_changes_when_somebody_adds_a_font(tmp_path: Path) -> None:
+    content = c.favorite_track(title="Ωμέγα", artists="Example Artist")
+    more = fonts_with(make_font(tmp_path / "greek.ttf", GREEK, family="Greek"))
+    assert c.draw(c.CardDesign(), content, fonts=bundled()).png(1).lost == 1
+    assert c.draw(c.CardDesign(), content, fonts=more).png(1).lost == 0
+    assert c.digest(c.CardDesign(), content, fonts=bundled()) != c.digest(c.CardDesign(), content, fonts=more)
+    again = fonts_with(tmp_path / "greek.ttf")
+    assert c.digest(c.CardDesign(), content, fonts=again) == c.digest(c.CardDesign(), content, fonts=more)
 
 
 def test_pictures_are_asked_for_by_name() -> None:
