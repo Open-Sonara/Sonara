@@ -783,7 +783,7 @@ def _progress(pen: _Pen, spec: ChartSpec, box: Box) -> None:
         y = box.y + n * high
         goal = full[n]
         text = spec.say(value)
-        if value is not None and goal:
+        if value is not None and goal and spec.unit not in ("percent", "share", "score"):
             text = f"{format_value(value, bare(spec.unit))} of {format_value(goal, spec.unit)} ({share(value, goal)})"
         room = min(pen.width(text, 13), box.w * 0.6)
         pen.text(box.right, y + 14 * u, text, 13, theme.muted, anchor="end", width=room)

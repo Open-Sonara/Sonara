@@ -271,6 +271,32 @@ def test_progress_is_of_something() -> None:
         == 20
     )
     assert from_result(answer("genre", "plays", [("a", 5)]), kind="progress", target=10).target == 10
+    one = answer("", "completion", [], totals={"completion": {"value": 71.5}})
+    assert {"Finished", "72%"} <= set(texts(from_result(one, kind="progress")))
+    with pytest.raises(ValueError, match="a whole or a goal"):
+        from_result(answer("", "plays", [], totals={"plays": {"value": 5}}), kind="progress")
+
+
+def test_several_measures_are_a_line_each_when_they_share_a_scale() -> None:
+    METRICS["skips"] = {"label": "Skips", "unit": "count"}
+    spec = from_result(answer("month", "plays skips", [("2026-01", 9, 2), ("2026-02", 7, None)]), kind="line")
+    assert [(s.label, s.values) for s in spec.series] == [("Plays", (9, 7)), ("Skips", (2, None))]
+    assert spec.unit == ""
+    texts(spec)
+    with pytest.raises(ValueError, match="plays and listening time have different units"):
+        from_result(answer("month", "plays listened_ms", [("2026-01", 9, 2)]), kind="line")
+    assert (
+        from_result(
+            answer("month", "plays listened_ms", [("2026-01", 9, 2)]), kind="line", metric="listened_ms"
+        ).unit
+        == "ms"
+    )
+
+
+def test_bars_with_two_groupings_are_stacked_where_they_are_parts() -> None:
+    assert from_result(answer("month genre", "plays", [("2026-01", "rock", 5)]), kind="bar").kind == "stacked"
+    assert from_result(answer("month artist", "plays", [("2026-01", "1", 5)]), kind="bar").kind == "table"
+    assert from_result(answer("genre track", "plays", [("rock", "1", 5)]), kind="treemap").kind == "table"
 
 
 def test_ranges_stand_in_their_order() -> None:

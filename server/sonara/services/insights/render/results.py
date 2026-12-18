@@ -22,7 +22,7 @@ from sonara.services.insights.render.spec import (
     Kind,
     Series,
 )
-from sonara.services.insights.render.values import UNKNOWN, format_value
+from sonara.services.insights.render.values import UNKNOWN, caption, format_value
 
 __all__ = ["NO_VALUE", "Shape", "coverage_notes", "from_result", "kind_for", "suggest"]
 
@@ -42,6 +42,7 @@ _RUNNING = {"week": "The last week isn't over yet.", "month": "The last month is
 # Dashboards have more kinds of charts than are drawn here; these come closest without saying anything else.
 _KINDS: dict[str, Kind] = {"bar": "bars", "column": "bars", "treemap": "donut", "scatter": "table", "radar": "table",
                            "sankey": "table", "timeline": "table"}  # fmt: skip
+_NO_GOAL = "progress needs a whole or a goal: a percentage, or a second measure of the same kind"
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
 
 
@@ -272,6 +273,11 @@ def from_result(result: Mapping[str, Any], *, kind: str | None = None, title: st
     }  # fmt: skip
     if chosen == "stat":
         return _stat(shape, main, base)
+    if kind in ("bar", "treemap") and len(shape.dimensions) == 2:
+        parts = kind == "bar" and main.adds and all(d.adds for d in shape.dimensions)
+        chosen = base["kind"] = "stacked" if parts else "table"
+    if chosen == "progress" and not shape.dimensions:
+        return _one_progress(shape, main, base)
     if chosen == "table":
         return _table(shape, [main] if metric else shape.metrics, base)
     if not shape.dimensions:
@@ -284,6 +290,8 @@ def from_result(result: Mapping[str, Any], *, kind: str | None = None, title: st
         if chosen not in ("heatmap", "stacked", "line", "area"):
             raise ValueError(f"a {chosen} chart shows one grouping")
         return _grid(shape, main, chosen, base)
+    if chosen == "line" and metric is None and len(shape.metrics) > 1:
+        return _lines(shape, base)
     return _simple(shape, main, chosen, base)
 
 
@@ -368,6 +376,32 @@ def _simple(shape: Shape, main: Column, chosen: Kind, base: dict[str, Any]) -> C
     )
 
 
+def _lines(shape: Shape, base: dict[str, Any]) -> ChartSpec:
+    """Several measures over time, a line each."""
+    units = {m.unit for m in shape.metrics}
+    if not all(caption(u) for u in units) and len(units) > 1:
+        names = " and ".join(m.label.lower() for m in shape.metrics)
+        raise ValueError(f"{names} have different units and need a chart each; choose one or a table")
+    each = [
+        _simple(shape, m, "line", {**base, "unit": "" if len(units) > 1 else m.unit}) for m in shape.metrics
+    ]
+    series = tuple(
+        Series(label=m.label, values=spec.values) for m, spec in zip(shape.metrics, each, strict=True)
+    )
+    return each[0].model_copy(update={"series": series, "previous": ()})
+
+
+def _one_progress(shape: Shape, main: Column, base: dict[str, Any]) -> ChartSpec:
+    """One number and what is full, without groups."""
+    goal = next((m for m in shape.metrics if m is not main and m.unit == main.unit), None)
+    if base["target"] is None:
+        full = {"share": 1.0, "percent": 100.0, "score": 100.0}.get(main.unit)
+        base["target"] = full if full is not None or goal is None else shape.total(goal)
+    if base["target"] is None:
+        raise ValueError(_NO_GOAL)
+    return ChartSpec(**base, labels=(main.label,), series=(Series(values=(shape.total(main),)),))
+
+
 def _cycle(along: Column, places: Sequence[Place], week_start: int) -> list[Place]:
     """All hours or weekdays in their order, also those without a single play; what isn't known comes last."""
     every = list(_CYCLES[along.key])
@@ -410,9 +444,7 @@ def _goal(shape: Shape, main: Column, along: Column, base: dict[str, Any]) -> di
         }
     whole = shape.total(main) if main.adds and along.adds else None
     if whole is None:
-        raise ValueError(
-            "progress needs a whole or a goal: a percentage, or a second measure of the same kind"
-        )
+        raise ValueError(_NO_GOAL)
     return {"target": whole}
 
 
