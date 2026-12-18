@@ -7,11 +7,11 @@ export const BUILT = {
   library: true,
   quality: true,
   /** `/insights/devices`: linked from pages, not in the section list. */
-  devices: false,
-  storage: false,
-  bandwidth: false,
-  costs: false,
-  acquisition: false,
-  automation: false,
-  server: false,
+  devices: true,
+  storage: true,
+  bandwidth: true,
+  costs: true,
+  acquisition: true,
+  automation: true,
+  server: true,
 };

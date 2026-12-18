@@ -5,6 +5,7 @@ import { ChevronDown, KeyRound, Pencil, Trash2 } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { DeviceIcon } from "@/components/connect/device-picker";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -50,17 +51,20 @@ function putDevice(queryClient: QueryClient, id: string, saved: Device | null) {
     );
 }
 
-function EditDialog({ device, groups, onOpenChange }: { device: Device | null; groups: string[]; onOpenChange: (open: boolean) => void }) {
+type Editable = Pick<Device, "id" | "name" | "group_name">;
+
+/** A device's name and group. `aboutGroups`: what a group is good for where this is open; `onSaved`: when other lists hold it, too. */
+export function EditDeviceDialog({ device, groups, onOpenChange, aboutGroups = "Devices in the same group are listed together here.", onSaved }: { device: Editable | null; groups: string[]; onOpenChange: (open: boolean) => void; aboutGroups?: string; onSaved?: () => void }) {
   return (
     <Dialog open={Boolean(device)} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
-        {device && <EditForm key={device.id} device={device} groups={groups} onDone={() => onOpenChange(false)} />}
+        {device && <EditForm key={device.id} device={device} groups={groups} aboutGroups={aboutGroups} onSaved={onSaved} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   );
 }
 
-function EditForm({ device, groups, onDone }: { device: Device; groups: string[]; onDone: () => void }) {
+function EditForm({ device, groups, aboutGroups, onSaved, onDone }: { device: Editable; groups: string[]; aboutGroups: string; onSaved?: () => void; onDone: () => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(device.name);
   const [group, setGroup] = useState(device.group_name ?? "");
@@ -72,6 +76,7 @@ function EditForm({ device, groups, onDone }: { device: Device; groups: string[]
     onSuccess: (saved) => {
       putDevice(queryClient, saved.id, saved);
       toast.success("Device saved");
+      onSaved?.();
       onDone();
     },
     onError: (e) => setError(errorMessage(e, "Couldn’t save the device.")),
@@ -93,7 +98,7 @@ function EditForm({ device, groups, onDone }: { device: Device; groups: string[]
     >
       <DialogHeader>
         <DialogTitle>Edit device</DialogTitle>
-        <DialogDescription>The name shows in the device menu on all your devices. Devices in the same group are listed together here.</DialogDescription>
+        <DialogDescription>The name shows in the device menu on all your devices. {aboutGroups}</DialogDescription>
       </DialogHeader>
       <FormField label="Name" error={error}>
         {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={NAME_MAX + 10} />}
@@ -264,6 +269,7 @@ export function DevicesSettingsPage() {
       <PageIntro
         title="Devices"
         description="Every browser or app you play music on. Your devices see each other, so you can move playback between them from the device menu in the player."
+        actions={<InsightsLink page="devices" />}
       />
       <SettingsSection
         title="Your devices"
@@ -304,7 +310,7 @@ export function DevicesSettingsPage() {
           </div>
         )}
       </SettingsSection>
-      <EditDialog device={editing} groups={groupNames} onOpenChange={(open) => !open && setEditing(null)} />
+      <EditDeviceDialog device={editing} groups={groupNames} onOpenChange={(open) => !open && setEditing(null)} />
       <ConfirmDialog
         open={Boolean(removing)}
         onOpenChange={(open) => !open && setRemoving(null)}

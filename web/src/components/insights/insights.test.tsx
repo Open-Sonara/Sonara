@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { dimensionColumn, insightsJob, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology, metricColumn, row, span } from "@/lib/insights/fixtures";
+import { visibleInsightsPages } from "@/lib/insights/nav";
 import type { InsightsQuery } from "@/lib/insights/types";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { InsightsCenterShell } from "./center-shell";
@@ -83,7 +84,10 @@ describe("the center", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Insights" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Insights" });
     const names = within(nav).getAllByRole("link").map((l) => l.textContent);
-    expect(new Set(names)).toEqual(new Set(["Overview", "Settings"]));
+    // Which pages are on is their builders' business; pages for other permissions are never among them
+    expect(new Set(names)).toEqual(new Set(Object.values(visibleInsightsPages({ id: "me", permissions } as never)).flat().map((p) => p.label)));
+    expect(names).toEqual(expect.arrayContaining(["Overview", "Settings"]));
+    expect(names).not.toContain("Storage");
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("href", "/insights?period=year");
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("aria-current", "page");
     await screen.findByTestId("insights-overview");
