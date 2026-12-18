@@ -216,7 +216,7 @@ function LibraryTrackActions({ trackId, title }: { trackId: string; title: strin
   };
   return (
     <span className="flex flex-wrap items-center gap-1">
-      <Button size="xs" variant="ghost" disabled={busy} aria-label={`Play library copy of ${title}`} onClick={() => void withTrack((t) => playTracks([t]))}>
+      <Button size="xs" variant="ghost" disabled={busy} aria-label={`Play library copy of ${title}`} onClick={() => void withTrack((t) => playTracks([t], 0, { source: { kind: "library" } }))}>
         <Play aria-hidden /> Play library copy
       </Button>
       <Button
@@ -377,7 +377,7 @@ function JobRow({
           disabled={!track || !playable}
           aria-label={`Play ${title}`}
           title={!track ? "This track is no longer in the library" : !playable ? "This track can’t be played" : undefined}
-          onClick={() => track && playTracks([track])}
+          onClick={() => track && playTracks([track], 0, { source: { kind: "library" } })}
         >
           <Play aria-hidden />
         </Button>

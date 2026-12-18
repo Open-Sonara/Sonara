@@ -1,5 +1,7 @@
 """A listener's taste, built from their own history: plays (recent ones count more), completions, skips,
-likes and ratings, folded into affinities for tracks, artists, genres and moods.
+likes and ratings, folded into affinities for tracks, artists, genres and moods. A skip lowers a track's score
+like a play raises it; for somebody who lets what became of recommendations steer them it says less
+(``insights/discovery/learning.py``).
 
 New listeners with almost no history are "cold"; recommendations then lean on the library itself (what is
 new, what other people on this server play and like) instead of guessing.
@@ -67,8 +69,12 @@ def _normalize(values: dict[uuid.UUID, float]) -> dict[uuid.UUID, float]:
 
 
 def build(db: Session, user: User, index: LibraryIndex) -> Profile:
+    from sonara.services.insights.discovery import learning
+
     now = utcnow()
     profile = Profile(user_id=user.id)
+    learns = learning.on(db, user)
+    skip_weight, skips_out = (learning.SKIP, learning.SKIPS_OUT) if learns else (1.0, 1)
     prefs = db.get(UserPreferences, user.id)
     discovery = dict((prefs.preferences or {}).get("discovery") or {}) if prefs else {}
     profile.per_artist = DIVERSITY.get(str(discovery.get("diversity", "balanced")), 2)
@@ -83,7 +89,7 @@ def build(db: Session, user: User, index: LibraryIndex) -> Profile:
 
     scores: dict[uuid.UUID, float] = defaultdict(float)
     last_full: dict[uuid.UUID, datetime] = {}
-    skips: dict[uuid.UUID, datetime] = {}
+    skips: dict[uuid.UUID, list[datetime]] = defaultdict(list)
     hours: dict[int, dict[uuid.UUID, float]] = defaultdict(lambda: defaultdict(float))
     for track_id, started, counted, completed, skipped in db.execute(
         select(
@@ -102,8 +108,8 @@ def build(db: Session, user: User, index: LibraryIndex) -> Profile:
             continue
         decay = math.pow(0.5, max(0.0, (now - started).total_seconds() / 86400.0) / HALF_LIFE_DAYS)
         if skipped:
-            scores[track_id] -= 1.0 * decay
-            skips[track_id] = max(skips.get(track_id, started), started)
+            scores[track_id] -= skip_weight * decay
+            skips[track_id].append(started)
         elif counted:
             scores[track_id] += (1.0 if completed else 0.6) * decay
             profile.played.add(track_id)
@@ -114,9 +120,11 @@ def build(db: Session, user: User, index: LibraryIndex) -> Profile:
             if info is not None:
                 for genre_id in info.genres:
                     hours[started.hour][genre_id] += decay
-    for track_id, when in skips.items():
+    for track_id, times in skips.items():
         # Skipped lately and not played through since: keep it out of recommendations for a while.
-        if when >= now - timedelta(days=SKIP_MEMORY_DAYS) and last_full.get(track_id, when) <= when:
+        lately = now - timedelta(days=SKIP_MEMORY_DAYS)
+        since = max(lately, last_full.get(track_id, lately))
+        if sum(1 for when in times if when >= since) >= skips_out:
             profile.recently_skipped.add(track_id)
     for (track_id,) in db.execute(
         select(Favorite.entity_id).where(Favorite.user_id == user.id, Favorite.entity_type == "track")

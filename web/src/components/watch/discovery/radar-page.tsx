@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { errorMessage } from "@/lib/api/errors";
+import { useShown } from "@/lib/insights/use-shown";
 import { watchKeys, watchPreferencesApi } from "@/lib/watch/api";
 import { discoveryKeys, formatReleaseDate, generatedApi, radarApi, refreshLabel, type RadarEntry, type RadarSnapshot, type RadarSuggestion, type RadarView } from "@/lib/watch/discovery";
 import { Reasons } from "./reasons";
@@ -133,6 +134,8 @@ function RadarBody({ radar }: { radar: RadarView }) {
     onError: (e) => toast.error(errorMessage(e, "Couldn’t refresh Release Radar.")),
   });
   const s = radar.settings;
+  const entries = useShown("watch", "radar", radar.entries);
+  const suggestions = useShown("watch", "radar-suggestions", radar.suggestions);
   return (
     <div className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -173,7 +176,7 @@ function RadarBody({ radar }: { radar: RadarView }) {
               Nothing in your library was released in the last {s.age_days} days by the artists Release Radar follows. Follow or monitor artists from their pages to fill it.
             </p>
           ) : (
-            <ol className="grid gap-2" aria-label="In your Release Radar">
+            <ol ref={entries} className="grid gap-2" aria-label="In your Release Radar">
               {radar.entries.map((entry, i) => (
                 <Entry key={entry.track_id} entry={entry} index={i} />
               ))}
@@ -189,7 +192,7 @@ function RadarBody({ radar }: { radar: RadarView }) {
             {radar.suggestions.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nothing new outside your library right now.</p>
             ) : (
-              <ul className="grid gap-2">
+              <ul ref={suggestions} className="grid gap-2">
                 {radar.suggestions.map((item) => (
                   <Suggestion key={item.item_key} item={item} />
                 ))}

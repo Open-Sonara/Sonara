@@ -279,6 +279,7 @@ class Taste:
     periods: list[tuple[int, int]] = field(default_factory=list)  # preferred release years (inclusive)
     eras: list[tuple[int, str]] = field(default_factory=list)  # (decade, "listening" | "interest")
     languages: list[str] = field(default_factory=list)  # Last.fm language tags
+    learns: bool = False  # what became of recommendations steers them (``insights/discovery/learning.py``)
     moods: list[str] = field(default_factory=list)  # names of moods the listener plays most
 
     @property
@@ -294,6 +295,19 @@ class Taste:
                 if group and len(out) < n:
                     out.append(group.pop(0))
         return out
+
+    def asked_for(self, section: str, seed: str | None) -> bool:
+        """The person chose what this section is about themselves: an artist they follow, hearted or named, a genre, a
+        period or a language."""
+        if section in ("new_releases", "languages", "original_recordings", "alternative_versions"):
+            return True
+        if section == "because":
+            return any(s.name == seed and s.why in ("interest", "liked_here", "hearted") for s in self.seeds)
+        if section == "trending_genres":
+            return any(chosen and name == seed for name, chosen in self.genres)
+        return section == "favorite_era" and any(
+            why == "interest" and seed == f"{decade}s" for decade, why in self.eras
+        )
 
     def in_period(self, year: int | None) -> bool:
         return year is not None and any(a <= year <= b for a, b in self.periods)
@@ -371,12 +385,13 @@ def taste(db: Session, user: User) -> Taste:
     from sonara.models import Favorite, ListeningEvent, Mood, RecommendationHide, TrackArtist
     from sonara.services.discovery import library_index
     from sonara.services.discovery import profile as profiles
+    from sonara.services.insights.discovery import learning
 
     prefs = preferences(db, user)
     interests = prefs.interests or {}
     index = library_index.load(db)
     profile = profiles.build(db, user, index)
-    out = Taste()
+    out = Taste(learns=learning.on(db, user))
     now = utcnow()
 
     # What they told Discover.
@@ -449,7 +464,8 @@ def taste(db: Session, user: User) -> Taste:
     )
     if wanted:
         names = {r[0]: r[1] for r in db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(wanted)))}
-    out.skipped_artists = {fold(names[a]): 0.3 for a in skipped_ids if a in names}
+    penalty = 0.3 * learning.SKIP if out.learns else 0.3
+    out.skipped_artists = {fold(names[a]): penalty for a in skipped_ids if a in names}
 
     seen: set[str] = set()
     for name in interests.get("artists") or []:
@@ -771,15 +787,23 @@ def generate(db: Session, user: User) -> dict[str, int]:
         best[("discovery_mix", c.recording_id, None)] = DiscoveryCandidate(
             user_id=user.id, recording_id=c.recording_id, section="discovery_mix", score=c.score, reasons=c.reasons,
             providers=c.providers, status=c.status)  # fmt: skip
+    from sonara.services.insights.discovery import learning
+
+    ignored = learning.ignored(db, user)  # empty unless they let what became of recommendations steer them
     per_section: dict[str, int] = defaultdict(int)
+    offered: list[DiscoveryCandidate] = []
     for c in sorted(best.values(), key=lambda c: -c.score):
         limit = 30 if c.section != "because" else 12
+        if c.section in ignored and not t.asked_for(c.section, c.seed):
+            limit = learning.room(limit)
         bucket = c.section + ":" + (c.seed or "")
         if per_section[bucket] >= limit:
             continue
         per_section[bucket] += 1
         db.add(c)
+        offered.append(c)
     db.flush()
+    _remember(db, user, offered)
     from sonara.core.redis import get_redis
 
     try:
@@ -790,6 +814,16 @@ def generate(db: Session, user: User) -> dict[str, int]:
                                                        "seconds": round(time.monotonic() - started, 1)})  # fmt: skip
     return {"candidates": sum(per_section.values()), "sources": len(sources),
             "errors": sum(len(s.errors) for s in sources)}  # fmt: skip
+
+
+def _remember(db: Session, user: User, offered: list[DiscoveryCandidate]) -> None:
+    """What was recommended, for Insights (Phase 43; never fails): by the section it is in and where it came from."""
+    from sonara.services.insights.discovery import offers
+
+    offers.record(db, user, "discover", [
+        offers.Offer(f"x:{c.recording_id}", c.section, f"{c.section}:{c.seed}" if c.section in SEEDED and c.seed else c.section,
+                     tuple(c.providers)) for c in offered if c.status == "new"
+    ])  # fmt: skip
 
 
 def config(db: Session) -> Any:

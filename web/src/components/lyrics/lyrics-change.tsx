@@ -16,6 +16,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { Lyrics, LyricsCandidate, LyricsCandidates } from "@/lib/api/types";
 import { useDeviceWords } from "@/lib/desktop/use-device-words";
+import { sourceHere } from "@/lib/library/play-source";
 import { TRANSCODING_REQUIRED_MESSAGE, isPlayable, toPlayerTrack } from "@/lib/library/track-mapping";
 import {
   KIND_LABELS,
@@ -237,7 +238,7 @@ async function playNow(trackId: string): Promise<boolean> {
   }
   const store = usePlayerStore.getState();
   const hadQueue = store.queue.length > 0;
-  store.playNext(toPlayerTrack(track));
+  store.playNext(toPlayerTrack(track), sourceHere(null));
   if (hadQueue) usePlayerStore.getState().jumpTo(usePlayerStore.getState().index + 1);
   usePlayerStore.getState().play();
   return true;

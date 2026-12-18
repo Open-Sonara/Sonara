@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { HomeSection } from "@/lib/api/types";
 import { tzOffsetMinutes } from "@/lib/discovery/discovery";
+import { useShown } from "@/lib/insights/use-shown";
 import { ScrollRow } from "@/components/ui/scroll-row";
 import { MixCard } from "./mix-card";
 
@@ -43,6 +44,8 @@ export function RefreshRecommendations({ refresh }: { refresh: ReturnType<typeof
 }
 
 function Shelf({ section }: { section: HomeSection }) {
+  // the tracks under the mixes; each mix says for itself that it was on the screen
+  const tracks = useShown("mix", section.tracks.length > 0 ? section.id : null, section.tracks);
   return (
     <section aria-labelledby={`shelf-${section.id}`} className="grid min-w-0 gap-3" data-testid="home-section">
       <div className="grid gap-0.5">
@@ -61,7 +64,9 @@ function Shelf({ section }: { section: HomeSection }) {
         </ScrollRow>
       )}
       {section.tracks.length > 0 && (
-        <TrackList tracks={section.tracks.slice(0, 5)} context={{ type: "mix", id: section.id }} label={`${section.title} tracks`} showArtwork showAlbum numbering="index" selectable={false} />
+        <div ref={tracks} className="min-w-0">
+          <TrackList tracks={section.tracks.slice(0, 5)} context={{ type: "mix", id: section.id }} label={`${section.title} tracks`} showArtwork showAlbum numbering="index" selectable={false} />
+        </div>
       )}
     </section>
   );

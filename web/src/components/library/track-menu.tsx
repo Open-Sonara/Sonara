@@ -24,6 +24,7 @@ import { useLyricsChangeStore } from "@/stores/lyrics-change-store";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { useTrackLiked } from "@/stores/likes-store";
 import type { MenuKit } from "./menu-kit";
+import { usePlaySource } from "./play-source-scope";
 import { ModuleActionItems } from "@/components/modules/module-action-items";
 import { FlowRunItems } from "@/components/flow/run-menu";
 import { useSplitTrack } from "@/components/compilations/use-split-track";
@@ -113,6 +114,7 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
   const liked = useTrackLiked(track.id, track.liked ?? false);
   const toggleLike = useToggleTrackLike();
   const playable = isPlayable(track);
+  const playSource = usePlaySource();
   const { user } = useAuth();
   const canEdit = hasPermission(user, "metadata.edit");
   const openMetadata = useMetadataDialogStore((s) => s.open);
@@ -131,10 +133,10 @@ export function TrackMenuItems({ kit, track, extra, inQueue = false }: { kit: Me
       {/* In the queue, its own menu moves the entry instead of adding another copy. */}
       {!inQueue && (
         <>
-          <kit.Item disabled={!playable} onSelect={() => playNextTracks([track])}>
+          <kit.Item disabled={!playable} onSelect={() => playNextTracks([track], playSource())}>
             <ListStart aria-hidden /> Play next
           </kit.Item>
-          <kit.Item disabled={!playable} onSelect={() => addTracksToQueue([track])}>
+          <kit.Item disabled={!playable} onSelect={() => addTracksToQueue([track], playSource())}>
             <ListEnd aria-hidden /> Add to queue
           </kit.Item>
         </>

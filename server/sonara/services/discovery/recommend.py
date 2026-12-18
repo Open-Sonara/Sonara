@@ -362,8 +362,31 @@ def mood_mixes(
 # --- the daily set, cached ---------------------------------------------------------------------------------------
 
 
-def _cache_key(user: User, day: date, tz_offset: int) -> str:
-    return f"mixes:{user.id}:{day.isoformat()}:{tz_offset}"
+def _cache_key(user: User, day: date, tz_offset: int, learns: bool = False) -> str:
+    # turning "Use this to improve recommendations" on or off shows at once, without rebuilding for anybody else
+    return f"mixes:{user.id}:{day.isoformat()}:{tz_offset}" + (":learned" if learns else "")
+
+
+def _less_room(db: Session, user: User, mixes: list[Mix]) -> list[Mix]:
+    """What the person never chooses from gets half the room (only when they let that steer their recommendations): half
+    of the mixes of a kind there are several of, else half of the tracks."""
+    from sonara.services.insights.discovery import algorithms, learning
+
+    ignored = learning.ignored(db, user)
+    if not ignored:
+        return mixes
+    number = Counter(m.kind for m in mixes)
+    kept: list[Mix] = []
+    so_far: Counter[str] = Counter()
+    for mix in mixes:
+        so_far[mix.kind] += 1
+        if algorithms.key(mix.kind) in ignored:
+            if number[mix.kind] == 1:
+                mix.track_ids = mix.track_ids[: learning.room(len(mix.track_ids))]
+            elif so_far[mix.kind] > learning.room(number[mix.kind]):
+                continue
+        kept.append(mix)
+    return kept
 
 
 def generate(db: Session, user: User, *, tz_offset_minutes: int = 0) -> tuple[bool, list[Mix]]:
@@ -382,14 +405,16 @@ def generate(db: Session, user: User, *, tz_offset_minutes: int = 0) -> tuple[bo
     from sonara.services import hooks
 
     hooks.emit(db, "discovery.requested", {"mixes": len(mixes)}, user_id=user.id)
-    return profile.cold, [m for m in mixes if m.track_ids]
+    return profile.cold, _less_room(db, user, [m for m in mixes if m.track_ids])
 
 
 def collections(
     db: Session, user: User, *, tz_offset_minutes: int = 0, refresh: bool = False
 ) -> tuple[bool, list[Mix]]:
+    from sonara.services.insights.discovery import learning
+
     day = (utcnow() + timedelta(minutes=tz_offset_minutes)).date()
-    key = _cache_key(user, day, tz_offset_minutes)
+    key = _cache_key(user, day, tz_offset_minutes, learning.on(db, user))
     redis = get_redis()
     if not refresh:
         try:
@@ -400,9 +425,18 @@ def collections(
             data = json.loads(cached)
             return bool(data["cold"]), [Mix(**m) for m in data["mixes"]]
     cold, mixes = generate(db, user, tz_offset_minutes=tz_offset_minutes)
+    _remember(db, user, mixes)
     with contextlib.suppress(Exception):  # Redis down: serve uncached
         redis.set(key, json.dumps({"cold": cold, "mixes": [asdict(m) for m in mixes]}), ex=CACHE_TTL)
     return cold, mixes
+
+
+def _remember(db: Session, user: User, mixes: list[Mix]) -> None:
+    """What was recommended, for Insights (Phase 43; never fails)."""
+    from sonara.services.insights.discovery import algorithms, offers
+
+    offers.record(db, user, "mix", [offers.Offer(f"t:{track}", algorithms.key(mix.kind), mix.id)
+                                    for mix in mixes for track in mix.track_ids])  # fmt: skip
 
 
 def hide(db: Session, user: User, entity_type: str, entity_id: uuid.UUID) -> None:

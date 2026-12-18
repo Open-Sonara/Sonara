@@ -883,7 +883,8 @@ export const recommendationsApi = {
 };
 
 export const radioApi = {
-  track: (id: string, exclude: string[] = [], limit = 50) => api.get<{ tracks: ApiTrack[] }>(`/radio/track/${enc(id)}`, { query: { limit, exclude } }),
+  /** `purpose` (Phase 43): `autoplay` goes on after a queue, `related` is a list to look at; Insights tells them apart. */
+  track: (id: string, exclude: string[] = [], limit = 50, purpose?: "autoplay" | "related") => api.get<{ tracks: ApiTrack[] }>(`/radio/track/${enc(id)}`, { query: { limit, exclude, purpose } }),
   artist: (id: string, exclude: string[] = [], limit = 50) => api.get<{ tracks: ApiTrack[] }>(`/radio/artist/${enc(id)}`, { query: { limit, exclude } }),
 };
 

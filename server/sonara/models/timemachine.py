@@ -78,6 +78,7 @@ FORGOTTEN_STATES = ("candidate", "surfaced", "rediscovered", "dismissed")
 MIX_STRATEGIES = (
     "most_played", "most_listened", "historical_favorites", "first_discoveries", "forgotten_favorites",
     "representative", "chronological", "deep_cuts", "artist_journey", "custom", "on_this_day",
+    "top_artists", "forgotten_albums", "past_genres",
 )  # fmt: skip
 MIX_ORIGINS = ("user", "flow", "preset", "on_this_day")
 MIX_REFRESH = ("daily", "weekly", "monthly")

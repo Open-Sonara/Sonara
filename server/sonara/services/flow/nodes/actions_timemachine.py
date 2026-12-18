@@ -91,6 +91,9 @@ STRATEGY_LABELS = {
     "chronological": "Chronological replay",
     "deep_cuts": "Deep cuts",
     "artist_journey": "Artist journey",
+    "top_artists": "Most played artists",
+    "forgotten_albums": "Forgotten albums",
+    "past_genres": "Genres played often then, rarely now",
 }
 MIX_STRATEGIES = tuple(s for s in registry.STRATEGIES if s in STRATEGY_LABELS)
 RANDOM_STRATEGIES = tuple(s for s in MIX_STRATEGIES if s != "artist_journey")  # a random month has no artist

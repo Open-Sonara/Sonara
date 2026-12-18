@@ -7,13 +7,16 @@ import { Artwork } from "@/components/player/artwork";
 import { ScrollRow } from "@/components/ui/scroll-row";
 import { artistsApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
+import { useShown } from "@/lib/insights/use-shown";
+import { relatedArtistHref } from "@/lib/library/play-source";
 
 /** "Fans also like": related artists from the library, with why they're related. */
 export function RelatedArtists({ artistId }: { artistId: string }) {
   const related = useQuery({ queryKey: queryKeys.related(artistId), queryFn: () => artistsApi.related(artistId), staleTime: 5 * 60_000 });
+  const shown = useShown("related", `artist:${artistId}`, related.data);
   if (!related.data || related.data.items.length === 0) return null;
   return (
-    <section aria-labelledby="related-title" className="grid min-w-0 gap-3" data-testid="related-artists">
+    <section ref={shown} aria-labelledby="related-title" className="grid min-w-0 gap-3" data-testid="related-artists">
       <h2 id="related-title" className="text-lg font-semibold tracking-tight">
         Fans also like
       </h2>
@@ -28,7 +31,7 @@ export function RelatedArtists({ artistId }: { artistId: string }) {
               </div>
             )}
             <Link
-              href={`/artists/${artist.id}`}
+              href={relatedArtistHref(artist.id, artistId)}
               className="max-w-full truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             >
               {artist.name}
