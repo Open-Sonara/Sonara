@@ -1,7 +1,8 @@
-"""designs of statistics cards, and cards that were kept (Phase 43, Sonara Insights)
+"""statistics cards and achievements (Phase 43, Sonara Insights)
 
 * ``insights_card_designs``: how somebody's cards look; at most one is the one they use when they choose none.
 * ``insights_cards``: cards as they were when they were made: their content, never a picture.
+* ``insights_achievement_states``: when somebody's achievements were worked out, and what the next time compares with.
 
 Revision ID: 0112
 Revises: 0111
@@ -78,7 +79,23 @@ def upgrade() -> None:
     op.create_index("uq_insights_cards_key", "insights_cards", ["user_id", "job_key"], unique=True,
                     postgresql_where=sa.text("job_key IS NOT NULL"))  # fmt: skip
 
+    op.create_table(
+        "insights_achievement_states",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("full_at", sa.DateTime(timezone=True), nullable=True),
+        _json("data"),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name=op.f("fk_insights_achievement_states_user_id_users"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("user_id", name=op.f("pk_insights_achievement_states")),
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("insights_achievement_states")
     op.drop_table("insights_cards")
     op.drop_table("insights_card_designs")

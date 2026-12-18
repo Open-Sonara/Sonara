@@ -402,6 +402,19 @@ class InsightsAchievement(UUIDPrimaryKey, CreatedAt, Base):
     )
 
 
+class InsightsAchievementState(Base):
+    """When somebody's achievements were worked out (migration 0112): ``checked_at`` last of all, ``full_at`` the last time
+    everything was (null: do it next). ``data``: what the next time compares with (plays until then, imported plays, the
+    most played artist)."""
+
+    __tablename__ = "insights_achievement_states"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    checked_at: Mapped[datetime | None]
+    full_at: Mapped[datetime | None]
+    data: Mapped[dict[str, Any]] = _jsonb()
+
+
 class InsightsLedgerEntry(UUIDPrimaryKey, CreatedAt, Base):
     """Things that happen once (``services/insights/ledger.py``): a notification that was sent, an event that was
     announced. ``user_id`` null: about the server."""

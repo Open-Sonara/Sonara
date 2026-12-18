@@ -60,7 +60,7 @@ from sonara.services.timemachine.counting import LOCAL_DAY_SQL
 from sonara.services.timemachine.exclusions import ExclusionSet
 from sonara.services.timemachine.history import HistoryScope, LeftOut, SourceFilter
 
-__all__ = ["DATASETS", "LEFT_OUT", "MIN_PLAYS", "NOTHING", "OutsideContext", "hiding", "left_out", "scope_for", "state", "still_fine",
+__all__ = ["DATASETS", "LEFT_OUT", "MIN_PLAYS", "NOTHING", "OutsideContext", "digest", "hiding", "left_out", "scope_for", "state", "still_fine",
            "through", "why_not"]  # fmt: skip
 
 MIN_PLAYS = 20  # with fewer, a share or a ranking is a list of what was played
@@ -288,6 +288,15 @@ class OutsideContext(Context):
         return scope_for(
             self.db, self.user, include_imported=self.include_imported, explicit=self.explicit, now=self.now
         )
+
+    @cached_property
+    def known(self) -> tuple[date, date] | None:
+        """The first and last day with a play others may see: "all time" doesn't begin with a hidden one."""
+        bounds = history.first_last(self.db, self.history)
+        if bounds is None:
+            return None
+        played = [d.day for d in history.days(self.db, self.history, *bounds) if d.plays > 0]
+        return (played[0], played[-1]) if played else None
 
 
 # --- what else changes --------------------------------------------------------------------------------------------------

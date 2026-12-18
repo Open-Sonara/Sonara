@@ -49,6 +49,7 @@ def test_down_and_up_again(at_head: None) -> None:
         _run(CARD, user=user, kind="top_tracks", key="run-1")  # a key is the person's own
         _run(CARD, user=user, kind="top_tracks", key=None)
         _run(CARD, user=user, kind="top_tracks", key=None)
+        _run("INSERT INTO insights_achievement_states (user_id) VALUES (:user)", user=user)
     with pytest.raises(IntegrityError):
         _run(DESIGN, user=ana, used=True)
     with pytest.raises(IntegrityError):
@@ -57,12 +58,16 @@ def test_down_and_up_again(at_head: None) -> None:
         _run(CARD, user=ana, kind="devices", key=None)
     _run("DELETE FROM users WHERE id = :id", id=ben)
     assert (_count("insights_card_designs"), _count("insights_cards")) == (2, 3)
+    assert _count("insights_achievement_states") == 1
 
     with get_engine().begin() as conn:
         cfg = alembic_config()
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, BEFORE)
-        left = text("SELECT count(*) FROM pg_tables WHERE tablename LIKE 'insights_card%'")
+        left = text(
+            "SELECT count(*) FROM pg_tables WHERE tablename LIKE 'insights_card%' "
+            "OR tablename = 'insights_achievement_states'"
+        )
         assert conn.execute(left).scalar() == 0
     upgrade_to_head()
     _run(DESIGN, user=ana, used=True)
