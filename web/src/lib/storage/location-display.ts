@@ -33,6 +33,7 @@ const FLAVOR_LABELS: Record<string, string> = {
   r2: "Cloudflare R2",
   b2: "Backblaze B2",
   wasabi: "Wasabi",
+  mega: "MEGA S4",
   minio: "MinIO",
   garage: "Garage",
   gcs: "Google Cloud Storage",

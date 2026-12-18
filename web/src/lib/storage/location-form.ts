@@ -36,7 +36,7 @@ export const URL_EXPIRY_MAX = 604_800;
 
 // --- provider types -----------------------------------------------------------------------------------------------
 
-export const S3_FLAVOR_ORDER = ["aws", "r2", "b2", "wasabi", "minio", "garage", "gcs", "generic"] as const;
+export const S3_FLAVOR_ORDER = ["aws", "r2", "b2", "wasabi", "mega", "minio", "garage", "gcs", "generic"] as const;
 export const LOCAL_FLAVORS: { value: LocalFlavor; label: string; description: string }[] = [
   { value: "disk", label: "A folder on this server", description: "A disk or folder the Sonara containers can reach." },
   { value: "smb", label: "SMB/CIFS share", description: "A Windows or NAS share mounted into the containers." },

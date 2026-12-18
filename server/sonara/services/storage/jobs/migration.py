@@ -387,7 +387,6 @@ def plan(db: Session, job: StorageMigrationJob | StorageReplicationJob, audio_id
     db.flush()
 
 
-GB = 1024**3
 COST_NOTICE = ("Estimated from the prices entered for the locations and this job's size; the provider's bill can "
                "differ.")  # fmt: skip
 
@@ -418,16 +417,18 @@ def estimate_cost(db: Session, destination: StorageLocation, sizes: list[int],
     currency (``per_gb_egress``; none for a server-side copy within one provider). None when the destination has no
     prices. Always an estimate."""
     from sonara.services.storage import costs
+    from sonara.services.storage.pricing import unit_bytes
 
     pricing = dict(destination.pricing or {})
     if not costs.priced(pricing):
         return None
+    gb = unit_bytes(destination.provider.pricing if destination.provider is not None else None)
     kind = destination.provider.kind if destination.provider is not None else None
     total = sum(sizes)
     class_a = sum(_upload_requests(destination, kind, size) for size in sizes)
     class_b = 2 * len(sizes)
     currency = pricing.get("currency")
-    upload = total / GB * _price(pricing, "per_gb_ingress")
+    upload = total / gb * _price(pricing, "per_gb_ingress")
     requests = class_a / 1000 * _price(pricing, "per_1k_class_a") + class_b / 1000 * _price(
         pricing, "per_1k_class_b"
     )
@@ -447,14 +448,15 @@ def estimate_cost(db: Session, destination: StorageLocation, sizes: list[int],
                 f"Downloads from “{source.name}” are priced in {source_currency} and aren't included."
             )
             continue
-        download += counts["bytes"] / GB * _price(dict(source.pricing or {}), "per_gb_egress")
+        source_gb = unit_bytes(source.provider.pricing if source.provider is not None else None)
+        download += counts["bytes"] / source_gb * _price(dict(source.pricing or {}), "per_gb_egress")
     days = pricing.get("minimum_storage_days")
     if isinstance(days, int) and days > 0:
         notes.append(f"Copies deleted within {days} days are charged as if kept that long.")
     return {"currency": currency, "upload": round(upload, 6), "download": round(download, 6),
             "requests": round(requests, 6), "requests_class_a": class_a, "requests_class_b": class_b,
             "one_time": round(upload + download + requests, 6),
-            "storage_per_month": round(total / GB * _price(pricing, "per_gb_month"), 6),
+            "storage_per_month": round(total / gb * _price(pricing, "per_gb_month"), 6),
             "estimated": True, "notice": COST_NOTICE, "notes": notes}  # fmt: skip
 
 

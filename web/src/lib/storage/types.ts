@@ -5,7 +5,7 @@
 import type { ISODateTime, UUID } from "@/lib/api/types";
 
 export type StorageKind = "local" | "s3" | "module";
-export type S3Flavor = "aws" | "r2" | "b2" | "wasabi" | "minio" | "garage" | "gcs" | "generic";
+export type S3Flavor = "aws" | "r2" | "b2" | "wasabi" | "mega" | "minio" | "garage" | "gcs" | "generic";
 export type LocalFlavor = "disk" | "smb" | "nfs";
 export type AddressingStyle = "auto" | "path" | "virtual";
 export type LocationPurpose = "library" | "general";
