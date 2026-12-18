@@ -327,16 +327,24 @@ def utilization_page(ctx: Context) -> dict[str, Any]:
     return page
 
 
+_TOO_FEW = f"Fewer than {utilization.FEWEST} of them: a number could tell what one person plays."
+_ROUNDED = "Rounded to steps of 5 %, so that they don't tell what one person plays."
+
+
 def _use(found: Mapping[str, Any], *, own: bool = True) -> list[dict[str, Any]]:
     """``own`` false: what anybody plays, where nothing opens a list."""
     tracks, albums, artists, large = (found[k] for k in ("tracks", "albums", "artists", "large_files"))
     total = tracks["total"]
 
+    basis = "measured" if own else "estimated"  # what anybody plays is rounded
+
     def figure(
-        key: str, label: str, value: int, of: int, check: str | None = None, **more: Any
+        key: str, label: str, value: int | None, of: int, check: str | None = None, **more: Any
     ) -> dict[str, Any]:
         term = more.pop("definition", None)
-        return _figure(key, label, value, of=of, check=check if own else None,
+        if value is None:
+            more["note"] = _TOO_FEW
+        return _figure(key, label, value, of=of, check=check if own else None, basis=basis,
                        definition=term if own else "used_by_anybody", **more)  # fmt: skip
 
     days = checks.NEW_DAYS
@@ -346,7 +354,8 @@ def _use(found: Mapping[str, Any], *, own: bool = True) -> list[dict[str, Any]]:
         figure("never_played", "Never played", tracks["never_played"], total, "never_played"),
         figure("albums_opened", "Albums opened", albums["opened"], albums["total"], definition="albums_opened"),
         figure("albums_in_full", "Albums heard in full", albums["in_full"], albums["total"]),
-        figure("artists_never_heard", "Artists never heard", artists["total"] - artists["heard"], artists["total"],
+        figure("artists_never_heard", "Artists never heard",
+               None if artists["heard"] is None else artists["total"] - artists["heard"], artists["total"],
                "artists_never_played", definition="artists_heard"),
         figure("new_never_played", f"Added in the last {days} days, never played", tracks["new_never_played"],
                tracks["new"], "new_never_played"),
@@ -357,10 +366,10 @@ def _use(found: Mapping[str, Any], *, own: bool = True) -> list[dict[str, Any]]:
         figure("large_rarely_played", "Large files rarely played", large["rarely_played"], large["total"],
                "large_rarely_played", note=f"At least {checks.LARGE_BYTES // 1024**2} MB, played twice at most, and here "
                f"for more than {days} days."),
-        _figure("large_rarely_played_bytes", "Size of these files", large["bytes"], "bytes",
-                check="large_rarely_played" if own else None),
-        _figure("played_duration_ms", "Length of what is played", found["duration_ms"]["played"], "ms",
-                of=found["duration_ms"]["total"]),
+        _figure("large_rarely_played_bytes", "Size of these files", large["bytes"], "bytes", basis=basis,
+                check="large_rarely_played" if own else None, note=None if large["bytes"] is not None else _TOO_FEW),
+        _figure("played_duration_ms", "Length of what is played", found["duration_ms"]["played"], "ms", basis=basis,
+                of=found["duration_ms"]["total"], note=None if found["duration_ms"]["played"] is not None else _TOO_FEW),
     ]  # fmt: skip
 
 
@@ -381,7 +390,8 @@ def _conversion(found: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "total": found["total"], "played": found["played"], "median_wait_s": found["median_wait_s"],
         "definition": "conversion",
-        "within": [{**w, "share": round(100 * w["played"] / w["of"], 1) if w["of"] else None} for w in found["within"]],
+        "within": [{**w, "share": round(100 * w["played"] / w["of"], 1) if w["of"] and w["played"] is not None else None}
+                   for w in found["within"]],
     }  # fmt: skip
 
 
@@ -397,7 +407,9 @@ def utilization_server(ctx: Context) -> dict[str, Any]:
         **page, "enough": enough, "people": found.get("people"), "minimum_people": least,
         "message": page["message"] or (None if enough else message),
         "figures": _use(found, own=False) if enough else [],
-        "downloads": {**_conversion(found["downloads"]), "definition": "used_by_anybody"} if enough else None,
+        "rounding": _ROUNDED if enough else None,
+        "downloads": {**_conversion(found["downloads"]), "definition": "used_by_anybody"}
+        if enough and found["downloads"] else None,
     }  # fmt: skip
 
 

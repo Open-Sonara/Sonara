@@ -262,6 +262,7 @@ class LibraryUtilizationServerOut(_Counted):
     enough: bool
     people: int | None
     minimum_people: int
+    rounding: str | None
     figures: list[LibraryFigure]
     downloads: LibraryConversion | None
 

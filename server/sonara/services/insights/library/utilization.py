@@ -4,7 +4,8 @@
 * :func:`everybody`: for holders of ``library.manage``, counted by the daily job: how much of the library anybody plays, as
   numbers without names, lists or a way to open them. Left out are people who turned their listening history or Insights
   off, and every play of a private session. With fewer than :data:`MIN_PEOPLE` listeners there is no number at all: with two,
-  whoever asks could take their own plays off and be left with the other person's.
+  whoever asks could take their own plays off and be left with the other person's. Every number is rounded before it is kept:
+  exact ones from before and after somebody opts out would tell how much only they play.
 
 Nothing here deletes or suggests deleting anything. Suggestions are lists of tracks to play, made by the checks of the group
 ``suggestions``, which leave out what somebody hid and the versions they don't want suggested.
@@ -44,9 +45,10 @@ from sonara.services.insights.library.checks import (
 from sonara.services.insights.registry import Definition
 from sonara.services.timemachine import counting
 
-__all__ = ["CONVERSION_DAYS", "MIN_PEOPLE", "SUGGESTIONS", "elsewhere", "everybody", "own"]
+__all__ = ["CONVERSION_DAYS", "FEWEST", "MIN_PEOPLE", "SUGGESTIONS", "elsewhere", "everybody", "own"]
 
 MIN_PEOPLE = 3
+FEWEST = 20  # of fewer things a rounded number says nothing, and an exact one too much
 CONVERSION_DAYS = (1, 7, 30)
 MISSING_SHOWN = 6
 SUGGESTIONS = tuple(c.key for c in checks.CHECKS.values() if c.group == "suggestions")
@@ -67,7 +69,8 @@ registry.define(
                group="library"),
     Definition("used_by_anybody", "Played by anybody", "count",
                "Tracks at least one person on this server played. People who turned their listening history or Insights off "
-               f"aren't counted, private sessions neither, and it takes {MIN_PEOPLE} people for a number.",
+               f"aren't counted, private sessions neither, and it takes {MIN_PEOPLE} people for a number. Numbers are rounded "
+               "to steps of 5 %, so that they don't tell what one person plays.",
                group="library"),
 )  # fmt: skip
 
@@ -260,10 +263,56 @@ def _leaves_imports_out(db: Session, user_id: uuid.UUID) -> bool:
     return not prefs.includes("statistics") or bool(prefs.excluded_source_ids)
 
 
-def everybody(reader: Reader) -> dict[str, Any]:
-    """``{"people": …, "enough": …}`` and, with enough people, what they use together."""
+def _exactly(reader: Reader) -> dict[str, Any]:
+    """What people who may be counted use together. Never shown or kept like this: :func:`everybody`."""
     who = _Anybody(reader.db)
     if len(who.people) < MIN_PEOPLE:
         return {"enough": False}
     return {"enough": True, "people": len(who.people), **_used(reader, who.plays),
             "downloads": _downloads(reader, anybody=who)}  # fmt: skip
+
+
+def about(value: float, of: float) -> int | None:
+    """``value`` in steps of a twentieth of what it is part of, and of at least five; None with too few for that."""
+    if of < FEWEST:
+        return None
+    step = max(5.0, of / 20)
+    return round(min(of, round(value / step) * step))
+
+
+def roughly(value: float) -> int:
+    """Two digits that count: 1,234 is 1,200."""
+    return int(float(f"{value:.1e}"))
+
+
+def everybody(reader: Reader) -> dict[str, Any]:
+    """``{"people": …, "enough": …}`` and, with enough people, what they use together, rounded."""
+    found = _exactly(reader)
+    if not found["enough"]:
+        return found
+    tracks, albums, artists = found["tracks"], found["albums"], found["artists"]
+    length, large, got = found["duration_ms"], found["large_files"], found["downloads"]
+    total = tracks["total"]
+    played = about(tracks["played"], total)
+    return {
+        "enough": True,
+        "people": found["people"],
+        "tracks": {
+            "total": total, "played": played, "never_played": None if played is None else total - played,
+            "frequently_played": about(tracks["frequently_played"], total),
+            "rarely_played": about(tracks["rarely_played"], total),
+            "new": tracks["new"], "new_never_played": about(tracks["new_never_played"], tracks["new"]),
+        },
+        "duration_ms": {"total": length["total"],
+                        "played": None if played is None else about(length["played"], length["total"])},
+        "albums": {"total": albums["total"], "opened": about(albums["opened"], albums["total"]),
+                   "in_full": about(albums["in_full"], albums["total"])},
+        "artists": {"total": artists["total"], "heard": about(artists["heard"], artists["total"])},
+        "large_files": {"total": large["total"], "rarely_played": about(large["rarely_played"], large["total"]),
+                        "bytes": None if large["total"] < FEWEST else roughly(large["bytes"])},
+        "downloads": None if got["total"] < FEWEST else {
+            "total": about(got["total"], got["total"] * 1.05), "played": about(got["played"], got["total"]),
+            "within": [{"days": w["days"], "of": about(w["of"], got["total"]),
+                        "played": None if w["of"] < FEWEST else about(w["played"], w["of"])} for w in got["within"]],
+            "median_wait_s": None if got["median_wait_s"] is None else roughly(got["median_wait_s"])},
+    }  # fmt: skip

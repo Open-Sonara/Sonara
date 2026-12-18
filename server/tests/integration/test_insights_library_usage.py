@@ -43,7 +43,8 @@ def _own(db: Session, user: User) -> dict[str, Any]:
 
 
 def _everybody(db: Session) -> dict[str, Any]:
-    return utilization.everybody(Reader(db, now=NOW))
+    """Before rounding, to check what is counted."""
+    return utilization._exactly(Reader(db, now=NOW))
 
 
 def _suggested(found: dict[str, Any]) -> dict[str, int]:
@@ -206,6 +207,36 @@ def test_private_sessions_stay_out(db: Session, library: h.Library) -> None:
     h.listen(db, dan, Listen(library["Gamma 1"], LATELY))
     found = _everybody(db)
     assert found["people"] == 4 and found["tracks"]["played"] == 5
+
+
+def test_the_numbers_of_anybody_are_rounded(
+    db: Session, library: h.Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever writes them down before and after Dan opts out can't tell from them how much only Dan plays."""
+    *_, dan = _people(db, library, "ana", "ben", "cleo", "dan")
+    reader = Reader(db, now=NOW)
+    kept = utilization.everybody(reader)
+    assert kept["people"] == 4 and kept["tracks"]["total"] == 12
+    assert (
+        kept["tracks"]["played"] is None and kept["downloads"] is None
+    )  # 12 tracks: too few for a rounded number
+    monkeypatch.setattr(utilization, "FEWEST", 10)
+    before = utilization.everybody(reader)
+    h.set_preferences(db, dan, enabled=False)
+    db.commit()
+    after = utilization.everybody(reader)
+    assert _everybody(db)["tracks"]["played"] == 4  # one less than with Dan
+    assert before["tracks"] == after["tracks"] and before["tracks"]["played"] == 5
+    assert before["tracks"]["never_played"] == 7
+
+
+@pytest.mark.parametrize(
+    ("value", "of", "shown"),
+    [(0, 1000, 0), (24, 1000, 0), (26, 1000, 50), (512, 1000, 500), (1000, 1000, 1000), (19, 24, 20), (24, 24, 24),
+     (3, 19, None), (0, 0, None)],
+)  # fmt: skip
+def test_about(value: int, of: int, shown: int | None) -> None:
+    assert utilization.about(value, of) == shown
 
 
 def test_two_people_and_one_who_only_played_in_private_are_two(db: Session, library: h.Library) -> None:

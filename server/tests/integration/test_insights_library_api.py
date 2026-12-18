@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import InsightsJob, Track, TrackSource, User
-from sonara.services.insights.library import checks, snapshots
+from sonara.services.insights.library import checks, snapshots, utilization
 from tests import insights_helpers as h
 from tests import insights_library_helpers as lib
 from tests.helpers import ApiClient, complete_setup, login
@@ -345,12 +345,17 @@ def test_nobody_sees_what_somebody_else_plays(home: Home) -> None:
     assert server["downloads"] is None and "Fewer than 3 people" in server["message"]
 
 
-def test_what_anybody_plays_is_numbers_without_lists(home: Home, db: Session) -> None:
+def test_what_anybody_plays_is_rounded_numbers_without_lists(
+    home: Home, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lib.played(db, home.users["kid"], {"k": (home.library["Alpha 1"], 1, utcnow())})
+    monkeypatch.setattr(utilization, "FEWEST", 10)  # the library has 12 tracks
     server = _ok(home.admin.get(f"{LIBRARY}/utilization/server"))
-    assert server["enough"] and server["people"] == 3
+    assert server["enough"] and server["people"] == 3 and "5 %" in server["rounding"]
     figures = _figures(server)
-    assert figures["played"]["value"] == 4 and figures["never_played"]["value"] == 8
+    assert figures["played"]["value"] == 5 and figures["never_played"]["value"] == 7  # exactly 4 and 8
+    assert figures["played"]["basis"] == "estimated"
+    assert figures["albums_opened"]["value"] is None and "one person" in figures["albums_opened"]["note"]
     assert all(f["check"] is None and f["definition"] in ("used_by_anybody", None) for f in figures.values())
     assert "got_never_played" not in figures and "suggestions" not in server
 
