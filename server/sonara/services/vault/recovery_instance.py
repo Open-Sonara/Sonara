@@ -1054,13 +1054,14 @@ def _time(value: Any) -> datetime | None:
 
 
 def _revoke(db: Any, *, keep: bool) -> dict[str, int]:
-    """Credentials a restore must not bring back (VG37): sessions, unused invitations and Blends' invitations and guest
-    links always; API keys, Subsonic app passwords, widget tokens, calendar feeds and Flow webhook tokens unless ``keep``."""
+    """Credentials a restore must not bring back (VG37): sessions, unused invitations, Blends' invitations and guest
+    links, and links to statistics always (one that was taken back since the backup would work again); API keys, Subsonic app passwords, widget tokens, calendar feeds and Flow webhook tokens unless ``keep``."""
     from sqlalchemy import update
 
     from sonara.models import ApiKey, AuthSession, FlowTrigger, Invite, SubsonicCredential, WidgetToken
     from sonara.models.watch import WatchCalendarFeed
     from sonara.services.blend import vault as blend_vault
+    from sonara.services.insights import links as insights_links
 
     now = utcnow()
 
@@ -1070,6 +1071,7 @@ def _revoke(db: Any, *, keep: bool) -> dict[str, int]:
 
     counts = {"sessions": revoke(AuthSession), "invitations": revoke(Invite, Invite.used_at.is_(None))}
     counts |= blend_vault.revoke_links(db, now=now)
+    counts["insights_links"] = insights_links.revoke_all(db)
     if not keep:
         counts["api_keys"] = revoke(ApiKey)
         counts["subsonic_app_passwords"] = revoke(SubsonicCredential)

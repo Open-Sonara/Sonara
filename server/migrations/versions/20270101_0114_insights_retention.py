@@ -9,7 +9,7 @@
 * ``insights_checks``: the last result of each check of the listening data.
 
 Revision ID: 0114
-Revises: 0111
+Revises: 0112
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0114"
-down_revision: str | None = "0111"
+down_revision: str | None = "0112"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

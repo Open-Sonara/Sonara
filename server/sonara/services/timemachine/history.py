@@ -73,6 +73,7 @@ __all__ = [
     "EventRow",
     "Group",
     "HistoryScope",
+    "LeftOut",
     "MonthRow",
     "Only",
     "Ranked",
@@ -212,6 +213,31 @@ class SourceFilter:
 
 
 @dataclass(frozen=True)
+class LeftOut:
+    """Plays that are left out one by one, whatever they are of: what other people see (Phase 43,
+    ``services/insights/outside.py``) has none of private sessions, none started from ``playlists`` and none of recordings
+    that aren't in the library. No rollup tells them apart, so whoever makes such a scope puts the months that hold one
+    into ``HistoryScope.dirty``: those are read from the plays. ``key`` names all of it (and the scope's exclusions) in
+    cache keys.
+
+    Plays that are only left as sums (``sealing.py``) can't be told apart any more: of those, a day with a private session
+    is left out whole, and with ``playlists`` a day with plays started from any (:func:`_sealed_unknown`)."""
+
+    key: str
+    playlists: frozenset[uuid.UUID] = frozenset()
+
+    def sql(self) -> tuple[str, dict[str, Any]]:
+        out = (" AND le.track_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM private_sessions ps"
+               " WHERE ps.user_id = le.user_id AND ps.started_at <= le.started_at AND ps.ends_at > le.started_at)")  # fmt: skip
+        if not self.playlists:
+            return out, {}
+        out += (" AND NOT (coalesce(le.context_type, '') = 'playlist' AND coalesce(le.context_id = ANY(:lo_lists), false))"
+                " AND NOT (coalesce(le.source_kind, '') = 'playlist' AND coalesce(le.source_ref = ANY(:lo_refs), false))")  # fmt: skip
+        ids = sorted(self.playlists, key=str)
+        return out, {"lo_lists": ids, "lo_refs": [str(i) for i in ids]}
+
+
+@dataclass(frozen=True)
 class HistoryScope:
     """What one person's reads see (see the module docstring). ``today`` is their local date; ``imported`` names the
     imported-history scope; ``session_gap_min`` and ``sessions_through`` say which sessions are stored."""
@@ -230,6 +256,7 @@ class HistoryScope:
     session_gap_min: int | None = None
     sessions_through: date | None = None
     sealed_before: date | None = None  # single plays of the days before aren't kept (``sealing.py``)
+    left_out: LeftOut | None = None
 
     def day_rollup(self, month: date) -> bool:
         """Whether ``month``'s day rollups can be read (range exclusions are applied per day)."""
@@ -251,9 +278,10 @@ class HistoryScope:
         through = self.complete_through.isoformat() if self.complete_through is not None else "-"
         dirty = (hashlib.sha256(",".join(sorted(m.isoformat() for m in self.dirty)).encode()).hexdigest()[:16]
                  if self.dirty else "-")  # fmt: skip
+        left_out = f":{self.left_out.key}" if self.left_out is not None else ""
         return (
             f"{self.user_id}:{self.tz}:{self.data_version}:{registry.ALGORITHM_VERSIONS['aggregate']}:"
-            f"{through}:{dirty}"
+            f"{through}:{dirty}{left_out}"
         )
 
 
@@ -510,11 +538,16 @@ def _range_sql(sc: HistoryScope, column: str, prefix: str) -> tuple[str, dict[st
 
 
 def raw_filters(sc: HistoryScope, *, recordings: bool = True) -> tuple[str, dict[str, Any]]:
-    """Sources, excluded date ranges and (with ``recordings``) excluded tracks and reference recordings."""
+    """Sources, excluded date ranges, single plays left out and (with ``recordings``) excluded tracks and reference
+    recordings."""
     sql, params = sc.sources.raw_sql()
     ranges, more = _range_sql(sc, LOCAL_DAY_SQL, "rx")
     sql += ranges
     params.update(more)
+    if sc.left_out is not None:
+        left_out, more = sc.left_out.sql()
+        sql += left_out
+        params.update(more)
     if recordings and sc.exclusions.track_ids:
         sql += " AND (le.track_id IS NULL OR NOT (le.track_id = ANY(:ex_tracks)))"
         params["ex_tracks"] = list(sc.exclusions.track_ids)
@@ -632,31 +665,64 @@ def _sealed_grouped(
         return []
     edge = sc.sealed_before - timedelta(days=1)
     spans = [(a, min(b, edge)) for a, b in spans if a <= edge]
+    if spans and sc.left_out is not None:
+        spans = _without(spans, _sealed_unknown(db, sc, edge))
     if not spans:
         return []
     excluded = sc.exclusions.recording_keys if sc.exclusions.recordings else None
     by_hour = bool(only.dimensions) or not set(by) <= _BY_DAY
-    if detail or only.keys is not None or (excluded and not by_hour):
+    if detail or only.keys is not None or ((excluded or sc.left_out is not None) and not by_hour):
         return _sealed_recordings(db, sc, spans, by=by, only=only, played_on=played_on)
-    lost: list[date] = []
+    lost: set[date] = set()
     if excluded:
-        lost = [
-            day
-            for day in db.scalars(
+        lost.update(
+            db.scalars(
                 text("""SELECT DISTINCT m.month + (d::int - 1)
 FROM timemachine_months m CROSS JOIN LATERAL jsonb_object_keys(m.by_day) d
 WHERE m.user_id = :user_id AND m.sealed AND m.recording_key = ANY(:keys)"""),
                 {"user_id": sc.user_id, "keys": sorted(excluded)},
             )
-            if any(a <= day <= b for a, b in spans)
-        ]
-    rows = _hour_rollups(db, sc, spans, (*by, "source_key"), only, sealed=True, without=lost)
+        )
+    if sc.left_out is not None:  # (none of recordings that aren't in the library)
+        lost.update(db.scalars(text("SELECT DISTINCT day FROM timemachine_days "
+                                    "WHERE user_id = :user_id AND sealed AND unmatched > 0"), {"user_id": sc.user_id}))  # fmt: skip
+    lost = {day for day in lost if any(a <= day <= b for a, b in spans)}
+    rows = _hour_rollups(db, sc, spans, (*by, "source_key"), only, sealed=True, without=sorted(lost))
     out = [
         _RawGroup(key[:-1], key[-1], None, None, None, None, None, None, counts, None, None)
         for key, counts in rows
     ]
     if lost:
         out += _sealed_recordings(db, sc, merge_spans((d, d) for d in lost), by=by, only=only)
+    return out
+
+
+def _sealed_unknown(db: Session, sc: HistoryScope, edge: date) -> set[date]:
+    """The days up to ``edge`` whose sealed plays may be some that ``sc.left_out`` leaves out, without saying which."""
+    assert sc.left_out is not None
+    zone = ZoneInfo(sc.tz)
+    days: set[date] = set()
+    for start, stop in db.execute(text("SELECT started_at, ends_at FROM private_sessions WHERE user_id = :user_id"),
+                                  {"user_id": sc.user_id}):  # fmt: skip
+        day, last = start.astimezone(zone).date(), min(stop.astimezone(zone).date(), edge)
+        while day <= last:
+            days.add(day)
+            day += timedelta(days=1)
+    if sc.left_out.playlists:
+        days.update(db.scalars(text("SELECT DISTINCT day FROM listening_hours WHERE user_id = :user_id AND sealed "
+                                    "AND (context_type = 'playlist' OR source_kind = 'playlist')"), {"user_id": sc.user_id}))  # fmt: skip
+    return days
+
+
+def _without(spans: Sequence[tuple[date, date]], days: Collection[date]) -> list[tuple[date, date]]:
+    out = []
+    for a, b in spans:
+        for day in sorted(d for d in days if a <= d <= b):
+            if a < day:
+                out.append((a, day - timedelta(days=1)))
+            a = day + timedelta(days=1)
+        if a <= b:
+            out.append((a, b))
     return out
 
 
@@ -669,6 +735,8 @@ def _sealed_recordings(db: Session, sc: HistoryScope, spans: Sequence[tuple[date
     if sc.exclusions.recording_keys:
         where += " AND NOT (m.recording_key = ANY(:ex_keys))"
         params["ex_keys"] = sorted(sc.exclusions.recording_keys)
+    if sc.left_out is not None:
+        where += " AND m.track_id IS NOT NULL"
     if only.keys is not None:
         where += " AND m.recording_key = ANY(:only_keys)"
         params["only_keys"] = list(only.keys)

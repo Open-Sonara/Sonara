@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, inspect, select
@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session
 
 from sonara.models import (
     InsightsAchievement,
+    InsightsAchievementState,
+    InsightsCard,
+    InsightsCardDesign,
     InsightsCheck,
     InsightsDashboard,
     InsightsExport,
@@ -34,6 +37,7 @@ from sonara.models import (
     TrackVideoLink,
     User,
     VideoPlay,
+    WidgetToken,
 )
 from sonara.services.insights import exports
 
@@ -44,18 +48,24 @@ FROM_PLAYS: dict[str, Any] = {
     "links": InsightsLink,
     "quizzes": RewindQuiz,
     "timemachine_shares": TimeMachineShare,
+    "cards": InsightsCard,
     "achievements": InsightsAchievement,
     "ledger": InsightsLedgerEntry,
     "video_plays": VideoPlay,
     "preference_changes": PreferenceChange,
     "scrobbles": ScrobbleItem,
 }
-BUILT = (InsightsDashboard, InsightsReport, InsightsFilter)
+BUILT = (InsightsDashboard, InsightsReport, InsightsFilter, InsightsCardDesign)
 
 
 def made_from_plays(db: Session, user: User, other: User, song: Track, at: datetime) -> dict[str, uuid.UUID]:
     """One of each thing in :data:`FROM_PLAYS`, made at ``at`` about plays of ``song``. ``other`` is who was shared with."""
     when = {"created_at": at}
+    first, last = (at - timedelta(days=15)).date().isoformat(), at.date().isoformat()
+    counted = {"first": first, "last": last, "plays": 1}
+    answer = {"id": "a", "type": "stat", "title": "Plays", "state": "ready", "query": {"dataset": "history_days"},
+              "result": {"period": {"from": first, "to": last}, "comparison": None, "totals": {"plays": 1}},
+              "module": None, "error": None}  # fmt: skip
     export = InsightsExport(
         user_id=user.id, kind="query", format="csv", status="ready", filename="a.csv", **when
     )
@@ -66,16 +76,19 @@ def made_from_plays(db: Session, user: User, other: User, song: Track, at: datet
     db.flush()
     made: dict[str, Any] = {
         "report_runs": InsightsReportRun(user_id=user.id, title="May", status="ready", calculation_version=1,
-                                         data={"plays": 1}, **when),
+                                         data={"answers": [answer]}, **when),
         "exports": export,
-        "shares": InsightsShare(user_id=user.id, kind="report", title="May", data={"plays": 1}, role="member", **when),
-        "links": InsightsLink(user_id=user.id, kind="report", token_hash=secrets.token_bytes(32), snapshot={"plays": 1},
+        "shares": InsightsShare(user_id=user.id, kind="report", title="May", data=counted, role="member", **when),
+        "links": InsightsLink(user_id=user.id, kind="report", token_hash=secrets.token_bytes(32), snapshot=counted,
                               **when),
         "quizzes": RewindQuiz(user_id=user.id, difficulty="easy", questions=[{"q": "Which of these?"}], **when),
         "timemachine_shares": TimeMachineShare(user_id=user.id, subject_kind="comparison", recipient_user_id=other.id,
                                                snapshot={"plays": 1}, title="May", **when),
-        "achievements": InsightsAchievement(user_id=user.id, key="plays_100", reached_on=at.date(), **when),
-        "ledger": InsightsLedgerEntry(user_id=user.id, kind="milestone", subject_key="plays_100", **when),
+        "cards": InsightsCard(user_id=user.id, kind="top_artists", title="May", data={"content": counted},
+                              first_day=date.fromisoformat(first), last_day=date.fromisoformat(last), **when),
+        "achievements": InsightsAchievement(user_id=user.id, key="favorite_again", subject_key=str(song.id),
+                                            reached_on=(at - timedelta(days=5)).date(), **when),
+        "ledger": InsightsLedgerEntry(user_id=user.id, kind="achievement", subject_key=f"favorite_again:{song.id}", **when),
         "preference_changes": PreferenceChange(user_id=user.id, kind="liked", entity_type="track", entity_id=song.id,
                                                track_id=song.id, occurred_at=at),
         "scrobbles": ScrobbleItem(account_id=account.id, kind="play", event_id=uuid.uuid4().hex, track_id=song.id,
@@ -97,6 +110,10 @@ def built(db: Session, user: User) -> None:
         InsightsDashboard(user_id=user.id, name="Mine"),
         InsightsReport(user_id=user.id, name="Every month"),
         InsightsFilter(user_id=user.id, name="Only jazz", dataset="history", tree={"all": []}),
+        InsightsCardDesign(user_id=user.id, name="Dark"),
+        InsightsAchievementState(user_id=user.id, data={"favorite_artist": "x"}),
+        WidgetToken(user_id=user.id, kind="insights_card", name="Blog", prefix="ins_1", token_hash=secrets.token_bytes(32)),
+        WidgetToken(user_id=user.id, kind="now_playing", name="Blog", prefix="np_1", token_hash=secrets.token_bytes(32)),
         InsightsProfile(user_id=user.id, visibility="public", config={"top_artists": True}),
         InsightsCheck(user_id=user.id, check_key="sums", found=1),
         InsightsJob(user_id=user.id, kind="query", status="completed", result={"rows": 3}),

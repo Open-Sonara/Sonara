@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sonara.core.timeutil import utcnow
 from sonara.models import InsightsExtensionResult, InsightsJob, LibrarySnapshot, Track, User
 from sonara.services import privacy as data_privacy
-from sonara.services.insights import jobs, privacy, query
+from sonara.services.insights import privacy, query, registry
 from sonara.services.insights.library import snapshots, utilization
 from sonara.services.insights.selection import Selection
 from sonara.services.vault import deletions
@@ -159,6 +159,14 @@ def _stored(db: Session) -> dict[str, Any] | None:
     return (row.data or {}).get("utilization") if row is not None else None
 
 
+def _counting(db: Session) -> bool:
+    """Whether the library is being counted, or about to be."""
+    waits = select(InsightsJob.id).where(
+        InsightsJob.kind == "snapshot", InsightsJob.status.in_(registry.ACTIVE_JOB_STATUSES)
+    )
+    return db.scalar(waits.limit(1)) is not None
+
+
 def _count(db: Session, dispatched: Queue) -> None:
     snapshots.start(db)
     db.commit()
@@ -171,7 +179,7 @@ def test_what_anybody_plays_is_counted_again(db: Session, dispatched: Queue, fou
     assert before is not None and before["people"] == 4
     data_privacy.delete_history(db, four["dan"])
     db.commit()
-    assert h.run_jobs_inline(dispatched) == ["completed"]  # nobody has to ask for it
+    assert set(h.run_jobs_inline(dispatched)) == {"completed"}  # nobody has to ask for it
     after = _stored(db)
     assert after is not None and after["people"] == 3
     assert after["tracks"]["played"] < before["tracks"]["played"]
@@ -245,7 +253,7 @@ def test_while_insights_is_off_the_stored_numbers_go(
     h.set_settings(db, enabled=False)
     data_privacy.delete_history(db, four["dan"])
     db.commit()
-    assert _stored(db) is None and not [name for name, _ in dispatched if name == jobs.TASK]
+    assert _stored(db) is None and not _counting(db)
     h.set_settings(db, enabled=True)
     assert snapshots._daily(db, utcnow()) == 1  # counted again as soon as it is on
 
@@ -254,4 +262,4 @@ def test_deleting_nothing_counts_nothing(db: Session, dispatched: Queue, four: d
     nobody = h.make_user(db, "eve")
     data_privacy.delete_history(db, nobody)
     db.commit()
-    assert not [name for name, _ in dispatched if name == jobs.TASK]
+    assert not _counting(db)

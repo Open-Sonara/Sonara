@@ -14,7 +14,7 @@ from sonara.db.migrations import alembic_config, upgrade_to_head
 from sonara.db.session import get_engine
 
 pytestmark = pytest.mark.integration
-BEFORE = "0111"
+BEFORE = "0112"
 DAY = ("INSERT INTO timemachine_days (user_id, day, source_key, first_at, last_at, plays{more}) "
        "VALUES (:user, '2025-03-03', 'native', now(), now(), :plays{values})")  # fmt: skip
 

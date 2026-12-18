@@ -18,6 +18,7 @@ after a restore (``vault/deletions.py``).
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
@@ -26,7 +27,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete as delete_rows
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict
@@ -36,6 +37,9 @@ from sonara.models import (
     BlendMember,
     ImportedPlayStatistic,
     InsightsAchievement,
+    InsightsAchievementState,
+    InsightsCard,
+    InsightsCardDesign,
     InsightsDashboard,
     InsightsExport,
     InsightsExtensionResult,
@@ -54,6 +58,7 @@ from sonara.models import (
     User,
     UserPreferences,
     UserTrackStatistics,
+    WidgetToken,
 )
 from sonara.services.insights import config
 from sonara.services.insights.selection import MAX_IDS, Chosen, Selection, resolve
@@ -76,6 +81,7 @@ __all__ = [
     "preview_analytics",
 ]
 
+_IDS = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CONFIRM = "More plays would go now than the preview said. Look at it again."
 
 
@@ -446,14 +452,30 @@ def _after(db: Session, gone: Gone) -> None:
     if gone.events or gone.totals:
         snapshots.plays_deleted(db)  # what the library's numbers say anybody plays
     jobs.forget(db, gone.user_id)
-    claims = [InsightsLedgerEntry.user_id == gone.user_id]
-    if gone.since is not None:
-        claims.append(InsightsLedgerEntry.created_at >= gone.since)
-    if gone.before is not None:
-        claims.append(InsightsLedgerEntry.created_at <= gone.before)
     if not gone.nothing:
-        count_or_delete(db, InsightsLedgerEntry, *claims, dry_run=False)
+        _announced(db, gone)
     engine.forget(gone.user_id)
+
+
+TOLD_WITHIN = timedelta(days=2)  # what a play reached is announced by then
+
+
+def _announced(db: Session, gone: Gone) -> None:
+    """What was announced of deleted plays is forgotten: of a time, all that was announced of it; else what names the
+    chosen music. The rest stays, or it would be announced a second time when it is worked out again."""
+    c, model = gone.chosen, InsightsLedgerEntry
+    mine = [model.user_id == gone.user_id]
+    if gone.before is not None:
+        mine.append(model.created_at <= gone.before)
+    if c.only_time:
+        mine += [model.created_at >= c.since] if c.since is not None else []
+        mine += [model.created_at <= c.until + TOLD_WITHIN] if c.until is not None else []
+        count_or_delete(db, model, *mine, dry_run=False)
+        return
+    named = {str(i) for i in (*gone.tracks, *c.track_ids, *c.artists, *c.albums)}
+    found = [i for i, subject in db.execute(select(model.id, model.subject_key).where(*mine)) if named & set(_IDS.findall(subject))]  # fmt: skip
+    if found:
+        count_or_delete(db, model, in_values(model.id, found), dry_run=False)
 
 
 # --- what stays, in words ----------------------------------------------------------------------------------------------
@@ -660,15 +682,25 @@ def _made_since(model: Any, gone: Gone) -> list[Any]:
     return where
 
 
-@on_history_deleted(
-    "report_runs", tables=("insights_report_runs",), one="finished report", many="finished reports"
-)
+def _time(gone: Gone) -> tuple[datetime | None, datetime | None]:
+    """From when to when the deleted plays were: what is asked of things that say which days they were counted from."""
+    if gone.chosen.only_time:
+        return gone.chosen.since, gone.chosen.until
+    return (None, None) if gone.totals else (gone.first, gone.last)
+
+
+@on_history_deleted("report_runs", tables=("insights_report_runs",), one="finished report that loses these numbers",
+                    many="finished reports that lose these numbers")  # fmt: skip
 def _report_runs(db: Session, gone: Gone) -> int:
-    """Finished reports say what was played, also those that were kept. One that is being made begins again."""
+    """Finished reports say what was played, also those that were kept: what they counted from the deleted days goes. One
+    that is being made begins again."""
+    from sonara.services.insights import outside, report_runs
+
     if gone.nothing:
         return 0
-    return count_or_delete(db, InsightsReportRun, *_made_since(InsightsReportRun, gone), InsightsReportRun.scope == "personal",
-                           InsightsReportRun.status.not_in(("queued", "running")), dry_run=gone.dry_run)  # fmt: skip
+    first, last = outside.days_around(*_time(gone))
+    return report_runs.history_deleted(db, gone.user_id, first=first, last=last, since=gone.since, before=gone.before,
+                                       dry_run=gone.dry_run)  # fmt: skip
 
 
 @on_history_deleted("exports", tables=("insights_exports",), one="file you made in Insights", many="files you made in Insights")  # fmt: skip
@@ -691,49 +723,60 @@ def _drop_exports(db: Session, *where: Any, dry_run: bool) -> int:
     return len(ids)
 
 
+def _frozen(db: Session, gone: Gone, which: str, model: Any) -> int:
+    """How many copies with numbers of those days there are (the last follower of these, :func:`_outside`, takes them)."""
+    from sonara.services.insights import outside
+
+    if gone.nothing:
+        return 0
+    since, until = _time(gone)
+    where = outside.frozen_from(gone.user_id, since=since, until=until, before=gone.before)[which]
+    return count_or_delete(db, model, *where, dry_run=True)
+
+
 @on_history_deleted("shares", tables=("insights_shares",), one="thing you shared from Insights", many="things you shared from Insights")  # fmt: skip
 def _shares(db: Session, gone: Gone) -> int:
     """What was shared is a copy with numbers in it: the share ends and the copy goes. A setup has no numbers."""
-    if gone.nothing:
-        return 0
-    mine = [
-        *_made_since(InsightsShare, gone),
-        InsightsShare.revoked_at.is_(None),
-        InsightsShare.kind != "setup",
-    ]
-    if gone.dry_run:
-        return count_or_delete(db, InsightsShare, *mine, dry_run=True)
-    return _ended(db, InsightsShare, mine, {"data": {}})
+    return _frozen(db, gone, "shares", InsightsShare)
 
 
 @on_history_deleted("links", tables=("insights_links",), one="link with a copy of your statistics", many="links with a copy of your statistics")  # fmt: skip
 def _links(db: Session, gone: Gone) -> int:
     """Links that show a copy end. A link that shows what is there now goes on, with what is left."""
-    if gone.nothing:
-        return 0
-    mine = [*_made_since(InsightsLink, gone), InsightsLink.revoked_at.is_(None), InsightsLink.snapshot.is_not(None)]  # fmt: skip
-    if gone.dry_run:
-        return count_or_delete(db, InsightsLink, *mine, dry_run=True)
-    return _ended(db, InsightsLink, mine, {"snapshot": None})
+    return _frozen(db, gone, "links", InsightsLink)
 
 
-def _ended(db: Session, model: Any, where: list[Any], values: dict[str, Any]) -> int:
-    result = db.execute(update(model).where(*where).values(revoked_at=utcnow(), **values)
-                        .execution_options(synchronize_session=False))  # fmt: skip
-    return int(getattr(result, "rowcount", 0) or 0)
+@on_history_deleted("cards", tables=("insights_cards",), one="card you kept", many="cards you kept")
+def _cards(db: Session, gone: Gone) -> int:
+    return _frozen(db, gone, "cards", InsightsCard)
 
 
-@on_history_deleted("achievements", tables=("insights_achievements",), one="achievement", many="achievements")
+@on_history_deleted("achievements", tables=("insights_achievements", "insights_achievement_states"),
+                    one="achievement from that time", many="achievements from that time")  # fmt: skip
 def _achievements(db: Session, gone: Gone) -> int:
-    """What was reached since the first deleted play may rest on it: it is reached again if it still holds."""
+    """What was reached then may rest on the deleted plays: it goes at once, and all of them are worked out again."""
+    from sonara.services.insights import outside
+
     if gone.nothing:
         return 0
+    first, last = outside.days_around(*_time(gone))
     mine = [InsightsAchievement.user_id == gone.user_id]
-    if gone.since is not None:
-        mine.append(InsightsAchievement.reached_on >= gone.since.astimezone(ZoneInfo(gone.chosen.tz)).date())
-    if gone.before is not None:
-        mine.append(InsightsAchievement.created_at <= gone.before)
-    return count_or_delete(db, InsightsAchievement, *mine, dry_run=gone.dry_run)
+    if first is not None:
+        mine.append(InsightsAchievement.reached_on >= first)
+    if last is not None:
+        mine.append(InsightsAchievement.reached_on <= last)
+    return count_or_delete(db, InsightsAchievement, *mine, dry_run=True)
+
+
+@on_history_deleted("outside", tables=())
+def _outside(db: Session, gone: Gone) -> int:
+    """Takes back what the followers above have counted: shares, links, what others read of a report, cards, achievements."""
+    from sonara.services.insights import outside
+
+    if not gone.nothing and not gone.dry_run:
+        since, until = _time(gone)
+        outside.history_deleted(db, gone.user_id, since=since, until=until, before=gone.before)
+    return 0
 
 
 @on_history_deleted("extensions", tables=("insights_extension_results",))
@@ -769,11 +812,8 @@ def analytics_followers() -> dict[str, tuple[AnalyticsFollower, tuple[str, ...],
     return dict(_analytics)
 
 
-SETUP = (
-    InsightsDashboard,
-    InsightsReport,
-    InsightsFilter,
-)  # what a person built: it only goes when they say so
+# what a person built: it holds no listening, and only goes when they say so
+SETUP = (InsightsDashboard, InsightsReport, InsightsFilter, InsightsCardDesign)
 
 
 @dataclass
@@ -789,9 +829,9 @@ def preview_analytics(db: Session, user: User, *, dashboards: bool = False) -> A
 
 
 def delete_analytics(db: Session, user: User, *, dashboards: bool = False) -> Analytics:
-    """Delete what Insights worked out, stored and published for a person: finished reports, files, shares, links, the
-    public page, achievements, what was recommended and what became of it, answers of modules, stored answers and their
-    Insights preferences. ``dashboards``: also their dashboards, reports and saved filters. The listening history, and the
+    """Delete what Insights worked out, stored and published for a person: finished reports, files, shares, links, cards,
+    also those on other websites, the public page, achievements, what was recommended and what became of it, answers of
+    modules, stored answers and their Insights preferences. ``dashboards``: also what they built (:data:`SETUP`). The listening history, and the
     sums per day and month that Statistics, Rewind and Time Machine read, stay: ``DELETE /me/history`` is for those."""
     from sonara.services.vault import deletions, protection
 
@@ -844,12 +884,11 @@ def _analytics_gone(
         if dashboards and not dry_run:
             _drop_setup(db, model, where)
     if dashboards:
-        counted(
-            "dashboards", setups, "dashboard, report or saved filter", "dashboards, reports and saved filters"
-        )
+        counted("dashboards", setups, "dashboard, report, saved filter or card design",
+                "dashboards, reports, saved filters and card designs")  # fmt: skip
     elif setups:
         out.notes.append({"code": "dashboards_stay", "count": setups,
-                          "text": "Your dashboards, reports and saved filters stay: they hold no listening data."})  # fmt: skip
+                          "text": "Your dashboards, reports, saved filters and card designs stay: they hold no listening data."})  # fmt: skip
     out.notes.append({"code": "history_stays", "count": None,
                       "text": "Your listening history and the numbers in Statistics, Rewind and Time Machine stay."})  # fmt: skip
     if not dry_run:
@@ -925,6 +964,20 @@ def _all_links(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run
     return count_or_delete(db, InsightsLink, *_by(InsightsLink, user_id, before), dry_run=dry_run)
 
 
+@on_analytics_deleted("cards", tables=("insights_cards",), one="card", many="cards")
+def _all_cards(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run: bool) -> int:
+    return count_or_delete(db, InsightsCard, *_by(InsightsCard, user_id, before), dry_run=dry_run)
+
+
+@on_analytics_deleted("embeds", tables=("widget_tokens",), one="card on another website", many="cards on other websites")  # fmt: skip
+def _all_embeds(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run: bool) -> int:
+    """Now Playing widgets aren't statistics: they stay."""
+    from sonara.services.insights import embeds
+
+    where = [*_by(WidgetToken, user_id, before), WidgetToken.kind == embeds.KIND]
+    return count_or_delete(db, WidgetToken, *where, dry_run=dry_run)
+
+
 @on_analytics_deleted("profile", tables=("insights_profiles",), one="public page", many="public pages")
 def _profile(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run: bool) -> int:
     where = [InsightsProfile.user_id == user_id]
@@ -933,10 +986,14 @@ def _profile(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run: 
     return count_or_delete(db, InsightsProfile, *where, dry_run=dry_run)
 
 
-@on_analytics_deleted(
-    "achievements", tables=("insights_achievements",), one="achievement", many="achievements"
-)
+@on_analytics_deleted("achievements", tables=("insights_achievements", "insights_achievement_states"),
+                      one="achievement", many="achievements")  # fmt: skip
 def _all_achievements(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run: bool) -> int:
+    """They are worked out from the history, so they come back once new plays are counted, unless they are turned off."""
+    if not dry_run:
+        count_or_delete(
+            db, InsightsAchievementState, InsightsAchievementState.user_id == user_id, dry_run=False
+        )
     return count_or_delete(
         db, InsightsAchievement, *_by(InsightsAchievement, user_id, before), dry_run=dry_run
     )

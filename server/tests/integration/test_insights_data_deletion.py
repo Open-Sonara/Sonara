@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    InsightsAchievementState,
     InsightsCheck,
     InsightsDashboard,
     InsightsFilter,
@@ -23,6 +24,7 @@ from sonara.models import (
     User,
     UserPreferences,
     VaultDeletionRecord,
+    WidgetToken,
 )
 from sonara.services.insights import exports, jobs, preferences, privacy
 from sonara.services.insights.selection import Selection
@@ -122,7 +124,7 @@ def test_a_like_of_another_song_stays(db: Session, two: dict[str, Any]) -> None:
 
 # --- "Delete all my analytics" ----------------------------------------------------------------------------------------------
 
-ANALYTICS = {"report_runs", "exports", "shares", "links", "achievements", "ledger"}
+ANALYTICS = {"report_runs", "exports", "shares", "links", "cards", "achievements", "ledger"}
 
 
 def _plays(db: Session, user: User) -> int:
@@ -145,10 +147,10 @@ def test_all_analytics_go_and_the_history_stays(db: Session, two: dict[str, Any]
     assert held.left(db, ana) == EVERYTHING
     counts = {a["code"]: a["count"] for a in shown.also}
     assert {k: v for k, v in counts.items() if v} == {
-        "report_runs": 1, "exports": 1, "shares": 1, "links": 1, "profile": 1, "achievements": 1,
-        **({"dashboards": 3} if dashboards else {})}  # fmt: skip
+        "report_runs": 1, "exports": 1, "shares": 1, "links": 1, "profile": 1, "cards": 1, "embeds": 1,
+        "achievements": 1, **({"dashboards": 4} if dashboards else {})}  # fmt: skip
     notes = {n["code"]: n["count"] for n in shown.notes}
-    assert notes == ({"history_stays": None} if dashboards else {"history_stays": None, "dashboards_stay": 3})
+    assert notes == ({"history_stays": None} if dashboards else {"history_stays": None, "dashboards_stay": 4})
 
     done = privacy.delete_analytics(db, ana, dashboards=dashboards)
     db.commit()
@@ -158,8 +160,9 @@ def test_all_analytics_go_and_the_history_stays(db: Session, two: dict[str, Any]
     assert _plays(db, ana) == 2
     for model in held.BUILT:
         assert held.count(db, model, ana) == (0 if dashboards else 1)
-    for model in (InsightsProfile, InsightsCheck):
+    for model in (InsightsProfile, InsightsCheck, InsightsAchievementState):
         assert held.count(db, model, ana) == 0
+    assert db.scalars(select(WidgetToken.kind).where(WidgetToken.user_id == ana.id)).all() == ["now_playing"]
     assert held.count(db, InsightsJob, ana) == 0  # or a waiting one would store its answer after this
 
     # what may be recorded stays as they chose; the rest is as on the first day

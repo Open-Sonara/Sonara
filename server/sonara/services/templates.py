@@ -40,13 +40,12 @@ Nothing in a template runs code, and nothing is applied without a person asking.
 
 from __future__ import annotations
 
-import importlib
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import BlendsDisabled, Conflict, Forbidden, InsightsDisabled, ValidationFailed
+from sonara.core.errors import BlendsDisabled, Forbidden, InsightsDisabled, ValidationFailed
 from sonara.models import User
 from sonara.services.modules import manifest as mf
 
@@ -59,7 +58,6 @@ PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "
                "quality_profile": "quality.use", "migration_plan": "migration.use",
                "backup_policy": "vault.manage", "blend_artwork": "blend.use", "insights_dashboard": "insights.use",
                "insights_report": "insights.use", "insights_card": "insights.use"}  # fmt: skip
-CARDS = "sonara.services.insights.cards"  # keeps people's card designs
 
 
 class TemplateManifest(BaseModel):
@@ -284,10 +282,8 @@ def _insights(db: Session, user: User, manifest: TemplateManifest, title: str) -
     demo.refuse(user, "insights")
     content, origin = manifest.content, {"from": "template", "template": manifest.id}
     if manifest.kind == "insights_card":
-        try:
-            cards = importlib.import_module(CARDS)
-        except ModuleNotFoundError as exc:
-            raise Conflict("This server can't keep card designs yet.") from exc
+        from sonara.services.insights import cards
+
         design = cards.save_design(db, user, content, name=title, ref=manifest.id)
         return {"kind": manifest.kind, "design_id": str(design.id), "name": design.name}
     ctx = engine.context(db, user)

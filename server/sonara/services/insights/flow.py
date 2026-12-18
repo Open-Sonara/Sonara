@@ -94,9 +94,9 @@ def _readable(db: Session, run_id: uuid.UUID, viewer: User | None) -> InsightsRe
 
 def numbers_of(run: InsightsReportRun, viewer: User | None) -> dict[str, dict[str, Any]]:
     """The totals of a run's widgets that ``viewer`` (None: a system workflow) may have."""
-    from sonara.services.insights import frozen
+    from sonara.services.insights import frozen, report_runs
 
-    answers = (run.data or {}).get("answers") or ()
+    answers = report_runs.answers_of(run, viewer.id if viewer is not None else None)
     if viewer is None:
         answers = [a for a in answers if _about_the_server(a)]
     return frozen.numbers(answers)

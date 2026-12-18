@@ -109,6 +109,22 @@ class RunWidget(WidgetAnswer):
     metric: str | None = None
 
 
+class RunLeftOut(Schema):
+    widget: str
+    title: str
+    code: str
+    message: str
+
+
+class RunForOthers(Schema):
+    """What the people who got a run read of it. ``open``: false once you hide something that is still in it. ``left_out``: the
+    parts they don't have, with the reason. ``hidden``: what is in none of their numbers, as sentences."""
+
+    open: bool
+    left_out: list[RunLeftOut]
+    hidden: list[str]
+
+
 class ReportRunOut(ReportRunSummary):
     """A run to read, as it was made. What the reader's account may not see has no name in it ("Not visible to you"). ``as_of``:
     the time it is about. ``calculation_version`` smaller than the current one: later runs count differently."""
@@ -116,6 +132,7 @@ class ReportRunOut(ReportRunSummary):
     own: bool
     owner: ReportPerson | None
     as_of: UTCDateTime | None
+    for_others: RunForOthers | None
     sections: list[RunSection]
     widgets: list[RunWidget]
     calculation_version: int
