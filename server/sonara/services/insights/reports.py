@@ -206,7 +206,7 @@ def _latest(
     if ready:
         stmt = stmt.where(InsightsReportRun.status == "ready")
     if delivered:
-        stmt = stmt.where(InsightsReportRun.origin["delivered"].as_boolean().is_(True))
+        stmt = stmt.where(InsightsReportRun.origin["sent"].as_boolean().is_(True))
     stmt = stmt.ext(distinct_on(InsightsReportRun.report_id)).order_by(
         InsightsReportRun.report_id, InsightsReportRun.created_at.desc(), InsightsReportRun.id.desc()
     )
@@ -470,6 +470,8 @@ def remove_recipient(ctx: Context, report_id: uuid.UUID, user_id: uuid.UUID) -> 
 def received(db: Session, user: User) -> list[dict[str, Any]]:
     """The reports somebody else lets this person have, also those they declined: ``[{id, name, description, owner, scope,
     status, schedule_text, last_run}]``."""
+    from sonara.services.insights import report_runs
+
     rows = db.execute(
         select(InsightsReport, InsightsReportRecipient, User)
         .join(InsightsReportRecipient, InsightsReportRecipient.report_id == InsightsReport.id)
@@ -481,7 +483,11 @@ def received(db: Session, user: User) -> list[dict[str, Any]]:
     found = []
     for report, entry, owner in rows:
         run = runs.get(report.id) if entry.status == "active" else None
-        if run is not None and (run.created_at < entry.added_at or not can_open(user, run.permissions)):
+        if run is not None and (
+            run.created_at < entry.added_at
+            or not can_open(user, run.permissions)
+            or not report_runs.open_to_others(db, run)
+        ):
             run = None
         found.append({"id": report.id, "name": report.name, "description": report.description, "owner": owner,
                       "scope": report.scope, "status": entry.status, "added_at": entry.added_at,

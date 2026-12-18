@@ -104,7 +104,7 @@ def _make(db: Session, user: User, wanted: Wanted, now: datetime | None) -> _Mad
         {"title": s["title"], "widgets": [w for w in s["widgets"] if w in there]} for s in page.sections
     ]
     data = {"sections": [s for s in sections if s["widgets"]], "answers": answers, "as_of": page.as_of.isoformat(),
-            "first": asked.first, "last": asked.last}  # fmt: skip
+            "first": asked.first, "last": asked.last, "since": asked.since}  # fmt: skip
     reason = None if any(a["result"] is not None for a in answers) else "None of this can be shared."
     return _Made(wanted.title or page.title, data, sorted(asked.permissions), asked.left_out, reason)
 

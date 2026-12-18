@@ -34,7 +34,7 @@ from sonara.models import (
 )
 from sonara.services import hooks
 from sonara.services.flow import engine as flow_engine
-from sonara.services.insights import dashboards, exports, flow, report_runs, reports
+from sonara.services.insights import dashboards, exports, flow, outside, report_runs, reports
 from sonara.services.insights.query import datasets, engine
 from sonara.services.insights.query.datasets import Dimension
 from tests import insights_helpers as h
@@ -414,8 +414,12 @@ def test_a_report_that_is_ready_starts_a_workflow_by_its_numbers(
 
 
 def test_who_gets_a_report_has_it_in_their_workflow(
-    admin: ApiClient, ana: Person, numbers: h.Facts, client: TestClient, db: Session, dispatched: Queue
-) -> None:
+    admin: ApiClient, ana: Person, numbers: h.Facts, client: TestClient, db: Session, dispatched: Queue,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    monkeypatch.setattr(
+        outside, "DATASETS", frozenset({*outside.DATASETS, "test_facts"})
+    )  # as if others may see it
     _, me = ana
     ben, ben_id = make_user(admin, client, "ben")
     cleo, _ = make_user(admin, client, "cleo")

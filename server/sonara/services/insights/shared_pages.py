@@ -15,6 +15,7 @@ Links get charts only (:class:`~.render.spec.ChartSpec`: texts and numbers, with
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from collections.abc import Iterable, Mapping
@@ -109,21 +110,26 @@ class Page:
 @dataclass
 class Asked:
     """``answers``: what can be shown, per widget. ``left_out``: ``[{"widget", "title", "code", "message"}]``.
-    ``first``, ``last``: the days all of it counts."""
+    ``first``, ``last``: the days all of it counts. ``since``: the first day it rests on, with the earlier periods it compares
+    with."""
 
     answers: list[dict[str, Any]] = field(default_factory=list)
     left_out: list[dict[str, str]] = field(default_factory=list)
     permissions: set[str] = field(default_factory=set)
     first: str | None = None
     last: str | None = None
+    since: str | None = None
 
     def leave(self, widget: Widget, code: str, message: str | None = None) -> None:
         self.left_out.append({"widget": widget.id, "title": widgets.title_of(widget), "code": code,
                               "message": message or LEFT_OUT[code]})  # fmt: skip
 
-    def counts(self, first: str, last: str) -> None:
+    def counts(self, result: Mapping[str, Any]) -> None:
+        period, earlier = result["period"], result.get("comparison")
+        first, since = period["from"], earlier["period"]["from"] if earlier else period["from"]
         self.first = min(self.first or first, first)
-        self.last = max(self.last or last, last)
+        self.last = max(self.last or period["to"], period["to"])
+        self.since = min(self.since or first, since, first)
 
 
 def page_of(
@@ -168,13 +174,16 @@ def _sections(data: Mapping[str, Any], shown: Iterable[Widget]) -> list[dict[str
 # --- for people of this server --------------------------------------------------------------------------------------------
 
 
-def for_people(db: Session, user: User, page: Page) -> Asked:
+def for_people(db: Session, user: User, page: Page, *, background: bool = False) -> Asked:
     """The answers people of this server get, each still cut down to what its reader may see (``frozen.for_reader``).
-    Imported history counts as in the owner's Statistics; explicit tracks are the reader's own setting."""
+    Imported history counts as in the owner's Statistics; explicit tracks are the reader's own setting. ``background``: a job
+    asks, so it may take its time."""
     asked = Asked()
-    door = outside.OutsideContext(db, user, include_imported=True, explicit=False, now=page.as_of)
-    plain = engine.context(db, user, now=page.as_of)
-    until = time.monotonic() + BUDGET_S
+    door = outside.OutsideContext(
+        db, user, include_imported=True, explicit=False, now=page.as_of, background=background
+    )
+    plain = engine.context(db, user, now=page.as_of, background=background)
+    until = math.inf if background else time.monotonic() + BUDGET_S
     for widget in page.widgets:
         if widget.type == "text":
             asked.answers.append(widget_answers.answer(plain, widget, page.frame))
@@ -204,7 +213,7 @@ def for_people(db: Session, user: User, page: Page) -> Asked:
             continue
         with scope.as_person(db, user):
             asked.permissions |= set(engine.prepare(ctx, query).permissions)
-        asked.counts(answer["result"]["period"]["from"], answer["result"]["period"]["to"])
+        asked.counts(answer["result"])
         asked.answers.append(answer)
     asked.answers = frozen.fit(asked.answers, 1024 * 1024)
     for answer in asked.answers:
@@ -322,5 +331,5 @@ def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> dict[str
         except ValueError:
             asked.leave(widget, "not_drawn")
             return None
-    asked.counts(result["period"]["from"], result["period"]["to"])
+    asked.counts(result)
     return spec.model_copy(update={"pictures": ()}).model_dump(mode="json")
