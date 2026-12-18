@@ -74,12 +74,13 @@ test.describe("Sonara Insights", () => {
       await expect(p.getByTestId("insights-total-plays")).not.toContainText("%");
       await expect(p.getByTestId("insights-steps").getByRole("table")).toBeVisible();
 
-      // The period is in the address, so the back button leads to the one before.
+      // The period is in the address, so reloading keeps it and the comparison with it.
       await p.getByTestId("insights-period").click();
       await p.getByRole("option", { name: "Last 90 days" }).click();
-      await expect(p).toHaveURL(/period=last_90/);
-      await p.goBack();
-      await expect(p).toHaveURL(/period=last_7/);
+      await expect(p).toHaveURL(/compare=previous.*period=last_90|period=last_90.*compare=previous/);
+      await p.reload();
+      await expect(p.getByTestId("insights-period")).toContainText("Last 90 days");
+      await expect(p.getByTestId("insights-total-plays").locator("dd")).toContainText("3");
       await axe(p, "[data-testid=insights-shell]");
 
       // A number's button opens the definitions at its own one, and gives the focus back.
