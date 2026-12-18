@@ -34,8 +34,15 @@ jobs:
           if [ -f web/package.json ]; then echo "web=true" >> "$GITHUB_OUTPUT"; else echo "web=false" >> "$GITHUB_OUTPUT"; fi
 
   server:
-    name: Server (lint, types, tests)
+    name: Server (${{ matrix.part == 1 && 'lint, types, ' || '' }}tests, part ${{ matrix.part }})
     runs-on: *runner
+    # The tests run in three parts, each on its own machine (SONARA_TEST_PART, tests/conftest.py): as one pytest
+    # session they ran for over 80 minutes, and GitHub's runner was lost twice before they ended. Part 1 also runs
+    # lint and types.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     defaults:
       run:
         working-directory: server
@@ -59,12 +66,22 @@ jobs:
           version: "0.11.2"
       - run: uv sync --frozen
       - run: uv run ruff check .
+        if: matrix.part == 1
       - run: uv run ruff format --check .
+        if: matrix.part == 1
       - run: uv run mypy sonara
+        if: matrix.part == 1
+      # -v names each test as it starts, so a test that never ends is the last line of pytest.log; faulthandler
+      # prints the stack of every thread when one test runs for 15 minutes; the step stops after 75.
       - name: Tests
+        timeout-minutes: 75
+        shell: bash
         env:
           SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:${{ job.services.postgres.ports['5432'] }}/sonara_test
-        run: uv run pytest --cov=sonara --cov-report=term --cov-report=xml --junitxml=pytest-results.xml
+          SONARA_TEST_PART: ${{ matrix.part }}/3
+        run: >-
+          uv run pytest -v -o faulthandler_timeout=900 --cov=sonara --cov-report=term --cov-report=xml
+          --junitxml=pytest-results.xml 2>&1 | tee pytest.log
       # Failed tests as annotations on the run, so they can be read without opening the log.
       - name: Name the failed tests
         if: failure() && hashFiles('server/pytest-results.xml') != ''
@@ -92,6 +109,17 @@ jobs:
               for name, problem in failed[:8]:
                   detail = (problem.get("message") or "") + chr(10) + (problem.text or "")
                   print(f"::error title={title(name)}::{clean(detail[-3000:], 3000)}")
+          EOF
+      # The tests stopped before pytest wrote its report (the step's time ran out): the end of the log, as an
+      # annotation, names the test that was running and shows faulthandler's stacks.
+      - name: Name the test that didn't end
+        if: failure() && hashFiles('server/pytest-results.xml') == '' && hashFiles('server/pytest.log') != ''
+        run: |
+          python3 - <<'EOF'
+          lines = open("pytest.log", encoding="utf-8", errors="replace").read().splitlines()
+          tail = chr(10).join(lines[-80:])[-6000:]
+          tail = tail.replace("%", "%25").replace(chr(13), "%0D").replace(chr(10), "%0A")
+          print(f"::error title=The tests didn't end (part ${{ matrix.part }})::{tail}")
           EOF
 
   web:

@@ -72,6 +72,20 @@ RESEEDED_TABLES = (
 _SEED_ROWS: dict[str, list[dict[str, Any]]] = {}
 
 
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """``SONARA_TEST_PART=2/3`` runs the second of three parts of the suite, split by test file (CI runs the parts
+    on machines of their own): every third file in path order, so files on one subject (the many Blend ones) are
+    spread over all of them."""
+    part = os.environ.get("SONARA_TEST_PART")
+    if not part:
+        return
+    index, count = (int(number) for number in part.split("/"))
+    files = sorted({item.path for item in items})
+    kept = {path for position, path in enumerate(files) if position % count == index - 1}
+    config.hook.pytest_deselected(items=[item for item in items if item.path not in kept])
+    items[:] = [item for item in items if item.path in kept]
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     del session, exitstatus
     shutil.rmtree(_TMP, ignore_errors=True)

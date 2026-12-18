@@ -55,6 +55,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - **Quiz clips in Rewind** pause what's playing only while they run: it goes on at the same place in the same queue when the clip is stopped, ends or can't be played, or when you move to the next question or leave the quiz. Before, the music stayed paused. Starting the player during a clip stops the clip.
 - **Destructive buttons in the dark theme** (Remove, Delete and the like) have a fainter red background, so their text keeps a contrast of 4.5:1 in dialogs and menus too. On the popover color it was 4.2:1.
 - **Vault:** the index Vault keeps of each recovery point (for the Explorer and restores) now holds Blends, so an existing point is indexed again the first time it's opened after the update.
+- **CI:** the server tests run in three parts at once, each on its own machine (`SONARA_TEST_PART=2/3` selects a part locally too). As one session they ran for over 80 minutes, and GitHub's runner was lost twice before they ended. A test that doesn't end is named in an annotation on the run, with the stacks of its threads.
 
 ### Fixed
 - **Flow:** **Request authorized acquisition** works without a collection, as its settings say (the collection is optional). Before, the step failed with an unexpected error. Without one, the request is made with the permissions of the person the workflow acts for; a recording that was ignored or excluded stays that way.
