@@ -491,10 +491,21 @@ def test_a_period_becomes_soundtracks(db: Session) -> None:
     assert configs["top_artists"]["strategy"] == "top_artists"
     for config in configs.values():
         assert strategies.validate(config).periods
+    assert configs["best_tracks"]["name"] == "What you played most in 2018"
+    assert configs["active_month"]["name"] == "What you played in July 2018, your most active month"
     # "my most played artists before 2024": from the first day anything is known
     until = Period(from_=date(2000, 1, 1), to=date(2023, 12, 31))
     before = time_machine.experiences(_ctx(db, ana), until)
     assert before["spec"] == "range:2018-03-05..2023-12-31"
+    decade = time_machine.experiences(_ctx(db, ana), Period(spec="decade:2010"))["experiences"][0]["label"]
+    assert decade == "What you played most in the 2010s"
+    # the soundtrack keeps its name, so it says which days and not "this month" or "last 90 days"
+    for preset, words in (("month", "in March 2026"), ("last_90", "from 19 December 2025 to 18 March 2026"), ("today", "on 18 March 2026")):  # fmt: skip
+        _play(db, ana, track, date(2026, 3, 18), 1)
+        named = time_machine.experiences(_ctx(db, ana), Period(preset=preset))["experiences"][0]["config"][
+            "name"
+        ]
+        assert named == f"What you played most {words}"
     empty = time_machine.experiences(_ctx(db, ana), Period(spec="year:2020"))
     assert empty["experiences"] == [] and empty["basis"]["recorded_plays"] == 0
     timemachine_preferences.update(db, ana, {"enabled": False})

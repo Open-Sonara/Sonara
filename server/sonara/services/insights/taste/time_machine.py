@@ -48,6 +48,20 @@ def spec_of(span: Span) -> str:
     return f"range:{span.first.isoformat()}..{span.last.isoformat()}"
 
 
+def _when(span: Span) -> str:
+    """The period within a sentence that stays true: a soundtrack keeps its name, and "this month" is another one soon."""
+    if span.kind == "day":
+        return f"on {periods.bucket_label('day', span.first.isoformat())}"
+    if span.kind in ("month", "quarter", "year"):
+        return f"in {periods.bucket_label(span.kind, periods.bucket(span.kind, span.first))}"  # type: ignore[arg-type]
+    if span.kind == "season":
+        return f"in {span.label}"
+    if span.kind == "decade":  # "The 2010s"
+        return f"in the {span.first.year}s"
+    first, last = (periods.bucket_label("day", day.isoformat()) for day in (span.first, span.last))
+    return f"from {first} to {last}"
+
+
 def experiences(ctx: Context, period: Period) -> dict[str, Any]:
     db, user = ctx.db, ctx.user
     reason = on(db, user)
@@ -82,13 +96,13 @@ def experiences(ctx: Context, period: Period) -> dict[str, Any]:
     if not plays:
         return out
     for key, (sentence, strategy) in EXPERIENCES.items():
-        out["experiences"].append(_one(key, say(sentence, period=span.label), strategy, spec, span.label))
+        out["experiences"].append(_one(key, say(sentence, period=_when(span)), strategy, spec, span.label))
     best = history.busiest(months)
     if best is not None and span.days > 31:
         label = periods.bucket_label("month", periods.bucket("month", best))
         month = f"month:{periods.bucket('month', best)}"
         out["experiences"].append(
-            _one("active_month", say("tm_active_month", period=label), "most_played", month, label)
+            _one("active_month", say("tm_active_month", period=f"in {label}"), "most_played", month, label)
         )
     return out
 

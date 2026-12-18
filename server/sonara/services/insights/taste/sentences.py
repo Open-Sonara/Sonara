@@ -56,12 +56,12 @@ SENTENCES: dict[str, str] = {
     "nightcore_steady": "The share of nightcore in your plays stays about the same.",
     "nightcore_none": "There is no nightcore among your plays.",
     # links to Time Machine
-    "tm_best_tracks": "What you played most in {period}",
-    "tm_top_artists": "Songs by the artists you played most in {period}",
-    "tm_stopped": "Songs you played a lot in {period} and then not for a long time",
-    "tm_albums": "Albums you played a lot in {period} and then not for a long time",
-    "tm_genres": "Genres you listened to often in {period} and rarely now",
-    "tm_active_month": "What you played in {period}, your most active month",
+    "tm_best_tracks": "What you played most {period}",
+    "tm_top_artists": "Songs by the artists you played most {period}",
+    "tm_stopped": "Songs you played a lot {period} and then not for a long time",
+    "tm_albums": "Albums you played a lot {period} and then not for a long time",
+    "tm_genres": "Genres you listened to often {period} and rarely now",
+    "tm_active_month": "What you played {period}, your most active month",
 }  # fmt: skip
 
 # what the pages say about themselves (they may name what the numbers are not)
