@@ -32,7 +32,6 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     from sonara.services.settings import (
         AnalysisSettings,
         BackgroundSettings,
-        BlendSettings,
         CollectionSettings,
         InboxSettings,
         LibrarySettings,
@@ -62,7 +61,6 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
     quality = get_group(db, "quality", QualitySettings)
     watch = get_group(db, "watch", WatchSettings)
     timemachine = get_group(db, "timemachine", TimeMachineSettings)
-    blend = get_group(db, "blend", BlendSettings)
     # the cache's prefetch runs every prefetch_interval_minutes; without prefetch, cleanup and reconcile run hourly
     cache_interval = storage_cache.prefetch_interval_minutes * 60 if storage_cache.prefetch else 3600
     inbox_interval = {"continuous": 60, "every_5_minutes": 300, "hourly": 3600, "daily": 86400}.get(
@@ -163,8 +161,9 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("timemachine.tick", 3600, enabled=timemachine.enabled),
         # Sonara Blend (Phase 42): refreshes that are due, what expires (Blends, invitations, guests, suggestions,
         # exclusions) and the steps the Blend modules register (services/blend/tick.py; Blend jobs are reconciled by
-        # the scheduler itself)
-        SystemSchedule("blend.tick", 900, enabled=blend.enabled),
+        # the scheduler itself). Also while Blend is off: then only the steps run that delete what was promised to be
+        # gone (guests whose time is over), one indexed lookup
+        SystemSchedule("blend.tick", 900),
     ]
 
 

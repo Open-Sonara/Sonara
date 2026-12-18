@@ -24,7 +24,9 @@ from sonara.models import (
     BlendInvitation,
     BlendJob,
     BlendMember,
+    ScheduledTask,
 )
+from sonara.services import scheduling
 from sonara.services.blend import access, config, guests, members, naming, period, signals, taste, tick
 from sonara.services.blend.taste.document import GuestArtist, GuestInput
 from tests import blend_helpers as h
@@ -489,6 +491,9 @@ def test_expired_guests_are_deleted_also_while_blend_is_off(
     ok(other.join(link(db, blend, hours=48), "Gil"), 201)
     member_id = _with_music(db, visitor, blend)
     h.set_settings(db, enabled=False)
+    scheduling.ensure_system_schedules(db)  # the tick keeps its schedule while Blend is off
+    schedule = db.scalar(select(ScheduledTask).where(ScheduledTask.task_name == "blend.tick"))
+    assert schedule is not None and schedule.enabled
     assert tick.run(now=utcnow() + timedelta(hours=2))["guests.expire"] == 1
     _nothing_left(db, member_id, "left")
     assert other.row(db).display_name == "Gil (guest)"
