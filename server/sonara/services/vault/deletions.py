@@ -467,6 +467,9 @@ def _apply_user(
     from sonara.services.blend import members as blend_members
 
     blend_members.on_user_deleted(db, user)  # Phase 42: as when the account was deleted the first time
+    from sonara.services.storage import metering
+
+    metering.forget(db, [user.id])  # Phase 43: so is their traffic
     db.delete(user)
     db.flush()
     return 1
@@ -497,7 +500,9 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
     from sonara.services import private_sessions
     from sonara.services.blend import privacy as blend_privacy
     from sonara.services.blend import vault as blend_vault
+    from sonara.services.videos import plays as video_plays
 
+    deleted += video_plays.forget(db, user_id, since=since, before=before)  # Phase 43
     private_sessions.history_deleted(
         db, user_id, since=since, now=before
     )  # Phase 42: when they listened privately
@@ -760,7 +765,8 @@ def explain(db: Session, user: User) -> dict[str, Any]:
         "blend_deletion": retention_text(
             now, what="what you shared, voted and wrote in a Blend you leave", done=False
         ),
-        "account_deletion": retention_text(now, what="the account and its data", done=False),
+        "account_deletion": retention_text(now, what="the account and its data", done=False)
+        + " The server's own daily totals (traffic and downloads) stay, without whose they were.",
         "reapplied": True,
     }
 

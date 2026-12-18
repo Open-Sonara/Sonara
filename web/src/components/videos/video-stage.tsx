@@ -5,12 +5,14 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { videosApi } from "@/lib/api/endpoints";
 import type { Video, VideoLink } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { withProxy } from "@/lib/player/stream-recovery";
 import { videoEngine } from "@/lib/player/video-bridge";
 import { safeStorage } from "@/lib/utils/safe-storage";
 import { VideoHandoff } from "@/lib/videos/handoff";
+import { watchCounter } from "@/lib/videos/plays";
 import { fileSurface, youtubeSurface } from "@/lib/videos/surfaces";
 import { closeVideo, setVideoHandoff, setVideoHandoffSession, videoEnded } from "@/lib/videos/switch";
 import {
@@ -24,6 +26,7 @@ import {
   youtubeEmbedUrl,
 } from "@/lib/videos/videos";
 import { cn } from "@/lib/utils";
+import { useConnectStore } from "@/stores/connect-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 import { usePlayerStore } from "@/stores/player-store";
 import { useVideoStore, type ActiveVideo, type HandoffPhase } from "@/stores/video-store";
@@ -189,7 +192,8 @@ function FileVideo({
   const playback = video.playback;
   const handoff = Boolean(active.handoff);
   const [proxied, setProxied] = useState(false);
-  const direct = playback.type === "file" ? streamUrlWithQuality(playback.stream_url, quality) : "";
+  const [deviceId] = useState(() => useConnectStore.getState().deviceId); // kept: another address would start over
+  const direct = playback.type === "file" ? streamUrlWithQuality(playback.stream_url, quality, deviceId) : "";
   const url = proxied ? withProxy(direct) : direct;
   const captions = video.captions ?? [];
   const [ready, setReady] = useState<string | null>(null);
@@ -377,8 +381,12 @@ function ActiveVideoStage({ active }: { active: ActiveVideo }) {
   const isFile = video.playback.type === "file";
   const qualities = video.playback.type === "file" ? ["original", ...video.playback.qualities.filter((q) => q !== "original")] : [];
   const pip = isFile && typeof document !== "undefined" && "pictureInPictureEnabled" in document && document.pictureInPictureEnabled;
+  // Phase 43: one play per opening, once the video itself was watched long enough (with a handoff: not while it lines
+  // up, muted, behind the song).
+  const [plays] = useState(() => watchCounter(video.counts_after_ms, () => void videosApi.played(video.id).catch(() => undefined)));
   const onTime = (t: number) => {
     time.current = t;
+    plays.onTime(t, !active.handoff || useVideoStore.getState().phase === "video");
   };
   const fullscreen = () => {
     const el = container.current;

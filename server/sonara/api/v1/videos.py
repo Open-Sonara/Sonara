@@ -17,7 +17,7 @@ from sonara.models.videos import VIDEO_KINDS
 from sonara.schemas.common import Schema
 from sonara.services import audit
 from sonara.services.storage import enforce
-from sonara.services.videos import captions
+from sonara.services.videos import captions, plays
 from sonara.services.videos import service as videos
 from sonara.worker import dispatch
 
@@ -143,11 +143,12 @@ def get_video(video_id: uuid.UUID, db: DB, _: Viewer) -> dict[str, Any]:
 def stream(video_id: uuid.UUID, request: Request, db: DB, user: Viewer,
            quality: Annotated[Literal["original", "1080p", "720p", "480p"], Query()] = "original",
            proxy: bool = False,
-           purpose: Annotated[Literal["stream", "prefetch", "offline", "sync"], Query()] = "stream") -> Response:  # fmt: skip
+           purpose: Annotated[Literal["stream", "prefetch", "offline", "sync"], Query()] = "stream",
+           device_id: uuid.UUID | None = None) -> Response:  # fmt: skip
     """A video with range support. ``202`` while a browser-friendly copy is being prepared. A video on a storage
     location streams through Sonara, or answers ``307`` to a short-lived link when the location streams direct
-    (``proxy=1`` prevents that). ``purpose`` is recorded as the traffic class on servers that meter transfers."""
-    from sonara.services.storage import media as storage_media
+    (``proxy=1`` prevents that). ``purpose`` and ``device_id`` (the caller's device) are recorded with the transfer
+    and change nothing else."""
     from sonara.services.storage import metering
 
     _video(db, video_id)
@@ -158,10 +159,10 @@ def stream(video_id: uuid.UUID, request: Request, db: DB, user: Viewer,
         )
     headers = {"Cache-Control": "private, max-age=3600"}
     meter = (
-        metering.meter_for(request, user=user, purpose=purpose, media_type="video",
+        metering.meter_for(request, user=user, purpose=purpose, device_id=device_id, media_type="video",
                            duration_s=(found.file.duration_ms or 0) / 1000 or None,
                            bitrate_kbps=found.file.bitrate_kbps)
-        if storage_media.remote_enabled(db)
+        if metering.wanted(db)
         else None
     )  # fmt: skip
     # Phase 34: the stream authorization step (None without anything to enforce and without remote storage)
@@ -202,6 +203,13 @@ def _remote_original(db: DB, found: videos.VideoStream, request: Request, user: 
     except StorageError as exc:
         raise storage_media.MediaUnavailable("unavailable") from exc
     return response
+
+
+@router.post("/videos/{video_id}/plays")
+def count_play(video_id: uuid.UUID, db: DB, user: Viewer) -> dict[str, bool]:
+    """The video was watched for at least its ``counts_after_ms``: count one play for this person. ``counted`` is false
+    with the listening history off, in a private session, or when the same play was reported before."""
+    return {"counted": plays.record(db, user, _video(db, video_id))}
 
 
 @router.get("/videos/{video_id}/captions")

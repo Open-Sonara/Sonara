@@ -43,7 +43,7 @@ from sonara.models import (
 from sonara.services import matching, service_keys
 from sonara.services.library.catalog import role_ids
 from sonara.services.library.text import fold
-from sonara.services.videos import captions, media
+from sonara.services.videos import captions, media, plays
 
 if TYPE_CHECKING:
     from sonara.services.settings import VideoSettings
@@ -131,9 +131,10 @@ def video_json(db: Session, video: MusicVideo) -> dict[str, Any]:
     file = db.scalar(
         select(VideoFile).where(VideoFile.video_id == video.id, VideoFile.status == "present").limit(1)
     )
+    duration_ms = video.duration_ms or (file.duration_ms if file else None)
     return {"id": str(video.id), "title": video.title, "artist": video.artist, "kind": video.kind,
             "source": video.source_kind, "official": video.official, "channel": video.channel,
-            "duration_ms": video.duration_ms or (file.duration_ms if file else None),
+            "duration_ms": duration_ms, "counts_after_ms": plays.counts_after_ms(db, duration_ms),
             "thumbnail_artwork_id": str(video.thumbnail_artwork_id) if video.thumbnail_artwork_id else None,
             "thumbnail_url": (f"https://i.ytimg.com/vi/{video.source_ref}/hqdefault.jpg" if video.source_kind == "youtube"
                               else (f"/api/v1/artwork/{video.thumbnail_artwork_id}" if video.thumbnail_artwork_id else None)),

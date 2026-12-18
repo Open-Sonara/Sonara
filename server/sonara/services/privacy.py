@@ -70,6 +70,13 @@ def _tracks(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, Track]:
     }
 
 
+def _list(name: str, items: Iterable[dict[str, Any]]) -> Iterator[str]:
+    yield f', "{name}": ['
+    for index, item in enumerate(items):
+        yield ("," if index else "") + json.dumps(item, ensure_ascii=False)
+    yield "]"
+
+
 def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     """Yield the user's data as one JSON document, section by section, without holding it all in memory."""
     user = db.get(User, user_id)
@@ -172,9 +179,19 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     devices = list(db.scalars(select(Device).where(Device.user_id == user_id).order_by(Device.created_at)))
     yield ', "devices": ' + json.dumps(
         [{"name": d.name, "type": d.device_type, "client": d.client_name, "created_at": _iso(d.created_at),
-          "last_active_at": _iso(d.last_active_at)} for d in devices],
+          "last_active_at": _iso(d.last_active_at), "group": d.group_name} for d in devices],
         ensure_ascii=False,
     )  # fmt: skip
+
+    # Phase 43: the videos they watched, their streaming traffic per day, and the downloads they asked for
+    from sonara.services import acquisition_log
+    from sonara.services.storage import metering
+    from sonara.services.videos import plays as video_plays
+
+    yield ', "video_plays": ' + json.dumps(video_plays.export(db, user_id), ensure_ascii=False)
+    yield from _list("transfers", metering.export(db, user_id))
+    yield from _list("downloads", acquisition_log.export(db, user_id))
+    db.expunge_all()
 
     # Phase 32: saved equalizer presets and songs' own EQs (the default EQ is in the preferences above).
     presets = list(db.scalars(select(EqPreset).where(EqPreset.user_id == user_id).order_by(EqPreset.name)))
@@ -277,7 +294,8 @@ def delete_history(db: Session, user: User, *, since: datetime | None = None) ->
 
     Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
     consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
-    deleting recent history keeps them (they're totals as of a date, not plays in a period). Stored Rewind reports
+    deleting recent history keeps them (they're totals as of a date, not plays in a period). Video plays go the same
+    way (``video_plays``; since a date: the videos watched since then). Stored Rewind reports
     are kept as generated. Time Machine's rollups and what it derived go (``timemachine.privacy.history_deleted``);
     memories and life chapters stay. Recorded as a Sonara Vault operation (``privacy.delete``).
     """
@@ -315,6 +333,9 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     private_sessions.history_deleted(
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
+    from sonara.services.videos import plays as video_plays
+
+    video_plays.forget(db, user.id, since=since)  # Phase 43: and the videos they watched
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

@@ -72,11 +72,14 @@ export function youtubeEmbedUrl(embedUrl: string, start: number, origin: string,
   return out.toString();
 }
 
-export function streamUrlWithQuality(streamUrl: string, quality: string): string {
-  if (quality === "original" || quality === "auto") return streamUrl;
+/** `deviceId` (Phase 43): which of the listener's devices plays it, recorded with the transfer. */
+export function streamUrlWithQuality(streamUrl: string, quality: string, deviceId?: string | null): string {
+  const converted = quality !== "original" && quality !== "auto";
+  if (!converted && !deviceId) return streamUrl;
   const [path, query = ""] = streamUrl.split("?");
   const params = new URLSearchParams(query);
-  params.set("quality", quality);
+  if (converted) params.set("quality", quality);
+  if (deviceId) params.set("device_id", deviceId);
   return `${path}?${params.toString()}`;
 }
 

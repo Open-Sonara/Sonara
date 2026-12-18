@@ -367,6 +367,9 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
     from sonara.services.vault import deletions
 
     deletions.user_deleted(db, user, actor_id=actor.id)
+    from sonara.services.storage import metering
+
+    metering.forget(db, [user.id])  # Phase 43: the server's traffic totals stay, without the person
     db.delete(user)
     db.flush()
     protection.finish(db, operation.id, status="completed")
