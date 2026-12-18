@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blend, Clock, Disc3, Hash, ListMusic, Mic2, Music, Search, SearchX, Smile, Sparkles, Tags, X } from "lucide-react";
+import { Blend, ChartColumn, Clock, Disc3, FileText, Hash, ListMusic, Mic2, Music, Search, SearchX, Smile, Sparkles, Tags, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -15,6 +15,7 @@ import { searchApi } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { SearchExtras, SearchSuggestion } from "@/lib/api/types";
 import { queryWithoutChip, smartPlaylistHref } from "@/lib/discovery/discovery";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
@@ -233,7 +234,9 @@ export function SearchView() {
 
   const data = results.data;
   const ex = extras.data && extras.data.query === q ? extras.data : undefined;
-  const hasExtras = Boolean(ex && (ex.interpretation || ex.playlists.length || ex.genres.length || ex.moods.length || ex.tags.length || ex.blends?.length));
+  const dashboards = insightsPageBuilt("dashboards") ? (ex?.insights_dashboards ?? []) : [];
+  const reports = insightsPageBuilt("reports") ? (ex?.insights_reports ?? []) : [];
+  const hasExtras = Boolean(ex && (ex.interpretation || ex.playlists.length || ex.genres.length || ex.moods.length || ex.tags.length || ex.blends?.length || dashboards.length || reports.length));
   const empty = data && data.tracks.length === 0 && data.albums.length === 0 && data.artists.length === 0 && !hasExtras;
   const interpreted = Boolean(ex?.interpretation);
 
@@ -377,6 +380,16 @@ export function SearchView() {
               {ex?.blends && ex.blends.length > 0 && (
                 <Group title="Blends">
                   <ChipLinks items={ex.blends} icon={Blend} hrefFor={(id) => `/blends/${id}`} label="Blends" />
+                </Group>
+              )}
+              {dashboards.length > 0 && (
+                <Group title="Insights dashboards">
+                  <ChipLinks items={dashboards} icon={ChartColumn} hrefFor={(id) => `/insights/dashboards/${id}`} label="Insights dashboards" />
+                </Group>
+              )}
+              {reports.length > 0 && (
+                <Group title="Insights reports">
+                  <ChipLinks items={reports} icon={FileText} hrefFor={(id) => `/insights/reports/${id}`} label="Insights reports" />
                 </Group>
               )}
               {ex && ex.genres.length > 0 && (
