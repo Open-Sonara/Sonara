@@ -46,6 +46,15 @@ def views(db: Session, user_id: uuid.UUID) -> list[DeviceView]:
     return [DeviceView(d, d.id in online, d.id == active and d.id in online) for d in devices]
 
 
+def remove(db: Session, device: Device) -> None:
+    """Delete a device. Its plays keep its name (``device_label``): the months it played in are counted again under
+    it, since the rollups tell devices apart (Phase 43)."""
+    from sonara.services.timemachine import aggregates
+
+    aggregates.invalidate_device(db, device.id, device.user_id)
+    db.delete(device)
+
+
 def register(db: Session, user: User, *, name: str, device_type: str, client_name: str | None,
              client_version: str | None, capabilities: dict[str, Any]) -> Device:  # fmt: skip
     count = db.scalar(select(func.count()).select_from(Device).where(Device.user_id == user.id)) or 0
@@ -62,7 +71,7 @@ def register(db: Session, user: User, *, name: str, device_type: str, client_nam
         )
         removed = 0
         for device in stale:
-            db.delete(device)
+            remove(db, device)
             removed += 1
         if removed == 0:
             raise Conflict(f"You have {MAX_DEVICES} connected devices. Disconnect one first.")

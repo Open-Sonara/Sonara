@@ -730,7 +730,7 @@ def _register() -> None:
     from sonara.services.timemachine import aggregates, stats
 
     jobs.register("milestones", _job)
-    aggregates.after_rebuild.register("milestones", _after_rebuild, order=50)
+    aggregates.after_rebuild.register("milestones", _after_rebuild, order=50, timemachine=True)
     stats.register_marker("milestones", _markers, order=50)
 
 

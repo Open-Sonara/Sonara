@@ -222,6 +222,9 @@ def test_deleting_time_machine_data_runs_while_it_is_off_and_stays_deleted_after
     assert run_jobs_inline(dispatched) == ["completed"]
     db.expire_all()
     left = counts(db, owner.id)
+    # what Sonara counts for everyone stays: Statistics, Rewind and Insights read it, and it's no Time Machine data
+    assert left.pop("timemachine_months") == before["timemachine_months"]
+    assert left.pop("timemachine_state") == 1
     assert not any(left.values()), left
     assert not folder.exists()
     assert db.get(TimeMachineJob, uuid.UUID(job["id"])).result["deleted"]["memories"] == 1  # type: ignore[union-attr]

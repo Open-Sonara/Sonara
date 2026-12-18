@@ -1,5 +1,10 @@
-"""Time Machine rollups (decisions §5.3): building ``timemachine_days`` and ``timemachine_months``, marking months
-dirty when history changes, and the follow-ups that run after a rebuild.
+"""Rollups of listening history: building ``timemachine_days``, ``timemachine_months``, ``listening_hours`` and
+``listening_sessions``, marking months dirty when history changes, and the follow-ups that run after a rebuild.
+
+They're built for **everyone with listening history**, whether Time Machine is on or not (Phase 43): Statistics, Rewind
+and Insights read them too. Only what Time Machine works out from them (its follow-ups) needs its switches on. After an
+update that changes how they're counted, everyone's are built again: a few people per hour (:func:`queue_due`), whoever
+opens a page that reads them at once (``history.ensure``); meanwhile months that aren't built are read from raw events.
 
 **The watermark.** Months before ``timemachine_state.complete_through`` are aggregated (unless dirty); the job moves
 it to the 1st of the month containing the person's local today minus 32 days, so plays reported late (up to 30
@@ -16,6 +21,10 @@ row is deleted first, then the month's rollups are replaced from raw events, ``c
 ``data_version`` move on, commit. A change committed while a month is rebuilt marks it dirty again, so nothing is
 lost. After the loop: coverage is recomputed, ``after_rebuild`` follow-ups run (forgotten favorites, milestones,
 listening-era invalidation register here), and the owner gets ``timemachine.coverage.updated``.
+
+**Sessions** depend on the plays of the days around them: rebuilding a month refreshes the stored sessions of the days
+its plays reach (``sessions.BEFORE``/``AFTER``). ``sessions_through`` says how far stored sessions go; a change of the
+person's ``session_gap_min`` starts them over, one month per transaction, and touches nothing else.
 """
 
 from __future__ import annotations
@@ -35,6 +44,8 @@ from sqlalchemy.orm import Session
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     ListeningEvent,
+    ListeningHour,
+    ListeningSession,
     TimeMachineDay,
     TimeMachineDirty,
     TimeMachineJob,
@@ -43,9 +54,9 @@ from sonara.models import (
     User,
     UserPreferences,
 )
-from sonara.services.timemachine import jobs, keys, preferences, registry
+from sonara.services.timemachine import counting, jobs, keys, preferences, registry
 from sonara.services.timemachine.history import (
-    LOCAL_DAY_SQL,
+    ROW_COUNTS,
     event_bounds,
     local_day,
     month_end,
@@ -57,19 +68,25 @@ logger = logging.getLogger("sonara.timemachine.aggregates")
 
 ALGORITHM_VERSION = registry.ALGORITHM_VERSIONS["aggregate"]
 WATERMARK_DAYS = 32
+FULL_PER_TICK = 20  # people whose months are all built (again) that one hourly tick queues
 _QUEUED = "timemachine_queued"
+ROLLUPS = (TimeMachineDay, TimeMachineMonth, ListeningHour, ListeningSession)  # every table built here
 
 __all__ = [
     "ALGORITHM_VERSION",
+    "ROLLUPS",
     "after_rebuild",
     "build",
     "ensure_state",
     "forget",
     "invalidate",
     "invalidate_at",
+    "invalidate_device",
     "invalidate_tracks",
     "needing_work",
     "queue",
+    "queue_due",
+    "queue_once",
     "rebuild_now",
     "request_full_rebuild",
     "watermark",
@@ -93,15 +110,20 @@ FollowUp = Callable[[Session, User], Any]
 @dataclass(frozen=True)
 class _FollowUps:
     entries: dict[str, tuple[int, FollowUp]]
+    needs_timemachine: set[str]
 
-    def register(self, name: str, fn: FollowUp, *, order: int = 100) -> None:
+    def register(self, name: str, fn: FollowUp, *, order: int = 100, timemachine: bool = False) -> None:
         """Run ``fn(db, user)`` after every completed rebuild of a person's rollups (in ``order``; each in a
-        savepoint: one that fails is logged and doesn't stop the others). Keep it cheap or queue a job from it."""
+        savepoint: one that fails is logged and doesn't stop the others). Keep it cheap or queue a job from it.
+        ``timemachine``: only while Time Machine is on for the server and the person (its own computations)."""
         self.entries[name] = (order, fn)
+        (self.needs_timemachine.add if timemachine else self.needs_timemachine.discard)(name)
 
-    def run(self, db: Session, user: User) -> dict[str, str]:
+    def run(self, db: Session, user: User, *, timemachine: bool = True) -> dict[str, str]:
         outcome: dict[str, str] = {}
         for name, (_, fn) in sorted(self.entries.items(), key=lambda item: (item[1][0], item[0])):
+            if name in self.needs_timemachine and not timemachine:
+                continue
             try:
                 with db.begin_nested():
                     fn(db, user)
@@ -112,7 +134,7 @@ class _FollowUps:
         return outcome
 
 
-after_rebuild = _FollowUps({})
+after_rebuild = _FollowUps({}, set())
 
 
 # --- state ----------------------------------------------------------------------------------------------------------
@@ -141,12 +163,7 @@ def ensure_state(db: Session, user: User | uuid.UUID, *, build: bool = True) -> 
 
 def queue(db: Session, user_id: uuid.UUID, *, origin: str = "system", actor_id: uuid.UUID | None = None
           ) -> TimeMachineJob | None:  # fmt: skip
-    """Queue the person's ``aggregate`` job (or return the active one). None while Time Machine is off for the
-    server or the person (the hourly tick queues it once it's on again)."""
-    from sonara.services.timemachine import config
-
-    if not config.enabled(db) or not preferences.enabled_for(db, user_id):
-        return None
+    """Queue the person's ``aggregate`` job (or return the active one). It runs whether Time Machine is on or not."""
     return jobs.create(db, "aggregate", user_id=user_id, job_key=f"aggregate:{user_id}", origin=origin,
                        actor_id=actor_id)  # fmt: skip
 
@@ -172,7 +189,7 @@ def _local_dates(value: datetime | date, tz: ZoneInfo, shift: timedelta) -> date
     return value + shift
 
 
-def _queue_once(db: Session, user_id: uuid.UUID) -> None:
+def queue_once(db: Session, user_id: uuid.UUID) -> None:
     """Queue the job once per transaction (a running job picks up months marked while it runs)."""
     seen: dict[uuid.UUID, int] = db.info.setdefault(_QUEUED, {})
     txn = id(db.get_transaction())
@@ -194,8 +211,8 @@ def invalidate(
     a day), or with ``everything`` drop the watermark so every month is rebuilt, and queue the ``aggregate`` job
     after commit (``queue_job=False``: only mark, e.g. per import batch; the import's end queues it). ``spans=[]``
     (no period changed, e.g. imported totals) only queues the job, which refreshes coverage. Cheap and safe inside
-    any transaction (call it in the transaction that changes the events); nothing happens for people who never used
-    Time Machine (their first use builds from scratch)."""
+    any transaction (call it in the transaction that changes the events); nothing happens for people whose rollups
+    were never built (the first build counts what is there then)."""
     from sonara.services.blend import taste
 
     taste.history_changed(
@@ -208,7 +225,7 @@ def invalidate(
         db.execute(update(TimeMachineState).where(TimeMachineState.user_id == user_id)
                    .values(complete_through=None))  # fmt: skip
         if queue_job:
-            _queue_once(db, user_id)
+            queue_once(db, user_id)
         return
     zone = ZoneInfo(tz)
     months: set[date] = set()
@@ -225,7 +242,7 @@ def invalidate(
         chunk = [{"user_id": user_id, "month": m} for m in ordered[i : i + 1000]]
         db.execute(insert(TimeMachineDirty).values(chunk).on_conflict_do_nothing())
     if queue_job:
-        _queue_once(db, user_id)
+        queue_once(db, user_id)
 
 
 def invalidate_at(
@@ -242,12 +259,30 @@ def forget(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) ->
     the person goes at once and everything is rebuilt; else the months from ``since`` on are marked dirty (reads skip
     their rollups from now on) and rebuilt. Call it in the deleting transaction."""
     if since is None:
-        db.execute(delete(TimeMachineDay).where(TimeMachineDay.user_id == user_id))
-        db.execute(delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id))
-        db.execute(delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id))
+        _drop(db, user_id)
         invalidate(db, user_id, everything=True)
         return
     invalidate(db, user_id, spans=[(since, utcnow() + timedelta(days=1))])
+
+
+def _drop(db: Session, user_id: uuid.UUID) -> None:
+    """Every rollup and dirty month of the person goes (their state row stays)."""
+    for model in (*ROLLUPS, TimeMachineDirty):
+        db.execute(delete(model).where(model.user_id == user_id))
+
+
+def invalidate_device(db: Session, device_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """A device is about to be deleted: its plays keep only its name, so the months it played in are counted again.
+    Call it **before** the delete (which clears ``listening_events.device_id``)."""
+    days = list(
+        db.scalars(
+            text("""SELECT DISTINCT (le.started_at AT TIME ZONE 'UTC')::date FROM listening_events le
+WHERE le.device_id = :device_id AND le.user_id = :user_id"""),
+            {"device_id": device_id, "user_id": user_id},
+        )
+    )
+    if days:
+        invalidate(db, user_id, spans=[(d, d) for d in days])
 
 
 def invalidate_tracks(
@@ -281,46 +316,84 @@ GROUP BY 1, 2"""
     return len(days)
 
 
-def needing_work(db: Session, *, now: datetime | None = None) -> list[uuid.UUID]:
-    """People whose rollups need a job: dirty months, a watermark behind, another time zone or algorithm, or never
-    built, among people with some listening history and no active ``aggregate`` job."""
-    now = now or utcnow()
+@dataclass(frozen=True)
+class _Due:
+    user_id: uuid.UUID
+    full: bool  # every month is built (again), not only a few
+
+
+def _due(db: Session, now: datetime) -> list[_Due]:
+    """Who needs an ``aggregate`` job: people with listening history and no active job, with changed months or a
+    watermark behind first, then those whose months are all built (again): first use, another time zone or algorithm."""
+    from sonara.services.timemachine import config
+
     rows = db.execute(
-        text("""SELECT s.user_id, s.tz, s.algorithm_version, s.complete_through,
-  EXISTS (SELECT 1 FROM timemachine_dirty d WHERE d.user_id = s.user_id) AS dirty
-FROM timemachine_state s
-WHERE NOT EXISTS (SELECT 1 FROM timemachine_jobs j WHERE j.job_key = 'aggregate:' || s.user_id::text
+        text("""SELECT u.id, s.user_id IS NOT NULL AS known, s.tz, s.algorithm_version, s.complete_through,
+  s.session_gap_min, s.sessions_through, s.data_version, s.followed_version,
+  EXISTS (SELECT 1 FROM timemachine_dirty d WHERE d.user_id = u.id) AS dirty
+FROM users u LEFT JOIN timemachine_state s ON s.user_id = u.id
+WHERE NOT EXISTS (SELECT 1 FROM timemachine_jobs j WHERE j.job_key = 'aggregate:' || u.id::text
                   AND j.status IN ('queued', 'running', 'waiting'))
-  AND EXISTS (SELECT 1 FROM listening_events le WHERE le.user_id = s.user_id)""")
+  AND EXISTS (SELECT 1 FROM listening_events le WHERE le.user_id = u.id)""")
     ).all()
-    out: list[uuid.UUID] = []
-    for user_id, tz, algorithm, ct, dirty in rows:
-        current = preferences.zone_name(db, user_id)
-        stale = ct is None or ct < watermark(now.astimezone(ZoneInfo(current)).date())
-        if dirty or stale or tz != current or algorithm != ALGORITHM_VERSION:
-            out.append(user_id)
-    return sorted(out, key=str)
+    server_on = config.enabled(db)
+    out: list[_Due] = []
+    for r in rows:
+        prefs = preferences.get(db, r.id)
+        tz = preferences.zone_name(db, r.id)
+        ct: date | None = r.complete_through
+        full = not r.known or r.tz != tz or r.algorithm_version != ALGORITHM_VERSION or ct is None
+        behind = ct is not None and ct < watermark(now.astimezone(ZoneInfo(tz)).date())
+        sessions_due = r.session_gap_min != prefs.session_gap_min or r.sessions_through != ct
+        # Time Machine was off when the months were counted last: its own computations haven't heard of it
+        unfollowed = server_on and prefs.enabled and r.followed_version != r.data_version
+        if full or r.dirty or behind or sessions_due or unfollowed:
+            out.append(_Due(r.id, full))
+    return sorted(out, key=lambda d: (d.full, str(d.user_id)))
+
+
+def needing_work(db: Session, *, now: datetime | None = None) -> list[uuid.UUID]:
+    """People whose rollups need a job (see :func:`_due`)."""
+    return sorted((d.user_id for d in _due(db, now or utcnow())), key=str)
+
+
+def queue_due(db: Session, *, now: datetime | None = None, full: int = FULL_PER_TICK) -> int:
+    """The hourly tick: queue a job for everyone whose rollups need a little work and for at most ``full`` people whose
+    months are all to be built, so an update doesn't recount the whole server at once. Returns how many."""
+    queued = 0
+    for due in _due(db, now or utcnow()):
+        if due.full:
+            if full <= 0:
+                continue
+            full -= 1
+        ensure_state(db, due.user_id, build=False)
+        queue(db, due.user_id, origin="system")
+        queued += 1
+    return queued
 
 
 # --- building -------------------------------------------------------------------------------------------------------
 
-_COUNTS = """count(*), count(*) FILTER (WHERE le.counted), coalesce(sum(le.played_ms), 0),
-  count(*) FILTER (WHERE le.duration_source = 'unknown')"""
+_HOUR_NAMES = tuple(n for n in counting.COUNT_NAMES if n != "day_precision")  # hour -1 holds exactly those
+_HOUR_KEYS = ("day", "hour", "source_key", *counting.DIMENSIONS)
 
-_DAYS_SQL = f"""INSERT INTO timemachine_days (user_id, day, source_key, events, plays, listened_ms, unknown_duration,
-  completed, skipped, day_precision, minute_precision, unmatched, first_at, last_at)
-SELECT :user_id, {LOCAL_DAY_SQL}, {keys.SOURCE_KEY_SQL}, {_COUNTS},
-  count(*) FILTER (WHERE le.completed), count(*) FILTER (WHERE le.skipped),
-  count(*) FILTER (WHERE le.time_precision = 'day'), count(*) FILTER (WHERE le.time_precision = 'minute'),
-  count(*) FILTER (WHERE le.track_id IS NULL), min(le.started_at), max(le.started_at)
-FROM listening_events le
-WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi
-  AND {LOCAL_DAY_SQL} BETWEEN :first AND :last
-GROUP BY 2, 3"""  # noqa: S608 - fixed SQL
-
-_MONTHS_SQL = f"""INSERT INTO timemachine_months (user_id, month, source_key, recording_key, track_id,
-  external_recording_id, title, artist, album, events, plays, listened_ms, unknown_duration, skipped, first_at,
-  last_at)
+# One pass over the month's events (``e``) fills the hours, the days and the recordings of the month.
+_MONTH_SQL = f"""WITH e AS MATERIALIZED (
+  SELECT * FROM (SELECT {counting.EVENT_SQL}
+    FROM listening_events le
+    WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi) x
+  WHERE x.day BETWEEN :first AND :last
+), h AS (
+  INSERT INTO listening_hours (user_id, {", ".join(_HOUR_KEYS)}, {", ".join(_HOUR_NAMES)})
+  SELECT :user_id, {", ".join("e." + k for k in _HOUR_KEYS)}, {counting.counts_sql(_HOUR_NAMES)}
+  FROM e GROUP BY {", ".join("e." + k for k in _HOUR_KEYS)}
+), d AS (
+  INSERT INTO timemachine_days (user_id, day, source_key, {", ".join(counting.COUNT_NAMES)}, first_at, last_at)
+  SELECT :user_id, e.day, e.source_key, {counting.COUNTS_SQL}, min(e.started_at), max(e.started_at)
+  FROM e GROUP BY e.day, e.source_key
+)
+INSERT INTO timemachine_months (user_id, month, source_key, recording_key, track_id, external_recording_id, title,
+  artist, album, {", ".join(ROW_COUNTS)}, day_mask, first_at, last_at)
 SELECT :user_id, :first, g.source_key, g.recording_key, g.track_id, g.ext_id,
   left(coalesce(t.title, g.title_s, er.title), 500),
   left(coalesce((SELECT string_agg(ar.name, ', ' ORDER BY ta.role <> 'primary', ta.position)
@@ -328,36 +401,30 @@ SELECT :user_id, :first, g.source_key, g.recording_key, g.track_id, g.ext_id,
                  WHERE ta.track_id = t.id AND ta.role IN ('primary', 'featured')),
                 g.artist_s, nullif(array_to_string(er.artists, ', '), '')), 500),
   left(coalesce(al.title, g.album_s, er.album), 500),
-  g.events, g.plays, g.listened_ms, g.unknown_duration, g.skipped, g.first_at, g.last_at
+  {", ".join("g." + n for n in ROW_COUNTS)}, g.day_mask, g.first_at, g.last_at
 FROM (
-  SELECT {keys.SOURCE_KEY_SQL} AS source_key,
-    CASE WHEN le.track_id IS NOT NULL THEN 't:' || le.track_id::text
-         ELSE 'x:' || le.external_recording_id::text END AS recording_key,
-    le.track_id AS track_id, CASE WHEN le.track_id IS NULL THEN le.external_recording_id END AS ext_id,
-    max(le.title_snapshot) AS title_s, max(le.artist_snapshot) AS artist_s, max(le.album_snapshot) AS album_s,
-    count(*) AS events, count(*) FILTER (WHERE le.counted) AS plays, coalesce(sum(le.played_ms), 0) AS listened_ms,
-    count(*) FILTER (WHERE le.duration_source = 'unknown') AS unknown_duration,
-    count(*) FILTER (WHERE le.skipped) AS skipped,
-    min(le.started_at) FILTER (WHERE le.counted) AS first_at, max(le.started_at) FILTER (WHERE le.counted) AS last_at
-  FROM listening_events le
-  WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi
-    AND {LOCAL_DAY_SQL} BETWEEN :first AND :last
-    AND (le.track_id IS NOT NULL OR le.external_recording_id IS NOT NULL)
+  SELECT e.source_key, CASE WHEN e.track_id IS NOT NULL THEN 't:' || e.track_id::text
+                            ELSE 'x:' || e.ext_id::text END AS recording_key,
+    e.track_id, e.ext_id, max(e.title_s) AS title_s, max(e.artist_s) AS artist_s, max(e.album_s) AS album_s,
+    {counting.counts_sql(ROW_COUNTS)},
+    coalesce(bit_or(1 << (extract(day FROM e.day)::int - 1)) FILTER (WHERE e.play), 0) AS day_mask,
+    min(e.started_at) FILTER (WHERE e.play) AS first_at, max(e.started_at) FILTER (WHERE e.play) AS last_at
+  FROM e WHERE e.track_id IS NOT NULL OR e.ext_id IS NOT NULL
   GROUP BY 1, 2, 3, 4
 ) g
 LEFT JOIN tracks t ON t.id = g.track_id
 LEFT JOIN albums al ON al.id = t.album_id
 LEFT JOIN external_recordings er ON er.id = g.ext_id"""  # noqa: S608 - fixed SQL
 
-_SNAPSHOTS_SQL = f"""SELECT {keys.SOURCE_KEY_SQL} AS source_key, le.title_snapshot, le.artist_snapshot,
-  max(le.album_snapshot) AS album, count(*) AS events, count(*) FILTER (WHERE le.counted) AS plays,
-  coalesce(sum(le.played_ms), 0) AS listened_ms, count(*) FILTER (WHERE le.duration_source = 'unknown') AS unknown,
-  count(*) FILTER (WHERE le.skipped) AS skipped,
-  min(le.started_at) FILTER (WHERE le.counted) AS first_at, max(le.started_at) FILTER (WHERE le.counted) AS last_at
-FROM listening_events le
-WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi
-  AND {LOCAL_DAY_SQL} BETWEEN :first AND :last
-  AND le.track_id IS NULL AND le.external_recording_id IS NULL
+# Plays known only by their names: their keys are made in Python (``keys.snapshot_key``).
+_SNAPSHOTS_SQL = f"""SELECT e.source_key, e.title_s, e.artist_s, max(e.album_s) AS album, {counting.counts_sql(ROW_COUNTS)},
+  coalesce(bit_or(1 << (extract(day FROM e.day)::int - 1)) FILTER (WHERE e.play), 0) AS day_mask,
+  min(e.started_at) FILTER (WHERE e.play) AS first_at, max(e.started_at) FILTER (WHERE e.play) AS last_at
+FROM (SELECT {counting.EVENT_SQL}
+  FROM listening_events le
+  WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi
+    AND le.track_id IS NULL AND le.external_recording_id IS NULL) e
+WHERE e.day BETWEEN :first AND :last
 GROUP BY 1, 2, 3"""  # noqa: S608 - fixed SQL
 
 
@@ -368,36 +435,34 @@ def _lock(db: Session, user_id: uuid.UUID) -> None:
 
 
 def _build_month(db: Session, user_id: uuid.UUID, tz: str, month: date) -> None:
-    """Replace one month's rollups from raw events (the caller holds the lock and commits)."""
+    """Replace one month's rollups from raw events, sessions apart (the caller holds the lock and commits)."""
     last = month_end(month)
     db.execute(
         delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id, TimeMachineDirty.month == month)
     )
-    db.execute(delete(TimeMachineDay).where(TimeMachineDay.user_id == user_id, TimeMachineDay.day >= month,
-                                            TimeMachineDay.day <= last))  # fmt: skip
+    for model in (TimeMachineDay, ListeningHour):
+        db.execute(delete(model).where(model.user_id == user_id, model.day.between(month, last)))
     db.execute(
         delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id, TimeMachineMonth.month == month)
     )
     lo, hi = event_bounds(month, last)
     params = {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "first": month, "last": last}
-    db.execute(text(_DAYS_SQL), params)
-    db.execute(text(_MONTHS_SQL), params)
+    db.execute(text(_MONTH_SQL), params)
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for r in db.execute(text(_SNAPSHOTS_SQL), params).mappings():
-        key = keys.snapshot_key(r["title_snapshot"], r["artist_snapshot"])
+        key = keys.snapshot_key(r["title_s"], r["artist_s"])
         slot = merged.get((r["source_key"], key))
         if slot is None:
             merged[(r["source_key"], key)] = {
                 "user_id": user_id, "month": month, "source_key": r["source_key"], "recording_key": key,
-                "track_id": None, "external_recording_id": None, "title": (r["title_snapshot"] or None),
-                "artist": (r["artist_snapshot"] or None), "album": r["album"], "events": int(r["events"]),
-                "plays": int(r["plays"]), "listened_ms": int(r["listened_ms"]), "unknown_duration": int(r["unknown"]),
-                "skipped": int(r["skipped"]), "first_at": r["first_at"], "last_at": r["last_at"],
+                "track_id": None, "external_recording_id": None, "title": (r["title_s"] or None),
+                "artist": (r["artist_s"] or None), "album": r["album"], "day_mask": int(r["day_mask"]),
+                "first_at": r["first_at"], "last_at": r["last_at"], **{n: int(r[n]) for n in ROW_COUNTS},
             }  # fmt: skip
             continue
-        for name, column in (("events", "events"), ("plays", "plays"), ("listened_ms", "listened_ms"),
-                             ("unknown_duration", "unknown"), ("skipped", "skipped")):  # fmt: skip
-            slot[name] += int(r[column])
+        for name in ROW_COUNTS:
+            slot[name] += int(r[name])
+        slot["day_mask"] |= int(r["day_mask"])
         if r["first_at"] is not None and (slot["first_at"] is None or r["first_at"] < slot["first_at"]):
             slot["first_at"] = r["first_at"]
         if r["last_at"] is not None and (slot["last_at"] is None or r["last_at"] > slot["last_at"]):
@@ -410,6 +475,17 @@ def _build_month(db: Session, user_id: uuid.UUID, tz: str, month: date) -> None:
                     row[label] = str(row[label])[:500]
         for start in range(0, len(rows), 1000):
             db.execute(insert(TimeMachineMonth).values(rows[start : start + 1000]))
+
+
+def _build_sessions(db: Session, user_id: uuid.UUID, tz: str, gap: int, first: date, last: date) -> None:
+    """Replace the stored sessions that began on the local days ``first``…``last``."""
+    from sonara.services.timemachine import sessions
+
+    db.execute(delete(ListeningSession).where(ListeningSession.user_id == user_id,
+                                              ListeningSession.day.between(first, last)))  # fmt: skip
+    found = sessions.built(db, user_id, tz, gap, first, last)
+    for start in range(0, len(found), 1000):
+        db.execute(insert(ListeningSession), found[start : start + 1000])
 
 
 def _first_month(db: Session, user_id: uuid.UUID, tz: str) -> date | None:
@@ -425,6 +501,11 @@ Checkpoint = Callable[..., None]
 def _current_tz(db: Session, user_id: uuid.UUID) -> str:
     db.get(UserPreferences, user_id, populate_existing=True)
     return preferences.zone_name(db, user_id)
+
+
+def _current_gap(db: Session, user_id: uuid.UUID) -> int:
+    db.get(UserPreferences, user_id, populate_existing=True)
+    return preferences.get(db, user_id).session_gap_min
 
 
 def _refresh(db: Session, user_id: uuid.UUID) -> TimeMachineState:
@@ -443,13 +524,13 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
     """Bring the person's rollups up to date (see the module docstring): everything again when the time zone or
     algorithm changed or the watermark was dropped, else the dirty months and the months the watermark passed.
     Commits per month; ``checkpoint(**progress)`` runs after each (a job's ``ctx.checkpoint``: it may stop the job).
-    Returns counts."""
-    from sonara.services.timemachine import coverage, events
+    Stored sessions follow (see the module docstring). Returns counts."""
+    from sonara.services.timemachine import config, coverage, events, sessions
 
     user_id = user.id
     ensure_state(db, user_id, build=False)
     db.commit()
-    built, restarts, full = 0, 0, False
+    built, split, restarts, full = 0, 0, 0, False
     tz = _current_tz(db, user_id)
     target = watermark((now or utcnow()).astimezone(ZoneInfo(tz)).date())
     while True:
@@ -462,17 +543,24 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
             full = True
             tz = _current_tz(db, user_id)
             target = watermark((now or utcnow()).astimezone(ZoneInfo(tz)).date())
-            db.execute(delete(TimeMachineDay).where(TimeMachineDay.user_id == user_id))
-            db.execute(delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id))
-            db.execute(delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id))
+            _drop(db, user_id)
             first = _first_month(db, user_id, tz)
             state.tz, state.algorithm_version = tz, ALGORITHM_VERSION
             state.complete_through = min(first, target) if first is not None else target
+            state.sessions_through, state.session_gap_min = state.complete_through, _current_gap(db, user_id)
             state.status = "building"
             state.data_version += 1
             db.commit()
             continue
         ct = state.complete_through
+        gap = _current_gap(db, user_id)
+        if state.session_gap_min != gap or state.sessions_through is None:
+            # sessions split with another gap: they alone start over
+            db.execute(delete(ListeningSession).where(ListeningSession.user_id == user_id))
+            first = _first_month(db, user_id, tz)
+            state.session_gap_min, state.sessions_through = gap, min(first, ct) if first is not None else ct
+            db.commit()
+            continue
         db.execute(
             delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id, TimeMachineDirty.month >= ct)
         )
@@ -481,11 +569,25 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
         if month is None and ct < target:
             month = ct
         if month is None:
+            through = state.sessions_through
+            if through < ct:
+                _build_sessions(db, user_id, tz, gap, through, month_end(through))
+                state.sessions_through = _next_month(through)
+                split += 1
             db.commit()
-            break
+            if through >= ct:
+                break
+            if checkpoint is not None:
+                checkpoint(sessions=split, month=through.isoformat())
+            continue
         _build_month(db, user_id, tz, month)
         if month == ct:
             state.complete_through = _next_month(ct)
+            if state.sessions_through == ct:
+                state.sessions_through = _next_month(ct)
+        reach = min(month_end(month) + sessions.AFTER, state.sessions_through - timedelta(days=1))
+        if month - sessions.BEFORE <= reach:
+            _build_sessions(db, user_id, tz, gap, month - sessions.BEFORE, reach)
         state.data_version += 1
         db.commit()
         built += 1
@@ -494,18 +596,28 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
     if built >= ANALYZE_AFTER_MONTHS:
         # A first build or full rebuild writes most of the person's rollups at once: refresh the planner's statistics
         # now rather than whenever autovacuum gets there (reads planned without them were twice as slow at 1M plays).
-        db.execute(text("ANALYZE timemachine_days, timemachine_months"))
+        db.execute(text("ANALYZE timemachine_days, timemachine_months, listening_hours, listening_sessions"))
         db.commit()
     state = _refresh(db, user_id)
     state.status = "ready"
     state.last_built_at = utcnow()
     state.coverage = coverage.compute(db, user_id, state.tz)
     data_version = state.data_version
+    timemachine = config.enabled(db) and preferences.enabled_for(db, user_id)
+    if timemachine:
+        state.followed_version = data_version
     db.commit()
-    follow_ups = after_rebuild.run(db, user)
-    events.coverage_updated(db, user_id, data_version=data_version, status="ready")
+    follow_ups = after_rebuild.run(db, user, timemachine=timemachine)
+    if timemachine:
+        events.coverage_updated(db, user_id, data_version=data_version, status="ready")
     db.commit()
-    return {"months": built, "full": full, "data_version": data_version, "follow_ups": follow_ups}
+    return {
+        "months": built,
+        "sessions": split,
+        "full": full,
+        "data_version": data_version,
+        "follow_ups": follow_ups,
+    }
 
 
 def rebuild_now(db: Session, user: User, *, now: datetime | None = None) -> dict[str, Any]:

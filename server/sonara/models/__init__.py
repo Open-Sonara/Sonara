@@ -225,6 +225,8 @@ from sonara.models.subsonic import SubsonicBookmark, SubsonicCredential
 from sonara.models.system import AuditLog, BackupRecord, Notification, ScheduledTask, SystemSetting, Webhook
 from sonara.models.themes import Theme
 from sonara.models.timemachine import (
+    ListeningHour,
+    ListeningSession,
     TimeMachineChapter,
     TimeMachineComparison,
     TimeMachineDay,
@@ -397,6 +399,8 @@ __all__ = [
     "LibraryScan",
     "ListeningEvent",
     "ListeningEventSource",
+    "ListeningHour",
+    "ListeningSession",
     "LyricsContribution",
     "MediaAssetLocation",
     "MetadataChangeSet",

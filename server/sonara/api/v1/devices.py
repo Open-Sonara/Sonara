@@ -58,7 +58,7 @@ def update_device(device_id: uuid.UUID, body: DeviceUpdateIn, db: DB, user: List
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_device(device_id: uuid.UUID, db: DB, user: Listener) -> Response:
     device = service.get_own(db, user, device_id)
-    db.delete(device)
+    service.remove(db, device)
     db.flush()
     connect.clear_active_if(user.id, device_id)
     connect.clear_state_if(user.id, device_id)
