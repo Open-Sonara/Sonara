@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.models import DiscoveryCandidate, LibraryScan, User, WishlistItem
+from sonara.models import DiscoveryCandidate, LibraryScan, RecommendationOffer, User, WishlistItem
 from sonara.providers.catalog import http
 from sonara.services.external_discovery import engine, originals, wishlist
 from sonara.services.library import scanner
@@ -272,6 +272,15 @@ def test_hybrid_discover_feedback_and_wishlist(
     assert all(i["recording"]["title"] != "Stadium" for i in by["hidden_gems"]["items"])  # five million fans
     assert by["because:Highway Band"]["title"] == "Because You Listen To Highway Band"
     assert [i["recording"]["title"] for i in by["new_releases"]["items"]] == ["Oasis"]
+    # Phase 43: each section is remembered with its algorithm, without whose music it was about
+    offered = db.scalars(select(RecommendationOffer)).all()
+    assert {(o.surface, o.user_id) for o in offered} == {("discover", lib["user"].id)}
+    assert {o.algorithm for o in offered} == {s["section"] for s in out["sections"] if s["items"]}
+    assert {o.recording_key for o in offered if o.algorithm == "new_releases"} == {
+        f"x:{i['recording']['id']}" for i in by["new_releases"]["items"]
+    }
+    assert all(o.providers == ["deezer"] for o in offered)
+    assert "Highway" not in str([o.sets for o in offered])
     assert by["trending_genres:Rock"]["items"][0]["recording"]["title"] == "Chart Hit"
     assert "discovery_mix" in by
 

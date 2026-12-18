@@ -15,7 +15,7 @@ SURFACES: dict[str, str] = {
     "mix": "Mixes",
     "radio": "Radio",
     "autoplay": "Autoplay",
-    "related": "Related artists",
+    "related": "Related music",
     "discover": "Discover",
     "watch": "Release Radar",
     "blend": "Blend",
@@ -44,6 +44,7 @@ ALGORITHMS: dict[str, Algorithm] = {
     "artist_radio": Algorithm("radio", "Radio of an artist"),
     "autoplay": Algorithm("autoplay", "Autoplay"),
     "related_artists": Algorithm("related", "Related artists"),
+    "related_tracks": Algorithm("related", "Related tracks"),
     "release_radar": Algorithm("watch", "Release Radar"),
     "release_radar_outside": Algorithm("watch", "Release Radar suggestions"),
     "blend_discovery": Algorithm("blend", "Blend discoveries"),
@@ -70,7 +71,7 @@ ALGORITHMS: dict[str, Algorithm] = {
 }
 _MIXES = {"discover": "discover_mix", "on-repeat": "on_repeat", "repeat-rewind": "repeat_rewind", "new": "new_in_library"}  # fmt: skip
 _MIX_FAMILIES = (("daily-", "daily_mix"), ("daypart-", "daypart"), ("mood-", "mood_mix"))
-_ONLY = {"autoplay": "autoplay", "related": "related_artists", "blend": "blend_discovery"}
+_ONLY = {"autoplay": "autoplay", "blend": "blend_discovery"}
 
 
 def key(kind: str) -> str:
@@ -90,6 +91,8 @@ def algorithm_of(source_kind: str | None, source_ref: str | None) -> str | None:
         return _MIXES.get(ref) or next((name for head, name in _MIX_FAMILIES if ref.startswith(head)), None)
     if source_kind == "radio":
         return {"track": "track_radio", "artist": "artist_radio"}.get(ref.partition(":")[0])
+    if source_kind == "related":
+        return "related_tracks" if ref.startswith("track:") else "related_artists"
     if source_kind == "watch":
         return "release_radar" if ref == "radar" else None
     if source_kind in ("discover", "time_machine"):

@@ -45,7 +45,7 @@ SOURCES: dict[str, str] = {
     "radio": "Radio",
     "autoplay": "Autoplay",
     "discover": "Discover",
-    "related": "Related artists",
+    "related": "Related music",
     "artist_page": "Artist pages",
     "search": "Search",
     "blend": "Blends",

@@ -968,7 +968,7 @@ Everything is built from tracks that are in the library and personal to the list
 - `GET /mixes/{id}?tz_offset=` → `{ id, kind, title, subtitle, tracks: [Track] }`; `404` for a mix not in today's set.
 - `POST /mixes/{id}/save` body `{ name? }` (`playlists.create`) → `201 Playlist` — an ordinary copy of the mix.
 - `POST /mixes/refresh` → `204` — forget today's set (it is rebuilt on the next request).
-- `GET /radio/track/{id}?limit=50&exclude=…` → `{ tracks }` — the seed first, then the most similar tracks; pass the ids already queued as `exclude` to continue the station without repeats.
+- `GET /radio/track/{id}?limit=50&exclude=…&purpose=radio` → `{ tracks }` — the seed first, then the most similar tracks; pass the ids already queued as `exclude` to continue the station without repeats. `purpose` (Phase 43; `radio`, `autoplay` when it goes on after the last song of a queue, `related` for a list to look at) changes nothing in the answer: Insights tells them apart ([what was recommended](#taste-discovery-and-recommendations)).
 - `GET /radio/artist/{id}?limit=50&exclude=…` → `{ tracks }` — the artist, related artists and similar tracks.
 - `GET /artists/{id}/related?limit=12` (`library.view`) → `{ items: [{ id, name, artwork_url, score, reasons }] }` — by genre and mood profile, credits on the same tracks and listeners in common. `artwork_url` is the picture the artist's page shows: its own, else one of its album covers.
 - `GET /recommendations/hidden` · `POST /recommendations/hidden` body `{ entity_type: "track" | "artist", entity_id }` · `DELETE /recommendations/hidden/{type}/{id}` — hidden items never appear in recommendations or radio (they stay in the library).

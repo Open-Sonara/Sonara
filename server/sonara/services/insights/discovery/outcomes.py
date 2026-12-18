@@ -50,6 +50,17 @@ __all__ = ["FLAGS", "WINDOW", "Found", "Outcome", "read", "window_of"]
 WINDOW = timedelta(days=30)
 EARLY = timedelta(minutes=5)  # a player's clock may be a little behind the server's
 FLAGS = OFFER_OUTCOMES[2:]  # selected … acquired
+_COLUMNS = (
+    "recording_key",
+    "surface",
+    "algorithm",
+    "algorithm_version",
+    "providers",
+    "month",
+    "first_at",
+    "last_at",
+    "shown_at",
+)
 NEGATIVE = ("dislike", "not_interested", "hide")
 
 
@@ -128,11 +139,12 @@ def read(
     model = RecommendationOffer
     if offers is None:
         # those of the next month too: a play belongs to the latest offer before it
-        rows = list(db.scalars(select(model).where(model.user_id == sc.user_id, model.last_at >= lo,
-                                                   model.first_at < hi + WINDOW + EARLY)))  # fmt: skip
+        # (their columns only: objects of the ORM take three times as long, and there can be tens of thousands)
+        rows: Sequence[Any] = db.execute(select(*(getattr(model, name) for name in _COLUMNS)).where(
+            model.user_id == sc.user_id, model.last_at >= lo, model.first_at < hi + WINDOW + EARLY)).all()  # fmt: skip
         since: datetime | None = lo
     else:
-        rows, since = list(offers), None
+        rows, since = offers, None
     if not rows:
         return Found()
     zone = ZoneInfo(sc.tz)
@@ -255,7 +267,7 @@ def _by_artist(db: Session, offers: list[Outcome], plays: dict[uuid.UUID, list[_
     for o in offers:
         if o.key.startswith("a:"):
             artists[o.key[2:]].append(o)
-    related = [t for t, found in plays.items() if any(p.kind == "related" for p in found)]
+    related = [t for t, found in plays.items() if any(p.algorithm == "related_artists" for p in found)]
     if not artists or not related:
         return
     for track_id, artist_id in history.credited(db, related):
@@ -263,7 +275,7 @@ def _by_artist(db: Session, offers: list[Outcome], plays: dict[uuid.UUID, list[_
         begins = [o.first_at - EARLY for o in same]
         for play in plays[track_id]:
             at = bisect_right(begins, play.at) - 1
-            if play.kind == "related" and at >= 0 and play.at <= same[at].last_at + WINDOW:
+            if play.algorithm == "related_artists" and at >= 0 and play.at <= same[at].last_at + WINDOW:
                 started[id(same[at])].append((track_id, play))
 
 

@@ -148,6 +148,8 @@ def timemachine_recommendations(
     sc = scope(db, user)
     found = recommend.recommendations(db, user, _period(db, user, sc, period_spec), mode, limit=limit)
     if not found["verified"]:  # what they played then is a memory, not a recommendation
-        offers.record(db, user, "time_machine", [offers.Offer(i["key"], mode, mode) for i in found["items"]
-                                                 if i["key"][:2] in ("t:", "x:")])  # fmt: skip
+        offers.record(db, user, "time_machine", [
+            offers.Offer(i["key"], mode, mode) for i in found["items"]
+            if i["key"][:2] in ("t:", "x:") and "played" not in (i["evidence"].get("kinds") or ())
+        ])  # fmt: skip
     return obj(found)

@@ -182,13 +182,14 @@ def track_radio(
     user: Listener,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     exclude: Annotated[list[uuid.UUID] | None, Query(max_length=500)] = None,
-    purpose: Literal["radio", "autoplay"] = "radio",
+    purpose: Literal["radio", "autoplay", "related"] = "radio",
 ) -> RadioOut:
     """A queue of tracks like this one. Pass what was already queued as ``exclude`` to continue it. ``purpose``:
-    ``autoplay`` when it goes on after the last song of a queue (Insights tells the two apart)."""
+    ``autoplay`` when it goes on after the last song of a queue, ``related`` for a list to look at (Insights tells them
+    apart)."""
     ids = recommend.track_radio(db, user, track_id, limit=limit, exclude=_exclude(exclude))
-    _offered(db, user, purpose, "autoplay" if purpose == "autoplay" else "track_radio",
-             [f"t:{i}" for i in ids if i != track_id], f"track:{track_id}")  # fmt: skip
+    algorithm = {"radio": "track_radio", "autoplay": "autoplay", "related": "related_tracks"}[purpose]
+    _offered(db, user, purpose, algorithm, [f"t:{i}" for i in ids if i != track_id], f"track:{track_id}")  # fmt: skip
     return RadioOut(tracks=_tracks(db, user, ids))
 
 

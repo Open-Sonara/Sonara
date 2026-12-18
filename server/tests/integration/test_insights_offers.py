@@ -132,6 +132,27 @@ def test_only_the_lists_on_the_screen_are_marked_and_only_your_own(db: Session) 
     assert "Nena" not in str([r.sets for r in _offers(db, ana)])
 
 
+def test_which_making_of_a_list_is_on_the_screen(db: Session) -> None:
+    """Discover and Release Radar are made by jobs and may be looked at days later: the latest making is what's there. A
+    Blend's discoveries stay where they are. A mix is made when it's opened: one of last week isn't on the screen."""
+    ana = h.make_user(db, "ana")
+    lists = (("discover", "new_for_you", "new_for_you", "x"), ("watch", "release_radar", "radar", "t"),
+             ("blend", "blend_discovery", "blend:1", "t"), ("mix", "daily_mix", "daily-1", "t"))  # fmt: skip
+    for surface, algorithm, name, kind in lists:
+        offers.record(db, ana, surface, [Offer(f"{kind}:old", algorithm, name), Offer(f"{kind}:both", algorithm, name)],
+                      now=MORNING)  # fmt: skip
+        offers.record(db, ana, surface, [Offer(f"{kind}:both", algorithm, name), Offer(f"{kind}:new", algorithm, name)],
+                      now=MORNING + timedelta(days=1))  # fmt: skip
+    later = MORNING + timedelta(days=6)
+    assert offers.shown(db, ana, [(surface, name) for surface, _, name, _ in lists], now=later) == 2 + 2 + 3
+    db.commit()
+    seen: dict[str, set[str]] = {}
+    for row in _offers(db, ana):
+        if row.shown_at:
+            seen.setdefault(row.surface, set()).add(row.recording_key[2:])
+    assert seen == {"discover": {"both", "new"}, "watch": {"both", "new"}, "blend": {"old", "both", "new"}}
+
+
 def test_a_broken_write_never_reaches_the_list(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     ana = h.make_user(db, "ana")
     monkeypatch.setattr(offers, "_version", lambda algorithm: "many")
@@ -144,9 +165,10 @@ def test_every_source_of_a_play_leads_to_its_algorithm() -> None:
         ("mix", "daily-3"), ("mix", "discover"), ("mix", "daypart-night"), ("mix", "on-repeat"), ("mix", "repeat-rewind"),
         ("mix", "new"), ("mix", "mood-calm"), ("radio", "track:1"), ("radio", "artist:1"), ("autoplay", None),
         ("related", "artist:1"), ("discover", "because:abc"), ("watch", "radar"), ("blend", None),
-        ("time_machine", "then_and_now"),
+        ("time_machine", "then_and_now"), ("related", None), ("related", "track:1"),
     )] == ["daily_mix", "discover_mix", "daypart", "on_repeat", "repeat_rewind", "new_in_library", "mood_mix", "track_radio",
-           "artist_radio", "autoplay", "related_artists", "because", "release_radar", "blend_discovery", "then_and_now"]  # fmt: skip
+           "artist_radio", "autoplay", "related_artists", "because", "release_radar", "blend_discovery", "then_and_now",
+           "related_artists", "related_tracks"]  # fmt: skip
     assert [algorithms.algorithm_of(*s) for s in (
         (None, None), ("mix", None), ("mix", "made-up"), ("search", "daily-1"), ("watch", "inbox"), ("discover", "daily_mix"),
     )] == [None] * 6  # fmt: skip
@@ -277,6 +299,19 @@ def test_a_recommended_artist_is_chosen_by_playing_them_from_there(db: Session) 
     found = _read(db, ana, date(2026, 3, 1), date(2026, 3, 18))
     assert found[f"a:{artist}"].played and found[f"a:{artist}"].first_listens
     assert not found[f"a:{passed}"].selected
+
+
+def test_related_tracks_and_artists_are_told_apart(db: Session) -> None:
+    """A song chosen from a list of similar tracks doesn't choose its artist, who was recommended elsewhere."""
+    ana = h.make_user(db, "ana")
+    track = h.song(db, "One", artist="Found")
+    artist = track.artist_links[0].artist_id
+    offers.record(db, ana, "related", [Offer(f"a:{artist}", "related_artists", "artist:1"),
+                                       Offer(f"t:{track.id}", "related_tracks", "track:1")], now=MORNING)  # fmt: skip
+    h.listen(db, ana, _from(track, MORNING + timedelta(hours=1), "track:1", "related"))
+    found = _read(db, ana, date(2026, 3, 1), date(2026, 3, 18))
+    assert found[f"t:{track.id}"].selected and found[f"t:{track.id}"].played
+    assert not found[f"a:{artist}"].selected
 
 
 def test_radio_is_never_shown_and_says_so(db: Session) -> None:
@@ -447,9 +482,14 @@ def test_home_radio_and_related_remember_what_they_offer(people: dict[str, Any],
         f"t:{seed}"
     }  # the song it started from isn't a recommendation
 
+    panel = api.get(f"{API}/radio/track/{seed}", params={"purpose": "related", "limit": 12}).json()["tracks"]
+    similar = [r for r in _offers(db, ana) if r.surface == "related"]
+    assert {r.algorithm for r in similar} == {"related_tracks"} and similar[0].sets == [f"track:{seed}"]
+    assert {r.recording_key for r in similar} == {f"t:{t['id']}" for t in panel} - {f"t:{seed}"}
+
     artist = radio[0]["artists"][0]["id"]
     related = api.get(f"{API}/artists/{artist}/related").json()["items"]
-    assert related and {r.recording_key for r in _offers(db, ana) if r.surface == "related"} == {
+    assert related and {r.recording_key for r in _offers(db, ana) if r.algorithm == "related_artists"} == {
         f"a:{a['id']}" for a in related
     }
     assert _offers(db, people["ben"]) == []

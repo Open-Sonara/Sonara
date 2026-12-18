@@ -123,6 +123,15 @@ def month_of(at: datetime) -> date:
     return at.date().replace(day=1)
 
 
+# Which recordings of a list are on the screen now; an older making of it may have had others.
+_MADE_TO_LOOK_AT = (
+    "last_at > :now - interval '2 days'"  # made when it's opened; yesterday's may still be open
+)
+_LATEST = """(algorithm, last_at) IN (SELECT r.algorithm, max(r.last_at) FROM recommendation_offers r
+  WHERE r.user_id = :user_id AND r.month = ANY(:months) AND r.surface = :surface GROUP BY r.algorithm)"""  # made by a job
+_ON_SCREEN = {"discover": _LATEST, "watch": _LATEST, "blend": "true"}  # a Blend's discoveries only grow
+
+
 def shown(db: Session, user: User, lists: Sequence[tuple[str, str]], *, now: datetime | None = None) -> int:
     """These lists (surface, name of the list) were on the person's screen: their recordings count as shown from now on,
     those that were already stay as they are. Returns how many are new."""
@@ -135,12 +144,12 @@ def shown(db: Session, user: User, lists: Sequence[tuple[str, str]], *, now: dat
     count = 0
     for surface in sorted({s for s, _ in wanted}):
         names = [name for s, name in wanted if s == surface]
-        # yesterday's list may still be open, also over the turn of a month
-        marked = db.execute(text(
-            "UPDATE recommendation_offers SET shown_at = :now WHERE user_id = :user_id AND month = ANY(:months) "
-            "AND surface = :surface AND shown_at IS NULL AND sets && CAST(:names AS varchar[]) "
-            "AND last_at > :now - interval '2 days'"),
-            {"now": now, "user_id": user.id, "months": [last, this], "surface": surface, "names": names})  # fmt: skip
+        statement = f"""UPDATE recommendation_offers SET shown_at = :now
+WHERE user_id = :user_id AND month = ANY(:months) AND surface = :surface AND shown_at IS NULL
+  AND sets && CAST(:names AS varchar[]) AND {_ON_SCREEN.get(surface, _MADE_TO_LOOK_AT)}"""  # noqa: S608 - fixed SQL
+        marked = db.execute(text(statement), {
+            "now": now, "user_id": user.id, "months": [last, this], "surface": surface, "names": names,
+        })  # fmt: skip
         count += int(getattr(marked, "rowcount", 0) or 0)
     return count
 

@@ -22,6 +22,7 @@ from sonara.models import (
     ExternalRecording,
     ListeningEvent,
     RecommendationHide,
+    RecommendationOffer,
     RecordingRelationship,
     ReleaseGroup,
     TimeMachineComparison,
@@ -514,7 +515,26 @@ def test_recommendation_route(nostalgia: dict[str, Any], client: TestClient, db:
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["mode"] == "era_discovery" and body["period"]["label"] == "2022" and len(body["items"]) <= 3
+    # Phase 43: what was suggested is remembered for Insights, what they played then isn't a recommendation
+    offered = db.scalars(select(RecommendationOffer)).all()
+    assert {(o.surface, o.algorithm, o.recording_key) for o in offered} == {
+        ("time_machine", "era_discovery", i["key"]) for i in body["items"]
+    }
+    owned = api.get(
+        f"{TM}/recommendations", params={"period": "year:2022", "mode": "historical_library"}
+    ).json()
+    played = {i["key"] for i in owned["items"] if "played" in i["evidence"]["kinds"]}
+    remembered = {
+        o.recording_key
+        for o in db.scalars(select(RecommendationOffer))
+        if o.algorithm == "historical_library"
+    }
+    assert played and remembered == {i["key"] for i in owned["items"]} - played
     assert api.get(f"{TM}/recommendations", params={"period": "year:2022"}).json()["verified"] is True
+    assert {o.algorithm for o in db.scalars(select(RecommendationOffer))} == {
+        "era_discovery",
+        "historical_library",
+    }
     assert api.get(f"{TM}/recommendations", params={"period": "year:2022", "mode": "best"}).status_code == 422
     assert api.get(f"{TM}/recommendations", params={"period": "nonsense"}).status_code == 422
     with pytest.raises(ValidationFailed):
