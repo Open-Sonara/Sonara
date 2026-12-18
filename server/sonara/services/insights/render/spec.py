@@ -10,13 +10,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
+from sonara.services.insights.render.fonts import clean
 from sonara.services.insights.render.values import UNKNOWN, format_value, plural
 
-__all__ = ["HOURS", "KINDS", "WEEKDAYS", "ChartSpec", "Kind", "Series", "coverage_notes", "describe", "from_result",
+__all__ = ["HOURS", "KINDS", "WEEKDAYS", "ChartSpec", "Kind", "Series", "Words", "coverage_notes", "describe", "from_result",
            "suggest"]  # fmt: skip
 
 Kind = Literal["stat", "list", "line", "area", "bars", "stacked", "donut", "heatmap", "calendar", "histogram", "progress",
@@ -35,6 +36,10 @@ _MANY = {"list": 100, "donut": 500, "stacked": 400, "heatmap": 400, "progress": 
          "histogram": 200}  # fmt: skip
 
 
+# Names as they are in the library: cut short and without control characters instead of refused.
+Words = Annotated[str, BeforeValidator(lambda v: clean(v, 500) if isinstance(v, str) else v)]
+
+
 class _Part(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -42,7 +47,7 @@ class _Part(BaseModel):
 class Series(_Part):
     """One measure or one group. ``unit`` (a table's column can have its own): see ``values.format_value``."""
 
-    label: str = Field(default="", max_length=500)
+    label: Words = ""
     values: tuple[float | None, ...] = Field(max_length=MAX_POINTS)
     unit: str | None = Field(default=None, max_length=24)
 
@@ -57,25 +62,25 @@ class ChartSpec(_Part):
     when it's more than their sum."""
 
     kind: Kind
-    title: str = Field(default="", max_length=500)
-    subtitle: str = Field(default="", max_length=500)
+    title: Words = ""
+    subtitle: Words = ""
     unit: str = Field(default="", max_length=24)
-    labels: tuple[str, ...] = Field(default=(), max_length=MAX_POINTS)
+    labels: tuple[Words, ...] = Field(default=(), max_length=MAX_POINTS)
     series: tuple[Series, ...] = Field(min_length=1, max_length=400)
-    details: tuple[str, ...] = Field(default=(), max_length=MAX_POINTS)
+    details: tuple[Words, ...] = Field(default=(), max_length=MAX_POINTS)
     pictures: tuple[str | None, ...] = Field(default=(), max_length=MAX_POINTS)
     moves: tuple[int | Literal["new"] | None, ...] = Field(default=(), max_length=MAX_POINTS)
     previous: tuple[float | None, ...] = Field(default=(), max_length=MAX_POINTS)
-    compared: str = Field(default="", max_length=100)
+    compared: Words = ""
     trend: tuple[float | None, ...] = Field(default=(), max_length=MAX_POINTS)
     ordered: bool = False
     estimated: bool | tuple[int, ...] = False
     target: float | None = None
-    target_label: str = Field(default="", max_length=100)
+    target_label: Words = ""
     whole: float | None = None
     week_start: Literal[0, 6] = 0
-    header: str = Field(default="", max_length=100)
-    notes: tuple[str, ...] = Field(default=(), max_length=10)
+    header: Words = ""
+    notes: tuple[Words, ...] = Field(default=(), max_length=10)
 
     @model_validator(mode="after")
     def _fits(self) -> ChartSpec:

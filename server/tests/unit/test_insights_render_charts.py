@@ -281,7 +281,7 @@ def test_hostile_names_in_charts() -> None:
     names = [*HOSTILE, *(hostile(rng) for _ in range(20))]
     for kind in ("list", "bars", "donut", "table", "stacked", "heatmap", "progress", "line"):
         scene = chart(
-            make(kind, tuple(float(n) for n in range(len(names))), labels=tuple(x[:400] for x in names)),
+            make(kind, tuple(float(n) for n in range(len(names))), labels=tuple(names)),
             fonts=bundled(),
         )
         check_layout(scene)
