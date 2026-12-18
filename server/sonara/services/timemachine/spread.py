@@ -23,7 +23,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -778,29 +778,44 @@ def newest(
 
 
 def first_with(db: Session, sc: HistoryScope, column: str) -> date | None:
-    """The first day this was recorded: a column of what plays say about themselves, or the counter ``wall_events`` or
-    ``covered_events``. None: never."""
+    """The first day this was recorded, of the plays and starts that count here (one that's left out would give itself away):
+    a column of what plays say about themselves, or the counter ``wall_events`` or ``covered_events``. None: never."""
     assert column in (*counting.DIMENSIONS, "wall_events", "covered_events")
-    if sc.complete_through is not None:
-        there = f"{column} > 0" if column.endswith("_events") else f"{column} <> ''"
-        table = "timemachine_days" if column.endswith("_events") else "listening_hours"
-        found = db.scalar(text(f"SELECT min(day) FROM {table} WHERE user_id = :u AND day < :until AND {there}"),  # noqa: S608
-                          {"u": sc.user_id, "until": sc.complete_through})  # fmt: skip
-        if found is not None:
-            return cast(date, found)
-    wanted = {"wall_events": "e.wall_ms IS NOT NULL", "covered_events": "e.covered_ms IS NOT NULL"}
-    where = Condition((f"({wanted.get(column, f"e.{column} <> ''")})",), frozenset({"play"}))
-    part = _plays(sc, sc.complete_through or date(1970, 1, 1), sc.today + timedelta(days=1), where, None)
-    found = db.scalar(text(f"SELECT min(e.day) {part.sql.replace('{joins}', '', 1)}"), part.params)
-    return cast("date | None", found)
+    counter = column.endswith("_events")
+    if sc.complete_through is None:
+        bounds = history.first_last(db, sc)
+        if bounds is None:
+            return None
+        start = bounds[0]
+    else:  # nothing has it before the first rollup that does, whatever is left out, or the months that have to be read again
+        src, params = sc.sources.rollup_sql()
+        table, there = (
+            ("timemachine_days", f"{column} > 0") if counter else ("listening_hours", f"{column} <> ''")
+        )
+        found = db.scalar(text(f"SELECT min(day) FROM {table} WHERE user_id = :u AND day < :until AND {there}{src}"),  # noqa: S608
+                          {"u": sc.user_id, "until": sc.complete_through, **params})  # fmt: skip
+        start = min(d for d in (found, *sc.dirty, sc.complete_through) if d is not None)
+    counted = {"wall_events": "e.wall_ms", "covered_events": "e.covered_ms"}
+    where = (Condition((f"({counted[column]} IS NOT NULL)",), frozenset({"play"})) if counter
+             else negated(column_in(column, [""])))  # fmt: skip
+    source, end, width = _source(sc, (), where, None), sc.today + timedelta(days=1), 31
+    while start <= end:  # nearly always in the first stretch
+        stop = min(end, start + timedelta(days=width))
+        found = [db.scalar(text(f"SELECT min(e.day) {part.sql.replace('{joins}', '', 1)}"), part.params)
+                 for part in _parts(db, sc, start, stop, source, where, None)]  # fmt: skip
+        days: list[date] = [d for d in found if d is not None]
+        if days:
+            return min(days)
+        start, width = stop + timedelta(days=1), width * 4
+    return None
 
 
 def names_of(db: Session, sc: HistoryScope) -> dict[str, list[tuple[str, str]]]:
     """Plays known only by their names: ``{recording key: the titles and artists it was played under}``."""
-    src, params = sc.sources.raw_sql()
+    src, params = history.raw_filters(sc, recordings=False)
     rows = db.execute(text(f"""SELECT DISTINCT coalesce(le.title_snapshot, ''), coalesce(le.artist_snapshot, '')
 FROM listening_events le WHERE le.user_id = :user_id AND le.track_id IS NULL AND le.external_recording_id IS NULL{src}"""),  # noqa: S608
-                      {"user_id": sc.user_id, **params})  # fmt: skip
+                      {"user_id": sc.user_id, "tz": sc.tz, **params})  # fmt: skip
     out: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for title, artist in rows:
         out[keys.snapshot_key(title, artist)].append((title, artist))

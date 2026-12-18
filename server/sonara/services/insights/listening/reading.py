@@ -366,7 +366,7 @@ class Reading:
         value: Any = leaf.get("value")
 
         def scaled(v: Any) -> Any:
-            return v / rule.scale if rule.scale != 1 else v
+            return v / rule.scale if rule.scale != 1 and v is not None else v  # "is known" has no value
 
         def one(operator: str, v: Any = None, v2: Any = None) -> Node:
             return {"field": rule.rule, "op": operator, "value": v, "value2": v2}
