@@ -25,7 +25,8 @@ from sonara.services.insights.render import fonts as fonts_module
 from sonara.services.insights.render.fonts import FontSet, Shaped
 from sonara.services.insights.render.theme import rgb
 
-__all__ = ["Circle", "Gradient", "Line", "Path", "Picture", "Rect", "Rendered", "Scene", "Text", "picture"]
+__all__ = ["Circle", "Gradient", "Line", "Path", "Picture", "Rect", "Rendered", "Scene", "Text", "gradient_image", "picture",
+           "rounded_corners"]  # fmt: skip
 
 MAX_SIDE = 4000  # of a scene, in its own units
 MAX_PIXELS = 40_000_000  # of a PNG
@@ -496,7 +497,7 @@ class _Painter:
         if plain and not e.radius and e.opacity >= 1:
             self.pen.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill=e.fill)  # type: ignore[arg-type]
             return
-        mask = _corners(size, e.radius * self.scale) if e.radius else Image.new("L", size, 255)
+        mask = rounded_corners(size, e.radius * self.scale) if e.radius else Image.new("L", size, 255)
         if e.opacity < 1:
             mask = mask.point([fonts_module.rounded(v * e.opacity) for v in range(256)])
         if isinstance(e.fill, Gradient):
@@ -565,7 +566,7 @@ class _Painter:
         size = (box[2] - box[0], box[3] - box[1])
         shrinks = e.image.width >= size[0]
         image = e.image.resize(size, Image.Resampling.LANCZOS if shrinks else Image.Resampling.BICUBIC)
-        self.image.paste(image, box[:2], _corners(size, e.radius * self.scale) if e.radius else None)
+        self.image.paste(image, box[:2], rounded_corners(size, e.radius * self.scale) if e.radius else None)
 
     def _text(self, e: Text) -> None:
         shaped = self.scene.fonts.shape(e.text, e.weight)
@@ -596,7 +597,7 @@ class _Painter:
             self.image.paste(rgb(e.fill), (at + left, y + top), mask)
 
 
-def _corners(size: tuple[int, int], radius: float) -> Image.Image:
+def rounded_corners(size: tuple[int, int], radius: float) -> Image.Image:
     """A box with round corners as a mask."""
     w, h = size
     larger = min(4, max(1, int(math.sqrt(MAX_PIXELS / (w * h)))))

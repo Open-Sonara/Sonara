@@ -7,7 +7,10 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables.TupleVariation import TupleVariation
 
 from sonara.services.insights.render import fonts as f
 
@@ -48,6 +51,50 @@ def make_font(path: Path, codes: Iterable[int], *, family: str = "Test", weight:
     builder.setupPost()
     path.parent.mkdir(parents=True, exist_ok=True)
     builder.save(str(path))
+    return path
+
+
+def make_outlines(path: Path, codes: Iterable[int]) -> Path:
+    """An OpenType font with PostScript outlines (OTF)."""
+    codes = sorted({32, *codes})
+    names = [".notdef", *(f"u{c:05X}" for c in codes)]
+    builder = FontBuilder(1000, isTTF=False)
+    builder.setupGlyphOrder(names)
+    builder.setupCharacterMap({c: f"u{c:05X}" for c in codes})
+    letters = {}
+    for name in names:
+        pen = T2CharStringPen(600, None)
+        if name != ".notdef" and int(name[1:], 16) != 32:
+            pen.moveTo((60, 0))
+            pen.lineTo((60, 700))
+            pen.lineTo((540, 700))
+            pen.lineTo((540, 0))
+            pen.closePath()
+        letters[name] = pen.getCharString()
+    builder.setupCFF("Outlines", {"FullName": "Outlines"}, letters, {})
+    builder.setupHorizontalMetrics(dict.fromkeys(names, (600, 60)))
+    builder.setupHorizontalHeader(ascent=900, descent=-250)
+    builder.setupNameTable({"familyName": "Outlines", "styleName": "Regular"})
+    builder.setupOS2(sTypoAscender=900, sTypoDescender=-250, usWinAscent=900, usWinDescent=250)
+    builder.setupPost()
+    builder.save(str(path))
+    return path
+
+
+def make_variable(path: Path, codes: Iterable[int]) -> Path:
+    """A font whose weight can be chosen: letters get wider from 600 to 700 units."""
+    make_font(path, codes, family="Variable")
+    font = TTFont(str(path))
+    builder = FontBuilder(font=font)
+    builder.setupFvar([("wght", 100, 100, 900, "Weight")], [])
+    moves = {}
+    for name in font.getGlyphOrder():
+        points = len(font["glyf"][name].coordinates) if font["glyf"][name].numberOfContours > 0 else 0
+        moves[name] = [
+            TupleVariation({"wght": (0.0, 1.0, 1.0)}, [(0, 0)] * points + [(0, 0), (100, 0), (0, 0), (0, 0)])
+        ]
+    builder.setupGvar(moves)
+    font.save(str(path))
     return path
 
 

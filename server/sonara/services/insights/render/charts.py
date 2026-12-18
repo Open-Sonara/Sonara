@@ -83,8 +83,7 @@ def chart(spec: ChartSpec, *, width: float = 800, height: float | None = None, t
     pad = 24.0
     inner = width - 2 * pad
     if height is None:
-        probe = Scene(width, 1, fonts=fonts)
-        height = min(4000.0, natural_height(spec, inner, _Pen(probe, theme, 1, {})) + 2 * pad)
+        height = min(4000.0, natural_height(spec, inner, fonts=fonts) + 2 * pad)
     scene = Scene(width, height, background=theme.background, title=spec.title or "Chart", description=describe(spec),
                   fonts=fonts)  # fmt: skip
     draw_chart(scene, spec, Box(pad, pad, inner, height - 2 * pad), theme=theme, pictures=pictures)
@@ -114,9 +113,9 @@ def draw_chart(scene: Scene, spec: ChartSpec, box: Box, *, theme: Theme = LIGHT,
     _DRAW[spec.kind](pen, spec, box)
 
 
-def natural_height(spec: ChartSpec, width: float, pen: _Pen) -> float:
+def natural_height(spec: ChartSpec, width: float, *, u: float = 1, fonts: FontSet | None = None) -> float:
     """How high the chart wants to be at this width, with its title and notes."""
-    u = pen.u
+    pen = _Pen(Scene(1, 1, fonts=fonts), LIGHT, u, {})
     head = _head(pen, spec, Box(0, 0, width, 0), draw=False).y
     notes = len(_note_lines(pen, spec, width)) * 17 * u + (10 * u if _note_lines(pen, spec, width) else 0)
     count = len(spec.labels)

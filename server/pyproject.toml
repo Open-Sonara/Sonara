@@ -34,7 +34,7 @@ dependencies = [
     "boto3>=1.40",
     "ijson>=3.3",
     "pyrage>=1.4,<2",
-    "fpdf2>=2.9.0",
+    "fpdf2>=2.9,<3",
 ]
 
 [project.scripts]
@@ -52,6 +52,7 @@ dev = [
     "types-defusedxml>=0.7.0.20260504",
     "types-pyyaml>=6.0",
     "moto[server]>=5.1",
+    "pypdf>=7",
 ]
 
 [build-system]

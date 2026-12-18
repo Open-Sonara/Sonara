@@ -288,6 +288,33 @@ def test_every_font_of_a_collection_is_used(folder: Path, tmp_path: Path) -> Non
     assert {face.index for face in fonts.faces if not face.trusted} == {0, 1}
 
 
+def test_the_short_way_for_easy_names_gives_the_same_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    fonts = f.FontSet(f.bundled().faces, shaping=False)
+    rng = random.Random(3)
+    letters = (
+        [chr(c) for c in (*range(0x20, 0x530), *range(0x2010, 0x2030), 0x20AC, 0x2122)]
+        + [" "] * 200
+        + list("abcdefgh") * 40
+    )
+    names = [
+        "",
+        " ",
+        "a  b",
+        " a ",
+        "x" * 5000,
+        "Björk | Ночь",
+        "Café\u0301",
+        *("".join(rng.choices(letters, k=rng.randrange(1, 14))) for _ in range(4000)),
+        *("".join(rng.choices(sorted(fonts._easy[f.BOLD]), k=20)) for _ in range(1000)),
+    ]
+    short = [(f.clean(n), *(fonts._shape(f.clean(n), w) for w in (f.REGULAR, f.BOLD))) for n in names]
+    easy = fonts._easy
+    assert sum(easy[f.REGULAR].issuperset(text) for text, *_ in short) > 1000
+    monkeypatch.setattr(f, "_EASY", f.re.compile("(?!)"))
+    fonts._easy = dict.fromkeys(easy, frozenset())
+    assert [(f.clean(n), *(fonts._shape(f.clean(n), w) for w in (f.REGULAR, f.BOLD))) for n in names] == short
+
+
 def test_note_says_what_to_do() -> None:
     assert f.note(0) is None
     assert (

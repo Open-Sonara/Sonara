@@ -16,6 +16,7 @@ import contextlib
 import functools
 import logging
 import math
+import re
 import threading
 import time
 import unicodedata
@@ -65,6 +66,8 @@ _SHAPED = ((0x0700, 0x074F), (0x07C0, 0x07FF), (0x0840, 0x085F), (0x0900, 0x0DFF
 # Never drawn by themselves: joiners, direction marks, soft hyphens, variation selectors, tags.
 _UNSEEN = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x180B, 0x180E), (0x200B, 0x200F), (0x2060, 0x2064),
            (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xE0000, 0xE0FFF))  # fmt: skip
+# Text there's nothing to do about: Latin and Cyrillic letters, each a sign of its own.
+_EASY = re.compile("[ -~\u00a1-\u00ac\u00ae-\u02ff\u0400-\u0482\u048a-\u052f\u2010-\u201e\u2026]*")
 _OVERRIDES = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 _MIRRORED = str.maketrans("()[]{}<>«»‹›", ")(][}{><»«›‹")  # noqa: RUF001
 
@@ -90,9 +93,12 @@ def _seen(cluster: str) -> str:
 def clean(value: object, limit: int = MAX_TEXT) -> str:
     """One line of text that may go into a picture, an SVG or a PDF: no control characters, no marks that reverse the
     direction of text, no more than :data:`MAX_MARKS` accents on a letter, spaces single."""
+    text = str(value)[: limit * 2]
+    if _EASY.fullmatch(text) and "  " not in text:
+        return text.strip()[:limit]
     out: list[str] = []
     marks = 0
-    for c in unicodedata.normalize("NFC", str(value)[: limit * 2]):
+    for c in unicodedata.normalize("NFC", text):
         kind = unicodedata.category(c)
         if c in _OVERRIDES or c == "\ufeff" or kind in ("Cs", "Co") or (kind == "Cn" and _never(ord(c))):
             continue
@@ -145,6 +151,7 @@ class Face:
     starts: tuple[int, ...]
     ends: tuple[int, ...]
     axes: tuple[tuple[str, float], ...] | None = None
+    embeds: bool = True  # whether its maker allows putting it into a document
     trusted: bool = False  # bundled: every letter it lists is drawn
     _seen: dict[str, bool] = field(default_factory=dict, repr=False)
 
@@ -207,17 +214,22 @@ def _faces(path: Path, *, trusted: bool = False) -> list[Face]:
             weight = min(max(int(getattr(os2, "usWeightClass", REGULAR) or REGULAR), 1), 1000)
             italic = bool(getattr(os2, "fsSelection", 0) & 1)
             family = str(font["name"].getBestFamilyName() or path.stem)[:100] if "name" in font else path.stem
+            rights = int(getattr(os2, "fsType", 0) or 0)
+            # restricted, pictures only, or only as a whole: a PDF holds the outlines of the letters it uses
+            embeds = rights & 0x000E != 0x0002 and not rights & 0x0300
             axes = list(font["fvar"].axes) if "fvar" in font else []
             scale = next((a for a in axes if a.axisTag == "wght"), None)
             if scale is None:
                 settings = tuple((a.axisTag, float(a.defaultValue)) for a in axes) or None
-                out.append(Face(path, index, family, weight, italic, starts, ends, settings, trusted))
+                out.append(Face(path, index, family, weight, italic, starts, ends, settings, embeds, trusted))
                 continue
             # the file's own weight is often the thinnest one: ask for the two that are used
             for wanted in (REGULAR, BOLD):
                 value = min(max(float(wanted), scale.minValue), scale.maxValue)
                 settings = tuple((a.axisTag, value if a is scale else float(a.defaultValue)) for a in axes)
-                out.append(Face(path, index, family, int(value), italic, starts, ends, settings, trusted))
+                out.append(
+                    Face(path, index, family, int(value), italic, starts, ends, settings, embeds, trusted)
+                )
     return out
 
 
@@ -304,6 +316,9 @@ class FontSet:
         self.faces = tuple(faces)
         self.shaping = shaping and bool(features.check("raqm"))
         self._order = {weight: self._sorted(weight) for weight in (REGULAR, BOLD)}
+        self._easy = {
+            weight: _easy(faces[0]) if faces else frozenset() for weight, faces in self._order.items()
+        }
         self._shaped = functools.lru_cache(maxsize=4096)(self._shape)
 
     def _sorted(self, weight: int) -> tuple[Face, ...]:
@@ -311,8 +326,8 @@ class FontSet:
         return tuple(sorted(self.faces, key=lambda f: (not f.trusted, f.italic, abs(f.weight - weight))))
 
     def plain(self) -> FontSet:
-        """The same fonts for a file that can't shape letters."""
-        return FontSet(self.faces, shaping=False) if self.shaping else self
+        """The same fonts for a PDF, which holds a part of each font and can't shape letters."""
+        return FontSet([f for f in self.faces if f.embeds], shaping=False)
 
     def shape(self, value: object, weight: int = REGULAR) -> Shaped:
         return self._shaped(clean(value), BOLD if weight >= 500 else REGULAR)
@@ -337,9 +352,12 @@ class FontSet:
 
     def wrap(self, value: object, size: float, width: float, lines: int, weight: int = REGULAR) -> list[str]:
         """The text in at most ``lines`` lines; the last one is cut short when there's more."""
+        text = clean(value)
+        if text and self.width(text, size, weight) <= width:
+            return [text]
         out: list[str] = []
         line = ""
-        pieces = list(_pieces(clean(value)))
+        pieces = list(_pieces(text))
         for at, piece in enumerate(pieces):
             longer = line + piece if line else piece.lstrip()
             if self.width(longer.rstrip(), size, weight) <= width:
@@ -373,8 +391,13 @@ class FontSet:
     # - one line -
 
     def _shape(self, text: str, weight: int) -> Shaped:
-        ordered, rtl = _visual(text)
         first = self._order[weight][0]
+        if text and self._easy[weight].issuperset(
+            text
+        ):  # almost every name: the same result as below, much sooner
+            whole = first.width(text)
+            return Shaped(text, (Run(first, text, 0.0, whole),), whole, whole, False, False)
+        ordered, rtl = _visual(text)
         pieces: list[tuple[Face, str, bool]] = []
         lost = False
         marked = False  # the last letters were a mark: one is enough for several words in a row
@@ -446,6 +469,17 @@ class FontSet:
                 if face.has(seen[0]):
                     return face, seen[0], needs_shaping, False
         return None
+
+
+@functools.lru_cache(maxsize=8)
+def _easy(face: Face) -> frozenset[str]:
+    """The signs of a bundled font that stand for themselves, from left to right, whatever is next to them."""
+    if not face.trusted:
+        return frozenset()
+    signs = (
+        chr(n) for a, b in zip(face.starts, face.ends, strict=True) for n in range(a, min(b, 0x052F) + 1)
+    )
+    return frozenset(c for c in signs if unicodedata.category(c)[0] not in "MCZ" and not _unseen(c)) | {" "}
 
 
 @functools.lru_cache(maxsize=4096)
