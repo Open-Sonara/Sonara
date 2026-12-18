@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AppNotification } from "@/lib/api/types";
-import { countLabel, notificationTarget, withNotification, withRead, without } from "./notifications";
+import { countLabel, insightsTarget, notificationTarget, withNotification, withRead, without } from "./notifications";
 
 const PID = "01a21e5e-def3-7021-9082-06f69c010059";
 const n = (id: string, overrides: Partial<AppNotification> = {}): AppNotification => ({
@@ -54,6 +54,21 @@ describe("notifications", () => {
 
   it("opens the scrobbling page for an account that has to be connected again (Phase 43)", () => {
     expect(notificationTarget({ category: "scrobbling", data: { kind: "scrobbling_disconnected", account_id: PID } })).toBe("/settings/integrations/scrobbling");
+  });
+
+  it("opens what a Sonara Insights notification is about, and the overview while that page isn't built (Phase 43)", () => {
+    const RUN = "01a21e5e-def3-7021-9082-06f69c010060";
+    const all = () => true;
+    expect(insightsTarget("report_ready", PID, RUN, all)).toBe(`/insights/reports/${PID}?run=${RUN}`);
+    expect(insightsTarget("report_failed", PID, null, all)).toBe(`/insights/reports/${PID}`);
+    // a run without a report: made once from a dashboard
+    expect(insightsTarget("report_ready", null, RUN, all)).toBe(`/insights/reports?run=${RUN}`);
+    expect(insightsTarget("export_ready", null, null, all)).toBe("/insights/exports");
+    for (const event of ["achievement", "digest"]) expect(insightsTarget(event, null, null, all)).toBe("/insights/achievements");
+    expect(insightsTarget("something_new", PID, RUN, all)).toBe("/insights");
+    for (const event of ["report_ready", "export_ready", "digest"]) expect(insightsTarget(event, PID, RUN, () => false)).toBe("/insights");
+    // ids that aren't ids lead nowhere else
+    expect(notificationTarget({ category: "insights", data: { event: "report_ready", report_id: "../../admin", run_id: "x?y" } })).toMatch(/^\/insights(\/reports)?$/);
   });
 
   it("opens a Sonara Migration job by category, and a Sonara Storage job on its storage page (Phases 38 and 31)", () => {

@@ -248,9 +248,9 @@ def test_a_step_that_fails_stops_no_other_and_is_tried_again(db: Session) -> Non
     assert second == {"test.bad": -1} and ran == ["bad", "bad"]  # the others are done for their hour
 
 
-def test_while_off_only_promised_deletions_run(db: Session) -> None:
+def test_while_off_only_what_was_promised_runs(db: Session) -> None:
     h.set_settings(db, enabled=False)
-    assert set(tick.run()) == {"jobs.prune", "ledger.prune"}
+    assert set(tick.run()) == {"jobs.prune", "ledger.prune", "notify.quiet"}
 
 
 def test_the_tick_is_scheduled_and_recorded(db: Session) -> None:
