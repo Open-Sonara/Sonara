@@ -26,7 +26,7 @@ from sonara.services.insights.render.fonts import FontSet, Shaped
 from sonara.services.insights.render.theme import rgb
 
 __all__ = ["Circle", "Gradient", "Line", "Path", "Picture", "Rect", "Rendered", "Scene", "Text", "gradient_image", "picture",
-           "rounded_corners"]  # fmt: skip
+           "rounded_corners", "write"]  # fmt: skip
 
 MAX_SIDE = 4000  # of a scene, in its own units
 MAX_PIXELS = 40_000_000  # of a PNG
@@ -570,31 +570,40 @@ class _Painter:
 
     def _text(self, e: Text) -> None:
         shaped = self.scene.fonts.shape(e.text, e.weight)
-        size = e.size * self.scale
-        # letters are drawn larger and made smaller: at their own size each would be moved to a whole pixel, and a long
-        # line would end several pixels away from where it was measured to end
-        larger = 4 if size <= 80 else 2
-        x = (e.x - {"start": 0, "middle": 0.5, "end": 1}[e.anchor] * shaped.drawn * e.size) * self.scale
-        y = fonts_module.rounded(e.y * self.scale)
-        for run in shaped.runs:
-            if run.text.isspace():
-                continue
-            font = run.face.font(size * larger, shaping=run.shaping)
-            start = x + run.x * size
-            at = math.floor(start)
-            across = (
-                font.getlength(run.text) / (run.width * size) if run.width else larger
-            )  # about ``larger``
-            box = font.getbbox(run.text, anchor="ls")
-            left, top = math.floor(box[0] / across) - 1, math.floor(box[1] / larger) - 1
-            w, h = math.ceil(box[2] / across) + 2 - left, math.ceil(box[3] / larger) + 1 - top
-            if at + left > self.image.width or at + left + w < 0 or not 0 < w * h * larger**2 <= MAX_PIXELS:
-                continue
-            mask = Image.new("L", (math.ceil(w * across), h * larger), 0)
-            place = ((start - at - left) * across, -top * larger)
-            ImageDraw.Draw(mask).text(place, run.text, font=font, fill=255, anchor="ls")
-            mask = mask.resize((w, h), Image.Resampling.BOX, box=(0, 0, w * across, h * larger))
-            self.image.paste(rgb(e.fill), (at + left, y + top), mask)
+        x = e.x - {"start": 0, "middle": 0.5, "end": 1}[e.anchor] * shaped.drawn * e.size
+        write(self.image, shaped, x * self.scale, e.y * self.scale, e.size * self.scale, e.fill)
+
+
+def write(image: Image.Image, shaped: Shaped, x: float, y: float, size: float, color: str) -> None:
+    """A line of text into an RGB picture, or an RGBA one that may be transparent there: from ``x`` on, standing on ``y``."""
+    # letters are drawn larger and made smaller: at their own size each would be moved to a whole pixel, and a long line
+    # would end several pixels away from where it was measured to end
+    larger = 4 if size <= 80 else 2
+    base = fonts_module.rounded(y)
+    for run in shaped.runs:
+        if run.text.isspace():
+            continue
+        font = run.face.font(size * larger, shaping=run.shaping)
+        start = x + run.x * size
+        at = math.floor(start)
+        across = font.getlength(run.text) / (run.width * size) if run.width else larger  # about ``larger``
+        box = font.getbbox(run.text, anchor="ls")
+        left, top = math.floor(box[0] / across) - 1, math.floor(box[1] / larger) - 1
+        w, h = math.ceil(box[2] / across) + 2 - left, math.ceil(box[3] / larger) + 1 - top
+        if at + left > image.width or at + left + w < 0 or not 0 < w * h * larger**2 <= MAX_PIXELS:
+            continue
+        mask = Image.new("L", (math.ceil(w * across), h * larger), 0)
+        place = ((start - at - left) * across, -top * larger)
+        ImageDraw.Draw(mask).text(place, run.text, font=font, fill=255, anchor="ls")
+        mask = mask.resize((w, h), Image.Resampling.BOX, box=(0, 0, w * across, h * larger))
+        if image.mode == "RGBA":
+            layer = Image.new("RGBA", mask.size, rgb(color))
+            layer.putalpha(mask)
+            whole = Image.new("RGBA", image.size, (*rgb(color), 0))
+            whole.paste(layer, (at + left, base + top))
+            image.alpha_composite(whole)
+        else:
+            image.paste(rgb(color), (at + left, base + top), mask)
 
 
 def rounded_corners(size: tuple[int, int], radius: float) -> Image.Image:

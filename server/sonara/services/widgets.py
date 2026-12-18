@@ -330,8 +330,11 @@ def svg(db: Session, payload: dict[str, Any]) -> str:
 
 
 def png(db: Session, payload: dict[str, Any]) -> bytes:
-    """A static snapshot (for places that don't show SVG)."""
-    from PIL import Image, ImageDraw, ImageFont
+    """A static snapshot (for places that don't show SVG). Names are drawn with the fonts of this server."""
+    from PIL import Image
+
+    from sonara.services.insights.render.fonts import BOLD, REGULAR, font_set
+    from sonara.services.insights.render.scene import write
 
     opts = WidgetOptions.model_validate(payload["options"])
     track, state = _shown(payload)
@@ -339,18 +342,16 @@ def png(db: Session, payload: dict[str, Any]) -> bytes:
     width, height = (720, 144) if compact else (960, 256)  # twice the SVG size, for sharp text
     background, text, muted = _colors(opts)
     image = Image.new("RGBA", (width, height), (0, 0, 0, 0) if background == "none" else background)
-    draw = ImageDraw.Draw(image)
+    fonts = font_set()
 
-    def font(size: int) -> Any:
-        try:
-            return ImageFont.load_default(size=size)
-        except TypeError:  # very old Pillow
-            return ImageFont.load_default()
+    def line(x: int, top: int, value: str, size: int, color: str, weight: int = REGULAR) -> None:
+        shown = fonts.fit(value, size, width - 32 - x, weight)
+        write(image, fonts.shape(shown, weight), x, top + size * 0.95, size, color)
 
     x = 32
     if track is None:
         if opts.when_idle != "hide":
-            draw.text((32, height // 2 - 14), opts.idle_message, fill=muted, font=font(28))
+            line(32, height // 2 - 16, opts.idle_message, 28, muted)
     else:
         if opts.show_artwork:
             uri = _artwork_data_uri(db, (track.get("album") or {}).get("artwork_url"))
@@ -362,12 +363,12 @@ def png(db: Session, payload: dict[str, Any]) -> bytes:
         label = {"playing": "NOW PLAYING", "paused": "PAUSED", "last_played": "LAST PLAYED"}.get(state, "")
         y = 24
         if not compact:
-            draw.text((x, y), label, fill=opts.accent, font=font(22))
+            line(x, y, label, 22, opts.accent, BOLD)
             y += 44
-        draw.text((x, y), track["title"][:50], fill=text, font=font(30 if compact else 36))
+        line(x, y, track["title"], 30 if compact else 36, text, BOLD)
         y += 44 if compact else 52
         if opts.show_artist and track.get("artists"):
-            draw.text((x, y), ", ".join(a["name"] for a in track["artists"])[:60], fill=muted, font=font(24))
+            line(x, y, ", ".join(a["name"] for a in track["artists"]), 24, muted)
     out = io.BytesIO()
     image.save(out, format="PNG")
     return out.getvalue()
