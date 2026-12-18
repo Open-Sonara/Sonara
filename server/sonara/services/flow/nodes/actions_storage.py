@@ -9,6 +9,8 @@
 * **Verify** queues integrity checks; **restore** asks for archived copies to be restored.
 * **Pause acquisitions** is "Pause acquisition queue" (``action.acquisition.pause_queue``) under the storage group.
 * **Generate storage report** writes the JSON and CSV report (estimated costs, usage, health) and can send its link.
+* **Find what could save storage** (Phase 43) reads Sonara Quality's storage optimization report: estimated savings per
+  kind. It changes nothing; an administrator decides, or a workflow's approval step does.
 * **Storage location has space** (``logic.storage.free_space``) branches on one location's free space; condition
   fields can't take a location, so this is a node (the condition field ``system.storage_free_bytes`` is the lowest
   free space among all locations).
@@ -626,6 +628,44 @@ class StorageReport(_StorageAction):
                       "url": report["url"]}, group_key=f"flow-storage-report:{ctx.workflow.id}")  # fmt: skip
         return NodeResult(output={"report_id": report["id"], "url": report["url"], "csv_url": report["csv_url"],
                                   "sent": sent, **report["costs"]})  # fmt: skip
+
+
+@node
+class StorageSuggestions(_StorageAction):
+    type = "action.storage.suggestions"
+    label = "Find what could save storage"
+    description = "Looks for outdated streaming variants, duplicates, extra cloud copies and files nobody plays, with " \
+                  "estimated savings (the same as Quality → Storage optimization). Changes nothing."  # fmt: skip
+    icon = "lightbulb"
+    fields = ()
+    produces = (Produced("count", "number", "Suggestions"), Produced("savings_bytes", "bytes", "Estimated savings"),
+                Produced("summary", "text", "Suggestions as text"), Produced("items", "list", "Suggestions"),
+                Produced("url", "text", "Page"))  # fmt: skip
+    idempotent = True
+    dry_run = "safe"  # it only looks
+
+    def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
+        return "Look for what could save storage"
+
+    def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
+        from sonara.services.quality import optimize
+
+        with service_errors():
+            found = optimize.report(ctx.db, None)
+        items = [{k: i.get(k) for k in ("kind", "label", "count", "bytes", "savings_bytes")}
+                 for i in found["items"] if i["available"] and i["action"] and i["count"]]  # fmt: skip
+        savings = sum(int(i["savings_bytes"] or 0) for i in items)
+        return NodeResult(output={"count": len(items), "savings_bytes": savings, "items": items,
+                                  "summary": "\n".join(_suggestion(i) for i in items),
+                                  "url": "/quality/storage"})  # fmt: skip
+
+
+def _suggestion(item: dict[str, Any]) -> str:
+    from sonara.services.storage.jobs.common import size_text
+
+    count, saves = int(item["count"]), item["savings_bytes"]
+    size = f"would free about {size_text(saves)}" if saves else size_text(item["bytes"])
+    return f"{item['label']}: {count:,} ({size})"
 
 
 # --- a check ------------------------------------------------------------------------------------------------------

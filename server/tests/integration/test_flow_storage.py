@@ -302,6 +302,35 @@ def test_a_workflow_decides_by_the_projected_cost(
         assert done["say"]["state"] == ("completed" if expected else "skipped")
 
 
+def test_suggestions_say_what_could_go_and_change_nothing(
+    admin: ApiClient, db: Session, dispatched: list[Any], lib: dict[str, Any]
+) -> None:
+    """Two outdated variants of 3 MB each on the server's disk; nothing else is found."""
+    from sonara.models import AudioFile, AudioVariant
+
+    step = one_action(admin, dispatched, "action.storage.suggestions", scope="system")
+    assert step["state"] == "completed", step
+    assert step["output"] == {
+        "count": 0,
+        "savings_bytes": 0,
+        "items": [],
+        "summary": "",
+        "url": "/quality/storage",
+    }
+    for number, audio_id in enumerate(db.scalars(select(AudioFile.id).order_by(AudioFile.id).limit(2))):
+        db.add(AudioVariant(audio_file_id=audio_id, profile_key="gone", codec="opus", bitrate_kbps=96, channels=2,
+                            encoding_key=f"old-{number}", state="outdated", local_path=f"{number}.opus",
+                            size_bytes=3 * 1024**2))  # fmt: skip
+    db.commit()
+    for output in (one_action(admin, dispatched, "action.storage.suggestions", scope="system")["output"],
+                   dry_run(admin, dispatched, "action.storage.suggestions", scope="system")["output"]):  # fmt: skip
+        assert (output["count"], output["savings_bytes"]) == (1, 6 * 1024**2)
+        assert output["summary"] == "Obsolete streaming variants: 2 (would free about 6.0 MB)"
+        assert output["items"][0]["kind"] == "obsolete_variants"
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(AudioVariant)) == 2
+
+
 def test_storage_conditions_and_the_space_check(
     admin: ApiClient, dispatched: list[Any], lib: dict[str, Any]
 ) -> None:

@@ -215,7 +215,7 @@ def _remote_locations(db: Session) -> dict[uuid.UUID, StorageLocation]:
             if not media._is_local(db, loc)}  # fmt: skip
 
 
-def _redundant(db: Session, user: User) -> dict[str, Any]:
+def _redundant(db: Session, user: User | None) -> dict[str, Any]:
     """Files with copies on more than one remote location (backups and protected copies left out): the extra
     copies' bytes and, per priced location, what storing them costs a month (estimated)."""
     remote = _remote_locations(db)
@@ -246,7 +246,7 @@ def _redundant(db: Session, user: User) -> dict[str, Any]:
         "bytes": nbytes,
         "savings_bytes": nbytes,
     }
-    if user.has_permission("storage.manage") and extra:
+    if (user is None or user.has_permission("storage.manage")) and extra:
         out["costs"] = _monthly_costs(db, {remote[k]: v for k, v in extra.items()})
     return out
 
@@ -320,8 +320,9 @@ def _variant_items(db: Session) -> dict[str, dict[str, Any]]:
     return {k: {**v, "savings_bytes": v["bytes"]} for k, v in totals.items()}
 
 
-def report(db: Session, user: User, *, filters: dict[str, Any] | None = None) -> dict[str, Any]:
-    """``{"estimated": true, "savings_bytes", "items": [{"kind", "label", "bytes", "count", "action"}], …}``."""
+def report(db: Session, user: User | None, *, filters: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``{"estimated": true, "savings_bytes", "items": [{"kind", "label", "bytes", "count", "action"}], …}``. ``user``
+    None: for the server itself (a system workflow)."""
     wanted = _filters(filters)
     items: list[dict[str, Any]] = []
     if wanted & {"obsolete_variants", "oversized_variants"}:
