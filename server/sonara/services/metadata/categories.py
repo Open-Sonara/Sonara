@@ -21,9 +21,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.sql import in_values
@@ -603,24 +603,65 @@ def user_languages(db: Session, track_id: uuid.UUID) -> list[str]:
     )
 
 
+def languages_in_effect() -> Any:
+    """``(track_id, language)`` of every available track, as a subquery: the rows :func:`effective_languages` chooses (the
+    user's own, else the known ones, else the most confident inference of at least 0.6)."""
+    tier = case((TrackLanguage.source == "user", 0), (TrackLanguage.status == "known", 1),
+                (TrackLanguage.confidence >= 0.6, 2))  # fmt: skip
+    ranked = (
+        select(TrackLanguage.track_id, TrackLanguage.language, tier.label("tier"),
+               func.min(tier).over(partition_by=TrackLanguage.track_id).label("best"),
+               func.row_number().over(partition_by=(TrackLanguage.track_id, tier),
+                                      order_by=(TrackLanguage.confidence.desc(), TrackLanguage.language)).label("place"))
+        .join(Track, Track.id == TrackLanguage.track_id)
+        .where(Track.available.is_(True))
+        .subquery()
+    )  # fmt: skip
+    return (
+        select(ranked.c.track_id, ranked.c.language)
+        .where(ranked.c.tier == ranked.c.best, or_(ranked.c.tier < 2, ranked.c.place == 1))
+        .distinct()
+        .subquery()
+    )
+
+
+def no_language() -> ColumnElement[bool]:
+    """Nothing is known about the track's language, not even an inference too weak to count."""
+    return ~select(TrackLanguage.track_id).where(TrackLanguage.track_id == Track.id).exists()
+
+
 def language_counts(db: Session) -> list[tuple[str, int]]:
-    available = list(db.scalars(select(Track.id).where(Track.available.is_(True))))
-    counts: dict[str, int] = defaultdict(int)
-    effective = effective_languages(db, available)
-    for items in effective.values():
-        for language, _, _ in items:
-            counts[language] += 1
-    unknown = len(available) - len(effective)
-    out = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    chosen = languages_in_effect()
+    rows = db.execute(select(chosen.c.language, func.count()).group_by(chosen.c.language))
+    out = sorted(((str(language), int(count)) for language, count in rows), key=lambda kv: (-kv[1], kv[0]))
+    unknown = _available(db, no_language())
     if unknown:
         out.append(("und", unknown))
     return out
 
 
+def _available(db: Session, condition: ColumnElement[bool]) -> int:
+    return int(db.scalar(select(func.count(Track.id)).where(Track.available.is_(True), condition)) or 0)
+
+
+def mood_to_review() -> ColumnElement[bool]:
+    """The track has a mood or activity waiting for review: what :func:`suggestions` lists."""
+    other = aliased(TrackMood)
+    settled = select(other.track_id).where(
+        other.track_id == TrackMood.track_id, other.mood_id == TrackMood.mood_id,
+        or_(other.source.in_(DECISIONS), other.confidence >= EFFECTIVE_MIN)).exists()  # fmt: skip
+    locked = select(MetadataLock.entity_id).where(
+        MetadataLock.entity_type == "track", MetadataLock.entity_id == TrackMood.track_id,
+        MetadataLock.field == case(KIND_FIELD, value=Mood.kind)).exists()  # fmt: skip
+    return Track.id.in_(
+        select(TrackMood.track_id).join(Mood, Mood.id == TrackMood.mood_id)
+        .where(TrackMood.source.not_in(DECISIONS), TrackMood.confidence >= REVIEW_MIN,
+               TrackMood.confidence < EFFECTIVE_MIN, ~settled, ~locked))  # fmt: skip
+
+
 def review_counts(db: Session) -> dict[str, int]:
     from sonara.models import TrackEnrichment
 
-    available = list(db.scalars(select(Track.id).where(Track.available.is_(True))))
     return {
         "enrichment": int(
             db.scalar(
@@ -631,6 +672,6 @@ def review_counts(db: Session) -> dict[str, int]:
         "genres": int(
             db.scalar(select(func.count()).select_from(Genre).where(Genre.needs_review.is_(True))) or 0
         ),
-        "moods": len(suggestions(db, available)),
-        "unknown_language": len(available) - len(effective_languages(db, available)),
+        "moods": _available(db, mood_to_review()),
+        "unknown_language": _available(db, no_language()),
     }
