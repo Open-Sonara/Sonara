@@ -3,8 +3,11 @@ hooks, Sonara Flow, realtime, notifications, API keys, Celery), and what people 
 
 from __future__ import annotations
 
+import importlib
 import re
 import string
+import threading
+from typing import Any
 
 import pytest
 from sqlalchemy import CheckConstraint
@@ -180,6 +183,37 @@ def test_jobs_run_on_their_own_queue() -> None:
     assert "insights" in QUEUES and celery_app.conf.task_routes["insights.*"] == {"queue": "insights"}
     assert {"insights.job", "insights.tick"} <= set(celery_app.tasks)
     assert jobs.handler_for("query") is not None
+
+
+def test_who_asks_while_the_modules_load_waits_for_all_of_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two requests at a server that has just started: the second was told that the library's data doesn't exist."""
+    jobs.load_modules()
+    monkeypatch.setattr(jobs, "_loaded", False)
+    started, go_on, answered = threading.Event(), threading.Event(), threading.Event()
+    real, asked_inside = importlib.import_module, []
+
+    def slowly(name: str, package: str | None = None) -> Any:
+        if not started.is_set():
+            jobs.load_modules()  # a module that looks something up while it is imported isn't held up by itself
+            asked_inside.append(name)
+            started.set()
+            assert go_on.wait(10)
+        return real(name, package)
+
+    def ask() -> None:
+        jobs.load_modules()
+        answered.set()
+
+    monkeypatch.setattr(importlib, "import_module", slowly)
+    first, second = threading.Thread(target=jobs.load_modules), threading.Thread(target=ask)
+    first.start()
+    assert started.wait(10)
+    second.start()
+    assert not answered.wait(0.2)
+    go_on.set()
+    first.join(30)
+    second.join(30)
+    assert answered.is_set() and asked_inside and jobs._loaded
 
 
 def test_advisory_locks_are_insights_own() -> None:
