@@ -74,7 +74,7 @@ Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff
 | MusicBrainz / Cover Art Archive | Metadata and artwork | CC0 (core data) / per-image licenses; rate limit 1 req/s with descriptive User-Agent |
 | Deezer API | Catalog search and metadata, public playlists, 30-second previews (no account) | Deezer API terms; about 50 requests per 5 s; no full-track streaming or downloads |
 | Apple iTunes Search API | Apple Music catalog lookups, artwork and previews (no account) | Apple's terms for the Search API; about 20 requests per minute |
-| ListenBrainz | Importing a user's public listening history | Public listens of the named account; no token |
+| ListenBrainz (and compatible servers) | Importing a user's public listening history; scrobbling to the accounts people connect | Public listens of the named account without a token; plays are sent with the person's own user token, at most 1 request/s |
 | AcoustID | Recognizing unidentified music by fingerprint (compressed fingerprint and duration only, never audio) | Free for non-commercial use with the operator's own application key; 3 requests/s. Paid recognition services are never required |
 | LRCLIB | Synced/plain lyrics, cached locally | Free public API, no key; descriptive User-Agent requested; lyrics rights remain with their owners |
-| Last.fm | Tags, artist info | Last.fm API terms; operator supplies API key |
+| Last.fm | Tags, artist info; scrobbling to the accounts people connect | Last.fm API terms; operator supplies the API key (and its shared secret for scrobbling). Since 1 December 2026 everything but scrobbling needs Last.fm Pro |

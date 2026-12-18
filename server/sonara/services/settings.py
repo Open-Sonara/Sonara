@@ -1634,6 +1634,22 @@ class InsightsSettings(_Group):
     retention: InsightsRetention = Field(default_factory=InsightsRetention)
 
 
+class ScrobblingSettings(_Group):
+    """Scrobbling (Phase 43, spec §58.44): people may connect their own accounts at listening services, which then get
+    their plays. Nothing leaves the server until a person connects one. ``enabled`` false stops all of it; ``lastfm``
+    and ``listenbrainz`` stop one service (Last.fm also needs the API key and shared secret in Settings > Integrations >
+    API keys); turning one off drops what was waiting for it. ``custom_servers``: people may enter the address of their
+    own server that speaks ListenBrainz's protocol (Maloja, a self-hosted ListenBrainz…), on the internet over https;
+    ``allow_private_networks`` (off) also lets such an address be on a private network, plain http included. This
+    machine itself is never reached. Independent of the ``insights`` group."""
+
+    enabled: bool = True
+    lastfm: bool = True
+    listenbrainz: bool = True
+    custom_servers: bool = True
+    allow_private_networks: bool = False
+
+
 class VaultSettings(_Group):
     """Sonara Vault (Phase 40, spec §55). ``timezone``: the zone schedules, retention buckets and reports use when a
     policy doesn't name its own. At most ``max_concurrent_jobs`` Vault jobs run at once. Protected operations store
@@ -1798,6 +1814,7 @@ GROUPS: dict[str, type[_Group]] = {
     "timemachine": TimeMachineSettings,
     "blend": BlendSettings,
     "insights": InsightsSettings,
+    "scrobbling": ScrobblingSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

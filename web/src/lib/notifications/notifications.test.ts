@@ -52,6 +52,10 @@ describe("notifications", () => {
     expect(notificationTarget({ category: "playlists", data: { playlist_id: PID, execution_id: PID } })).toBe(`/playlists/${PID}`);
   });
 
+  it("opens the scrobbling page for an account that has to be connected again (Phase 43)", () => {
+    expect(notificationTarget({ category: "scrobbling", data: { kind: "scrobbling_disconnected", account_id: PID } })).toBe("/settings/integrations/scrobbling");
+  });
+
   it("opens a Sonara Migration job by category, and a Sonara Storage job on its storage page (Phases 38 and 31)", () => {
     // Sonara Time Machine (Phase 41): category `timemachine` opens the center, whatever ids it carries.
     expect(notificationTarget({ category: "timemachine", data: { track_id: PID, playlist_id: PID } })).toBe("/time-machine");

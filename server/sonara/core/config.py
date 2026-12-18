@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     musicbrainz_contact: str | None = Field(default=None, max_length=200)
     # Your own Last.fm API key (https://www.last.fm/api/account/create); enables Last.fm tags.
     lastfm_api_key: str | None = Field(default=None, max_length=64)
+    # The same API account's shared secret: people can then connect their Last.fm accounts for scrobbling.
+    lastfm_api_secret: SecretStr | None = None
     # Your own AcoustID application key (https://acoustid.org/new-application) for recognizing unknown music.
     acoustid_api_key: str | None = Field(default=None, max_length=64)
     # Your own Jamendo client ID (https://developer.jamendo.com, free for non-commercial use) for the Jamendo

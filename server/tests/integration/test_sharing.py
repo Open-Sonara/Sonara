@@ -245,7 +245,7 @@ def test_notification_center(app: Any, world: dict[str, Any]) -> None:
         # A standard user can't download, scan the library or see system health, so those aren't offered.
         assert set(settings) == {"playlists", "imports", "subscriptions", "rewind", "flow", "collections",
                                  "quality", "watch", "migration", "vault", "timemachine", "blend",
-                                 "account"}  # fmt: skip
+                                 "scrobbling", "account"}  # fmt: skip
         assert settings["account"]["mutable"] is False
         assert sam.put("/api/v1/me/notification-settings", json={"muted": ["account"]}).status_code == 422
 

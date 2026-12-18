@@ -56,6 +56,7 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_vault",
             "sonara.worker.tasks_timemachine",
             "sonara.worker.tasks_blend",
+            "sonara.worker.tasks_scrobble",
         ],
     )
     app.conf.update(

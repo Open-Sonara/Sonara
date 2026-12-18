@@ -291,7 +291,7 @@ What guests can't do answers `403 demo_restricted` with `details.feature`:
 | `acquisition` | `POST /imports/{id}/find`, `POST /me/wishlist/{id}/find-source` (download requests need `acquisition.request`, which guests don't have) |
 | `outbound` | `POST/PATCH /subscriptions`, `POST /subscriptions/{id}/sync`, `POST /imports/youtube`, feed links in `POST /integrations/resolve` and `/integrations/import`, `POST/PATCH /me/webhooks` and `…/test`, `POST/PATCH /me/event-webhooks` and `…/test` |
 | `public_sharing` | Playlists other than `private` (create, update, smart playlists), `PUT /playlists/{id}/members/{user}`, `POST/PATCH /me/widgets`, widget templates, `PUT /me/public-profile` |
-| `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, changing the email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`) |
+| `account` | `POST /auth/password`, two-step sign-in setup, `POST /auth/oidc/link`, changing the email in `PATCH /me`, `POST /me/api-keys`, Spotify and TIDAL account linking (`…/authorize`, `…/complete`), everything under `/scrobbling` |
 | `paid_services` | `POST /recognition/listen` uses recognition modules only (refused when there are none) |
 | `shared_changes` | `POST /tracks/{id}/lyrics/fetch`, `POST /tracks/{id}/original/search`, `POST /tracks/{id}/original/lookup`, `POST /compilations/{id}/process`, `POST /compilations/{id}/materialize` |
 | `automations` | Sonara Flow: every write and run under `/flow` (guests also lack `flow.use`) |
@@ -354,7 +354,7 @@ PATCH body (all optional): `{ "display_name", "email", "is_active", "roles", "pa
 Read-only deployment ceilings from the environment: `{ "max_download_concurrency": 4, "worker_concurrency": 4 }`.
 
 ### `GET /settings/service-keys` ✅ · `PUT /settings/service-keys` ✅ (`system.manage`)
-API keys for other services, set in Settings → Integrations → API keys: `lastfm` (`lastfm_api_key`), `acoustid` (`acoustid_api_key`), `audd` (`audd_api_token`), `acrcloud` (`acrcloud_host`, `acrcloud_access_key`, `acrcloud_access_secret`), `jamendo` (`jamendo_client_id`), `tidal` (`tidal_client_id`, `tidal_client_secret`, optional `tidal_country`), `soundcloud` (`soundcloud_client_id`, `soundcloud_client_secret`), `musicbrainz` (optional `musicbrainz_contact`) and `oidc` (optional `oidc_client_secret`). Each key's environment variable (`SONARA_` + the name upper-cased) still works and wins; such a key can't be changed here.
+API keys for other services, set in Settings → Integrations → API keys: `lastfm` (`lastfm_api_key`, optional `lastfm_api_secret` for [scrobbling](#scrobbling--librarystream-phase-43)), `acoustid` (`acoustid_api_key`), `audd` (`audd_api_token`), `acrcloud` (`acrcloud_host`, `acrcloud_access_key`, `acrcloud_access_secret`), `jamendo` (`jamendo_client_id`), `tidal` (`tidal_client_id`, `tidal_client_secret`, optional `tidal_country`), `soundcloud` (`soundcloud_client_id`, `soundcloud_client_secret`), `musicbrainz` (optional `musicbrainz_contact`) and `oidc` (optional `oidc_client_secret`). Each key's environment variable (`SONARA_` + the name upper-cased) still works and wins; such a key can't be changed here.
 
 GET → `{ "services": [ { "id": "tidal", "name": "TIDAL", "description": "…", "url": "https://developer.tidal.com/dashboard" | null, "configured": false, "fields": [ { "name": "tidal_client_id", "label": "Client ID", "secret": false, "required": true, "env": "SONARA_TIDAL_CLIENT_ID", "source": "settings" | "environment" | null, "value": "abc" | null, "hint": null, "placeholder": null, "max_length": 100, "error": null } ], "notice": null } ] }`. `configured`: every required key has a value (a service with none required: any key). Secrets (`secret: true`) are write-only: `value` is always null. `error` says when a saved secret can't be decrypted any more (Sonara's secret key changed), so it must be entered again. `notice` (string or null) says what's wrong with a service beyond its keys: for `lastfm`, that Last.fm answered error 33 (since 1 December 2026 the API key's owner needs Last.fm Pro for tag lookups and the other non-scrobbling methods), so Sonara stopped asking Last.fm for a day.
 
@@ -448,6 +448,12 @@ Sonara Storage (see [Storage](#storage--storagemanage-phase-31)). `allow_private
 ```json
 { "maintenance_mode": false, "message": "", "check_for_updates": false }
 ```
+
+**ScrobblingSettings** (`scrobbling`)
+```json
+{ "enabled": true, "lastfm": true, "listenbrainz": true, "custom_servers": true, "allow_private_networks": false }
+```
+What people may connect under [Scrobbling](#scrobbling--librarystream-phase-43). Turning scrobbling or a service off drops the plays that wait for it and keeps the accounts. `lastfm` also needs the service keys `lastfm_api_key` and `lastfm_api_secret`. `custom_servers`: servers of their own that speak ListenBrainz's protocol; with `allow_private_networks` also on private networks and without https.
 
 **OidcSettings** (`oidc`)
 ```json
@@ -1429,6 +1435,40 @@ Each playlist listed by `GET /integrations/spotify/playlists` and `GET /integrat
 - An import whose playlist was deleted, or that failed or was cancelled before making one, doesn't count; a subscription counts while it exists, even if its playlist was deleted (subscribing again is refused until it's removed). Only your own imports and subscriptions count.
 - Imports are matched by the service's playlist id, read from the link the import was made from (so `?si=…`, `/intl-de/`, `spotify:playlist:…` or `listen.tidal.com` links all match); file imports such as a Spotify data export have no playlist id and never match. The web app hides these playlists until you choose to show them.
 
+## Scrobbling ✅ (`library.stream`, Phase 43)
+
+People connect their own accounts at ListenBrainz, at a server that speaks ListenBrainz's protocol (Maloja, a ListenBrainz of one's own) or at Last.fm, and Sonara sends them what they play. Nothing is sent before someone connects an account. It works without Sonara Insights and without Sonara's own listening history. Signed-in sessions only (API keys answer 403), never demo guests (`demo_restricted`, feature `account`), and everyone sees only their own accounts, administrators too.
+
+**What is sent.** A play goes out when it ends, with the exact second it started, if Sonara counts it as a play and the service's own rule is met: half of the track or 4 minutes heard, whichever is less; for Last.fm the track must also be longer than 30 seconds. Last.fm gets the first credited artist, ListenBrainz the whole credit. Plays from before the account was connected, and from before history was last deleted, aren't sent. Each play is sent once per account: a play that is reported again is the same play. When an answer gets lost, ListenBrainz gets exactly the same listens again (same second, same names) and keeps each once. Last.fm is asked first which ones arrived; that needs Last.fm Pro, and without it the same scrobbles go out again (Last.fm doesn't say whether it then counts them once).
+
+**Waiting.** When a service can't be reached or is busy, the account waits 1 minute, then twice as long each time up to 6 hours, or as long as the service asks. Plays wait for up to 14 days, then they are "not sent". A sign-in the service refuses stops the account until it is connected again (one notification, category `scrobbling`); its plays keep waiting meanwhile.
+
+**Account**
+```json
+{ "id": "uuid", "service": "listenbrainz", "server": null, "name": "ListenBrainz", "external_user": "ana",
+  "state": "ok", "problem": null, "problem_code": null, "retry_at": null,
+  "paused": false, "now_playing": true, "include_private": false, "include_subsonic": false,
+  "include_explicit": true, "sync_loved": false,
+  "connected_at": "…", "last_sent_at": "…", "sent": 128, "waiting": 0, "not_sent": 1 }
+```
+- `service`: `listenbrainz` or `lastfm`. `server`: the address of a compatible server, null for the service itself; `name` is then its host.
+- `state`: `ok`; `retrying` (waits until `retry_at`); `paused`; `disconnected` (has to be connected again); `off` (an administrator turned the service off). `problem` is a sentence for the person, `problem_code` its code. Tokens are never returned.
+- Switches: `paused` (plays during the pause aren't sent later), `now_playing` (tell the service when a track starts), `include_private` (plays of private sessions), `include_subsonic` (plays from Subsonic apps; off because most of these apps send plays themselves, and every play would arrive twice), `include_explicit`, `sync_loved` (tracks liked or no longer liked here are loved or unloved there: ListenBrainz needs the recording's MusicBrainz ID, Last.fm the API key of someone with Last.fm Pro). They decide about what is played from then on.
+
+Endpoints (prefix `/scrobbling`):
+- `GET` → `{ enabled, services: [{ id: "listenbrainz" | "custom" | "lastfm", name, available, reason: "off" | "no_server_key" | null }], max_accounts, history_enabled, share_while_history_off, accounts: [Account] }`.
+- `PATCH` body `{ share_while_history_off }` → the same. Whether plays still go out while the person's listening history is off (`share_plays_with_services` of the Insights preferences; modules follow it too). Off by default.
+- `POST /listenbrainz` body `{ token, address? }` → `201 Account`, or `200` when it replaced the token of an account that was connected already (its switches and what waits stay). Without `address` it's ListenBrainz itself. The token is checked there first; `422` with a reason for `token` or `address`. An address is reached over https on the public internet; private networks and plain http only when an administrator allows them, this machine and link-local addresses never; redirects aren't followed. `409` beyond 10 accounts; at most 20 attempts in 10 minutes.
+- `POST /lastfm/authorize` → `{ authorize_url }`: open it in the browser. `422` (field `lastfm`) without the API key and shared secret in the service keys, or when Sonara doesn't know its own address.
+- `GET /lastfm/callback?token&state`: where Last.fm sends the browser back. Connects the account and redirects (`303`) to `/settings/integrations/scrobbling?lastfm=connected`, or `?lastfm=error&message=…`. The state is single-use, valid for an hour and bound to the person who started. Not signed in → `/login?next=…`.
+- `PATCH /accounts/{id}` body any of the switches → Account.
+- `POST /accounts/{id}/check` → Account: check the sign-in and send what waits now, instead of at `retry_at`. `409` while paused or turned off.
+- `GET /accounts/{id}/not-sent?limit=50` (at most 200) → `[{ id, kind: "play" | "love", track_id, title, artist, started_at, reason, reason_code, can_retry }]`, the latest first, kept for 30 days. `can_retry` is false when the service doesn't take plays that old anymore (Last.fm: 14 days).
+- `POST /accounts/{id}/retry` body `{ ids? }` (without: the latest 500) → `{ retried, left }`. What a service refused is sent with the track's names as they are now, so a corrected name helps. `409` while paused, turned off or disconnected.
+- `DELETE /accounts/{id}` → `204`: forgets the sign-in and the queue. What the service has stays there.
+
+Connecting and disconnecting are in the audit log (`scrobbling.connect`, `scrobbling.disconnect`) with the service only. Deleting listening history removes those plays from the queue. `GET /me/export` has a section `scrobbling`: the accounts with their switches and their queue, without tokens. When Sonara Migration reads the same account back (`listenbrainz`, `lastfm`), the plays Sonara sent are recognized as the ones it already has. After a database restore the queue is empty, plays from before the restore are never sent, and every sign-in is checked again before anything goes out.
+
 ## Notifications ✅
 
 Each user has a notification center. Services add notifications inside their own transaction; unread notifications about the same thing are merged (`count` goes up and the entry moves to the top). Connected devices get a `notification` event over Sonara Connect once the change is committed.
@@ -1449,6 +1489,7 @@ Categories (users only receive the ones their permissions allow):
 | `downloads` | `acquisition.request` | Your download failed (further failures merge into "3 downloads failed"); for approvers, downloads waiting for approval (one notification with the current count). |
 | `library` | `library.scan` | A scan finished with added or missing files or errors, or failed. |
 | `system` | `system.view` | A scheduled background task failed twice or more in a row (merged while unread). |
+| `scrobbling` | `library.stream` | A ListenBrainz or Last.fm account has to be connected again (`data: { kind: "scrobbling_disconnected", account_id }`; never sent to modules). |
 | `account` | everyone, can't be muted | A sign-in from a browser and address not seen on your account in 90 days, a password change, and webhooks turned off after failing. |
 
 - `GET /notifications?unread=false&category=&limit=30&cursor=` → `{ items: [Notification], next_cursor, unread_count }`, most recent activity first.

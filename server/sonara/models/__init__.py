@@ -193,6 +193,7 @@ from sonara.models.quality import (
     RecordingQualityStatus,
 )
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
+from sonara.models.scrobble import ScrobbleAccount, ScrobbleItem
 from sonara.models.sound import EqPreset, TrackEq
 from sonara.models.storage import (
     AudioVariant,
@@ -476,6 +477,8 @@ __all__ = [
     "Role",
     "RolePermission",
     "ScheduledTask",
+    "ScrobbleAccount",
+    "ScrobbleItem",
     "SmartPlaylist",
     "SourceSubscription",
     "SourceSyncRun",

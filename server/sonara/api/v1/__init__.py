@@ -57,6 +57,7 @@ from sonara.api.v1 import (
     recognition,
     recommendations,
     rewind,
+    scrobbling,
     search,
     settings,
     setup,
@@ -217,6 +218,8 @@ for module in (
     blends_library,
     blends_automation,
     blends,
+    # Phase 43 (Sonara Insights): scrobbling, independent of Insights itself
+    scrobbling,
 ):
     router.include_router(module.router)
 router.include_router(blends_guests.public_router)

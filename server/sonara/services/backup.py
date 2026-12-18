@@ -116,6 +116,15 @@ TRANSIENT_TABLES: dict[str, str] = {
     "restored Blends need).",
     "blend_taste_profiles": "People's taste profiles for Blends: worked out again from their listening, under what they "
     "agree to now.",
+    "scrobble_queue": "Plays waiting for ListenBrainz and Last.fm, and the list of those sent: what was waiting when the "
+    "backup was made has been sent since, and would be sent twice.",
+}
+
+# Rows whose state was only true on the server that made the backup, set right after they are loaded (on every way to
+# restore). A scrobbling account's sign-in is checked again before anything is sent, and plays from before the restore
+# are never sent: a report of one can still come in, and the first server sent it already.
+AFTER_RESTORE: dict[str, dict[str, str]] = {
+    "scrobble_accounts": {"checked_at": "NULL", "plays_from": "now()", "retry_at": "NULL", "failures": "0"},
 }
 
 
@@ -799,6 +808,16 @@ def _reseed_sequences(cursor: Any, schema: str) -> int:
     return len(found)
 
 
+def _after_restore(cursor: Any, loaded: set[str], schema: str) -> None:
+    """Apply :data:`AFTER_RESTORE` (constants only). A revision without one of the columns is an error: they were
+    created together with their table."""
+    for name, columns in AFTER_RESTORE.items():
+        if name in loaded:
+            cursor.execute(sql.SQL("UPDATE {} SET {}").format(sql.Identifier(schema, name), sql.SQL(", ").join(
+                sql.SQL("{} = ").format(sql.Identifier(column)) + sql.SQL(value)
+                for column, value in columns.items())))  # fmt: skip
+
+
 def _fail_active_jobs(cursor: Any, loaded: set[str], schema: str) -> dict[str, int]:
     """Mark the rows of jobs that were running when the backup was made as failed (their workers are gone). Tables or
     columns this schema revision doesn't have are skipped; each table in a savepoint."""
@@ -988,6 +1007,7 @@ def restore_database(
                                 sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
                         commit()
                     jobs_failed = _fail_active_jobs(cursor, set(loaded), _RESTORING)
+                    _after_restore(cursor, set(loaded), _RESTORING)
                     if jobs_failed:
                         log(f"Marked {sum(jobs_failed.values())} interrupted job(s) failed")
                     sequences = _reseed_sequences(cursor, _RESTORING)

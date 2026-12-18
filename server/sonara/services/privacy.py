@@ -32,7 +32,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
-from sonara.services import private_sessions
+from sonara.services import private_sessions, scrobble
 
 EXPORT_FORMAT = "sonara-user-export"
 EXPORT_VERSION = 1
@@ -94,6 +94,7 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     yield json.dumps(head, ensure_ascii=False)[:-1]
 
     yield ', "private_sessions": ' + json.dumps(private_sessions.export(db, user.id))  # Phase 42
+    yield ', "scrobbling": ' + json.dumps(scrobble.export(db, user.id), ensure_ascii=False)  # Phase 43
 
     folders = list(db.scalars(select(PlaylistFolder).where(PlaylistFolder.owner_id == user.id)))
     folder_names = {f.id: f.name for f in folders}
@@ -315,6 +316,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     private_sessions.history_deleted(
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
+    scrobble.history_deleted(db, user.id, since=since)  # Phase 43: what waits to be sent goes too
     if since is None:
         from sonara.models import ImportedPlayStatistic
 
