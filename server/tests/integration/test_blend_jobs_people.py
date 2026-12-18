@@ -88,11 +88,13 @@ def five(db: Session, blender: FakeBlendModule) -> SimpleNamespace:
             x.play(db, user, track, there + timedelta(hours=n), 2, blend=blend)
         h.rebuild_now(db, user)
     guest = h.guest(db, blend, "Gil", taste=GuestInput())
-    install(db, extension("statistics", "cards"), extension("challenge", "quiz"))
+    install(
+        db, extension("statistics", "cards"), extension("challenge", "quiz"), extension("artwork", "cover")
+    )
     blender.answers.update(cards=_answer, quiz=_answer)
     choose(db, blend, "cards", "quiz")
     return SimpleNamespace(db=db, blend=blend, ana=ana, ben=ben, dora=dora, ids={n: m.id for n, m in rows.items()},
-                           guest=guest.id, month=month)  # fmt: skip
+                           guest=guest.id, month=month, blender=blender)  # fmt: skip
 
 
 def _clean_up(t: SimpleNamespace) -> BlendJob:
@@ -192,9 +194,11 @@ def test_people_who_go_between_two_steps(
 def test_a_cover_drawn_while_people_go_shows_who_is_there(
     five: SimpleNamespace, db: Session, monkeypatch: pytest.MonkeyPatch, place: int
 ) -> None:
-    """The cover with everyone's initials (and a module that may draw it): it is drawn again for who's there when Ben and
-    the guest go between two of its steps."""
+    """The cover with everyone's initials (and a module that may draw it, here one that fails): it is drawn again for
+    who's there when Ben and the guest go between two of its steps."""
     t = five
+    choose(db, t.blend, "cards", "quiz", "cover")
+    t.blender.answers["cover"] = 500
     stay = db.scalars(select(User).where(User.username.in_(("ana", "cleo", "dora")))).all()
     there = sorted(cover.initials(u.display_name) for u in stay)
     blend, granted = access.get_blend(db, t.ana, t.blend.id, "configure", lock=True)
