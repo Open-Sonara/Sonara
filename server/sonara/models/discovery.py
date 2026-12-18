@@ -51,6 +51,9 @@ class SmartPlaylist(Base):
     # once (Watch's generated playlists), and when Release Radar's last weekly snapshot was taken
     distinct_recordings: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     snapshot_at: Mapped[datetime | None]
+    # Phase 43 (Sonara Insights, migration 0111): the question a playlist is filled from (an ``ItemsRequest`` with its
+    # limit) where no rules say the same; ``rules`` is empty then
+    question: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
     __table_args__ = (
         Index("ix_smart_playlists_dirty", "dirty"),
