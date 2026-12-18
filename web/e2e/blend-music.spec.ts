@@ -11,10 +11,14 @@ import { deleteUserAccount, login, unique, waitForLibrary } from "./helpers";
  * suggestions; the tracks people added are reordered with the keyboard; the playlist is kept in the person's playlists;
  * a discovery goes into a collection; and a picture becomes the cover. Every page passes axe. The two accounts (and so
  * everything they made) are deleted at the end, and the server's cooldown for new playlists is put back as it was. Works
- * with CI's library of five tracks; the cover step needs the Blend's settings page (W1).
+ * with CI's library of five tracks: the Blend plays only music someone in it knows, so the two tracks nobody played stay
+ * out of its playlists and can be added by hand.
  */
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+// a control that isn't there fails in seconds, not at the end of the long test timeout
+test.use({ actionTimeout: 15_000 });
 
 interface Track {
   id: string;
@@ -131,7 +135,7 @@ test("a Blend's music: reasons, votes, pins, suggestions, reordering, keeping, d
     const options = (await (await a.request.get("/api/v1/blends/options")).json()) as { switches: { id: string; default: boolean }[] };
     const choices = { sharing: Object.fromEntries(options.switches.map((s) => [s.id, s.default])), anonymous: false };
     const made = await a.request.post("/api/v1/blends", {
-      data: { name, type: "group", choices, settings: { voting: { enabled: true, rule: "any", applies_to: "everything" } } },
+      data: { name, type: "group", choices, settings: { voting: { enabled: true, rule: "any", applies_to: "everything" }, rules: { allow_unfamiliar: false } } },
       headers: ha,
     });
     expect(made.ok(), await made.text()).toBeTruthy();
@@ -158,12 +162,13 @@ test("a Blend's music: reasons, votes, pins, suggestions, reordering, keeping, d
     // play one and like it
     const liked = made1[0];
     const likedRow = tracks.getByTestId("track-row").filter({ hasText: liked.track!.title }).first();
+    await likedRow.hover(); // a row's Play button shows on hover or keyboard focus
     await likedRow.getByRole("button", { name: `Play ${liked.track!.title}` }).click();
     await expect(a.getByTestId("player-bar").getByTestId("now-playing")).toContainText(liked.track!.title, { timeout: 20_000 });
     await a.getByTestId("player-bar").getByRole("button", { name: "Pause" }).click().catch(() => undefined);
     const vote = likedRow.getByRole("group", { name: `Your vote on ${liked.track!.title}` });
-    await vote.getByRole("button", { name: "Like" }).click();
-    await expect(vote.getByRole("button", { name: "Like" })).toHaveAttribute("aria-pressed", "true");
+    await vote.getByRole("button", { name: "Like", exact: true }).click();
+    await expect(vote.getByRole("button", { name: "Like", exact: true })).toHaveAttribute("aria-pressed", "true");
 
     // veto another: it leaves the playlist at once
     const vetoed = made1[1];
@@ -200,11 +205,12 @@ test("a Blend's music: reasons, votes, pins, suggestions, reordering, keeping, d
       await expect(a.getByText(`“${title}” is in the playlist.`)).toBeVisible();
       await a.keyboard.press("Escape");
     };
-    const others = generated(second.items).filter((i) => i.key !== pinned.key);
-    expect(others.length, "two more tracks made for everyone besides the pinned one").toBeGreaterThanOrEqual(2);
-    const [suggestedItem, handItem] = others;
-    const suggested = suggestedItem.track!.title;
-    const byHand = handItem.track!.title;
+    const inPlaylist = new Set(second.items.map((i) => i.key));
+    const outside = library.map((t) => ({ key: `t:${t.id}`, title: t.title })).filter((t) => !inPlaylist.has(t.key) && t.key !== vetoed.key);
+    expect(outside.length, "two tracks of the library that nobody played, so they aren't in the playlist").toBeGreaterThanOrEqual(2);
+    const [suggestedItem, handItem] = outside;
+    const suggested = suggestedItem.title;
+    const byHand = handItem.title;
     await addByHand(suggested);
     const added = a.getByTestId("blend-added-tracks").getByTestId("track-row");
     await expect(added).toHaveCount(1);

@@ -179,6 +179,25 @@ describe("participants", () => {
     expect(screen.getAllByTestId("blend-member")).toHaveLength(2);
   });
 
+  it("gives focus back to what opened a dialog when it closes", async () => {
+    people.members.mockResolvedValue(members());
+    people.invitations.mockResolvedValue({ items: [], roles: ["participant"], links: true, max_hours: 336, default_hours: 168 });
+    wrap(<ParticipantsPage />);
+    const invite = await screen.findByTestId("blend-invite");
+    await userEvent.click(invite);
+    await userEvent.click(within(await screen.findByTestId("blend-invite-dialog")).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(invite).toHaveFocus());
+    const manage = screen.getByRole("button", { name: "Manage Ben" });
+    await userEvent.click(manage);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Change role…" }));
+    await userEvent.click(within(await screen.findByTestId("blend-role-dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(manage).toHaveFocus());
+    const handOver = screen.getByRole("button", { name: "Hand the Blend over…" });
+    await userEvent.click(handOver);
+    await userEvent.click(within(await screen.findByTestId("blend-transfer-dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(handOver).toHaveFocus());
+  });
+
   it("offers the owner a way out: only people who can take it over", async () => {
     people.members.mockResolvedValue(members());
     people.invitations.mockResolvedValue({ items: [], roles: ["participant"], links: true, max_hours: 336, default_hours: 168 });

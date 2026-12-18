@@ -159,7 +159,8 @@ describe("a Blend's settings", () => {
     await waitFor(() => expect(blends.archive).toHaveBeenCalledWith(BLEND_ID));
     expect(await screen.findByTestId("blend-archived")).toHaveTextContent("This Blend is archived");
     expect(screen.getByTestId("blend-name")).toBeDisabled();
-    expect(screen.getByTestId("blend-restore")).toBeInTheDocument();
+    // Restore… took the place of Archive…, and has focus
+    await waitFor(() => expect(screen.getByTestId("blend-restore")).toHaveFocus());
     await userEvent.click(screen.getByTestId("blend-delete"));
     const dialog = await screen.findByRole("alertdialog");
     await waitFor(() => expect(dialog).toHaveTextContent("It goes to the recycle bin for 30 days"));

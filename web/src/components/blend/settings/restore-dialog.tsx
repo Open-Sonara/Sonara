@@ -17,7 +17,17 @@ import { localToIso } from "@/lib/blend/create";
 import { blendKeys } from "@/lib/blend/keys";
 import type { Blend } from "@/lib/blend/types";
 
-export function RestoreDialog({ blend, open, onOpenChange }: { blend: Pick<Blend, "id" | "name" | "type" | "status" | "expires_at">; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RestoreDialog({
+  blend,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+}: {
+  blend: Pick<Blend, "id" | "name" | "type" | "status" | "expires_at">;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   const queryClient = useQueryClient();
   const needsEnd = blend.status === "expired" || (blend.type === "temporary" && (!blend.expires_at || new Date(blend.expires_at) <= new Date()));
   const [ends, setEnds] = useState("");
@@ -44,7 +54,7 @@ export function RestoreDialog({ blend, open, onOpenChange }: { blend: Pick<Blend
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Restore “{blend.name}”</DialogTitle>
           <DialogDescription>It refreshes and can be changed again, as before it was {blend.status === "expired" ? "over" : "archived"}.</DialogDescription>

@@ -9,9 +9,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, LogOut, Play, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { LeaveDialog } from "@/components/blend/people/leave-dialog";
+import { focusInstead } from "@/components/blend/people/parts";
 import { JobStatus } from "@/components/blend/shared/job-status";
 import { BlendWarnings } from "@/components/blend/shared/warnings";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -56,6 +57,7 @@ const closed = (b: BlendSlotProps["blend"]) => b.status === "archived" || b.stat
 function QuickActions({ blend }: BlendSlotProps) {
   const queryClient = useQueryClient();
   const [leaving, setLeaving] = useState(false);
+  const leaveButton = useRef<HTMLButtonElement>(null);
   const tracks = useQuery({ queryKey: blendKeys.tracks(blend.id), queryFn: () => blendsApi.tracks(blend.id), enabled: blend.has_playlist, retry: retryBlends });
   const refresh = useMutation({
     mutationFn: () => refreshApi.refresh(blend.id),
@@ -90,10 +92,10 @@ function QuickActions({ blend }: BlendSlotProps) {
       )}
       {canLeave && (
         <>
-          <Button variant="ghost" onClick={() => setLeaving(true)} data-testid="blend-overview-leave">
+          <Button ref={leaveButton} variant="ghost" onClick={() => setLeaving(true)} data-testid="blend-overview-leave">
             <LogOut aria-hidden /> Leave
           </Button>
-          <LeaveDialog blend={blend} open={leaving} onOpenChange={setLeaving} />
+          <LeaveDialog blend={blend} open={leaving} onOpenChange={setLeaving} onCloseAutoFocus={(event) => focusInstead(event, leaveButton.current)} />
         </>
       )}
     </div>

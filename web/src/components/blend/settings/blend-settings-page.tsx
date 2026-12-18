@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useBlend } from "@/components/blend/blend-shell";
 import { BlendSlots } from "@/components/blend/slots/slots";
@@ -37,7 +37,7 @@ import { useBlendOptions } from "@/lib/blend/use-blends";
 import { timeZones } from "@/lib/rewind/rewind";
 import { formatDate } from "@/lib/utils/format";
 import { recycleApi, recycleKeys } from "@/lib/vault/recycle";
-import { ArchivedNote, isClosed, NotAllowed, OfflineNote, Section, Toggle, useOffline } from "../people/parts";
+import { ArchivedNote, focusInstead, isClosed, NotAllowed, OfflineNote, Section, Toggle, useOffline } from "../people/parts";
 import { RestoreDialog } from "./restore-dialog";
 import { EssentialRules, MoreRules, PermissionRules, SharingRequest, VotingRules } from "./rules-editor";
 
@@ -101,6 +101,10 @@ function KeepOrDelete({ blend }: { blend: BlendDetail }) {
   const [archiving, setArchiving] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Archive… and Restore…: one of them is there, and after either the other takes its place and gets focus
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const toKeep = (event: Event) => focusInstead(event, keepButton.current);
   const retention = useQuery({ queryKey: recycleKeys.retention, queryFn: recycleApi.retention, enabled: deleting && hasPermission(user, "vault.use"), staleTime: 5 * 60_000, retry: false });
   const closed = isClosed(blend);
   return (
@@ -109,21 +113,21 @@ function KeepOrDelete({ blend }: { blend: BlendDetail }) {
         {closed ? (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm">{blend.status === "expired" ? `It ended${blend.expires_at ? ` on ${formatDate(blend.expires_at)}` : ""}.` : "It’s archived."} Restoring it lets it refresh and change again.</p>
-            <Button variant="outline" onClick={() => setRestoring(true)} disabled={offline} data-testid="blend-restore">
+            <Button ref={keepButton} variant="outline" onClick={() => setRestoring(true)} disabled={offline} data-testid="blend-restore">
               <ArchiveRestore aria-hidden /> Restore…
             </Button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm">Archiving keeps it as it is: no refreshes, no votes, no changes until you restore it. Everyone keeps seeing it.</p>
-            <Button variant="outline" onClick={() => setArchiving(true)} disabled={offline} data-testid="blend-archive">
+            <Button ref={keepButton} variant="outline" onClick={() => setArchiving(true)} disabled={offline} data-testid="blend-archive">
               <Archive aria-hidden /> Archive…
             </Button>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm">Deleting takes it away for everyone.</p>
-          <Button variant="destructive" onClick={() => setDeleting(true)} disabled={offline} data-testid="blend-delete">
+          <Button ref={deleteButton} variant="destructive" onClick={() => setDeleting(true)} disabled={offline} data-testid="blend-delete">
             <Trash2 aria-hidden /> Delete…
           </Button>
         </div>
@@ -134,6 +138,7 @@ function KeepOrDelete({ blend }: { blend: BlendDetail }) {
         title={`Archive “${blend.name}”?`}
         description="Nothing refreshes and nobody can vote, suggest or change anything until you restore it. People stay in it and can still play it and change what they share."
         confirmLabel="Archive"
+        onCloseAutoFocus={toKeep}
         onConfirm={async () => {
           try {
             const next = await blendsApi.archive(blend.id);
@@ -146,7 +151,7 @@ function KeepOrDelete({ blend }: { blend: BlendDetail }) {
           }
         }}
       />
-      <RestoreDialog blend={blend} open={restoring} onOpenChange={setRestoring} />
+      <RestoreDialog blend={blend} open={restoring} onOpenChange={setRestoring} onCloseAutoFocus={toKeep} />
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
@@ -159,6 +164,7 @@ function KeepOrDelete({ blend }: { blend: BlendDetail }) {
         }
         confirmLabel="Delete"
         destructive
+        onCloseAutoFocus={(event) => focusInstead(event, deleteButton.current)}
         onConfirm={async () => {
           try {
             await blendsApi.remove(blend.id);

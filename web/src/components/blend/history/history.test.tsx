@@ -150,6 +150,20 @@ describe("Time Machine", () => {
     expect(history.at).toHaveBeenCalledWith(expect.any(String), daysAgo(5));
   });
 
+  it("offers the days of the Blend's time zone, so one made today can be looked at today wherever the browser is", async () => {
+    history.snapshots.mockResolvedValue({ items: [], next_cursor: null });
+    history.evolution.mockResolvedValue(evolution);
+    const now = new Date();
+    for (const timezone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      const view = render(<TimeMachinePage blend={blendDetail({ created_at: now.toISOString(), timezone })} />);
+      const input = within(await screen.findByTestId("time-machine-day")).getByLabelText("Day");
+      expect(input).toHaveAttribute("min", isoDay(now, timezone));
+      expect(input).toHaveAttribute("max", isoDay(now, timezone));
+      expect(input).toHaveValue(isoDay(now, timezone));
+      view.unmount();
+    }
+  });
+
   it("reconstructs a period, follows the job and opens the result, which says it was never the playlist", async () => {
     history.evolution.mockResolvedValue(evolution);
     history.snapshots.mockImplementation(async (_id: string, kind: string) => ({ items: kind === "reconstructed" && history.reconstruct.mock.calls.length > 0 ? [head()] : [], next_cursor: null }));

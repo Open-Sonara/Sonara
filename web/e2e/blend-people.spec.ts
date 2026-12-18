@@ -174,9 +174,11 @@ test.describe("Sonara Blend: people", () => {
       await b.getByTestId("blend-archive").click();
       await b.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
       await expect(b.getByTestId("blend-archived")).toBeVisible();
+      await expect(b.getByTestId("blend-restore")).toBeFocused(); // it took the place of Archive…
       await b.getByTestId("blend-restore").click();
       await b.getByTestId("blend-restore-confirm").click();
       await expect(b.getByTestId("blend-archived")).toHaveCount(0);
+      await expect(b.getByTestId("blend-archive")).toBeFocused();
       await b.getByTestId("blend-delete").click();
       await expect(b.getByRole("alertdialog")).toContainText("recycle bin");
       await axe(b, "[role=alertdialog]");

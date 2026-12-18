@@ -290,8 +290,18 @@ export function dayText(day: string | null | undefined, style: "short" | "long" 
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: style, day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
-/** "YYYY-MM-DD" of a date in local time. */
-export function isoDay(date: Date): string {
+/** "YYYY-MM-DD" of a moment: in `timeZone` when given (a Blend's days are those of its own time zone), else in local
+ * time (also for a zone this browser doesn't know). */
+export function isoDay(date: Date, timeZone?: string): string {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+      const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
+      return `${part("year")}-${part("month")}-${part("day")}`;
+    } catch {
+      // not a zone this browser knows
+    }
+  }
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

@@ -94,6 +94,19 @@ export function Toggle({ title, description, checked, onChange, disabled, testId
   return <SwitchRow className="py-1.5" title={title} description={description} disabled={disabled} control={(props) => <Switch {...props} checked={checked} onCheckedChange={onChange} disabled={disabled} data-testid={testId} />} />;
 }
 
+/**
+ * For a dialog's `onCloseAutoFocus`: focus goes to the first of `places` still in the page. Radix gives focus back only to
+ * a dialog's own trigger, and these dialogs open from ordinary buttons and menu items, so without this it lands on the
+ * page's start. The places are read in the handler, once the dialog has closed: a button that went away with what the
+ * dialog did hands on to the next, and one that took its place (Archive, then Restore) is found.
+ */
+export function focusInstead(event: Event, ...places: (HTMLElement | null | undefined)[]): void {
+  const place = places.find((element) => element?.isConnected);
+  if (!place) return;
+  event.preventDefault();
+  place.focus();
+}
+
 /** "1 person", "3 people". */
 export function peopleCount(n: number): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? "person" : "people"}`;

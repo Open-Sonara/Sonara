@@ -7,7 +7,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Blend as BlendIcon, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,10 +21,12 @@ import { formatRelativeTime } from "@/lib/utils/format";
 import { BlendCover, BlendsOff, BlendStatusBadge } from "./blend-parts";
 import { NewBlendLink } from "./new-blend-link";
 import { InvitationRow } from "./people/invitations-page";
+import { focusInstead } from "./people/parts";
 import { RestoreDialog } from "./settings/restore-dialog";
 
 function BlendRow({ blend }: { blend: Blend }) {
   const [restoring, setRestoring] = useState(false);
+  const restoreButton = useRef<HTMLButtonElement>(null);
   const type = labelOf(useBlendOptions().data?.types, blend.type);
   const facts = [type, peopleText(blend), blend.last_generated_at && `playlist from ${formatRelativeTime(blend.last_generated_at)}`].filter(Boolean);
   return (
@@ -44,10 +46,10 @@ function BlendRow({ blend }: { blend: Blend }) {
       {blend.status !== "active" && <BlendStatusBadge status={blend.status} />}
       {(blend.status === "archived" || blend.status === "expired") && blend.access.delete && (
         <>
-          <Button variant="outline" size="sm" onClick={() => setRestoring(true)} aria-label={`Restore ${blend.name}`}>
+          <Button ref={restoreButton} variant="outline" size="sm" onClick={() => setRestoring(true)} aria-label={`Restore ${blend.name}`}>
             <ArchiveRestore aria-hidden /> <span className="hidden sm:inline">Restore</span>
           </Button>
-          {restoring && <RestoreDialog blend={blend} open={restoring} onOpenChange={setRestoring} />}
+          {restoring && <RestoreDialog blend={blend} open={restoring} onOpenChange={setRestoring} onCloseAutoFocus={(event) => focusInstead(event, restoreButton.current)} />}
         </>
       )}
     </li>

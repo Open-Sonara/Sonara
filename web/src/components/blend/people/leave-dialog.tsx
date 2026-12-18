@@ -42,7 +42,7 @@ function Choice({ name, options, value, onChange, legend }: { name: string; lege
   );
 }
 
-export function LeaveDialog({ blend, open, onOpenChange }: { blend: BlendDetail; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function LeaveDialog({ blend, open, onOpenChange, onCloseAutoFocus }: { blend: BlendDetail; open: boolean; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const offline = useOffline();
@@ -64,7 +64,7 @@ export function LeaveDialog({ blend, open, onOpenChange }: { blend: BlendDetail;
   });
   return (
     <Dialog open={open} onOpenChange={(next) => !leave.isPending && onOpenChange(next)}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="blend-leave-dialog">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-testid="blend-leave-dialog" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Leave “{blend.name}”?</DialogTitle>
           <DialogDescription>From now on nothing about you is used in this Blend. The next playlist is made without your taste.</DialogDescription>
