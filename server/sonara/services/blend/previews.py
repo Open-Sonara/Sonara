@@ -111,9 +111,12 @@ def job_of(db: Session, blend: Blend, user: User, job_id: uuid.UUID) -> BlendJob
     return job
 
 
-def read(db: Session, blend: Blend, user: User, job: BlendJob) -> dict[str, Any] | None:
+def read(
+    db: Session, blend: Blend, user: User, job: BlendJob, *, configure: bool = False
+) -> dict[str, Any] | None:
     """What a finished preview shows its person (None while it's being made). NotFound when it isn't kept anymore;
-    Conflict when people share something else now."""
+    Conflict when people share something else now. What an extension was given (``rules.extensions[].config``) only
+    for people who may ``configure`` the Blend, as in its settings."""
     if job.status != "completed":
         return None
     stored = get_redis().get(_key(job.id))
@@ -136,11 +139,14 @@ def read(db: Session, blend: Blend, user: User, job: BlendJob) -> dict[str, Any]
     left = [e for e in generate.current(db, blend) if e.recording_key not in here]
     made_at = datetime.fromisoformat(kept["made_at"].replace("Z", "+00:00"))
     counts = kept["counts"]
+    rules = kept["config"]["rules"]
+    if not configure:  # what an extension was given (an address, a key) is for those who set it up
+        rules = {**rules, "extensions": [{**e, "config": {}} for e in rules.get("extensions") or []]}
     return {
         "made_at": kept["made_at"],
         "mode": kept["config"]["mode"],
         "weighting": kept["config"]["weighting"],
-        "rules": kept["config"]["rules"],
+        "rules": rules,
         "tracks": counts["tracks"],
         "new": counts["new"],
         "left": len(left),

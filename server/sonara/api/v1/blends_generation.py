@@ -86,7 +86,7 @@ def blends_preview(blend_id: uuid.UUID, job_id: uuid.UUID, db: DB, user: BlendUs
     job = previews.job_of(db, blend, user, job_id)
     return {
         "job": job_out(job, user, granted).model_dump(mode="json"),
-        "playlist": previews.read(db, blend, user, job),
+        "playlist": previews.read(db, blend, user, job, configure=granted.configure),
     }
 
 

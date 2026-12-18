@@ -425,6 +425,20 @@ def test_who_may_try_out_what(db: Session, trio: dict[str, Any], styles: Any, di
     assert _ok(ana.get(f"{trio['url']}/previews/{first}"))["job"]["status"] == "cancelled" and first != second
 
 
+def test_only_who_may_configure_sees_what_an_extension_was_given(
+    db: Session, trio: dict[str, Any], styles: Any, dispatched: Dispatched
+) -> None:
+    blend, given = trio["blend"], {"module_id": "m", "key": "k", "config": {"token": "s3cret"}}
+    blend.rules = {**blend.rules, "extensions": [given]}
+    h.member(db, blend, trio["ben"]).role = "curator"  # may make one, but not change the settings
+    db.commit()
+    _, mine = _preview(trio["api"]["ana"], trio, dispatched)
+    assert mine["playlist"]["rules"]["extensions"] == [given]
+    _, his = _preview(trio["api"]["ben"], trio, dispatched)
+    assert his["playlist"]["rules"]["extensions"] == [{**given, "config": {}}]
+    assert "s3cret" not in str(his) and "s3cret" not in str(_ok(trio["api"]["ben"].get(trio["url"])))
+
+
 def test_a_preview_that_cant_be_made(
     db: Session, trio: dict[str, Any], styles: Any, dispatched: Dispatched
 ) -> None:
