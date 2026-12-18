@@ -311,10 +311,9 @@ def _empty(conn: Any, tables: list[str]) -> None:
         for table in used:
             conn.execute(text(f"DELETE FROM {table}"))  # noqa: S608
         conn.execute(text("SET LOCAL session_replication_role = DEFAULT"))
+    # Every sequence (there are few): one that was moved but not used since looks like a fresh one in pg_sequences.
     for sequence in conn.execute(
-        text(
-            "SELECT quote_ident(sequencename) FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL"
-        )
+        text("SELECT quote_ident(sequencename) FROM pg_sequences WHERE schemaname = 'public'")
     ).scalars():
         conn.execute(text(f"ALTER SEQUENCE {sequence} RESTART"))
 
