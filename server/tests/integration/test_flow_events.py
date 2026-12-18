@@ -422,7 +422,7 @@ def test_playback_events_stay_cheap(
     user = user_row(db, lib["me"])
     db.close()
 
-    def measure(prefix: str) -> list[str]:
+    def measure(prefix: str, minutes: int) -> list[str]:
         statements: list[str] = []
 
         def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
@@ -434,7 +434,7 @@ def test_playback_events_stay_cheap(
                 viewer = s.get(User, user.id)
                 assert viewer is not None
                 statements.clear()
-                start = utcnow() - timedelta(minutes=10)
+                start = utcnow() - timedelta(minutes=minutes)
                 playback.record_event(s, viewer, client_event_id=f"{prefix}-skip", track_id=uuid.UUID(lib["city"]),
                                       started_at=start, played_ms=4_000, final=True)  # fmt: skip
                 playback.record_event(s, viewer, client_event_id=f"{prefix}-full", track_id=uuid.UUID(lib["city"]),
@@ -445,10 +445,10 @@ def test_playback_events_stay_cheap(
             event.remove(get_engine(), "before_cursor_execute", count)
         return statements
 
-    real = measure("real")
+    real = measure("real", 20)
     monkeypatch.setattr(hooks, "emit", lambda *a, **k: 0)
     monkeypatch.setattr(hooks, "wanted", lambda *a, **k: False)
-    silent = measure("silent")
+    silent = measure("silent", 10)  # another time: the same song twice at once counts once
     assert len(real) == len(silent), (real, silent)
     assert not any("flow_events" in s for s in real)
     locks = [s for s in real if "pg_advisory_xact_lock" in s]

@@ -136,7 +136,16 @@ def _forget_storage_caches() -> None:
     has entries (per process). The background transfer settings are cached for 15 s: a window or pause one test
     sets would otherwise hold up the next test's transfers."""
     from sonara.core import network
-    from sonara.services.storage import background, cache, config, media, registry, routing, variants
+    from sonara.services.storage import (
+        background,
+        cache,
+        config,
+        enforce,
+        media,
+        registry,
+        routing,
+        variants,
+    )
 
     background.invalidate()
     config.invalidate()
@@ -146,6 +155,21 @@ def _forget_storage_caches() -> None:
     cache.forget()
     network.invalidate()
     variants.invalidate()
+    enforce.invalidate()  # allowances and protective actions
+
+
+@pytest.fixture(autouse=True)
+def _forget_server_caches() -> None:
+    """What else is kept per process for a few seconds: who listens to events, maintenance mode, modules' catalogs and
+    the recommendation index. The next test starts within milliseconds, so nothing here may count on time passing."""
+    from sonara.providers.catalog import registry
+    from sonara.services import hooks, maintenance
+    from sonara.services.discovery import library_index
+
+    hooks.forget_targets()
+    maintenance.invalidate()
+    registry.forget_modules()
+    library_index.clear_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -256,6 +280,45 @@ def migrated_db() -> str:
     return _TEST_DB
 
 
+# Above this, deleting rows one by one is slower than truncating, and what it leaves behind could change query plans.
+_TRUNCATE_ABOVE_BYTES = 4 * 1024 * 1024
+
+
+def _empty(conn: Any, tables: list[str]) -> None:
+    """Empties the tables a test used. Truncating all 300 with their 1,100 indexes made every test two seconds slower.
+
+    A table without a single page was never written to. The same lock as TRUNCATE's, so a transaction a test left open
+    still stops the run instead of leaking its rows into the next test."""
+    from sqlalchemy import text
+
+    sizes = {
+        str(name): int(size)
+        for name, size in conn.execute(
+            text(
+                "SELECT c.relname, pg_relation_size(c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                " WHERE n.nspname = 'public' AND c.relkind = 'r' AND pg_relation_size(c.oid) > 0"
+            )
+        )
+    }
+    used = [t for t in tables if t in sizes]
+    superuser = conn.execute(text("SELECT current_setting('is_superuser')")).scalar() == "on"
+    if not superuser or any(sizes[t] > _TRUNCATE_ABOVE_BYTES for t in used):
+        conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+        return
+    if used:
+        conn.execute(text(f"LOCK TABLE {', '.join(used)} IN ACCESS EXCLUSIVE MODE"))
+        conn.execute(text("SET LOCAL session_replication_role = replica"))  # no foreign keys, no triggers
+        for table in used:
+            conn.execute(text(f"DELETE FROM {table}"))  # noqa: S608
+        conn.execute(text("SET LOCAL session_replication_role = DEFAULT"))
+    for sequence in conn.execute(
+        text(
+            "SELECT quote_ident(sequencename) FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL"
+        )
+    ).scalars():
+        conn.execute(text(f"ALTER SEQUENCE {sequence} RESTART"))
+
+
 @pytest.fixture
 def db_clean(migrated_db: str) -> Iterator[None]:
     yield
@@ -266,7 +329,7 @@ def db_clean(migrated_db: str) -> Iterator[None]:
 
     tables = [t.name for t in Base.metadata.sorted_tables if t.name not in PRESERVED_TABLES]
     with get_engine().begin() as conn:
-        conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+        _empty(conn, tables)
         # roles made by tests (modules' service-account roles, the demo guests' role); their users are gone
         conn.execute(
             text("DELETE FROM roles WHERE code NOT IN ('admin', 'library_manager', 'user', 'restricted')")

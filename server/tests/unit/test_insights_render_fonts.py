@@ -260,11 +260,8 @@ def test_files_that_are_no_fonts_are_skipped_with_a_line_in_the_log(
         fonts = f.font_set()
     assert not fonts.shape("Ωμέγα").lost
     assert len(fonts.faces) == len(f.bundled().faces) + 1
-    assert {r.args[0] for r in caplog.records if isinstance(r.args, tuple)} == {
-        "broken.ttf",
-        "page.ttf",
-        "cut.ttf",
-    }
+    said = [r.getMessage().split()[2] for r in caplog.records]  # "font file <name> can't be used: …"
+    assert sorted(said) == ["broken.ttf", "cut.ttf", "page.ttf"]
     monkeypatch.setattr(f, "MAX_BYTES", 100)
     assert f.font_set() is f.bundled()  # too large
 
