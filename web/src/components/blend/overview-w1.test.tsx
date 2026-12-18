@@ -45,7 +45,7 @@ function wrap(node: ReactNode) {
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
 
-const head = { id: "s", number: 2, kind: "generated", title: null, trigger: "schedule", trigger_label: "Scheduled refresh", mode: null, weighting: null, created_at: "2026-12-10T10:00:00Z", current: true, current_from: null, current_to: null, keep: false, period: null, tracks: 2, new: 5, left: 3, duration_ms: null, warnings: [] };
+const head = { id: "s", number: 2, kind: "generated", title: null, trigger: "schedule", trigger_label: "Scheduled refresh", mode: null, weighting: null, created_at: "2026-12-10T10:00:00Z", current: true, current_from: null, current_to: null, keep: false, period: null, coverage: null, tracks: 2, new: 5, left: 3, duration_ms: null, warnings: [] };
 
 beforeEach(() => {
   current = blendDetail();

@@ -71,6 +71,7 @@ const head = {
   current_to: null,
   keep: false,
   period: null,
+  coverage: null,
   tracks: 4,
   new: 2,
   left: 1,

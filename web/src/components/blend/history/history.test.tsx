@@ -90,6 +90,7 @@ const head = (over: Partial<BlendPlaylistHead> = {}): BlendPlaylistHead => ({
   current_to: null,
   keep: false,
   period: { spec: "2026-12", kind: "month", label: "December 2026", first_day: "2026-12-01", last_day: "2026-12-31", focus: "shared", note: "Reconstructed from listening history, not a past playlist" },
+  coverage: { participants: 2, of: 3, sufficient: 1, partial: 1, none: 1 },
   tracks: 2,
   new: null,
   left: null,
@@ -180,6 +181,7 @@ describe("Time Machine", () => {
     const note = await screen.findByTestId("time-machine-reconstructed-note", {}, { timeout: 4000 });
     expect(note).toHaveTextContent("Reconstructed from listening history, not a past playlist");
     expect(note).toHaveTextContent("December 2026: Dec 1, 2026 to Dec 31, 2026.");
+    expect(within(note).getByTestId("time-machine-coverage")).toHaveTextContent("The listening of 2 of 3 participants is in it. Their listening history covers all of that time for 1 person, part of it for 1 and none of it for 1.");
     const row = screen.getByTestId("time-machine-row");
     expect(within(row).getByText("Reconstructed")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: /Close/ })).toHaveAttribute("aria-expanded", "true");
@@ -195,7 +197,7 @@ describe("Time Machine", () => {
 
   it("marks a kept playlist as the real one, and after deleting it puts focus on the list", async () => {
     history.evolution.mockResolvedValue(evolution);
-    let kept = [head({ id: "k1", kind: "saved", keep: true, title: "Our winter", period: null, current_from: "2026-12-20T10:00:00Z", current_to: "2027-01-02T10:00:00Z" })];
+    let kept = [head({ id: "k1", kind: "saved", keep: true, title: "Our winter", period: null, coverage: null, current_from: "2026-12-20T10:00:00Z", current_to: "2027-01-02T10:00:00Z" })];
     history.snapshots.mockImplementation(async (_id: string, kind: string) => ({ items: kind === "saved" ? kept : [], next_cursor: null }));
     history.snapshot.mockResolvedValue(view());
     history.removeSnapshot.mockImplementation(async () => {

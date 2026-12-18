@@ -29,6 +29,7 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { retryBlends } from "@/lib/blend/api";
 import {
   ACTUAL_NOTE,
+  coverageWords,
   dayText,
   historyApi,
   historyKeys,
@@ -358,7 +359,10 @@ function SnapshotPanel({ blend, head, name, onRemoved }: { blend: BlendDetail; h
         <Alert data-testid="time-machine-reconstructed-note">
           <History aria-hidden />
           <AlertTitle>{period?.note ?? RECONSTRUCTED_NOTE}</AlertTitle>
-          <AlertDescription>{period ? `${period.label}: ${dayText(period.first_day)} to ${dayText(period.last_day)}.` : null} Only the listening of people who allow it is in it.</AlertDescription>
+          <AlertDescription>
+            <p>{period ? `${period.label}: ${dayText(period.first_day)} to ${dayText(period.last_day)}.` : null} Only the listening of people who allow it is in it.</p>
+            {coverageWords(head.coverage) && <p data-testid="time-machine-coverage">{coverageWords(head.coverage)}</p>}
+          </AlertDescription>
         </Alert>
       ) : (
         <Alert data-testid="time-machine-actual-note">

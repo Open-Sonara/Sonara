@@ -63,12 +63,25 @@ export interface BlendPlaylistHead {
   keep: boolean;
   /** The period a reconstructed playlist stands for. */
   period: Record<string, unknown> | null;
+  /** A reconstruction's coverage (null for any other playlist). */
+  coverage: ReconstructionCoverage | null;
   tracks: number;
   /** How many tracks came and went with it (null: not known). */
   new: number | null;
   left: number | null;
   duration_ms: number | null;
   warnings: BlendWarning[];
+}
+
+/** How many people's listening is in a reconstruction (`participants`) of how many take part (`of`), and how much of
+ * that time each one's listening history covers (counted over the people whose history was read; never who). Counted
+ * again when somebody withdraws. */
+export interface ReconstructionCoverage {
+  participants: number;
+  of: number;
+  sufficient: number;
+  partial: number;
+  none: number;
 }
 
 /** Someone's part of the generated tracks (`share`) and what the weighting gives them (`weight`), in whole percent. */

@@ -7,7 +7,7 @@
 import { api } from "@/lib/api/client";
 import type { ISODateTime, UUID } from "@/lib/api/types";
 import type { RewindArtistSnap, RewindTrackSnap } from "@/lib/api/types";
-import type { BlendPlaylistHead, BlendShares, BlendTrackItem } from "./items";
+import type { BlendPlaylistHead, BlendShares, BlendTrackItem, ReconstructionCoverage } from "./items";
 import { blendKeys } from "./keys";
 import type { BlendItem, BlendJob, BlendPerson, BlendWarning } from "./types";
 
@@ -255,6 +255,24 @@ export const historyApi = {
 
 /** The label every reconstruction carries, also when the server's note is missing. */
 export const RECONSTRUCTED_NOTE = "Reconstructed from listening history, not a past playlist";
+
+/** Whose listening a reconstruction has and how much of that time it covers, in counts only: "The listening of 2 of 3
+ * participants is in it. Their listening history covers all of that time for 1 person and part of it for 1." */
+export function coverageWords(c: ReconstructionCoverage | null | undefined): string | null {
+  if (!c || c.of < 1) return null;
+  const n = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+  const who =
+    c.participants < c.of
+      ? `The listening of ${c.participants.toLocaleString("en-US")} of ${n(c.of, "participant", "participants")} is in it.`
+      : c.of === 1
+        ? "The listening of the only participant is in it."
+        : `The listening of all ${n(c.of, "participant", "participants")} is in it.`;
+  const parts = ([[c.sufficient, "all of"], [c.partial, "part of"], [c.none, "none of"]] as const).filter(([count]) => count > 0);
+  if (parts.length === 0) return who;
+  const said = parts.map(([count, how], i) => (i === 0 ? `${how} that time for ${n(count, "person", "people")}` : `${how} it for ${count.toLocaleString("en-US")}`));
+  const list = said.length === 1 ? said[0] : `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}`;
+  return `${who} Their listening history covers ${list}.`;
+}
 
 /** What a real past playlist says about itself. */
 export const ACTUAL_NOTE = "This was the Blend’s playlist then.";

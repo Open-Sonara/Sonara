@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import BlendAppearance, BlendEntry, BlendJob, BlendSnapshot, TimeMachineExclusion, User
-from sonara.services.blend import appearances, history, reconstruct
+from sonara.services.blend import appearances, history, reconstruct, snapshots
 from sonara.services.timemachine import preferences
 from tests import blend_experience_helpers as x
 from tests import blend_helpers as h
@@ -165,6 +165,10 @@ def test_a_reconstruction_says_what_it_is(then: SimpleNamespace, db: Session) ->
     )
     assert (made.period["first_day"], made.period["last_day"], made.period["focus"]) == ("2019-06-01", "2019-08-31", "shared")  # fmt: skip
     assert made.coverage["participants"] == 2 and made.coverage["of"] == 3 and made.coverage["none"] == 1
+    shown = snapshots.head(t.blend, made)["coverage"]  # what the list and the snapshot say: counts, never who
+    assert set(shown) == {"participants", "of", "sufficient", "partial", "none"}
+    read = shown["sufficient"] + shown["partial"]
+    assert (shown["participants"], shown["of"], read, shown["none"]) == (2, 3, 2, 1)
     assert _titles(db, made) == ["Ours"]
     entry = db.scalars(select(BlendEntry).where(BlendEntry.snapshot_id == made.id)).one()
     assert entry.reason == "nostalgia" and entry.sources["year"] == 2019
@@ -268,6 +272,13 @@ def test_whoever_withdraws_is_taken_out_of_them(then: SimpleNamespace, db: Sessi
     assert left == ["Anas"]
     assert str(t.b.id) not in str([e.sources for e in db.scalars(select(BlendEntry))])
     assert enjoyed.counts["tracks"] == 1 and len(enjoyed.participants) == 1
+    # Ben still takes part, but his listening isn't in it anymore: nor in how much of that time it covers
+    covered = snapshots.head(t.blend, enjoyed)["coverage"]
+    read = covered["sufficient"] + covered["partial"]
+    assert (covered["participants"], covered["of"], read, covered["none"]) == (1, 3, 1, 1)
+    x.gone(db, t.blend, t.cleo)
+    db.expire_all()
+    assert snapshots.head(t.blend, enjoyed)["coverage"] == {**covered, "of": 2, "none": 0}
     x.gone(db, t.blend, t.ana)
     db.expire_all()
     assert db.scalar(select(BlendSnapshot.id)) is None

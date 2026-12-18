@@ -51,7 +51,7 @@ from sonara.services.timemachine import config as tm_config
 from sonara.services.timemachine import coverage, history, keys, periods, preferences
 from sonara.services.timemachine.history import HistoryScope, RecordingRow
 
-__all__ = ["FOCUSES", "NOTE", "Span", "run", "settle", "span", "start"]
+__all__ = ["FOCUSES", "NOTE", "Span", "coverage_out", "run", "settle", "span", "start"]
 
 NOTE = "Reconstructed from listening history, not a past playlist"
 Label = registry.Label
@@ -380,14 +380,12 @@ def _store(
     for p in picks:
         for member_id in p.members:
             share[member_id] += 1 / len(p.members)
-    states = Counter(h.state for h in heard.values())
     snapshot = BlendSnapshot(
         blend_id=blend.id, number=number + 1, kind="reconstructed", trigger="manual",
         title=f"{FOCUSES[focus].label}: {found.label}"[:200], config={"focus": focus, "limit": len(picks)},
         algorithm_version=registry.ALGORITHM_VERSIONS.get("reconstruct", 1), period=period,
         participants=[{"member_id": str(i), "share": round(share[i] / len(picks), 4)} for i in known],
-        coverage={"participants": len(known), "of": _taking_part(db, blend), **{
-            s: states.get(s, 0) for s in ("sufficient", "partial", "none")}},
+        coverage=_coverage({str(i): h.state for i, h in heard.items()}, len(known), _taking_part(db, blend)),
         counts={"tracks": len(picks)},
         warnings=[{"code": "time_machine_off"}] if any(h.limited for h in heard.values()) else [],
     )  # fmt: skip
@@ -408,6 +406,26 @@ def _store(
     db.flush()
     signals.send(db, blend, "snapshot_created", snapshot_id=snapshot.id, kind="reconstructed")
     return snapshot
+
+
+STATES = ("sufficient", "partial", "none")
+
+
+def _coverage(states: Mapping[str, str], participants: int, of: int) -> dict[str, Any]:
+    """``{participants, of, sufficient, partial, none}``: how many people's listening is in it, of how many take part, and
+    how much of the time each one's history covers (Time Machine's states), counted over everyone whose listening was read.
+    ``states`` (each one's, by member id) is kept so that it can be counted again when somebody withdraws; it isn't
+    shown."""
+    counts = {s: sum(1 for v in states.values() if v == s) for s in STATES}
+    return {"participants": participants, "of": of, **counts, "states": dict(states)}
+
+
+def coverage_out(snapshot: BlendSnapshot) -> dict[str, int] | None:
+    """What a reconstruction says about how much of its time the listening covers (None: not a reconstruction)."""
+    if snapshot.kind != "reconstructed":
+        return None
+    stored = snapshot.coverage or {}
+    return {k: int(stored.get(k) or 0) for k in ("participants", "of", *STATES)}
 
 
 def _taking_part(db: Session, blend: Blend) -> int:
@@ -463,7 +481,7 @@ def settle(db: Session, blend: Blend, *, without: uuid.UUID | None = None) -> No
         select(BlendMember).where(
             BlendMember.blend_id == blend.id, BlendMember.status == "active", BlendMember.role != "viewer"
         )
-    )
+    ).all()
     may = {
         str(m.id)
         for m in rows
@@ -492,4 +510,11 @@ def settle(db: Session, blend: Blend, *, without: uuid.UUID | None = None) -> No
             snapshot.participants = people
         if snapshot.counts.get("tracks") != left:
             snapshot.counts = {**snapshot.counts, "tracks": left}
+        stored = snapshot.coverage or {}
+        # whoever withdrew isn't counted, and the Blend has as many people as it has now
+        if "states" in stored:
+            states = {i: state for i, state in stored["states"].items() if i in may}
+            coverage = _coverage(states, len(people), len(rows))
+            if coverage != stored:
+                snapshot.coverage = coverage
     db.flush()

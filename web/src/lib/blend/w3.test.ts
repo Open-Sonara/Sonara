@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api/errors";
 import { challengeProgress, challengesApi, closesText, genrePeople, goalDescription, goalText, kindBlocked, madeChallenge, nextStep, refusalText, rightText, type Challenge } from "./challenges";
 import { analysisEmpty, basisWords, coverageText, pairName, scoreText, whoText } from "./compatibility";
 import { blendDetail, blendItem, blendReference } from "./fixtures";
-import { changeWords, countedText, dayText, isoDay, monthLabel, newestRecap, recapPath, statisticsPeriods, type RecapListItem } from "./history";
+import { changeWords, countedText, coverageWords, dayText, isoDay, monthLabel, newestRecap, recapPath, statisticsPeriods, type RecapListItem } from "./history";
 import { blendKeys } from "./keys";
 import { extensionChoices, kindOn, saveItemsAsPlaylist } from "./notifications";
 import { staleKeys } from "./realtime";
@@ -110,6 +110,15 @@ describe("history", () => {
     expect(newestRecap(items)?.period_key).toBe("2027-01");
     expect(newestRecap([r("lifetime", "all", "2027-02-10", true)])?.period_key).toBe("all");
     expect(recapPath("b1", "month", "2027-01")).toBe("/blends/b1/history/rewind/month/2027-01");
+  });
+
+  it("says in counts whose listening a reconstruction has and how much of the time it covers", () => {
+    const c = { participants: 2, of: 3, sufficient: 1, partial: 1, none: 1 };
+    expect(coverageWords(c)).toBe("The listening of 2 of 3 participants is in it. Their listening history covers all of that time for 1 person, part of it for 1 and none of it for 1.");
+    expect(coverageWords({ ...c, of: 2, sufficient: 2, partial: 0, none: 0 })).toBe("The listening of all 2 participants is in it. Their listening history covers all of that time for 2 people.");
+    expect(coverageWords({ ...c, participants: 1, of: 1, sufficient: 0, partial: 1, none: 0 })).toBe("The listening of the only participant is in it. Their listening history covers part of that time for 1 person.");
+    expect(coverageWords({ ...c, sufficient: 0, partial: 0, none: 0 })).toBe("The listening of 2 of 3 participants is in it.");
+    expect(coverageWords(null)).toBeNull();
   });
 });
 

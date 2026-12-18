@@ -34,7 +34,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import playlists
-from sonara.services.blend import config, generate, items, naming, registry, signals, voting
+from sonara.services.blend import config, generate, items, naming, reconstruct, registry, signals, voting
 from sonara.services.blend.generate_facts import Catalog
 from sonara.services.blend.generate_filters import Filters
 from sonara.services.blend.naming import People
@@ -305,6 +305,7 @@ def head(blend: Blend, snapshot: BlendSnapshot) -> dict[str, Any]:
         "current_to": utc_iso(snapshot.current_to),
         "keep": snapshot.keep,
         "period": snapshot.period,
+        "coverage": reconstruct.coverage_out(snapshot),
         "tracks": counts.get("tracks", 0),
         "new": counts.get("new"),
         "left": counts.get("left"),
