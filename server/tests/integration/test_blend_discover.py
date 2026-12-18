@@ -1,6 +1,6 @@
 """Music new to everyone in a Blend (decisions §7.6, spec 57.12): where it is looked for, that nobody here has played it as
 far as they share it, what is never offered, and what people can do with it. No provider is asked anything: the sources
-are stand-ins."""
+are stand-ins; votes, exclusions and how artists are alike are the real ones."""
 
 from __future__ import annotations
 
@@ -25,10 +25,10 @@ from sonara.models import (
     WishlistItem,
 )
 from sonara.providers.catalog.base import ExternalTrack
-from sonara.services.blend import discover, jobs, registry, voting
+from sonara.services.blend import discover, jobs, registry
 from sonara.services.external_discovery import sources
 from tests import blend_helpers as h
-from tests.blend_generation_helpers import Desk, Scene, desk, external, fan, scene
+from tests.blend_generation_helpers import Scene, exclude, external, fan, scene, vote
 from tests.helpers import login
 
 pytestmark = pytest.mark.integration
@@ -38,12 +38,7 @@ BLENDS = "/api/v1/blends"
 
 
 @pytest.fixture
-def table(monkeypatch: pytest.MonkeyPatch) -> Desk:
-    return desk(monkeypatch)
-
-
-@pytest.fixture
-def duo(db: Session, table: Desk) -> dict[str, Any]:
+def duo(db: Session) -> dict[str, Any]:
     """Ana and Ben know two tracks of each rock artist; jazz is new to both."""
     ana, ben = h.make_user(db, "ana"), h.make_user(db, "ben")
     rock, jazz = scene(db, "rock", artists=6, each=6), scene(db, "jazz", artists=3, each=6)
@@ -82,10 +77,12 @@ def known(where: Scene) -> set[str]:
 
 
 def test_the_library_has_music_nobody_here_knows(
-    db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched
+    db: Session, duo: dict[str, Any], dispatched: Dispatched
 ) -> None:
     rock, jazz, blend = duo["rock"], duo["jazz"], duo["blend"]
-    table.similar = {rock.artists[0].id: {jazz.artists[0].id: 0.9}}
+    # (they made a track together: to the library they are alike, ``bridging.similar_artists``)
+    h.song(db, "Together", artist=rock.artists[0], featured=[jazz.artists[0]], genres=[rock.genre])
+    db.commit()
     with h.recorded_signals() as seen:
         job = look(db, blend, dispatched)
     rows = found(db, blend)
@@ -140,16 +137,17 @@ def test_plays_somebody_doesnt_share_are_not_looked_at(
     assert {r.recording_key for r in found(db, blend)} & ids(unheard)
 
 
-def test_what_is_never_offered(db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched) -> None:
+def test_what_is_never_offered(db: Session, duo: dict[str, Any], dispatched: Dispatched) -> None:
     blend, rock, ana, ben = duo["blend"], duo["rock"], duo["ana"], duo["ben"]
     hidden, dismissed, blocked, vetoed = rock.artists[:4]
     db.add(RecommendationHide(user_id=ana.id, entity_type="artist", entity_id=hidden.id))
     for track in rock.tracks[dismissed.id]:
         db.add(RecommendationHide(user_id=ben.id, entity_type="track", entity_id=track.id))
+    blend.voting = {**blend.voting, "rule": "any", "applies_to": "everything"}
     db.commit()
-    table.blocked = voting.Blocked(
-        artists=frozenset({blocked.id}), recordings=frozenset(ids(rock.tracks[vetoed.id]))
-    )
+    exclude(db, blend, "artist", str(blocked.id), by=ana)
+    for track in rock.tracks[vetoed.id]:
+        vote(db, blend, ben, track, "veto")
     cleo = h.make_user(db, "cleo", role="restricted", hide_explicit=True)
     h.join(db, blend, cleo)
     explicit = rock.tracks[rock.artists[4].id]
@@ -360,25 +358,25 @@ def test_people_who_leave_meanwhile(
     assert str(ben_id) not in str([r.sources for r in rows])
 
 
-def test_old_ones_go(db: Session, duo: dict[str, Any], table: Desk, dispatched: Dispatched) -> None:
-    blend, now = duo["blend"], utcnow()
+def test_old_ones_go(db: Session, duo: dict[str, Any], dispatched: Dispatched) -> None:
+    blend, now, liked = duo["blend"], utcnow(), duo["jazz"].all[0]
 
-    def add(name: str, days: int, **values: Any) -> BlendDiscovery:
-        row = BlendDiscovery(blend_id=blend.id, recording_key=f"s:{uuid.uuid4().hex}", title=name, source="library",
-                             reason="exploration", sources={}, score=0.5, first_shown_at=now - timedelta(days=days),
-                             **{"status": "new", **values})  # fmt: skip
+    def add(name: str, days: int, key: str | None = None, **values: Any) -> BlendDiscovery:
+        row = BlendDiscovery(blend_id=blend.id, recording_key=key or f"s:{uuid.uuid4().hex}", title=name,
+                             source="library", reason="exploration", sources={}, score=0.5,
+                             first_shown_at=now - timedelta(days=days), **{"status": "new", **values})  # fmt: skip
         db.add(row)
         db.flush()
         return row
 
     add("old", 90)
-    voted = add("old, but somebody said something", 90)
+    add("old, but somebody said something", 90, f"t:{liked.id}", track_id=liked.id)
     add("rejected", 400, status="rejected")
     add("requested", 400, status="requested")
     add("loved", 90, everyone_liked_at=now)
     add("recent", 3)
-    table.states = {voted.recording_key: voting.VoteState(likes=1, eligible=2)}
     db.commit()
+    vote(db, blend, duo["ana"], liked, "like")
     look(db, blend, dispatched)
     left = {r.title for r in found(db, blend)}
     assert "old" not in left
@@ -389,7 +387,7 @@ def test_old_ones_go(db: Session, duo: dict[str, Any], table: Desk, dispatched: 
 
 
 @pytest.fixture
-def shown(app: Any, db: Session, duo: dict[str, Any], table: Desk) -> dict[str, Any]:
+def shown(app: Any, db: Session, duo: dict[str, Any]) -> dict[str, Any]:
     """Three discoveries: one in the library, one outside, one explicit outside."""
     blend, now = duo["blend"], utcnow()
     here = duo["jazz"].all[0]
@@ -411,7 +409,7 @@ def shown(app: Any, db: Session, duo: dict[str, Any], table: Desk) -> dict[str, 
     cleo = h.make_user(db, "cleo", role="restricted", hide_explicit=True)
     h.join(db, blend, cleo)
     apis = {n: login(TestClient(app), n, h.PASSWORD) for n in ("ana", "ben", "cleo")}
-    return {**duo, "rows": rows, "api": apis, "url": f"{BLENDS}/{blend.id}/discoveries", "away": away, "loud": loud,
+    return {**duo, "duo_jazz": here, "rows": rows, "api": apis, "url": f"{BLENDS}/{blend.id}/discoveries", "away": away, "loud": loud,
             "cleo": cleo}  # fmt: skip
 
 
@@ -427,9 +425,12 @@ def _error(response: Any, status: int, code: str | None = None) -> Any:
     return error
 
 
-def test_the_list(db: Session, shown: dict[str, Any], table: Desk) -> None:
-    ben = shown["api"]["ben"]
-    table.states = {shown["rows"][0].recording_key: voting.VoteState("open", likes=1, loves=1, eligible=3)}
+def test_the_list(db: Session, shown: dict[str, Any]) -> None:
+    ben, blend = shown["api"]["ben"], shown["blend"]
+    blend.voting = {**blend.voting, "rule": "majority", "applies_to": "discoveries"}
+    db.commit()
+    vote(db, blend, shown["ana"], shown["duo_jazz"], "like")
+    vote(db, blend, shown["ben"], shown["duo_jazz"], "love")
     body = _ok(ben.get(shown["url"]))
     assert [i["key"] for i in body["items"]] == [r.recording_key for r in shown["rows"]]
     here, away, _ = body["items"]

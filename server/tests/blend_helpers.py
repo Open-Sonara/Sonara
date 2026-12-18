@@ -685,7 +685,11 @@ def store_profile(
     stale: bool = False,
     status: str = "ready",
 ) -> BlendTasteProfile:
-    """Store a profile for the gate to read (default: an ordinary one). ``since`` and ``with_private`` name the variant."""
+    """Store a profile for the gate to read (default: an ordinary one). ``since`` and ``with_private`` name the variant. It
+    looks like what would be built now (the cache key and algorithm of ``taste.profile``), so nothing builds it again until
+    something it rests on changes, or ``stale``."""
+    from sonara.services.blend.taste import profile as profiles
+
     profile = profile if profile is not None else make_profile()
     profile.since, profile.with_private = since, with_private
     row = db.scalar(
@@ -695,8 +699,8 @@ def store_profile(
     ) or BlendTasteProfile(user_id=user.id, since=since, with_private=with_private)  # fmt: skip
     row.data, row.status = profile.to_json(), status
     row.confidence, row.plays = profile.confidence, profile.basis.plays or 0
-    row.cache_key, row.built_at = uuid.uuid4().hex, utcnow()
-    row.stale_since = utcnow() if stale else None
+    row.cache_key, row.built_at = profiles.cache_key(db, user, since, with_private), utcnow()
+    row.algorithm_version, row.stale_since = profiles.ALGORITHM, utcnow() if stale else None
     db.add(row)
     db.commit()
     return row

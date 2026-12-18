@@ -184,3 +184,21 @@ SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_blend 
 ```
 
 **What the first runs found.** The profile of the heavy listener took 13.7 s. A third of it was Python's garbage collection walking over millions of live rows (it is now off while a profile is built), another part was adding up the same windows several times and looking up 20,000 recordings for each. Now each window is added up once and the 6,000 most played recordings of each are looked up; plays, first and last days still count everything. Looking for what people have in common took 3.2 to 5.7 s and was first done when the page was opened; now only the job does it, and the page says that it's on its way.
+
+### Playlists (generation)
+
+The same data and script, for Blends of 2, 5 and 10 of those people (the heavy listener in each) with playlists of 50 and 200 tracks: the first playlist and a refresh, each as the worker runs the `generate` job (`jobs.run`: profiles checked, the search for discoveries, the plan, storing it with what follows it), and the plan alone (`generate_plan.make`, median of 3). Everything that uses Redis kept it in memory. Measured on 2026-12-17 while two other builders' test runs used the machine and the same Postgres (62 % CPU load on 16 logical processors when it started), so the times are pessimistic. The taste rows above, measured again in the same run, came out close to their earlier values (the heavy profile 5.0 s, the analysis jobs 1.9, 3.4 and 4.0 s, every page within 100 ms but one slow run of 473 ms).
+
+| Blend | First playlist (the job) | Refresh (the job) | The plan alone |
+|---|---:|---:|---:|
+| 2 people, 50 tracks | 15.7 s | 9.0 s | 8.7 s |
+| 2 people, 200 tracks | 17.0 s | 9.3 s | 8.8 s |
+| 5 people, 50 tracks | 35.9 s | 20.1 s | 18.9 s |
+| 5 people, 200 tracks | 35.3 s | 19.1 s | 19.0 s |
+| 10 people, 50 tracks | 54.4 s | 30.3 s | 29.1 s |
+| 10 people, 200 tracks | 58.1 s | 30.4 s | 29.8 s |
+
+The length of the playlist hardly matters; the number of people does. Profiling a plan of two people (10.3 s under the profiler) puts two thirds of it in `generate_pools.learn_similar`: one `analysis.similar_artists` per seed artist (16 for two people, up to 60 for ten), each about 0.4 s of queries over the tracks of the seed's genres. The first playlist costs about twice a refresh because the search for discoveries (`discover.first`) asks the same seeds again in the same job. Not changed yet: sharing those answers within a job, working out the genre shares once for all seeds of a run, and keeping each artist's similar artists for a while (they come from the library, not from anyone's listening) are the obvious next steps.
+
+Reproduce: the command above; the generation rows come at the end of the same table.
+

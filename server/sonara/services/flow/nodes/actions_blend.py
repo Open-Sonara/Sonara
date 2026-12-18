@@ -371,9 +371,11 @@ class CreateSnapshot(_Action):
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
         from sonara.services.blend import flow
 
-        _, blend, _ = _blend(ctx, config.get("blend_id"), "curate")
+        user, blend, _ = _blend(ctx, config.get("blend_id"), "curate")
         with _errors():
-            snapshot, created = flow.save_snapshot(ctx.db, blend, title=expr.to_text(config.get("title")))
+            snapshot, created = flow.save_snapshot(
+                ctx.db, blend, title=expr.to_text(config.get("title")), actor=user
+            )
         return NodeResult(output={"snapshot_id": str(snapshot.id), "created": created})
 
 

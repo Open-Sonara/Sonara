@@ -19,6 +19,12 @@ and is left out of the next playlist unless it was approved. Tracks somebody add
 but a vote against them counts.
 
 **Anonymous votes** count from the next tick on (``feedback``), so every function here leaves out the ones that wait.
+
+**A voting extension** (decisions §12.3) is asked by a generation, never by a request: :func:`for_extension` is what it
+gets, :func:`delegated` what it said. What it leaves out stays out of that playlist. It speaks for the people whose votes it
+was given (those who allow extensions): under an approval rule, a track it keeps counts as approved by them, and everyone
+else's votes go through the rule as before, so a track stays when both agree. Vetoes under ``any`` and ``threshold`` take a
+track out of the current playlist at once, by Sonara's own rule, so in a generation they keep counting for everyone.
 """
 
 from __future__ import annotations
@@ -54,11 +60,14 @@ __all__ = [
     "APPROVAL_RULES",
     "REMOVAL_RULES",
     "Blocked",
+    "Delegated",
     "Standing",
     "VoteState",
     "Voters",
     "blocked",
     "blocked_now",
+    "delegated",
+    "for_extension",
     "hold",
     "needed",
     "settle",
@@ -122,6 +131,16 @@ class Voters:
 
 
 Votes = dict[uuid.UUID, dict[str, str]]  # {member id: {aspect: value}}
+
+
+@dataclass(frozen=True)
+class Delegated:
+    """What a voting extension decided for one generation (:func:`delegated`). ``out``: recording keys it leaves out, with
+    their variants; ``kept``: the (canonical) keys it keeps; ``counted``: the members it speaks for."""
+
+    out: frozenset[str] = frozenset()
+    kept: frozenset[str] = frozenset()
+    counted: frozenset[uuid.UUID] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -342,9 +361,16 @@ def state(db: Session, blend: Blend, keys: Iterable[str]) -> dict[str, VoteState
 
 
 def _voted_out(
-    db: Session, blend: Blend, now: datetime, *, only_vetoed: bool, keys: Collection[str] | None
+    db: Session,
+    blend: Blend,
+    now: datetime,
+    *,
+    only_vetoed: bool,
+    keys: Collection[str] | None,
+    delegated: Delegated | None = None,
 ) -> set[str]:
-    """Keys (with their variants) that votes keep out (``keys``: of these)."""
+    """Keys (with their variants) that votes keep out (``keys``: of these). ``delegated``: what a voting extension said
+    in a generation (:class:`Delegated`)."""
     voting = config.load(blend).voting
     if not voting.enabled or voting.rule == "none":
         return set()
@@ -354,7 +380,7 @@ def _voted_out(
     out = set()
     for key in votes.keys() | subjects.keys():
         it = subjects.get(key, _Subject())
-        found = _standing(voting, it, votes.get(key, {}), who, now)
+        found = _standing(voting, it, _spoken_for(voting, key, votes.get(key, {}), delegated), who, now)
         if found.state.state == "vetoed" or (
             found.state.state == "rejected"
             and not only_vetoed
@@ -362,7 +388,18 @@ def _voted_out(
             and (not found.undecided or (it.playing_since is not None and not it.pending))
         ):
             out.add(key)
+    if delegated is not None:
+        out |= delegated.out
     return recordings.variants(db, out)
+
+
+def _spoken_for(voting: config.Voting, key: str, votes: Votes, delegated: Delegated | None) -> Votes:
+    """The votes on one recording with a voting extension's word in place of the people it speaks for: where it kept the
+    track under an approval rule, they approve it."""
+    if delegated is None or voting.rule not in APPROVAL_RULES or key not in delegated.kept:
+        return votes
+    others = {m: v for m, v in votes.items() if m not in delegated.counted}
+    return {**others, **{m: {"approval": "approve"} for m in delegated.counted}}
 
 
 def _excluded(db: Session, blend: Blend, *, personal: bool) -> list[BlendExclusion]:
@@ -398,10 +435,13 @@ def _collect(db: Session, voted_out: set[str], rows: list[BlendExclusion]) -> Bl
     )  # fmt: skip
 
 
-def blocked(db: Session, blend: Blend, *, keys: Collection[str] | None = None) -> Blocked:
+def blocked(
+    db: Session, blend: Blend, *, keys: Collection[str] | None = None, delegated: Delegated | None = None
+) -> Blocked:
     """What stays out, for generation, discoveries, suggestions and curation. ``keys``: weigh the votes on these
-    recordings only (exclusions are complete either way)."""
-    out = _voted_out(db, blend, utcnow(), only_vetoed=False, keys=keys)
+    recordings only (exclusions are complete either way). ``delegated``: what a voting extension said, for the generated
+    part of a new playlist only (requests never ask one)."""
+    out = _voted_out(db, blend, utcnow(), only_vetoed=False, keys=keys, delegated=delegated)
     return _collect(db, out, _excluded(db, blend, personal=True))
 
 
@@ -422,6 +462,48 @@ def waiting(db: Session, blend: Blend, *, now: datetime | None = None) -> frozen
     keys = db.scalars(select(BlendDiscovery.recording_key).where(BlendDiscovery.blend_id == blend.id)).all()
     found = standings(db, blend, keys, now=now)
     return frozenset(recordings.variants(db, [k for k, it in found.items() if it.state.state != "approved"]))
+
+
+# --- a voting extension -------------------------------------------------------------------------------------------
+
+
+def for_extension(db: Session, blend: Blend) -> dict[str, Any]:
+    """What a ``voting`` extension is asked with (``extensions.run``): the votes that count now, ``{key: {member id:
+    [values]}}`` with the recordings voted on last first (an extension hears about the first 500), and everyone who may
+    vote. ``extensions`` passes on only those who allow extensions, as counts."""
+    who = voters(db, blend)
+    if not who.ids:
+        return {"votes": {}, "voters": []}
+    rows = db.execute(
+        select(BlendFeedback.member_id, BlendFeedback.recording_key, BlendFeedback.aspect, BlendFeedback.value,
+               BlendFeedback.updated_at)
+        .where(BlendFeedback.blend_id == blend.id, BlendFeedback.held.is_(False),
+               BlendFeedback.member_id.in_(who.ids))
+        .order_by(BlendFeedback.updated_at, BlendFeedback.id)
+    ).all()  # fmt: skip
+    stands = recordings.canonical(db, {row[1] for row in rows})
+    said: dict[str, Votes] = defaultdict(lambda: defaultdict(dict))
+    last: dict[str, datetime] = {}
+    for member_id, key, aspect, value, at in rows:
+        said[stands[key]][member_id][aspect] = value  # (the later vote on the outside recording or its track)
+        last[stands[key]] = max(at, last.get(stands[key], at))
+    order = sorted(said, key=lambda k: (-last[k].timestamp(), k))
+    return {
+        "votes": {k: {m: sorted(v.values()) for m, v in said[k].items()} for k in order},
+        "voters": sorted(who.ids, key=str),
+    }
+
+
+def delegated(db: Session, data: Mapping[str, Any]) -> Delegated:
+    """A voting extension's answer (``Answer.data``: ``{keep: {key: bool}, counted}``) as :class:`Delegated`. A key it
+    didn't mention is left to the Blend's own rule."""
+    keep: Mapping[str, bool] = data.get("keep") or {}
+    stands = recordings.canonical(db, keep)
+    return Delegated(
+        out=frozenset(recordings.variants(db, [k for k, v in keep.items() if v is False])),
+        kept=frozenset(stands[k] for k, v in keep.items() if v is True),
+        counted=frozenset(data.get("counted") or ()),
+    )
 
 
 # --- what follows from a vote -----------------------------------------------------------------------------------------

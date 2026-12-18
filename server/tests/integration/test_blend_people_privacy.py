@@ -32,6 +32,7 @@ from sonara.models import (
 )
 from sonara.services import demo
 from sonara.services.blend import consent, generate, items, jobs, naming, registry, signals, taste, tick
+from sonara.services.blend.taste import profile
 from sonara.services.vault import deletions
 from tests import blend_helpers as h
 from tests import blend_people_helpers as p
@@ -195,7 +196,7 @@ def test_the_preview_is_what_the_blend_gets(known: dict[str, Any], db: Session) 
 def test_the_preview_of_only_some_listening(known: dict[str, Any], db: Session, calls: p.Calls) -> None:
     """From a day on, or with private sessions: only a profile that was made that way is shown, never a fuller one."""
     dan, day = known["api"]["dan"], utcnow().date()
-    calls.own[known["dan"].id] = known["profile"]
+    assert profile.own(db, known["dan"]) is not None  # (Dan's own profile is there, and fuller)
     later = {"choices": choices(history_from=day.isoformat())}
     private = {"choices": choices(private_sessions=True)}
     assert ok(dan.post(PREVIEW, json=later))["status"] == "none"
@@ -209,7 +210,7 @@ def test_the_preview_of_only_some_listening(known: dict[str, Any], db: Session, 
 def test_the_preview_before_the_first_blend(trio: dict[str, Any], db: Session, calls: p.Calls) -> None:
     """Nothing is stored for a Blend yet, but the person had their own taste worked out for themselves."""
     one = h.song(db, "One")
-    calls.own[trio["dan"].id] = h.make_profile(tracks={one: 0.9}, plays=100)
+    h.store_profile(db, trio["dan"], h.make_profile(tracks={one: 0.9}, plays=100))  # (his own, for himself)
     body = ok(trio["api"]["dan"].post(PREVIEW, json={"choices": choices()}))
     assert body["status"] == "ready" and [t["title"] for t in body["tracks"]] == ["One"]
     body = ok(trio["api"]["dan"].post(PREVIEW, json={"choices": choices(tracks=False)}))

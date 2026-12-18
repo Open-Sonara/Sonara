@@ -1,10 +1,9 @@
 """Helpers for the tests about people in Blends (Phase 42, builder BS); Blends, music and profiles come from
 ``blend_helpers``.
 
-* ``neighbours(monkeypatch)``: stand-ins for what other builders' modules do when someone joins, leaves or changes their
-  privacy (``kept.release``, ``taste.ensure``, ``taste.drop_unused``, ``taste.profile.own``). They behave like the contracts say, and
-  remember their calls: ``calls.released``, ``calls.ensured``… ``curation.apply`` and ``guests.revoke`` are the real ones, with
-  their calls in ``calls.applied`` and ``calls.revoked``.
+* ``neighbours(monkeypatch)``: what the other areas are asked when someone joins, leaves or changes their privacy. The real
+  ``kept.release``, ``taste.ensure``, ``taste.drop_unused``, ``curation.apply`` and ``guests.revoke`` run, and their calls
+  are remembered: ``calls.released``, ``calls.ensured``, ``calls.dropped``, ``calls.applied``, ``calls.revoked``.
 * ``everything_of(db, blend, member, other)``: a row in every table that holds something of ``member``; ``left_of(db, member)``: the
   tables that still do.
 * ``choices(history=False, anonymous=True)``: choices in the shape requests send them in.
@@ -19,7 +18,7 @@ from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -35,13 +34,10 @@ from sonara.models import (
     BlendMember,
     BlendNote,
     BlendSuggestion,
-    BlendTasteProfile,
-    Playlist,
     Track,
     User,
 )
 from sonara.services.blend import registry
-from sonara.services.blend.taste.document import TasteProfile
 
 
 def choices(*, anonymous: bool = False, history_from: str | None = None, **switches: bool) -> dict[str, Any]:
@@ -68,54 +64,39 @@ class Calls:
     dropped: list[uuid.UUID] = field(default_factory=list)
     applied: list[uuid.UUID] = field(default_factory=list)
     revoked: list[uuid.UUID] = field(default_factory=list)
-    own: dict[uuid.UUID, TasteProfile] = field(default_factory=dict)
 
 
 def neighbours(monkeypatch: pytest.MonkeyPatch) -> Calls:
     from sonara.services.blend import curation, guests, kept, taste
-    from sonara.services.blend.taste import profile
 
     calls = Calls()
+    release_, ensure_, drop_unused_ = kept.release, taste.ensure, taste.drop_unused
+    apply_, revoke_ = curation.apply, guests.revoke
 
-    def release(db: Session, member: BlendMember, *, remove: bool) -> None:
+    def release(db: Session, member: BlendMember, *, remove: bool) -> Any:
         calls.released.append((member.id, remove))
-        playlist_id = member.playlist_id
-        if playlist_id is None:
-            return
-        kept.let_go(db, [playlist_id])
-        if remove:
-            db.execute(delete(Playlist).where(Playlist.id == playlist_id))
+        return release_(db, member, remove=remove)
 
     def ensure(db: Session, user_ids: Iterable[uuid.UUID]) -> int:
         ids = list(user_ids)
         calls.ensured.extend(ids)
-        return len(ids)
+        return ensure_(db, ids)
 
     def drop_unused(db: Session, user_id: uuid.UUID) -> int:
         calls.dropped.append(user_id)
-        wanted = taste.variants_in_use(db, [user_id])[user_id]
-        gone = 0
-        for row in db.scalars(select(BlendTasteProfile).where(BlendTasteProfile.user_id == user_id)).all():
-            if (row.since, row.with_private) not in wanted:
-                db.delete(row)
-                gone += 1
-        db.flush()
-        return gone
+        return drop_unused_(db, user_id)
 
-    really_apply, really_revoke = curation.apply, guests.revoke
-
-    def apply(db: Session, blend: Blend) -> None:
+    def apply(db: Session, blend: Blend, *args: Any, **kwargs: Any) -> Any:
         calls.applied.append(blend.id)
-        really_apply(db, blend)
+        return apply_(db, blend, *args, **kwargs)
 
     def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None = None) -> None:
         calls.revoked.append(member.id)
-        really_revoke(db, blend, member, actor=actor)
+        revoke_(db, blend, member, actor=actor)
 
     monkeypatch.setattr(kept, "release", release)
     monkeypatch.setattr(taste, "ensure", ensure)
     monkeypatch.setattr(taste, "drop_unused", drop_unused)
-    monkeypatch.setattr(profile, "own", lambda db, user: calls.own.get(user.id))
     monkeypatch.setattr(curation, "apply", apply)
     monkeypatch.setattr(guests, "revoke", revoke)
     return calls

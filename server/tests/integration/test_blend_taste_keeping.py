@@ -19,14 +19,9 @@ from sonara.services.blend.taste import build, compatibility, gate, profile
 from sonara.services.blend.taste.document import TasteProfile
 from tests import blend_helpers as h
 from tests import timemachine_helpers as tm
-from tests.blend_taste_helpers import Dispatched, ensure, people_are_read_again, points, rows
+from tests.blend_taste_helpers import Dispatched, ensure, points, rows
 
 PLAIN = (None, False)
-
-
-@pytest.fixture(autouse=True)
-def _read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    people_are_read_again(monkeypatch)
 
 
 def _duo(db: Session, *, plays: int = 60) -> tuple[Any, User, User, Any]:
@@ -268,7 +263,7 @@ def test_asking_again_while_it_runs_isnt_lost(
 # --- deleted listening ----------------------------------------------------------------------------------------------
 
 
-def test_deleting_the_history_empties_the_profile_at_once(db: Session, dispatched: Dispatched) -> None:
+def test_deleting_the_history_deletes_the_profile_at_once(db: Session, dispatched: Dispatched) -> None:
     from sonara.services import privacy
 
     ana, ben = h.make_user(db, "ana"), h.make_user(db, "ben")
