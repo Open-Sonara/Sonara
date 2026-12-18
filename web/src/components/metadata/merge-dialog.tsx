@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { albumsApi, artistsApi, searchApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
@@ -136,10 +137,11 @@ export function MergeDialog({
       </button>
     </li>
   );
+  const focus = useFocusReturn();
 
   return (
     <Dialog open={open} onOpenChange={(next) => !merge.isPending && onOpenChange(next)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-xl" data-testid="merge-dialog">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-xl" data-testid="merge-dialog" {...focus}>
         <DialogHeader>
           <DialogTitle>{conflictTargetId ? `Merge into the existing ${noun}?` : `Merge ${noun}s`}</DialogTitle>
           <DialogDescription>

@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HardDriveDownload, RotateCw } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -84,6 +84,7 @@ function PreviewAction({ action, label, restored, onCheck }: { action: Optimizat
   const queryClient = useQueryClient();
   const [jobId, setJobId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const remove = useRef<HTMLButtonElement>(null);
   const id = jobId ?? restored?.id ?? null;
   const job = useQuery({
     queryKey: qualityKeys.job(id ?? ""),
@@ -151,7 +152,7 @@ function PreviewAction({ action, label, restored, onCheck }: { action: Optimizat
           {previewText(ready)}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="destructive" onClick={() => setConfirming(true)} disabled={ready.count === 0}>
+          <Button ref={remove} size="sm" variant="destructive" onClick={() => setConfirming(true)} disabled={ready.count === 0}>
             Remove {ready.count.toLocaleString()}
           </Button>
           <Button size="sm" variant="outline" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
@@ -166,6 +167,11 @@ function PreviewAction({ action, label, restored, onCheck }: { action: Optimizat
           confirmLabel="Remove"
           destructive
           onConfirm={confirm}
+          onCloseAutoFocus={(event) => {
+            if (!remove.current) return;
+            event.preventDefault();
+            remove.current.focus();
+          }}
         />
       </div>
     );

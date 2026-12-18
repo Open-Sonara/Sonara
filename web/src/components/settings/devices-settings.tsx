@@ -15,6 +15,7 @@ import { SelectField } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/ui/states";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { devicesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { reregisterThisDevice } from "@/components/connect/connect-bridge";
@@ -55,9 +56,10 @@ type Editable = Pick<Device, "id" | "name" | "group_name">;
 
 /** A device's name and group. `aboutGroups`: what a group is good for where this is open; `onSaved`: when other lists hold it, too. */
 export function EditDeviceDialog({ device, groups, onOpenChange, aboutGroups = "Devices in the same group are listed together here.", onSaved }: { device: Editable | null; groups: string[]; onOpenChange: (open: boolean) => void; aboutGroups?: string; onSaved?: () => void }) {
+  const focus = useFocusReturn();
   return (
     <Dialog open={Boolean(device)} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" {...focus}>
         {device && <EditForm key={device.id} device={device} groups={groups} aboutGroups={aboutGroups} onSaved={onSaved} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
@@ -101,7 +103,7 @@ function EditForm({ device, groups, aboutGroups, onSaved, onDone }: { device: Ed
         <DialogDescription>The name shows in the device menu on all your devices. {aboutGroups}</DialogDescription>
       </DialogHeader>
       <FormField label="Name" error={error}>
-        {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={NAME_MAX + 10} />}
+        {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX + 10} />}
       </FormField>
       <FormField label="Group" optional hint="For example Living room or Work." error={groupError}>
         {(control) => <Input {...control} value={group} onChange={(e) => setGroup(e.target.value)} list={known} autoComplete="off" maxLength={NAME_MAX + 10} />}
