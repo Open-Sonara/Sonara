@@ -432,9 +432,16 @@ class _Grouped:
         return self._names[(title, artist)]
 
 
+def _run(db: Session, sql: Any, params: dict[str, Any]) -> Any:
+    """Run a statement whose arrays can be long. After a few runs PostgreSQL may keep one plan for every array, made for a
+    handful of values: joining five thousand then takes ten times as long. For the rest of the transaction it plans anew."""
+    db.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
+    return db.execute(sql, params)
+
+
 def _read(db: Session, part: _Part, grouped: _Grouped, select: str, tail: str) -> Any:
     sql = part.sql.replace("{joins}", grouped.joins, 1)
-    return db.execute(text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params})
+    return _run(db, text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params})
 
 
 # --- counting --------------------------------------------------------------------------------------------------------------
@@ -519,7 +526,7 @@ def different(
     stmt = text(f"""SELECT {"".join(g + ", " for g in groups)}count(*) FROM (
   SELECT DISTINCT {columns} {inner} UNION SELECT * FROM unnest({arrays})) d WHERE {last_column} IS NOT NULL
 {"GROUP BY " + ", ".join(groups) if groups else ""}""")  # noqa: S608 - fixed SQL, values are bound
-    for row in db.execute(stmt, {**rolled.params, **grouped.params, **pushed}):
+    for row in _run(db, stmt, {**rolled.params, **grouped.params, **pushed}):
         out[tuple(row[:-1])] = int(row[-1])
     return dict(out)
 
@@ -631,7 +638,7 @@ def _masked(db: Session, part: _Part, axes: Sequence[Axis]) -> dict[Key, int]:
     stmt = text(f"""SELECT {"".join(g + ", " for g in groups)}sum(bit_count(days::bit(31))) FROM (
   SELECT {columns}, bit_or(e.day_mask) AS days {inner}{grouped.group_by}) d
 {"GROUP BY " + ", ".join(groups) if groups else ""}""")  # noqa: S608 - fixed SQL, values are bound
-    rows = db.execute(stmt, {**part.params, **grouped.params})
+    rows = _run(db, stmt, {**part.params, **grouped.params})
     return {tuple(row[:-1]): int(row[-1]) for row in rows if row[-1]}
 
 
@@ -685,7 +692,7 @@ SELECT {"".join(g + ", " for g in groups)}count(DISTINCT week) FROM (
   UNION ALL SELECT * FROM unnest({arrays})) q
 {"GROUP BY " + ", ".join(groups) if groups else ""}""")  # noqa: S608 - fixed SQL, values are bound
     bound = {"wm": [m for m, _, _ in weeks], "ww": [w for _, w, _ in weeks], "wd": [d for _, _, d in weeks]}
-    for row in db.execute(stmt, {**rolled.params, **grouped.params, **pushed, **bound}):
+    for row in _run(db, stmt, {**rolled.params, **grouped.params, **pushed, **bound}):
         if row[-1]:
             out[tuple(row[:-1])] = int(row[-1])
     return dict(out)

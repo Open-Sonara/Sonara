@@ -92,6 +92,7 @@ class Count:
         self.more = tuple(dict.fromkeys(MORE[key] for key in plan.metrics if key in MORE))
         self.codes: list[list[str]] = []  # what the numbers of looked up values stand for, by dimension
         self.sessions_missing = 0
+        self.ranked_by: dict[str, dict[Ids, Any]] = {}  # what was counted for every row, to put them in order
 
     # --- grouping -----------------------------------------------------------------------------------------------------
 
@@ -308,7 +309,10 @@ class Count:
         if ranked and plan.limit is not None:
             groups = {ids: groups[ids] for ids in self._page(groups)}
             n, only = self._part(groups)
-        extras = {what: self.beside(what, n, groups, only) for what in self.more}
+        extras = {
+            what: self.ranked_by[what] if what in self.ranked_by else self.beside(what, n, groups, only)
+            for what in self.more
+        }
         found = self.values(groups, extras, plan.metrics)
         if "sessions" in self.more:
             self._sessions_alone(found, extras["sessions"])
@@ -352,13 +356,15 @@ class Count:
         sort = plan.sort or ((plan.metrics[0], "desc"),)
         until = plan.offset + cast(int, plan.limit)
         rows = [ids for ids in groups if ids[0] is not None]
+        unknown = (None,) in groups and len(rows) < until
         if sort[0][0] in BOUNDED and sort[0][1] == "desc":
             rows = self._contenders(rows, groups, sort[0][0], until)
-        kept = {ids: groups[ids] for ids in rows}
+        kept = {ids: groups[ids] for ids in (*rows, *([(None,)] if unknown else []))}
         n, only = self._part(kept)
         by = [key for key, _ in sort if key != facet.key]
         wanted = dict.fromkeys(MORE[key] for key in by if key in MORE)
-        values = self.values(kept, {what: self.beside(what, n, kept, only) for what in wanted}, by)
+        self.ranked_by = {what: self.beside(what, n, kept, only) for what in wanted}
+        values = self.values(kept, self.ranked_by, by)
         names = self.names(facet, [cast(str, ids[0]) for ids in rows]) if facet.key in dict(sort) else {}
 
         def place(ids: Ids) -> tuple[Any, ...]:
@@ -375,7 +381,7 @@ class Count:
         placed = sorted(((place(ids), ids) for ids in rows), key=lambda p: (p[0], p[1]))
         ordered = [ids for _, ids in placed]
         self._settle_ties([p for p, _ in placed], ordered, facet, plan.offset, until)
-        if (None,) in groups:
+        if unknown:
             ordered.append((None,))
         return ordered[plan.offset : until]
 
@@ -399,7 +405,7 @@ class Count:
         """Those that can be among the first ``until`` by days or weeks with a play. Nothing has more of them than plays, so
         what has fewer plays than the last place needs isn't looked at."""
         most = sorted(rows, key=lambda ids: -groups[ids].counts["plays"])[: max(2 * until, 200)]
-        if len(most) == len(rows):
+        if len(rows) < 4 * len(most):  # looking twice would take longer
             return rows
         kept = {ids: groups[ids] for ids in most}
         n, only = self._part(kept)
