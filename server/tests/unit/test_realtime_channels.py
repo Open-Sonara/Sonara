@@ -84,3 +84,19 @@ def test_blends_are_read_only_for_api_keys_and_people_are_out_of_reach() -> None
     for path in ("members", "consent", "privacy", "votes", "statistics", "influence", "history", "recaps", "jobs",
                  "discoveries", "collections", "artwork", "something-new"):  # fmt: skip
         assert needed_scope("GET", f"{blend}/{path}") is None
+
+
+def test_insights_answers_api_keys_about_their_owner_only() -> None:
+    """Phase 43: questions are POSTs a read key may send; nothing about the server, about sharing or that changes
+    something."""
+    for path in ("query", "compare", "items"):
+        assert needed_scope("POST", f"/api/v1/insights/{path}") == "statistics:read"
+    for path in ("status", "datasets", "methodology", "filters", "history"):
+        assert needed_scope("GET", f"/api/v1/insights/{path}") == "statistics:read"
+        assert needed_scope("POST", f"/api/v1/insights/{path}") is None
+    for path in ("query/export", "dashboards", "reports/abc/run"):
+        assert needed_scope("POST", f"/api/v1/insights/{path}") is None
+    for path in ("storage", "storage/forecast", "bandwidth", "costs", "acquisition", "automation", "server", "exports",
+                 "shares", "shared-with-me", "links", "profile", "embeds", "preferences", "extensions", "jobs/abc/result",
+                 "reports/abc/recipients", "recount", "validation", "retention", "history/delete", "data"):  # fmt: skip
+        assert needed_scope("GET", f"/api/v1/insights/{path}") is None, path
