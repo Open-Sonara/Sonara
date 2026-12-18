@@ -112,6 +112,7 @@ class InsightsResult(Schema):
     totals: dict[str, InsightsValue]
     total_rows: int | None
     coverage: list[InsightsCoverage]
+    currency: str | None
     basis: Basis
     warnings: list[InsightsWarning]
     computed_at: str

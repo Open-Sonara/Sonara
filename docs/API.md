@@ -5365,6 +5365,7 @@ Sonara Insights (Phase 43) counts a person's listening, the library and the serv
               "rank": 1 | null, "rank_change": 2 | null } ],
   "other": [], "totals": { "plays": { "value": 412, … } }, "total_rows": 1,
   "coverage": [ { "key": "listened_ms", "known": 401, "total": 412, "of": "starts", "since": null } ],
+  "currency": "EUR" | null,                         // what its amounts of money are in: one per answer
   "basis": "measured" | "estimated" | "incomplete",
   "warnings": [ { "code": "day_not_over", "message": "Today isn't over yet." } ],
   "computed_at": "…", "data_through": "2026-12-18", "calculation_version": 1, "cached": false }

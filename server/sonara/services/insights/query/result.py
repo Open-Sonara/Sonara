@@ -50,6 +50,7 @@ class Answer:
         self.through: list[str] = []
         self.bases = {*(m.basis for m in prepared.metrics), *(d.basis for d in prepared.dimensions)}
         self.hidden = 0
+        self.currency: str | None = None
 
     # --- counting ---
 
@@ -67,6 +68,7 @@ class Answer:
             if table.data_through is not None:
                 self.through.append(table.data_through)
             self.hidden = max(self.hidden, table.hidden)
+            self.currency = self.currency or table.currency
         return table
 
     def warn(self, code: str, **details: Any) -> None:
@@ -115,6 +117,7 @@ class Answer:
             "totals": self._values((), totals, before),
             "total_rows": total_rows,
             "coverage": self.coverage,
+            "currency": self.currency if any(m.unit == "money" for m in p.metrics) else None,
             "basis": self._basis(),
             "warnings": self.warnings,
             "computed_at": utc_iso(self.ctx.now),

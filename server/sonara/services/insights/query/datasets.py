@@ -218,7 +218,9 @@ class Coverage:
 class Table:
     """What a dataset found. ``labels``: names only it knows, ``{(dimension, id): Label}`` (the engine finds those of
     entities itself). ``warnings``: codes of ``registry.WARNINGS``. ``data_through``: what it rests on was complete up to
-    here (None: up to the end of the period). ``hidden``: rows left out because of library restrictions."""
+    here (None: up to the end of the period). ``hidden``: rows left out because of library restrictions. ``currency``: what
+    its ``money`` metrics are in (``EUR``). There is one per answer: a dataset with amounts in several asks for one of them
+    (a filter, :meth:`Dataset.check`), since they can't be added up."""
 
     rows: Sequence[Row]
     complete: bool = True
@@ -229,6 +231,7 @@ class Table:
     warnings: Sequence[str] = ()
     data_through: str | None = None
     hidden: int = 0
+    currency: str | None = None
 
 
 @dataclass(frozen=True)

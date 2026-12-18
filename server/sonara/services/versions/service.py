@@ -611,7 +611,7 @@ def musicbrainz_parents(db: Session, track: Track, links: list[dict[str, str]]) 
         except (KeyError, ValueError):
             continue
         parent = db.scalar(select(Track).where(Track.musicbrainz_recording_id == target, Track.id != track.id)
-                           .order_by(Track.added_at).limit(1))  # fmt: skip
+                           .order_by(Track.added_at, Track.id).limit(1))  # fmt: skip
         if parent is None:
             continue
         row = _link(db, track.id, related_track_id=parent.id, confidence=detect.MUSICBRAINZ, method="musicbrainz",
@@ -843,7 +843,7 @@ def _identifier_matches(db: Session, track: Track, exclude: set[uuid.UUID], limi
         conditions.append(Track.musicbrainz_recording_id == track.musicbrainz_recording_id)
     if not conditions:
         return []
-    rows = db.scalars(select(Track).where(or_(*conditions), Track.id != track.id).order_by(Track.added_at)
+    rows = db.scalars(select(Track).where(or_(*conditions), Track.id != track.id).order_by(Track.added_at, Track.id)
                       .limit(limit + len(exclude)))  # fmt: skip
     return [t for t in rows if t.id not in exclude][:limit]
 
@@ -875,7 +875,7 @@ def _audio_candidates(db: Session, track: Track, mine: set[str], types: dict[str
         select(Track).join(TrackArtist, TrackArtist.track_id == Track.id)
         .where(TrackArtist.artist_id.in_(artist_ids), TrackArtist.role == "primary", Track.id != track.id,
                Track.duration_ms.between(int(duration * low), int(duration * high)))
-        .distinct().limit(limit)
+        .distinct().order_by(Track.added_at, Track.id).limit(limit)
     ))  # fmt: skip
 
 
@@ -975,7 +975,7 @@ def _mashup_links(db: Session, track: Track, cfg: Any, mine: set[str], types: di
                 if not key or key == track.title_key:
                     continue
                 rows = list(db.scalars(select(Track).where(Track.title_key == key, Track.id != track.id)
-                                       .order_by(Track.added_at).limit(cfg.max_title_group)))  # fmt: skip
+                                       .order_by(Track.added_at, Track.id).limit(cfg.max_title_group)))  # fmt: skip
                 kinds = known_types(db, rows)
                 originals = [r for r in rows if _looks_original(set(kinds.get(r.id, [])), types)]
                 if not originals:
@@ -1044,8 +1044,10 @@ def relate(db: Session, track: Track, cfg: Any, *, audio: Any | None = None) -> 
     if any(r.kind == "recording_of" and r.status == "confirmed" and r.origin in ("user", "musicbrainz", "tags")
            for r in existing):  # fmt: skip
         return made  # a person, MusicBrainz or the file's own work id already said which work this is
+    # (by id too: one scan adds songs in the same moment, and which of two equal ones comes first must not change, or a
+    # refused link comes back as one to the other song)
     by_title = list(db.scalars(select(Track).where(Track.title_key == track.title_key, Track.id != track.id)
-                               .order_by(Track.added_at).limit(cfg.max_title_group + 1)))  # fmt: skip
+                               .order_by(Track.added_at, Track.id).limit(cfg.max_title_group + 1)))  # fmt: skip
     generic = len(by_title) > cfg.max_title_group
     titled = {c.id for c in by_title}
     candidates = by_title + _identifier_matches(db, track, titled)

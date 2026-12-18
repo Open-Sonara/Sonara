@@ -152,6 +152,8 @@ export interface InsightsResult<M extends string = string, D extends string = st
   totals: Record<M, ResultValue>;
   total_rows: number | null;
   coverage: Coverage[];
+  /** What amounts of money are in ("EUR"); null without any. */
+  currency: string | null;
   basis: Basis;
   warnings: ResultWarning[];
   computed_at: ISODateTime;

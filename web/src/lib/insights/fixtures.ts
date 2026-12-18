@@ -61,6 +61,7 @@ export function insightsResult({ totals = {}, ...over }: Partial<Omit<InsightsRe
     totals: valuesOf(totals),
     total_rows: null,
     coverage: [],
+    currency: null,
     basis: "measured",
     warnings: [],
     computed_at: "2026-12-18T12:00:00Z",

@@ -44,6 +44,29 @@ def admin(db: Session) -> User:
     return h.make_user(db, "root", role="admin")
 
 
+def test_amounts_say_their_currency(db: Session, admin: User) -> None:
+    class Costs(datasets.Dataset):
+        key, label, description, timeless = "test_costs", "Costs", "What storage costs.", True
+        metrics = (datasets.Metric("cost", "Cost", "money", description="An amount."),
+                   datasets.Metric("bills", "Bills", description="How many."))  # fmt: skip
+        dimensions = (datasets.Dimension("provider", "Provider"),)
+
+        def run(self, ctx: Any, plan: datasets.Plan) -> datasets.Table:
+            values = {"cost": 3.2, "bills": 2}
+            row = datasets.Row(("b2",) if plan.dimensions else (), {m: values[m] for m in plan.metrics})
+            return datasets.Table([row], currency="EUR", basis="estimated")
+
+    datasets.load()
+    datasets.register(Costs())
+    try:
+        ask_costs = {"dataset": "test_costs", "dimensions": ["provider"]}
+        found = insights_query.run(db, admin, InsightsQuery(metrics=["cost"], **ask_costs))
+        assert (found["currency"], totals(found), found["basis"]) == ("EUR", {"cost": 3.2}, "estimated")
+        assert insights_query.run(db, admin, InsightsQuery(metrics=["bills"], **ask_costs))["currency"] is None
+    finally:
+        datasets.unregister("test_costs")
+
+
 def test_ranks_totals_and_what_is_not_known(db: Session, admin: User) -> None:
     with h.facts(*FACTS):
         found = ask(db, admin, **q(("plays", "time"), ("color",)))
