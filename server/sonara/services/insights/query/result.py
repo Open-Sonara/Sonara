@@ -133,10 +133,12 @@ class Answer:
 
     def _columns(self) -> list[dict[str, Any]]:
         dims = [{"key": d.key, "label": d.label, "kind": "dimension", "unit": None, "type": d.kind, "entity": d.entity,
-                 "grain": d.grain, "basis": d.basis, "definition": None, "additive": not d.overlaps}
+                 "grain": d.grain, "basis": d.basis, "definition": None, "additive": not d.overlaps,
+                 "external": d.external}
                 for d in self.p.dimensions]  # fmt: skip
         metrics = [{"key": m.key, "label": m.label, "kind": "metric", "unit": m.unit, "type": None, "entity": None,
-                    "grain": None, "basis": m.basis, "definition": m.explained_by(), "additive": m.additive}
+                    "grain": None, "basis": m.basis, "definition": m.explained_by(), "additive": m.additive,
+                    "external": m.external}
                    for m in self.p.metrics]  # fmt: skip
         return [*dims, *metrics]
 

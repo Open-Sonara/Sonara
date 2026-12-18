@@ -427,6 +427,10 @@ def describe() -> dict[str, Any]:
         # Sonara calls POST /sonara/v1/blend/<key>/<operation> from background jobs, with references instead of people
         # and recordings; an answer that doesn't fit is dropped whole and Sonara's own way is used.
         "blend_extensions": _blend_extensions(),
+        # Sonara Insights (Phase 43): what a module adds to Insights (manifest "insights_extensions"; permission
+        # insights:extend). Sonara calls POST /sonara/v1/insights/<key>/<operation> from background jobs and keeps the
+        # answers; one that doesn't fit is dropped whole, and what was known before stays.
+        "insights_extensions": _insights_extensions(),
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),
         "theme_colors": sorted(mf.THEME_COLORS),
@@ -578,6 +582,104 @@ def _blend_extensions() -> dict[str, Any]:
         "way and the Blend shows that the extension didn't answer",
         "privacy": "only participants who allow extensions are sent, and only what their other choices allow; no names, "
         "accounts, roles, titles or numbers of plays, and not which Blend it is",
+    }  # fmt: skip
+
+
+def _insights_extensions() -> dict[str, Any]:
+    from sonara.services.insights import extension_contracts as ic
+    from sonara.services.insights import extensions as ix
+    from sonara.services.insights import registry
+
+    def span(values: tuple[int, int, int]) -> dict[str, int]:
+        return dict(zip(("minimum", "maximum", "default"), values, strict=True))
+
+    content = {
+        "request": ["from", "to", "inputs", "withheld"], "response": ["title", "blocks"], "blocks": list(ic.BLOCKS),
+        "asked": "when somebody opens it and the last answer is older than refresh_hours; shown as waiting until then",
+    }  # fmt: skip
+    kinds: dict[str, dict[str, Any]] = {
+        "metric": {
+            "request": ["from", "to", "inputs", "withheld"], "response": ["values", "currency"],
+            "value_fields": ["day", "value"], "units": list(mf.INSIGHTS_UNITS), "combine": list(mf.INSIGHTS_COMBINE),
+            "first_days": span(mf.INSIGHTS_FIRST_DAYS), "again_days": ix.AGAIN_DAYS,
+            "unknown": "a day that is left out, or whose value is null, isn't known; it is never shown as 0",
+            "currency": "ISO 4217, needed for the unit money",
+            "asked": "every refresh_hours: the first time for first_days, afterwards for the last again_days",
+        },
+        "dimension": {
+            "request": ["recordings"], "response": ["values", "labels"], "value_fields": ["id", "label"],
+            "recording_fields": ["ref", "title", "artists", "album", "year", "duration_ms", "isrc",
+                                 "musicbrainz_recording_id"],
+            "labels": "recording ref: ids of labels; a recording left out has none",
+            "label_id_pattern": ic.LABEL_ID, "max_labels": ic.MAX_LABELS,
+            "max_labels_per_recording": {"usual": 1, "multiple": ic.MAX_LABELS_EACH},
+            "max_recordings": ix.LABEL_BATCH,
+            "asked": "new recordings within an hour, all of them again every refresh_hours; values need only be sent once "
+            "a round",
+        },
+        "widget": {**content, "max_blocks": ic.MAX_BLOCKS["widget"], "max_charts": ic.MAX_CHARTS["widget"]},
+        "report": {**content, "max_blocks": ic.MAX_BLOCKS["report"], "max_charts": ic.MAX_CHARTS["report"]},
+        "billing": {
+            "request": ["from", "to", "providers"], "provider_fields": ["ref", "kind", "flavor"],
+            "response": ["charges"],
+            "charge_fields": ["provider", "from", "to", "amount", "currency", "final"], "max_charges": ic.MAX_CHARGES,
+            "days": ix.BILLING_DAYS,
+            "shown": "as reported by the module, beside Sonara's own estimates and never added to them",
+        },
+        "export": {
+            "request": ["title", "period", "columns", "rows", "totals", "currency"], "response": ["text", "base64"],
+            "column_fields": ["key", "label", "kind", "unit", "basis"], "files": dict(mf.INSIGHTS_FILES),
+            "one_of": "exactly one of text and base64", "max_file_bytes": ic.MAX_FILE_BYTES,
+            "max_rows": ix.MAX_EXPORT_ROWS,
+            "asked": "when somebody who turned the format on makes a file; answers that name other people are never sent",
+        },
+    }  # fmt: skip
+    return {
+        "needs": mf.INSIGHTS_PERMISSION,
+        "minimum_sonara_version": ".".join(str(part) for part in mf.INSIGHTS_SINCE),
+        "version": ix.VERSION,
+        "keys": list(mf.INSIGHTS_EXTENSION_KEYS),
+        "key_pattern": mf.INSIGHTS_EXTENSION_KEY,
+        "field_types": _literal(mf.ConfigField, "type"),
+        "max_extensions": mf.MAX_INSIGHTS_EXTENSIONS,
+        "max_fields": mf.MAX_INSIGHTS_EXTENSION_FIELDS,
+        "refresh_hours": span(mf.INSIGHTS_REFRESH_HOURS),
+        "timeout_ms": span(mf.INSIGHTS_TIMEOUT_MS),
+        "path": "/sonara/v1" + ix.PATH,
+        "request_fields": ["version", "kind", "scope", "config"],
+        "name": "module:<module id>:<key> in queries, dashboards and reports",
+        "scopes": {"kinds": list(mf.INSIGHTS_SCOPED), "values": ["personal", "server"],
+                   "server_permissions": list(mf.INSIGHTS_READERS), "server_default": mf.INSIGHTS_READERS[0]},
+        "inputs": {
+            scope: {name: {"needs": needs, "max": ix.TOP.get(name)} for name, needs in inputs.items()}
+            for scope, inputs in mf.INSIGHTS_INPUTS.items()
+        },
+        "input_fields": {
+            "listening_days": ["day", "plays", "listened_ms"],
+            "top_artists": ["name", "musicbrainz_id", "plays", "listened_ms"],
+            "top_tracks": ["title", "artists", "album", "year", "duration_ms", "isrc", "musicbrainz_recording_id", "plays",
+                           "listened_ms"],
+            "top_genres": ["name", "plays", "listened_ms"],
+            "library_totals": ["tracks", "albums", "artists", "duration_ms"],
+        },
+        "withheld": "the inputs the manifest asks for and the person didn't allow",
+        "dimension_needs": mf.INSIGHTS_LABELS_NEED,
+        "kinds": {kind: {"operation": operation, **kinds[kind]} for kind, operation in mf.INSIGHTS_KINDS.items()},
+        "chart": {
+            "fields": list(ic.Chart.model_fields),
+            "charts": {name: {"series": [1, min(registry.WIDGET_TYPES[name].metrics[1], ic.MAX_SERIES)],
+                              "time_only": registry.WIDGET_TYPES[name].time} for name in _literal(ic.Chart, "chart")},
+            "along": _literal(ic.Chart, "along"), "units": list(mf.INSIGHTS_UNITS),
+            "points": "2026-12-18 (day; week: its first day), 2026-12, 2026-Q4 or 2026, in their order; names otherwise",
+            "max_points": dict(ic.MAX_POINTS), "values": "one per point and series; null: not known",
+        },
+        "max_json_response_bytes": {"usual": ix.MAX_ANSWER_BYTES, "export": client.MAX_BYTES},
+        "header": "X-Sonara-User: the person's id, only for personal extensions and export formats of people who turned "
+        "them on",
+        "failure": "no answer in time, an error or an answer that doesn't fit: nothing of it is used, the last good answer "
+        "stays with a note, and Sonara waits longer before each new try",
+        "privacy": "personal extensions are asked only about people who turned them on, with the totals they ticked; what "
+        "their account may not see isn't in them; single plays, times, names of people and accounts are never sent",
     }  # fmt: skip
 
 

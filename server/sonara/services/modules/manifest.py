@@ -105,6 +105,10 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
                      "chooses it: Sonara sends the musical taste, as proportions without names, recordings or numbers of "
                      "plays, of the participants who allow extensions. Extensions of one person's taste profile are asked "
                      "only for people who turned the module on for themselves.", (), ()),
+    "insights:extend": ("Add to Sonara Insights (the manifest's insights_extensions): numbers, labels for recordings, "
+                        "widgets, reports, export formats and what a storage provider charged. Sonara asks from "
+                        "background jobs and keeps the answers. What is about a person is asked only after they turn "
+                        "that extension on, with the totals they choose, never single plays.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
 MODULE_ONLY_SCOPES = ("analysis:write", "automation:events", "versions:write")
@@ -451,6 +455,46 @@ BLEND_KINDS: dict[str, str] = {
 }  # fmt: skip
 BLEND_TIMEOUT_MS = (500, 10_000, 5_000)  # minimum, maximum, default
 MAX_BLEND_EXTENSIONS, MAX_BLEND_EXTENSION_FIELDS = 16, 10
+
+# Sonara Insights (Phase 43): the manifest's "insights_extensions", what the module adds to Insights (permission
+# insights:extend). Sonara calls POST /sonara/v1/insights/<key>/<operation>, signed, from background jobs only; each kind has
+# one operation. What is sent and what may come back: services/insights/extension_contracts.py.
+INSIGHTS_PERMISSION = "insights:extend"
+# minimum_sonara_version of a module with insights_extensions: older servers refuse the manifest
+INSIGHTS_SINCE = (1, 15, 0)
+INSIGHTS_EXTENSION_KEY = r"^[a-z][a-z0-9_]{1,31}$"
+INSIGHTS_KINDS: dict[str, str] = {
+    "metric": "values", "dimension": "labels", "report": "document", "widget": "content", "billing": "charges",
+    "export": "file",
+}  # fmt: skip
+# about one person or about the server; the others have one way
+INSIGHTS_SCOPED = ("metric", "report", "widget")
+# What an extension may ask for with each call → the module permission it needs besides insights:extend. Totals only:
+# there is no input with single plays.
+INSIGHTS_INPUTS: dict[str, dict[str, str]] = {
+    "personal": {"listening_days": "statistics:read", "top_artists": "statistics:read",
+                 "top_tracks": "statistics:read", "top_genres": "statistics:read"},
+    "server": {"library_totals": "library:read"},
+}  # fmt: skip
+INSIGHTS_LABELS_NEED = "library:read"  # a dimension is sent titles and artists of the library's recordings
+# who may see what an extension says about the server
+INSIGHTS_READERS = ("system.manage", "storage.manage", "library.manage", "quality.manage", "acquisition.manage", "flow.manage")  # fmt: skip
+INSIGHTS_UNITS = ("count", "ms", "percent", "ratio", "score", "days", "bytes", "bytes_per_second", "money", "bpm", "lufs",
+                  "hz", "kbps", "rating")  # fmt: skip
+INSIGHTS_COMBINE = ("sum", "average", "last")  # how a metric's days become weeks, months and a total
+# The files a module may write → what Sonara serves them as (always as a download). Nothing a browser or a system runs.
+INSIGHTS_FILES: dict[str, str] = {
+    "csv": "text/csv", "tsv": "text/tab-separated-values", "txt": "text/plain", "md": "text/markdown",
+    "json": "application/json", "jsonl": "application/x-ndjson", "xml": "application/xml", "yaml": "application/yaml",
+    "ics": "text/calendar", "pdf": "application/pdf", "parquet": "application/vnd.apache.parquet",
+    "sqlite": "application/vnd.sqlite3", "zip": "application/zip",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ods": "application/vnd.oasis.opendocument.spreadsheet",
+}  # fmt: skip
+INSIGHTS_REFRESH_HOURS = (1, 720, 24)  # minimum, maximum, default
+INSIGHTS_FIRST_DAYS = (1, 3650, 365)  # how far back a metric is asked the first time
+INSIGHTS_TIMEOUT_MS = (500, 10_000, 5_000)
+MAX_INSIGHTS_EXTENSIONS, MAX_INSIGHTS_EXTENSION_FIELDS = 16, 10
 
 
 class _Strict(BaseModel):
@@ -985,6 +1029,87 @@ class BlendExtensionSpec(_Strict):
         return self
 
 
+class InsightsExtensionSpec(_Strict):
+    """Something the module adds to Sonara Insights: a number per day (``metric``), labels for recordings
+    (``dimension``), a small part of a dashboard (``widget``), a longer one (``report``), what a storage provider charged
+    (``billing``) or a file format for exports (``export``).
+
+    ``scope`` (metric, widget, report): ``personal``, for each person who turned it on, or ``server``, for holders of
+    ``permission``. ``inputs``: the totals it would like with each call; a person may say no to each of them.
+    ``fields``: the person's settings (like config_schema, never secret); settings of the whole server are the
+    module's config_schema."""
+
+    key: str = Field(pattern=INSIGHTS_EXTENSION_KEY)
+    kind: Literal["metric", "dimension", "report", "widget", "billing", "export"]
+    label: str = Field(min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    scope: Literal["personal", "server"] | None = None  # metric, report and widget only, and needed there
+    permission: str | None = None  # server scope only; default system.manage
+    inputs: list[str] = Field(default_factory=list, max_length=8)
+    fields: dict[str, ConfigField] = Field(default_factory=dict, max_length=MAX_INSIGHTS_EXTENSION_FIELDS)
+    refresh_hours: int = Field(
+        default=INSIGHTS_REFRESH_HOURS[2], ge=INSIGHTS_REFRESH_HOURS[0], le=INSIGHTS_REFRESH_HOURS[1]
+    )
+    timeout_ms: int = Field(
+        default=INSIGHTS_TIMEOUT_MS[2], ge=INSIGHTS_TIMEOUT_MS[0], le=INSIGHTS_TIMEOUT_MS[1]
+    )
+    # metric
+    unit: str | None = None
+    combine: Literal["sum", "average", "last"] | None = None
+    first_days: int | None = Field(default=None, ge=INSIGHTS_FIRST_DAYS[0], le=INSIGHTS_FIRST_DAYS[1])
+    # dimension
+    multiple: bool | None = None  # a recording may have several of the labels
+    # export
+    file: str | None = None
+
+    @field_validator("fields")
+    @classmethod
+    def _fields(cls, value: dict[str, ConfigField]) -> dict[str, ConfigField]:
+        for name, spec in value.items():
+            if not re.fullmatch(CONFIG_KEY, name):
+                raise ValueError(f"field {name!r}: lower case letters, digits and _")
+            if spec.secret:
+                raise ValueError(
+                    f"field {name!r}: a person's Insights settings are never secret (use a settings panel)"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def _fits(self) -> InsightsExtensionSpec:
+        scoped = self.kind in INSIGHTS_SCOPED
+        only = {"scope": scoped, "inputs": scoped, "permission": scoped and self.scope == "server",
+                "fields": self.scope == "personal" or self.kind == "export", "unit": self.kind == "metric",
+                "combine": self.kind == "metric", "first_days": self.kind == "metric",
+                "multiple": self.kind == "dimension", "file": self.kind == "export"}  # fmt: skip
+        for name, fits in only.items():
+            if not fits and getattr(self, name) not in (None, [], {}):
+                kind = f"{self.scope} {self.kind}" if scoped and name != "scope" else self.kind
+                raise ValueError(f"{name} means nothing for {kind} extensions")
+        if scoped and self.scope is None:
+            raise ValueError(f"{self.kind} extensions name their scope: personal or server")
+        if self.permission is not None and self.permission not in INSIGHTS_READERS:
+            raise ValueError(f"permission must be one of {', '.join(INSIGHTS_READERS)}")
+        known = INSIGHTS_INPUTS.get(self.scope or "", {})
+        unknown = [i for i in self.inputs if i not in known]
+        if unknown:
+            raise ValueError(f"unknown inputs: {', '.join(unknown)} (there are {', '.join(known)})")
+        if len(set(self.inputs)) != len(self.inputs):
+            raise ValueError("inputs names something twice")
+        if self.kind == "metric" and self.unit not in INSIGHTS_UNITS:
+            raise ValueError(f"unit must be one of {', '.join(INSIGHTS_UNITS)}")
+        if self.kind == "export" and self.file not in INSIGHTS_FILES:
+            raise ValueError(f"file must be one of {', '.join(INSIGHTS_FILES)}")
+        return self
+
+    def needs(self) -> set[str]:
+        """The module permissions it needs besides insights:extend."""
+        needed = {INSIGHTS_INPUTS[self.scope][i] for i in self.inputs} if self.scope else set()
+        return needed | ({INSIGHTS_LABELS_NEED} if self.kind == "dimension" else set())
+
+
+INSIGHTS_EXTENSION_KEYS = tuple(InsightsExtensionSpec.model_fields)
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -1036,6 +1161,9 @@ class Manifest(_Strict):
     blend_extensions: list[BlendExtensionSpec] = Field(
         default_factory=list, max_length=MAX_BLEND_EXTENSIONS
     )  # Phase 42
+    insights_extensions: list[InsightsExtensionSpec] = Field(
+        default_factory=list, max_length=MAX_INSIGHTS_EXTENSIONS
+    )  # Phase 43
 
     @field_validator("id")
     @classmethod
@@ -1119,7 +1247,30 @@ class Manifest(_Strict):
         self._watch_targets()
         self._migration_adapters()
         self._blend_extensions()
+        self._insights_extensions()
         return self
+
+    def _insights_extensions(self) -> None:
+        """insights_extensions and the insights:extend permission go together, and the module names every other
+        permission its extensions need; static modules can't have them."""
+        if not self.insights_extensions:
+            if INSIGHTS_PERMISSION in self.permissions:
+                raise ValueError(f"permissions: {INSIGHTS_PERMISSION} needs insights_extensions")
+            return
+        if self.runtime == "static":
+            raise ValueError("insights_extensions: a static module has no service to ask")
+        if INSIGHTS_PERMISSION not in self.permissions:
+            raise ValueError(f"insights_extensions need the {INSIGHTS_PERMISSION} permission")
+        if len({e.key for e in self.insights_extensions}) != len(self.insights_extensions):
+            raise ValueError("insights_extensions: a key is used twice")
+        for extension in self.insights_extensions:
+            missing = sorted(extension.needs() - set(self.permissions))
+            if missing:
+                raise ValueError(f"insights_extensions: {extension.key} needs the {missing[0]} permission")
+        oldest = SEMVER.fullmatch(self.minimum_sonara_version)
+        if oldest is not None and tuple(int(part) for part in oldest.groups()[:3]) < INSIGHTS_SINCE:
+            since = ".".join(str(part) for part in INSIGHTS_SINCE)
+            raise ValueError(f"insights_extensions need minimum_sonara_version {since} or later")
 
     def _blend_extensions(self) -> None:
         """blend_extensions and the blend:extend permission go together; static modules can't have them."""
