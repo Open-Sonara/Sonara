@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,9 +15,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, InsightsDisabled, ValidationFailed
+from sonara.core.timeutil import utcnow
 from sonara.models import InsightsDashboard, InsightsReport, Permission, Role, User
 from sonara.services import demo, templates
-from sonara.services.insights import dashboards, reports
+from sonara.services.insights import dashboards, report_runs, reports
 from sonara.services.insights.query import context
 from sonara.services.insights.render import cards
 from sonara.services.modules import registry as module_registry
@@ -172,6 +174,39 @@ def test_a_card_design_goes_to_the_cards(db: Session, ana: User, monkeypatch: py
     made = apply(db, ana, "insights_card", content)
     assert made == {"kind": "insights_card", "design_id": str(uuid.UUID(int=7)), "name": "My numbers"}
     assert kept == [(ana.id, content, "My numbers", "io.github.someone.numbers")]
+
+
+# --- the built-in ones ----------------------------------------------------------------------------------------------------
+
+
+def test_every_built_in_template_is_answered(
+    db: Session, dispatched: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """With the real data of every area that is there, for somebody who may see all of it and has almost nothing to see: no
+    widget fails, and nothing was left out because a question is wrong."""
+    admin = h.make_user(db, "admin", role="admin")
+    h.days(db, admin, {utcnow().date() - timedelta(days=1): 2}, track=h.song(db, "Alpha", artist="One"))
+    ctx = context(db, admin)
+    for found in (dashboards.templates(ctx), reports.templates(ctx)):
+        for item in found:
+            wrong = [o for o in item["left_out"] if "has no data called" not in o["reason"]]
+            assert wrong == [], item["key"]
+    for item in dashboards.templates(ctx):
+        if item["available"]:
+            row, _ = dashboards.from_template(ctx, item["key"])
+            answer = dashboards.data(ctx, row)
+            failed = {w["title"]: w["error"] for w in answer["widgets"] if w["state"] == "failed"}
+            assert failed == {}, item["key"]
+            dashboards.delete(ctx, row.id)
+    for item in reports.templates(ctx):
+        if item["available"]:
+            report, _ = reports.from_template(ctx, item["key"])
+            db.commit()
+            run = report_runs.start(db, admin, report).run
+            db.commit()
+            h.run_jobs_inline(dispatched)
+            db.expire_all()
+            assert (run.status, run.warnings, run.error) == ("ready", [], None), item["key"]
 
 
 # --- search ---------------------------------------------------------------------------------------------------------------
