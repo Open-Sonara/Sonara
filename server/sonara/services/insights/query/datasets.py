@@ -95,7 +95,7 @@ OPS: dict[str, tuple[str, ...]] = {
 class Metric:
     """What is counted. ``additive``: rows can be added up (plays can; a rate, or different tracks, can't), so they get
     an "Other" and a total by summing. ``definition``: the term in ``registry.DEFINITIONS`` that explains it (default:
-    the metric's own key, when there is one). ``empty`` is its value where nothing was found: 0 for what can be added up
+    the metric's own key, when there is one and the metric has no ``description`` of its own). ``empty`` is its value where nothing was found: 0 for what can be added up
     and with ``zero``, otherwise not known."""
 
     key: str
@@ -114,7 +114,11 @@ class Metric:
         return 0 if (self.additive if self.zero is None else self.zero) else None
 
     def explained_by(self) -> str | None:
-        return self.definition or (self.key if self.key in registry.DEFINITIONS else None)
+        """The term that explains it. With a sentence of its own it is that: "completed" is a play in one dataset and
+        a download in another."""
+        if self.definition is not None or self.description:
+            return self.definition
+        return self.key if self.key in registry.DEFINITIONS else None
 
 
 @dataclass(frozen=True)
