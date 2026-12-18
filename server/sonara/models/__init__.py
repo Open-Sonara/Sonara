@@ -98,6 +98,8 @@ from sonara.models.imports import ImportBatch, ImportEntry
 from sonara.models.inbox import InboxItem, InboxRun, WatchedFolder
 from sonara.models.insights import (
     InsightsAchievement,
+    InsightsCard,
+    InsightsCardDesign,
     InsightsDashboard,
     InsightsExport,
     InsightsExtensionResult,
@@ -421,6 +423,8 @@ __all__ = [
     "InboxItem",
     "InboxRun",
     "InsightsAchievement",
+    "InsightsCard",
+    "InsightsCardDesign",
     "InsightsDashboard",
     "InsightsExport",
     "InsightsExtensionResult",
