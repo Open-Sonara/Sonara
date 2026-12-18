@@ -505,7 +505,11 @@ def test_the_daily_run_waits_while_an_import_is_applying(
 
 def daily_jobs(db: Session) -> list[TimeMachineJob]:
     db.expire_all()
-    return list(db.scalars(select(TimeMachineJob).where(TimeMachineJob.kind == "daily")))
+    return list(
+        db.scalars(
+            select(TimeMachineJob).where(TimeMachineJob.kind == "daily").order_by(TimeMachineJob.created_at)
+        )
+    )
 
 
 def test_the_tick_queues_the_daily_run_at_the_notify_hour_outside_quiet_hours(
