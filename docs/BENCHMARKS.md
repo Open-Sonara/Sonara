@@ -300,3 +300,52 @@ Reproduce (from `server/`, with an empty database and an empty Redis database yo
 SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench SONARA_REDIS_URL=redis://… uv run python -m benchmarks.streams serve --port 8101
 uv run python -m benchmarks.streams load "counted=http://127.0.0.1:8101"
 ```
+
+## The library's pages of Insights (Phase 43)
+
+What the library holds, how complete its metadata is, its audio quality and how much of it is used, at 300,000 tracks. A job counts all of it once a day and the pages read what it stored; lists, questions and a person's own use are counted when somebody asks. Measured with `server/benchmarks/insights_library.py`.
+
+- **Data:** the library of `benchmarks.seed` (300,000 tracks, 37,500 artists, 30,000 albums, 100,000 plays of one person), described by the benchmark as a used one is: ISRCs on 60 % of the tracks and MusicBrainz ids on half, covers on 80 % of the albums, lyrics, fingerprints for 80 % and analyses for 75 % of the files, a deep analysis for a third, a quality status for every track, 450,000 rows of what tags and MusicBrainz say, 6,000 groups of duplicates, 20,000 downloads, two more listeners and one person who sees no explicit tracks.
+- **What's timed:** the job's parts and the whole job, once each; then requests through the real application in one process, with Redis emptied before every request, so nothing comes from a cache: two warm-up runs, then the median and, in brackets, the slowest of 5, in milliseconds.
+
+| The daily job | Time |
+|---|---:|
+| What the library holds | 2.8 s |
+| Metadata health (23 checks and the score) | 5.6 s |
+| Audio quality | 3.8 s |
+| What anybody uses | 2.6 s |
+| All of it, as the worker runs it | 14.1 s |
+
+| Request | Time (ms) |
+|---|---:|
+| Page: library | 27 (57) |
+| Page: metadata health | 32 (35) |
+| Page: audio quality | 33 (34) |
+| Page: what anybody uses | 26 (31) |
+| Page: what you use (then kept for ten minutes) | 3 603 (4 408) |
+| Page: library, for somebody with restrictions (then kept for an hour) | 3 547 (4 155) |
+| Page: metadata health, for somebody with restrictions (then kept for an hour) | 5 209 (8 617) |
+| Artists that may be one | 254 (454) |
+| Albums that may be one | 494 (700) |
+| Question: tracks by genre | 432 (443) |
+| Question: tracks by artist | 488 (521) |
+| Question: your plays by genre | 541 (602) |
+| Question: files by codec | 83 (106) |
+| Question: tracks added by month, since the beginning | 783 (843) |
+| List: no cover | 208 (235) |
+| List: the same track number twice | 550 (635) |
+| List: one ISRC or MusicBrainz ID on several tracks | 1 263 (1 400) |
+| List: never played | 160 (247) |
+| List: artists to discover | 934 (997) |
+| List: albums you know in part | 1 397 (1 494) |
+
+The other 38 lists took 22 to 936 ms. Measured on 2026-12-18 on the machine above while other builds and tests used it, so the times are higher than on a quiet machine and vary: an earlier run of the same data took 2.0 s for "what you use" and 13.3 s for the job.
+
+**What's slow.** People with library restrictions get nothing that was stored, because it is about the whole library: theirs is counted while they wait. On a machine a few times slower, a library this large doesn't fit into the ten seconds a question may take (`insights.query_timeout_s`); the page then says so, and doesn't try again for a quarter of an hour.
+
+Reproduce (from `server/`, with an empty database you can throw away):
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench uv run python -m benchmarks.seed --tracks 300000
+SONARA_DATABASE_URL=… uv run python -m benchmarks.insights_library --fake-redis --counted --repeat 5
+```
