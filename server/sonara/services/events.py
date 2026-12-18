@@ -64,6 +64,12 @@ TYPES = (
     "blend.playlist.updated", "blend.track.suggested", "blend.track.approved", "blend.feedback.updated",
     "blend.compatibility.updated", "blend.discovery.created", "blend.snapshot.created", "blend.generation.started",
     "blend.generation.completed", "blend.generation.failed", "blend.invitation.updated", "blend.job.updated",
+    # Phase 43 (Sonara Insights): newer numbers (at most every 5 minutes), reports, files, dashboards and jobs, to the
+    # person they are for; a limit of the server that was reached, to who may see its numbers
+    # (services/insights/events.py)
+    "insights.updated", "insights.aggregation_completed", "insights.milestone_reached", "insights.dashboard_updated",
+    "insights.report_started", "insights.report_completed", "insights.report_failed", "insights.export_completed",
+    "insights.threshold_reached", "insights.job_updated",
 )  # fmt: skip
 # The scope an API key needs per channel. SESSION_ONLY: no key scope grants it (signed-in sessions only).
 SESSION_ONLY = "session"
@@ -77,7 +83,9 @@ CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playl
                   # Phase 41: nor Sonara Time Machine (personal history)
                   "timemachine": SESSION_ONLY,
                   # Phase 42: nor Sonara Blend's (keys read Blends, they don't follow people)
-                  "blend": SESSION_ONLY}  # fmt: skip
+                  "blend": SESSION_ONLY,
+                  # Phase 43: nor Sonara Insights (keys ask questions, they don't follow people)
+                  "insights": SESSION_ONLY}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

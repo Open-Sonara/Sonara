@@ -312,6 +312,17 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "blend.track_available": ("user", "playlists:read"),
     "blend.milestone_reached": ("user", "playlists:read"),
     "blend.recap_ready": ("user", "playlists:read"),
+    # Phase 43 (Sonara Insights, services/insights/registry.py EVENTS): about one person's own listening and reports;
+    # payloads carry ids, counts, codes and days only (never names or listening times). A finding about the whole
+    # library goes to who may manage the server.
+    "insights.milestone_reached": ("user", "statistics:read"),
+    "insights.streak_reached": ("user", "statistics:read"),
+    "insights.favorite_artist_changed": ("user", "statistics:read"),
+    "insights.genre_discovered": ("user", "statistics:read"),
+    "insights.report_ready": ("user", "statistics:read"),
+    "insights.report_failed": ("user", "statistics:read"),
+    "insights.export_ready": ("user", "statistics:read"),
+    "insights.completeness_dropped": ("system", "events:subscribe"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",

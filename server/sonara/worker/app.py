@@ -28,6 +28,7 @@ logger = logging.getLogger("sonara.worker")
 # (services/vault).
 # "timemachine": Sonara Time Machine rollup builds and analysis jobs, batched and checkpointed (services/timemachine).
 # "blend": Sonara Blend profiles, compatibility, playlists and recaps, batched and checkpointed (services/blend).
+# "insights": Sonara Insights reports, exports, large queries and counts of the library (services/insights).
 QUEUES = (
     "interactive",
     "default",
@@ -38,6 +39,7 @@ QUEUES = (
     "vault",
     "timemachine",
     "blend",
+    "insights",
 )
 
 
@@ -56,6 +58,7 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_vault",
             "sonara.worker.tasks_timemachine",
             "sonara.worker.tasks_blend",
+            "sonara.worker.tasks_insights",
         ],
     )
     app.conf.update(
@@ -69,6 +72,7 @@ def create_celery() -> Celery:
             "vault.*": {"queue": "vault"},
             "timemachine.*": {"queue": "timemachine"},
             "blend.*": {"queue": "blend"},
+            "insights.*": {"queue": "insights"},
         },
         task_ignore_result=True,
         task_acks_late=True,

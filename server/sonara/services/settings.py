@@ -1613,7 +1613,9 @@ class InsightsSettings(_Group):
     and a public page of chosen statistics, links valid at most ``link_max_days``. ``meter_local_streams``: count the
     bytes of every stream, also on servers without remote storage. ``diagnostics``: players report start-up time,
     stalls and errors, stored per day without the person or the track. ``record_offers``: remember which recommendations
-    were offered, shown and chosen. Rollups follow new plays every ``aggregation_interval_min``."""
+    were offered, shown and chosen. Rollups follow new plays every ``aggregation_interval_min``. ``digest_frequency``:
+    people who turned on notifications about achievements get them as one daily or weekly summary by default ("off": at
+    once)."""
 
     enabled: bool = True
     play_min_seconds: int = Field(default=30, ge=1, le=600)
@@ -1631,7 +1633,15 @@ class InsightsSettings(_Group):
     diagnostics: bool = True
     record_offers: bool = True
     aggregation_interval_min: int = Field(default=60, ge=15, le=1440)
+    digest_frequency: Literal["off", "daily", "weekly"] = "off"
     retention: InsightsRetention = Field(default_factory=InsightsRetention)
+
+
+class InsightsThresholds(_Group):
+    """What a play had to be before the thresholds were changed (internal; ``services/insights/methodology.py``):
+    ``{"until": day, "play_min_seconds", "play_min_percent", "complete_percent"}``, the latest last."""
+
+    before: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class VaultSettings(_Group):
@@ -1815,6 +1825,7 @@ _INTERNAL_GROUPS: dict[str, type[_Group]] = {
     "instance": InstanceState,
     "vault_recovery": VaultRecoveryState,
     "vault_bootstrap": VaultBootstrapState,
+    "insights_thresholds": InsightsThresholds,
 }
 
 

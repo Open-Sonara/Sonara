@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import importlib
 import json
 import logging
 import secrets
@@ -77,6 +78,26 @@ EVENT_PERMISSIONS.update(
     {event: ("collections.use",) for event, (scope, _) in HOOK_EVENTS.items()
      if event.startswith("watch.") and scope == "system"}
 )  # fmt: skip
+# Features that want to know about another feature's event, in the same transaction, whether or not anybody subscribed:
+# event type → "module:function" taking (db, event_type, payload, user_id). Quick, and never in the way: one that fails is
+# logged and undone. Phase 43: Insights tells open pages about the limits the storage features watch.
+OBSERVERS: dict[str, str] = dict.fromkeys(
+    ("storage.threshold_reached", "storage.cache_threshold_reached", "storage.bandwidth_threshold_reached",
+     "storage.request_threshold_reached", "storage.budget_threshold_reached"),
+    "sonara.services.insights.events:forward",
+)  # fmt: skip
+
+
+def _tell_observer(db: Session, event_type: str, payload: dict[str, Any], user_id: uuid.UUID | None) -> None:
+    target = OBSERVERS.get(event_type)
+    if target is None:
+        return
+    module, _, name = target.partition(":")
+    try:
+        with db.begin_nested():
+            getattr(importlib.import_module(module), name)(db, event_type, payload, user_id)
+    except Exception:
+        logger.warning("an observer of a hook event failed", extra={"event": event_type}, exc_info=True)
 
 
 def person_permissions(event_type: str) -> tuple[str, ...]:
@@ -216,6 +237,7 @@ def emit(db: Session, event_type: str, payload: dict[str, Any], *, user_id: uuid
         payload = {**payload, "migration": migration.marker()}
         held_before = migration.suppressed.get(event_type, 0) + migration.deferred.get(event_type, 0)
     intake.record(db, event_type, payload, user_id)
+    _tell_observer(db, event_type, payload, user_id)
     try:
         if event_type not in _subscribed_types(db):
             return 0

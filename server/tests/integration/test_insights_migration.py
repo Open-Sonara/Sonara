@@ -62,7 +62,10 @@ def test_down_and_up_again_with_insights_in_use(at_head: None) -> None:
         def run(sql: str, **params: object) -> None:
             conn.execute(text(sql), params)
 
-        run("INSERT INTO users (id, username, display_name, password_hash) VALUES (:u, 'fan', 'Fan', 'x')", u=user)
+        run(
+            "INSERT INTO users (id, username, display_name, password_hash) VALUES (:u, 'fan', 'Fan', 'x')",
+            u=user,
+        )
         run("INSERT INTO insights_dashboards (id, user_id, name, is_default) VALUES (:d, :u, 'Mine', true)",
             d=uuid.uuid4(), u=user)  # fmt: skip
         run("INSERT INTO insights_reports (id, user_id, name) VALUES (:r, :u, 'Monthly')", r=report, u=user)

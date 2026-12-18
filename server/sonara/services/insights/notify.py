@@ -1,0 +1,168 @@
+"""Insights notifications (category ``insights``, decisions §16): the category's rules for ``notifications.notify``
+(``notifications.CATEGORY_HOOKS``), the texts, and what is told when.
+
+A notification's ``data`` is ``{"event": kind, …}`` with ids and codes (never ``kind``: the website routes that to Sonara
+Flow). ``event`` is one of ``registry.NOTIFICATION_KINDS``, or ``digest``.
+
+**Texts** name no music, no report and no number about listening: they can reach Discord, webhooks and modules. What it
+is about is behind the link, where the person's permissions apply.
+
+**Who gets one** (:func:`wanted`): Insights is on, for the server and for the person; achievements only for who turned
+their notifications on.
+
+**Once.** :func:`send` claims ``(kind, subject)`` in the ledger, so a job that runs twice tells people once.
+
+**Digest.** Only achievements can wait for one (setting ``digest_frequency``, or the person's choice); reports and files
+somebody waits for are told at once. What waits is a ledger row of kind ``held``; the step ``notify.digest`` tells
+about all of it a day or a week after the first. During the person's quiet hours Sonara itself shows a notification
+at once, webhooks and modules get it afterwards.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from sonara.core.timeutil import utcnow
+from sonara.models import InsightsLedgerEntry
+from sonara.services import notifications
+from sonara.services.insights import config, events, ledger, preferences, registry, signals, tick
+from sonara.services.timemachine import preferences as timemachine_preferences
+from sonara.services.timemachine.notify import quiet_at
+
+CATEGORY = "insights"
+DIGEST = "digest"  # ``data.event`` of a digest
+DIGEST_KINDS = frozenset({"achievement"})
+PERIODS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
+SLACK = timedelta(minutes=10)  # the step runs hourly: don't make a day 25 hours long for a few minutes
+PER_STEP = 500
+NOTICE, HELD = "notice:", "held"
+
+TEXTS: dict[str, tuple[str, str]] = {
+    "report_ready": ("Your report is ready", "Open it in Insights."),
+    "report_shared": ("A report you get is ready", "Open it in Insights."),
+    "report_incomplete": (
+        "Your report is ready",
+        "A part of it couldn't be made. Open it in Insights to see which.",
+    ),
+    "report_failed": ("A report couldn't be made", "Open Insights to see why and to make it again."),
+    "export_ready": ("Your file is ready", "Download it in Insights. It is deleted after a few days."),
+    "export_failed": ("Your file couldn't be made", "Open Insights to see why and to try again."),
+    "achievement": ("You reached an achievement", "Open Insights to see which."),
+}
+
+__all__ = ["CATEGORY", "DIGEST_KINDS", "defer_outbound", "send", "summarizes", "wanted"]
+
+
+# --- the category's rules (notifications.CATEGORY_HOOKS) ------------------------------------------------------------
+
+
+def wanted(db: Session, user_id: uuid.UUID, data: dict[str, Any] | None) -> bool:
+    """Whether the person gets this notification (see the module)."""
+    kind = str((data or {}).get("event") or "")
+    if kind not in registry.NOTIFICATION_KINDS or not config.enabled(db):
+        return False
+    prefs = preferences.get(db, user_id)
+    if kind == "achievement":
+        return prefs.enabled and prefs.achievements and prefs.achievement_notifications
+    return prefs.enabled
+
+
+def summarizes(data: dict[str, Any] | None) -> bool:
+    """Whether the digest counts it (only then may it wait for the digest)."""
+    return str((data or {}).get("event") or "") in DIGEST_KINDS
+
+
+def defer_outbound(db: Session, user_id: uuid.UUID, data: dict[str, Any] | None) -> bool:
+    """Whether webhooks and modules wait: during the person's quiet hours for Insights."""
+    local = utcnow().astimezone(timemachine_preferences.zone(db, user_id)).time()
+    return quiet_at(preferences.get(db, user_id).quiet_hours, local)
+
+
+# --- telling ----------------------------------------------------------------------------------------------------------
+
+
+def send(
+    db: Session,
+    user_id: uuid.UUID,
+    kind: str,
+    *,
+    subject: object,
+    text: str | None = None,
+    group: str | None = None,
+    **data: Any,
+) -> bool:
+    """Tell somebody once about ``subject`` (an id). ``text``: the key in :data:`TEXTS` (default: the kind's own).
+    ``data``: ids and codes. Returns whether it was sent or waits for a digest."""
+    if kind not in registry.NOTIFICATION_KINDS:
+        raise ValueError(f"unknown Insights notification {kind!r}")
+    body = events.clean({"event": kind, **data})
+    if not wanted(db, user_id, body) or not ledger.once(db, user_id, NOTICE + kind, subject):
+        return False
+    if kind in DIGEST_KINDS and notifications.frequency(db, user_id, CATEGORY) != "instant":
+        return ledger.once(db, user_id, HELD, f"{kind}:{subject}")
+    title, words = TEXTS[text or kind]
+    row = notifications.notify(
+        db, user_id, CATEGORY, title, words, data=body, group_key=f"insights:{group or f'{kind}:{subject}'}",
+        instant=True,
+    )  # fmt: skip
+    return row is not None
+
+
+@signals.on("report_finished", "report_failed", "export_finished", "export_failed", "milestone", order=600)
+def _tell(db: Session, user_id: uuid.UUID | None, data: Any) -> None:
+    if user_id is None:
+        return
+    match data:
+        case signals.ReportFinished():
+            if data.notify:
+                text = "report_shared" if data.recipient else "report_incomplete" if data.warnings else None
+                send(db, user_id, "report_ready", subject=data.run_id, text=text, run_id=data.run_id,
+                     report_id=data.report_id, group=f"report:{data.report_id or data.run_id}")  # fmt: skip
+        case signals.ReportFailed():
+            if data.notify:
+                send(db, user_id, "report_failed", subject=data.run_id, run_id=data.run_id,
+                     report_id=data.report_id, code=data.code,
+                     group=f"report:{data.report_id or data.run_id}")  # fmt: skip
+        case signals.ExportFinished() | signals.ExportFailed():
+            if data.notify:
+                failed = isinstance(data, signals.ExportFailed)
+                send(db, user_id, "export_ready", subject=data.export_id, export_id=data.export_id,
+                     text="export_failed" if failed else None,
+                     status="failed" if failed else "ready")  # fmt: skip
+        case signals.Milestone():
+            if data.announce:
+                send(db, user_id, "achievement", subject=data.achievement_id, achievement_id=data.achievement_id,
+                     key=data.key, group="achievements")  # fmt: skip
+
+
+@tick.step("notify.digest", every=timedelta(hours=1), order=700)
+def _digest(db: Session, now: datetime) -> int:
+    """Tell people about the achievements that waited for their digest."""
+    waiting = db.execute(
+        select(InsightsLedgerEntry.user_id, func.count(), func.min(InsightsLedgerEntry.created_at))
+        .where(InsightsLedgerEntry.kind == HELD, InsightsLedgerEntry.user_id.is_not(None))
+        .group_by(InsightsLedgerEntry.user_id)
+        .order_by(func.min(InsightsLedgerEntry.created_at))
+        .limit(PER_STEP)
+    ).all()
+    sent = 0
+    for user_id, count, first in waiting:
+        assert user_id is not None
+        period = PERIODS.get(notifications.frequency(db, user_id, CATEGORY), timedelta(0))
+        if first + period > now + SLACK:
+            continue
+        ledger.forget(db, user_id, HELD)
+        if not wanted(db, user_id, {"event": "achievement"}):  # turned off since
+            continue
+        title = "You reached an achievement" if count == 1 else f"You reached {count} achievements"
+        row = notifications.notify(
+            db, user_id, CATEGORY, title, "Open Insights to see which.", data={"event": DIGEST, "count": int(count)},
+            group_key="insights:achievements", digest=True,
+        )  # fmt: skip
+        sent += row is not None
+    return sent

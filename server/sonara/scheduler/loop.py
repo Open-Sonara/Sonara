@@ -18,6 +18,7 @@ from sonara.services.collections import jobs as collection_jobs
 from sonara.services.compilations import service as compilations
 from sonara.services.health import SCHEDULER_HEARTBEAT_KEY, write_heartbeat
 from sonara.services.imports import service as import_service
+from sonara.services.insights import jobs as insights_jobs
 from sonara.services.library import scanner
 from sonara.services.migrate import engine as migrate_engine
 from sonara.services.quality import jobs as quality_jobs
@@ -74,6 +75,7 @@ class Scheduler:
                 vault_jobs.reconcile(db)  # Phase 40: Sonara Vault jobs (cheap when there are none)
                 timemachine_jobs.reconcile(db)  # Phase 41: Time Machine jobs (cheap when there are none)
                 blend_jobs.reconcile(db)  # Phase 42: Blend jobs (cheap when there are none)
+                insights_jobs.reconcile(db)  # Phase 43: Insights jobs (cheap when there are none)
                 # Phase 40: Vault policies without a recent successful backup (at most once a minute; one query)
                 vault_schedule.check_overdue(db)
                 compilations.reconcile(db)  # splits into tracks whose worker stopped (cheap when none)

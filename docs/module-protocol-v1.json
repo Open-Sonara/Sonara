@@ -921,6 +921,38 @@
     "blend.recap_ready": {
       "scope": "user",
       "needs": "playlists:read"
+    },
+    "insights.milestone_reached": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.streak_reached": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.favorite_artist_changed": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.genre_discovered": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.report_ready": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.report_failed": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.export_ready": {
+      "scope": "user",
+      "needs": "statistics:read"
+    },
+    "insights.completeness_dropped": {
+      "scope": "system",
+      "needs": "events:subscribe"
     }
   },
   "capabilities": {
@@ -1412,7 +1444,8 @@
       "migration": "session",
       "vault": "session",
       "timemachine": "session",
-      "blend": "session"
+      "blend": "session",
+      "insights": "session"
     },
     "module_channels": {
       "playback": "playback:read",

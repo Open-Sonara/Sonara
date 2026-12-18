@@ -75,16 +75,12 @@ def _false() -> Any:
 
 def _user(*, primary_key: bool = False) -> Any:
     """Whose it is: goes with their account."""
-    return mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, primary_key=primary_key
-    )
+    return mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, primary_key=primary_key)
 
 
 def _permissions() -> Any:
     """The permissions someone needs to open the row's content (empty: it's only the owner's own listening)."""
-    return mapped_column(
-        ARRAY(String(64)), nullable=False, server_default=text("'{}'::character varying[]")
-    )
+    return mapped_column(ARRAY(String(64)), nullable=False, server_default=text("'{}'::character varying[]"))
 
 
 # --- what people set up ---------------------------------------------------------------------------------------------
