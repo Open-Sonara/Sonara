@@ -83,7 +83,8 @@ function SuggestionCard({ blend, suggestion: s, rule, byVote }: { blend: BlendDe
   const [anonymous, setAnonymous] = useState(rule?.anonymous.always ?? false);
   const open = s.status === "pending";
   const closed = isClosed(blend);
-  const voting = byVote && s.by_vote;
+  // Voted on here: an open one gets votes; a decided one shows them when the votes decided it (`by_vote`)
+  const voting = byVote && (open || s.by_vote);
   const you = s.votes.you;
   const after = (message: string) => {
     toast.success(message);

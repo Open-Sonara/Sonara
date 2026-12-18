@@ -143,6 +143,7 @@ export interface Suggestion {
   decided_at: ISODateTime | null;
   /** Only for approved ones: a rejection never says who. */
   decided_by: By;
+  /** It was decided by the votes (approved or rejected without anyone deciding); false while it's open. */
   by_vote: boolean;
   votes: Ballot;
   can_decide: boolean;

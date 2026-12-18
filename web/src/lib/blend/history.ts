@@ -213,7 +213,8 @@ export interface SavedSnapshotPlaylist {
   added: number;
   substituted: number;
   unmatched: number;
-  skipped: { title: string; artist: string; reason: string }[];
+  /** References the library doesn't have (their names as the snapshot kept them, null when it had none). */
+  skipped: { title: string | null; artist: string | null; reason: string }[];
   hidden: number;
 }
 

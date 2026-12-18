@@ -57,7 +57,7 @@ const suggestion = (over: Partial<Suggestion> = {}): Suggestion => ({
   closes_at: "2026-12-24T10:00:00Z",
   decided_at: null,
   decided_by: null,
-  by_vote: true,
+  by_vote: false, // only a decided one was decided by the votes
   votes: ballot(),
   can_decide: false,
   can_withdraw: false,

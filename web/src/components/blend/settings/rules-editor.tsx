@@ -120,7 +120,7 @@ export function EssentialRules({ settings, onChange, options, errors = {}, disab
           thumbProps={{ "aria-labelledby": familiarId, "aria-valuetext": `${r.familiarity}% music someone knows` }}
         />
         <p className="text-xs text-muted-foreground">
-          {r.familiarity >= 95 ? "Only music someone here knows." : r.familiarity <= 5 ? "Only music nobody here knows yet." : `About ${r.familiarity}% music someone here knows, the rest new to everyone.`}
+          {r.familiarity >= 95 ? "Only music someone here knows." : r.familiarity <= 5 ? "Only music nobody here knows yet." : `About ${r.familiarity}% music someone here knows, the rest new to everyone.`} It holds for each person’s part of the playlist, where there is enough.
         </p>
         {errors["settings.rules.familiarity"] && <p className="text-[0.8rem] text-destructive">{errors["settings.rules.familiarity"]}</p>}
       </div>

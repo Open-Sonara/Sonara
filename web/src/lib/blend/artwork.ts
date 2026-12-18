@@ -35,7 +35,8 @@ export interface ArtworkDesign {
   name: string;
   description: string;
   template_id: string | null;
-  content: Record<string, unknown>;
+  /** The portable design; null when a newer Sonara wrote it and this one can't read it. */
+  content: Record<string, unknown> | null;
   created_at: ISODateTime;
 }
 
