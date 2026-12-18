@@ -39,6 +39,8 @@ const FIELDS = [
   f("favorite", "bool", ["eq"], { label: "Liked" }),
   f("title", "text", ["eq", "contains"], { label: "Title" }),
   f("key", "key", ["eq", "ne", "empty"], { label: "Musical key" }),
+  f("plays_in_period", "number", ["eq", "gt", "lt"], { label: "Plays in a period", personal: true, period: "needed" }),
+  f("skip_rate", "number", ["gt", "lt", "empty", "not_empty"], { label: "Skip rate", personal: true, unit: "%", period: "possible" }),
 ];
 
 const TREE: RuleGroup = {
@@ -56,6 +58,40 @@ describe("rule tree conversion", () => {
     const withEmpty = fromApi({ match: "any", rules: [{ field: "genre", op: "empty", value: "x" }, { field: "year", op: "gt", value: 1, value2: 9 }] });
     expect(toApi(withEmpty)).toEqual({ match: "any", rules: [{ field: "genre", op: "empty" }, { field: "year", op: "gt", value: 1 }] });
     expect(countConditions(editor)).toBe(3);
+  });
+});
+
+describe("the period of a condition", () => {
+  const [plays, skips] = FIELDS.slice(-2);
+
+  it("is sent as it was chosen, and only where there is one", () => {
+    const tree: RuleGroup = {
+      match: "all",
+      rules: [
+        { field: "plays_in_period", op: "gt", value: 0, period: { preset: "last_30" } },
+        { field: "skip_rate", op: "empty", period: { from: "2026-01-01", to: "2026-03-31" } },
+        { field: "skip_rate", op: "gt", value: 50 },
+      ],
+    };
+    expect(toApi(fromApi(tree))).toEqual(tree);
+  });
+
+  it("starts with this year where one is needed, and goes with a field that has none", () => {
+    expect(newCondition(plays).period).toEqual({ preset: "year" });
+    expect(newCondition(skips).period).toBeNull();
+    const month = { ...newCondition(plays), op: "gt", value: 3, period: { preset: "month" } };
+    expect(changeField(month, skips)).toMatchObject({ field: "skip_rate", period: { preset: "month" } });
+    expect(changeField(month, FIELDS[1]).period).toBeNull();
+    expect(changeField(newCondition(skips), plays).period).toEqual({ preset: "year" });
+  });
+
+  it("is told in the summary", () => {
+    const said = (rule: RuleGroup["rules"][number]) => ruleSummary({ match: "all", rules: [rule] }, FIELDS);
+    expect(said({ field: "plays_in_period", op: "gt", value: 3, period: { preset: "year" } })).toBe("Plays greater than 3 (this year)");
+    expect(said({ field: "skip_rate", op: "gt", value: 50 })).toBe("Skip rate greater than 50%");
+    expect(said({ field: "skip_rate", op: "empty", period: { preset: "last_90" } })).toBe("Skip rate is unknown (last 90 days)");
+    expect(said({ field: "plays_in_period", op: "eq", value: 0, period: { from: "2026-06-01", to: "2026-08-31" } })).toMatch(/^Plays is 0 \(.*2026 to .*2026\)$/);
+    expect(orderSummary({ sort: "plays_in_period", sort_direction: "desc", limit_tracks: 100 })).toBe("By plays in the rules’ period, descending, up to 100 tracks");
   });
 });
 
@@ -98,7 +134,7 @@ describe("rule reducer", () => {
 
   it("keeps or resets operators and values when the field or operator changes", () => {
     const c = { ...newCondition(FIELDS[1]), op: "gt", value: 1999 };
-    expect(changeField(c, FIELDS[2])).toEqual({ field: "energy", op: "gt", value: null, value2: null });
+    expect(changeField(c, FIELDS[2])).toEqual({ field: "energy", op: "gt", value: null, value2: null, period: null });
     expect(changeField(c, FIELDS[0])).toMatchObject({ op: "eq" });
     const date = { ...newCondition(FIELDS[5]), value: 30 };
     expect(changeOp(date, FIELDS[5], "before")).toMatchObject({ op: "before", value: "" });

@@ -1,6 +1,7 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
+import { INSIGHTS_HOME, insightsPageBuilt } from "@/lib/insights/nav";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork", "insights_dashboard", "insights_report", "insights_card"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -14,6 +15,9 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   migration_plan: "Migration plan",
   backup_policy: "Backup policy",
   blend_artwork: "Blend cover",
+  insights_dashboard: "Insights dashboard",
+  insights_report: "Insights report",
+  insights_card: "Statistics card",
 };
 
 /** Plural headings for the kind filter. */
@@ -30,6 +34,9 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "migration_plan", label: "Migration plans" },
   { value: "backup_policy", label: "Backup policies" },
   { value: "blend_artwork", label: "Blend covers" },
+  { value: "insights_dashboard", label: "Insights dashboards" },
+  { value: "insights_report", label: "Insights reports" },
+  { value: "insights_card", label: "Statistics cards" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -49,6 +56,9 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   migration_plan: "migration.use",
   backup_policy: "vault.manage",
   blend_artwork: "blend.use",
+  insights_dashboard: "insights.use",
+  insights_report: "insights.use",
+  insights_card: "insights.use",
 };
 
 /** What applying a template of this kind creates. */
@@ -64,6 +74,9 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   migration_plan: "Applying creates a draft migration plan in the Migration center. Nothing is imported: you choose the source, preview and approve it first.",
   backup_policy: "Applying adds the backup policy to Sonara Vault, switched off and without destinations or libraries. Nothing is backed up until you choose where it backs up and turn it on.",
   blend_artwork: "Applying keeps the design with your Blend cover designs. No cover changes until you choose it in one of your Blends.",
+  insights_dashboard: "Applying adds the dashboard to yours. It shows your own numbers; what it names that isn’t in your library is listed on it.",
+  insights_report: "Applying adds the report to yours, switched off. Nothing is made until you turn it on or run it.",
+  insights_card: "Applying keeps the design with your statistics card designs. Nothing is drawn or shared until you make a card with it.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -159,6 +172,36 @@ export function describeBlendCover(content: Record<string, unknown>): { label: s
   ];
 }
 
+/** A dashboard's or report's file (Phase 43, `services/insights/portable.py`) in words. */
+export function describeInsightsFile(content: Record<string, unknown>): { label: string; value: string }[] {
+  const config = record(content.config);
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
+  const sections = list(config.sections);
+  const widgets = [...sections.flatMap((s) => list(s.widgets)), ...list(config.widgets)];
+  const named = (rows: Record<string, unknown>[], key: string) => [...new Set(rows.map((r) => String(r[key] ?? "").trim()).filter(Boolean))];
+  const titles = named(widgets, "title");
+  const music = named(Object.values(record(content.entities)).map(record), "name");
+  const mode = String(record(content.schedule).mode ?? "");
+  const rest = widgets.length - titles.length;
+  return [
+    ...(content.description ? [{ label: "Description", value: String(content.description) }] : []),
+    { label: "Widgets", value: titles.length ? [...titles, ...(rest > 0 ? [`${rest} more`] : [])].join(", ") : String(widgets.length) },
+    ...(named(sections, "title").length ? [{ label: "Sections", value: named(sections, "title").join(", ") }] : []),
+    ...(music.length ? [{ label: "About", value: music.join(", ") }] : []),
+    ...(content.kind === "report" ? [{ label: "Suggested schedule", value: SCHEDULE_LABELS[mode] ?? (mode ? "Its own times" : "None") }] : []),
+  ];
+}
+
+const SCHEDULE_LABELS: Record<string, string> = { daily: "Every day", weekly: "Every week", monthly: "Every month", quarterly: "Every quarter", yearly: "Every year" };
+
+/** A statistics card design (Phase 43, `services/insights/render/cards.py`) in words. */
+export function describeCard(content: Record<string, unknown>): { label: string; value: string }[] {
+  return [
+    { label: "Name", value: String(content.name ?? "") || "—" },
+    ...(content.description ? [{ label: "Description", value: String(content.description) }] : []),
+  ];
+}
+
 /** Where to find what applying created, and how to say it. */
 export function appliedLink(result: TemplateApplyResult): { href: string; label: string; message: string } {
   const name = result.name ? `“${result.name}”` : "it";
@@ -193,7 +236,25 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
       return { href: "/vault/policies", label: "Open Vault policies", message: `Added the backup policy ${name}, switched off. Choose its destinations and review it before you turn it on.` };
     case "blend_artwork":
       return { href: "/blends", label: "Open your Blends", message: `Added the cover design ${name}. Choose it in the settings of one of your Blends.` };
+    case "insights_dashboard":
+      return insightsLink("dashboards", result.dashboard_id, "Open the dashboard", `Added the dashboard ${name}.${unmatched(result)}`);
+    case "insights_report":
+      return insightsLink("reports", result.report_id, "Open the report", `Added the report ${name}, switched off. Run it, or turn its schedule on.${unmatched(result)}`);
+    case "insights_card":
+      return { href: INSIGHTS_HOME, label: "Open Insights", message: `Added the card design ${name}. Choose it when you make a statistics card.` };
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }
+}
+
+/** A link into Insights, or to its start while that page isn't there. */
+function insightsLink(page: "dashboards" | "reports", id: string | undefined, label: string, message: string): { href: string; label: string; message: string } {
+  if (!insightsPageBuilt(page)) return { href: INSIGHTS_HOME, label: "Open Insights", message };
+  return { href: id ? `/insights/${page}/${id}` : `/insights/${page}`, label, message };
+}
+
+function unmatched(result: TemplateApplyResult): string {
+  const review = record(result.review);
+  const names = [...new Set((Array.isArray(review.unmatched) ? review.unmatched : []).map((u) => String(record(u).name ?? "")).filter(Boolean))];
+  return names.length ? ` Not in your library: ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}.` : "";
 }

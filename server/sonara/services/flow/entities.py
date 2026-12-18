@@ -20,7 +20,7 @@ kinds and their keys:
 
 * ``track`` (``track_id``): id, title, artist, artists, album, album_id, genres, genre, duration (s), year /
   release_year, track_number, disc_number, explicit, composer, isrc, musicbrainz_recording_id, added_at,
-  version_tags, available / exists_locally, library {id, name}, library_root_id, codec, bitrate (kbps),
+  version_tags, label (its album's record label), available / exists_locally, library {id, name}, library_root_id, codec, bitrate (kbps),
   sample_rate (Hz), bit_depth, file_size (bytes), lossless; lazily: audio_quality (:func:`audio_quality`), bpm,
   key ("A minor"), camelot, energy, danceability, moods, activities, languages, tags, version_types, subgenres,
   genre_family, is_version, original_exists, original_track_id, composition_id (its song: the composition it has a
@@ -31,8 +31,9 @@ kinds and their keys:
   otherwise its track numbers against the tagged track count), collection_ids (the collections it belongs to that the
   owner can see; Phase 35),
   playlist_ids, missing_metadata, fingerprint_confidence, metadata_confidence (0-100), and the owner's listening:
-  play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist. For system workflows the
-  listening values are server totals (rating: the average; favorite: liked by anyone). Sonara Storage, lazily:
+  play_count, skip_count, last_played, listened_time (s), favorite, rating, top_artist; skip_rate and completion_rate
+  (0-100) and first_played (a day) as Sonara Insights counts them (Phase 43). For system workflows the
+  listening values are server totals (rating: the average; favorite: liked by anyone; those three: None). Sonara Storage, lazily:
   storage_locations (ids of the locations holding a present copy of the track's file), cached (a ready copy in
   the local cache), has_verified_replica (a stored copy elsewhere whose last check passed), has_cloud_replica (a
   stored copy on a remote location; Phase 34), has_optimized_variant (a current streaming variant; None on servers
@@ -104,6 +105,14 @@ kinds and their keys:
   discovery_status, suggestion_status; lazily: participants (who may vote), likes, dislikes, all_liked, state (of the
   vote: none, open, approved, rejected or vetoed), in_playlist, missing_recording_id, quality_compliance. Counts only:
   never who (``services/blend/flow.py``).
+* ``genre`` (``genre_id``): id, name, family (its parent genre, or itself).
+* ``previous_artist`` (``previous_artist_id``): an event's other artist, with the keys of ``artist``.
+* ``report`` (``run_id``; Sonara Insights, Phase 43): a report that was made, when its viewer may open it; system
+  workflows only see those about the server, shared ones none — id, report_id, title, scope, status, warnings (parts that couldn't be
+  counted), from, to, currency, url, finished_at, and the totals of every widget as ``report.<widget>.<metric>`` (also
+  ``_before``, ``_change``, ``_percent``, ``rows`` and ``currency``; the same under ``widgets``). Also behind a step that
+  made one: ``nodes.<step>.report`` (``outputs``). Its numbers are never stored with a workflow's run unless a step
+  writes them somewhere (``services/insights/flow.py``).
 
 Secrets are never part of an entity: no tokens, passwords, webhook addresses or email addresses.
 """
@@ -171,6 +180,8 @@ class EntityKind:
     label: str
     together: tuple[str, ...] = ()  # payload keys that name one together, when none of ``keys`` is there
     from_data: DataLoader | None = None
+    outputs: bool = False  # also resolved from a step's output (``nodes.<step>.report`` from its ``run_id``)
+    private: bool = False  # nothing in a shared workflow: people who may edit it would read the owner's
 
 
 ENTITIES: dict[str, EntityKind] = {}
@@ -179,14 +190,17 @@ KEYS: dict[str, str] = {}
 
 
 def entity(kind: str, *, keys: tuple[str, ...] = (), label: str | None = None, together: tuple[str, ...] = (),
-           from_data: DataLoader | None = None) -> Callable[[Loader], Loader]:  # fmt: skip
+           from_data: DataLoader | None = None, outputs: bool = False,
+           private: bool = False) -> Callable[[Loader], Loader]:  # fmt: skip
     """Register a loader for ``kind``; ``keys`` are the payload keys holding its id (default ``<kind>_id``).
-    ``together`` and ``from_data``: payload keys that name one only together, and the loader that reads them."""
+    ``together`` and ``from_data``: payload keys that name one only together, and the loader that reads them.
+    ``outputs``: the steps of a workflow can have one too (``nodes.<step>.<kind>``). ``private``: not in shared
+    workflows."""
 
     def decorator(loader: Loader) -> Loader:
         names = keys or (f"{kind}_id",)
         ENTITIES[kind] = EntityKind(kind, loader, names, label or kind.replace("_", " ").capitalize(), together,
-                                    from_data)  # fmt: skip
+                                    from_data, outputs, private)  # fmt: skip
         for key in names:
             KEYS[key] = kind
         return loader
@@ -214,17 +228,19 @@ def as_uuid(value: Any) -> uuid.UUID | None:
 
 
 class Entities:
-    """Per-execution cache of resolved entities, seen by ``viewer``."""
+    """Per-execution cache of resolved entities, seen by ``viewer``. ``shared``: for a workflow other people take part
+    in, which get no ``private`` ones."""
 
-    def __init__(self, db: Session, viewer: User | None) -> None:
+    def __init__(self, db: Session, viewer: User | None, *, shared: bool = False) -> None:
         self.db = db
         self.viewer = viewer
+        self.shared = shared
         self._cache: dict[tuple[str, Any], dict[str, Any] | None] = {}
 
     def get(self, kind: str, entity_id: Any) -> dict[str, Any] | None:
         spec = ENTITIES.get(kind)
         key = as_uuid(entity_id)
-        if spec is None or key is None:
+        if spec is None or key is None or (spec.private and self.shared):
             return None
         cache_key = (kind, key)
         if cache_key not in self._cache:
@@ -302,6 +318,27 @@ class LazyDict(dict[str, Any]):
 
     def __repr__(self) -> str:
         return f"LazyDict({dict.__repr__(self)}, pending={sorted(self._pending)})"
+
+
+class StepOutput(dict[str, Any]):
+    """What a step put out. Asking it for an entity that steps can have (``EntityKind.outputs``) loads the one its ids
+    name; looking at the whole output shows what was stored, so nothing is loaded and kept by the way."""
+
+    __slots__ = ("_entities",)
+
+    def __init__(self, output: Mapping[str, Any], entities: Entities) -> None:
+        super().__init__(output)
+        self._entities = entities
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in self:
+            return dict.get(self, key, default)
+        spec = ENTITIES.get(key)
+        if spec is None or not spec.outputs:
+            return default
+        named = next((value for name in spec.keys if (value := dict.get(self, name))), None)
+        found = self._entities.get(key, named) if named else None
+        return default if found is None else found
 
 
 def _once(compute: Callable[[], Any]) -> Callable[[], Any]:
@@ -452,6 +489,7 @@ def _track(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, A
         if track.musicbrainz_recording_id
         else None,
         "added_at": track.added_at.isoformat() if track.added_at else None,
+        "label": (album.label or None) if album else None,
         "codec": audio.codec if audio else None,
         "bitrate": audio.bitrate_kbps if audio else None,
         "sample_rate": audio.sample_rate_hz if audio else None,
@@ -505,6 +543,7 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
     versions = _once(lambda: _version_info(db, track))
     relations = _once(lambda: _relations(db, track))
     stats = _once(lambda: _listening(db, tid, viewer))
+    outcomes = _once(lambda: _outcomes(db, tid, viewer))
 
     def genre_family() -> list[str]:
         tree = _genre_tree(db)
@@ -566,6 +605,9 @@ def _track_lazy(db: Session, track: Track, audio: AudioFile | None, genre_ids: l
         "skip_count": lambda: stats()["skip_count"],
         "last_played": lambda: stats()["last_played"],
         "listened_time": lambda: stats()["listened_time"],
+        "skip_rate": lambda: outcomes()["skip_rate"],
+        "completion_rate": lambda: outcomes()["completion_rate"],
+        "first_played": lambda: outcomes()["first_played"],
         "favorite": lambda: _favorite(db, "track", tid, viewer),
         "rating": lambda: _rating(db, tid, viewer),
         "top_artist": lambda: _top_artist(db, track, viewer),
@@ -803,6 +845,27 @@ def _listening(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[st
     plays, skips, listened_ms, last = db.execute(query).one()
     return {"play_count": int(plays), "skip_count": int(skips), "listened_time": round(int(listened_ms) / 1000),
             "last_played": _iso(last)}  # fmt: skip
+
+
+def _outcomes(db: Session, track_id: uuid.UUID, viewer: User | None) -> dict[str, Any]:
+    """What became of the owner's plays of a track, as Sonara Insights counts it: None where nothing is known. System
+    workflows have no history to ask."""
+    from sonara.services.timemachine import history
+
+    out: dict[str, Any] = dict.fromkeys(("skip_rate", "completion_rate", "first_played"))
+    if viewer is None:
+        return out
+    scope, key = history.statistics_scope(db, viewer), f"t:{track_id}"
+    row = history.recording_totals(db, scope, [key]).get(key)
+    if row is None:
+        return out
+    if row.known_outcome:
+        out["skip_rate"] = round(100 * row.skipped / row.known_outcome, 1)
+    if row.known_plays:
+        out["completion_rate"] = round(100 * row.completed / row.known_plays, 1)
+    first = history.first_days(db, scope, [key]).get(key)
+    out["first_played"] = first.isoformat() if first is not None else None
+    return out
 
 
 def _favorite(db: Session, entity_type: str, entity_id: uuid.UUID, viewer: User | None) -> bool:
@@ -1258,3 +1321,23 @@ def _blend_track(db: Session, row_id: uuid.UUID, viewer: User | None) -> dict[st
     from sonara.services.blend import flow as blend_flow
 
     return blend_flow.track_values(db, row_id, viewer)
+
+
+@entity("genre", keys=("genre_id",))
+def _genre(db: Session, genre_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    from sonara.services.insights import flow as insights_flow
+
+    return insights_flow.genre_values(db, genre_id)
+
+
+@entity("previous_artist", keys=("previous_artist_id",), label="Previous artist")
+def _previous_artist(db: Session, artist_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    return _artist(db, artist_id, viewer)
+
+
+@entity("report", keys=("run_id",), label="Report", outputs=True, private=True)
+def _report(db: Session, run_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
+    """A report of Sonara Insights (Phase 43) with its numbers, when the viewer may open it."""
+    from sonara.services.insights import flow as insights_flow
+
+    return insights_flow.run_values(db, run_id, viewer)

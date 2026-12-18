@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InsightsResult } from "../types";
+import offered from "./chart-types.json";
 import answers from "./engine-answers.json";
 import { chartTypesFor, fromResult } from "./from-result";
 import type { ChartType } from "./types";
@@ -33,6 +34,10 @@ describe("what the engine answers can be drawn", () => {
     expect(fitting("days and hours")).toContain("heatmap");
     expect(fitting("ranges")).toContain("histogram");
     expect(fitting("number")).toContain("stat");
+  });
+
+  it("offers what the server lets people save (`server/tests/unit/test_insights_widgets.py` reads the same list)", () => {
+    expect(Object.fromEntries(Object.keys(engine).map((name) => [name, fitting(name)]))).toEqual(offered);
   });
 
   it("doesn't offer a donut where the parts don't make a whole", () => {

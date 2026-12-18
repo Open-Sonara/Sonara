@@ -1,4 +1,6 @@
-import type { RuleCondition, RuleGroup, SmartField } from "@/lib/api/types";
+import type { RuleCondition, RuleGroup, RulePeriod, SmartField } from "@/lib/api/types";
+import { periodText } from "@/lib/insights/period";
+import type { Period } from "@/lib/insights/types";
 import { codecName } from "@/lib/library/track-mapping";
 import { languageLabel } from "@/lib/metadata/languages";
 import { COMPLIANCE_LABELS, TIER_KIND_LABELS } from "@/lib/quality/profiles";
@@ -23,11 +25,12 @@ export const OP_LABELS: Record<string, string> = {
 };
 
 /** Plain-language operator label, with wording that fits the field. */
-export function opLabel(op: string, field?: Pick<SmartField, "name" | "kind">): string {
-  if (field?.name === "last_played") {
+export function opLabel(op: string, field?: Pick<SmartField, "name" | "kind"> & { unit?: string | null }): string {
+  if (field?.name === "last_played" || field?.name === "first_played") {
     if (op === "empty") return "never";
     if (op === "not_empty") return "at some point";
   }
+  if (field?.unit === "%" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is unknown" : "is known";
   if (field?.kind === "bool" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is unknown" : "is known";
   if (field?.kind === "version" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is none (originals)" : "is any type";
   if (field?.kind === "collection" && (op === "empty" || op === "not_empty")) return op === "empty" ? "is none of yours" : "is any of yours";
@@ -39,7 +42,7 @@ export function opLabel(op: string, field?: Pick<SmartField, "name" | "kind">): 
 }
 
 /** Short operator words for summaries ("in the last 30 days"). */
-function opWords(op: string, field?: Pick<SmartField, "name" | "kind">): string {
+function opWords(op: string, field?: Pick<SmartField, "name" | "kind" | "unit">): string {
   if (op === "in_last") return "in the last";
   if (op === "not_in_last") return "not in the last";
   return opLabel(op, field);
@@ -112,6 +115,7 @@ export function formatNumber(field: Pick<SmartField, "name" | "unit">, value: un
   if (mode === "percent") return `${Math.round(value * 100)}%`;
   if (mode === "duration") return formatSeconds(value);
   if (field.unit === "1-5") return `${value} star${value === 1 ? "" : "s"}`;
+  if (field.unit === "%") return `${value}%`;
   if (field.unit === "Hz") return value >= 1000 ? `${(value / 1000).toLocaleString("en-US")} kHz` : `${value} Hz`;
   return field.unit ? `${value} ${field.unit}` : String(value);
 }
@@ -173,7 +177,19 @@ export function formatValue(field: SmartField | undefined, condition: Pick<RuleC
   }
 }
 
+/** "this year", "1 Jan 2026 to 31 Mar 2026" */
+export function rulePeriodText(period: RulePeriod): string {
+  if ("from" in period) return periodText(period);
+  return (periodText(period as Period) ?? period.preset.replace(/_/g, " ")).toLowerCase();
+}
+
 export function conditionSummary(fields: Map<string, SmartField>, c: RuleCondition, lookup?: Lookup): string {
+  const text = withoutPeriod(fields, c, lookup);
+  // "Plays in a period greater than 3 (this year)" says the same twice
+  return c.period ? `${text.replace(/ in a period\b/, "")} (${rulePeriodText(c.period)})` : text;
+}
+
+function withoutPeriod(fields: Map<string, SmartField>, c: RuleCondition, lookup?: Lookup): string {
   const field = fields.get(c.field);
   const label = field?.label ?? c.field;
   const words = opWords(c.op, field);
@@ -205,6 +221,7 @@ export const SORT_LABELS: Record<string, string> = {
   release_date: "Release date",
   last_played: "Last played",
   play_count: "Play count",
+  plays_in_period: "Plays in the rules’ period",
   rating: "Rating",
   bpm: "BPM",
   energy: "Energy",

@@ -65,7 +65,7 @@ from sonara.services.flow.context import (
     TriggerMapping,
     current_origin,
 )
-from sonara.services.flow.entities import Entities, as_uuid
+from sonara.services.flow.entities import Entities, StepOutput, as_uuid
 from sonara.services.flow.expr import LazyMapping
 from sonara.services.flow.nodes import NodeResult, NodeType, StepError
 from sonara.services.flow.runtime import RunContext
@@ -104,6 +104,7 @@ class Limits:
     timeout_minutes: int
     max_actions: int
     daily_acquisitions: int
+    daily_insights: int
     concurrency: int
     retry_attempts: int
     retry_backoff_s: float
@@ -127,6 +128,7 @@ def limits(workflow: FlowWorkflow, settings: FlowSettings) -> Limits:
         timeout_minutes=min(int(pick("timeout_minutes", settings.max_minutes)), settings.max_minutes),
         max_actions=min(int(pick("max_actions", settings.max_actions)), settings.max_actions),
         daily_acquisitions=int(pick("daily_acquisitions", settings.daily_acquisitions)),
+        daily_insights=int(pick("daily_insights", settings.daily_insights)),
         concurrency=max(1, int(pick("concurrency", 1))),
         retry_attempts=int(retry.get("attempts", 0) or 0),
         retry_backoff_s=float(retry.get("backoff_s", 30) or 30),
@@ -913,8 +915,8 @@ def _claim(step_id: uuid.UUID) -> _Claim | None:
                 execution.action_count += 1
             if node_type.quota and not execution.test and _quota_used(db, workflow, node_type.quota, now) >= \
                     _quota_limit(lim, node_type.quota):  # fmt: skip
-                _fail_step(db, step, StepError(f"limit_reached:daily_{node_type.quota}s",
-                                               f"The workflow reached its daily limit of {node_type.quota} actions.",
+                _fail_step(db, step, StepError(f"limit_reached:{QUOTAS[node_type.quota][0]}",
+                                               f"The workflow reached its daily limit of {QUOTAS[node_type.quota][1]}.",
                                                retry=False), now)  # fmt: skip
                 return None
         if not resume:
@@ -929,8 +931,15 @@ def _claim(step_id: uuid.UUID) -> _Claim | None:
         return _Claim(execution.id, resume)
 
 
+# what a workflow may do so many times a day: a node's ``quota`` → the option that limits it, and what to call it
+QUOTAS: dict[str, tuple[str, str]] = {
+    "acquisition": ("daily_acquisitions", "acquisition actions"),
+    "insights": ("daily_insights", "reports, files, playlists and cards from Insights"),
+}
+
+
 def _quota_limit(lim: Limits, quota: str) -> int:
-    return lim.daily_acquisitions if quota == "acquisition" else 10**9
+    return int(getattr(lim, QUOTAS[quota][0]))
 
 
 def quota_reached(
@@ -966,8 +975,9 @@ def _owner_check(workflow: FlowWorkflow, owner: User | None, node_type: NodeType
 class NodeOutputs(LazyMapping):
     """``nodes.<id>``: outputs of finished steps in this scope or an enclosing one."""
 
-    def __init__(self, db: Session, execution_id: uuid.UUID, scope: str) -> None:
+    def __init__(self, db: Session, execution_id: uuid.UUID, scope: str, entities: Entities) -> None:
         self.db = db
+        self.entities = entities
         self.execution_id = execution_id
         self.chain = _scope_chain(scope)
         self._cache: dict[str, Any] = {}
@@ -983,7 +993,9 @@ class NodeOutputs(LazyMapping):
         ranked = sorted(steps, key=lambda s: self.chain.index(s.scope_key))
         for step in ranked:
             if step.state == "completed" or step.handled:
-                return step.output
+                return (
+                    StepOutput(step.output, self.entities) if isinstance(step.output, dict) else step.output
+                )
         return None
 
     def get(self, key: str) -> Any:
@@ -1003,7 +1015,7 @@ def _owner_dict(owner: User | None) -> dict[str, Any] | None:
 
 def build_eval_context(db: Session, workflow: FlowWorkflow, execution: FlowExecution, owner: User | None,
                        graph_raw: dict[str, Any], scope: str, now: datetime) -> EvalContext:  # fmt: skip
-    entities = Entities(db, owner)
+    entities = Entities(db, owner, shared=workflow.scope == "shared")
     variables = {
         v.get("name"): v.get("value") for v in graph_raw.get("variables") or [] if isinstance(v, dict)
     }
@@ -1011,7 +1023,7 @@ def build_eval_context(db: Session, workflow: FlowWorkflow, execution: FlowExecu
     roots: dict[str, Any] = {
         "trigger": TriggerMapping(execution.trigger_data or {}, entities),
         "vars": variables,
-        "nodes": NodeOutputs(db, execution.id, scope),
+        "nodes": NodeOutputs(db, execution.id, scope, entities),
         "execution": {"id": str(execution.id), "started_at": (execution.started_at or now).isoformat(),
                       "workflow": {"id": str(workflow.id), "name": workflow.name}, "test": execution.test,
                       "correlation_id": str(execution.correlation_id)},
@@ -1030,7 +1042,7 @@ def build_eval_context(db: Session, workflow: FlowWorkflow, execution: FlowExecu
 def trigger_context(db: Session, workflow: FlowWorkflow, owner: User | None, data: dict[str, Any],
                     now: datetime) -> EvalContext:  # fmt: skip
     """The scope a trigger's filter sees before any execution exists: ``trigger``, ``user``, ``now``, ``system``."""
-    entities = Entities(db, owner)
+    entities = Entities(db, owner, shared=workflow.scope == "shared")
     roots: dict[str, Any] = {"trigger": TriggerMapping(data, entities), "vars": {}, "nodes": {},
                              "execution": {"workflow": {"id": str(workflow.id), "name": workflow.name}},
                              "user": _owner_dict(owner), "now": now.isoformat()}  # fmt: skip

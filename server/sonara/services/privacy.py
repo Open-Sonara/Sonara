@@ -134,7 +134,8 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
             "visibility": playlist.visibility, "folder": folder_names.get(playlist.folder_id) if playlist.folder_id else None,
             "created_at": _iso(playlist.created_at),
             "rules": {"rules": smart.rules, "sort": smart.sort, "sort_direction": smart.sort_direction,
-                      "limit_tracks": smart.limit_tracks, "limit_minutes": smart.limit_minutes} if smart else None,
+                      "limit_tracks": smart.limit_tracks, "limit_minutes": smart.limit_minutes,
+                      **({"question": smart.question} if smart.question is not None else {})} if smart else None,
             "tracks": [
                 {**(_describe(tracks, e.track_id) if e.track_id in tracks
                     else {"title": e.title_snapshot, "artists": e.artist_snapshot, "album": None}),

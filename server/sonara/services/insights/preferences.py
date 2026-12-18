@@ -6,8 +6,10 @@ with), ``diversity_score`` (opt-in), ``achievements`` and ``achievement_notifica
 (remember which recommendations were offered, shown and chosen), ``learn_from_outcomes`` (opt-in: let that steer later
 recommendations), ``diagnostics`` (this person's players may report start-up time, stalls and errors, stored without
 the person), ``device_names`` (keep the name of the device with each play), ``share_plays_with_services`` (modules and
-scrobbling get plays even while Sonara's own history is off), ``quiet_hours`` (in the person's time zone) and
-``taste_since`` (the taste profile starts on this day; ``POST /insights/taste/reset``).
+scrobbling get plays even while Sonara's own history is off), ``quiet_hours`` (in the person's time zone),
+``taste_since`` (the taste profile starts on this day; ``POST /insights/taste/reset``) and ``extensions`` (what modules may
+be asked about this person, :class:`ExtensionChoice` by ``module:<id>:<key>``; changed only by
+``services/insights/extensions.py``).
 
 The gap that ends a listening session and the first day of the week are the Time Machine preferences
 ``session_gap_min`` and ``week_starts``, the time zone is ``user_preferences.timezone``: one value each for every page.
@@ -17,7 +19,7 @@ Stored values are validated again when read; what no longer validates falls back
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -29,9 +31,20 @@ from sonara.services.timemachine.preferences import QuietHours
 
 KEY = "insights"
 
-__all__ = ["KEY", "InsightsPreferences", "get", "update"]
+__all__ = ["KEY", "ExtensionChoice", "InsightsPreferences", "get", "update"]
 
 DefaultPeriod = Literal["last_7", "last_30", "last_90", "last_365", "week", "month", "year", "lifetime"]
+
+
+class ExtensionChoice(BaseModel):
+    """An extension of a module the person turned on: the totals about them it may have, and its settings. ``since``: what
+    the module says is about this choice and the history from then on (``extensions.forget`` sets it anew)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inputs: list[str] = Field(default_factory=list, max_length=8)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    since: datetime
 
 
 class InsightsPreferences(BaseModel):
@@ -51,6 +64,7 @@ class InsightsPreferences(BaseModel):
     taste_since: date | None = (
         None  # written by ``taste.profile.reset`` only: not in ``PUT /insights/preferences``
     )
+    extensions: dict[str, ExtensionChoice] = Field(default_factory=dict)
 
 
 def _load(raw: Any) -> InsightsPreferences:

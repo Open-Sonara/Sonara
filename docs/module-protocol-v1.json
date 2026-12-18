@@ -191,6 +191,11 @@
       "description": "Take part in Sonara Blend (the manifest's blend_extensions) where a Blend's owner or administrator chooses it: Sonara sends the musical taste, as proportions without names, recordings or numbers of plays, of the participants who allow extensions. Extensions of one person's taste profile are asked only for people who turned the module on for themselves.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "insights:extend": {
+      "description": "Add to Sonara Insights (the manifest's insights_extensions): numbers, labels for recordings, widgets, reports, export formats and what a storage provider charged. Sonara asks from background jobs and keeps the answers. What is about a person is asked only after they turn that extension on, with the totals they choose, never single plays.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -2728,6 +2733,444 @@
     "refs": "m1 (people), r1 (recordings), a1 (artists) and b1 (albums) mean something in one request only",
     "failure": "no answer in time, an error or an answer that doesn't fit: nothing of it is used, Sonara uses its own way and the Blend shows that the extension didn't answer",
     "privacy": "only participants who allow extensions are sent, and only what their other choices allow; no names, accounts, roles, titles or numbers of plays, and not which Blend it is"
+  },
+  "insights_extensions": {
+    "needs": "insights:extend",
+    "minimum_sonara_version": "1.15.0",
+    "version": 1,
+    "keys": [
+      "key",
+      "kind",
+      "label",
+      "description",
+      "scope",
+      "permission",
+      "inputs",
+      "fields",
+      "refresh_hours",
+      "timeout_ms",
+      "unit",
+      "combine",
+      "first_days",
+      "multiple",
+      "file"
+    ],
+    "key_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "field_types": [
+      "string",
+      "integer",
+      "number",
+      "boolean"
+    ],
+    "max_extensions": 16,
+    "max_fields": 10,
+    "refresh_hours": {
+      "minimum": 1,
+      "maximum": 720,
+      "default": 24
+    },
+    "timeout_ms": {
+      "minimum": 500,
+      "maximum": 10000,
+      "default": 5000
+    },
+    "path": "/sonara/v1/insights/{key}/{operation}",
+    "request_fields": [
+      "version",
+      "kind",
+      "scope",
+      "config"
+    ],
+    "name": "module:<module id>:<key> in queries, dashboards and reports",
+    "scopes": {
+      "kinds": [
+        "metric",
+        "report",
+        "widget"
+      ],
+      "values": [
+        "personal",
+        "server"
+      ],
+      "server_permissions": [
+        "system.manage",
+        "storage.manage",
+        "library.manage",
+        "quality.manage",
+        "acquisition.manage",
+        "flow.manage"
+      ],
+      "server_default": "system.manage"
+    },
+    "inputs": {
+      "personal": {
+        "listening_days": {
+          "needs": "statistics:read",
+          "max": null
+        },
+        "top_artists": {
+          "needs": "statistics:read",
+          "max": 100
+        },
+        "top_tracks": {
+          "needs": "statistics:read",
+          "max": 200
+        },
+        "top_genres": {
+          "needs": "statistics:read",
+          "max": 50
+        }
+      },
+      "server": {
+        "library_totals": {
+          "needs": "library:read",
+          "max": null
+        }
+      }
+    },
+    "input_fields": {
+      "listening_days": [
+        "day",
+        "plays",
+        "listened_ms"
+      ],
+      "top_artists": [
+        "name",
+        "musicbrainz_id",
+        "plays",
+        "listened_ms"
+      ],
+      "top_tracks": [
+        "title",
+        "artists",
+        "album",
+        "year",
+        "duration_ms",
+        "isrc",
+        "musicbrainz_recording_id",
+        "plays",
+        "listened_ms"
+      ],
+      "top_genres": [
+        "name",
+        "plays",
+        "listened_ms"
+      ],
+      "library_totals": [
+        "tracks",
+        "albums",
+        "artists",
+        "duration_ms"
+      ]
+    },
+    "withheld": "the inputs the manifest asks for and the person didn't allow",
+    "dimension_needs": "library:read",
+    "kinds": {
+      "metric": {
+        "operation": "values",
+        "request": [
+          "from",
+          "to",
+          "inputs",
+          "withheld"
+        ],
+        "response": [
+          "values",
+          "currency"
+        ],
+        "value_fields": [
+          "day",
+          "value"
+        ],
+        "units": [
+          "count",
+          "ms",
+          "percent",
+          "ratio",
+          "score",
+          "days",
+          "bytes",
+          "bytes_per_second",
+          "money",
+          "bpm",
+          "lufs",
+          "hz",
+          "kbps",
+          "rating"
+        ],
+        "combine": [
+          "sum",
+          "average",
+          "last"
+        ],
+        "first_days": {
+          "minimum": 1,
+          "maximum": 3650,
+          "default": 365
+        },
+        "again_days": 35,
+        "unknown": "a day that is left out, or whose value is null, isn't known; it is never shown as 0",
+        "currency": "ISO 4217, needed for the unit money",
+        "asked": "every refresh_hours: the first time for first_days, afterwards for the last again_days"
+      },
+      "dimension": {
+        "operation": "labels",
+        "request": [
+          "recordings"
+        ],
+        "response": [
+          "values",
+          "labels"
+        ],
+        "value_fields": [
+          "id",
+          "label"
+        ],
+        "recording_fields": [
+          "ref",
+          "title",
+          "artists",
+          "album",
+          "year",
+          "duration_ms",
+          "isrc",
+          "musicbrainz_recording_id"
+        ],
+        "labels": "recording ref: ids of labels; a recording left out has none",
+        "label_id_pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+        "max_labels": 50,
+        "max_labels_per_recording": {
+          "usual": 1,
+          "multiple": 5
+        },
+        "max_recordings": 200,
+        "asked": "new recordings within an hour, all of them again every refresh_hours; values need only be sent once a round"
+      },
+      "report": {
+        "operation": "document",
+        "request": [
+          "from",
+          "to",
+          "inputs",
+          "withheld"
+        ],
+        "response": [
+          "title",
+          "blocks"
+        ],
+        "blocks": [
+          "heading",
+          "text",
+          "stats",
+          "list",
+          "table",
+          "badge",
+          "divider",
+          "chips",
+          "properties",
+          "progress",
+          "callout",
+          "chart"
+        ],
+        "asked": "when somebody opens it and the last answer is older than refresh_hours; shown as waiting until then",
+        "max_blocks": 40,
+        "max_charts": 12
+      },
+      "widget": {
+        "operation": "content",
+        "request": [
+          "from",
+          "to",
+          "inputs",
+          "withheld"
+        ],
+        "response": [
+          "title",
+          "blocks"
+        ],
+        "blocks": [
+          "heading",
+          "text",
+          "stats",
+          "list",
+          "table",
+          "badge",
+          "divider",
+          "chips",
+          "properties",
+          "progress",
+          "callout",
+          "chart"
+        ],
+        "asked": "when somebody opens it and the last answer is older than refresh_hours; shown as waiting until then",
+        "max_blocks": 6,
+        "max_charts": 2
+      },
+      "billing": {
+        "operation": "charges",
+        "request": [
+          "from",
+          "to",
+          "providers"
+        ],
+        "provider_fields": [
+          "ref",
+          "kind",
+          "flavor"
+        ],
+        "response": [
+          "charges"
+        ],
+        "charge_fields": [
+          "provider",
+          "from",
+          "to",
+          "amount",
+          "currency",
+          "final"
+        ],
+        "max_charges": 200,
+        "days": 400,
+        "shown": "as reported by the module, beside Sonara's own estimates and never added to them"
+      },
+      "export": {
+        "operation": "file",
+        "request": [
+          "title",
+          "period",
+          "columns",
+          "rows",
+          "totals",
+          "currency"
+        ],
+        "response": [
+          "text",
+          "base64"
+        ],
+        "column_fields": [
+          "key",
+          "label",
+          "kind",
+          "unit",
+          "basis"
+        ],
+        "files": {
+          "csv": "text/csv",
+          "tsv": "text/tab-separated-values",
+          "txt": "text/plain",
+          "md": "text/markdown",
+          "json": "application/json",
+          "jsonl": "application/x-ndjson",
+          "xml": "application/xml",
+          "yaml": "application/yaml",
+          "ics": "text/calendar",
+          "pdf": "application/pdf",
+          "parquet": "application/vnd.apache.parquet",
+          "sqlite": "application/vnd.sqlite3",
+          "zip": "application/zip",
+          "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "ods": "application/vnd.oasis.opendocument.spreadsheet"
+        },
+        "one_of": "exactly one of text and base64",
+        "max_file_bytes": 700000,
+        "max_rows": 5000,
+        "asked": "when somebody who turned the format on makes a file; answers that name other people are never sent"
+      }
+    },
+    "chart": {
+      "fields": [
+        "type",
+        "chart",
+        "title",
+        "unit",
+        "currency",
+        "estimated",
+        "along",
+        "points",
+        "series"
+      ],
+      "charts": {
+        "line": {
+          "series": [
+            1,
+            6
+          ],
+          "time_only": true
+        },
+        "area": {
+          "series": [
+            1,
+            6
+          ],
+          "time_only": true
+        },
+        "bar": {
+          "series": [
+            1,
+            6
+          ],
+          "time_only": false
+        },
+        "donut": {
+          "series": [
+            1,
+            1
+          ],
+          "time_only": false
+        },
+        "radar": {
+          "series": [
+            1,
+            6
+          ],
+          "time_only": false
+        },
+        "table": {
+          "series": [
+            1,
+            6
+          ],
+          "time_only": false
+        }
+      },
+      "along": [
+        "name",
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year"
+      ],
+      "units": [
+        "count",
+        "ms",
+        "percent",
+        "ratio",
+        "score",
+        "days",
+        "bytes",
+        "bytes_per_second",
+        "money",
+        "bpm",
+        "lufs",
+        "hz",
+        "kbps",
+        "rating"
+      ],
+      "points": "2026-12-18 (day; week: its first day), 2026-12, 2026-Q4 or 2026, in their order; names otherwise",
+      "max_points": {
+        "name": 50,
+        "time": 1000
+      },
+      "values": "one per point and series; null: not known"
+    },
+    "max_json_response_bytes": {
+      "usual": 300000,
+      "export": 1000000
+    },
+    "header": "X-Sonara-User: the person's id, only for personal extensions and export formats of people who turned them on",
+    "failure": "no answer in time, an error or an answer that doesn't fit: nothing of it is used, the last good answer stays with a note, and Sonara waits longer before each new try",
+    "privacy": "personal extensions are asked only about people who turned them on, with the totals they ticked; what their account may not see isn't in them; single plays, times, names of people and accounts are never sent"
   },
   "block_types": [
     "heading",

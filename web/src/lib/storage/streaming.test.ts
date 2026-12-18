@@ -81,6 +81,11 @@ describe("location routing preferences", () => {
     const older = { pricing: {}, thresholds: {}, media_types: [] } as unknown as StorageLocation;
     expect(optionsFromLocation(older).routeRemote).toBe("allow"); // an older server leaves them out
   });
+
+  it("leaves since when a location's prices apply to the server, so a change keeps the earlier ones", () => {
+    const priced = { thresholds: {}, media_types: [], pricing: { currency: "EUR", per_gb_month: 0.02, per_1k_restore: 1, valid_from: "2026-03-01", history: [{ currency: "EUR", per_gb_month: 0.01 }] } } as unknown as StorageLocation;
+    expect(buildOptionsBody(optionsFromLocation(priced), "s3").pricing).toEqual({ currency: "EUR", per_gb_month: 0.02, per_1k_restore: 1 });
+  });
 });
 
 describe("custom bitrates", () => {

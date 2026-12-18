@@ -106,6 +106,11 @@ export function activitySentence(item: Pick<PlaylistActivity, "action" | "actor"
       const count = num(d.count);
       return count > 0 ? `Sonara Blend updated it (${count === 1 ? "1 track" : `${count} tracks`})` : "Sonara Blend updated it";
     }
+    case "insights_updated": {
+      // Sonara Insights (Phase 43): a workflow or its owner filled it again with what an answer or a report lists (no actor).
+      const count = num(d.count);
+      return count > 0 ? `Sonara Insights filled it again (${count === 1 ? "1 track" : `${count} tracks`})` : "Sonara Insights filled it again";
+    }
     default:
       return `${who} changed the playlist`;
   }

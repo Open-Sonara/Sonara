@@ -5,7 +5,7 @@
 import type { ISODateTime, UUID } from "@/lib/api/types";
 
 export type StorageKind = "local" | "s3" | "module";
-export type S3Flavor = "aws" | "r2" | "b2" | "wasabi" | "minio" | "garage" | "gcs" | "generic";
+export type S3Flavor = "aws" | "r2" | "b2" | "wasabi" | "mega" | "minio" | "garage" | "gcs" | "generic";
 export type LocalFlavor = "disk" | "smb" | "nfs";
 export type AddressingStyle = "auto" | "path" | "virtual";
 export type LocationPurpose = "library" | "general";
@@ -157,11 +157,30 @@ export interface Pricing {
   egress_tiers?: PriceTier[] | null;
   gateway_per_1m_requests?: number | null;
   gateway_compute_per_1m_requests?: number | null;
+  /** The first day these prices apply (null or missing: always). Sent with a change: since when it applies (missing: today). */
+  valid_from?: string | null;
+  /** The prices before, oldest first (Phase 43): a change leaves the estimates of earlier days alone. */
+  history?: Pricing[];
 }
 
+/** What only a provider's profile holds, because it's about the account's bill. */
 export interface ProviderPricing extends Pricing {
   /** Overrides the installation's billing cycle start day. */
   billing_cycle_day?: number | null;
+  /** What "GB" means in every price, allowance and tier: 10^9 bytes or 2^30 (GiB, also without it). */
+  unit?: "gb" | "gib" | null;
+  fixed_monthly?: number | null;
+  minimum_monthly?: number | null;
+  /** What a billing period is charged, in place of the single prices. */
+  formula?: string | null;
+  history?: ProviderPricing[];
+}
+
+/** What an own formula may use (`GET /storage/pricing-presets`). */
+export interface FormulaHelp {
+  variables: { key: string; label: string }[];
+  functions: { key: string; label: string }[];
+  max_length: number;
 }
 
 export interface Thresholds {

@@ -1,0 +1,191 @@
+{
+  "number": [
+    "stat",
+    "table"
+  ],
+  "number compared": [
+    "stat",
+    "table"
+  ],
+  "several numbers": [
+    "stat",
+    "table",
+    "progress"
+  ],
+  "ranking": [
+    "bar",
+    "donut",
+    "treemap",
+    "radar",
+    "table",
+    "progress"
+  ],
+  "ranking, two measures": [
+    "donut",
+    "scatter",
+    "treemap",
+    "table",
+    "progress"
+  ],
+  "ranking cut off": [
+    "bar",
+    "donut",
+    "scatter",
+    "treemap",
+    "table",
+    "progress"
+  ],
+  "ranking compared": [
+    "bar",
+    "donut",
+    "treemap",
+    "radar",
+    "table",
+    "progress"
+  ],
+  "overlapping rows": [
+    "stat",
+    "bar",
+    "table"
+  ],
+  "rate": [
+    "bar",
+    "radar",
+    "table",
+    "progress"
+  ],
+  "distinct count by day": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "calendar"
+  ],
+  "days": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "calendar",
+    "progress"
+  ],
+  "days compared": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "calendar",
+    "progress"
+  ],
+  "weeks": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "progress"
+  ],
+  "months": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "progress"
+  ],
+  "hours": [
+    "line",
+    "area",
+    "bar",
+    "donut",
+    "histogram",
+    "treemap",
+    "table",
+    "progress"
+  ],
+  "ranges": [
+    "line",
+    "area",
+    "bar",
+    "donut",
+    "histogram",
+    "treemap",
+    "table",
+    "progress"
+  ],
+  "days and ranges": [
+    "line",
+    "area",
+    "bar",
+    "stacked",
+    "heatmap",
+    "sankey",
+    "table",
+    "timeline"
+  ],
+  "days and hours": [
+    "heatmap",
+    "sankey",
+    "table",
+    "timeline"
+  ],
+  "ranges and hours": [
+    "heatmap",
+    "treemap",
+    "sankey",
+    "table"
+  ],
+  "two groupings": [
+    "line",
+    "area",
+    "bar",
+    "stacked",
+    "heatmap",
+    "treemap",
+    "radar",
+    "sankey",
+    "table"
+  ],
+  "before the first play": [
+    "stat",
+    "bar",
+    "donut",
+    "treemap",
+    "radar",
+    "table",
+    "progress"
+  ],
+  "listening": [
+    "stat",
+    "table"
+  ],
+  "listening days": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "calendar",
+    "progress"
+  ],
+  "listening months": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "progress"
+  ],
+  "listening days compared": [
+    "stat",
+    "line",
+    "area",
+    "bar",
+    "table",
+    "calendar",
+    "progress"
+  ]
+}

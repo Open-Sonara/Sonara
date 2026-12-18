@@ -266,6 +266,21 @@ def _providers(db: Session, locations: list[StorageLocation], items: list[dict[s
     return out
 
 
+def provider_accounts(db: Session) -> list[dict[str, Any]]:
+    """Each provider's current billing period, as in ``sections()["providers"]`` (estimated so far, projected, billed and
+    earlier periods side by side), without reading single transfers (Phase 43, Insights' Costs page)."""
+    from sonara.services.storage import costs
+
+    today = utcnow().date()
+    locations = list(
+        db.scalars(select(StorageLocation).order_by(StorageLocation.priority, StorageLocation.name))
+    )
+    to_date = costs.to_date_usage(db, locations, today=today)
+    items = [{"location": {"id": str(loc.id)}, "currency": costs.effective_pricing(db, loc).get("currency"),
+              "month_to_date_estimate": costs.period_total(db, to_date, loc, today=today)[0]} for loc in locations]  # fmt: skip
+    return _providers(db, locations, items, loaded=to_date, to_date=to_date)
+
+
 def sections(db: Session, locations: list[StorageLocation], items: list[dict[str, Any]], *, since: date, until: date,
              location_id: uuid.UUID | None, loaded: Any, to_date: Any) -> dict[str, Any]:  # fmt: skip
     """The Cloud Usage sections of a usage report."""
