@@ -184,6 +184,7 @@ class StorageDays(Dataset):
     description = "How what is stored grew: sizes at the end of each day, week or month. Days are UTC days."
     permission = "storage.manage"
     scope = "administrative"
+    recorded = True
     cache_ttl_s = 300
     metrics = (
         Metric("bytes", "Size", "bytes", additive=False, description="Everything Sonara stores, at the end of each step."),

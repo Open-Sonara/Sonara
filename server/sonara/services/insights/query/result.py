@@ -305,7 +305,7 @@ class Answer:
         if before_history(self.ctx, self.ds, span):
             before.known = False
             return before
-        if not self.ds.listening and before.first is not None and span.first < before.first:
+        if self.ds.recorded and before.first is not None and span.first < before.first:
             self.warn("comparison_before_recording")
             before.enough = False
         self._count_before(before, rows)
@@ -436,7 +436,7 @@ class Earlier:
         self.enough = True  # for percentages
         self.comparable = True  # its rows are about the same things
         # the first day there is anything for: earlier days aren't known, so they aren't 0
-        self.first = answer.ctx.first_day if answer.ds.listening else answer.ds.first_day(answer.ctx)
+        self.first = answer.ds.first_day(answer.ctx) if answer.ds.listening or answer.ds.recorded else None
 
     def take(self, rows: Iterable[Row]) -> None:
         self.cells.update({r.ids: r.values for r in rows})

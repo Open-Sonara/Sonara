@@ -95,6 +95,7 @@ class Found:
 class Cells(Dataset):
     """See the module. ``peaks``: inputs of which the largest counts instead of the sum."""
 
+    recorded = True
     cache_ttl_s = 120
     measures: ClassVar[Mapping[str, Measure]] = {}
     peaks: ClassVar[frozenset[str]] = frozenset()
