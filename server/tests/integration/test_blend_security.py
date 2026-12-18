@@ -123,3 +123,25 @@ def test_pages_of_the_playlist_dont_show_where_hidden_tracks_are(app: Any, db: S
     first = ok(visitor.get("/me/tracks?limit=1"))
     assert [t["title"] for t in first["items"]] == ["Two"] and first["next"] is None
     assert ok(visitor.get("/me/tracks?limit=1&after=1")) == {"items": [], "next": None}
+
+
+# --- what the host sees of a guest without a name -------------------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="an anonymous guest's first entries mark the playlist out of date at once (guest_page._store); holding that "
+    "until the tick, as their ratings are, changes when Blends refresh",
+)
+def test_the_host_doesnt_see_when_a_guest_without_a_name_enters_music(
+    place: dict[str, Any], app: Any, db: Session
+) -> None:
+    """Attacker: the host, who looks at the Blend's page. The list of guests leaves out whether an anonymous guest entered
+    anything, but the playlist is marked out of date ("join") the moment they do, and the page says why it is."""
+    guest = Visitor(app)
+    ok(guest.join(_guest_link(place, "ana"), anonymous=True), 201)
+    place["blend"].dirty_since, place["blend"].dirty_reasons = None, []
+    db.commit()
+    assert ok(place["api"]["ana"].get(place["url"]))["outdated"] == []
+    ok(guest.patch("/me/music", json={"artists": [{"name": "Somebody"}]}))
+    assert ok(place["api"]["ana"].get(place["url"]))["outdated"] == []
