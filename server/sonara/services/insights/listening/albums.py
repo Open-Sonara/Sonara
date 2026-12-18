@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 from sqlalchemy import select, union_all
 
-from sonara.core.errors import NotFound
+from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.sql import in_values
 from sonara.models import Album, Track, TrackRelease
 from sonara.services.insights.listening import asking, lives
@@ -316,6 +316,8 @@ def _ends(e: EventRow) -> datetime:
 def unfinished(ctx: Context, *, order: str = "closest", limit: int = 50, offset: int = 0) -> dict[str, Any]:
     """Albums the person played, and never heard all of. ``not_known``: albums that may be finished, because some plays don't say
     how they ended; they aren't in the list."""
+    if order not in ORDERS:
+        raise ValidationFailed({"order": [f"there are {', '.join(ORDERS)}"]})
     asked = Asked(asking.period_of(ctx, "lifetime", None, None))
 
     def build(page: Page) -> Mapping[str, Any]:
