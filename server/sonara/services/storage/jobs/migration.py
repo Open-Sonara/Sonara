@@ -419,10 +419,10 @@ def estimate_cost(db: Session, destination: StorageLocation, sizes: list[int],
     from sonara.services.storage import costs
     from sonara.services.storage.pricing import unit_bytes
 
-    pricing = dict(destination.pricing or {})
+    pricing = costs.effective_pricing(db, destination)  # its provider's prices with its own on top
     if not costs.priced(pricing):
         return None
-    gb = unit_bytes(destination.provider.pricing if destination.provider is not None else None)
+    gb = unit_bytes(pricing)
     kind = destination.provider.kind if destination.provider is not None else None
     total = sum(sizes)
     class_a = sum(_upload_requests(destination, kind, size) for size in sizes)
@@ -436,20 +436,18 @@ def estimate_cost(db: Session, destination: StorageLocation, sizes: list[int],
     notes: list[str] = []
     for source_id, counts in by_source.items():
         source = locations.get(source_id) if source_id is not None else None
-        if (
-            source is None
-            or source.provider_id == destination.provider_id
-            or not costs.priced(source.pricing)
-        ):
+        if source is None or source.provider_id == destination.provider_id:
             continue
-        source_currency = (source.pricing or {}).get("currency")
+        theirs = costs.effective_pricing(db, source)
+        if not costs.priced(theirs):
+            continue
+        source_currency = theirs.get("currency")
         if source_currency and currency and source_currency != currency:
             notes.append(
                 f"Downloads from “{source.name}” are priced in {source_currency} and aren't included."
             )
             continue
-        source_gb = unit_bytes(source.provider.pricing if source.provider is not None else None)
-        download += counts["bytes"] / source_gb * _price(dict(source.pricing or {}), "per_gb_egress")
+        download += counts["bytes"] / unit_bytes(theirs) * _price(theirs, "per_gb_egress")
     days = pricing.get("minimum_storage_days")
     if isinstance(days, int) and days > 0:
         notes.append(f"Copies deleted within {days} days are charged as if kept that long.")
