@@ -281,17 +281,20 @@ def _similar_artists(sources: Sources) -> Iterator[tuple[str, Origin]]:
 
 
 def learn_similar(sources: Sources) -> dict[str, tuple[float, str]]:
-    """Ask for artists like each person's strongest ones, tell every :class:`Voice` about them (its scores use it) and
-    return them: ``{artist: (likeness, the artist somebody likes)}``."""
+    """Ask for artists like each person's strongest ones (all in one go, and what the library said lately is kept:
+    ``analysis.similar_to_each``), tell every :class:`Voice` about them (its scores use it) and return them:
+    ``{artist: (likeness, the artist somebody likes)}``."""
     people = sources.voices
     if not people:
         return {}
     each = max(2, min(8, SEED_ARTISTS // len(people)))
     wanted = {v.id: [a for a in seed_artists(v, each) if _is_id(a)] for v in people}
-    likes: dict[str, dict[str, float]] = {}
-    for seed in sorted({a for ids in wanted.values() for a in ids}):
-        found = analysis.similar_artists(sources.db, [uuid.UUID(seed)], limit=SIMILAR_EACH)
-        likes[seed] = {str(i): float(s) for i, s in found.items() if str(i) != seed}
+    seeds = sorted({a for ids in wanted.values() for a in ids})
+    found = analysis.similar_to_each(sources.db, [uuid.UUID(seed) for seed in seeds], limit=SIMILAR_EACH)
+    likes: dict[str, dict[str, float]] = {
+        seed: {str(i): float(s) for i, s in found[uuid.UUID(seed)].items() if str(i) != seed}
+        for seed in seeds
+    }
     out: dict[str, tuple[float, str]] = {}
     for voice in people:
         for seed in wanted[voice.id]:

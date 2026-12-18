@@ -12,8 +12,9 @@ Time Machine counts everyone's history first. Then measures, in this process and
 building profiles, reading them, comparing people, the analysis with its bridges, and what the pages read; then the
 playlist: for Blends of 2, 5 and 10 people with 50 and 200 tracks, the first playlist and a refresh, each as the worker
 runs the ``generate`` job (``jobs.run``: profiles checked, discoveries, the plan, storing it with what follows), and
-the plan alone. Reads: two warm-up runs, then the median and slowest of 7. Redis isn't measured (what is kept there is
-kept in memory), realtime events aren't sent. Prints a Markdown table.
+the plan alone, each with nothing kept of artists like others; then a refresh with what the jobs before it kept. Reads:
+two warm-up runs, then the median and slowest of 7. Redis isn't measured (what is kept there is kept in memory),
+realtime events aren't sent. Prints a Markdown table.
 """
 
 from __future__ import annotations
@@ -311,10 +312,13 @@ def blend(db: Any, ids: list[uuid.UUID], kept: Kept) -> list[tuple[str, str]]:
 
 
 def generation(db: Any, ids: list[uuid.UUID], length: int) -> list[tuple[str, str]]:
-    """The first playlist of a Blend of these people and a refresh, as the worker makes them, and the plan alone."""
+    """The first playlist of a Blend of these people and a refresh, as the worker makes them, and the plan alone. Each
+    starts with nothing kept of artists like others (``bridging.similar_to_each``), as on another worker or after the
+    library changed; one more refresh uses what the jobs before it kept."""
     from sonara.core.timeutil import utcnow
     from sonara.models import BlendJob, BlendMember, User
     from sonara.services.blend import config, consent, generate, generate_plan, jobs, service
+    from sonara.services.blend.taste import bridging
 
     users = [db.get(User, i) for i in ids]
     choices = consent.Choices(sharing=config.Sharing())
@@ -327,7 +331,9 @@ def generation(db: Any, ids: list[uuid.UUID], length: int) -> list[tuple[str, st
         consent.record(db, row, member, choices)
     db.commit()
 
-    def made() -> tuple[float, int]:
+    def made(*, kept: bool = False) -> tuple[float, int]:
+        if not kept:
+            bridging._KEPT.clear()
         row.last_generated_at = row.last_generated_at and utcnow() - timedelta(hours=1)  # (no cooldown here)
         job = jobs.request_refresh(db, row, "manual", actor=users[0])
         assert job is not None
@@ -339,19 +345,22 @@ def generation(db: Any, ids: list[uuid.UUID], length: int) -> list[tuple[str, st
             raise SystemExit(f"The generation ended {status}: {done.error if done else None}")
         return spent, int((done.result or {}).get("tracks") or 0)
 
+    def planned(n: int) -> float:
+        bridging._KEPT.clear()
+        return once(lambda: generate_plan.make(db, row, settings, entries, seed=n, now=utcnow()))[0]
+
     first, tracks = made()
     again, _ = made()
+    kept, _ = made(kept=True)
     settings = config.load(row)
     entries = generate.current(db, row)
-    plans = sorted(
-        once(lambda n=n: generate_plan.make(db, row, settings, entries, seed=n, now=utcnow()))[0]
-        for n in range(3)
-    )
+    plans = sorted(planned(n) for n in range(3))
     db.rollback()
     name = f"{len(ids)} people, {length} tracks: "
     return [
         (f"{name}first playlist (the job; {tracks} tracks)", f"{first:.1f} s"),
         (f"{name}refresh (the job)", f"{again:.1f} s"),
+        (f"{name}refresh with the similar artists kept (the job)", f"{kept:.1f} s"),
         (f"{name}the plan alone (median of 3)", f"{plans[1]:.1f} s"),
     ]
 

@@ -55,7 +55,7 @@ from sonara.models import (
 from sonara.services import restrictions
 from sonara.services.blend import config, jobs, registry
 from sonara.services.blend.naming import People
-from sonara.services.blend.taste.bridging import ENJOYED, Bridge, bridges, similar_artists
+from sonara.services.blend.taste.bridging import ENJOYED, Bridge, bridges, similar_artists, similar_to_each
 from sonara.services.blend.taste.build import Catalog
 from sonara.services.blend.taste.document import MAX_AFFINITIES, VERSION, MemberTaste
 from sonara.services.blend.taste.fit import SOUND_RANGE, Fit, average_sound, known_share
@@ -70,6 +70,7 @@ __all__ = [
     "prepare",
     "shared",
     "similar_artists",
+    "similar_to_each",
     "whole_library",
 ]
 
