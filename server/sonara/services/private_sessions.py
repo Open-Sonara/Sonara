@@ -145,12 +145,21 @@ def export(db: Session, user_id: uuid.UUID) -> list[dict[str, str | None]]:
 
 
 def history_deleted(
-    db: Session, user_id: uuid.UUID, *, since: datetime | None = None, now: datetime | None = None
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    now: datetime | None = None,
 ) -> None:
-    """The person's listening history was deleted (``since`` None: all of it): the windows that only covered deleted
-    plays go. A session that is still on goes on, or what is played next would not be private anymore."""
+    """The person's listening history was deleted (``since`` None: all of it; ``until``: up to then): the windows that
+    only covered deleted plays go. A session that is still on goes on, or what is played next would not be private
+    anymore."""
     now = now or utcnow()
     after = [] if since is None else [PrivateSession.started_at >= since]
+    if until is not None and until < now:
+        db.execute(delete(PrivateSession).where(PrivateSession.user_id == user_id, PrivateSession.ends_at <= until, *after))  # fmt: skip
+        return
     db.execute(
         delete(PrivateSession).where(PrivateSession.user_id == user_id, PrivateSession.ends_at <= now, *after)
     )

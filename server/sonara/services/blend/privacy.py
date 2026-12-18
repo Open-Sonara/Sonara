@@ -6,7 +6,7 @@
   challenges, what they found through the Blend and how much others found through them, their own numbers in its recaps,
   what extensions said about them, and their stored taste. Nothing about anyone else: no names of other participants, no
   scores with them, nobody else's votes, and only what the Blend shows them now.
-* :func:`history_deleted` — listening history was deleted (``privacy._delete_history``, or Sonara Vault doing it again after a
+* :func:`history_deleted` — listening history was deleted (``privacy.delete_history``, or Sonara Vault doing it again after a
   restore): stored profiles go at once and are built again from what is left, never served as "stale"; scores,
   influence and playlists that came from it follow.
 * Deleting the account: ``members.on_user_deleted``.

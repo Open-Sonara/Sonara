@@ -868,17 +868,20 @@ def stored_report(db: Session, user: User, kind: str, p: stats.Period) -> Rewind
 
 
 def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None, until: datetime | None = None,
-                    before: datetime | None = None) -> int:  # fmt: skip
+                    before: datetime | None = None, partly: bool = False, dry_run: bool = False) -> int:  # fmt: skip
     """The person deleted their listening history (all of it, or from ``since`` on, ``until`` some moment): the stored
     reports it was counted in go too, and are made again from what is left when they're next opened. A saved historical
     Rewind that also covers other days keeps its name and period and is counted again when it's next opened
     (``timemachine.rewind``).
-    ``before``: only reports made by then (an old deletion applied again after a restore). Returns how many reports it
-    touched."""
+    ``partly``: only some of the plays of that time go (one artist's, one device's), so saved ones are counted again, not
+    deleted. ``before``: only reports made by then (an old deletion applied again after a restore). Returns how many reports
+    it touched (``dry_run``: would)."""
     mine = [RewindReport.user_id == user_id]
     if before is not None:
         mine.append(RewindReport.generated_at <= before)
-    if since is None and until is None:
+    if since is None and until is None and not partly:
+        if dry_run:
+            return db.scalar(select(func.count()).select_from(RewindReport).where(*mine)) or 0
         return int(getattr(db.execute(delete(RewindReport).where(*mine)), "rowcount", 0) or 0)
     # (a day of slack each side for the report's own time zone)
     first = since.astimezone(_UTC).date() - timedelta(days=1) if since is not None else date.min
@@ -888,7 +891,9 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
         select(RewindReport).where(*mine, RewindReport.last_day >= first, RewindReport.first_day <= last)
     ):
         touched += 1
-        if report.kind == "custom" and (report.first_day < first or report.last_day > last):
+        if dry_run:
+            continue
+        if report.kind == "custom" and (partly or report.first_day < first or report.last_day > last):
             report.data = {"rebuild": True, "historical": (report.data or {}).get("historical") or {}}
             report.collections, report.stale_at = None, None
         else:

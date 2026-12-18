@@ -796,7 +796,7 @@ def _apply(ctx: jobs.JobContext, restore: VaultRestore, actor: User) -> dict[str
         if conn is not None:
             conn.close()
     _step(ctx, "reapplying")
-    results["reapplied"] = deletions.reapply(db, since=point.created_at) or {}
+    results["reapplied"] = deletions.reapply(db, since=point.created_at, replaced=False) or {}
     if touched:
         from sonara.services.library import catalog
 

@@ -17,6 +17,8 @@ How a batch is written (:func:`write_listens`, at most ``migration.batch_size`` 
    are built, never a guessed match). A single close match that nothing corroborates (a Spotify history names no
    lengths) keeps the mapping state ``review``, but when the catalog resolves its reference recording to that same
    library track, the reference records it and the plays are linked at the end of the pass (:func:`_library_has`).
+   When a source is kept in sync, plays the person deleted here are left out (:func:`_not_deleted`), and as many plays of
+   a recording as a summarized day already counts are taken to be those (:func:`_not_summarized`).
 4. :func:`dedupe.find` looks for the same play from another source (or played in Sonara): a one-to-one match gets a
    provenance row on the existing event instead of a new event (``merged``); an ambiguous one is kept separate, and
    with the plan's ``ambiguous: review`` option also put in the review queue. With ``already_contains`` naming
@@ -36,10 +38,12 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
@@ -53,11 +57,14 @@ from sonara.models import (
     MigrationJob,
     MigrationJournalEntry,
     MigrationSource,
+    TimeMachineMonth,
+    TimeMachineState,
     Track,
     User,
 )
 from sonara.services import play_reports
 from sonara.services.insights import config as insights_config
+from sonara.services.insights import selection
 from sonara.services.migrate import context as mctx
 from sonara.services.migrate import dedupe
 from sonara.services.migrate.adapters.base import CategoryEstimate
@@ -73,6 +80,7 @@ from sonara.services.migrate.engine import (
 )
 from sonara.services.migrate.records import ListenRecord, TrackRecord
 from sonara.services.timemachine import aggregates as timemachine_aggregates
+from sonara.services.timemachine import keys as rkeys
 from sonara.services.timemachine import sealing
 
 INSERT_CHUNK = 1000
@@ -335,6 +343,9 @@ def write_listens(ctx: StageContext, records: list[Any]) -> BatchResult:
         relinked = _relink(db, user_id, relink, already)
         if relink:  # Phase 41: Time Machine reads these months raw until its rollups are rebuilt
             timemachine_aggregates.invalidate_at(db, user_id, [i.started_at for i in relink], queue_job=False)
+        there = len(fresh)
+        fresh = _not_summarized(ctx, user_id, _not_deleted(ctx, user_id, fresh, options))
+        result.skipped += there - len(fresh)
         result.matched += sum(1 for i in fresh if i.track_id is not None) + relinked
         if not fresh:
             return result
@@ -384,6 +395,60 @@ def _match(ctx: StageContext, items: list[_Item], options: HistoryOptions) -> No
             if resolution is not None:
                 _library_has(ctx.db, references[item.key], resolution)
         item.external_recording_id = references[item.key]
+
+
+def _recording(item: _Item) -> str:
+    return rkeys.recording_key(item.track_id, item.external_recording_id, _snapshot(item.title),
+                               _snapshot(", ".join(item.artists)))  # fmt: skip
+
+
+def _not_deleted(
+    ctx: StageContext, user_id: uuid.UUID, items: list[_Item], options: HistoryOptions
+) -> list[_Item]:
+    """A source that is kept in sync sends its history again and again: plays the person deleted here don't come back with
+    it. An import somebody starts themselves brings what they ask for."""
+    if not ctx.sync:
+        return items
+    gone = ctx.memo.get("deleted")
+    if gone is None:
+        gone = ctx.memo["deleted"] = selection.deleted(ctx.db, user_id)
+    if not gone:
+        return items
+    source, kept = str(ctx.source.id), []
+    for item in items:
+        key, day_only = _recording(item), item.record.time_precision == "day"
+        label = (item.record.device_label or "").strip()[:DEVICE_MAX]
+        device = selection.device_key(user_id, None, label, None)
+        if not any(c.covers(item.started_at, recording=key, device=device, client=None, source=source, day_only=day_only)
+                   or c.same_play(item.started_at, key, within=options.dedupe_seconds, day_only=day_only) for c in gone):  # fmt: skip
+            kept.append(item)
+    return kept
+
+
+def _not_summarized(ctx: StageContext, user_id: uuid.UUID, items: list[_Item]) -> list[_Item]:
+    """Plays of days that are summarized (``timemachine/sealing.py``) have no time there to compare with: as many plays of
+    a recording on a day as are counted there already are taken to be the same ones."""
+    state = ctx.db.get(TimeMachineState, user_id)
+    if state is None or state.sealed_before is None:
+        return items
+    zone = ZoneInfo(state.tz)
+    old: dict[tuple[str, date], list[_Item]] = defaultdict(list)
+    for item in items:
+        at = item.started_at
+        day = at.date() if item.record.time_precision == "day" else at.astimezone(zone).date()
+        if day < state.sealed_before:
+            old[(_recording(item), day)].append(item)
+    there = sealing.plays_on(ctx.db, user_id, old)
+    taken: dict[tuple[str, date], int] = ctx.memo.setdefault(
+        "summarized", {}
+    )  # by earlier batches of this run
+    same: set[int] = set()
+    for pair, plays in old.items():
+        free = max(there.get(pair, 0) - taken.get(pair, 0), 0)
+        chosen = plays[:free]
+        taken[pair] = taken.get(pair, 0) + len(chosen)
+        same.update(id(item) for item in chosen)
+    return [item for item in items if id(item) not in same]
 
 
 def _library_has(db: Session, recording_id: uuid.UUID | None, resolution: Any) -> None:
@@ -745,6 +810,13 @@ def _hand_over(db: Session, job: MigrationJob) -> None:
             client_event_id=client_event_id(source_id, source_event_id)))  # fmt: skip
 
 
+def _summarized(db: Session, job: MigrationJob) -> bool:
+    """Whether summarized months hold plays of this job's source."""
+    return job.source_id is not None and db.scalar(
+        select(TimeMachineMonth.user_id).where(TimeMachineMonth.source_key == str(job.source_id), TimeMachineMonth.sealed).limit(1)
+    ) is not None  # fmt: skip
+
+
 def rollback(
     db: Session, job: MigrationJob, entries: list[MigrationJournalEntry], dry_run: bool
 ) -> RollbackOutcome:
@@ -752,6 +824,9 @@ def rollback(
     counts = job_counts(db, job)
     notes = [f"{counts['events']:,} imported plays are removed; {counts['merged']:,} plays that were already in "
              "Sonara keep their place and lose only the link to this import."]  # fmt: skip
+    if _summarized(db, job):
+        notes.append("Plays from months that are summarized since then stay: those months no longer know which import a "
+                     "play came from.")  # fmt: skip
     if dry_run:
         return RollbackOutcome(notes=notes)
     remove_job_events(db, job)

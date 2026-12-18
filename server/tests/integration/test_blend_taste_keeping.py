@@ -303,7 +303,7 @@ def test_listening_deleted_while_it_was_read_is_not_kept(
                 with session_scope() as other:
                     person = other.get(User, ana.id)
                     assert person is not None
-                    privacy._delete_history(other, person, since=None)
+                    privacy.delete_history(other, person)
         return found
 
     monkeypatch.setattr(build, "build", slow)

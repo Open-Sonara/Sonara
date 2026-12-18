@@ -772,6 +772,35 @@ def next_index(quiz: RewindQuiz) -> int:
     return next((i for i in range(len(quiz.questions)) if i not in answered), len(quiz.questions))
 
 
+GONE = "This question was about listening that was deleted."
+
+
+def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None, before: datetime | None = None,
+                    dry_run: bool = False) -> int:  # fmt: skip
+    """The person deleted listening history (``since``: from then on). Questions of their own quizzes are made of it
+    ("which of these did you play most?"): a quiz that isn't finished goes, a finished one keeps its result without what
+    was asked. Challenges ask about the library, not about somebody's listening. ``before``: only quizzes made by then
+    (an old deletion applied again). Returns how many quizzes there are (``dry_run``: would be)."""
+    mine = [RewindQuiz.user_id == user_id, RewindQuiz.challenge_id.is_(None)]
+    if since is not None:
+        mine.append(RewindQuiz.created_at >= since)
+    if before is not None:
+        mine.append(RewindQuiz.created_at <= before)
+    touched = 0
+    for quiz in db.scalars(select(RewindQuiz).where(*mine).with_for_update()).all():
+        if quiz.questions and all(q.get("gone") for q in quiz.questions):
+            continue
+        touched += 1
+        if dry_run:
+            continue
+        if quiz.finished_at is None:
+            db.delete(quiz)
+        else:
+            quiz.questions = [{"gone": True} for _ in quiz.questions]
+    db.flush()
+    return touched
+
+
 def serve(db: Session, quiz: RewindQuiz, index: int) -> dict[str, Any]:
     """Question ``index``: answered ones any time, the next one (whose clock starts the first time it is served),
     never one further ahead."""
@@ -783,6 +812,8 @@ def serve(db: Session, quiz: RewindQuiz, index: int) -> dict[str, Any]:
     if index == upcoming and quiz.finished_at is None and str(index) not in quiz.served_at:
         quiz.served_at = {**quiz.served_at, str(index): utcnow().isoformat()}
         db.flush()
+    if quiz.questions[index].get("gone"):
+        raise NotFound(GONE)
     return public(quiz.questions[index], quiz.id, index)
 
 
@@ -793,6 +824,8 @@ def media_question(quiz: RewindQuiz, index: int) -> dict[str, Any]:
     answered = {a["question"] for a in quiz.answers}
     if str(index) not in quiz.served_at and index not in answered:
         raise NotFound("No such question.")
+    if quiz.questions[index].get("gone"):
+        raise NotFound(GONE)
     return quiz.questions[index]
 
 

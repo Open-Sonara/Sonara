@@ -13,7 +13,7 @@
   (the rollups, their state and the pauses recorded in it; Phase 43). Recorded as a Vault
   deletion (``timemachine_data``) so restoring an older backup deletes it again. The job runs even while Time
   Machine is off.
-* :func:`history_deleted` — listening history was deleted (``privacy._delete_history``, or Vault re-applying that
+* :func:`history_deleted` — listening history was deleted (``privacy.delete_history``, or Vault re-applying that
   deletion): besides the rollups (``aggregates.forget``), what Time Machine derived from it goes: milestones (all, or
   those from ``since`` on), forgotten-favorite candidates (dismissed ones stay dismissed, their evidence cleared),
   the missing-recordings list and the computation markers (the next read computes them again), comparison caches, era analyses and proposed listening eras (eras the person accepted, edited or made stay; their

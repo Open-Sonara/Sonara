@@ -294,6 +294,19 @@ def forget(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) ->
     invalidate(db, user_id, spans=[(since, utcnow() + timedelta(days=1))])
 
 
+def clear_changed(db: Session, user_id: uuid.UUID) -> None:
+    """Rollups of the months marked dirty go now, not only when they are built again: what was deleted isn't left in a
+    sum until then. Sealed rows stay (they are ``sealing.forget``'s)."""
+    for model in ROLLUPS:
+        day = model.month if hasattr(model, "month") else model.day
+        db.execute(
+            delete(model)
+            .where(model.user_id == user_id, model.sealed.is_(False), TimeMachineDirty.user_id == user_id,
+                   day >= TimeMachineDirty.month, day < TimeMachineDirty.month + text("interval '1 month'"))
+            .execution_options(synchronize_session=False)
+        )  # fmt: skip
+
+
 def _drop(db: Session, user_id: uuid.UUID, *, sealed: bool = False) -> None:
     """Every rollup and dirty month of the person goes (their state row stays), sealed ones only when that's said."""
     for model in ROLLUPS:

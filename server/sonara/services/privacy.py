@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, delete, select, text
@@ -306,84 +306,13 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
 
 
 def delete_history(db: Session, user: User, *, since: datetime | None = None) -> int:
-    """Delete all listening history, or only events that started at or after ``since``.
+    """Delete all listening history, or only what started at or after ``since``; returns how many plays went. What goes
+    with it, what stays and how it is kept from coming back: ``services/insights/privacy.py``, which also deletes selected
+    plays."""
+    from sonara.services.insights import privacy as insights_privacy
+    from sonara.services.insights.selection import Selection
 
-    Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
-    consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
-    deleting recent history keeps them (they're totals as of a date, not plays in a period). Video plays go the same
-    way (``video_plays``; since a date: the videos watched since then). The stored Rewind reports it was counted in go
-    too and are made again from what is left when they're opened (``rewind.report.history_deleted``). Time Machine's
-    rollups and what it derived go (``timemachine.privacy.history_deleted``);
-    memories and life chapters stay. Recorded as a Sonara Vault operation (``privacy.delete``).
-    """
-    from sonara.services.vault import protection
-
-    operation = protection.guard(
-        db,
-        "privacy.delete",
-        actor_id=user.id,
-        origin=protection.current_origin(),
-        entities=[("user", str(user.id))],
-        summary="Deleting listening history" + (" since a date" if since is not None else ""),
-    )
-    deleted = _delete_history(db, user, since=since)
-    protection.finish(db, operation.id, status="completed")
-    return deleted
-
-
-def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
-    from sonara.services.blend import privacy as blend_privacy
-    from sonara.services.discovery.smart import mark_dirty
-    from sonara.services.rewind import report as rewind_report
-    from sonara.services.vault import deletions
-
-    if since is not None and since.tzinfo is None:
-        since = since.replace(tzinfo=UTC)
-    # Phase 40: recorded, so restoring an older backup doesn't bring the history back
-    deletions.history_deleted(db, user, since=since, actor_id=user.id)
-    from sonara.services.timemachine import aggregates as timemachine_aggregates
-    from sonara.services.timemachine import privacy as timemachine_privacy
-
-    # Phase 41: Time Machine's rollups go with the history (all of them, or the months from ``since`` on), and so
-    # does what it derived from it (milestones, forgotten favorites, comparisons, proposed listening eras)
-    timemachine_aggregates.forget(db, user.id, since=since)
-    timemachine_privacy.history_deleted(db, user.id, since=since)
-    private_sessions.history_deleted(
-        db, user.id, since=since
-    )  # Phase 42: when they listened privately goes too
-    preference_changes.history_deleted(db, user.id, since=since)  # Phase 43: when likes and ratings changed
-    scrobble.history_deleted(db, user.id, since=since)  # Phase 43: what waits to be sent goes too
-    from sonara.services.videos import plays as video_plays
-
-    video_plays.forget(db, user.id, since=since)  # Phase 43: and the videos they watched
-    rewind_report.history_deleted(db, user.id, since=since)  # Phase 43: the Rewinds it was counted in
-    if since is None:
-        from sonara.models import ImportedPlayStatistic
-
-        result = db.execute(delete(ListeningEvent).where(ListeningEvent.user_id == user.id))
-        db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user.id))
-        # imported play counts are listening history too ("delete all" leaves nothing to count)
-        db.execute(delete(ImportedPlayStatistic).where(ImportedPlayStatistic.user_id == user.id))
-        mark_dirty(db, owner_id=user.id)
-        blend_privacy.history_deleted(db, user.id)  # Phase 42: and what Blends made of it
-        return int(getattr(result, "rowcount", 0) or 0)
-    affected = set(
-        db.scalars(
-            select(ListeningEvent.track_id).where(
-                ListeningEvent.user_id == user.id,
-                ListeningEvent.started_at >= since,
-                ListeningEvent.track_id.isnot(None),
-            )
-        )
-    )
-    result = db.execute(
-        delete(ListeningEvent).where(ListeningEvent.user_id == user.id, ListeningEvent.started_at >= since)
-    )
-    if affected:
-        rebuild_track_statistics(db, user.id, [t for t in affected if t is not None])
-    mark_dirty(db, owner_id=user.id)
-    blend_privacy.history_deleted(db, user.id, since=since)  # Phase 42: and what Blends made of it
-    return int(getattr(result, "rowcount", 0) or 0)
+    return insights_privacy.delete(db, user, Selection(since=since)).events
 
 
 def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dict[str, int]:

@@ -482,7 +482,7 @@ def test_a_deletion_applied_again_after_a_restore_takes_the_old_reports(db: Sess
     assert old is not None
     old.generated_at = deleted_at - timedelta(days=1)
     db.commit()
-    deletions._apply_history(db, ana.id, None, deleted_at)
+    deletions._apply_history(db, {"user_id": str(ana.id)}, deleted_at, replaced=True)
     db.commit()
     db.expire_all()
     assert list(db.scalars(select(RewindReport.period_key).where(RewindReport.user_id == ana.id))) == ["2024"]

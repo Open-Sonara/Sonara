@@ -12,7 +12,9 @@ destination as ``deletions/<id>.json``) so a restore of an older point doesn't b
 * :func:`purged_files` / :func:`is_purged` — the scanner's check: a file a purge left in place (a read-only library,
   say) is never catalogued again.
 * Hooks for the services that delete personal data: :func:`user_deleted` (``accounts.delete_user``),
-  :func:`history_deleted` (``privacy.delete_history``), :func:`watch_data_deleted` (``privacy.delete_watch_data``),
+  :func:`history_deleted` and :func:`selection_deleted` (``insights/privacy.py``: all of the listening history, since a
+  moment, or selected plays), :func:`insights_data_deleted` ("Delete all my analytics"), :func:`watch_data_deleted`
+  (``privacy.delete_watch_data``),
   :func:`timemachine_data_deleted` (``DELETE /timemachine/data``). People who leave a Blend or change what they share
   with one are recorded by ``services/blend/vault.py``.
   Demo guests and module service accounts are never recorded (VG4).
@@ -22,6 +24,8 @@ destination as ``deletions/<id>.json``) so a restore of an older point doesn't b
 Subjects never hold secrets, names or absolute paths:
 
 * ``user`` ``{user_id}``; ``listening_history`` ``{user_id, since, before}`` (``since`` null: everything);
+  ``listening_selection`` ``{user_id, since, until, before, tracks, recordings, devices, …, ids}`` (keys, hashes and
+  moments only: ``insights/selection.py``); ``insights_data`` ``{user_id, dashboards, before}``;
   ``watch_data`` ``{user_id, scope, before}``; ``timemachine_data`` ``{user_id, before}``;
 * ``blend_membership`` ``{blend_id, user_id, before}`` (they left, or were removed) and ``blend_data``
   ``{blend_id, user_id, before}`` (they changed what they share: an older state asks them again);
@@ -52,7 +56,6 @@ from sonara.core.config import get_settings
 from sonara.core.paths import safe_join
 from sonara.core.timeutil import utcnow
 from sonara.models import (
-    ListeningEvent,
     User,
     VaultDeletionRecord,
     VaultDestination,
@@ -81,6 +84,7 @@ __all__ = [
     "explain",
     "hidden_subjects",
     "history_deleted",
+    "insights_data_deleted",
     "is_purged",
     "journal_path",
     "mirror",
@@ -90,6 +94,7 @@ __all__ = [
     "read_journal",
     "reapply",
     "record",
+    "selection_deleted",
     "timemachine_data_deleted",
     "user_deleted",
     "watch_data_deleted",
@@ -381,8 +386,9 @@ def _reinsert(db: Session, documents: list[dict[str, Any]]) -> int:
     return len(missing)
 
 
-def reapply(db: Session, *, since: datetime) -> dict[str, Any]:
-    """After a restore, delete again what was permanently deleted since ``since``; returns counts per kind.
+def reapply(db: Session, *, since: datetime, replaced: bool = True) -> dict[str, Any]:
+    """After a restore, delete again what was permanently deleted since ``since``; returns counts per kind. ``replaced``:
+    the whole database is the backup's (False: single things were restored into the one there is).
 
     Reads the records newer than ``since`` from the table, the journal and every enabled destination (a full
     restore replaces the table), puts missing ones back, then applies each again: the account is deleted again
@@ -400,7 +406,7 @@ def reapply(db: Session, *, since: datetime) -> dict[str, Any]:
     rows: Counter[str] = Counter()
     skipped: list[dict[str, Any]] = []
     for item in documents:
-        changed = _apply(db, item, skipped)
+        changed = _apply(db, item, skipped, replaced=replaced)
         if changed:
             applied[item["kind"]] += 1
             rows[item["kind"]] += changed
@@ -409,14 +415,24 @@ def reapply(db: Session, *, since: datetime) -> dict[str, Any]:
             "skipped": skipped}  # fmt: skip
 
 
-def _apply(db: Session, item: dict[str, Any], skipped: list[dict[str, Any]]) -> int:
+def _apply(db: Session, item: dict[str, Any], skipped: list[dict[str, Any]], *, replaced: bool = True) -> int:
     kind = item.get("kind")
     subject = item.get("subject") or {}
     at = _time(subject.get("before")) or _time(item.get("created_at")) or utcnow()
     if kind == "user":
         return _apply_user(db, _uuid(subject.get("user_id")), item, skipped)
-    if kind == "listening_history":
-        return _apply_history(db, _uuid(subject.get("user_id")), _time(subject.get("since")), at)
+    if kind in ("listening_history", "listening_selection"):
+        return _apply_history(db, subject, at, replaced=replaced)
+    if kind == "insights_data":
+        from sonara.services.insights import privacy as insights_privacy
+
+        user_id = _uuid(subject.get("user_id"))
+        owner = db.get(User, user_id) if user_id else None
+        if owner is None:
+            return 0
+        return insights_privacy.analytics_again(
+            db, owner, dashboards=subject.get("dashboards") is True, before=at
+        )
     if kind == "watch_data":
         user_id = _uuid(subject.get("user_id"))
         if user_id is None or db.get(User, user_id) is None:
@@ -475,45 +491,17 @@ def _apply_user(
     return 1
 
 
-def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | None, before: datetime) -> int:
-    if user_id is None or db.get(User, user_id) is None:
+def _apply_history(db: Session, subject: dict[str, Any], before: datetime, *, replaced: bool) -> int:
+    """Listening history (all of it, since a moment, or a selection): as it was deleted the first time, and nothing that
+    came after it (``insights/privacy.py``)."""
+    from sonara.services.insights import privacy as insights_privacy
+    from sonara.services.insights import selection
+
+    chosen = selection.from_subject({**subject, "before": before.isoformat()})
+    user = db.get(User, chosen.user_id) if chosen is not None else None
+    if chosen is None or user is None:
         return 0
-    from sonara.models import ImportedPlayStatistic
-    from sonara.services.discovery.smart import mark_dirty
-    from sonara.services.privacy import rebuild_track_statistics
-
-    conditions = [ListeningEvent.user_id == user_id, ListeningEvent.created_at <= before]
-    if since is not None:
-        conditions.append(ListeningEvent.started_at >= since)
-    deleted = int(getattr(db.execute(delete(ListeningEvent).where(*conditions)), "rowcount", 0) or 0)
-    if since is None:
-        deleted += int(getattr(db.execute(delete(ImportedPlayStatistic).where(
-            ImportedPlayStatistic.user_id == user_id, ImportedPlayStatistic.created_at <= before)), "rowcount", 0) or 0)  # fmt: skip
-    if deleted:
-        from sonara.services.timemachine import aggregates as timemachine_aggregates
-        from sonara.services.timemachine import privacy as timemachine_privacy
-
-        rebuild_track_statistics(db, user_id)
-        mark_dirty(db, owner_id=user_id)
-        timemachine_aggregates.forget(db, user_id, since=since)  # Phase 41: Time Machine's rollups follow
-        timemachine_privacy.history_deleted(db, user_id, since=since)  # and what it derived from the history
-    from sonara.services import preference_changes, private_sessions
-    from sonara.services.blend import privacy as blend_privacy
-    from sonara.services.blend import vault as blend_vault
-    from sonara.services.rewind import report as rewind_report
-    from sonara.services.videos import plays as video_plays
-
-    deleted += video_plays.forget(db, user_id, since=since, before=before)  # Phase 43
-    private_sessions.history_deleted(
-        db, user_id, since=since, now=before
-    )  # Phase 42: when they listened privately
-    deleted += preference_changes.history_deleted(db, user_id, since=since, before=before)  # Phase 43
-    blend_privacy.history_deleted(db, user_id, since=since)  # and what Blends made of it
-    rewind_report.history_deleted(db, user_id, since=since, before=before)  # Phase 43: and its stored Rewinds
-    deleted += blend_vault.forget_influence(
-        db, user_id, since=since, before=before
-    )  # (the Blends are locked)
-    return deleted
+    return insights_privacy.again(db, user, chosen, replaced=replaced)
 
 
 # --- what restores and the Explorer leave out ---------------------------------------------------------------------
@@ -649,6 +637,27 @@ def history_deleted(
                   subject={"user_id": str(user.id), "since": _iso(_time(since)), "before": _iso(utcnow())})  # fmt: skip
 
 
+def selection_deleted(
+    db: Session, user: User, *, subject: dict[str, Any], actor_id: uuid.UUID | None
+) -> VaultDeletionRecord | None:
+    """``insights.privacy.delete``: record which plays the person chose and deleted (``Chosen.subject``), so neither a
+    restore nor a report that arrives later brings them back."""
+    if not _recorded(user):
+        return None
+    return record(db, kind="listening_selection", actor_id=actor_id, reason="selected plays deleted",
+                  subject=subject)  # fmt: skip
+
+
+def insights_data_deleted(
+    db: Session, user: User, *, dashboards: bool, actor_id: uuid.UUID | None
+) -> VaultDeletionRecord | None:
+    """``insights.privacy.delete_analytics``: record that the person deleted what Insights kept for them."""
+    if not _recorded(user):
+        return None
+    return record(db, kind="insights_data", actor_id=actor_id, reason="Insights data deleted",
+                  subject={"user_id": str(user.id), "dashboards": dashboards, "before": _iso(utcnow())})  # fmt: skip
+
+
 def watch_data_deleted(
     db: Session, user: User, *, scope: str, actor_id: uuid.UUID | None
 ) -> VaultDeletionRecord | None:
@@ -738,14 +747,14 @@ def retention_text(summary: dict[str, Any], *, what: str, done: bool) -> str:
 
 
 def explain(db: Session, user: User) -> dict[str, Any]:
-    """The privacy page for ``user``: their recorded deletions (listening history, Watch data, Time Machine data, Blends
-    they left) with the recovery points that still hold the deleted data, and what deleting their history or account,
+    """The privacy page for ``user``: their recorded deletions (listening history, all or selected, Insights data, Watch
+    data, Time Machine data, Blends they left) with the recovery points that still hold the deleted data, and what deleting their history or account,
     or leaving a Blend, would leave in backups now."""
     now = points_summary(db)
     records = list(db.scalars(
         select(VaultDeletionRecord)
-        .where(VaultDeletionRecord.kind.in_(("listening_history", "watch_data", "timemachine_data",
-                                             "blend_membership")),
+        .where(VaultDeletionRecord.kind.in_(("listening_history", "listening_selection", "insights_data", "watch_data",
+                                             "timemachine_data", "blend_membership")),
                VaultDeletionRecord.subject["user_id"].astext == str(user.id))
         .order_by(VaultDeletionRecord.created_at.desc()).limit(50)
     ))  # fmt: skip
@@ -754,7 +763,9 @@ def explain(db: Session, user: User) -> dict[str, Any]:
         summary = points_summary(db, before=row.created_at)
         subject = row.subject or {}
         what = {"watch_data": "your Watch data", "timemachine_data": "your Time Machine data",
-                "blend_membership": "what you shared, voted and wrote in a Blend you left"}.get(row.kind, "your listening history")  # fmt: skip
+                "blend_membership": "what you shared, voted and wrote in a Blend you left",
+                "listening_selection": "the listening you chose", "insights_data": "what Insights kept about you"
+                }.get(row.kind, "your listening history")  # fmt: skip
         deletions.append({"id": str(row.id), "kind": row.kind, "created_at": _iso(row.created_at),
                           "scope": subject.get("scope"), "since": subject.get("since"), "points": summary,
                           "text": retention_text(summary, what=what, done=True)})  # fmt: skip
@@ -763,6 +774,10 @@ def explain(db: Session, user: User) -> dict[str, Any]:
         "points": now,
         "deletions": deletions,
         "history_deletion": retention_text(now, what="your listening history", done=False),
+        "selection_deletion": retention_text(now, what="the listening you choose", done=False),
+        "insights_deletion": retention_text(now, what="what Insights keeps about you", done=False),
+        "downloaded_files": "Files that were downloaded, sent by email or saved by a module before can't be taken back: an "
+        "export of Insights, your personal data, a picture of a card. Deleting here removes Sonara's own copies.",
         "watch_deletion": retention_text(now, what="your Watch data", done=False),
         "timemachine_deletion": retention_text(now, what="your Time Machine data", done=False),
         "blend_deletion": retention_text(

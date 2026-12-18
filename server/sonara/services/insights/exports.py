@@ -501,6 +501,12 @@ def folder(export_id: uuid.UUID) -> Path:
     return safe_join(get_settings().data_dir, f"exports/insights/{export_id}")
 
 
+def clear_files(export_ids: Iterable[uuid.UUID]) -> None:
+    """Delete the files of exports whose rows are gone."""
+    for export_id in export_ids:
+        _clear(export_id)
+
+
 def _clear(export_id: uuid.UUID) -> None:
     shutil.rmtree(folder(export_id), ignore_errors=True)
 
