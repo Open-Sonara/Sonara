@@ -99,6 +99,15 @@ def _missing_recordings(ctx: Context) -> dict[str, Any]:
                    note="Recordings your collections want that aren't in the library.")  # fmt: skip
 
 
+def _length(found: Mapping[str, Any]) -> dict[str, Any]:
+    """Tracks whose length isn't known are missing in the sum, so it says how many it is about."""
+    tracks, timed = found["tracks"], found["timed"]
+    known = timed or not tracks
+    return _figure("duration_ms", "Length", found["duration_ms"] if known else None, "ms", coverage=(timed, tracks, "tracks"),
+                   basis="measured" if timed == tracks else "incomplete",
+                   note=None if known else "The length of no track is known.")  # fmt: skip
+
+
 def _statistics(ctx: Context, found: Mapping[str, Any]) -> list[dict[str, Any]]:
     tracks, works, files, added = found["tracks"], found["works"], found["files"], found["added"]
     albums, twice = found["album_completeness"], found["duplicate_groups"]
@@ -114,7 +123,7 @@ def _statistics(ctx: Context, found: Mapping[str, Any]) -> list[dict[str, Any]]:
         _figure("artists", "Artists", found["artists"]),
         _figure("albums", "Albums", found["albums"]),
         _figure("genres", "Genres", found["genres"]),
-        _figure("duration_ms", "Length", found["duration_ms"], "ms"),
+        _length(found),
         _figure("size", "Size", files["bytes"], "bytes", definition="library_size"),
         _figure("files", "Files", files["count"]),
         _figure("compilation_parts", "Parts of compilations", found["compilation_parts"], of=tracks,

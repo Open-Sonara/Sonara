@@ -97,17 +97,18 @@ def _shares(reader: Reader, file: Any, statement: Callable[[list[Any]], Any]) ->
         func.count(),
         func.coalesce(func.sum(file.size_bytes), 0),
         func.coalesce(func.sum(file.duration_ms), 0),
+        func.count(file.duration_ms),
     ]
     rows = reader.db.execute(statement([*grouped, *sums]).group_by(*grouped)).all()
-    by: dict[str, dict[str | None, list[int]]] = {k: defaultdict(lambda: [0, 0, 0]) for k in keys}
-    total = [0, 0, 0]
+    by: dict[str, dict[str | None, list[int]]] = {k: defaultdict(lambda: [0, 0, 0, 0]) for k in keys}
+    total = [0, 0, 0, 0]
     for row in rows:
         amounts = [int(n) for n in row[len(keys) :]]
         for sum_of in (total, *(by[k][row[n]] for n, k in enumerate(keys))):
             for n, amount in enumerate(amounts):
                 sum_of[n] += amount
     return {
-        "count": total[0], "bytes": total[1], "duration_ms": total[2],
+        **_sums(total),
         "by": {k: _rows(k, by[k]) for k in keys},
     }  # fmt: skip
 
@@ -116,13 +117,18 @@ def _rows(key: str, found: dict[str | None, list[int]]) -> list[dict[str, Any]]:
     """Steps in their order, everything else by how many there are; not known last."""
     order = {v: n for n, (v, _) in enumerate(FORMATS[key].values)} if FORMATS[key].steps else {}
     sort = sorted(found.items(), key=lambda i: (i[0] is None, order.get(i[0] or "", 0), -i[1][0], i[0] or ""))
-    rows: list[dict[str, Any]] = [
-        {"id": i, "count": n, "bytes": size, "duration_ms": ms} for i, (n, size, ms) in sort
-    ]
+    rows: list[dict[str, Any]] = [{"id": i, **_sums(amounts)} for i, amounts in sort]
     if len(rows) <= MAX_ROWS:
         return rows
     kept, rest = rows[: MAX_ROWS - 1], rows[MAX_ROWS - 1 :]
-    return [*kept, {"id": "other", **{k: sum(r[k] for r in rest) for k in ("count", "bytes", "duration_ms")}}]
+    other = [sum(found[r["id"]][n] for r in rest) for n in range(4)]
+    return [*kept, {"id": "other", **_sums(other)}]
+
+
+def _sums(amounts: list[int]) -> dict[str, Any]:
+    """``duration_ms`` is that of the files whose length is known: None when none of them is, not 0."""
+    count, size, duration, timed = amounts
+    return {"count": count, "bytes": size, "duration_ms": duration if timed or not count else None}
 
 
 def _assessed(reader: Reader) -> dict[str, Any]:

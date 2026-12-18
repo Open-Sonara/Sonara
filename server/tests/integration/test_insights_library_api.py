@@ -106,6 +106,7 @@ def test_what_the_library_holds(home: Home) -> None:
         "basis": "incomplete", "definition": "different_recordings", "of": None, "check": None, "page": None, "note": None,
         "coverage": {"key": "different_recordings", "known": 0, "total": 12, "of": "tracks", "since": None},
     }  # fmt: skip
+    assert figures["duration_ms"]["value"] == 2_640_000 and figures["duration_ms"]["coverage"]["known"] == 12
     assert figures["missing_files"]["value"] == 1 and figures["added_30"]["value"] == 3
     assert figures["added_30"]["check"] == "recently_added" and figures["added_7"]["check"] is None
     assert figures["possible_duplicates"]["basis"] == "estimated"
@@ -237,6 +238,7 @@ def test_the_quality_page_and_where_its_rows_lead(home: Home) -> None:
         "scanning": False,
     }
     assert page["recordings"]["count"] == page["files"]["count"] == 12
+    assert page["files"]["duration_ms"] is None  # nobody read these files' length: not known isn't 0
     led = 0
     rows = [(r, "recordings") for d in page["recordings"]["distributions"] for r in d["rows"]]
     rows += [(r, "files") for d in page["files"]["distributions"] for r in d["rows"]]

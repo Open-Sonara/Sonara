@@ -280,8 +280,10 @@ class QualityRow(Schema):
 
 
 class QualityFormatRow(QualityRow):
+    """``duration_ms``: of the files whose length is known; None when none is."""
+
     bytes: int
-    duration_ms: int
+    duration_ms: int | None
 
 
 class QualityDistribution(Schema):
@@ -296,7 +298,7 @@ class QualityDistribution(Schema):
 class QualityCounted(Schema):
     count: int
     bytes: int
-    duration_ms: int
+    duration_ms: int | None
     distributions: list[QualityDistribution]
 
 

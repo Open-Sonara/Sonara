@@ -84,7 +84,8 @@ def _tracks(reader: Reader) -> dict[str, Any]:
     db = reader.db
     totals = asdict(browse.library_stats(db))
     added = [func.count().filter(Track.added_at >= reader.since(days)) for days in ADDED_DAYS]
-    recent = db.execute(select(*added).select_from(Track).where(Track.available.is_(True))).one()
+    timed, *recent = db.execute(select(func.count(Track.duration_ms), *added).select_from(Track)
+                                .where(Track.available.is_(True))).one()  # fmt: skip
     # each in a statement of its own: as a condition of a sum they would be looked up track by track
     parts, fingerprinted = (
         db.scalar(select(func.count(Track.id)).where(Track.available.is_(True), there)) or 0
@@ -94,7 +95,7 @@ def _tracks(reader: Reader) -> dict[str, Any]:
         )
     )
     return {"tracks": totals["tracks"], "albums": totals["albums"], "artists": totals["artists"],
-            "duration_ms": totals["duration_ms"], "compilation_parts": int(parts), "fingerprinted": int(fingerprinted),
+            "duration_ms": totals["duration_ms"], "timed": int(timed), "compilation_parts": int(parts), "fingerprinted": int(fingerprinted),
             "added": {str(days): int(n) for days, n in zip(ADDED_DAYS, recent, strict=True)}}  # fmt: skip
 
 
