@@ -25,14 +25,18 @@ from sonara.models import (
     InsightsReport,
     InsightsReportRun,
     Notification,
+    Playlist,
+    PlaylistEntry,
     Role,
     RolePermission,
+    Track,
     User,
 )
 from sonara.services import hooks
 from sonara.services.flow import engine as flow_engine
 from sonara.services.insights import dashboards, exports, flow, report_runs, reports
-from sonara.services.insights.query import engine
+from sonara.services.insights.query import datasets, engine
+from sonara.services.insights.query.datasets import Dimension
 from tests import insights_helpers as h
 from tests.helpers import ApiClient, complete_setup
 from tests.integration.flow_action_helpers import action_graph, dry_run, make_user
@@ -78,6 +82,41 @@ def who(db: Session, name: str) -> User:
     return db.scalars(select(User).where(User.username == name)).one()
 
 
+class Songs(h.Facts):
+    """Plays of tracks: the color is the track."""
+
+    key = "test_songs"
+    dimensions = (*h.Facts.dimensions, Dimension("track", "Track", "entity", entity="track", subject="music"))
+
+    def _ids(self, ctx: Any, fact: h.Fact, key: str) -> tuple[str | None, ...]:
+        return super()._ids(ctx, fact, "color" if key == "track" else key)
+
+
+@pytest.fixture
+def songs(db: Session) -> Iterator[tuple[Songs, h.Library]]:
+    """In the last 30 days five plays of Alpha 1, three of Beta 1 and two of Delta 1."""
+    music = h.small_library(db)
+    db.commit()
+    ds = Songs(
+        [
+            h.Fact(_day(2), str(music[title].id), n)
+            for title, n in (("Beta 1", 3), ("Alpha 1", 5), ("Delta 1", 2))
+        ]
+    )
+    datasets.load()
+    datasets.register(ds)
+    yield ds, music
+    datasets.unregister(ds.key)
+
+
+TOTAL_SONGS = {
+    "id": "total",
+    "type": "stat",
+    "title": "Plays",
+    "query": {"dataset": "test_songs", "metrics": ["plays"]},
+}
+TOP_SONGS = {"id": "songs", "type": "table", "title": "Top tracks",
+             "query": {"dataset": "test_songs", "metrics": ["plays"], "dimensions": ["track"], "limit": 100}}  # fmt: skip
 TOTAL = {"id": "total", "type": "stat", "title": "Plays",
          "query": {"dataset": "test_facts", "metrics": ["plays", "time"]}}  # fmt: skip
 COLORS = {"id": "colors", "type": "bar", "title": "Colors",
@@ -559,6 +598,60 @@ def test_files(ana: Person, numbers: h.Facts, db: Session, dispatched: Queue) ->
     assert "widget" in refused(api, "personal", "export", format="png")
     assert "JSON Lines" in refused(api, "personal", "export", source="history", format="pdf")
     assert "Choose a dashboard" in refused(api, "personal", "export", source="dashboard")
+
+
+def test_a_playlist_of_what_a_report_lists(
+    admin: ApiClient, ana: Person, songs: tuple[Songs, h.Library], db: Session, dispatched: Queue
+) -> None:
+    api, me = ana
+    ds, music = songs
+    report = a_report(db, me, TOTAL_SONGS, TOP_SONGS)
+
+    def made(step: dict[str, Any]) -> tuple[Playlist, list[str]]:
+        assert step["state"] == "completed", step
+        found = db.get(Playlist, uuid.UUID(step["output"]["playlist_id"]), populate_existing=True)
+        assert found is not None
+        titles = db.scalars(select(Track.title).join(PlaylistEntry, PlaylistEntry.track_id == Track.id)
+                            .where(PlaylistEntry.playlist_id == found.id).order_by(PlaylistEntry.position))  # fmt: skip
+        return found, list(titles)
+
+    def put(**config: Any) -> dict[str, Any]:
+        run_id = str(a_run(db, me, report, dispatched).id)
+        return act(api, dispatched, "playlist_from_report", **{"run_id": run_id, "widget": "songs", **config})
+
+    step = put(name="Most played", widget="")  # the first widget that lists tracks
+    playlist, titles = made(step)
+    assert titles == ["Alpha 1", "Beta 1", "Delta 1"]
+    assert (playlist.name, playlist.owner_id, playlist.visibility) == ("Most played", me.id, "private")
+    out = {k: step["output"][k] for k in ("created", "changed", "added", "without_file", "url")}
+    assert out == {
+        "created": True,
+        "changed": True,
+        "added": 3,
+        "without_file": 0,
+        "url": f"/playlists/{playlist.id}",
+    }
+    # the same playlist again, with what is most played then
+    ds.facts.append(h.Fact(_day(1), str(music["Gamma 2"].id), 50))
+    step = put(playlist_id=str(playlist.id), limit=2)
+    assert made(step) == (playlist, ["Gamma 2", "Alpha 1"]) and step["output"]["created"] is False
+    assert db.scalar(select(func.count()).select_from(Playlist)) == 1
+    # nothing that can't be one, and nobody else's
+    assert put(widget="total")["error"]["code"] == "no_recordings"
+    assert put(widget="gone")["error"]["code"] == "not_found"
+    assert put(playlist_id=str(uuid.uuid4()))["error"]["code"] == "not_found"
+    theirs = Playlist(name="Not Ana's", owner_id=who(db, "admin").id, position="a0")
+    ruled = Playlist(name="By rules", owner_id=me.id, kind="smart", position="a1")
+    db.add_all([theirs, ruled])
+    db.commit()
+    assert put(playlist_id=str(theirs.id))["error"]["code"] == "not_found"
+    assert put(playlist_id=str(ruled.id))["error"]["code"] == "not_fillable"
+    step = dry_run(
+        api, dispatched, "action.insights.playlist_from_report", run_id=str(runs_of(db, report)[0].id)
+    )
+    assert step["output"]["simulated"] and "Make a playlist" in step["output"]["would"]
+    assert db.scalar(select(func.count()).select_from(Playlist)) == 3
+    assert "system" in refused(admin, "system", "playlist_from_report")
 
 
 def test_test_runs_make_nothing(ana: Person, numbers: h.Facts, db: Session, dispatched: Queue) -> None:

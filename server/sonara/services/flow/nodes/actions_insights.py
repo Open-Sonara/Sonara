@@ -411,6 +411,62 @@ class Export(_Waits):
         return row.status == "ready", output
 
 
+# --- a playlist -----------------------------------------------------------------------------------------------------------
+
+
+@node
+class PlaylistFromReport(_Action):
+    type = "action.insights.playlist_from_report"
+    label = "Make a playlist from a report"
+    description = "Puts the tracks a report lists into a playlist, in the report's order, as they were counted then. It's yours " \
+                  "and private. Tracks without a file here are open places in it."  # fmt: skip
+    icon = "list-music"
+    scopes: tuple[Scope, ...] = ("personal",)
+    fields = (
+        RUN,
+        Field("widget", "Widget", "text", help="The id of the widget that lists the tracks. Empty: the first that does."),
+        Field("playlist_id", "Playlist to fill again", "playlist",
+              help="Its tracks are replaced, and its history keeps what it was. Empty: a new playlist each time."),
+        Field("name", "Name of the new playlist", "template", help="Empty: the widget's title and the time it is about."),
+        Field("limit", "At most", "number", default=100, min=1, max=500),
+    )  # fmt: skip
+    produces = (
+        Produced("playlist_id", "text", "Playlist's id"), Produced("created", "boolean", "Is a new playlist"),
+        Produced("changed", "boolean", "Its tracks changed"), Produced("added", "number", "Tracks in it"),
+        Produced("without_file", "number", "Of them without a file here"), Produced("url", "text", "Page"),
+    )  # fmt: skip
+    emits = ("playlist.created", "playlist.updated")
+
+    def _parts(self, ctx: RunContext, config: dict[str, Any]) -> tuple[User, InsightsReportRun, Any]:
+        """Who it's for, the run, and the playlist to fill again."""
+        from sonara.services.insights import report_runs
+
+        user = _person(ctx, config)
+        if not user.has_permission("playlists.create"):
+            raise StepError("permission_missing", "The workflow's owner may not make playlists.", retry=False)
+        with _errors():
+            run = report_runs.open_run(ctx.db, user, _id(config.get("run_id"), "a run of a report"))
+        into = config.get("playlist_id") or None
+        return user, run, _id(into, "a playlist") if into is not None else None
+
+    def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
+        from sonara.services.insights import playlists
+
+        user, run, into = self._parts(ctx, config)
+        with _errors():
+            made = playlists.from_run(
+                ctx.db, user, run, expr.to_text(config.get("widget")).strip() or None, into=into,
+                name=expr.to_text(config.get("name")).strip() or None, limit=int(expr.to_number(config.get("limit")) or 100),
+            )  # fmt: skip
+        return NodeResult(output={
+            "playlist_id": str(made.playlist_id), "created": made.created, "changed": made.changed, "added": made.added,
+            "without_file": made.without_file, "url": f"/playlists/{made.playlist_id}"})  # fmt: skip
+
+    def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
+        _, run, into = self._parts(ctx, config)
+        return f"{'Fill a playlist' if into is not None else 'Make a playlist'} from the report {quote(run.title)}"
+
+
 # --- going on by a number -------------------------------------------------------------------------------------------------
 
 OPERATORS = (Option("gt", "More than"), Option("gte", "At least"), Option("lt", "Less than"), Option("lte", "At most"),
