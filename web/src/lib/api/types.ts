@@ -74,6 +74,8 @@ export const PERMISSIONS = [
   "vault.manage",
   // Phase 42 (Sonara Blend): create Blends (being invited, voting and looking need only library.stream).
   "blend.use",
+  // Phase 43 (Sonara Insights): make dashboards, reports, exports and shares (one's own numbers need only library.stream).
+  "insights.use",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -2528,7 +2530,8 @@ export type NotificationCategory =
   | "migration"
   | "vault"
   | "timemachine"
-  | "blend";
+  | "blend"
+  | "insights";
 
 export interface AppNotification {
   id: UUID;
@@ -3696,6 +3699,8 @@ export interface Workspace {
   layouts: { id: string; name: string; preset: string | null; active: boolean; config: WorkspaceLayout; updated_at: string }[];
   presets: { id: string; name: string; description: string; config: WorkspaceLayout }[];
   panels: WorkspacePanels;
+  /** Phase 43 (absent on older servers): whether Sonara Insights is on for the server and for you. Else Statistics is in its place. */
+  insights?: boolean;
 }
 
 
