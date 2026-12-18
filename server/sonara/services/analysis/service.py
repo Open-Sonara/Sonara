@@ -59,6 +59,16 @@ def _due_condition() -> ColumnElement[bool]:
     )
 
 
+def analyzed() -> ColumnElement[bool]:
+    """The track's playing file has a current analysis that worked: what :func:`counts` calls analyzed."""
+    return (
+        select(AudioFile.id)
+        .join(AudioFeatures, AudioFeatures.audio_file_id == AudioFile.id)
+        .where(AudioFile.id == Track.primary_audio_file_id, AudioFeatures.status == "ok", ~_due_condition())
+        .exists()
+    )
+
+
 def _due_query() -> Select[uuid.UUID]:
     return (
         select(AudioFile.id)
@@ -216,6 +226,18 @@ def _fp_due_condition() -> ColumnElement[bool]:
         AudioFingerprint.audio_file_id.is_(None),
         AudioFingerprint.file_size != AudioFile.size_bytes,
         AudioFingerprint.file_mtime != AudioFile.mtime,
+    )
+
+
+def fingerprinted() -> ColumnElement[bool]:
+    """The track's playing file has a current fingerprint: what :func:`fingerprint_counts` calls fingerprinted."""
+    return (
+        select(AudioFile.id)
+        .join(AudioFingerprint, AudioFingerprint.audio_file_id == AudioFile.id)
+        .where(
+            AudioFile.id == Track.primary_audio_file_id, AudioFingerprint.status == "ok", ~_fp_due_condition()
+        )
+        .exists()
     )
 
 
