@@ -22,7 +22,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, cast
 
 from sqlalchemy import text
@@ -40,6 +40,7 @@ __all__ = [
     "all_of",
     "any_of",
     "between_days",
+    "called",
     "column_axis",
     "column_in",
     "cost",
@@ -53,7 +54,10 @@ __all__ = [
     "lookup_axis",
     "names_of",
     "negated",
+    "newest",
     "origin_axis",
+    "outcome_axis",
+    "outcome_in",
     "pairs",
     "played_tracks",
     "recording_in",
@@ -98,6 +102,11 @@ _ORDINAL = date(1970, 1, 1).toordinal()
 def day_of(number: int) -> date:
     """The date of a ``day``, ``week``, ``month`` or ``quarter`` value."""
     return date.fromordinal(_ORDINAL + number)
+
+
+# How it ended, in the words of ``session_detail.outcome``; NULL: not known
+_ENDED = ("(CASE WHEN e.done THEN 'completed' WHEN e.skip THEN 'skipped' WHEN e.went_on THEN 'continued' "
+          "WHEN e.play AND e.known THEN 'partial' END)")  # fmt: skip
 
 
 # --- conditions -------------------------------------------------------------------------------------------------------
@@ -188,6 +197,20 @@ def started_from(kind: ListKind, ids: Iterable[uuid.UUID] | None = None) -> Cond
     return Condition(
         (f"(e.context_type = '{kind}'", *some, f" AND EXISTS ({_INSIDE[kind]}))"), frozenset({"play"})
     )
+
+
+def outcome_in(values: Iterable[str]) -> Condition:
+    """It ended in one of these ways (:func:`outcome_axis`)."""
+    return Condition((f"({_ENDED} = ANY(", Bound(list(values), "text[]"), "))"), frozenset({"play"}))
+
+
+def called(words: str) -> Condition:
+    """Something that isn't in the library, with these words in its title, artist or album."""
+    like = Bound("%" + words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", "text")
+    pieces: list[str | Bound] = ["(e.track_id IS NULL AND ("]
+    for name in ("title_s", "artist_s", "album_s"):
+        pieces += [" OR " if len(pieces) > 1 else "", f"e.{name} ILIKE ", like]
+    return Condition((*pieces, "))"), frozenset({"play"}))
 
 
 def time_in(name: str, values: Iterable[int]) -> Condition:
@@ -284,6 +307,11 @@ def origin_axis() -> Axis:
     )
 
 
+def outcome_axis() -> Axis:
+    """How it ended: ``completed``, ``partial``, ``skipped`` or ``continued`` (it went on elsewhere)."""
+    return Axis(_ENDED, frozenset({"play"}), "text")
+
+
 def lookup_axis(values: Mapping[Any, Iterable[int]], *, by: str = "recording") -> Axis:
     """Values looked up by the library track (``by="recording"``) or by a column (``client_key``): ``{key: numbers}``. A key with
     several counts in each, one without any in None."""
@@ -366,7 +394,8 @@ def _plays(sc: HistoryScope, first: date, last: date, where: Condition | None,
         params["only_tracks"] = list(tracks)
     condition, more = where.sql("plays") if where is not None else ("true", {})
     lo, hi = history.event_bounds(first, last)
-    sql = f"""FROM (SELECT {counting.EVENT_SQL}, le.context_id AS context_id FROM listening_events le
+    sql = f"""FROM (SELECT {counting.EVENT_SQL}, le.context_id AS context_id,
+    le.continued_by IS NOT NULL AS went_on FROM listening_events le
   WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi{filters}) e{{joins}}
 WHERE e.day BETWEEN :first AND :last AND {condition}"""  # noqa: S608 - fixed SQL, values are bound
     return _Part("plays", sql, {"user_id": sc.user_id, "tz": sc.tz, "lo": lo, "hi": hi, "first": first, "last": last,
@@ -721,6 +750,30 @@ def played_tracks(db: Session, sc: HistoryScope, first: date, last: date) -> set
         sql = part.sql.replace("{joins}", "", 1)
         rows = db.execute(text(f"SELECT DISTINCT e.track_id {sql} AND e.track_id IS NOT NULL"), part.params)
         out.update(row[0] for row in rows)
+    return out
+
+
+def newest(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    *,
+    where: Condition | None = None,
+    tracks: Sequence[uuid.UUID] | None = None,
+    before: tuple[datetime, uuid.UUID] | None = None,
+    limit: int = 50,
+) -> list[tuple[datetime, uuid.UUID]]:
+    """The latest plays and starts of a period, newest first: ``(when it started, its id)``. ``before``: go on after this one."""
+    out: list[tuple[datetime, uuid.UUID]] = []
+    for part in _parts(db, sc, first, last, "plays", where, tracks):
+        older = " AND (e.started_at, e.id) < (:before_at, :before_id)" if before is not None else ""
+        sql = part.sql.replace("{joins}", "", 1)
+        stmt = text(
+            f"SELECT e.started_at, e.id {sql}{older} ORDER BY e.started_at DESC, e.id DESC LIMIT :rows"
+        )
+        bound = {"before_at": before[0], "before_id": before[1]} if before is not None else {}
+        out += [(row[0], row[1]) for row in _run(db, stmt, {**part.params, **bound, "rows": limit})]
     return out
 
 

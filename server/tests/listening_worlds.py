@@ -203,6 +203,18 @@ def split(events: list[Counted], gap: int) -> list[tuple[Any, ...]]:
     return sorted(out, key=lambda s: (s[2], s[0]))
 
 
+def added_up(found: sessions.PeriodSessions) -> sessions.SessionTotals:
+    """What sessions add up to, one by one (those with a play)."""
+    rows = [r for r in found.rows if r.plays]
+    return sessions.SessionTotals(
+        sessions=len(rows), length_ms=sum(r.length_ms for r in rows), plays=sum(r.plays for r in rows),
+        listened_ms=sum(r.listened_ms for r in rows), completed=sum(r.completed for r in rows),
+        known_plays=sum(r.known_plays for r in rows), skipped=sum(r.skipped for r in rows),
+        known_outcome=sum(r.known_outcome for r in rows), missing=found.missing,
+        longest=min(rows, key=lambda r: (-r.length_ms, -r.listened_ms, r.started_at), default=None),
+    )  # fmt: skip
+
+
 def listed(found: sessions.PeriodSessions) -> list[tuple[Any, ...]]:
     """The reader's sessions as :func:`split` gives them."""
     return [(r.id, r.day, r.started_at, r.ended_at, r.source_key, r.client_key, r.events, r.plays, r.listened_ms,

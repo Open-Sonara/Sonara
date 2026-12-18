@@ -48,6 +48,7 @@ __all__ = [
     "REASON",
     "PeriodSessions",
     "SessionRow",
+    "SessionTotals",
     "built",
     "events_of",
     "get",
@@ -55,6 +56,7 @@ __all__ = [
     "rows",
     "store",
     "summarize",
+    "totals",
 ]
 
 LOOKBACK = timedelta(
@@ -301,7 +303,7 @@ def built(
     """The sessions that began on the local days ``first``…``last``, as rows of ``listening_sessions``: the rule of
     :func:`_sessionize` and :func:`_cut` in SQL. ``filters``: conditions on the events ``le`` that count."""
     found = _found(db, user_id, tz, gap, first, last, "SELECT * FROM found", filters, params)
-    return [_with_names(dict(r)) for r in found]
+    return [_with_names(dict(r._mapping)) for r in found]
 
 
 def store(
@@ -315,7 +317,7 @@ def store(
 )
 SELECT * FROM found WHERE names IS NOT NULL"""  # noqa: S608 - fixed SQL
     rest = _found(db, user_id, tz, gap, first, last, then)
-    return [_with_names(dict(r)) for r in rest]
+    return [_with_names(dict(r._mapping)) for r in rest]
 
 
 def _with_names(row: dict[str, Any]) -> dict[str, Any]:
@@ -378,7 +380,7 @@ def _found(
         bindparam("longest", type_=Interval()))  # fmt: skip
     return db.execute(stmt, {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "gap": timedelta(minutes=gap),
                              "gap_min": gap, "lookback": LOOKBACK, "longest": MAX_SESSION, "first": first, "last": last,
-                             **(params or {})}).mappings().all()  # fmt: skip
+                             **(params or {})}).all()  # fmt: skip
 
 
 def _stored_days(sc: HistoryScope, gap: int, first: date, last: date
@@ -427,35 +429,126 @@ def rows(
         return out
     stored, live = _stored_days(sc, gap, first, last)
     if stored:
-        src, params = sc.sources.rollup_sql()
-        parts = []
-        for i, (a, b) in enumerate(stored):
-            parts.append(f"day BETWEEN :da{i} AND :db{i}")
-            params[f"da{i}"], params[f"db{i}"] = a, b
+        where, params = _of_days(sc, stored)
         stmt = text(f"""SELECT first_event_id, {", ".join(_STORED)} FROM listening_sessions
-WHERE user_id = :user_id AND ({" OR ".join(parts)}){src}""")  # noqa: S608 - fixed SQL, values are bound
-        for r in db.execute(stmt, {"user_id": sc.user_id, **params}):
+WHERE {where}""")  # noqa: S608 - fixed SQL, values are bound
+        for r in db.execute(stmt, params):
             row = SessionRow(r[0], **dict(zip(_STORED, r[1:], strict=True)))
             row.started_at, row.ended_at = history.in_utc(row.started_at), history.in_utc(row.ended_at)
             out.rows.append(row)
-    left = max_live_days
-    for a, b in reversed(live):
-        if (sc.complete_through is not None and b < sc.complete_through) or left < (b - a).days + 1:
-            span = (b - a).days + 1
-            if span > left:
-                cut = b - timedelta(days=left)
-                out.missing.append((a, cut))
-                a = cut + timedelta(days=1)
-        if a > b:
-            continue
-        left -= (b - a).days + 1
+    spans, out.missing = _to_put_together(live, max_live_days)
+    for a, b in spans:
         out.rows.extend(_live(db, sc, gap, a, b))
-    out.missing.reverse()
     if clients is not None:
         wanted = set(clients)
         out.rows = [r for r in out.rows if r.client_key in wanted]
     out.rows.sort(key=lambda r: (r.started_at, r.id))
     return out
+
+
+def _of_days(sc: HistoryScope, stored: Sequence[tuple[date, date]]) -> tuple[str, dict[str, Any]]:
+    """The condition on ``listening_sessions`` for the person's sessions of these days, and its values."""
+    src, params = sc.sources.rollup_sql()
+    parts = []
+    for i, (a, b) in enumerate(stored):
+        parts.append(f"day BETWEEN :da{i} AND :db{i}")
+        params[f"da{i}"], params[f"db{i}"] = a, b
+    return f"user_id = :user_id AND ({' OR '.join(parts)}){src}", {"user_id": sc.user_id, **params}
+
+
+def _to_put_together(
+    live: Sequence[tuple[date, date]], left: int
+) -> tuple[list[tuple[date, date]], list[tuple[date, date]]]:
+    """The latest ``left`` days of the spans ``live``, to put together now; and the spans that are left out."""
+    spans, missing = [], []
+    for a, b in reversed(live):
+        if (b - a).days + 1 > left:
+            cut = b - timedelta(days=left)
+            missing.append((a, cut))
+            a = cut + timedelta(days=1)
+        if a <= b:
+            left -= (b - a).days + 1
+            spans.append((a, b))
+    missing.reverse()
+    return spans, missing
+
+
+_ADDED = ("length_ms", "plays", "listened_ms", "completed", "known_plays", "skipped", "known_outcome")
+
+
+@dataclass
+class SessionTotals:
+    """What :func:`rows` adds up to, of the sessions with at least one play. ``longest``: the one that took the longest (of
+    equally long ones the one with the most music, then the first). ``missing``: as there."""
+
+    sessions: int = 0
+    length_ms: int = 0
+    plays: int = 0
+    listened_ms: int = 0
+    completed: int = 0
+    known_plays: int = 0
+    skipped: int = 0
+    known_outcome: int = 0
+    longest: SessionRow | None = None
+    missing: list[tuple[date, date]] = field(default_factory=list)
+
+    def add(self, counts: Sequence[int], longest: SessionRow | None) -> None:
+        self.sessions += int(counts[0])
+        for name, count in zip(_ADDED, counts[1:], strict=True):
+            setattr(self, name, getattr(self, name) + int(count))
+        if longest is not None and (self.longest is None or _longer(longest) > _longer(self.longest)):
+            self.longest = longest
+
+
+def _longer(row: SessionRow) -> tuple[int, int, float]:
+    return row.length_ms, row.listened_ms, -row.started_at.timestamp()
+
+
+def _totals_sql(source: str, names: str) -> str:
+    """One row: what the sessions ``s`` of ``source`` add up to, then the longest of them."""
+    length = "floor(extract(epoch FROM s.ended_at - s.started_at) * 1000)::bigint"
+    added = ", ".join(f"coalesce(sum({length if c == 'length_ms' else f's.{c}'}), 0)" for c in _ADDED)
+    return f"""SELECT t.*, l.* FROM (SELECT count(*), {added} FROM {source} WHERE s.plays > 0) t
+LEFT JOIN (SELECT s.first_event_id, {", ".join(f"s.{c}" for c in _STORED)}, {names} FROM {source} WHERE s.plays > 0
+  ORDER BY {length} DESC, s.listened_ms DESC, s.started_at, s.first_event_id LIMIT 1) l ON true"""  # noqa: S608 - fixed SQL
+
+
+def totals(
+    db: Session, sc: HistoryScope, first: date, last: date, *, max_live_days: int = MAX_LIVE_DAYS
+) -> SessionTotals:
+    """:func:`rows` added up, without reading them: a lifetime can have a hundred thousand."""
+    out = SessionTotals()
+    if last < first:
+        return out
+    if sc.exclusions.snapshot_keys:  # told apart in Python, like in :func:`_live`
+        found = rows(db, sc, first, last, max_live_days=max_live_days)
+        for row in found.rows:
+            if row.plays:
+                out.add((1, *(getattr(row, name) for name in _ADDED)), row)
+        out.missing = found.missing
+        return out
+    gap = _gap(db, sc, None)
+    stored, live = _stored_days(sc, gap, first, last)
+    spans, out.missing = _to_put_together(live, max_live_days)
+    read = []
+    if stored:
+        where, params = _of_days(sc, stored)
+        kept = f"(SELECT * FROM listening_sessions WHERE {where}) s"  # noqa: S608 - fixed SQL, values are bound
+        read.append(db.execute(text(_totals_sql(kept, "NULL AS names")), params).one())
+    filters, values = history.raw_filters(sc)
+    then = "\n" + _totals_sql("found s", "s.names")
+    for a, b in spans:
+        read += _found(db, sc.user_id, sc.tz, gap, a, b, then, filters, values)
+    counted = 1 + len(_ADDED)
+    for found_row in read:
+        longest = None
+        if found_row[counted] is not None:
+            longest = SessionRow(**_with_names(dict(zip(_ROW, found_row[counted:], strict=True))))
+        out.add(found_row[:counted], longest)
+    return out
+
+
+_ROW = ("id", *_STORED, "names")
 
 
 def _live(db: Session, sc: HistoryScope, gap: int, first: date, last: date) -> list[SessionRow]:
