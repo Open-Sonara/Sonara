@@ -34,6 +34,8 @@ import { MODULES_PAGE, WidgetBody } from "../dashboards/widget-body";
 import { FilterPart, OwnTimes, QuestionForm } from "./question-form";
 
 const SOURCES: Record<Source, string> = { ready: "Ready-made", question: "A question", text: "Text", module: "From a module" };
+/** What a new question is about until something else is chosen. */
+const FIRST = ["listening", "history_days", "usage", "library"];
 const NOTHING: Widget = { id: "new", type: "text", title: "" };
 
 export function useModuleWidgets(enabled = true) {
@@ -120,7 +122,7 @@ function Builder({
   const sources: Source[] = ["ready", "question", "text", ...(modules.length || b.source === "module" ? (["module"] as const) : [])];
 
   const toSource = (source: Source) =>
-    set({ source, ...(source === "question" && !b.question && datasets[0] ? { question: startQuestion(datasets.find((d) => d.key === "listening") ?? datasets.find((d) => d.scope === "personal") ?? datasets[0]) } : {}) });
+    set({ source, ...(source === "question" && !b.question && datasets[0] ? { question: startQuestion(FIRST.flatMap((key) => datasets.find((d) => d.key === key) ?? [])[0] ?? datasets[0]) } : {}) });
   const wishMissed = wish && choices ? choices.find((c) => c.type === wish && !c.ok) : undefined;
 
   return (
@@ -362,7 +364,7 @@ function TypePicker({ choices, value, labels, onChange, missed }: { choices: rea
         }}
       >
         {yes.map((type) => (
-          <Button key={type} id={`${id}-${type}`} type="button" role="radio" aria-checked={type === value} tabIndex={type === value ? 0 : -1} variant={type === value ? "secondary" : "outline"} size="sm" onClick={() => onChange(type)} data-testid={`type-${type}`}>
+          <Button key={type} id={`${id}-${type}`} type="button" role="radio" aria-checked={type === value} tabIndex={type === value ? 0 : -1} variant="outline" size="sm" className="aria-checked:border-transparent aria-checked:bg-foreground aria-checked:text-background dark:aria-checked:bg-foreground" onClick={() => onChange(type)} data-testid={`type-${type}`}>
             {label(type)}
           </Button>
         ))}

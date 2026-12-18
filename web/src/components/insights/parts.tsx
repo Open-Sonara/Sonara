@@ -16,6 +16,7 @@ import type { InsightsResult, InsightsStatus, ResultColumn, ResultValue } from "
 import { type InsightsAnswer, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "@/lib/utils/format";
 
 const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -170,7 +171,7 @@ export function AnswerNotes({ result, except = [] }: { result: InsightsResult; e
     ...result.warnings.filter((w) => !except.includes(w.code)).map((w) => ({ key: w.code, text: w.message })),
     ...result.coverage.map((c) => ({
       key: `coverage-${c.key}`,
-      text: `${label(c.key)} is known for ${formatCount(c.known)} of ${formatCount(c.total)} ${c.of}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}.`,
+      text: `${label(c.key)} is known for ${c.of === "bytes" ? `${formatBytes(c.known)} of ${formatBytes(c.total)}` : `${formatCount(c.known)} of ${formatCount(c.total)} ${c.of}`}${c.since ? `, recorded since ${formatDay(c.since)}` : ""}.`,
     })),
   ];
   if (notes.length === 0) return null;

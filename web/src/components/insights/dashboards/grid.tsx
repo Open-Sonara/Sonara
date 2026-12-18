@@ -21,6 +21,7 @@ import {
   sizeOf,
   sizeText,
   stepWidget,
+  widthsOnTwo,
 } from "@/lib/insights/w4/dashboard";
 import { type Drop, dropAt, type DropSection, pulledSize, scrollBy } from "@/lib/insights/w4/dropping";
 import type { DashboardConfig, Widget } from "@/lib/insights/w4/types";
@@ -33,9 +34,9 @@ const GRID = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @3xl:grid-cols-4";
 /** As wide and high as it's sized, as far as there are columns. */
 const CELL = "relative flex min-w-0 flex-col rounded-2xl border bg-card p-4 md:p-5 @lg:[grid-column:span_var(--w2)] @lg:[grid-row:span_var(--h)] @3xl:[grid-column:span_var(--w4)] print:break-inside-avoid";
 
-const span = (widget: Widget): CSSProperties => {
+const span = (widget: Widget, onTwo: number): CSSProperties => {
   const { w, h } = sizeOf(widget);
-  return { "--w2": Math.min(2, w), "--w4": w, "--h": h } as CSSProperties;
+  return { "--w2": onTwo, "--w4": w, "--h": h } as CSSProperties;
 };
 
 export interface GridEditing {
@@ -245,6 +246,7 @@ export function DashboardGrid({
       {config.sections.map((section, s) => {
         const title = section.title.trim();
         if (!editing && section.widgets.length === 0) return null;
+        const onTwo = widthsOnTwo(section.widgets.map((w) => (sizing?.id === w.id ? { size: sizing } : w)));
         const onlyEmpty = editing && section.widgets.length === 0;
         return (
           <section key={s} aria-label={title || (total > 1 ? sectionName(s) : "Widgets")} className="grid min-w-0 gap-3" data-section={s}>
@@ -272,7 +274,7 @@ export function DashboardGrid({
                       mark === "before" && "before:max-@lg:-top-2.5 @lg:before:-left-2.5",
                       mark === "after" && "before:max-@lg:-bottom-2.5 @lg:before:-right-2.5",
                     )}
-                    style={span(widget)}
+                    style={span(widget, onTwo[i])}
                     aria-label={titleOf(widget)}
                     data-widget={widget.id}
                     data-testid={`widget-${widget.id}`}

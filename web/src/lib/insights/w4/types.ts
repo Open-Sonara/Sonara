@@ -267,10 +267,21 @@ export interface RunWidget extends WidgetAnswer {
   metric: string | null;
 }
 
+/** Everything is counted again for others, as they may see it. */
+export interface RunForOthers {
+  /** false: the owner hid or deleted something since, so nobody else can open this run any more. */
+  open: boolean;
+  left_out: { widget: string; title: string; code: string; message: string }[];
+  /** Sentences about what isn't in their numbers. */
+  hidden: string[];
+}
+
 export interface ReportRun extends ReportRunSummary {
   own: boolean;
   owner: ReportPerson | null;
   as_of: ISODateTime | null;
+  /** What the people who get it read of it, for its owner; null when it went to nobody. */
+  for_others: RunForOthers | null;
   sections: { title: string; widgets: string[] }[];
   widgets: RunWidget[];
   calculation_version: number;

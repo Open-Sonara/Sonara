@@ -16,6 +16,7 @@ import { dashboardsApi } from "@/lib/insights/w4/api";
 import { NAME_MAX } from "@/lib/insights/w4/dashboard";
 import type { Dashboard, DashboardSummary, PortableFile } from "@/lib/insights/w4/types";
 import { forgetDashboard, keepDashboard } from "@/lib/insights/w4/use-dashboards";
+import { useOpener } from "@/lib/insights/w4/use-opener";
 import { insightsKeys } from "@/lib/insights/keys";
 
 export type DashboardDoing = { what: "details" | "delete"; dashboard: DashboardSummary };
@@ -79,33 +80,37 @@ export function DashboardMenuItems({ dashboard, canCreate, start, onCopied }: { 
 }
 
 export function DashboardDialogs({ doing, onClose, onDeleted }: { doing: DashboardDoing | null; onClose: () => void; onDeleted?: (id: string) => void }) {
+  if (doing?.what === "details") return <DetailsDialog key={doing.dashboard.id} dashboard={doing.dashboard} onClose={onClose} />;
+  if (doing?.what === "delete") return <DeleteDialog key={doing.dashboard.id} dashboard={doing.dashboard} onClose={onClose} onDeleted={onDeleted} />;
+  return null;
+}
+
+function DeleteDialog({ dashboard: { id, name }, onClose, onDeleted }: { dashboard: DashboardSummary; onClose: () => void; onDeleted?: (id: string) => void }) {
   const client = useQueryClient();
+  const back = useOpener();
   return (
-    <>
-      {doing?.what === "details" && <DetailsDialog key={doing.dashboard.id} dashboard={doing.dashboard} onClose={onClose} />}
-      <ConfirmDialog
-        open={doing?.what === "delete"}
-        onOpenChange={(open) => !open && onClose()}
-        title={`Delete “${doing?.dashboard.name ?? ""}”?`}
-        description="Its widgets go with it. Reports and what you kept of it stay."
-        confirmLabel="Delete"
-        destructive
-        onConfirm={async () => {
-          const { id, name } = doing!.dashboard;
-          try {
-            await dashboardsApi.remove(id);
-          } catch (error) {
-            if (!isApiError(error) || error.status !== 404) {
-              toast.error(errorMessage(error, "Couldn’t delete the dashboard."));
-              throw error;
-            }
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={`Delete “${name}”?`}
+      description="Its widgets go with it. Reports and what you kept of it stay."
+      confirmLabel="Delete"
+      destructive
+      onCloseAutoFocus={back}
+      onConfirm={async () => {
+        try {
+          await dashboardsApi.remove(id);
+        } catch (error) {
+          if (!isApiError(error) || error.status !== 404) {
+            toast.error(errorMessage(error, "Couldn’t delete the dashboard."));
+            throw error;
           }
-          onDeleted?.(id);
-          forgetDashboard(client, id);
-          toast.success(`Deleted “${name}”`);
-        }}
-      />
-    </>
+        }
+        onDeleted?.(id);
+        forgetDashboard(client, id);
+        toast.success(`Deleted “${name}”`);
+      }}
+    />
   );
 }
 
@@ -134,10 +139,11 @@ export function NameForm({
   const [name, setName] = useState(given);
   const [description, setDescription] = useState(about);
   const [tried, setTried] = useState(false);
+  const back = useOpener();
   const fields = isApiError(error) ? error.fieldErrors : {};
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="insights-name-dialog">
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={back} data-testid="insights-name-dialog">
         <form
           noValidate
           className="grid gap-4"
@@ -156,7 +162,7 @@ export function NameForm({
             {(c) => <Input {...c} value={name} maxLength={NAME_MAX} autoFocus dir="auto" onChange={(e) => setName(e.target.value)} />}
           </FormField>
           <FormField label="What it’s for" optional error={fields.description ?? null}>
-            {(c) => <Textarea {...c} value={description} maxLength={500} rows={2} dir="auto" onChange={(e) => setDescription(e.target.value)} />}
+            {(c) => <Textarea {...c} value={description} maxLength={1000} rows={2} dir="auto" onChange={(e) => setDescription(e.target.value)} />}
           </FormField>
           {error && !fields.name && !fields.description ? (
             <p role="alert" className="text-sm text-destructive">

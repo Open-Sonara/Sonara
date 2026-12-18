@@ -131,6 +131,25 @@ export function moveSection(config: DashboardConfig, at: number, by: -1 | 1): Da
   return withSections(config, sections);
 }
 
+/**
+ * How wide each widget is where there are only two columns: a narrow one that would stand alone in its row takes both, so a
+ * row of three numbers leaves no hole. (With widgets over several rows the browser fills in by itself.)
+ */
+export function widthsOnTwo(widgets: readonly Pick<Widget, "size">[]): number[] {
+  const sizes = widgets.map(sizeOf);
+  const uneven = sizes.some((s) => s.h > 1);
+  let column = 0;
+  return sizes.map(({ w }, i) => {
+    if (w > 1) {
+      column = 0;
+      return 2;
+    }
+    const alone = column === 0 && (sizes[i + 1]?.w ?? 2) > 1;
+    column = alone ? 0 : 1 - column;
+    return alone && !uneven ? 2 : 1;
+  });
+}
+
 // --- names ----------------------------------------------------------------------------------------------------------------
 
 /** "Listening time by artist": what a question is called when nobody gave it a name (the server says the same). */

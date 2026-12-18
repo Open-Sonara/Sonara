@@ -21,6 +21,7 @@ import { formatValue } from "@/lib/insights/chart";
 import { both, nodeText } from "@/lib/insights/filters";
 import type { DatasetInfo, FilterNode, InsightsItem, InsightsQuery, MetricInfo, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsItems, useInsightsQuery } from "@/lib/insights/use-insights";
+import { useOpener } from "@/lib/insights/w4/use-opener";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { playTracks } from "@/lib/library/play";
 import { formatCount } from "@/lib/stats/stats";
@@ -47,9 +48,10 @@ export function BehindSheet({ behind, onClose }: { behind: Behind; onClose: () =
   const dataset = useDataset(behind.question.dataset);
   const filters = both(behind.question.filters, behind.drill);
   const { names, waiting } = useFilterNames(dataset, filters);
+  const back = useOpener();
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg" data-testid="insights-behind">
+      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg" onCloseAutoFocus={back} data-testid="insights-behind">
         <SheetHeader className="pr-12">
           <SheetTitle className="break-words" dir="auto">
             {behind.title}

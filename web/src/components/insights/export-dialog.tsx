@@ -25,8 +25,10 @@ import type { ChartType } from "@/lib/insights/chart";
 import { insightsKeys } from "@/lib/insights/keys";
 import { insightsPageBuilt } from "@/lib/insights/nav";
 import type { InsightsResult } from "@/lib/insights/types";
+import { useDataset } from "@/lib/insights/use-insights";
 import { exportsApi } from "@/lib/insights/w4/api";
 import type { ExportAsk, ExportFile, ExportFormat, ModuleExportFormat } from "@/lib/insights/w4/types";
+import { useOpener } from "@/lib/insights/w4/use-opener";
 import { formatCount } from "@/lib/stats/stats";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
 
@@ -77,6 +79,7 @@ export function ExportDialog({
 }) {
   const client = useQueryClient();
   const id = useId();
+  const back = useOpener();
   const formats = formatsFor(ask, chart !== undefined);
   const modules = useQuery({ queryKey: [...insightsKeys.exports, "formats"], queryFn: exportsApi.formats, staleTime: 5 * 60_000, retry: retryInsights, enabled: ask.kind === "query" });
   const offered = modules.data?.items ?? [];
@@ -104,7 +107,7 @@ export function ExportDialog({
   const made = make.data;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md" data-testid="export-dialog">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md" onCloseAutoFocus={back} data-testid="export-dialog">
         <DialogHeader className="min-w-0">
           <DialogTitle>Save as a file</DialogTitle>
           <DialogDescription className="break-words" dir="auto">
@@ -182,12 +185,13 @@ function Choice({ id, value, label, text, disabled }: { id: string; value: strin
 
 /** What will be in it, in a sentence. */
 function Contents({ ask, result }: { ask: Ask; result?: InsightsResult }) {
+  const timeless = useDataset(ask.query?.dataset ?? "")?.timeless ?? false;
   const rows = result ? result.rows.length + result.other.length : 0;
   const text =
     ask.kind === "history"
       ? "One line for each play: when it was, what was played, and how long you listened."
       : result
-        ? `${formatCount(rows)} ${rows === 1 ? "row" : "rows"} with ${result.columns.map((c) => c.label.toLocaleLowerCase()).join(", ")}. Days: ${result.period.label}. What isn’t known stays empty.`
+        ? `${formatCount(rows)} ${rows === 1 ? "row" : "rows"} with ${result.columns.map((c) => c.label.toLocaleLowerCase()).join(", ")}. ${timeless ? "" : `Days: ${result.period.label}. `}What isn’t known stays empty.`
         : ask.kind === "report"
           ? "Every number of it, as it was counted, with what isn’t known left empty."
           : null;
