@@ -165,12 +165,14 @@ def job_out(job: BlendJob, user: User, granted: Access | None = None) -> BlendJo
         error = _INTERNAL if job.status not in registry.ACTIVE_JOB_STATUSES else _INTERNAL_RETRY
     if job.status == "failed" and code:
         result["code"] = code
-    running = job.status in registry.ACTIVE_JOB_STATUSES and not job.cancel_requested
+    # a job that starts over (``jobs.start_over``) stops only to begin again: it isn't being cancelled
+    stopping = job.cancel_requested and not (job.params or {}).get(jobs.AGAIN)
+    running = job.status in registry.ACTIVE_JOB_STATUSES and not stopping
     return BlendJobOut(
         id=job.id, blend_id=job.blend_id, kind=job.kind, label=registry.JOB_LABELS[job.kind],
         status=job.status, trigger=(job.params or {}).get("trigger"), origin=job.origin, yours=yours,
         step=job.step, waiting_for=job.waiting_for, progress=_public(job.progress), result=result, error=error,
-        cancel_requested=job.cancel_requested,
+        cancel_requested=stopping,
         can_cancel=running and (yours or (granted is not None and granted.generate)),
         next_attempt_at=job.next_attempt_at, created_at=job.created_at, started_at=job.started_at,
         finished_at=job.finished_at,

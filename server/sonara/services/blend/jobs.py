@@ -9,6 +9,9 @@ id; the row is the source of truth. Built like Time Machine's jobs, with these d
 * **Out-of-date generations stop.** ``blends.generation_version`` grows with every request; a ``generate`` job remembers
   the version it started from. When it changed, ``ctx.checkpoint`` and ``ctx.lock_blend`` end the job ``superseded``, and
   whenever a generation ends while a newer version is asked for, exactly one follow-up starts.
+* **Jobs whose reading went out of date start over.** :func:`start_over` (somebody deleted their listening history) has a
+  running job stop at its next checkpoint or lock, without storing anything more, and queues the same job again from the
+  beginning; whoever follows it sees it start over and then its result.
 
 **Writing a handler.** Register it at import time (every module of the package is imported before jobs run)::
 
@@ -46,7 +49,7 @@ import threading
 import time
 import uuid
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime, timedelta
 from typing import Any, NoReturn
 
@@ -85,6 +88,9 @@ ASKED = ("manual", "flow", "retry")  # someone wants it now: refused with a reas
 FLOW_ORIGIN = "_flow_origin"  # params key: the Sonara Flow step a job was started from (recursion limits)
 NEXT = "_next"  # params key of a running generation: the request the follow-up answers
 DIRTY = "_dirty"  # progress key of a running generation: the Blend's dirty state it took over
+AGAIN = (
+    "_again"  # params key of a running job asked to stop: it is queued again from the beginning (start_over)
+)
 
 Handler = Callable[["JobContext"], dict[str, Any] | None]
 
@@ -121,6 +127,7 @@ __all__ = [
     "register",
     "request_refresh",
     "run",
+    "start_over",
     "visible",
     "wake",
 ]
@@ -363,6 +370,9 @@ def cancel(db: Session, job: BlendJob) -> BlendJob:
         return job if row is None else row
     if row.status == "running":
         row.cancel_requested = True
+        row.params = {
+            k: v for k, v in (row.params or {}).items() if k != AGAIN
+        }  # cancelled, not started over
         if blend is not None:  # what was asked for until now is what's being cancelled: no follow-up for it
             row.generation_version = blend.generation_version
             row.params = {k: v for k, v in (row.params or {}).items() if k != NEXT}
@@ -371,6 +381,54 @@ def cancel(db: Session, job: BlendJob) -> BlendJob:
         return row
     _finish(db, row, "cancelled", blend=blend)
     return row
+
+
+def start_over(db: Session, blend_ids: Iterable[uuid.UUID], kinds: Iterable[str]) -> int:
+    """Have these Blends' active jobs of these kinds start over from the beginning: what they have read may be gone
+    (somebody deleted their listening history). A running one stops at its next checkpoint or lock, so it stores nothing
+    more, and is queued again as the same job; one that is queued or waits starts from the beginning when it runs. The
+    caller holds the Blends' rows (locks in order: the Blends, then jobs), so a job that has locked its Blend for its last
+    write has finished before this. Returns how many jobs it touched."""
+    ids, wanted = sorted(set(blend_ids)), tuple(kinds)
+    if not ids or not wanted:
+        return 0
+    rows = db.scalars(
+        select(BlendJob)
+        .where(
+            BlendJob.blend_id.in_(ids),
+            BlendJob.kind.in_(wanted),
+            BlendJob.status.in_(registry.ACTIVE_JOB_STATUSES),
+        )
+        .order_by(BlendJob.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    for row in rows:
+        if row.status == "running":
+            row.cancel_requested = True
+            row.params = {**(row.params or {}), AGAIN: True}
+        else:  # nothing it noted on the way may be used
+            row.progress = {k: v for k, v in (row.progress or {}).items() if k == DIRTY}
+    db.flush()
+    return len(rows)
+
+
+def _again(job: BlendJob, stop: _Stop | None) -> bool:
+    """Whether a job that stopped is to start over (:func:`start_over`) rather than end ``cancelled``."""
+    if not job.cancel_requested or not (job.params or {}).get(AGAIN):
+        return False
+    # the job or its Blend is gone, the Blend closed or Blend was turned off: there's nothing to start over for
+    return not isinstance(stop, _Gone) and not (isinstance(stop, _Cancelled) and stop.message)
+
+
+def _start_again(db: Session, job: BlendJob) -> None:
+    job.status, job.worker_id, job.cancel_requested, job.step = "queued", None, False, None
+    job.params = {k: v for k, v in (job.params or {}).items() if k != AGAIN}
+    job.progress = {k: v for k, v in (job.progress or {}).items() if k == DIRTY}
+    job.waiting_for, job.next_attempt_at, job.heartbeat_at = None, None, utcnow()
+    db.flush()
+    _enqueue(db, job.id)
+    _changed(db, job)
 
 
 def wake(db: Session, job: BlendJob) -> bool:
@@ -912,6 +970,8 @@ def _stopped(
     if stop is None:
         job.result = {**{k: v for k, v in (job.result or {}).items() if k != "code"}, **result}
         _finish(db, job, "completed", blend=blend)
+    elif _again(job, stop):
+        _start_again(db, job)
     elif isinstance(stop, _Cancelled | _Gone) or job.cancel_requested:
         _finish(db, job, "cancelled", blend=blend, error=getattr(stop, "message", None))
     elif isinstance(stop, _Superseded):
@@ -1026,6 +1086,9 @@ def reconcile(db: Session) -> int:
         if job is None or job.status != "running" or (job.heartbeat_at and job.heartbeat_at >= stale_before):
             continue
         touched += 1
+        if _again(job, None):
+            _start_again(db, job)
+            continue
         if job.cancel_requested:
             _finish(db, job, "cancelled", blend=blend)
             continue

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.models import (
@@ -28,6 +28,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import accounts
+from sonara.services import privacy as account_privacy
 from sonara.services.blend import (
     access,
     artwork,
@@ -39,6 +40,7 @@ from sonara.services.blend import (
     jobs,
     members,
     period,
+    privacy,
     recaps,
     reconstruct,
 )
@@ -145,15 +147,21 @@ def _stored(db: Session) -> str:
     return json.dumps(out, default=str)
 
 
-def _between(monkeypatch: pytest.MonkeyPatch, t: SimpleNamespace, place: int) -> list[int]:
-    """Ben and the guest go at the ``place``-th commit or lock of the job. Returns how many it passed (one number)."""
+def _between(
+    monkeypatch: pytest.MonkeyPatch,
+    t: SimpleNamespace,
+    place: int,
+    go: Callable[[SimpleNamespace], None] = _go,
+) -> list[int]:
+    """Ben and the guest go (or ``go`` happens) at the ``place``-th commit or lock of the job. Returns how many it passed
+    (one number)."""
     seen = [0]
 
     def passed(ctx: jobs.JobContext) -> None:
         seen[0] += 1
         if seen[0] == place:
             assert not x.writing(ctx.db)  # nothing is locked here
-            _go(t)
+            go(t)
 
     checkpoint, lock = jobs.JobContext.checkpoint, jobs.JobContext.lock_blend
 
@@ -214,3 +222,91 @@ def test_a_cover_drawn_while_people_go_shows_who_is_there(
     plan = artwork.drawing(db, blend)
     assert plan is not None and sorted(tile.letters for tile in plan.drawing.tiles) == there
     assert blend.artwork_id is not None and config.load(blend).artwork.inputs_hash == plan.digest
+
+
+# --- history deleted while a job runs ---------------------------------------------------------------------------------------
+
+
+def _told_decades(body: dict[str, Any]) -> dict[str, Any]:
+    """Cards and questions that say what the module was told: Ben's stored profile (deleted with his history) is the only
+    one with the 1980s."""
+    said = {p["ref"]: "eighties" if "1980" in p["decades"] else "other" for p in body["participants"]}
+    return {
+        "cards": [{"label": "Decade", "value": said[ref], "member": ref} for ref in said],
+        "questions": [
+            {"prompt": f"Whose decade {n}? {' '.join(sorted(said.values()))}", "options": [{"member": r} for r in said],
+             "correct": 0}
+            for n in range(5)
+        ],
+    }  # fmt: skip
+
+
+def _delete_history(t: SimpleNamespace) -> None:
+    """Ben deletes all of his listening history (``DELETE /me/history``)."""
+    account_privacy.delete_history(t.db, t.db.get_one(User, t.ben.id))
+    t.db.commit()
+
+
+def _run_until_done(db: Session, job: BlendJob) -> BlendJob:
+    """Run the job, and again while it was queued again to start over."""
+    for _ in range(4):
+        done = x.finish(db, job)
+        if done.status != "queued":
+            return done
+    raise AssertionError("the job kept starting over")
+
+
+@pytest.mark.parametrize(
+    ("kind", "place"),
+    [(k, n) for k, most in PLACES.items() if k in privacy.FROM_HISTORY for n in range(1, most + 1)],
+)
+def test_history_deleted_between_two_steps(
+    five: SimpleNamespace, db: Session, blender: FakeBlendModule, monkeypatch: pytest.MonkeyPatch, kind: str,
+    place: int,
+) -> None:  # fmt: skip
+    """Ben deletes his listening history while a job that read it is between two steps: nothing it keeps rests on it.
+    What the job stored before is deleted with the history; a job that would store after it starts over from what is
+    left."""
+    t = five
+    ben = str(t.ids["ben"])
+    blender.answers.update(cards=_told_decades, quiz=_told_decades)
+    job = START[kind](t)
+    seen = _between(monkeypatch, t, place, go=_delete_history)
+    done = _run_until_done(db, job)
+    assert seen[0] >= place
+    assert done.status == "completed", done.error
+    assert done.result.get("challenge_id") or kind != "challenge"
+    stored = _stored(db)
+    assert "eighties" not in stored  # what modules were told about Ben's profile
+    assert str(t.ids["ana"]) in stored  # the others' is there
+    for recap in db.scalars(select(BlendRecap)):
+        assert ben not in recap.data["members"]
+    made = select(BlendEntry).join(BlendSnapshot, BlendSnapshot.id == BlendEntry.snapshot_id)
+    for entry in db.scalars(made.where(BlendSnapshot.kind == "reconstructed")):
+        assert ben not in entry.sources["members"]
+    plays = BlendInfluence.kind.in_(("first_play", "later_play", "artist_growth", "genre_growth"))
+    assert (
+        db.scalars(select(BlendInfluence).where(BlendInfluence.listener_id == t.ids["ben"], plays)).all()
+        == []
+    )
+
+
+def test_a_job_asked_to_start_over_is_the_same_job(five: SimpleNamespace, db: Session) -> None:
+    """Starting over isn't cancelling: the job keeps its id (a page that follows it sees its result), and cancelling it
+    meanwhile still cancels it."""
+    t = five
+    job = START["recap"](t)
+    db.commit()
+    assert jobs.start_over(db, [t.blend.id], ["recap"]) == 1  # queued: it just starts from the beginning
+    db.commit()
+    done = _run_until_done(db, job)
+    assert (done.id, done.status) == (job.id, "completed")
+    again = START["reconstruct"](t)
+    db.commit()
+    db.execute(update(BlendJob).where(BlendJob.id == again.id).values(status="running", worker_id="gone"))
+    jobs.start_over(db, [t.blend.id], ["reconstruct"])
+    jobs.cancel(db, db.get_one(BlendJob, again.id))
+    db.commit()
+    db.expire_all()
+    row = db.get_one(BlendJob, again.id)
+    assert row.cancel_requested and jobs.AGAIN not in row.params  # cancelled, not started over

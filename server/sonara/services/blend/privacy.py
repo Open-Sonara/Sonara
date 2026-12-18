@@ -36,9 +36,13 @@ from sonara.models import (
     User,
 )
 from sonara.services import restrictions
-from sonara.services.blend import consent, items, naming, service
+from sonara.services.blend import consent, items, jobs, naming, service
 
-__all__ = ["export", "history_deleted"]
+__all__ = ["FROM_HISTORY", "export", "history_deleted"]
+
+# Jobs that read people's listening history and keep what they made of it: module statistics (with influence), recaps,
+# reconstructions and challenges with questions from modules
+FROM_HISTORY = ("influence", "recap", "reconstruct", "challenge")
 
 
 def _day(value: date | None) -> str | None:
@@ -212,6 +216,10 @@ def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None =
     db.execute(delete(BlendTasteProfile).where(BlendTasteProfile.user_id == user_id))
     if not rows:
         return
+    # A job that read the history before this and stores what it made of it afterwards would bring it back: those jobs
+    # store with the Blend locked, after a check, so they see this, stop and start over from what is left. What one stored
+    # before is deleted below.
+    jobs.start_over(db, [m.blend_id for m in rows], FROM_HISTORY)
     # days are in each person's or Blend's time zone: one more to be sure
     first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
     for member in rows:
