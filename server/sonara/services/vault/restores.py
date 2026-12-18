@@ -210,6 +210,14 @@ def _user_exists(db: Session, user_id: str) -> bool:
     )
 
 
+def _deleted_for_good(db: Session, owner_id: str | None, row: dict[str, Any]) -> bool:
+    """Whether its owner deleted all their dashboards and reports after this one was made (Phase 43)."""
+    from sonara.services.insights import vault as insights_vault
+
+    made = datetime.fromisoformat(str(row["created_at"]))
+    return any(owner == owner_id and made <= at for owner, at in insights_vault.deleted_setups(db))
+
+
 def plan_entity(db: Session, stage: Connection | None, user: User, item: dict[str, str], *, details: bool,
                 hidden: dict[str, set[str]] | None = None) -> Plan:  # fmt: skip
     """What restoring one selected database entity would do now (status, live match, rows, dependencies)."""
@@ -232,6 +240,9 @@ def plan_entity(db: Session, stage: Connection | None, user: User, item: dict[st
         plan.owner_id = restore_apply.owner_of(db, spec, row)  # a Blend may have been handed over since
     if hidden and (entity_id in hidden.get(spec.entity_type, set()) or f"{spec.entity_type}:{entity_id}"
                    in hidden.get(spec.entity_type, set()) or (plan.owner_id and plan.owner_id in hidden.get("user", set()))):  # fmt: skip
+        plan.status, plan.reason = "not_in_point", "It was permanently deleted after this recovery point."
+        return plan
+    if spec.type in ("insights_dashboard", "insights_report") and _deleted_for_good(db, plan.owner_id, row):
         plan.status, plan.reason = "not_in_point", "It was permanently deleted after this recovery point."
         return plan
     if not _owner_ok(user, spec, plan.owner_id):

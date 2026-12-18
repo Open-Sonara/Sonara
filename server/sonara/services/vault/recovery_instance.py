@@ -536,12 +536,17 @@ class InstanceRestore:
             blends = blend_vault.after_recovery(
                 db
             )  # Phase 42: who is in a Blend, and what they agreed to since
+            from sonara.services.insights import vault as insights_vault
+
+            insights = insights_vault.after_recovery(
+                db
+            )  # Phase 43: reports that go to others wait for their owner
             if reapplied is None:
                 step = {"status": "not_available", "message": f"{imported} deletion records imported; re-applying them "
                         "isn't available in this version.", "imported": imported}  # fmt: skip
             else:
                 step = {"status": "done", "message": f"{imported} deletion records imported and re-applied.",
-                        "imported": imported, "reapplied": reapplied, "blends": blends}  # fmt: skip
+                        "imported": imported, "reapplied": reapplied, "blends": blends, "insights": insights}  # fmt: skip
             recovery_mode.update_checklist(db, "deletions", step)
         self.out(str(step["message"]))
         self.checkpoint.mark("deletions", {"imported": imported, "reapplied": reapplied})
@@ -558,7 +563,8 @@ class InstanceRestore:
                 "(--keep-credentials)." if self.options.keep_credentials else " API keys, Subsonic app passwords, " \
                 "widget tokens, calendar feeds and Flow webhook tokens were revoked: create new ones."  # fmt: skip
             recovery_mode.update_checklist(db, "credentials", {
-                "status": "done", "message": "Everyone signs in again; unused invitations were revoked." + kept,
+                "status": "done", "message": "Everyone signs in again; unused invitations were revoked. Links to statistics "
+                "and shares of them have ended, and statistics on public pages are private." + kept,
                 "counts": counts, "kept": self.options.keep_credentials})  # fmt: skip
         self.out("Credentials: " + ", ".join(f"{v} {k}" for k, v in counts.items()) + " revoked.")
         self.checkpoint.mark("credentials", {"counts": counts})

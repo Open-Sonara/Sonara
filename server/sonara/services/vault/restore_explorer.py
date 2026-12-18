@@ -57,6 +57,7 @@ class Viewer:
     root_ids: tuple[str, ...] = ()
     hidden: list[tuple[str, str]] = field(default_factory=list)  # (index kind or "*", id)
     hidden_owners: set[str] = field(default_factory=set)
+    deleted_setups: list[tuple[str, datetime]] = field(default_factory=list)  # Insights' (owner, until when)
 
     @property
     def restricted(self) -> bool:
@@ -94,6 +95,10 @@ def viewer(db: Session, user: User) -> Viewer:
             if entity == "user":
                 found.hidden_owners.add(sid)
             found.hidden.append((_KIND_BY_ENTITY.get(entity, "*"), sid))
+    from sonara.services.insights import vault as insights_vault
+
+    setups = insights_vault.deleted_setups(db)
+    found.deleted_setups = setups if manager else [s for s in setups if s[0] == str(user.id)]
     return found
 
 
@@ -133,6 +138,12 @@ def _visible(who: Viewer, kind: str, alias: str, schema: str, params: list[Any])
              f"({alias}.owner IS NULL OR {alias}.owner NOT IN (SELECT id FROM temp.hidden_owners))"]  # noqa: S608 - fixed SQL, values bound  # fmt: skip
     if kind == "users":
         parts.append(f"{alias}.id NOT IN (SELECT id FROM temp.hidden_owners)")  # noqa: S608
+    if kind in ("dashboards", "reports"):  # Phase 43: what its owner deleted for good since
+        for owner, at in who.deleted_setups:
+            parts.append(
+                f"NOT ({alias}.owner = ? AND julianday(json_extract({alias}.data, '$.created_at')) <= julianday(?))"
+            )
+            params.extend([owner, at.isoformat()])
     if kind in PERSONAL_KINDS and not who.manager:
         if who.restorer:
             parts.append(f"({alias}.owner = ? OR {alias}.owner IS NULL)")

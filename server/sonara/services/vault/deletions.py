@@ -477,7 +477,7 @@ def _apply_user(
     from sonara.services.timemachine import images as timemachine_images
 
     blend_vault.user_gone(db, user.id)  # Phase 42: their Blends go to someone who is in them
-    _forget_bin(db, user.id)
+    forget_bin(db, user.id)
     migrate_cleanup.on_user_deleted(db, user, None)
     timemachine_images.on_user_deleted(db, user.id)
     from sonara.services.blend import members as blend_members
@@ -599,17 +599,29 @@ def _recorded(user: User | None) -> bool:
     return user is not None and user.kind in RECORDED_USER_KINDS
 
 
-def _forget_bin(db: Session, user_id: uuid.UUID) -> int:
-    """A deleted account's own recycle bin entries go with it (their snapshots hold the person's data)."""
+def forget_bin(
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    types: tuple[str, ...] = (),
+    before: datetime | None = None,
+    why: str = "The account it belonged to was deleted.",
+) -> int:
+    """A deleted account's own recycle bin entries go with it (their snapshots hold the person's data). ``types``, ``before``:
+    only entries of these kinds, only those made by then."""
     from sonara.models import VaultSnapshot
 
-    entries = list(db.scalars(select(VaultRecycleBin).where(VaultRecycleBin.owner_id == user_id,
-                                                            VaultRecycleBin.state.in_(("trashed", "expired")))))  # fmt: skip
+    where = [VaultRecycleBin.owner_id == user_id, VaultRecycleBin.state.in_(("trashed", "expired"))]
+    if types:
+        where.append(VaultRecycleBin.entity_type.in_(types))
+    if before is not None:
+        where.append(VaultRecycleBin.created_at <= before)
+    entries = list(db.scalars(select(VaultRecycleBin).where(*where)))
     now = utcnow()
     snapshot_ids = [e.snapshot_id for e in entries if e.snapshot_id]
     for entry in entries:
         entry.state, entry.purged_at, entry.restorable, entry.snapshot_id = "purged", now, False, None
-        entry.blocker = "The account it belonged to was deleted."
+        entry.blocker = why
     db.flush()
     if snapshot_ids:
         db.execute(delete(VaultSnapshot).where(VaultSnapshot.id.in_(snapshot_ids)))
@@ -621,7 +633,7 @@ def user_deleted(db: Session, user: User, *, actor_id: uuid.UUID | None) -> Vaul
     bin entries. Returns the record (None for demo guests and module accounts)."""
     if not _recorded(user):
         return None
-    _forget_bin(db, user.id)
+    forget_bin(db, user.id)
     return record(db, kind="user", subject={"user_id": str(user.id)}, actor_id=actor_id,
                   reason="account deleted")  # fmt: skip
 

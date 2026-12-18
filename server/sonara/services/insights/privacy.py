@@ -860,6 +860,7 @@ def _analytics_gone(
     preferences: bool = True,
 ) -> Analytics:
     from sonara.services.insights import jobs
+    from sonara.services.insights import vault as insights_vault
     from sonara.services.insights.query import engine
 
     out = Analytics()
@@ -883,6 +884,8 @@ def _analytics_gone(
         setups += count_or_delete(db, model, *where, dry_run=True)
         if dashboards and not dry_run:
             _drop_setup(db, model, where)
+    if dashboards and not dry_run:
+        insights_vault.forget_bin(db, user.id, before)
     if dashboards:
         counted("dashboards", setups, "dashboard, report, saved filter or card design",
                 "dashboards, reports, saved filters and card designs")  # fmt: skip
