@@ -104,12 +104,14 @@ def next_color(db: Session, blend_id: uuid.UUID) -> int:
     return min(range(registry.COLORS), key=lambda color: (used.get(color, 0), color))
 
 
-def drop_derived(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID, *, since: date | None = None) -> int:
+def drop_derived(
+    db: Session, blend_id: uuid.UUID, member_id: uuid.UUID, *, since: date | None = None, brought: bool = True
+) -> int:
     """Delete what was worked out from someone's listening and stored (``since``: from that day on): their scores with
-    others, and what they took up or brought to others through the Blend. With only two people taking part the Blend's
-    own scores are theirs too, so those go as well. For someone who leaves, for a switch turned off (what is stored came
-    from more than they share now) and for deleted listening history. The jobs work it out again from what is left.
-    Returns how many rows went."""
+    others, and what they took up or brought to others through the Blend (``brought`` false: not what they brought, when
+    only their own numbers were taken back). With only two people taking part the Blend's own scores are theirs too, so
+    those go as well. For someone who leaves, for a switch turned off (what is stored came from more than they share now)
+    and for deleted listening history. The jobs work it out again from what is left. Returns how many rows went."""
     pairs = (BlendCompatibility.member_a == member_id) | (BlendCompatibility.member_b == member_id)
     others = db.scalar(
         select(func.count())
@@ -121,17 +123,19 @@ def drop_derived(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID, *, sinc
         pairs = pairs | BlendCompatibility.member_a.is_(None)
     scores = [BlendCompatibility.blend_id == blend_id, pairs]
     heard = [BlendInfluence.listener_id == member_id]
-    brought = [BlendInfluence.blend_id == blend_id, BlendInfluence.introducer_ids.contains([member_id])]
+    given = [BlendInfluence.blend_id == blend_id, BlendInfluence.introducer_ids.contains([member_id])]
     if since is not None:
         scores.append(BlendCompatibility.day >= since)
         heard.append(BlendInfluence.occurred_on >= since)
-        brought.append(BlendInfluence.occurred_on >= since)
+        given.append(BlendInfluence.occurred_on >= since)
     gone = _rows(db.execute(delete(BlendCompatibility).where(*scores)))
     gone += _rows(db.execute(delete(BlendInfluence).where(*heard)))
+    if not brought:
+        return gone
     gone += _rows(
         db.execute(
             update(BlendInfluence)
-            .where(*brought)
+            .where(*given)
             .values(introducer_ids=func.array_remove(BlendInfluence.introducer_ids, member_id))
             .execution_options(synchronize_session=False)
         )

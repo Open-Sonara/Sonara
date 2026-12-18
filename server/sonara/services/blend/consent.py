@@ -59,6 +59,9 @@ _DERIVED = frozenset(
         "private_sessions",
     }
 )
+# Of those, these two are about the person's own numbers only (their plays, share and scores): turning one off doesn't take
+# back what their taste brought to others, which asks them for ``attribution`` and what it is about (``withdrawn``).
+_OWN_NUMBERS = frozenset({"statistics", "compatibility"})
 
 
 class Choices(BaseModel):
@@ -102,6 +105,15 @@ def contributes(member: BlendMember) -> bool:
 def shares_less(before: Choices, after: Choices) -> bool:
     """Whether ``after`` takes back something that was worked out from the person's listening: a switch, or days."""
     if _DERIVED & set(before.sharing.raised(after.sharing)):
+        return True
+    return after.history_from is not None and (
+        before.history_from is None or after.history_from > before.history_from
+    )
+
+
+def _brought_less(before: Choices, after: Choices) -> bool:
+    """Whether ``after`` takes back something of the person's taste that what they brought to others may rest on."""
+    if (_DERIVED - _OWN_NUMBERS) & set(before.sharing.raised(after.sharing)):
         return True
     return after.history_from is not None and (
         before.history_from is None or after.history_from > before.history_from
@@ -167,7 +179,7 @@ def change(
     record(db, blend, member, choices, version=version, now=now)
     after = current(member)
     if shares_less(before, after):
-        members.drop_derived(db, blend.id, member.id)
+        members.drop_derived(db, blend.id, member.id, brought=_brought_less(before, after))
     signals.send(
         db, blend, "consent_changed", actor_id=member.user_id, member_id=member.id,
         lowered=tuple(before.sharing.raised(after.sharing)), raised=tuple(after.sharing.raised(before.sharing)),
