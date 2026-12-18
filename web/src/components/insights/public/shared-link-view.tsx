@@ -41,10 +41,16 @@ function useLightOnPaper() {
       root.style.colorScheme = before.scheme;
       before = null;
     };
+    // Both, since not every browser sends the events.
+    const paper = window.matchMedia("print");
+    const turned = () => (paper.matches ? start() : end());
+    turned();
+    paper.addEventListener("change", turned);
     window.addEventListener("beforeprint", start);
     window.addEventListener("afterprint", end);
     return () => {
       end();
+      paper.removeEventListener("change", turned);
       window.removeEventListener("beforeprint", start);
       window.removeEventListener("afterprint", end);
     };

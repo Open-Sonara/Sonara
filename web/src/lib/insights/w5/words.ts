@@ -79,8 +79,8 @@ export function linkNature(link: Pick<InsightsLink, "kind" | "mode" | "delay_day
 }
 
 export function usedText(link: Pick<InsightsLink, "uses" | "last_used_on">, day: (iso: string) => string): string {
-  if (!link.last_used_on || link.uses === 0) return "Not opened yet";
-  return `Opened ${link.uses === 1 ? "once" : `${link.uses.toLocaleString("en-US")} times`}, last on ${day(link.last_used_on)}`;
+  if (!link.last_used_on || link.uses === 0) return "not opened yet";
+  return `opened ${link.uses === 1 ? "once" : `${link.uses.toLocaleString("en-US")} times`}, last on ${day(link.last_used_on)}`;
 }
 
 export const embedName = (embed: Pick<Embed, "name" | "options">): string => embed.name || (embed.options ? CARD_KINDS[embed.options.card.kind] : "Card");
@@ -96,10 +96,10 @@ export function withWhom(people: readonly Person[], role: string | null, roleNam
   return names.length === 3 ? `${names[0]}, ${names[1]} and ${names[2]}` : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
 }
 
-/** "Ends Jan 17, 2027", "Ended Jan 2, 2026", "Until you stop it". */
+/** "ends Jan 17, 2027", "ended Jan 2, 2026", "until you stop it": a part of a line. */
 export function endText(expires: string | null, now = Date.now()): string {
-  if (!expires) return "Until you stop it";
-  return `${new Date(expires).getTime() <= now ? "Ended" : "Ends"} ${formatDate(expires)}`;
+  if (!expires) return "until you stop it";
+  return `${new Date(expires).getTime() <= now ? "ended" : "ends"} ${formatDate(expires)}`;
 }
 
 /** How long something is shared; "dates" lets a day be chosen. */

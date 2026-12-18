@@ -14,6 +14,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { isApiError } from "@/lib/api/errors";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
@@ -33,7 +34,7 @@ import { SharedWithMeList, SharedWithMeView } from "./with-me";
 const HOME = "/insights/shared";
 const VIEWS = [
   { key: "cards", href: HOME, label: "Cards", about: "A picture with one of your statistics, to keep, download or share. Nobody sees it before you share it." },
-  { key: "sharing", href: `${HOME}?view=sharing`, label: "What you share", about: "Everything others can see now, with until when. Stopping works at once." },
+  { key: "sharing", href: `${HOME}?view=sharing`, label: "What you share", about: "What others can see, and until when. Stopping works at once." },
   { key: "with-me", href: `${HOME}?view=with-me`, label: "Shared with me", about: "Reports, dashboards and cards other people here share with you." },
   { key: "profile", href: `${HOME}?view=profile`, label: "Public profile", about: "A page with the statistics you choose, for people without an account here." },
 ] as const;
@@ -51,16 +52,25 @@ export function viewOf(address: { get(name: string): string | null }): View {
 }
 
 function Views({ active }: { active: View }) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    // On a phone the list is wider than the page: the part that is open has to be in sight (without moving the page).
+    const [row, link] = [list.current, list.current?.querySelector<HTMLElement>("[aria-current]")];
+    if (!row || !link) return;
+    const [outer, inner] = [row.getBoundingClientRect(), link.getBoundingClientRect()];
+    if (inner.left < outer.left) row.scrollLeft += inner.left - outer.left - 16;
+    else if (inner.right > outer.right) row.scrollLeft += inner.right - outer.right + 16;
+  }, [active]);
   return (
     <nav aria-label="Sharing" className="min-w-0 border-b print:hidden">
-      <ul className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:mx-0 md:px-0">
+      <ul ref={list} className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:mx-0 md:px-0">
         {VIEWS.map((v) => (
           <li key={v.key}>
             <Link
               href={v.href}
               aria-current={v.key === active ? "page" : undefined}
               className={cn(
-                "flex h-9 shrink-0 items-center rounded-lg px-3 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-9 shrink-0 items-center rounded-lg px-2.5 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                 v.key === active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
