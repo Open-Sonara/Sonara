@@ -1610,15 +1610,21 @@ Dashboards, reports, exports, shares and achievements over everything Sonara cou
 
 **`insights_exports`**: `user_id` (FK users, cascade), `kind` (`history`, `query`, `report`, `comparison`, `taste`, `library`, `administrative`), `format` (`csv`, `json`, `jsonl`, `png`, `svg`, `pdf`, `module` since migration 0111), `params` (jsonb: `ask`, what was asked for; `title`; `notify`; `others`, whether other people are in it; `seen`, a mark of what the account might see then; `notes`), `status` (`queued`, `running`, `ready`, `failed`, `cancelled`, `expired`), `filename`, `size_bytes`, `sha256` (64), `error`, `permissions`, `created_at`, `finished_at`, `expires_at`. Indexes (`user_id`, `created_at`) and, where set, `expires_at`. **Left out of backups** (the files aren't backed up either).
 
-**`insights_shares`**: a frozen copy shown to people of this server. `user_id` (FK users, cascade: the owner), `kind` (`report`, `dashboard`, `setup`, `card`), `title` (200), `data` (jsonb), `permissions`, `role` (40, null: named people only), `expires_at`, `revoked_at`, `created_at`. **`insights_share_recipients`**: PK (`share_id`, `user_id`), both cascade.
+**`insights_shares`**: a frozen copy shown to people of this server. `user_id` (FK users, cascade: the owner), `kind` (`report`, `dashboard`, `setup`, `card`), `title` (200), `data` (jsonb, at most 1.5 MB), `permissions`, `role` (40, null: named people only), `expires_at`, `revoked_at`, `created_at`. **`insights_share_recipients`**: PK (`share_id`, `user_id`), both cascade. `data` of a report or dashboard: `{sections, answers, as_of, first, last, hiding}`, of a setup `{file, hiding}`, of a card `{built, design, first, last, hiding}`. `first` and `last` are the days it counts; `hiding` is what the owner hid then (`{explicit, artists, playlists, restrictions}`): a share that hides less than its owner does today isn't shown. `data` is emptied when the share is revoked or has expired.
 
-**`insights_links`**: links that work without an account. `user_id` (FK users, cascade), `kind` (`profile`, `report`, `card`, `blend`), `label` (120), `token_hash` (bytea, SHA-256, unique: the token itself is never stored), `config` (jsonb: the allowlist of what it shows), `snapshot` (jsonb), `mode` (`snapshot`, `live`), `delay_days` (0–365: live numbers are at least this old), `expires_at`, `revoked_at`, `last_used_on` (a day, never a time or an address), `uses`, `created_at`.
+**`insights_links`**: links that work without an account. `user_id` (FK users, cascade), `kind` (`profile`, `report`, `card`, `blend`), `label` (120), `token_hash` (bytea, SHA-256, unique: the token itself is never stored), `config` (jsonb: the allowlist of what it shows), `snapshot` (jsonb), `mode` (`snapshot`, `live`), `delay_days` (0–365: live numbers are at least this old), `expires_at`, `revoked_at`, `last_used_on` (a day, never a time or an address), `uses`, `created_at`. `config`: `{show_name}`, for a card also `{ask, design}` (the question and its look). `snapshot` (null for live links, and emptied when the link is revoked or has expired): `{report | built, first, last, hiding}`, as in shares. The kind `blend` isn't made: a Blend's numbers are also its other participants'.
 
-**`insights_profiles`**: PK `user_id` (FK users, cascade). `visibility` (`private`, `unlisted`, `public`), `config` (jsonb: a switch per statistic), `updated_at`.
+**`insights_profiles`**: PK `user_id` (FK users, cascade). `visibility` (`private`, `unlisted`, `public`), `config` (jsonb: `{period, delay_days, include_imported, show_name, statistics: {<key>: {on, period, delay_days, limit}}}`; nothing is on by itself), `updated_at`.
+
+**`insights_card_designs`** (migration 0112): how somebody's statistics cards look. `user_id` (FK users, cascade), `name` (100), `description` (1000), `design` (jsonb: the checked `CardDesign`), `ref` (64, null: the template it came from), `is_default` (at most one per person: partial unique index), timestamps. Index (`user_id`, `created_at`).
+
+**`insights_cards`** (migration 0112): cards as they were when they were made. `user_id` (FK users, cascade), `kind` (24, checked), `title` (200), `data` (jsonb: `{ask, content, pictures, names, basis, calculation_version}`; `pictures` are artwork ids by the names in the content, `names` says which track or artist stands where), `design` (jsonb: the look itself, so changing a saved design changes no card), `first_day`, `last_day` (what it counts: deleting listening from those days deletes the card), `origin` (`user`, `flow`), `job_key` (200, unique per person where set: a workflow's step that is tried again makes one card), `created_at`. Index (`user_id`, `created_at`). The picture is drawn when somebody asks and never stored here.
 
 **Things that happened**
 
-**`insights_achievements`**: `user_id` (FK users, cascade), `key` (64), `subject_key` (120, '' when it's about nothing in particular), `reached_on` (the day of the play that reached it), `value`, `basis` (`native` plays only, or `history`: imported plays count in it), `data`, `seen_at`, `created_at`. Unique (`user_id`, `key`, `subject_key`).
+**`insights_achievements`**: `user_id` (FK users, cascade), `key` (64), `subject_key` (120, '' when it's about nothing in particular), `reached_on` (the day of the play that reached it), `value`, `basis` (`native` plays only, or `history`: imported plays count in it), `data`, `seen_at`, `created_at`. Unique (`user_id`, `key`, `subject_key`). The whole list is worked out from the history again and compared with these rows, never counted up.
+
+**`insights_achievement_states`** (migration 0112): PK `user_id` (FK users, cascade). `checked_at`, `full_at` (the last time everything was worked out, not only hours and plays; null: do it next), `data` (jsonb: what the next time compares with, such as the favorite artist). Nothing in it can't be made again.
 
 **`insights_ledger`**: things that happen once (a notification that was sent, an event that was announced). `user_id` (FK users, cascade; null: about the server), `kind` (40), `subject_key` (120), `period_key` (32), `created_at`. Unique together, nulls not distinct.
 
@@ -1628,7 +1634,7 @@ Dashboards, reports, exports, shares and achievements over everything Sonara cou
 
 ### Columns on existing tables
 
-- **`widget_tokens.kind`** (32, `now_playing` by default, or `insights_card`) and **`widget_tokens.expires_at`**.
+- **`widget_tokens.kind`** (32, `now_playing` by default, or `insights_card`) and **`widget_tokens.expires_at`**. The `options` of an `insights_card` are `{card, design, delay_days, show_name}`; a token of one kind never opens the other.
 - **`vault_recycle_bin.entity_type`** also allows `insights_dashboard` and `insights_report`; **`vault_deletion_records.kind`** `insights_data` (someone deleted their derived statistics) and `listening_selection` (a part of their history).
 - **`user_preferences.preferences["insights"]`**: Insights preferences (server-managed: `PUT /me/preferences` doesn't write it).
 - **`system_settings`** row `insights` (the settings group), created on first save; `scheduled_tasks` row `insights.tick` (every 15 minutes).
@@ -1638,7 +1644,7 @@ In a restored database, report runs that were queued or running when the backup 
 
 The downgrade drops the tables and columns and deletes the `insights` notifications, settings, preferences, scheduled tasks, recycle bin entries, deletion records, widget tokens other than now playing, and the permission. Columns of 0102 stay.
 
-Migration 0111 adds the format `module` and `smart_playlists.question`. Its downgrade deletes the exports in that format and turns playlists with a question into ordinary ones.
+Migration 0111 adds the format `module` and `smart_playlists.question`. Its downgrade deletes the exports in that format and turns playlists with a question into ordinary ones. Migration 0112 adds `insights_card_designs`, `insights_cards` and `insights_achievement_states`; its downgrade drops them.
 
 ## Scrobbling — Phase 43 (migration 0106)
 
