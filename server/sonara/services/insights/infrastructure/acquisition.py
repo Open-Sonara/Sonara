@@ -89,7 +89,7 @@ class Acquisition(Cells):
     scope = "administrative"
     metrics = (
         Metric("requested", "Requested", description="Downloads asked for, by people or by Sonara for them."),
-        Metric("completed", "Completed", description="Files that arrived."),
+        Metric("completed", "Completed", definition="", description="Files that arrived."),
         Metric("failed", "Failed", description="Downloads that were given up."),
         Metric("skipped", "Already there", description="Requests for something the library already had, so nothing was downloaded."),
         Metric("cancelled", "Cancelled", description="Stopped by somebody, or because what asked for it has ended."),

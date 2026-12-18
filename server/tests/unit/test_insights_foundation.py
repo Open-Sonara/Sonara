@@ -120,6 +120,23 @@ def test_ready_made_widgets_are_registered_once_and_leave_the_period_to_the_dash
     assert widgets.get("x") is None
 
 
+def test_a_metric_says_when_the_term_with_its_name_is_about_something_else() -> None:
+    """ "Completed plays" doesn't explain a completed download, a workflow's run or what players report."""
+    for key, names in {
+        "acquisition": ("completed",),
+        "flow": ("completed", "partial"),
+        "server": ("starts",),
+    }.items():
+        dataset = datasets.get(key)
+        assert dataset is not None
+        for name in names:
+            metric = dataset.metric(name)
+            assert name in registry.DEFINITIONS and metric is not None
+            assert metric.explained_by() is None and metric.description, f"{key}.{name}"
+    history = datasets.get("history_days")
+    assert history is not None and history.metric("completed").explained_by() == "completed"  # type: ignore[union-attr]
+
+
 def test_definitions_are_sentences_with_known_numbers_in_them() -> None:
     jobs.load_modules()
     for key, item in registry.DEFINITIONS.items():

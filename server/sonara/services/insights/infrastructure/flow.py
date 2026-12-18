@@ -72,8 +72,8 @@ class Flow(Cells):
     scope = "administrative"
     metrics = (
         Metric("runs", "Runs", description="Runs that did something, whatever came of it."),
-        Metric("completed", "Completed", description="Runs in which every step worked."),
-        Metric("partial", "Partly completed", description="Runs that went on although a step had failed."),
+        Metric("completed", "Completed", definition="", description="Runs in which every step worked."),
+        Metric("partial", "Partly completed", definition="", description="Runs that went on although a step had failed."),
         Metric("failures", "Failed", description="Runs that failed or took too long."),
         Metric("cancelled", "Cancelled", description="Runs somebody stopped."),
         Metric("skipped", "Skipped", description="Times a workflow was triggered but didn't run, for example over a limit."),
