@@ -570,7 +570,7 @@ def _register() -> None:
     from sonara.services.timemachine import aggregates
 
     jobs.register("missing", _job)
-    aggregates.after_rebuild.register("missing", _after_rebuild, order=50)
+    aggregates.after_rebuild.register("missing", _after_rebuild, order=50, timemachine=True)
 
 
 _register()

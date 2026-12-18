@@ -715,7 +715,7 @@ def _register() -> None:
     from sonara.services.timemachine import aggregates, overview
 
     jobs.register("forgotten", _job)
-    aggregates.after_rebuild.register("forgotten", _after_rebuild, order=50)
+    aggregates.after_rebuild.register("forgotten", _after_rebuild, order=50, timemachine=True)
     overview.register("rediscovered", _overview, order=60)
 
 

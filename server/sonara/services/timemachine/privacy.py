@@ -7,9 +7,10 @@
 * ``DELETE /timemachine/data`` → the ``delete_data`` job (:func:`delete_all`): every Time Machine row of the person
   (memories, chapters, references, images and their files, listening eras and analyses, soundtracks and their
   snapshots, milestones, forgotten favorites, the missing-recordings list and the computation markers
-  (``timemachine_runs``), comparisons, shares they made, exclusions, approved substitutions, the notification ledger,
-  rollups and state) and their other finished Time Machine jobs. Preferences stay, so do
-  playlists saved from soundtracks (ordinary playlists) and the listening history itself. Recorded as a Vault
+  (``timemachine_runs``), comparisons, shares they made, exclusions, approved substitutions and the notification
+  ledger) and their other finished Time Machine jobs. Preferences stay, so do playlists saved from soundtracks
+  (ordinary playlists), the listening history itself and what Sonara counts of it for Statistics, Rewind and Insights
+  (the rollups, their state and the pauses recorded in it; Phase 43). Recorded as a Vault
   deletion (``timemachine_data``) so restoring an older backup deletes it again. The job runs even while Time
   Machine is off.
 * :func:`history_deleted` — listening history was deleted (``privacy._delete_history``, or Vault re-applying that
@@ -24,18 +25,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, text, true, update
+from sqlalchemy import delete, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utc_iso
 from sonara.models import (
     TimeMachineChapter,
     TimeMachineComparison,
-    TimeMachineDay,
-    TimeMachineDirty,
     TimeMachineEra,
     TimeMachineEraAnalysis,
     TimeMachineExclusion,
@@ -48,11 +47,9 @@ from sonara.models import (
     TimeMachineMissing,
     TimeMachineMix,
     TimeMachineMixSnapshot,
-    TimeMachineMonth,
     TimeMachineRef,
     TimeMachineRun,
     TimeMachineShare,
-    TimeMachineState,
     TimeMachineSubstitution,
     Track,
     User,
@@ -167,17 +164,10 @@ def _count(result: Any) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
-def _lock(db: Session, user_id: uuid.UUID) -> None:
-    db.execute(
-        text("SELECT pg_advisory_xact_lock(:c, :k)"), {"c": jobs.LOCK_CLASS, "k": jobs.lock_key(user_id)}
-    )
-
-
 def delete_all(db: Session, user_id: uuid.UUID, *, before: datetime | None = None,
                checkpoint: Checkpoint | None = None) -> dict[str, int]:  # fmt: skip
     """Delete the person's Time Machine data (see the module docstring); ``before``: only rows created up to then
-    (Vault re-applying a deletion after a restore; the restored rollups and state stay: they match the restored
-    history, so applying twice changes nothing). ``checkpoint(**counts)``
+    (Vault re-applying a deletion after a restore). The rollups and their state stay. ``checkpoint(**counts)``
     runs between batches (a job's ``ctx.checkpoint``: it commits). Image files go after commit. Returns rows deleted
     per kind."""
     from sonara.services.timemachine import images
@@ -242,27 +232,10 @@ def delete_all(db: Session, user_id: uuid.UUID, *, before: datetime | None = Non
         TimeMachineMix.user_id == user_id, when(TimeMachineMix.created_at),
         ~select(TimeMachineMixSnapshot.id).where(TimeMachineMixSnapshot.mix_id == TimeMachineMix.id).exists(),
     ))))  # fmt: skip
-    if before is not None:  # re-applied after a restore: the restored rollups match the restored history
+    if before is not None:  # re-applied after a restore
         return counts
-    # rollups (a cache of the listening history), year by year under the person's rollup lock
-    bounds = db.execute(select(func.min(TimeMachineMonth.month), func.max(TimeMachineMonth.month))
-                        .where(TimeMachineMonth.user_id == user_id)).one()  # fmt: skip
-    day_bounds = db.execute(select(func.min(TimeMachineDay.day), func.max(TimeMachineDay.day))
-                            .where(TimeMachineDay.user_id == user_id)).one()  # fmt: skip
-    years = {d.year for d in (*bounds, *day_bounds) if d is not None}
-    for year in range(min(years), max(years) + 1) if years else ():
-        _lock(db, user_id)
-        first, last = date(year, 1, 1), date(year, 12, 31)
-        n = _count(db.execute(delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id,
-                                                             TimeMachineMonth.month.between(first, last))))  # fmt: skip
-        n += _count(db.execute(delete(TimeMachineDay).where(TimeMachineDay.user_id == user_id,
-                                                            TimeMachineDay.day.between(first, last))))  # fmt: skip
-        step("rollups", n)
-    _lock(db, user_id)
-    db.execute(delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id))
-    db.execute(delete(TimeMachineDay).where(TimeMachineDay.user_id == user_id))
-    db.execute(delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id))
-    step("state", _count(db.execute(delete(TimeMachineState).where(TimeMachineState.user_id == user_id))))
+    # The rollups and their state stay: they count the listening history, which isn't deleted here, and Statistics,
+    # Rewind and Insights read them too. So do the pauses kept in the state: they say when nothing was collected
     images.on_user_deleted(db, user_id)  # files a failed upload may have left behind go too
     return counts
 
@@ -286,7 +259,7 @@ def _delete_job(ctx: jobs.JobContext) -> dict[str, Any]:
     db, user = ctx.db, ctx.user
     for other in db.scalars(select(TimeMachineJob).where(
             TimeMachineJob.user_id == user.id, TimeMachineJob.id != ctx.job.id,
-            TimeMachineJob.status.in_(registry.ACTIVE_JOB_STATUSES))):  # fmt: skip
+            TimeMachineJob.kind != "aggregate", TimeMachineJob.status.in_(registry.ACTIVE_JOB_STATUSES))):  # fmt: skip
         jobs.cancel(db, other)
     ctx.checkpoint(step="deleting", publish=True)
     counts = delete_all(db, user.id, checkpoint=lambda **progress: ctx.checkpoint(**progress))

@@ -1043,7 +1043,7 @@ def test_rewind_collection_insights_are_separate_and_hideable(
     # someone who never used Collections gets none
     with _As(app, "sam"):
         sam_user = _user(db, "sam")
-        p = report.parse(db, sam_user, year, report.user_zone(sam_user))[1]
+        p = report.parse(db, sam_user, year, report.user_zone(db, sam_user))[1]
         from sonara.services.collections import insights
 
         assert insights.collection_cards(db, sam_user, p) == []

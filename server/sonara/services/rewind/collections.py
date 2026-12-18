@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from datetime import timedelta
+from collections.abc import Collection
+from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import Date, cast, extract, func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
-from sonara.models import ListeningEvent, Playlist, Track, User
+from sonara.core.sql import in_values
+from sonara.models import Playlist, Track, User
 from sonara.services import imported_history
 from sonara.services import statistics as stats
-from sonara.services.rewind.report import NIGHT_HOURS, _counted
+from sonara.services.rewind.report import NIGHT_HOURS
+from sonara.services.timemachine import history as reader
+from sonara.services.timemachine import keys
 
 COLLECTIONS = {
     "top_100": ("Your Top 100 Songs", "Your most played songs, in order."),
@@ -29,15 +33,12 @@ COLLECTIONS = {
 MIN_TRACKS = 5
 
 
-def _top_ids(db: Session, user: User, p: stats.Period, *conds: Any, limit: int) -> list[uuid.UUID]:
-    rows = db.execute(
-        select(ListeningEvent.track_id)
-        .where(*_counted(user, p), ListeningEvent.track_id.is_not(None), *conds)
-        .group_by(ListeningEvent.track_id)
-        .order_by(func.count().desc(), func.sum(ListeningEvent.played_ms).desc(), ListeningEvent.track_id)
-        .limit(limit)
-    )
-    return [r[0] for r in rows if r[0] is not None]
+def _top_ids(r: stats.Reading, tracks: Collection[uuid.UUID] | None = None, *, limit: int) -> list[uuid.UUID]:
+    """The period's most played tracks (of ``tracks`` only, when given)."""
+    rows = r.visible.tracks
+    found = rows if tracks is None else {t: rows[t] for t in tracks if t in rows}
+    played = [row for row in found.values() if row.plays > 0]
+    return [row.track_id for row in reader.in_order(r.db, played, limit=limit) if row.track_id is not None]
 
 
 def _available(db: Session, ids: list[uuid.UUID]) -> list[uuid.UUID]:
@@ -50,105 +51,95 @@ def _available(db: Session, ids: list[uuid.UUID]) -> list[uuid.UUID]:
 @imported_history.serving("rewind")
 def build(db: Session, user: User, kind: str, p: stats.Period, key: str) -> list[uuid.UUID]:
     """The collection's tracks from the history as it is now, keeping only tracks that can be played."""
-    return _available(db, _build_raw(db, user, kind, p, key))
-
-
-def _build_raw(db: Session, user: User, kind: str, p: stats.Period, key: str) -> list[uuid.UUID]:
     del kind
+    return _available(db, _build_raw(stats.Reading(db, user, p), key))
+
+
+def _build_raw(r: stats.Reading, key: str) -> list[uuid.UUID]:
     if key == "top_100":
-        ids = _top_ids(db, user, p, limit=100)
+        ids = _top_ids(r, limit=100)
     elif key == "favorite_artists":
         ids = []
-        for row in stats.top_artists(db, user, p, limit=10):
-            ids += _top_ids(db, user, p, ListeningEvent.track_id.in_(stats.artist_track_ids(row["artist"].id)),
-                            limit=3)  # fmt: skip
+        for artist in r.artists.items[:10]:
+            ids += _top_ids(r, {t for t, a in r.credits if a == artist.id}, limit=3)
     elif key == "discovered_genre":
-        ids = _discovered_genre(db, user, p)
+        ids = _discovered_genre(r)
     elif key == "forgotten_favorites":
-        ids = _forgotten(db, user, p)
+        ids = _forgotten(r)
     elif key == "year_in_music":
-        month = func.to_char(stats._local(p), "YYYY-MM")
-        rows = db.execute(
-            select(month, ListeningEvent.track_id, func.count())
-            .where(*_counted(user, p), ListeningEvent.track_id.is_not(None))
-            .group_by(month, ListeningEvent.track_id)
-            .order_by(month, func.count().desc(), ListeningEvent.track_id)
-        ).all()
-        per_month: dict[str, list[uuid.UUID]] = defaultdict(list)
-        for m, track_id, _ in rows:
-            if len(per_month[m]) < 8:
-                per_month[m].append(track_id)
+        per_month: dict[date, list[uuid.UUID]] = defaultdict(list)
+        # (a few more than needed: some may be of tracks the person may not see)
+        for row in reader.recording_months(r.db, r.sc, r.first, r.last, top=40):
+            track = keys.track_id(row.key)
+            if row.plays > 0 and track in r.visible.tracks and track and len(per_month[row.month]) < 8:
+                per_month[row.month].append(track)
         ids = [t for m in sorted(per_month) for t in per_month[m]]
     elif key == "late_night":
-        ids = _top_ids(db, user, p, extract("hour", stats._local(p)).in_(NIGHT_HOURS), limit=50)
+        # plays known only to the day were not necessarily at night: they're in no hour
+        night = reader.recordings(r.db, r.sc, r.first, r.last, only=reader.Only(hours=NIGHT_HOURS))
+        ids = [row.track_id for row in night if row.track_id in r.visible.tracks and row.track_id][:50]
     elif key == "discoveries":
-        first = (select(ListeningEvent.track_id.label("track_id"), func.min(ListeningEvent.started_at).label("first_at"))
-                 .where(*stats._ever(user), ListeningEvent.counted.is_(True))
-                 .group_by(ListeningEvent.track_id).subquery())  # fmt: skip
-        new = select(first.c.track_id).where(
-            first.c.first_at < p.end, *([first.c.first_at >= p.start] if p.start else [])
-        )
-        ids = _top_ids(db, user, p, ListeningEvent.track_id.in_(new), limit=50)
+        ids = _top_ids(r, _new_tracks(r), limit=50)
     elif key == "most_repeated":
-        day = cast(stats._local(p), Date)
-        per_day = (select(ListeningEvent.track_id.label("track_id"), func.count().label("n"))
-                   .where(*_counted(user, p), ListeningEvent.track_id.is_not(None))
-                   .group_by(ListeningEvent.track_id, day).subquery())  # fmt: skip
-        repeated = db.execute(select(per_day.c.track_id, func.max(per_day.c.n)).group_by(per_day.c.track_id)
-                              .having(func.max(per_day.c.n) >= 2).order_by(func.max(per_day.c.n).desc()).limit(50))  # fmt: skip
-        ids = [r[0] for r in repeated]
+        ids = [track for d in r.repeats(50) if (track := keys.track_id(d.key)) is not None]
     else:
         raise NotFound("Unknown Rewind playlist.")
-    return list(dict.fromkeys(i for i in ids if i is not None))
+    return list(dict.fromkeys(ids))
 
 
-def _discovered_genre(db: Session, user: User, p: stats.Period) -> list[uuid.UUID]:
-    from sonara.models import TrackGenre
+def _new_tracks(r: stats.Reading) -> set[uuid.UUID]:
+    """The tracks first played (as far as the history knows) in the period."""
+    return {t for t, row in r.visible.tracks.items() if row.plays > 0} - r.known_before
 
-    first = (select(ListeningEvent.track_id.label("track_id"), func.min(ListeningEvent.started_at).label("first_at"))
-             .where(*stats._ever(user), ListeningEvent.counted.is_(True))
-             .group_by(ListeningEvent.track_id).subquery())  # fmt: skip
-    new_ids = select(first.c.track_id).where(
-        first.c.first_at < p.end, *([first.c.first_at >= p.start] if p.start else [])
-    )
-    genre = db.execute(
-        select(TrackGenre.genre_id, func.count())
-        .where(TrackGenre.track_id.in_(new_ids))
-        .group_by(TrackGenre.genre_id)
-        .order_by(func.count().desc())
-        .limit(1)
-    ).first()
-    if genre is None:
+
+def _discovered_genre(r: stats.Reading) -> list[uuid.UUID]:
+    """The genre most of the new tracks have, and those of them."""
+    from sonara.models import Genre
+
+    new = _new_tracks(r)
+    if not new:
         return []
-    in_genre = select(TrackGenre.track_id).where(TrackGenre.genre_id == genre[0])
-    return _top_ids(
-        db, user, p, ListeningEvent.track_id.in_(in_genre), ListeningEvent.track_id.in_(new_ids), limit=50
-    )
+    effective = stats.effective_genres(select(Track.id).where(in_values(Track.id, list(new))))
+    of: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for track_id, genre_id in r.db.execute(select(effective.c.track_id, effective.c.genre_id)):
+        of[genre_id].add(track_id)
+    if not of:
+        return []
+    names = dict(r.db.execute(select(Genre.id, Genre.name).where(in_values(Genre.id, list(of)))).all())
+    best = min(of, key=lambda g: (-len(of[g]), names.get(g, ""), str(g)))
+    return _top_ids(r, of[best], limit=50)
 
 
-def _forgotten(db: Session, user: User, p: stats.Period) -> list[uuid.UUID]:
-    """Played a lot before the period, not at all during its last three months."""
-    if p.start is None:
-        cutoff = p.end - timedelta(days=90)
-        before = stats.Period("before", None, cutoff, p.tz, p.first_day, p.last_day)
-        recent = stats.Period("recent", cutoff, p.end, p.tz, p.first_day, p.last_day)
+def _forgotten(r: stats.Reading) -> list[uuid.UUID]:
+    """Played a lot before the period, not at all during its last three months (up to today, while it's running)."""
+    bounds = reader.first_last(r.db, r.sc)
+    if bounds is None:
+        return []
+    recent = r.last - timedelta(days=89)
+    if r.period.start is None:
+        before = recent - timedelta(days=1)
     else:
-        before = stats.Period("before", None, p.start, p.tz, p.first_day, p.last_day)
-        recent = stats.Period(
-            "recent", max(p.start, p.end - timedelta(days=90)), p.end, p.tz, p.first_day, p.last_day
-        )
-    loved = _top_ids(db, user, before, limit=300)
+        before, recent = r.first - timedelta(days=1), max(r.first, recent)
+    loved = [
+        row for row in reader.recordings(r.db, r.sc, bounds[0], before, limit=600) if row.track_id is not None
+    ]
     if not loved:
         return []
-    played_recently = set(_top_ids(db, user, recent, limit=100000))
-    return [t for t in loved if t not in played_recently][:50]
+    lately = {
+        row.key for row in reader.recordings(r.db, r.sc, recent, r.last, keys=[row.key for row in loved])
+    }
+    left = [row.track_id for row in loved[:300] if row.key not in lately and row.track_id is not None]
+    shown = reader.visible_tracks(r.db, r.sc, left)
+    return [t for t in left if t in shown][:50]
 
 
 @imported_history.serving("rewind")
 def snapshot(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, list[str]]:
     """Every collection's track ids, frozen with a finalized report (tracks that can't be played right now are
     kept, and left out when the playlist is served)."""
-    return {key: [str(i) for i in _build_raw(db, user, kind, p, key)] for key in COLLECTIONS}
+    del kind
+    r = stats.Reading(db, user, p)
+    return {key: [str(i) for i in _build_raw(r, key)] for key in COLLECTIONS}
 
 
 @imported_history.serving("rewind")
@@ -168,7 +159,8 @@ def track_lists(
         )  # a finished period is stored (with its playlists) when first built
         stored = report.stored_report(db, user, kind, p)
     if stored is None:
-        return {key: build(db, user, kind, p, key) for key in COLLECTIONS}, False
+        r = stats.Reading(db, user, p)
+        return {key: _available(db, _build_raw(r, key)) for key in COLLECTIONS}, False
     if stored.collections is None:
         stored.collections = snapshot(db, user, kind, p)
         db.flush()

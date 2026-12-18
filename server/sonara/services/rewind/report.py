@@ -8,12 +8,15 @@ Imported listening history (Phase 38) counts unless the person's ``history.impor
 Rewind (every reader here runs with the ``rewind`` scope of :mod:`sonara.services.imported_history`). A report's
 ``coverage`` says what its numbers are made of and whether the period is incomplete; importing history that overlaps
 a stored report marks it ``stale`` (:func:`mark_stale`) instead of rewriting it: regenerating it ("Update with
-imported history") rebuilds it and clears the mark. Years from 1970 are accepted (imported history is older than
+imported history") rebuilds it and clears the mark. Deleting history deletes the reports it was counted in
+(:func:`history_deleted`). Reports stored before 1.15 counted some things differently: they're kept and say so
+(:func:`counted_before`). Years from 1970 are accepted (imported history is older than
 Sonara).
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from collections import Counter, defaultdict
@@ -22,19 +25,30 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, and_, cast, distinct, extract, func, or_, select, update
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.orm import Session
 
-from sonara.core.errors import NotFound, ValidationFailed
+from sonara.core.errors import ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
-from sonara.models import Album, Artist, ListeningEvent, RewindReport, Track, User
+from sonara.models import Album, Artist, Genre, RewindReport, Track, User
 from sonara.services import imported_history
 from sonara.services import statistics as stats
 from sonara.services.library.catalog import role_ids
+from sonara.services.rewind import scopes
+from sonara.services.rewind.scopes import Scope
+from sonara.services.timemachine import history as reader
+from sonara.services.timemachine import keys
+
+logger = logging.getLogger(__name__)
 
 KINDS = ("week", "month", "quarter", "year", "lifetime", "custom")
 STORED_KINDS = ("week", "month", "quarter", "year")
-REPORT_VERSION = 2  # 2: personality reasons list only the patterns that met their thresholds
+# 2: personality reasons list only the patterns that met their thresholds. 3: counted as Time Machine and the statistics
+# page count (statistics.Reading); a running period against the same part of the one before
+REPORT_VERSION = 3
+COUNTED_SINCE = "1.15"  # the Sonara version that brought REPORT_VERSION
+MAX_SCOPED = 200  # Rewinds of one artist or genre kept per person
 MIN_PLAYS = 5  # below this a period has no Rewind at all
 MAX_CUSTOM_DAYS = 3660
 NIGHT_HOURS = (22, 23, 0, 1, 2, 3)
@@ -52,9 +66,9 @@ _CUSTOM = re.compile(r"^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$")
 # --- periods ------------------------------------------------------------------------------------------------------
 
 
-def user_zone(user: User, tz: str | None = None) -> ZoneInfo:
-    prefs = user.preferences
-    return stats.zone(tz or (prefs.timezone if prefs is not None else None))
+def user_zone(db: Session, user: User, tz: str | None = None) -> ZoneInfo:
+    """The time zone of a person's Rewinds: theirs (``statistics.zone_for``)."""
+    return stats.zone_for(db, user, tz)
 
 
 def _bounds(key: str, first: date, after: date, tz: ZoneInfo, today: date) -> stats.Period:
@@ -112,22 +126,22 @@ def parse(
 
 
 def previous(kind: str, p: stats.Period) -> stats.Period | None:
-    """The period of the same kind (or length) just before ``p``."""
+    """The period of the same kind (or as many days) just before ``p``, all of it: compare a running one with
+    ``statistics.same_part`` of it."""
     if p.start is None:
         return None
     if kind == "year":
-        first = date(p.first_day.year - 1, 1, 1)
-        return _bounds("previous", first, date(p.first_day.year, 1, 1), p.tz, first + timedelta(days=400))
-    if kind in ("month", "quarter"):
-        months = 1 if kind == "month" else 3
-        y, m = p.first_day.year, p.first_day.month - months
-        while m < 1:
-            y, m = y - 1, m + 12
-        first = date(y, m, 1)
-        return _bounds("previous", first, p.first_day, p.tz, p.first_day)
-    length = (p.end - p.start).days or 1
-    first = p.first_day - timedelta(days=length)
-    return _bounds("previous", first, p.first_day, p.tz, p.first_day)
+        year = p.first_day.year - 1
+        return stats.days_period("previous", date(year, 1, 1), date(year, 12, 31), p.tz)
+    before = p.first_day - timedelta(days=1)
+    if kind == "month":
+        return stats.days_period("previous", before.replace(day=1), before, p.tz)
+    if kind == "quarter":
+        return stats.days_period("previous", date(before.year, before.month - 2, 1), before, p.tz)
+    days = (
+        p.end.astimezone(p.tz).date() - p.first_day
+    ).days  # by the calendar: a week with a clock change has 7
+    return stats.days_period("previous", p.first_day - timedelta(days=max(days, 1)), before, p.tz)
 
 
 def finished(p: stats.Period, now: datetime | None = None) -> bool:
@@ -168,103 +182,59 @@ def _album_card(album: Album, artist_names: dict[uuid.UUID, str]) -> dict[str, A
 # --- building blocks ----------------------------------------------------------------------------------------------
 
 
-def _counted(user: User, p: stats.Period) -> list[Any]:
-    return [*stats._where(user, p), ListeningEvent.counted.is_(True)]
+def _years(r: stats.Reading) -> dict[uuid.UUID, int]:
+    """The release year of each track of the period that has one (``metadata.eras``: a reissue's original year)."""
+    from sonara.services.metadata.eras import era_year
 
-
-def _decades(db: Session, user: User, p: stats.Period) -> list[tuple[int, int]]:
-    decade = (Track.release_year // 10) * 10
-    rows = db.execute(
-        select(decade, func.count())
-        .select_from(ListeningEvent)
-        .join(Track, Track.id == ListeningEvent.track_id)
-        .where(*_counted(user, p), Track.release_year.is_not(None))
-        .group_by(decade)
-        .order_by(func.count().desc(), decade)
-    ).all()
-    return [(int(d), int(n)) for d, n in rows if d is not None]
-
-
-def _first_last(db: Session, user: User, p: stats.Period, last: bool) -> tuple[uuid.UUID, datetime] | None:
-    order = ListeningEvent.started_at.desc() if last else ListeningEvent.started_at
-    row = db.execute(select(ListeningEvent.track_id, ListeningEvent.started_at)
-                     .where(*_counted(user, p), ListeningEvent.track_id.is_not(None)).order_by(order).limit(1)).first()  # fmt: skip
-    return (row[0], row[1]) if row and row[0] else None
-
-
-def _repeat_day(db: Session, user: User, p: stats.Period) -> tuple[uuid.UUID, date, int] | None:
-    day = cast(stats._local(p), Date)
-    row = db.execute(
-        select(ListeningEvent.track_id, day, func.count())
-        .where(*_counted(user, p), ListeningEvent.track_id.is_not(None))
-        .group_by(ListeningEvent.track_id, day)
-        .order_by(func.count().desc(), day)
-        .limit(1)
-    ).first()
-    return (row[0], row[1], int(row[2])) if row and row[0] is not None else None
-
-
-def _albums_discovered(db: Session, user: User, p: stats.Period) -> int:
-    first = (
-        select(func.min(ListeningEvent.started_at).label("first_at"))
-        .join(Track, Track.id == ListeningEvent.track_id)
-        .where(*stats._ever(user), ListeningEvent.counted.is_(True), Track.album_id.is_not(None))
-        .group_by(Track.album_id)
-        .subquery()
+    ids = list(r.visible.tracks)
+    if not ids:
+        return {}
+    stmt = (
+        select(Track.id, era_year())
+        .outerjoin(Album, Album.id == Track.album_id)
+        .where(in_values(Track.id, ids))
     )
-    conds = [first.c.first_at < p.end] + ([first.c.first_at >= p.start] if p.start is not None else [])
-    return int(db.scalar(select(func.count()).select_from(first).where(*conds)) or 0)
+    return {track: int(year) for track, year in r.db.execute(stmt) if year}
 
 
-def _night_share(db: Session, user: User, p: stats.Period, plays: int) -> float:
-    night = db.scalar(
-        select(func.count()).where(*_counted(user, p), extract("hour", stats._local(p)).in_(NIGHT_HOURS))
-    )
-    return round((night or 0) / plays, 4) if plays else 0.0
+def _decades(r: stats.Reading, years: dict[uuid.UUID, int]) -> list[tuple[int, int]]:
+    """(decade, plays), most first."""
+    plays: Counter[int] = Counter()
+    for track, year in years.items():
+        if (n := r.visible.tracks[track].plays) > 0:
+            plays[year // 10 * 10] += n
+    return sorted(plays.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
-def _completed_albums(db: Session, user: User, p: stats.Period) -> int:
+def _night(r: stats.Reading) -> tuple[float, int]:
+    """The share of plays at night among those whose hour is known, and how many that are: a play known only to the day
+    (an import) was not necessarily at midnight."""
+    timed = sum(c.plays for c in r.hours.values())
+    night = sum(r.hours[h].plays for h in NIGHT_HOURS if h in r.hours)
+    return (round(night / timed, 4) if timed else 0.0), timed
+
+
+def _completed_albums(r: stats.Reading) -> int:
     """Albums (5+ tracks) of which the user played at least 80% of the tracks in the period."""
-    played = (
-        select(Track.album_id.label("album_id"), func.count(distinct(Track.id)).label("played"))
-        .select_from(ListeningEvent)
-        .join(Track, Track.id == ListeningEvent.track_id)
-        .where(*_counted(user, p), Track.album_id.is_not(None))
-        .group_by(Track.album_id)
-        .subquery()
+    played = Counter(
+        r.album_of[t] for t, row in r.visible.tracks.items() if row.plays > 0 and t in r.album_of
     )
-    sizes = (
-        select(Track.album_id.label("album_id"), func.count().label("size"))
-        .group_by(Track.album_id)
-        .subquery()
-    )
-    return int(db.scalar(
-        select(func.count()).select_from(played).join(sizes, sizes.c.album_id == played.c.album_id)
-        .where(sizes.c.size >= 5, played.c.played >= sizes.c.size * 0.8)
-    ) or 0)  # fmt: skip
+    wanted = [album for album, n in played.items() if n >= 4]  # 80% of five
+    if not wanted:
+        return 0
+    sizes = r.db.execute(select(Track.album_id, func.count()).where(in_values(Track.album_id, wanted))
+                         .group_by(Track.album_id))  # fmt: skip
+    return sum(1 for album, size in sizes if album and size >= 5 and played[album] >= size * 0.8)
 
 
-def _genre_play_share(db: Session, user: User, p: stats.Period, words: tuple[str, ...], plays: int) -> float:
+def _genre_play_share(r: stats.Reading, words: tuple[str, ...], plays: int) -> float:
     """The share of the period's plays whose track has an (effective) genre whose name contains one of ``words``."""
-    from sonara.models import Genre, TrackGenre
-    from sonara.services.metadata.genres import USER_SOURCE
-
     if not plays:
         return 0.0
-    chosen = aliased(TrackGenre)
-    override = (
-        select(chosen.track_id)
-        .where(chosen.track_id == TrackGenre.track_id, chosen.source == USER_SOURCE)
-        .exists()
-    )
-    matching = (
-        select(TrackGenre.track_id)
-        .join(Genre, Genre.id == TrackGenre.genre_id)
-        .where(or_(*[func.lower(Genre.name).contains(w, autoescape=True) for w in words]),
-               (TrackGenre.source == USER_SOURCE) | ~override)
-    )  # fmt: skip
-    n = db.scalar(select(func.count()).where(*_counted(user, p), ListeningEvent.track_id.in_(matching))) or 0
-    return round(n / plays, 4)
+    named = list(r.db.scalars(select(Genre.id).where(
+        or_(*[func.lower(Genre.name).contains(w, autoescape=True) for w in words]))))  # fmt: skip
+    matching = r.genre_tracks(named)
+    return round(sum(r.visible.tracks[t].plays for t in matching) / plays, 4)
 
 
 # --- personality --------------------------------------------------------------------------------------------------
@@ -298,15 +268,24 @@ def _pct(value: float) -> str:
 def personality(metrics: dict[str, Any]) -> dict[str, Any] | None:
     """An entertainment label for the strongest listening pattern, explained by the patterns that actually met
     their thresholds (and only those). Not a psychological assessment; None when no pattern stands out."""
-    if metrics["plays"] < MIN_PERSONALITY_PLAYS:
+    plays = int(metrics["plays"])
+    if plays < MIN_PERSONALITY_PLAYS:
         return None
     candidates: list[tuple[float, str, str, list[str]]] = []  # (strength, code, summary, reasons)
-    night = float(metrics["night_share"])
-    if night >= NIGHT_SHARE:
-        summary = ("Most of your listening happens late at night." if night > 0.5
-                   else "More than a third of your plays happen late at night.")  # fmt: skip
+    night, timed = float(metrics["night_share"]), int(metrics.get("timed_plays", plays))
+    if night >= NIGHT_SHARE and timed >= MIN_PERSONALITY_PLAYS:
+        # a share of the plays whose hour is known says so: an import may only know the day
+        known = "" if timed >= plays else " whose time of day is known"
+        if known:
+            summary = (
+                f"{'Most' if night > 0.5 else 'More than a third'} of your plays{known} were late at night."
+            )
+        elif night > 0.5:
+            summary = "Most of your listening happens late at night."
+        else:
+            summary = "More than a third of your plays happen late at night."
         candidates.append((night / NIGHT_SHARE, "night_owl", summary, [
-            f"{_pct(night)} of your plays were between 10 pm and 4 am (35% or more makes a Night Owl)."]))  # fmt: skip
+            f"{_pct(night)} of your plays{known} were between 10 pm and 4 am (35% or more makes a Night Owl)."]))  # fmt: skip
     count, balance = int(metrics["genre_count"]), metrics["genre_diversity"]
     if balance is not None and count >= GENRE_COUNT and balance >= GENRE_BALANCE:
         candidates.append((min(count / GENRE_COUNT, balance / GENRE_BALANCE), "genre_explorer",
@@ -425,50 +404,71 @@ def _present(user: User, data: dict[str, Any]) -> dict[str, Any]:
 
 
 @imported_history.serving("rewind")
-def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]:
-    t = stats.totals(db, user, p)
-    cov = stats.coverage(db, user, p, listening_ms=t["listening_ms"])
+def build(
+    db: Session, user: User, kind: str, p: stats.Period, *, scope: Scope | None = None
+) -> dict[str, Any]:
+    """The report of ``p``, counted now: everything, or one artist's or genre's part of it (``scope``). Everything is
+    counted by ``statistics.Reading``, so it agrees with the statistics page and Time Machine."""
+    whole = stats.Reading(db, user, p)
+    r = scope.narrow(whole) if scope is not None else whole
+    t = r.totals()
+    cov = r.coverage()
     base: dict[str, Any] = {"version": REPORT_VERSION, "kind": kind, "period": _period_json(p), "totals": t,
                             "available": t["plays"] >= MIN_PLAYS, "cards": [], "personality": None,
-                            "coverage": _coverage_json(cov)}  # fmt: skip
+                            "coverage": _coverage_json(cov), "scope": scope.out() if scope is not None else None,
+                            "compared_with": None}  # fmt: skip
     if not base["available"]:
         return base
     cards: list[dict[str, Any]] = base["cards"]
     prev = previous(kind, p)
-    prev_totals = stats.totals(db, user, prev) if prev is not None else None
-    has_prev = prev_totals is not None and prev_totals["plays"] >= MIN_PLAYS
+    before: stats.Reading | None = None
+    if prev is not None:
+        part = stats.same_part(p, prev, r.sc.today)
+        before = stats.Reading(db, user, part, sc=r.sc)
+        if scope is not None:
+            before = scope.narrow(before)
+        if before.counts.plays < MIN_PLAYS:
+            before = None
+        else:
+            # a period that is still running is compared with the same part of the one before
+            base["compared_with"] = {"first_day": part.first_day.isoformat(), "last_day": part.last_day.isoformat(),
+                                     "same_part": part.last_day != prev.last_day}  # fmt: skip
     cards.append({"type": "listening_time", "minutes": t["listening_ms"] // 60_000,
                   "hours": round(t["listening_ms"] / 3_600_000, 1),
-                  "previous_minutes": prev_totals["listening_ms"] // 60_000 if has_prev and prev_totals else None,
+                  "previous_minutes": before.counts.listened_ms // 60_000 if before is not None else None,
                   # plays imported without a duration count as plays but add no minutes (said on the card)
                   "unknown_duration_plays": cov["unknown_duration_plays"],
                   "estimated_minutes": cov["estimated_listening_ms"] // 60_000
                   if cov["estimated_listening_ms"] is not None else None})  # fmt: skip
+    if scope is not None:
+        cards.extend(_scope_cards(whole, r, scope, kind))
     cards.append({"type": "variety", "tracks": t["tracks"], "artists": t["artists"], "albums": t["albums"]})
-    if kind != "lifetime" and (discovered := _albums_discovered(db, user, p)):
-        cards.append({"type": "albums_discovered", "count": discovered})
+    if kind != "lifetime" and r.new_albums:
+        cards.append({"type": "albums_discovered", "count": len(r.new_albums)})
 
-    top = stats.top_tracks(db, user, p, limit=5)
+    top = r.top_tracks(limit=5)
     snapshots = track_cards(db, [s.track_id for s in top])
     if top and top[0].plays >= 2:
         cards.append({"type": "top_track", "track": snapshots.get(top[0].track_id), "plays": top[0].plays,
                       "runners_up": [{"track": snapshots.get(s.track_id), "plays": s.plays} for s in top[1:]]})  # fmt: skip
-    artists = stats.top_artists(db, user, p, limit=5)
+    several = scope is None or scope.kind != "artist"  # a Rewind of one artist has no favorites among artists
+    artists = r.top_artists(5) if several else []
     if artists and artists[0]["plays"] >= 2:
         cards.append({"type": "top_artist", "artist": _artist_card(artists[0]["artist"]), "plays": artists[0]["plays"],
                       "runners_up": [{"artist": _artist_card(a["artist"]), "plays": a["plays"]} for a in artists[1:]]})  # fmt: skip
-    albums = stats.top_albums(db, user, p, limit=5)
+    albums = r.top_albums(5)
     if albums and albums[0]["plays"] >= 2:
         ids = {a["album"].album_artist_id for a in albums}
         names = dict(db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(ids))).all())
         cards.append({"type": "top_album", "album": _album_card(albums[0]["album"], names), "plays": albums[0]["plays"],
                       "runners_up": [{"album": _album_card(a["album"], names), "plays": a["plays"]} for a in albums[1:]]})  # fmt: skip
-    genre_stats = stats.genres(db, user, p, limit=20)
+    genre_stats = r.top_genres(20)
     genre_items = genre_stats["items"]
-    if genre_items and genre_items[0]["plays"] >= 3:
+    if scope is None and genre_items and genre_items[0]["plays"] >= 3:
         cards.append({"type": "top_genre", "genre": genre_items[0]["genre"].name, "share": genre_items[0]["share"],
                       "others": [{"genre": g["genre"].name, "share": g["share"]} for g in genre_items[1:5]]})  # fmt: skip
-    decades = _decades(db, user, p)
+    years = _years(r)
+    decades = _decades(r, years)
     decade_total = sum(n for _, n in decades)
     if decades and decade_total >= 5:
         cards.append(
@@ -478,42 +478,43 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
                 "share": round(decades[0][1] / decade_total, 4),
             }
         )
-    streak = stats.streaks(db, user, p)["longest_streak"]
+    streak = r.streaks()["longest_streak"]
     if streak["days"] >= 2:
         cards.append({"type": "longest_streak", **streak})
-    busiest = stats.busiest_day(db, user, p)  # any length: lifetime and long custom ranges too
+    busiest = r.busiest_day()  # any length: lifetime and long custom ranges too
     if busiest and p.days > 1:
         cards.append({"type": "busiest_day", "date": busiest["key"], "minutes": busiest["listening_ms"] // 60_000,
                       "plays": busiest["plays"]})  # fmt: skip
-    hours = stats.history(db, user, p, "hour")
-    if (peak := stats._peak(hours)) is not None:
+    if (peak := stats._peak(r.series("hour"))) is not None:
         cards.append({"type": "top_hour", "hour": int(peak)})
     for card_type, last in (("first_track", False), ("last_track", True)):
-        found = _first_last(db, user, p, last)
+        found = r.edge(last=last)
         if found:
-            cards.append({"type": card_type, "track": track_cards(db, [found[0]]).get(found[0]),
-                          "played_at": found[1].isoformat()})  # fmt: skip
-    repeat = _repeat_day(db, user, p)
-    if repeat and repeat[2] >= 3:
-        cards.append({"type": "repeat_day", "track": track_cards(db, [repeat[0]]).get(repeat[0]),
-                      "date": repeat[1].isoformat(), "plays": repeat[2]})  # fmt: skip
-    if has_prev and prev is not None:
-        before = {a["artist"].id: a["plays"] for a in stats.top_artists(db, user, prev, limit=200)}
-        rising = max(((a, a["plays"] - before.get(a["artist"].id, 0)) for a in stats.top_artists(db, user, p, limit=200)),
-                     key=lambda x: (x[1], x[0]["plays"]), default=None)  # fmt: skip
-        if rising and rising[1] >= 3:
-            cards.append({"type": "rising_artist", "artist": _artist_card(rising[0]["artist"]), "plays": rising[0]["plays"],
-                          "previous_plays": before.get(rising[0]["artist"].id, 0)})  # fmt: skip
-        shift = _genre_shift(db, user, p, prev, genre_items)
-        if shift:
-            cards.append(shift)
-    if kind != "lifetime":
-        newcomers = [d for d in stats.discoveries(db, user, p, limit=200) if d["plays"] >= 3]
+            cards.append({"type": card_type, "track": track_cards(db, [found.track_id]).get(found.track_id),
+                          "played_at": found.at.isoformat(), "date": found.day.isoformat(),
+                          "timed": found.timed})  # fmt: skip
+    repeat = next(iter(r.repeats()), None)
+    if repeat is not None and repeat.plays >= 3 and (track := keys.track_id(repeat.key)) is not None:
+        cards.append({"type": "repeat_day", "track": track_cards(db, [track]).get(track),
+                      "date": repeat.day.isoformat(), "plays": repeat.plays})  # fmt: skip
+    if before is not None and several:
+        then = {a.id: a.plays for a in before.artists.items}
+        rising = max(((a, a.plays - then.get(a.id, 0)) for a in r.artists.items),
+                     key=lambda x: (x[1], x[0].plays), default=None)  # fmt: skip
+        if rising and rising[1] >= 3 and (artist := db.get(Artist, rising[0].id)) is not None:
+            cards.append({"type": "rising_artist", "artist": _artist_card(artist), "plays": rising[0].plays,
+                          "previous_plays": then.get(artist.id, 0)})  # fmt: skip
+    if before is not None and scope is None and (shift := _genre_shift(r, before)):
+        cards.append(shift)
+    if kind != "lifetime" and several:
+        newcomers = [d for d in r.discoveries(None) if d["plays"] >= 3]
         newcomers.sort(key=lambda d: -d["plays"])
         if newcomers:
             cards.append({"type": "new_favorites",
                           "artists": [{"artist": _artist_card(d["artist"]), "plays": d["plays"]} for d in newcomers[:5]]})  # fmt: skip
-    cards.extend(version_cards(db, user, p))
+    cards.extend(version_cards(db, user, p, reading=r))
+    if scope is not None:
+        return base  # what follows is about all of somebody's listening, collecting and library
     # Phase 41: Sonara Time Machine's stored milestones inside the period (none while Time Machine is off)
     from sonara.services.timemachine.milestones import rewind_card as milestones_card
 
@@ -532,17 +533,41 @@ def build(db: Session, user: User, kind: str, p: stats.Period) -> dict[str, Any]
     from sonara.services.watch.insights import rewind_cards as watch_cards
 
     base["watch_insights"] = watch_cards(db, user.id, p.first_day, p.last_day, zone=p.tz)
-    metrics = _metrics(db, user, p, t, top, genre_stats, decades, repeat)
+    metrics = _metrics(r, t, top, genre_stats, years, decades, repeat.plays if repeat is not None else 1)
     base["metrics"] = metrics
     base["personality"] = personality(metrics)
     return base
+
+
+def _scope_cards(whole: stats.Reading, r: stats.Reading, scope: Scope, kind: str) -> list[dict[str, Any]]:
+    """What only a Rewind of one artist or genre has: its part of the period's listening and its place among the
+    others, how many of its recordings were new, and (for an artist) the first play ever known."""
+    plays = whole.counts.plays
+    # (a genre here includes those below it, which rank on their own: it has no place among them)
+    ranked = whole.artists.items if scope.kind == "artist" else []
+    place = next((n for n, e in enumerate(ranked, start=1) if e.id == scope.id), None)
+    cards: list[dict[str, Any]] = [
+        {"type": "share_of_listening", "name": scope.name, "plays": r.counts.plays, "of_plays": plays,
+         "share": round(r.counts.plays / plays, 4) if plays else 0.0, "place": place,
+         "among": len(ranked) if place else None}]  # fmt: skip
+    if kind != "lifetime":
+        new = sum(1 for t, row in r.visible.tracks.items() if row.plays > 0 and t not in r.known_before)
+        if new:
+            cards.append({"type": "tracks_discovered", "count": new, "of": len(r.played)})
+    if scope.kind == "artist" and (first := r.first_known_play(scope.id)) is not None:
+        track, day = first
+        cards.append({"type": "first_listen", "track": track_cards(r.db, [track]).get(track), "date": day.isoformat(),
+                      "in_period": r.first <= day <= r.last})  # fmt: skip
+    return cards
 
 
 VERSION_CARDS = ("top_composition", "version_mix", "top_original", "top_cover", "favorite_cover_artist",
                  "favorite_remix", "favorite_remixer", "most_versions")  # fmt: skip
 
 
-def version_cards(db: Session, user: User, p: stats.Period) -> list[dict[str, Any]]:
+def version_cards(
+    db: Session, user: User, p: stats.Period, *, reading: stats.Reading | None = None
+) -> list[dict[str, Any]]:
     """Insights about versions (Phase 18, completed in Phase 33): the song played most across its versions, the
     share of listening that went to alternative recordings and the favorite kind of version, the most-played
     original and cover, the favorite cover artist, remix and remixer, and the song with the most versions the
@@ -554,11 +579,11 @@ def version_cards(db: Session, user: User, p: stats.Period) -> list[dict[str, An
     from sonara.services.versions import detect
     from sonara.services.versions import service as versions
 
-    per_track = stats.per_track(db, user, p)
-    plays = {s.track_id: s.plays for s in per_track if s.plays > 0}
+    rows = (reading or stats.Reading(db, user, p)).visible.tracks
+    plays = {t: r.plays for t, r in rows.items() if r.plays > 0}
     if not plays:
         return []
-    listened = {s.track_id: s.listening_ms for s in per_track if s.listening_ms > 0}
+    listened = {t: r.listened_ms for t, r in rows.items() if r.listened_ms > 0}
     ids = list(plays)
     kinds = versions.active_types(db, list({*ids, *listened}))
     works = stats.confirmed_compositions(db, ids)
@@ -685,51 +710,47 @@ def _favorite_cover_artist(db: Session, covers: dict[uuid.UUID, int]) -> dict[st
             "covers": len(tracks[artist_id])}  # fmt: skip
 
 
-def _genre_shift(db: Session, user: User, p: stats.Period, prev: stats.Period,
-                 now_items: list[dict[str, Any]]) -> dict[str, Any] | None:  # fmt: skip
-    then = stats.genres(db, user, prev, limit=50)
-    if sum(g["plays"] for g in then["items"]) < 20 or sum(g["plays"] for g in now_items) < 20:
+def _genre_shift(now: stats.Reading, then: stats.Reading) -> dict[str, Any] | None:
+    """The genres whose share of the plays grew and shrank most (by five points or more)."""
+    if sum(g.plays for g in then.genres.items) < 20 or sum(g.plays for g in now.genres.items) < 20:
         return None
-    before = {g["genre"].name: g["share"] for g in then["items"]}
-    after = {g["genre"].name: g["share"] for g in now_items}
-    changes = {name: after.get(name, 0.0) - before.get(name, 0.0) for name in set(before) | set(after)}
-    gained = max(changes.items(), key=lambda kv: kv[1], default=None)
-    lost = min(changes.items(), key=lambda kv: kv[1], default=None)
+    before = {g.id: g.share for g in then.genres.items}
+    after = {g.id: g.share for g in now.genres.items}
+    changes = {i: after.get(i, 0.0) - before.get(i, 0.0) for i in set(before) | set(after)}
     out: dict[str, Any] = {"type": "genre_shift"}
-    if gained and gained[1] >= 0.05:
-        out["gained"] = {
-            "genre": gained[0],
-            "from": before.get(gained[0], 0.0),
-            "to": after.get(gained[0], 0.0),
-        }
-    if lost and lost[1] <= -0.05:
-        out["lost"] = {"genre": lost[0], "from": before.get(lost[0], 0.0), "to": after.get(lost[0], 0.0)}
+    for name, sign in (("gained", 1), ("lost", -1)):
+        change, genre_id = max((sign * change, i) for i, change in changes.items())
+        genre = now.db.get(Genre, genre_id) if change >= 0.05 else None
+        if genre is not None:
+            out[name] = {
+                "genre": genre.name,
+                "from": before.get(genre_id, 0.0),
+                "to": after.get(genre_id, 0.0),
+            }
     return out if len(out) > 1 else None
 
 
-def _metrics(db: Session, user: User, p: stats.Period, t: dict[str, int], top: list[stats.TrackStat],
-             genre_stats: dict[str, Any], decades: list[tuple[int, int]],
-             repeat: tuple[uuid.UUID, date, int] | None) -> dict[str, Any]:  # fmt: skip
+def _metrics(r: stats.Reading, t: dict[str, int], top: list[stats.TrackStat], genre_stats: dict[str, Any],
+             years: dict[uuid.UUID, int], decades: list[tuple[int, int]], day_repeats: int) -> dict[str, Any]:  # fmt: skip
     plays = t["plays"]
-    cutoff = p.last_day.year - NOSTALGIA_YEARS
-    old_plays = db.scalar(
-        select(func.count()).select_from(ListeningEvent).join(Track, Track.id == ListeningEvent.track_id)
-        .where(*_counted(user, p), Track.release_year.is_not(None), Track.release_year <= cutoff)
-    ) or 0  # fmt: skip
+    cutoff = r.last.year - NOSTALGIA_YEARS
+    old_plays = sum(r.visible.tracks[track].plays for track, year in years.items() if year <= cutoff)
     dated = sum(n for _, n in decades)
+    night, timed = _night(r)
     return {
         "plays": plays,
-        "night_share": _night_share(db, user, p, plays),
+        "night_share": night,
+        "timed_plays": timed,
         "genre_count": genre_stats["genre_count"],
         "genre_diversity": genre_stats["diversity"],
         "nostalgia_share": round(old_plays / dated, 4) if dated else 0.0,
         "nostalgia_cutoff": cutoff,
         "top_track_share": round(top[0].plays / plays, 4) if top and plays else 0.0,
-        "max_day_repeats": repeat[2] if repeat else 0,
+        "max_day_repeats": day_repeats,
         # shares of plays (not of genre tags): a play counts once however many matching genres its track has
-        "soundtrack_share": _genre_play_share(db, user, p, SOUNDTRACK, plays),
-        "electronic_share": _genre_play_share(db, user, p, ELECTRONIC, plays),
-        "completed_albums": _completed_albums(db, user, p),
+        "soundtrack_share": _genre_play_share(r, SOUNDTRACK, plays),
+        "electronic_share": _genre_play_share(r, ELECTRONIC, plays),
+        "completed_albums": _completed_albums(r),
         "decades_10pct": sum(1 for _, n in decades if dated and n / dated >= 0.1),
     }
 
@@ -747,55 +768,82 @@ def _period_json(p: stats.Period) -> dict[str, Any]:
 # --- archive ------------------------------------------------------------------------------------------------------
 
 
+def _stored(db: Session, user_id: uuid.UUID, key: str, scope_key: str = "") -> RewindReport | None:
+    return db.scalar(select(RewindReport).where(RewindReport.user_id == user_id, RewindReport.period_key == key,
+                                                RewindReport.scope_key == scope_key))  # fmt: skip
+
+
 @imported_history.serving("rewind")
-def get(
-    db: Session, user: User, key: str, *, tz: str | None = None, regenerate: bool = False
-) -> dict[str, Any]:
+def get(db: Session, user: User, key: str, *, tz: str | None = None, regenerate: bool = False,
+        scope: Scope | None = None) -> dict[str, Any]:  # fmt: skip
     """The Rewind for a period: stored (and unchanged) once the period is over, live while it is running.
-    Storing a report also freezes its playlists; regenerating rebuilds both."""
+    Storing a report also freezes its playlists; regenerating rebuilds both. ``scope``: the Rewind of one artist or genre,
+    stored beside the ordinary one (without playlists)."""
     from sonara.services.rewind import collections
 
-    zone_info = user_zone(user, tz)
+    zone_info = user_zone(db, user, tz)
     kind, p = parse(db, user, key, zone_info)
     done = kind in STORED_KINDS and finished(p)
     if done:
-        stored = db.scalar(
-            select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.period_key == key)
-        )
+        scope_key = scope.key if scope is not None else ""
+        stored = _stored(db, user.id, key, scope_key)
         if stored is not None and not regenerate:
             return _present(user, {**stored.data, "finalized": True, "generated_at": stored.generated_at.isoformat(),
                                    "stored": True, **_stale(stored)})  # fmt: skip
-        data = build(db, user, kind, p)
+        data = build(db, user, kind, p, scope=scope)
         if not data["available"]:
             if stored is not None:
                 # regenerated after its history went away: the stored report stays as it was
                 stored.stale_at = None
                 db.flush()
-            return _present(
-                user, {**data, "finalized": True, "generated_at": utcnow().isoformat(), "stored": False,
-                       "stale": False, "stale_at": None}
-            )  # fmt: skip
-        frozen = collections.snapshot(db, user, kind, p)
+            return _present(user, {**data, "finalized": True, "generated_at": utcnow().isoformat(), "stored": False,
+                                   **_NOT_STORED})  # fmt: skip
+        frozen = collections.snapshot(db, user, kind, p) if scope is None else None
         if stored is None:
+            if scope is not None:
+                _make_room(db, user.id)
             stored = RewindReport(user_id=user.id, period_key=key, kind=kind, tz=zone_info.key, first_day=p.first_day,
                                   last_day=p.last_day, data=data, finalized=True, generated_at=utcnow(),
-                                  collections=frozen)  # fmt: skip
+                                  collections=frozen, scope_key=scope_key)  # fmt: skip
             db.add(stored)
         else:
             stored.data, stored.tz, stored.generated_at = data, zone_info.key, utcnow()
+            stored.first_day, stored.last_day = p.first_day, p.last_day
             stored.collections = frozen
             stored.stale_at = None  # "Update with imported history" done
         db.flush()
         return _present(user, {**data, "finalized": True, "generated_at": stored.generated_at.isoformat(),
                                "stored": True, **_stale(stored)})  # fmt: skip
-    data = build(db, user, kind, p)
+    data = build(db, user, kind, p, scope=scope)
     return _present(user, {**data, "finalized": False, "generated_at": utcnow().isoformat(), "stored": False,
-                           "stale": False, "stale_at": None})  # fmt: skip
+                           **_NOT_STORED})  # fmt: skip
+
+
+def _make_room(db: Session, user_id: uuid.UUID) -> None:
+    """At most :data:`MAX_SCOPED` Rewinds of artists and genres are kept: those made longest ago go (opening one again
+    makes it again)."""
+    old = list(db.scalars(select(RewindReport.id).where(RewindReport.user_id == user_id, RewindReport.scope_key != "")
+                          .order_by(RewindReport.generated_at.desc()).offset(MAX_SCOPED - 1)))  # fmt: skip
+    if old:
+        db.execute(delete(RewindReport).where(RewindReport.id.in_(old)))
 
 
 def _stale(report: RewindReport) -> dict[str, Any]:
     return {"stale": report.stale_at is not None,
-            "stale_at": report.stale_at.isoformat() if report.stale_at is not None else None}  # fmt: skip
+            "stale_at": report.stale_at.isoformat() if report.stale_at is not None else None,
+            "counted_before": counted_before(report.data)}  # fmt: skip
+
+
+_NOT_STORED: dict[str, Any] = {"stale": False, "stale_at": None, "counted_before": None}
+
+
+def counted_before(data: dict[str, Any] | None) -> str | None:
+    """The Sonara version whose way of counting a stored report predates (shown beside it; regenerating counts it
+    again), or None."""
+    if (data or {}).get("rebuild"):
+        return None
+    version = (data or {}).get("version")
+    return COUNTED_SINCE if not isinstance(version, int) or version < REPORT_VERSION else None
 
 
 def mark_stale(db: Session, user_id: uuid.UUID, spans: Sequence[tuple[date, date]]) -> int:
@@ -816,16 +864,50 @@ def stored_report(db: Session, user: User, kind: str, p: stats.Period) -> Rewind
     """The stored report of a finished week, month, quarter or year, if there is one."""
     if kind not in STORED_KINDS or not finished(p):
         return None
-    return db.scalar(
-        select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.period_key == p.key)
-    )
+    return _stored(db, user.id, p.key)
 
 
-def archive(db: Session, user: User) -> list[dict[str, Any]]:
-    """Stored reports, newest first, with headline numbers for comparing periods. Time Machine's saved historical
-    Rewinds (kind ``custom``) are listed there, not here."""
-    rows = db.scalars(select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.kind != "custom")
-                      .order_by(RewindReport.first_day.desc(), RewindReport.kind))  # fmt: skip
+def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None, until: datetime | None = None,
+                    before: datetime | None = None) -> int:  # fmt: skip
+    """The person deleted their listening history (all of it, or from ``since`` on, ``until`` some moment): the stored
+    reports it was counted in go too, and are made again from what is left when they're next opened. A saved historical
+    Rewind that also covers other days keeps its name and period and is counted again when it's next opened
+    (``timemachine.rewind``).
+    ``before``: only reports made by then (an old deletion applied again after a restore). Returns how many reports it
+    touched."""
+    mine = [RewindReport.user_id == user_id]
+    if before is not None:
+        mine.append(RewindReport.generated_at <= before)
+    if since is None and until is None:
+        return int(getattr(db.execute(delete(RewindReport).where(*mine)), "rowcount", 0) or 0)
+    # (a day of slack each side for the report's own time zone)
+    first = since.astimezone(_UTC).date() - timedelta(days=1) if since is not None else date.min
+    last = until.astimezone(_UTC).date() + timedelta(days=1) if until is not None else date.max
+    touched = 0
+    for report in db.scalars(
+        select(RewindReport).where(*mine, RewindReport.last_day >= first, RewindReport.first_day <= last)
+    ):
+        touched += 1
+        if report.kind == "custom" and (report.first_day < first or report.last_day > last):
+            report.data = {"rebuild": True, "historical": (report.data or {}).get("historical") or {}}
+            report.collections, report.stale_at = None, None
+        else:
+            db.delete(report)
+    db.flush()
+    return touched
+
+
+def archive(db: Session, user: User, *, scoped: bool = False) -> list[dict[str, Any]]:
+    """Stored reports, newest first, with headline numbers for comparing periods; ``scoped``: those of one artist or
+    genre instead, as long as it can be opened. Time Machine's saved historical Rewinds (kind ``custom``) are listed
+    there, not here."""
+    about = RewindReport.scope_key != "" if scoped else RewindReport.scope_key == ""
+    rows = list(db.scalars(select(RewindReport).where(
+        RewindReport.user_id == user.id, RewindReport.kind != "custom", about)
+        .order_by(RewindReport.first_day.desc(), RewindReport.kind, RewindReport.generated_at.desc())))  # fmt: skip
+    if scoped:
+        open_ = scopes.visible(db, {r.scope_key for r in rows})
+        rows = [r for r in rows if r.scope_key in open_]
     show = show_personality(user)
     out = []
     for r in rows:
@@ -838,86 +920,77 @@ def archive(db: Session, user: User) -> list[dict[str, Any]]:
                     "artists": int(totals.get("artists", 0)),
                     "top_track": (top_track or {}).get("track"), "top_artist": (top_artist or {}).get("artist"),
                     "personality": (r.data.get("personality") or {}).get("name") if show else None,
-                    "generated_at": r.generated_at.isoformat(), **_stale(r)})  # fmt: skip
+                    "scope": r.data.get("scope"), "generated_at": r.generated_at.isoformat(), **_stale(r)})  # fmt: skip
     return out
 
 
 @imported_history.serving("rewind")
 def periods(db: Session, user: User, tz: str | None = None) -> dict[str, Any]:
-    """Which periods have listening: years with their quarters and months, and ISO weeks (for choosing a Rewind)."""
-    zone_info = user_zone(user, tz)
-    local = func.timezone(zone_info.key, ListeningEvent.started_at)
-    counted = (*stats._ever(user), ListeningEvent.counted.is_(True))
-    rows = db.execute(
-        select(extract("year", local), extract("month", local), func.count())
-        .where(*counted)
-        .group_by(extract("year", local), extract("month", local))
-    ).all()
-    years: dict[int, dict[int, int]] = defaultdict(dict)
-    for year, month, plays in rows:
-        years[int(year)][int(month)] = int(plays)
+    """Which periods have listening: years with their quarters and months, and ISO weeks (for choosing a Rewind). Plays
+    known only to the day count on that day."""
+    zone_info = user_zone(db, user, tz)
+    sc = stats.scope(db, user, zone_info)
+    bounds = reader.first_last(db, sc)
+    years: dict[int, Counter[int]] = defaultdict(Counter)
+    by_week: Counter[tuple[int, int]] = Counter()
+    for day in reader.days(db, sc, *bounds) if bounds is not None else []:
+        if day.plays > 0:
+            years[day.day.year][day.day.month] += day.plays
+            iso = day.day.isocalendar()
+            by_week[(iso.year, iso.week)] += day.plays
     out = []
     for year, months in sorted(years.items(), reverse=True):
-        quarters = Counter({(m - 1) // 3 + 1: 0 for m in months})
+        quarters: Counter[int] = Counter()
         for m, n in months.items():
             quarters[(m - 1) // 3 + 1] += n
         out.append({"year": year, "plays": sum(months.values()),
                     "quarters": [{"quarter": q, "plays": quarters[q]} for q in sorted(quarters, reverse=True)],
                     "months": [{"month": m, "plays": months[m]} for m in sorted(months, reverse=True)]})  # fmt: skip
-    iso_year, iso_week = extract("isoyear", local), extract("week", local)
-    week_rows = db.execute(
-        select(iso_year, iso_week, func.count()).where(*counted).group_by(iso_year, iso_week)
-    ).all()
-    weeks = []
-    for year, week, plays in sorted(week_rows, key=lambda r: (int(r[0]), int(r[1])), reverse=True):
-        y, w = int(year), int(week)
-        weeks.append({"key": f"{y}-W{w:02d}", "year": y, "week": w,
-                      "first_day": date.fromisocalendar(y, w, 1).isoformat(), "plays": int(plays)})  # fmt: skip
+    weeks = [{"key": f"{y}-W{w:02d}", "year": y, "week": w, "first_day": date.fromisocalendar(y, w, 1).isoformat(),
+              "plays": plays} for (y, w), plays in sorted(by_week.items(), reverse=True)]  # fmt: skip
     return {"tz": zone_info.key, "years": out, "weeks": weeks}
 
 
 def finalize_due(db: Session, *, now: datetime | None = None) -> int:
     """Store the Rewinds of periods that just ended (week, month, quarter, year) for everyone with history,
-    and tell people when their year (or month) is ready."""
-    from sonara.services import notifications
-
-    now = now or utcnow()
+    and tell people when their year (or month) is ready. Each person's are committed on their own: counting everybody
+    takes a while, nobody should wait for it, and one that fails doesn't stop the others."""
     made = 0
-    for user in db.scalars(select(User).where(User.is_active.is_(True), User.history_enabled.is_(True))):
-        tz = user_zone(user)
-        today = now.astimezone(tz).date()
-        last_week = today - timedelta(days=7)
-        iso = last_week.isocalendar()
-        month_ago = today.replace(day=1) - timedelta(days=1)
-        quarter_end = date(today.year, 3 * ((today.month - 1) // 3) + 1, 1) - timedelta(days=1)
-        keys = [f"{iso[0]}-W{iso[1]:02d}", f"{month_ago.year}-{month_ago.month:02d}",
-                f"{quarter_end.year}-Q{(quarter_end.month - 1) // 3 + 1}", f"{today.year - 1}"]  # fmt: skip
-        for key in keys:
-            if db.scalar(
-                select(RewindReport.id).where(RewindReport.user_id == user.id, RewindReport.period_key == key)
-            ):
-                continue
-            data = get(db, user, key)  # cheap when there was too little listening (only the totals)
-            if not data.get("stored"):
-                continue
-            made += 1
-            from sonara.services import hooks
-
-            hooks.emit(db, "rewind.generated", {"period": key}, user_id=user.id)
-            if data.get("available") and (
-                len(key) == 4 or (len(key) == 7 and "-Q" not in key and "-W" not in key)
-            ):
-                label = f"Your Rewind {key} is ready" if len(key) == 4 else f"Your Rewind for {key} is ready"
-                notifications.notify(db, user.id, "rewind", label, "See your year in music." if len(key) == 4
-                                     else "See your month in music.", data={"kind": "rewind", "period": key})  # fmt: skip
-    db.flush()
+    people = list(db.scalars(select(User.id).where(User.is_active.is_(True), User.history_enabled.is_(True))
+                             .order_by(User.id)))  # fmt: skip
+    for user_id in people:
+        try:
+            user = db.get(User, user_id)
+            if user is not None:
+                made += _finalize(db, user, now or utcnow())
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("storing the finished Rewinds of %s failed", user_id)
     return made
 
 
-def get_report(db: Session, user: User, key: str) -> RewindReport:
-    report = db.scalar(
-        select(RewindReport).where(RewindReport.user_id == user.id, RewindReport.period_key == key)
-    )
-    if report is None:
-        raise NotFound("No stored Rewind for that period.")
-    return report
+def _finalize(db: Session, user: User, now: datetime) -> int:
+    from sonara.services import hooks, notifications
+
+    made = 0
+    today = now.astimezone(user_zone(db, user)).date()
+    iso = (today - timedelta(days=7)).isocalendar()
+    month_ago = today.replace(day=1) - timedelta(days=1)
+    quarter_end = date(today.year, 3 * ((today.month - 1) // 3) + 1, 1) - timedelta(days=1)
+    for key in (f"{iso[0]}-W{iso[1]:02d}", f"{month_ago.year}-{month_ago.month:02d}",
+                f"{quarter_end.year}-Q{(quarter_end.month - 1) // 3 + 1}", f"{today.year - 1}"):  # fmt: skip
+        if _stored(db, user.id, key) is not None:
+            continue
+        data = get(db, user, key)  # cheap when there was too little listening (only the totals)
+        if not data.get("stored"):
+            continue
+        made += 1
+        hooks.emit(db, "rewind.generated", {"period": key}, user_id=user.id)
+        if data.get("available") and (
+            len(key) == 4 or (len(key) == 7 and "-Q" not in key and "-W" not in key)
+        ):
+            label = f"Your Rewind {key} is ready" if len(key) == 4 else f"Your Rewind for {key} is ready"
+            notifications.notify(db, user.id, "rewind", label, "See your year in music." if len(key) == 4
+                                 else "See your month in music.", data={"kind": "rewind", "period": key})  # fmt: skip
+    return made

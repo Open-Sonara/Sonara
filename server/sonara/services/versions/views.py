@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -175,34 +176,36 @@ def composition_plays(db: Session, user: User, composition_id: uuid.UUID) -> dic
     if not members:
         return {}
     from sonara.services import imported_history
+    from sonara.services.timemachine import counting
 
     rows = db.execute(select(ListeningEvent.track_id, func.count()).where(
-        *imported_history.mine(db, user), ListeningEvent.counted.is_(True), ListeningEvent.track_id.in_(members))
+        *imported_history.mine(db, user), counting.is_play(), ListeningEvent.track_id.in_(members))
         .group_by(ListeningEvent.track_id)).all()  # fmt: skip
     return {track_id: int(count) for track_id, count in rows if track_id is not None}
 
 
-def top_compositions(db: Session, user: User, where: list[Any], *, limit: int = 50) -> list[dict[str, Any]]:
-    """Compositions ranked by counted plays across all their recordings (with the per-recording breakdown).
+def top_compositions(db: Session, played: Mapping[uuid.UUID, tuple[int, int]], *, limit: int = 50
+                     ) -> list[dict[str, Any]]:  # fmt: skip
+    """Compositions ranked by plays across all their recordings (with the per-recording breakdown), then by listening
+    time. ``played``: the plays and listening time of each recording (a statistics period's)."""
+    from sonara.services import statistics
 
-    ``where`` restricts listening events (a statistics period)."""
-    rows = db.execute(
-        select(RecordingRelationship.composition_id, ListeningEvent.track_id, func.count())
-        .join(RecordingRelationship, RecordingRelationship.track_id == ListeningEvent.track_id)
-        .where(*where, ListeningEvent.counted.is_(True), RecordingRelationship.kind == "recording_of",
-               RecordingRelationship.status == "confirmed")
-        .group_by(RecordingRelationship.composition_id, ListeningEvent.track_id)
-    ).all()  # fmt: skip
     per: dict[uuid.UUID, dict[uuid.UUID, int]] = defaultdict(dict)
-    for comp, track_id, count in rows:
-        if comp is not None and track_id is not None:
-            per[comp][track_id] = int(count)
-    ranked = sorted(per.items(), key=lambda item: -sum(item[1].values()))[:limit]
+    time: dict[uuid.UUID, int] = defaultdict(int)
+    for track_id, works in statistics.confirmed_compositions(
+        db, [t for t, (n, _) in played.items() if n > 0]
+    ).items():
+        for comp in works:
+            per[comp][track_id], listened = played[track_id]
+            time[comp] += listened
+    ranked = sorted(per.items(), key=lambda item: (-sum(item[1].values()), -time[item[0]], str(item[0])))[
+        :limit
+    ]
     comps = (
         {c.id: c for c in db.scalars(select(Composition).where(Composition.id.in_([c for c, _ in ranked])))}
         if ranked
         else {}
     )
     return [{"composition": comps[c], "plays": sum(tracks.values()),
-             "recordings": sorted(tracks.items(), key=lambda kv: -kv[1])}
+             "recordings": sorted(tracks.items(), key=lambda kv: (-kv[1], str(kv[0])))}
             for c, tracks in ranked if c in comps]  # fmt: skip

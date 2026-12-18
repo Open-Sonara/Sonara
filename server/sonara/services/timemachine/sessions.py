@@ -1,9 +1,10 @@
-"""Reconstructed listening sessions (decisions §6.5), computed on demand from ``history.events``; no table.
-**Built by BM (mixes).**
+"""Reconstructed listening sessions: what they are (:func:`_sessionize`), Time Machine's pages about them
+(:func:`list_sessions`, :func:`get`), and a period's sessions for everything that counts them (:func:`rows`), stored in
+``listening_sessions`` where months are aggregated and put together when they're read otherwise.
 
 No source keeps session ids, so every session is *reconstructed* (``reconstructed: true`` with the reason). Plays
-of one stream (the same source key and device label: plays from different sources or devices never share a
-session) belong to one session while each starts at most ``gap`` minutes (preference ``session_gap_min``, default
+of one stream (the same source key and client: plays from different sources or devices never share a
+session; plays that don't say where they were played are one stream of their source) belong to one session while each starts at most ``gap`` minutes (preference ``session_gap_min``, default
 30) after the end of the stream's previous play. A play's end is its ``ended_at``, else its start plus the known
 played time; a play without a known duration ends where it starts and makes the session ``approximate`` (as do
 plays known to the minute and plays from the Spotify Web API, which records when a track ended, TD10). Plays known
@@ -12,7 +13,8 @@ most :data:`MAX_SESSION` from its start (``truncated`` beyond), so reading a bou
 sessions as reading one session.
 
 A session's id is its first play's id; the gap is a query parameter, so the same id may start a session with one
-gap and not with another (404). Replaying returns the ordered items (repeats kept, references for recordings that
+gap and not with another (404). :func:`built` is the same rule in SQL, for a month at a time: the tests hold the two
+together. Replaying returns the ordered items (repeats kept, references for recordings that
 can't play); playing them creates ordinary new plays through the player: nothing is backdated and the originals are
 never touched.
 """
@@ -26,24 +28,32 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, text
+from sqlalchemy import Interval, bindparam, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utc_iso
 from sonara.models import MigrationSource, User
-from sonara.services.timemachine import history, identity, items, keys, preferences
+from sonara.services.timemachine import counting, history, identity, items, keys, preferences
 from sonara.services.timemachine.history import EventRow, HistoryScope
 
 __all__ = [
+    "AFTER",
+    "BEFORE",
     "LOOKBACK",
     "MAX_GAP_MIN",
     "MAX_RANGE_DAYS",
     "MAX_SESSION",
     "MIN_GAP_MIN",
     "REASON",
+    "PeriodSessions",
+    "SessionRow",
+    "built",
+    "events_of",
     "get",
     "list_sessions",
+    "rows",
+    "store",
     "summarize",
 ]
 
@@ -53,6 +63,10 @@ LOOKBACK = timedelta(
 MAX_SESSION = timedelta(hours=48)  # a session shows its plays within this long of its start
 MAX_RANGE_DAYS = 92  # GET /timemachine/sessions reads at most this many local days per request
 MIN_GAP_MIN, MAX_GAP_MIN = 5, 240
+# A play belongs to a session that began at most this many local days earlier (MAX_SESSION, LOOKBACK and the longest gap),
+# and decides where sessions of at most so many days later begin: a month's plays reach sessions of these days around it.
+BEFORE, AFTER = timedelta(days=4), timedelta(days=2)
+MAX_LIVE_DAYS = 400  # the most local days :func:`rows` puts together from raw plays in one read
 REASON = "Reconstructed from plays close together: no source keeps session ids."
 END_TIMES_ADAPTERS = ("spotify_api",)  # sources that store when a track ended as when it started (TD10)
 
@@ -76,8 +90,8 @@ def _end(e: EventRow) -> datetime:
     return min(end, e.started_at + LOOKBACK)
 
 
-def _stream(e: EventRow) -> tuple[str, str | None]:
-    return e.source_key, (e.device_label or None)
+def _stream(e: EventRow) -> tuple[str, str]:
+    return e.source_key, e.client_key
 
 
 @dataclass
@@ -89,7 +103,7 @@ class _Built:
 def _sessionize(events: Iterable[EventRow], gap: timedelta) -> list[_Built]:
     """Split ordered events into sessions per stream (see the module docstring)."""
     done: list[_Built] = []
-    current: dict[tuple[str, str | None], _Built] = {}
+    current: dict[tuple[str, str], _Built] = {}
     for e in events:
         if e.time_precision == "day":
             continue
@@ -205,6 +219,274 @@ def list_sessions(
     return out
 
 
+# --- a period's sessions --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class SessionRow:
+    """One session of :func:`rows`. ``ended_at`` is when its last play ended (its start when that isn't known), so
+    ``length_ms`` is the time from the first note to the last, pauses within the gap included; ``listened_ms`` is the
+    music. ``tracks`` counts different recordings, played or only started."""
+
+    id: uuid.UUID  # its first event
+    day: date
+    started_at: datetime
+    ended_at: datetime
+    source_key: str
+    client_key: str
+    gap_min: int
+    events: int = 0
+    plays: int = 0
+    listened_ms: int = 0
+    unknown_duration: int = 0
+    completed: int = 0
+    skipped: int = 0
+    minute_precision: int = 0
+    known_outcome: int = 0
+    known_plays: int = 0
+    tracks: int = 0
+    truncated: bool = False
+
+    @property
+    def length_ms(self) -> int:
+        return int((self.ended_at - self.started_at).total_seconds() * 1000)
+
+    @property
+    def approximate(self) -> bool:
+        """Some play's length isn't known, or its start only to the minute."""
+        return self.unknown_duration > 0 or self.minute_precision > 0
+
+
+@dataclass
+class PeriodSessions:
+    """The sessions of a period, oldest first. ``missing``: local days whose sessions aren't counted yet (they're being
+    split again with another gap, or the first count is still running, and there are too many plays to do it now):
+    say so instead of showing the rest as everything, and don't keep the answer."""
+
+    rows: list[SessionRow]
+    gap_min: int
+    missing: list[tuple[date, date]] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing
+
+    @property
+    def average_ms(self) -> int | None:
+        return round(sum(r.length_ms for r in self.rows) / len(self.rows)) if self.rows else None
+
+    @property
+    def longest(self) -> SessionRow | None:
+        """The longest one (the first of equally long ones)."""
+        return max(self.rows, key=lambda r: r.length_ms, default=None)
+
+
+_SESSION_COUNTS = ("events", "plays", "listened_ms", "unknown_duration", "completed", "skipped", "minute_precision",
+                   "known_outcome", "known_plays")  # fmt: skip
+_STORED = ("day", "started_at", "ended_at", "source_key", "client_key", "gap_min", *_SESSION_COUNTS, "tracks",
+           "truncated")  # fmt: skip
+
+
+def built(
+    db: Session,
+    user_id: uuid.UUID,
+    tz: str,
+    gap: int,
+    first: date,
+    last: date,
+    *,
+    filters: str = "",
+    params: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """The sessions that began on the local days ``first``…``last``, as rows of ``listening_sessions``: the rule of
+    :func:`_sessionize` and :func:`_cut` in SQL. ``filters``: conditions on the events ``le`` that count."""
+    found = _found(db, user_id, tz, gap, first, last, "SELECT * FROM found", filters, params)
+    return [_with_names(dict(r)) for r in found]
+
+
+def store(
+    db: Session, user_id: uuid.UUID, tz: str, gap: int, first: date, last: date
+) -> list[dict[str, Any]]:
+    """Insert the sessions :func:`built` gives into ``listening_sessions``, without reading them here: only those with
+    plays known by their names (whose keys are made in Python) are returned instead, for the caller to insert."""
+    columns = ", ".join(("user_id", "first_event_id", *_STORED))
+    then = f""", kept AS (
+  INSERT INTO listening_sessions ({columns}) SELECT {columns} FROM found WHERE names IS NULL
+)
+SELECT * FROM found WHERE names IS NOT NULL"""  # noqa: S608 - fixed SQL
+    rest = _found(db, user_id, tz, gap, first, last, then)
+    return [_with_names(dict(r)) for r in rest]
+
+
+def _with_names(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of :func:`_found` with its recordings known only by their names counted, in Python's types."""
+    names = {keys.snapshot_key(title, artist) for title, artist in (row.pop("names") or ())}
+    for name in (*_SESSION_COUNTS, "tracks"):
+        row[name] = int(row[name])
+    row["tracks"] += len(names)
+    row["started_at"], row["ended_at"] = history.in_utc(row["started_at"]), history.in_utc(row["ended_at"])
+    return row
+
+
+def _found(
+    db: Session,
+    user_id: uuid.UUID,
+    tz: str,
+    gap: int,
+    first: date,
+    last: date,
+    then: str,
+    filters: str = "",
+    params: dict[str, Any] | None = None,
+) -> Any:
+    """What the statement ``then`` makes of ``found``, the sessions as rows. Within a stream the plays are put in order
+    once: a play starts a session when it comes later than the gap after the one before; its session began at the last
+    such start; a session goes on beyond what it shows when a shown play is followed, within the gap, by one too far
+    from its start."""
+    lo = _local_start(first, tz) - LOOKBACK - timedelta(minutes=gap)
+    hi = _read_until(_local_start(last + timedelta(days=1), tz), gap)
+    stmt = text(f"""WITH plays AS (
+  SELECT e.*, least(CASE WHEN e.stopped_at > e.started_at THEN e.stopped_at
+                         WHEN NOT e.unknown AND e.played_ms > 0 THEN e.started_at + e.played_ms * interval '1 ms'
+                         ELSE e.started_at END, e.started_at + :lookback) AS end_at
+  FROM (SELECT {counting.EVENT_SQL}, le.ended_at AS stopped_at
+    FROM listening_events le
+    WHERE le.user_id = :user_id AND le.started_at >= :lo AND le.started_at < :hi
+      AND le.time_precision IS DISTINCT FROM 'day'{filters}) e
+), marked AS (
+  SELECT e.*, coalesce(e.started_at > lag(e.end_at) OVER stream + :gap, true) AS starts,
+    lead(e.started_at) OVER stream AS next_at
+  FROM plays e WINDOW stream AS (PARTITION BY e.source_key, e.client_key ORDER BY e.started_at, e.id)
+), placed AS (
+  SELECT e.*, max(e.started_at) FILTER (WHERE e.starts)
+    OVER (PARTITION BY e.source_key, e.client_key ORDER BY e.started_at, e.id) AS began
+  FROM marked e
+), found AS (
+  SELECT * FROM (
+    SELECT CAST(:user_id AS uuid) AS user_id, (array_agg(e.id) FILTER (WHERE e.starts))[1] AS first_event_id,
+      (e.began AT TIME ZONE :tz)::date AS day, e.began AS started_at, max(e.end_at) AS ended_at, e.source_key,
+      e.client_key, CAST(:gap_min AS int) AS gap_min, {counting.counts_sql(_SESSION_COUNTS)},
+      count(DISTINCT coalesce(e.track_id, e.ext_id)) AS tracks,
+      coalesce(bool_or(e.next_at <= e.end_at + :gap AND e.next_at >= e.began + :longest), false) AS truncated,
+      array_agg(DISTINCT ARRAY[coalesce(e.title_s, ''), coalesce(e.artist_s, '')])
+        FILTER (WHERE e.track_id IS NULL AND e.ext_id IS NULL) AS names
+    FROM placed e WHERE e.started_at < e.began + :longest
+    GROUP BY e.source_key, e.client_key, e.began OFFSET 0) s
+  WHERE s.day BETWEEN :first AND :last
+){then}""").bindparams(  # noqa: S608 - fixed SQL, values are bound
+        bindparam("gap", type_=Interval()), bindparam("lookback", type_=Interval()),
+        bindparam("longest", type_=Interval()))  # fmt: skip
+    return db.execute(stmt, {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "gap": timedelta(minutes=gap),
+                             "gap_min": gap, "lookback": LOOKBACK, "longest": MAX_SESSION, "first": first, "last": last,
+                             **(params or {})}).mappings().all()  # fmt: skip
+
+
+def _stored_days(sc: HistoryScope, gap: int, first: date, last: date
+                 ) -> tuple[list[tuple[date, date]], list[tuple[date, date]]]:  # fmt: skip
+    """``(stored, live)`` spans of ``first``…``last``: stored sessions are read for days whose sessions no play of a
+    month that isn't aggregated can change. Exclusions change what is in a session, so nothing is stored for them."""
+    through = sc.sessions_through
+    if (through is None or sc.complete_through is None or sc.session_gap_min != gap
+            or sc.exclusions.recordings or sc.exclusions.ranges):  # fmt: skip
+        return [], [(first, last)]
+    until = min(through, sc.complete_through - BEFORE) - timedelta(days=1)  # later plays may still arrive
+    live = [(max(first, until + timedelta(days=1)), last)] if last > until else []
+    for month in sorted(sc.dirty):
+        a, b = max(first, month - BEFORE), min(last, until, history.month_end(month) + AFTER)
+        if a <= b:
+            live.append((a, b))
+    live = history.merge_spans(live)
+    stored: list[tuple[date, date]] = []
+    cursor = first
+    for a, b in live:
+        if cursor < a:
+            stored.append((cursor, a - timedelta(days=1)))
+        cursor = b + timedelta(days=1)
+    if cursor <= last:
+        stored.append((cursor, last))
+    return stored, live
+
+
+def rows(
+    db: Session,
+    sc: HistoryScope,
+    first: date,
+    last: date,
+    *,
+    gap_min: int | None = None,
+    clients: Sequence[str] | None = None,
+    max_live_days: int = MAX_LIVE_DAYS,
+) -> PeriodSessions:
+    """The sessions that began on the local days ``first``…``last`` (default gap: the person's preference), sources and
+    exclusions applied, oldest first; ``clients`` keeps those played there (``counting.py``'s client keys). At most
+    ``max_live_days`` days, the latest ones, are put together from raw plays; older ones that aren't stored are
+    ``missing``."""
+    gap = _gap(db, sc, gap_min)
+    out = PeriodSessions([], gap)
+    if last < first:
+        return out
+    stored, live = _stored_days(sc, gap, first, last)
+    if stored:
+        src, params = sc.sources.rollup_sql()
+        parts = []
+        for i, (a, b) in enumerate(stored):
+            parts.append(f"day BETWEEN :da{i} AND :db{i}")
+            params[f"da{i}"], params[f"db{i}"] = a, b
+        stmt = text(f"""SELECT first_event_id, {", ".join(_STORED)} FROM listening_sessions
+WHERE user_id = :user_id AND ({" OR ".join(parts)}){src}""")  # noqa: S608 - fixed SQL, values are bound
+        for r in db.execute(stmt, {"user_id": sc.user_id, **params}):
+            row = SessionRow(r[0], **dict(zip(_STORED, r[1:], strict=True)))
+            row.started_at, row.ended_at = history.in_utc(row.started_at), history.in_utc(row.ended_at)
+            out.rows.append(row)
+    left = max_live_days
+    for a, b in reversed(live):
+        if (sc.complete_through is not None and b < sc.complete_through) or left < (b - a).days + 1:
+            span = (b - a).days + 1
+            if span > left:
+                cut = b - timedelta(days=left)
+                out.missing.append((a, cut))
+                a = cut + timedelta(days=1)
+        if a > b:
+            continue
+        left -= (b - a).days + 1
+        out.rows.extend(_live(db, sc, gap, a, b))
+    out.missing.reverse()
+    if clients is not None:
+        wanted = set(clients)
+        out.rows = [r for r in out.rows if r.client_key in wanted]
+    out.rows.sort(key=lambda r: (r.started_at, r.id))
+    return out
+
+
+def _live(db: Session, sc: HistoryScope, gap: int, first: date, last: date) -> list[SessionRow]:
+    if not sc.exclusions.snapshot_keys:
+        filters, params = history.raw_filters(sc)
+        return [SessionRow(r["first_event_id"], **{k: r[k] for k in _STORED})
+                for r in built(db, sc.user_id, sc.tz, gap, first, last, filters=filters, params=params)]  # fmt: skip
+    # plays known only by their names are told apart in Python
+    lo = _local_start(first, sc.tz) - LOOKBACK - timedelta(minutes=gap)
+    hi = _read_until(_local_start(last + timedelta(days=1), sc.tz), gap)
+    found = _sessionize(history.events(db, sc, lo, hi), timedelta(minutes=gap))
+    return [_row(b, gap) for b in found if first <= b.events[0].local_day <= last]
+
+
+def _row(session: _Built, gap: int) -> SessionRow:
+    """A session put together in Python, as a row."""
+    shown, truncated = _cut(session)
+    start = shown[0]
+    return SessionRow(
+        start.id, start.local_day, start.started_at, max(_end(e) for e in shown), start.source_key, start.client_key,
+        gap, events=len(shown), plays=sum(e.counted for e in shown), listened_ms=sum(e.played_ms for e in shown),
+        unknown_duration=sum(not e.duration_known for e in shown), completed=sum(e.completed for e in shown),
+        skipped=sum(e.skipped for e in shown), minute_precision=sum(e.time_precision == "minute" for e in shown),
+        known_outcome=sum(e.known_outcome for e in shown),
+        known_plays=sum(e.known_outcome and e.counted for e in shown), tracks=len({e.key for e in shown}),
+        truncated=truncated)  # fmt: skip
+
+
+# --- one session ----------------------------------------------------------------------------------------------------
+
+
 def _event(db: Session, sc: HistoryScope, session_id: uuid.UUID) -> EventRow:
     """The person's event ``session_id`` as the history reads see it (sources and exclusions applied)."""
     at = db.scalar(text("SELECT started_at FROM listening_events WHERE id = :id AND user_id = :user_id"),
@@ -219,21 +501,34 @@ def _event(db: Session, sc: HistoryScope, session_id: uuid.UUID) -> EventRow:
     return found
 
 
+def _find(db: Session, sc: HistoryScope, session_id: uuid.UUID, gap: int) -> _Built:
+    """The session that begins with event ``session_id`` (NotFound when none does with this gap)."""
+    start = _event(db, sc, session_id)
+    lo = start.started_at - LOOKBACK - timedelta(minutes=gap)
+    hi = _read_until(start.started_at, gap)
+    found = next((b for b in _sessionize(history.events(db, sc, lo, hi), timedelta(minutes=gap))
+                  if b.events[0].id == session_id), None)  # fmt: skip
+    if found is None:
+        raise NotFound("Session not found.")
+    return found
+
+
+def events_of(
+    db: Session, sc: HistoryScope, session_id: uuid.UUID, *, gap_min: int | None = None
+) -> tuple[int, list[EventRow], bool]:
+    """``(gap, plays oldest first, truncated)`` of the session beginning with event ``session_id``, whatever the person's
+    restrictions (NotFound as in :func:`get`)."""
+    gap = _gap(db, sc, gap_min)
+    return gap, *_cut(_find(db, sc, session_id, gap))
+
+
 def get(
     db: Session, sc: HistoryScope, session_id: uuid.UUID, *, gap_min: int | None = None
 ) -> dict[str, Any]:
     """One session (``session_id`` = its first event's id) with its ordered items (repeats kept, references for
     unavailable recordings) and ``reconstructed: true`` with the reason. NotFound when the event isn't the person's
     or doesn't start a session with this gap."""
-    gap = _gap(db, sc, gap_min)
-    start = _event(db, sc, session_id)
-    lo = start.started_at - LOOKBACK - timedelta(minutes=gap)
-    hi = _read_until(start.started_at, gap)
-    built = next((b for b in _sessionize(history.events(db, sc, lo, hi), timedelta(minutes=gap))
-                  if b.events[0].id == session_id), None)  # fmt: skip
-    if built is None:
-        raise NotFound("Session not found.")
-    shown, truncated = _cut(built)
+    gap, shown, truncated = events_of(db, sc, session_id, gap_min=gap_min)
     names = _source_names(db, {e.source_key for e in shown})
     out = summarize(shown, gap_min=gap, truncated=truncated, names=names)
     user = db.get(User, sc.user_id)

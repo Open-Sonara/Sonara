@@ -13,11 +13,14 @@ from pydantic import Field
 from sonara.api.deps import DB, require
 from sonara.models import RewindChallenge, RewindQuiz, User
 from sonara.schemas.common import Schema
-from sonara.services.rewind import clips, collections, quiz, report
+from sonara.services.rewind import clips, collections, quiz, report, scopes
 
 router = APIRouter(prefix="/rewind", tags=["rewind"])
 Listener = Annotated[User, Depends(require("library.stream"))]
 Tz = Annotated[str | None, Query(max_length=64)]
+ScopeKey = Annotated[
+    str | None, Query(max_length=64, description="`artist:<id>` or `genre:<id>`; everything when omitted.")
+]
 Difficulty = Literal["easy", "normal", "hard", "expert"]
 Quality = Annotated[Literal["original", "high", "standard", "data_saver", "custom"] | None, Query()]
 Formats = Annotated[str | None, Query(max_length=100, pattern=r"^[a-z0-9_,]+$")]
@@ -75,8 +78,9 @@ def periods(db: DB, user: Listener, tz: Tz = None) -> dict[str, Any]:
 
 
 @router.get("/archive")
-def archive(db: DB, user: Listener) -> dict[str, Any]:
-    return {"items": report.archive(db, user)}
+def archive(db: DB, user: Listener, scoped: bool = False) -> dict[str, Any]:
+    """Your stored Rewinds; with ``scoped`` those of one artist or genre instead."""
+    return {"items": report.archive(db, user, scoped=scoped)}
 
 
 @router.get("/achievements")
@@ -87,7 +91,7 @@ def achievements(db: DB, user: Listener) -> dict[str, Any]:
 @router.post("/quizzes", status_code=status.HTTP_201_CREATED)
 def start_quiz(body: QuizIn, db: DB, user: Listener) -> dict[str, Any]:
     key = body.period or "all"
-    _, p = report.parse(db, user, key, report.user_zone(user))
+    _, p = report.parse(db, user, key, report.user_zone(db, user))
     q = quiz.start(db, user, p=p, period_key=key, difficulty=body.difficulty, count=body.count,
                    time_bonus=body.time_bonus)  # fmt: skip
     return _quiz_out(q)
@@ -175,27 +179,28 @@ def challenge_leaderboard(code: str, db: DB, user: Listener) -> dict[str, Any]:
 
 
 @router.get("/{period}")
-def get_rewind(period: str, db: DB, user: Listener, tz: Tz = None) -> dict[str, Any]:
-    """The Rewind for a period. Finished weeks, months, quarters and years are stored and stay the same."""
-    return report.get(db, user, period, tz=tz)
+def get_rewind(period: str, db: DB, user: Listener, tz: Tz = None, scope: ScopeKey = None) -> dict[str, Any]:
+    """The Rewind for a period. Finished weeks, months, quarters and years are stored and stay the same. ``scope``:
+    the Rewind of one artist or genre only."""
+    return report.get(db, user, period, tz=tz, scope=scopes.find(db, scope))
 
 
 @router.post("/{period}/regenerate")
-def regenerate(period: str, db: DB, user: Listener, tz: Tz = None) -> dict[str, Any]:
+def regenerate(period: str, db: DB, user: Listener, tz: Tz = None, scope: ScopeKey = None) -> dict[str, Any]:
     """Rebuild a stored report (and its frozen playlists) from the history and library as they are now."""
-    return report.get(db, user, period, tz=tz, regenerate=True)
+    return report.get(db, user, period, tz=tz, regenerate=True, scope=scopes.find(db, scope))
 
 
 @router.get("/{period}/playlists")
 def playlists(period: str, db: DB, user: Listener, tz: Tz = None) -> dict[str, Any]:
     """Frozen with a stored report (minus tracks that are gone); built live for running periods."""
-    kind, p = report.parse(db, user, period, report.user_zone(user, tz))
+    kind, p = report.parse(db, user, period, report.user_zone(db, user, tz))
     return collections.listing(db, user, kind, p)
 
 
 @router.post("/{period}/playlists/{key}", status_code=status.HTTP_201_CREATED)
 def save_playlist(period: str, key: str, body: SaveIn, db: DB, user: Annotated[User, Depends(require("playlists.create"))],
                   tz: Tz = None) -> dict[str, Any]:  # fmt: skip
-    kind, p = report.parse(db, user, period, report.user_zone(user, tz))
+    kind, p = report.parse(db, user, period, report.user_zone(db, user, tz))
     playlist = collections.save(db, user, kind, p, key, body.name)
     return {"playlist_id": playlist.id, "name": playlist.name}
