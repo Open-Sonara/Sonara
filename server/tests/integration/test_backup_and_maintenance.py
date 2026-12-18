@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
@@ -72,7 +72,20 @@ def test_backup_and_restore_round_trip(
     # ...and restore: everything is back as it was.
     lines: list[str] = []
     backup.restore(path, log=lines.append)
-    assert lines[0] == "Dropping the current schema" and lines[-1] == "Migrating to the current version"
+    assert (
+        lines[0].startswith("Creating the schema at revision ")
+        and lines[-1] == "Migrating to the current version"
+    )
+    # built beside the schema it replaced, then swapped: pg_trgm (the search indexes use it) moved into the new one
+    assert (
+        db.execute(
+            text("SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'pg_trgm'")
+        ).scalar()
+        == "public"
+    )
+    assert not db.execute(
+        text("SELECT 1 FROM pg_namespace WHERE nspname IN ('sonara_restoring', 'sonara_replaced')")
+    ).first()
     # Sign-in sessions aren't backed up (Phase 40: transient tables): everyone signs in again.
     assert admin.get("/api/v1/playlists").status_code == 401
     admin = login(admin.client, ADMIN["username"], ADMIN["password"])

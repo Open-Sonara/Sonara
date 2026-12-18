@@ -9,8 +9,8 @@ restore continues where it stopped (run the same command again):
    downloaded, decrypted and checked (members, SHA-256s, row counts), its file list resolved into a local index;
 2. **compatibility** — the archive's schema revision must be one this Sonara knows (a newer Sonara's backup is refused);
 3. **stop check** — the worker and scheduler heartbeats and other database connections: refused while Sonara runs;
-4. **database** — replaced in one transaction under the migration lock, then migrated to this version; recovery mode
-   turns on at once;
+4. **database** — built beside the current one under the migration lock and swapped in at the end in one transaction
+   (:func:`sonara.services.backup.restore_database`), then migrated to this version; recovery mode turns on at once;
 5. **secret key** — restored when the point holds it (``SONARA_SECRET_KEY`` overrides the file: explained); Vault keys
    and naming keys are sealed again with the key material given on the command line; unreadable credentials counted;
 6. **storage** — ``--map OLD=NEW`` rewrites library folders, local locations' folders, buckets and prefixes

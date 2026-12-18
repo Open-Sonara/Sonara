@@ -22,8 +22,9 @@ connection, so a recovery point's database, media list, catalog and configuratio
 go to the Vault work folder (``<SONARA_BACKUP_DIR>/vault/work``), never the system temp directory.
 
 **Restore** (:func:`restore_database`): any database URL (this installation's, a temporary test database, a staging
-database), in one transaction, with the schema created at the archive's revision by the migrations and validated
-against ``information_schema``, members checked against their SHA-256, foreign keys re-added, every identity and
+database), built beside the current schema (``sonara_restoring``) and swapped in at the end in one short
+transaction, with the schema created at the archive's revision by the migrations and validated against
+``information_schema``, members checked against their SHA-256, foreign keys re-added, every identity and
 serial sequence moved past the loaded values, the rows of jobs that were still running when the backup was made
 marked failed (:data:`JOB_TABLES`), then migrated to head. Restoring this installation's own database ("live") needs
 the caller's confirmation that the api, worker and scheduler are stopped, and refuses when Sonara processes are
@@ -54,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 import psycopg
 from psycopg import sql
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from sonara import __version__
@@ -737,47 +739,71 @@ def _is_live(url: str | None) -> bool:
     return (mine.host, mine.port or 5432, mine.database) == (other.host, other.port or 5432, other.database)
 
 
-def _validate_schema(conn: Any, tables: dict[str, dict[str, Any]]) -> None:
+_RESTORING = "sonara_restoring"  # the schema a restore builds; renamed to public once it's complete
+_REPLACED = "sonara_replaced"  # the schema a restore replaced; dropped once the restored one is in place
+_PER_TRANSACTION = 40  # tables dropped, or foreign keys dropped or added, in one transaction
+
+
+def _parts(items: list[Any]) -> Iterator[list[Any]]:
+    for start in range(0, len(items), _PER_TRANSACTION):
+        yield items[start : start + _PER_TRANSACTION]
+
+
+def _drop_schema(conn: Any, schema: str) -> None:
+    """Drop a schema and everything in it, a few tables per transaction. One ``DROP SCHEMA … CASCADE`` locks every
+    table, index, constraint and trigger at once: for Sonara's schema that's more locks than PostgreSQL's lock table
+    holds with its default settings ("out of shared memory")."""
+    while names := conn.execute(text(
+        "SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) FROM pg_tables WHERE schemaname = :s "
+        "ORDER BY tablename LIMIT :n"
+    ), {"s": schema, "n": _PER_TRANSACTION}).scalars().all():  # fmt: skip
+        conn.execute(text(f"DROP TABLE IF EXISTS {', '.join(names)} CASCADE"))
+        conn.commit()
+    conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+    conn.commit()
+
+
+def _validate_schema(conn: Any, tables: dict[str, dict[str, Any]], schema: str) -> None:
     """The backup's tables and columns against the schema the migrations just created at its revision."""
     rows = conn.execute(text(
-        "SELECT table_name, column_name, is_generated FROM information_schema.columns "
-        "WHERE table_schema = 'public'"
-    )).all()  # fmt: skip
-    schema: dict[str, dict[str, bool]] = {}
+        "SELECT table_name, column_name, is_generated FROM information_schema.columns WHERE table_schema = :s"
+    ), {"s": schema}).all()  # fmt: skip
+    found: dict[str, dict[str, bool]] = {}
     for table_name, column_name, generated in rows:
-        schema.setdefault(table_name, {})[column_name] = generated == "ALWAYS"
+        found.setdefault(table_name, {})[column_name] = generated == "ALWAYS"
     for name, spec in tables.items():
-        columns = schema.get(name)
+        columns = found.get(name)
         if columns is None:
             raise BackupError(f"the backup has an unknown table {name!r}")
         if not all(c in columns and not columns[c] for c in spec["columns"]):
             raise BackupError(f"the backup has unknown columns in {name!r}")
 
 
-def _reseed_sequences(cursor: Any) -> int:
+def _reseed_sequences(cursor: Any, schema: str) -> int:
     """Move every identity and serial sequence past the largest value loaded (``setval``)."""
     cursor.execute(
-        "SELECT c.relname, a.attname, pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname) "
+        "SELECT c.relname, a.attname, pg_get_serial_sequence(format('%%I.%%I', n.nspname, c.relname), a.attname) "
         "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
-        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped "
-        "AND pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname) IS NOT NULL"
+        "WHERE n.nspname = %s AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped "
+        "AND pg_get_serial_sequence(format('%%I.%%I', n.nspname, c.relname), a.attname) IS NOT NULL",
+        (schema,),
     )
     found = cursor.fetchall()
     for table_name, column_name, sequence in found:
         cursor.execute(
             sql.SQL("SELECT setval(%s::regclass, COALESCE(m.v, 1), m.v IS NOT NULL) "
                     "FROM (SELECT max({}) AS v FROM {}) m").format(
-                sql.Identifier(column_name), sql.Identifier(table_name)),
+                sql.Identifier(column_name), sql.Identifier(schema, table_name)),
             (sequence,),
         )  # fmt: skip
     return len(found)
 
 
-def _fail_active_jobs(cursor: Any, loaded: set[str]) -> dict[str, int]:
+def _fail_active_jobs(cursor: Any, loaded: set[str], schema: str) -> dict[str, int]:
     """Mark the rows of jobs that were running when the backup was made as failed (their workers are gone). Tables or
     columns this schema revision doesn't have are skipped; each table in a savepoint."""
     cursor.execute(
-        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'"
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = %s", (schema,)
     )
     columns: dict[str, set[str]] = {}
     for table_name, column_name in cursor.fetchall():
@@ -796,7 +822,7 @@ def _fail_active_jobs(cursor: Any, loaded: set[str]) -> dict[str, int]:
             assignments.append(sql.SQL("{} = coalesce({}, now())").format(
                 sql.Identifier(spec.finished_column), sql.Identifier(spec.finished_column)))  # fmt: skip
         statement = sql.SQL("UPDATE {} SET {} WHERE {} = ANY(%s)").format(
-            sql.Identifier(name), sql.SQL(", ").join(assignments), sql.Identifier(spec.column)
+            sql.Identifier(schema, name), sql.SQL(", ").join(assignments), sql.Identifier(spec.column)
         )
         cursor.execute("SAVEPOINT sonara_job_rows")
         try:
@@ -824,14 +850,20 @@ def restore_database(
     1. the manifest is checked (known revision, identifier names, expected files) and the ``db/`` tables are
        extracted under the archive limits into ``<SONARA_BACKUP_DIR>/vault/work/`` (format 2: each checked against
        its SHA-256);
-    2. in **one transaction** on the target: the ``public`` schema is dropped and created at the archive's revision
-       by the migrations, the archive's tables and columns are validated against ``information_schema`` (a mismatch
-       rolls everything back, so nothing was written), the tables are truncated, foreign keys dropped, every table
-       loaded with ``COPY`` (row counts checked against the manifest), foreign keys re-added (re-checking every row),
-       the rows of jobs that were running when the backup was made marked failed (:data:`JOB_TABLES`), and every
-       identity/serial sequence moved past the loaded values; then committed. Transient tables
-       (:data:`TRANSIENT_TABLES`) aren't in format-2 archives and stay empty;
-    3. with ``upgrade``, the database is migrated to head (under the migration advisory lock).
+    2. **beside** the target's ``public`` schema, under the migration advisory lock, in short transactions: the
+       schema ``sonara_restoring`` is created at the archive's revision by the migrations, the archive's tables and
+       columns are validated against ``information_schema``, the tables are truncated, foreign keys dropped, every
+       table loaded with ``COPY`` (row counts checked against the manifest), foreign keys re-added (re-checking every
+       row), the rows of jobs that were running when the backup was made marked failed (:data:`JOB_TABLES`), and
+       every identity/serial sequence moved past the loaded values. Transient tables (:data:`TRANSIENT_TABLES`) aren't
+       in format-2 archives and stay empty. Anything that fails drops ``sonara_restoring``: ``public`` was never
+       touched. One transaction for all of it held a lock on every object of both schemas at once, more than
+       PostgreSQL's lock table holds with its default settings ("out of shared memory");
+    3. **the swap**, in one transaction: ``public`` becomes ``sonara_replaced``, ``sonara_restoring`` becomes
+       ``public``, and the extensions that were in ``public`` (``pg_trgm``) move into it. ``sonara_replaced`` is then
+       dropped a few tables at a time (if that fails, the next restore drops it, as it does a ``sonara_restoring``
+       left by a restore that was cut off);
+    4. with ``upgrade``, the database is migrated to head (under the migration advisory lock).
 
     **This installation's own database** (``url`` None or naming it): refused unless ``stopped`` (the caller asked the
     person, or knows, that the api, worker and scheduler are stopped), unless no Sonara process is still connected or
@@ -872,45 +904,71 @@ def restore_database(
                 )
             )
             with engine.connect() as conn:
+                driver = conn.connection.driver_connection
+                assert isinstance(driver, psycopg.Connection)
+
+                # Commits and rollbacks reach the driver too: what runs on its own cursor (COPY) is outside SQLAlchemy's
+                # view of the transaction.
+                def commit() -> None:
+                    conn.commit()
+                    driver.commit()
+
+                def rollback() -> None:
+                    conn.rollback()
+                    driver.rollback()
+
                 if live:
                     if not conn.execute(
                         text("SELECT pg_try_advisory_lock(:k)"), {"k": _MIGRATION_LOCK_KEY}
                     ).scalar():
-                        conn.rollback()
+                        rollback()
                         raise BackupError("another Sonara process is migrating this database; stop it first")
                 else:
                     conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _MIGRATION_LOCK_KEY})
-                conn.commit()
+                commit()
+                swapped = False
                 try:
-                    log("Dropping the current schema")
-                    conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
-                    conn.execute(text("CREATE SCHEMA public"))
+                    for leftover in (_RESTORING, _REPLACED):  # a restore that was cut off
+                        if conn.execute(
+                            text("SELECT 1 FROM pg_namespace WHERE nspname = :s"), {"s": leftover}
+                        ).first():
+                            log(f"Dropping the schema {leftover}, left by an earlier restore")
+                            _drop_schema(conn, leftover)
                     log(f"Creating the schema at revision {revision}")
+                    # Beside the current schema: unqualified names find the new tables first and the extensions
+                    # (pg_trgm) where they are; an empty version table of its own, so the migrations start from nothing.
+                    conn.execute(text(f'CREATE SCHEMA "{_RESTORING}"'))
+                    conn.execute(text(f'SET search_path TO "{_RESTORING}", public'))
+                    conn.execute(text(f'CREATE TABLE "{_RESTORING}".alembic_version (version_num VARCHAR(32) NOT NULL, '
+                                      "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))"))  # fmt: skip
                     cfg = alembic_config(target_url)
                     cfg.attributes["connection"] = conn
                     command.upgrade(cfg, revision)
-                    _validate_schema(conn, tables)
+                    _validate_schema(conn, tables, _RESTORING)
+                    commit()
                     log("Loading tables")
-                    driver = conn.connection.driver_connection
-                    assert isinstance(driver, psycopg.Connection)
                     cursor = driver.cursor()
                     names = [n for n in tables if f"db/{n}.csv" in present]
                     if names:  # rows the migrations seeded
                         cursor.execute(sql.SQL("TRUNCATE {} CASCADE").format(
-                            sql.SQL(", ").join(sql.Identifier(n) for n in names)))  # fmt: skip
+                            sql.SQL(", ").join(sql.Identifier(_RESTORING, n) for n in names)))  # fmt: skip
                     # Some foreign keys form cycles (a track's primary file belongs to the track), so no table order
                     # satisfies them all: drop them, load everything, add them back (which re-checks every row).
                     cursor.execute(
-                        "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) FROM pg_constraint "
-                        "WHERE contype = 'f' AND connamespace = 'public'::regnamespace"
+                        "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname), k.conname, "
+                        "pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid "
+                        "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE k.contype = 'f' AND n.nspname = %s",
+                        (_RESTORING,),
                     )
                     foreign_keys = cursor.fetchall()
-                    for table_name, constraint, _definition in foreign_keys:
-                        cursor.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
-                            sql.SQL(table_name), sql.Identifier(constraint)))  # fmt: skip
+                    for part in _parts(foreign_keys):
+                        for table_name, constraint, _definition in part:
+                            cursor.execute(sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+                                sql.SQL(table_name), sql.Identifier(constraint)))  # fmt: skip
+                        commit()
                     for name in names:
                         statement = sql.SQL("COPY {} ({}) FROM STDIN WITH (FORMAT csv)").format(
-                            sql.Identifier(name),
+                            sql.Identifier(_RESTORING, name),
                             sql.SQL(", ").join(sql.Identifier(c) for c in tables[name]["columns"]),
                         )
                         with (
@@ -923,30 +981,61 @@ def restore_database(
                         if loaded[name] != tables[name]["rows"]:
                             raise BackupError(f"the backup's {name!r} table has {loaded[name]} rows where its "
                                               f"manifest says {tables[name]['rows']}; the file is damaged")  # fmt: skip
-                    for table_name, constraint, definition in foreign_keys:  # from pg_catalog, not the backup
-                        cursor.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
-                            sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
-                    jobs_failed = _fail_active_jobs(cursor, set(loaded))
+                    commit()
+                    for part in _parts(foreign_keys):  # from pg_catalog, not the backup
+                        for table_name, constraint, definition in part:
+                            cursor.execute(sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {}").format(
+                                sql.SQL(table_name), sql.Identifier(constraint), sql.SQL(definition)))  # fmt: skip
+                        commit()
+                    jobs_failed = _fail_active_jobs(cursor, set(loaded), _RESTORING)
                     if jobs_failed:
                         log(f"Marked {sum(jobs_failed.values())} interrupted job(s) failed")
-                    sequences = _reseed_sequences(cursor)
-                    conn.commit()
+                    sequences = _reseed_sequences(cursor, _RESTORING)
+                    commit()
                     log(f"Loaded {sum(loaded.values())} rows into {len(loaded)} tables")
+                    # The swap, in one short transaction: the schema built becomes public and the extensions that were
+                    # in public move into it (the restored indexes use pg_trgm's operators).
+                    extensions = conn.execute(text(
+                        "SELECT quote_ident(extname) FROM pg_extension WHERE extnamespace = 'public'::regnamespace"
+                    )).scalars().all()  # fmt: skip
+                    conn.execute(text(f'ALTER SCHEMA public RENAME TO "{_REPLACED}"'))
+                    conn.execute(text(f'ALTER SCHEMA "{_RESTORING}" RENAME TO public'))
+                    for extension in extensions:
+                        conn.execute(text(f"ALTER EXTENSION {extension} SET SCHEMA public"))
+                    commit()
+                    swapped = True
+                    conn.execute(text("RESET search_path"))
+                    commit()
+                    log("Dropping the replaced schema")
+                    try:
+                        _drop_schema(conn, _REPLACED)
+                    except SQLAlchemyError:
+                        rollback()
+                        logger.warning("the replaced schema %s wasn't dropped; the next restore drops it", _REPLACED,
+                                       exc_info=True)  # fmt: skip
                     current = revision
                     if upgrade:
                         log("Migrating to the current version")
                         cfg = alembic_config(target_url)
                         cfg.attributes["connection"] = conn
                         command.upgrade(cfg, "head")
-                        conn.commit()
+                        commit()
                         current = str(conn.execute(text("SELECT version_num FROM alembic_version")).scalar())
-                        conn.commit()
+                        commit()
                 except BaseException:
-                    conn.rollback()
+                    rollback()
+                    if not swapped:  # the current schema is as it was: take away what the restore built
+                        try:
+                            conn.execute(text("RESET search_path"))
+                            _drop_schema(conn, _RESTORING)
+                        except SQLAlchemyError:
+                            rollback()
+                            logger.warning("the schema %s of a failed restore wasn't dropped", _RESTORING,
+                                           exc_info=True)  # fmt: skip
                     raise
                 finally:
                     conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _MIGRATION_LOCK_KEY})
-                    conn.commit()
+                    commit()
     except BackupError:
         raise
     except psycopg.Error as exc:

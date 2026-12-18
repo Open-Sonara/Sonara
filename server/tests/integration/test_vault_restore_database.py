@@ -39,6 +39,20 @@ def _rewrite(source: Path, target: Path, change: Any) -> Path:
     return target
 
 
+def _schemas(url: str) -> list[str]:
+    """The schemas a restore works in (``sonara_restoring``, ``sonara_replaced``) that are still there."""
+    engine = create_engine(url, poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            return list(
+                conn.execute(
+                    text("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'sonara\\_%'")
+                ).scalars()
+            )
+    finally:
+        engine.dispose()
+
+
 def _counts(url: str, tables: list[str]) -> dict[str, int]:
     engine = create_engine(url, poolclass=NullPool)
     try:
@@ -66,9 +80,24 @@ def test_restore_into_another_database(
     assert expected["library_roots"] == 2 and expected["playlists"] == 1
 
     with temp_database() as url:
+        # what a restore that was cut off left: dropped by the next one
+        engine = create_engine(url, poolclass=NullPool)
+        try:
+            with engine.begin() as conn:
+                for leftover in ("sonara_restoring", "sonara_replaced"):
+                    conn.execute(text(f'CREATE SCHEMA "{leftover}"'))
+                    conn.execute(text(f'CREATE TABLE "{leftover}".playlists (id integer)'))
+        finally:
+            engine.dispose()
         lines: list[str] = []
         summary = backup.restore_database(archive, url=url, log=lines.append)
-        assert lines[0] == "Dropping the current schema" and lines[-1] == "Migrating to the current version"
+        assert lines[:3] == [
+            "Dropping the schema sonara_restoring, left by an earlier restore",
+            "Dropping the schema sonara_replaced, left by an earlier restore",
+            f"Creating the schema at revision {manifest['alembic_revision']}",
+        ]
+        assert lines[-2:] == ["Dropping the replaced schema", "Migrating to the current version"]
+        assert _schemas(url) == []
         assert summary["alembic_revision"] == manifest["alembic_revision"]
         assert summary["revision"] in head_revisions()
         assert summary["sequences"] >= 1 and summary["tables"] == expected
@@ -112,3 +141,4 @@ def test_restore_into_another_database(
         assert _counts(url, list(expected)) == before
         added_count = _counts(url, ["library_roots"])["library_roots"]
         assert added_count == expected["library_roots"] + 1  # the row added after the restore is still there
+        assert _schemas(url) == []  # a failed restore takes away the schema it built
