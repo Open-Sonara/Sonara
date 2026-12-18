@@ -352,6 +352,7 @@ class LocationCosts:
     daily: dict[date, float] = field(default_factory=dict)  # without the days whose prices aren't known
     breakdown: dict[str, float] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, 0.0))
     unpriced_days: int = 0  # before the first prices, or with prices in another currency
+    by_day: dict[date, dict[str, float]] = field(default_factory=dict)  # ``daily`` per category
 
     @property
     def total(self) -> float | None:
@@ -623,6 +624,7 @@ def account_costs(
                     continue
                 result.priced = True
                 result.daily[day] = round(sum(costs_today[m.location_id].values()), 6)
+                result.by_day[day] = dict(costs_today[m.location_id])
                 for category, amount in costs_today[m.location_id].items():
                     result.breakdown[category] = result.breakdown.get(category, 0.0) + amount
             day += timedelta(days=1)
