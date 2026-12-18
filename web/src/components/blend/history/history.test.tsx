@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { blendDetail, blendItem } from "@/lib/blend/fixtures";
+import { blendAccess, blendDetail, blendItem } from "@/lib/blend/fixtures";
 import { isoDay, type BlendEvolution, type BlendRecap, type BlendStatistics, type Influence, type PlaylistOnDay, type SnapshotView } from "@/lib/blend/history";
 import type { BlendPlaylistHead } from "@/lib/blend/items";
 import type { BlendJob } from "@/lib/blend/types";
@@ -190,7 +190,7 @@ describe("Time Machine", () => {
   it("says why viewers can't reconstruct", async () => {
     history.evolution.mockResolvedValue(evolution);
     history.snapshots.mockResolvedValue({ items: [], next_cursor: null });
-    render(<TimeMachinePage blend={blendDetail({ role: "viewer" })} />);
+    render(<TimeMachinePage blend={blendDetail({ role: "viewer", access: blendAccess(["view"]) })} />);
     expect(await screen.findByTestId("time-machine-reconstruct-blocked")).toHaveTextContent("Viewers listen along");
     expect(screen.queryByTestId("time-machine-reconstruct-start")).toBeNull();
   });

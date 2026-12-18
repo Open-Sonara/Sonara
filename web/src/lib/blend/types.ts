@@ -17,6 +17,8 @@ export type BlendNeed =
   | "suggest"
   | "curate"
   | "approve"
+  /** Take part with one's music: start challenges and reconstructions, join a goal (not viewers). */
+  | "take_part"
   | "generate"
   | "invite"
   | "guest_links"

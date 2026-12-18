@@ -28,7 +28,7 @@ import { blendKeys } from "@/lib/blend/keys";
 import { blendHref } from "@/lib/blend/nav";
 import type { BlendDetail } from "@/lib/blend/types";
 import { cn } from "@/lib/utils";
-import { Loading, QueryProblem, ReadOnlyNote, readOnlyReason, Section } from "../insights/states";
+import { Loading, QueryProblem, ReadOnlyNote, readOnlyReason, Section, takePartReason } from "../insights/states";
 
 export function ChallengePage({ blend, challengeId }: { blend: BlendDetail; challengeId: string }) {
   const query = useQuery({ queryKey: challengeKeys.one(blend.id, challengeId), queryFn: () => challengesApi.get(blend.id, challengeId), retry: retryBlends });
@@ -95,7 +95,7 @@ function GoalPart({ blend, challenge: c }: { blend: BlendDetail; challenge: Chal
   if (!goal) return null;
   const own = c.kind === "explore_genre" ? c.mine?.progress ?? null : goal.progress;
   const share = own === null ? null : Math.min(1, own / Math.max(1, goal.target));
-  const canStart = c.kind === "explore_genre" && c.mine === null && c.status === "open" && !readOnlyReason(blend) && blend.me?.role !== "viewer";
+  const canStart = c.kind === "explore_genre" && c.mine === null && c.status === "open" && !takePartReason(blend);
   const mine = c.goal?.person?.you;
   return (
     <Section id="challenge-goal" title={c.kind === "explore_genre" ? "Your progress" : "Progress of all of you"} testId="challenge-goal">
@@ -133,13 +133,14 @@ function QuizPart({ blend, challenge: c }: { blend: BlendDetail; challenge: Chal
         <p className="text-sm text-muted-foreground">
           {c.questions === 1 ? "1 question" : `${c.questions ?? 0} questions`}, one at a time. Take your time: answers aren’t timed.
         </p>
-        {writable && blend.me?.role !== "viewer" ? (
+        {writable ? (
           <Button className="justify-self-start" onClick={() => start.mutate()} disabled={start.isPending} data-testid="challenge-take-part">
             <Flag aria-hidden /> {start.isPending ? "Starting…" : "Start"}
           </Button>
         ) : (
-          <p className="text-sm text-muted-foreground">{readOnlyReason(blend) ?? "Viewers listen along. Ask the owner to make you a participant."}</p>
+          <p className="text-sm text-muted-foreground">{readOnlyReason(blend)}</p>
         )}
+        {writable && !blend.access.take_part && <p className="text-sm text-muted-foreground" data-testid="challenge-for-yourself">Viewers play for themselves: only you see how you did.</p>}
       </Section>
     );
   }

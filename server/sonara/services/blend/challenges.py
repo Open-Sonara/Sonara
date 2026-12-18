@@ -422,7 +422,7 @@ def start(db: Session, blend: Blend, user: User, member_id: uuid.UUID, challenge
     people = naming.people(db, blend, user)
     if challenge.kind == "explore_genre":
         _goal_about(people, challenge)
-        if people.present[member_id].role == "viewer":
+        if not access.allowed(people.present[member_id].role, "take_part", config.load(blend).permissions):
             raise Forbidden("Viewers listen along: nothing about their listening is counted here.")
         if member_id == uuid.UUID(challenge.config["member_id"]):
             raise Conflict("This is about your own favorite genre. It's for the others.")

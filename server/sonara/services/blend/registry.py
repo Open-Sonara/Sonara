@@ -243,6 +243,7 @@ NEEDS: dict[str, str] = {
     "suggest": "Suggest tracks",
     "curate": "Add, remove, pin and reorder tracks",
     "approve": "Approve suggestions",
+    "take_part": "Take part with their music: start challenges and reconstructions, join goals",
     "generate": "Make a new playlist",
     "invite": "Invite people",
     "guest_links": "Make links for guests",

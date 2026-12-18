@@ -43,7 +43,7 @@ import { jobRunning } from "@/lib/blend/history";
 import { blendKeys } from "@/lib/blend/keys";
 import { blendHref } from "@/lib/blend/nav";
 import type { BlendDetail, BlendJob } from "@/lib/blend/types";
-import { Loading, QueryProblem, ReadOnlyNote, readOnlyReason, Section } from "../insights/states";
+import { Loading, QueryProblem, ReadOnlyNote, Section, takePartReason } from "../insights/states";
 import { useTrackedJob } from "../insights/use-tracked-job";
 
 export function challengeHref(blendId: string, challengeId: string): string {
@@ -131,7 +131,7 @@ function StartChallenge({ blend, list }: { blend: BlendDetail; list: ChallengeLi
   const router = useRouter();
   const client = useQueryClient();
   const id = useId();
-  const blockedAll = readOnlyReason(blend) ?? (blend.me?.role === "viewer" ? "Viewers listen along. Ask the owner to make you a participant." : null);
+  const blockedAll = takePartReason(blend);
   const [kind, setKind] = useState<string>(() => (list.kinds.find((k) => kindBlocked(k.id, blend, list.modules === true) === null) ?? list.kinds[0])?.id ?? "");
   const [count, setCount] = useState(5);
   const [difficulty, setDifficulty] = useState<QuizDifficulty>("normal");

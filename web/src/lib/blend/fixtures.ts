@@ -7,7 +7,7 @@ import type { ApiTrack } from "@/lib/api/types";
 import type { BlendTrackItem } from "./items";
 import type { Blend, BlendAccess, BlendDetail, BlendRole, BlendSettings } from "./types";
 
-const NEEDS = ["view", "vote", "suggest", "curate", "approve", "generate", "invite", "guest_links", "configure", "manage_members", "manage_admins", "transfer", "delete"] as const;
+const NEEDS = ["view", "vote", "suggest", "curate", "approve", "take_part", "generate", "invite", "guest_links", "configure", "manage_members", "manage_admins", "transfer", "delete"] as const;
 
 export function blendAccess(allowed: readonly (keyof BlendAccess)[] = NEEDS): BlendAccess {
   return Object.fromEntries(NEEDS.map((need) => [need, allowed.includes(need)])) as BlendAccess;

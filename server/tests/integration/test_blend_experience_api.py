@@ -182,7 +182,13 @@ def test_a_reconstruction(group: dict[str, Any], db: Session) -> None:
     assert _run(db, accepted["job"]).status == "completed"
     made = db.scalars(select(BlendSnapshot).where(BlendSnapshot.kind == "reconstructed")).one()
     assert made.counts["tracks"] == 4
-    assert g["vera"].post(url, json=body).status_code == 403  # viewers listen along
+    refused = g["vera"].post(url, json=body)  # viewers listen along: they don't take part
+    assert refused.status_code == 403
+    said = refused.json()["error"]
+    assert said["details"] == {"need": "take_part", "role": "viewer"}
+    assert said["message"] == "Viewers listen along. Ask the owner to make you a participant."
+    may = {name: _ok(g[name].get(g["url"]))["access"]["take_part"] for name in ("ana", "vera")}
+    assert may == {"ana": True, "vera": False}
     for wrong in ({"period": "chapter:x"}, {"period": "year:2090"}, {"period": "created", "limit": 1}, {}, {**body, "x": 1}):  # fmt: skip
         assert g["ana"].post(url, json=wrong).status_code == 422, wrong
 
@@ -258,6 +264,10 @@ def test_an_archived_blend_is_only_read(group: dict[str, Any], db: Session) -> N
                        (f"challenges/{made['id']}/start", None)):  # fmt: skip
         response = g["ben"].post(f"{g['url']}/{path}", json=body)
         assert response.status_code == 409 and response.json()["error"]["code"] == "blend_archived", path
+    assert not _ok(g["ben"].get(g["url"]))["access"]["take_part"]  # only while it's open
+    for path, body in (("challenges", {"kind": "like_together"}), ("history/reconstruct", {"period": "created"})):  # fmt: skip
+        response = g["vera"].post(f"{g['url']}/{path}", json=body)
+        assert response.status_code == 403, path  # what the role doesn't allow comes first
 
 
 def test_leaving_takes_everything_along(group: dict[str, Any], db: Session) -> None:

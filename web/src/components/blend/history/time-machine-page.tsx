@@ -46,7 +46,7 @@ import { blendKeys } from "@/lib/blend/keys";
 import { saveItemsAsPlaylist } from "@/lib/blend/notifications";
 import type { BlendDetail, BlendJob } from "@/lib/blend/types";
 import { formatDate, formatDateTime } from "@/lib/utils/format";
-import { Loading, QueryProblem, readOnlyReason, Section } from "../insights/states";
+import { Loading, QueryProblem, readOnlyReason, Section, takePartReason } from "../insights/states";
 import { useTrackedJob } from "../insights/use-tracked-job";
 
 export function TimeMachinePage({ blend }: { blend: BlendDetail }) {
@@ -145,7 +145,7 @@ function Reconstruct({ blend, onMade }: { blend: BlendDetail; onMade: (snapshotI
   const [error, setError] = useState<string | null>(null);
   const period = preset === CUSTOM ? custom : preset;
   const limitOk = Number.isInteger(limit) && limit >= 5 && limit <= 200;
-  const blocked = readOnlyReason(blend) ?? (blend.role === "viewer" ? "Viewers listen along. Ask the owner to make you a participant." : null);
+  const blocked = takePartReason(blend);
 
   const job = useTrackedJob(blend.id, started, (done) => {
     if (done.status !== "completed") return;

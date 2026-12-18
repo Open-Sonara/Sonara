@@ -19,11 +19,11 @@ N = registry.NEEDS
 # decisions §2, written out once more on purpose: role -> what it may do with the default permissions
 EXPECTED: dict[str, set[str]] = {
     "owner": set(N),
-    "administrator": {"view", "vote", "suggest", "curate", "approve", "generate", "invite", "guest_links",
+    "administrator": {"view", "vote", "suggest", "curate", "approve", "take_part", "generate", "invite", "guest_links",
                       "configure", "manage_members"},
-    "curator": {"view", "vote", "suggest", "curate", "approve", "generate"},
-    "participant": {"view", "vote", "suggest"},
-    "viewer": {"view"},
+    "curator": {"view", "vote", "suggest", "curate", "approve", "take_part", "generate"},
+    "participant": {"view", "vote", "suggest", "take_part"},
+    "viewer": {"view"},  # listens along: takes part with nothing of theirs
     "guest": {"vote"},
 }  # fmt: skip
 # What the owner can change, and nothing else.
@@ -108,11 +108,12 @@ def test_restricted_accounts_join_and_vote_but_run_nothing(db: Session, crowd: A
     kid = people["restricted"]
     assert not kid.has_permission("blend.use")
     _, granted = access.get_blend(db, kid, blend.id)
-    assert {n for n, ok in granted.needs().items() if ok} == {"view", "vote", "suggest"}
+    assert {n for n, ok in granted.needs().items() if ok} == {"view", "vote", "suggest", "take_part"}
     h.member(db, blend, kid).role = "administrator"  # also not by a role someone gave them
     db.commit()
     _, granted = access.get_blend(db, kid, blend.id)
-    assert {n for n, ok in granted.needs().items() if ok} == {"view", "vote", "suggest", "curate", "approve"}
+    may = {n for n, ok in granted.needs().items() if ok}
+    assert may == {"view", "vote", "suggest", "curate", "approve", "take_part"}
     assert h.member(db, blend, kid).id not in access.member_ids(db, blend.id, need="generate")
 
 

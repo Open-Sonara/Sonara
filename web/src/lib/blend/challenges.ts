@@ -7,6 +7,7 @@
 import { api } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import type { ISODateTime, QuizClip, QuizDifficulty, UUID } from "@/lib/api/types";
+import { LISTENS_ALONG } from "./actions";
 import { blendKeys } from "./keys";
 import type { BlendItem, BlendJob, BlendParticipant, BlendPerson } from "./types";
 
@@ -157,11 +158,12 @@ export const GOAL_KINDS = new Set(["like_together", "explore_genre"]);
 /** Why a kind can't be started now, when the website knows it before asking (the server says why otherwise). */
 export function kindBlocked(
   kind: string,
-  blend: { status: string; access: { vote: boolean }; me: { role: string } | null; settings: { voting: { enabled: boolean } } },
+  blend: { status: string; access: { vote: boolean; take_part: boolean }; settings: { voting: { enabled: boolean } } },
   modules = false,
 ): string | null {
   if (blend.status === "archived") return "This Blend is archived, so nothing new can be started.";
-  if (blend.me?.role === "viewer") return "Viewers listen along. Ask the owner to make you a participant.";
+  if (blend.status === "expired") return "This Blend has ended, so nothing new can be started.";
+  if (!blend.access.take_part) return LISTENS_ALONG;
   if (kind === "like_together" && !blend.settings.voting.enabled) return "This needs likes, and voting is turned off in this Blend.";
   if (kind === "module" && !modules) return "This Blend uses no extension that writes questions.";
   return null;

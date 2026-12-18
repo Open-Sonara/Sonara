@@ -33,8 +33,8 @@ ROLES = ("administrator", "curator", "participant", "viewer")  # what can be giv
 DEFAULTS = {
     "owner": set(registry.NEEDS),
     "administrator": set(registry.NEEDS) - {"manage_admins", "transfer", "delete"},
-    "curator": {"view", "vote", "suggest", "curate", "approve", "generate"},
-    "participant": {"view", "vote", "suggest"},
+    "curator": {"view", "vote", "suggest", "curate", "approve", "take_part", "generate"},
+    "participant": {"view", "vote", "suggest", "take_part"},
     "viewer": {"view"},
 }
 # and what the owner can turn on or off for it

@@ -11,6 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { isApiError } from "@/lib/api/errors";
+import { LISTENS_ALONG } from "@/lib/blend/actions";
 import { blendsOff } from "@/lib/blend/api";
 import type { BlendDetail } from "@/lib/blend/types";
 
@@ -64,6 +65,12 @@ export function readOnlyReason(blend: Pick<BlendDetail, "status">): string | nul
   if (blend.status === "archived") return "This Blend is archived. Everything here can still be read, but nothing new can be made until its owner restores it.";
   if (blend.status === "expired") return "This Blend has ended. Everything here can still be read, but nothing new can be made.";
   return null;
+}
+
+/** Why this person can't start what participants start together (challenges, reconstructions): the Blend can only be
+ * read, or they don't have the need `take_part` (viewers). Null: they can. */
+export function takePartReason(blend: Pick<BlendDetail, "status" | "access">): string | null {
+  return readOnlyReason(blend) ?? (blend.access.take_part ? null : LISTENS_ALONG);
 }
 
 /** The note at the top of a page in a Blend that can only be read. */

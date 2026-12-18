@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { challengeProgress, challengesApi, closesText, genrePeople, goalDescription, goalText, kindBlocked, madeChallenge, nextStep, refusalText, rightText, type Challenge } from "./challenges";
 import { analysisEmpty, basisWords, coverageText, pairName, scoreText, whoText } from "./compatibility";
-import { blendDetail, blendItem, blendReference } from "./fixtures";
+import { blendAccess, blendDetail, blendItem, blendReference } from "./fixtures";
 import { changeWords, countedText, coverageWords, dayText, isoDay, monthLabel, newestRecap, recapPath, statisticsPeriods, type RecapListItem } from "./history";
 import { blendKeys } from "./keys";
 import { extensionChoices, kindOn, saveItemsAsPlaylist } from "./notifications";
@@ -155,6 +155,12 @@ describe("challenges", () => {
     expect(kindBlocked("like_together", { ...blend, settings: { ...blend.settings, voting: { ...blend.settings.voting, enabled: false } } })).toMatch(/voting is turned off/);
     expect(kindBlocked("who_added", { ...blend, status: "archived" })).toMatch(/archived/);
     expect(kindBlocked("who_added", blend)).toBeNull();
+    expect(kindBlocked("who_added", { ...blend, status: "expired", access: blendAccess(["view"]) })).toMatch(/has ended/);
+    // the need, not the role: viewers don't have `take_part`
+    expect(kindBlocked("who_added", { ...blend, access: blendAccess(["view"]) })).toBe("Viewers listen along. Ask the owner to make you a participant.");
+    const viewer = blendDetail({ role: "viewer", me: { ...blend.me!, role: "viewer" } });
+    expect(kindBlocked("who_added", { ...viewer, access: blendAccess(["view"]) })).toMatch(/Viewers listen along/);
+    expect(kindBlocked("who_added", { ...viewer, access: blendAccess(["view", "take_part"]) })).toBeNull();
     expect(kindBlocked("module", blend)).toMatch(/no extension that writes questions/);
     expect(kindBlocked("module", blend, true)).toBeNull();
     expect(madeChallenge({ challenge_id: "c9", warnings: [{ code: "module_failed:q", message: "It didn’t answer." }, "junk"] })).toEqual({ id: "c9", warnings: ["It didn’t answer."] });

@@ -55,9 +55,9 @@ _EVERYTHING = frozenset(registry.NEEDS)
 _FIXED: dict[str, frozenset[str]] = {
     "owner": _EVERYTHING,
     "administrator": _EVERYTHING - {"guest_links", "configure", "manage_admins", "transfer", "delete"},
-    "curator": frozenset({"view", "vote", "suggest", "curate", "approve"}),
-    "participant": frozenset({"view"}),
-    "viewer": frozenset({"view"}),
+    "curator": frozenset({"view", "vote", "suggest", "curate", "approve", "take_part"}),
+    "participant": frozenset({"view", "take_part"}),
+    "viewer": frozenset({"view"}),  # listens along: nothing about them is used
     "guest": frozenset(),  # guests come in through their own routes (blends_guests) and only ever vote
 }
 
@@ -73,6 +73,7 @@ class Access:
     suggest: bool = False
     curate: bool = False
     approve: bool = False
+    take_part: bool = False
     generate: bool = False
     invite: bool = False
     guest_links: bool = False

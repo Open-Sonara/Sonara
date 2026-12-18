@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/lib/api/errors";
 import type { Challenge, ChallengeList, ChallengeQuestion } from "@/lib/blend/challenges";
-import { blendDetail } from "@/lib/blend/fixtures";
+import { blendAccess, blendDetail } from "@/lib/blend/fixtures";
 import type { BlendJob } from "@/lib/blend/types";
 import { ChallengePage } from "./challenge-page";
 import { ChallengesPage } from "./challenges-page";
@@ -138,6 +138,24 @@ describe("Challenges", () => {
     expect(toast.info).toHaveBeenCalledWith("The extension didn’t answer, so the questions are Sonara’s own.");
   });
 
+  it("says in plain words when the extensions' questions couldn't be written, and opens nothing", async () => {
+    challenges.list.mockResolvedValue(list({ modules: true }));
+    challenges.create.mockResolvedValue({ challenge: null, job: job({ status: "queued" }) });
+    blends.jobs.mockResolvedValueOnce({ items: [job({ step: "extensions", progress: { percent: 40 } })] });
+    blends.jobs.mockResolvedValue({ items: [job({ status: "failed", error: "The extension didn't answer, so there are no questions.", result: { code: "no_questions" } })] });
+    const user = userEvent.setup();
+    render(<ChallengesPage blend={blendDetail()} />);
+    await user.click(await screen.findByRole("radio", { name: /Questions from extensions/ }));
+    await user.click(screen.getByTestId("challenge-start"));
+    await waitFor(() => expect(challenges.create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ kind: "module" })));
+    const status = screen.getByTestId("blend-job-status");
+    await waitFor(() => expect(status).toHaveTextContent("Writing the questions…"));
+    await waitFor(() => expect(status).toHaveTextContent("Writing the questions: it didn’t work"), { timeout: 5000 });
+    expect(status).toHaveTextContent("The extension didn't answer, so there are no questions.");
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByTestId("challenge-start")).toBeEnabled(); // they can try again
+  });
+
   it("shows the server's reason next to the kind it refused", async () => {
     challenges.list.mockResolvedValue(list());
     challenges.create.mockRejectedValue(new ApiError({ status: 422, code: "validation_failed", message: "Invalid", details: { fields: { kind: ["there aren't enough tracks with a clip yet"] } } }));
@@ -150,9 +168,15 @@ describe("Challenges", () => {
 
   it("tells viewers why they can't start one", async () => {
     challenges.list.mockResolvedValue(list());
-    render(<ChallengesPage blend={blendDetail({ role: "viewer", me: { ...blendDetail().me!, role: "viewer" } })} />);
+    render(<ChallengesPage blend={blendDetail({ role: "viewer", access: blendAccess(["view"]), me: { ...blendDetail().me!, role: "viewer" } })} />);
     expect(await screen.findByTestId("challenges-start-blocked")).toHaveTextContent("Viewers listen along");
     expect(screen.queryByTestId("challenge-start")).toBeNull();
+  });
+
+  it("goes by what the server says someone may do, not by their role", async () => {
+    challenges.list.mockResolvedValue(list());
+    render(<ChallengesPage blend={blendDetail({ role: "participant", access: blendAccess(["view", "vote"]) })} />);
+    expect(await screen.findByTestId("challenges-start-blocked")).toHaveTextContent("Viewers listen along");
   });
 });
 
@@ -224,6 +248,19 @@ describe("A challenge", () => {
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith(expect.stringMatching(/\/challenges$/)));
+  });
+
+  it("lets viewers play a quiz for themselves, but not take part in a goal that counts their listening", async () => {
+    const viewer = blendDetail({ role: "viewer", access: blendAccess(["view"]) });
+    challenges.get.mockResolvedValue(challenge());
+    const view = render(<ChallengePage blend={viewer} challengeId="c1" />);
+    expect(await screen.findByTestId("challenge-take-part")).toHaveTextContent("Start");
+    expect(screen.getByTestId("challenge-for-yourself")).toHaveTextContent("only you see how you did");
+    view.unmount();
+    challenges.get.mockResolvedValue(challenge({ kind: "explore_genre", label: "Explore a favorite genre", quiz: false, questions: null, goal: { target: 5, progress: 0, reached: false, genre: { id: "g", name: "Jazz" }, person: ben } }));
+    render(<ChallengePage blend={viewer} challengeId="c1" />);
+    expect(await screen.findByTestId("challenge-goal")).toBeInTheDocument();
+    expect(screen.queryByTestId("challenge-take-part")).toBeNull();
   });
 
   it("says when a question isn't there anymore", async () => {

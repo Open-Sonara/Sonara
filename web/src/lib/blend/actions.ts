@@ -13,6 +13,9 @@ export const refreshApi = {
   refresh: (id: UUID) => api.post<{ job: BlendJob }>(`/blends/${id}/refresh`),
 };
 
+/** Why someone without the need `take_part` (a viewer) can't start challenges or reconstructions. */
+export const LISTENS_ALONG = "Viewers listen along. Ask the owner to make you a participant.";
+
 /** Words for a refused refresh (null: show the server's message). */
 export function refreshProblem(error: unknown, format: (iso: string) => string): string | null {
   if (!isApiError(error) || error.code !== "blend_refresh_too_soon") return null;

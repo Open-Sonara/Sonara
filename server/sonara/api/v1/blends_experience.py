@@ -33,6 +33,7 @@ from sonara.schemas.blend_experience import AnswerIn, ChallengeIn, ReconstructIn
 from sonara.services.blend import (
     access,
     challenges,
+    config,
     evolution,
     history,
     influence,
@@ -50,12 +51,15 @@ Question = Annotated[int, Path(ge=0, le=100)]
 
 
 def _participant(db: DB, user: User, blend_id: uuid.UUID) -> tuple[Blend, access.Access]:
-    """For what participants start together: not viewers (nothing about them is used), and only while the Blend is
-    open. The Blend's row is locked."""
+    """For what participants start together (the need ``take_part``: not viewers, nothing about them is used), and
+    only while the Blend is open. The Blend's row is locked."""
     blend, granted = access.get_blend(db, user, blend_id, lock=True)
-    if granted.role == "viewer":
-        raise Forbidden("Viewers listen along. Ask the owner to make you a participant.")
-    if blend.status not in access.OPEN_STATUSES:
+    if not access.allowed(granted.role, "take_part", config.load(blend).permissions):
+        raise Forbidden(
+            "Viewers listen along. Ask the owner to make you a participant.",
+            details={"need": "take_part", "role": granted.role},
+        )
+    if not granted.take_part:  # only the Blend's status keeps them from it
         raise BlendArchived("This Blend is archived. Restore it to make changes.", details={"status": blend.status})  # fmt: skip
     return blend, granted
 
