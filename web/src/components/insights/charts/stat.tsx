@@ -2,6 +2,7 @@
 
 /** Stat: one number that matters, what it was before, and where it's heading. Says what it rests on when that isn't everything. */
 import { ArrowDown, ArrowRight, ArrowUp, Plus } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,6 +35,10 @@ export interface StatProps {
   state?: ChartState | null;
   /** Makes the number a button that opens what's behind it. */
   onSelect?: () => void;
+  /** The same as a link, where what's behind it has an address. */
+  href?: string | null;
+  /** After the label: the button that explains it. Null keeps its place, so numbers side by side stay in line. */
+  labelEnd?: ReactNode;
   bare?: boolean;
   className?: string;
   testId?: string;
@@ -62,7 +67,7 @@ function Change({ value, previous, unit, before, good, percentages }: { percenta
   );
 }
 
-export function Stat({ label, value, unit, previous, previousLabel = "the earlier period", percentages, estimated, missing, note, trend, good, state, onSelect, bare, className, testId }: StatProps) {
+export function Stat({ label, value, unit, previous, previousLabel = "the earlier period", percentages, estimated, missing, note, trend, good, state, onSelect, href, labelEnd, bare, className, testId }: StatProps) {
   const id = useId();
   const loading = state?.kind === "loading";
   let body: ReactNode;
@@ -97,14 +102,19 @@ export function Stat({ label, value, unit, previous, previousLabel = "the earlie
   } else {
     const number = formatValue(value, unit);
     const big = "min-w-0 text-2xl leading-8 font-semibold tracking-tight break-words";
+    const opens = "-mx-1 rounded-md px-1 underline decoration-transparent underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring";
     const rests = [estimated ? "Estimated" : null, note].filter(Boolean);
     body = (
       <>
         <div className={cn("flex min-w-0 flex-wrap items-end justify-between gap-x-3 gap-y-1 transition-opacity", loading && "opacity-60")} aria-busy={loading || undefined}>
           {value === null ? (
             <p className="text-base leading-8 font-medium text-muted-foreground">{missing ?? "Not recorded"}</p>
+          ) : href ? (
+            <Link href={href} aria-describedby={`${id}-label`} className={cn(big, opens)}>
+              {number}
+            </Link>
           ) : onSelect ? (
-            <button type="button" onClick={onSelect} aria-describedby={`${id}-label`} className={cn(big, "-mx-1 cursor-pointer rounded-md px-1 text-left underline decoration-transparent underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring")}>
+            <button type="button" onClick={onSelect} aria-describedby={`${id}-label`} className={cn(big, opens, "cursor-pointer text-left")}>
               {number}
             </button>
           ) : (
@@ -140,9 +150,12 @@ export function Stat({ label, value, unit, previous, previousLabel = "the earlie
   }
   return (
     <section className={cn("ins-chart grid min-w-0 content-start gap-1", !bare && "rounded-2xl border bg-card p-4", className)} aria-labelledby={`${id}-label`} data-chart="stat" data-state={state?.kind ?? "ready"} data-testid={testId}>
-      <p id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-        {label}
-      </p>
+      <div className={cn("flex min-w-0 items-center gap-0.5", labelEnd !== undefined && "min-h-6")}>
+        <p id={`${id}-label`} className="min-w-0 text-xs font-medium break-words text-muted-foreground">
+          {label}
+        </p>
+        {labelEnd}
+      </div>
       {body}
     </section>
   );
