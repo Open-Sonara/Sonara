@@ -338,14 +338,16 @@ def test_downloads_count_what_was_recorded(db: Session, admin: User) -> None:
                               "success_rate": 66.7, "average_time": 30_000, "received_bytes": 38 * MB}  # fmt: skip
     assert coverage(ask(db, admin, ["failed"], dataset="acquisition", period=WEEK)) == {"day": (5, 7, "days")}
     reasons = ask(db, admin, ["failed", "retries"], ["failure"], dataset="acquisition", period=WEEK)
-    assert rows(reasons, "failed") == {"unavailable": 1, "transient": 0, None: 0}
+    assert rows(reasons, "failed") == {"unavailable": 1, "transient": 0}
     by_source = ask(
         db, admin, ["completed", "success_rate"], ["provider"], dataset="acquisition", period=WEEK
     )
     assert rows(by_source, "success_rate") == {"youtube": 50.0, "jamendo": 100.0}
     assert label(by_source, "provider")["jamendo"] == "Jamendo"
     quality = ask(db, admin, ["completed"], ["quality"], dataset="acquisition", period=WEEK)
-    assert rows(quality, "completed") == {"lossless": 1, "lossy": 1, None: 0}
+    assert rows(quality, "completed") == {"lossless": 1, "lossy": 1}
+    with pytest.raises(ValidationFailed):  # what failed never had a quality, so every one would be at 100 %
+        ask(db, admin, ["success_rate"], ["quality"], dataset="acquisition", period=WEEK)
 
 
 def test_one_sees_only_ones_own_downloads(db: Session) -> None:
@@ -401,7 +403,7 @@ def test_failing_steps(db: Session, admin: User) -> None:
     assert one(answer["rows"][0]) == {"steps": 8, "failed_steps": 2, "failure_rate": 25.0, "step_time": 200,
                                       "retries": 4}  # fmt: skip
     errors = ask(db, admin, ["failed_steps"], ["error"], dataset="flow_steps", period=WEEK)
-    assert rows(errors, "failed_steps") == {"timeout": 2, None: 0}
+    assert rows(errors, "failed_steps") == {"timeout": 2} and label(errors, "error") == {"timeout": "Timeout"}
     with pytest.raises(ValidationFailed):
         ask(db, admin, ["retries"], ["error"], dataset="flow_steps", period=WEEK)
 

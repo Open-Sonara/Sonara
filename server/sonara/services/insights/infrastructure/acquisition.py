@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, case, func, select
 
+from sonara.core.errors import ValidationFailed
 from sonara.models import AcquisitionLog
 from sonara.services.insights.infrastructure.cells import (
     DAY_WEEK_MONTH,
@@ -129,6 +130,16 @@ class Acquisition(Cells):
     def first_day(self, ctx: Context) -> date | None:
         at = ctx.db.scalar(select(func.min(_LOG.at)).where(_LOG.basis == "recorded"))
         return None if at is None else _local(ctx, at)
+
+    def check(self, ctx: Context, plan: Plan) -> None:
+        if "success_rate" in plan.metrics and {"codec", "quality"} & set(self.needed(plan)):
+            raise ValidationFailed(
+                {
+                    "metrics": [
+                        "the success rate isn't known by format or quality: only files that arrived have one"
+                    ]
+                }
+            )
 
     def estimate(self, ctx: Context, plan: Plan) -> int:
         return rows_in(ctx.db, _LOG.__tablename__)

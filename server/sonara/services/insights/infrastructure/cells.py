@@ -156,6 +156,9 @@ class Cells(Dataset):
                     highest = name in self.peaks
                     sums[name] = max(sums.get(name, value), value) if highest else sums.get(name, 0) + value
         rows = [Row(ids, {m: self._value(m, sums) for m in plan.metrics}) for ids, sums in groups.items()]
+        # "Not known: 0" says nothing: the downloads that worked when failures are asked for by reason, for example
+        named = [i for i, name in enumerate(plan.dimensions) if name not in DAYS]
+        rows = [r for r in rows if all(r.ids[i] is not None for i in named) or any(r.values.values())]
         rows += self._later(ctx, plan, days[1])
         coverage = [*found.coverage, *self.covered(plan, everything)]
         late = days[0] > plan.span.first

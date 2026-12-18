@@ -32,6 +32,11 @@ __all__ = ["page"]
 
 ENDED = ["requested", "completed", "failed", "skipped", "cancelled", "success_rate"]
 BY = ["completed", "failed", "success_rate", "average_time", "received_bytes", "retries"]
+ARRIVED = [
+    "completed",
+    "average_time",
+    "received_bytes",
+]  # a file that didn't arrive has no format or quality
 UPGRADES = {"field": "origin", "op": "eq", "value": "quality_upgrade"}
 
 
@@ -40,7 +45,7 @@ def page(ctx: Context, period: Period, compare: Compare | None) -> dict[str, Any
     found.add("downloads", lambda: _downloads(found))
     found.add("sources", lambda: _by(found, "provider", "module", "origin"))
     found.add("failures", lambda: _failures(found))
-    found.add("formats", lambda: _by(found, "quality", "codec", "media"))
+    found.add("formats", lambda: _formats(found))
     found.add("pending", lambda: _pending(ctx))
     found.add("upgrades", lambda: _upgrades(ctx, found))
     found.add("matching", lambda: _matching(ctx, found))
@@ -60,9 +65,14 @@ def _downloads(page: Page) -> dict[str, Any] | None:
     }
 
 
-def _by(page: Page, *dimensions: str) -> dict[str, Any] | None:
-    answers = {f"by_{d}": page.ask("acquisition", BY, [d], limit=20, other=True) for d in dimensions}
+def _by(page: Page, *dimensions: str, metrics: list[str] = BY) -> dict[str, Any] | None:
+    answers = {f"by_{d}": page.ask("acquisition", metrics, [d], limit=20, other=True) for d in dimensions}
     return answers if any(known(a) for a in answers.values()) else None
+
+
+def _formats(page: Page) -> dict[str, Any] | None:
+    kinds, files = _by(page, "media"), _by(page, "quality", "codec", metrics=ARRIVED)
+    return {**kinds, **files} if kinds and files else None
 
 
 def _failures(page: Page) -> dict[str, Any]:
@@ -71,7 +81,7 @@ def _failures(page: Page) -> dict[str, Any]:
         raise Nothing("Nothing failed in this period.")
     return {
         "by_reason": by_reason,
-        "by_provider": page.ask("acquisition", ["failed"], ["provider", "failure"]),
+        "by_provider": page.ask("acquisition", ["failed", "retries"], ["provider", "failure"]),
     }
 
 

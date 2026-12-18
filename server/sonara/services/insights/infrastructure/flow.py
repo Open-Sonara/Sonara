@@ -185,6 +185,12 @@ class FlowSteps(Cells):
             labels = {
                 ("node", n): Label(node_label(ctx, n)) for c in cells if (n := c.keys["node"]) is not None
             }
+        if "error" in keys:
+            labels |= {
+                ("error", e): Label(e.replace("_", " ").capitalize())
+                for c in cells
+                if (e := c.keys.get("error"))
+            }
         return Found(cells, labels=labels)
 
 
