@@ -1903,6 +1903,9 @@ def merge_compositions(db: Session, user: User, source: Composition, target: Com
     from sonara.services.blend import merges as blend_merges
 
     blend_merges.on_composition_merge(db, source.id, target.id)  # Phase 42: songs that stay out of Blends
+    from sonara.services.insights import merges as insights_merges
+
+    insights_merges.merged(db, "work", source.id, target.id)  # Phase 43: saved filters, dashboards, reports
     db.delete(source)
     db.flush()
     if work is not None and target.musicbrainz_work_id is None:

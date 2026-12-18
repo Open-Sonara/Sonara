@@ -180,6 +180,20 @@ class GuestsDisabled(Conflict):
     code = "guests_disabled"
 
 
+class InsightsDisabled(Conflict):
+    """Sonara Insights (Phase 43) is off for this server (``details.reason`` ``server``) or for this person
+    (``person``). Plays are still recorded; Statistics, Rewind and Time Machine go on."""
+
+    code = "insights_disabled"
+
+
+class QueryTooHeavy(SonaraError):
+    """Counting this takes longer than the server allows for one request. ``details.can_queue``: the same query can
+    run as a job (``POST /insights/query`` with ``background``)."""
+
+    status_code, code = 422, "query_too_heavy"
+
+
 class SetupAlreadyCompleted(SonaraError):
     status_code, code = 409, "setup_already_completed"
 
