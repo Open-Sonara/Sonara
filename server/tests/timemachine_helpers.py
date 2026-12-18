@@ -210,6 +210,8 @@ class Play:
     delivered: dict[str, Any] | None = None
     wall_ms: int | None = None
     covered_ms: int | None = None
+    start_position_ms: int | None = None
+    detail: dict[str, Any] | None = None
     event_id: str | None = None  # client_event_id (made up when not given)
     continued_by: str | None = None  # the event_id it went on as
     duration_ms: int | None = None  # the track's length as the event knows it (default: 200 s with a track)
@@ -259,6 +261,7 @@ def seed_events(db: Session, user: User, plays: Iterable[Play]) -> list[uuid.UUI
             "album_snapshot": p.album, "external_recording_id": ext_id, "device_id": p.device_id, "client": p.client,
             "context_type": p.context_type, "source_kind": p.source_kind, "delivered": p.delivered,
             "wall_ms": p.wall_ms, "covered_ms": p.covered_ms, "continued_by": p.continued_by,
+            "start_position_ms": p.start_position_ms, "detail": p.detail,
         })  # fmt: skip
     for start in range(0, len(rows), 1000):
         db.execute(insert(ListeningEvent), rows[start : start + 1000])

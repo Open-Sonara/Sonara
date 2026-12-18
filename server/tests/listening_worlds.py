@@ -135,8 +135,11 @@ class Counted:
 
     def counts(self) -> dict[str, int]:
         p = self.play
-        covered = p.covered_ms is not None and self.length > 0 and not self.continued
-        heard = min(p.covered_ms or 0, self.length) if covered else 0
+        covered = p.covered_ms is not None and self.length > 0
+        # a part that went on from further back heard that much of the part before it again
+        left_at = ((p.detail or {}).get("before") or {}).get("end_position_ms")
+        again = max(left_at - p.start_position_ms, 0) if None not in (left_at, p.start_position_ms) else 0
+        heard = max(min(p.covered_ms or 0, self.length) - again, 0) if covered else 0
         guessed = self.unknown and self.is_play
         return {
             "events": 1, "plays": int(self.is_play), "listened_ms": p.played_ms or 0,
@@ -301,7 +304,9 @@ def world(db: Session, seed: int, events: int = 420) -> World:
                                  continued_by=f"went-on-{seed}-{n}")))  # fmt: skip
         plays.append(native(Play(at + timedelta(minutes=2), track, played_ms=then_ms, counted=then_ms >= 30_000,
                                  skipped=then_ms < 30_000, completed=then_ms >= 0.9 * LENGTH,
-                                 event_id=f"went-on-{seed}-{n}")))  # fmt: skip
+                                 event_id=f"went-on-{seed}-{n}", start_position_ms=rng.choice((None, first_ms - 3_000)),
+                                 detail={"before": {"covered_ms": first_ms, **({"end_position_ms": first_ms}
+                                                                              if rng.random() < 0.8 else {})}})))  # fmt: skip
     return World(user, tz, _seeded(db, user, tz, plays), rng, draw, sources, tracks)
 
 
