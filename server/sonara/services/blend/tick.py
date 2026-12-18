@@ -211,8 +211,10 @@ def _expire_invitations(db: Session, now: datetime) -> int:
 
 @step("guests.expire", order=40, always=True)
 def _expire_guests(db: Session, now: datetime) -> int:
-    """End guests whose access has run out or was taken back: their name, entries and votes are deleted. Also while Blend is
-    off: they were told the day."""
+    """End guests whose access has run out or was taken back, the one way a guest's part ends (``guests.end``): their
+    name, entries and votes are deleted. Also while Blend is off: they were told the day."""
+    from sonara.services.blend import guests
+
     found = db.execute(
         select(BlendMember.blend_id, BlendMember.id)
         .join(BlendGuest, BlendGuest.member_id == BlendMember.id)
@@ -229,10 +231,7 @@ def _expire_guests(db: Session, now: datetime) -> int:
         member = db.get(BlendMember, member_id, populate_existing=True)
         if member is None or member.status != "active":
             continue
-        members.erase(db, blend, member, now=now)
-        signals.send(db, blend, "member_left", member_id=member.id, participants=members.count(db, blend))
-        service.mark_dirty(db, [blend.id], "leave", now=now)
-        members.clean_up_later(db, blend, member)
+        guests.end(db, blend, member, now=now)
         touched += 1
     return touched
 

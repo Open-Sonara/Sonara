@@ -230,20 +230,23 @@ def revoke(db: Session, blend: Blend, member: BlendMember, *, actor: User | None
         _end(db, blend, member, "removed", actor=actor)
 
 
-def end(db: Session, blend: Blend, member: BlendMember, *, refresh: bool = True) -> None:
+def end(
+    db: Session, blend: Blend, member: BlendMember, *, refresh: bool = True, now: datetime | None = None
+) -> None:
     """End a guest's part the way it ends when they leave (the Blend's row is locked): everything they entered, voted and
-    rated goes (``members.erase``), and ``member_left`` lets what was made of it go too. For the Vault: a Blend that goes
-    into the recycle bin, and guests a restore brought back. ``refresh`` False: the caller plans the next playlist itself
-    (a restore), or there won't be one (a Blend that is being deleted); no clean-up job is queued either, as no job from
-    before is still at work."""
+    rated goes (``members.erase``), and ``member_left`` lets what was made of it go too. For ``blend.tick`` when a guest's
+    time is over or their access was taken back, and for the Vault: a Blend that goes into the recycle bin, and guests a
+    restore brought back. ``refresh`` False: the caller plans the next playlist itself (a restore), or there won't be one
+    (a Blend that is being deleted); no clean-up job is queued either, as no job from before is still at work."""
     if member.kind != "guest":
         raise ValueError("only a guest's part is ended here")
     if member.status == "active":
-        _end(db, blend, member, "left", refresh=refresh)
+        _end(db, blend, member, "left", refresh=refresh, now=now)
 
 
 def _end(
-    db: Session, blend: Blend, member: BlendMember, status: str, *, actor: User | None = None, refresh: bool = True
+    db: Session, blend: Blend, member: BlendMember, status: str, *, actor: User | None = None, refresh: bool = True,
+    now: datetime | None = None,
 ) -> None:  # fmt: skip
     row = db.get(BlendGuest, member.id)
     said = select(BlendFeedback.id).where(BlendFeedback.member_id == member.id).limit(1)
@@ -251,14 +254,14 @@ def _end(
         # for a guest without a name always: otherwise it would tell whether they had entered or rated anything
         feedback.hidden(member) or (row is not None and not stored(row).empty) or db.scalar(said) is not None
     )
-    members.erase(db, blend, member, status=status)
+    members.erase(db, blend, member, status=status, now=now)
     signals.send(
         db, blend, "member_removed" if status == "removed" else "member_left",
         actor_id=actor.id if actor is not None else None, member_id=member.id,
         participants=members.count(db, blend),
     )  # fmt: skip
     if counted and refresh:
-        service.mark_dirty(db, [blend.id], "leave")
+        service.mark_dirty(db, [blend.id], "leave", now=now)
     if refresh:  # the Vault's ways: nothing that ran before a restore, or for a Blend being deleted, runs on
         members.clean_up_later(db, blend, member)
 
