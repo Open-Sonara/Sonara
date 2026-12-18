@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
@@ -24,8 +25,10 @@ from sonara.models import (
 )
 from sonara.services.insights import achievements, merges, notify, outside, scope, signals
 from sonara.services.timemachine import preferences as timemachine_preferences
+from tests.helpers import complete_setup, login
 from tests.insights_helpers import (
     NOW,
+    PASSWORD,
     Listen,
     Signals,
     days,
@@ -610,3 +613,64 @@ def _label() -> Any:
     from sonara.services.insights.query.datasets import Label
 
     return Label("Name", detail="Somebody")
+
+
+# --- in the API ------------------------------------------------------------------------------------------------------
+
+
+def test_the_list_in_the_api(db: Session, client: TestClient, app: Any) -> None:
+    complete_setup(client)
+    ana = make_user(db, "ana")
+    make_user(db, "ben")
+    url = "/api/v1/insights/achievements"
+    api, other = (login(TestClient(app), name, PASSWORD) for name in ("ana", "ben"))
+    empty = api.get(url).json()
+    assert (
+        empty["enabled"]
+        and not empty["ready"]
+        and empty["items"] == []
+        and empty["note"] == achievements.DIFFERENCE
+    )
+
+    _ninety_nine(db, ana)
+    check(db, ana)
+    listen(db, ana, Listen(song(db, "Last"), NOW - timedelta(hours=2)))
+    check(db, ana)
+    body = api.get(url).json()
+    assert body["ready"] and body["unseen"] == len([i for i in body["items"] if not i["seen"]]) > 0
+    plays = next(i for i in body["items"] if i["key"] == "plays_100")
+    assert (plays["title"], plays["reached_on"], plays["basis"], plays["outside"]) == (
+        "100 plays",
+        "2026-03-18",
+        "native",
+        True,
+    )
+    assert plays["drill"] == {"dataset": "history_days", "period": {"from": "2026-03-18", "to": "2026-03-18"}}
+    behind = api.post("/api/v1/insights/items", json=plays["drill"])
+    assert behind.status_code == 200 and behind.json()["items"]
+    assert [f["count"] for f in body["families"] if f["key"] == "plays"] == [1]
+    assert other.get(url).json()["items"] == []
+
+    first = api.get(f"{url}?limit=1").json()
+    rest = (
+        api.get(f"{url}?limit=100&cursor={first['next_cursor']}").json()["items"]
+        if first["next_cursor"]
+        else []
+    )
+    assert [i["id"] for i in (*first["items"], *rest)] == [i["id"] for i in body["items"]]
+    assert [i["key"] for i in api.get(f"{url}?family=plays").json()["items"]] == ["plays_100"]
+    assert api.get(f"{url}?family=nope").status_code == 422 and api.get(f"{url}?cursor=x").status_code == 400
+
+    assert other.post(f"{url}/seen", json={"ids": [plays["id"]]}).json() == {"marked": 0, "unseen": 0}
+    assert api.post(f"{url}/seen", json={"ids": [plays["id"]]}).json()["marked"] == 1
+    assert api.post(f"{url}/seen", json={}).json()["unseen"] == 0
+    card = {"card": {"kind": "achievement", "subject_id": plays["id"]}}
+    assert (
+        api.post("/api/v1/insights/cards/preview", json=card).json()["content"]["lead"]["title"]
+        == "100 plays"
+    )
+    assert other.post("/api/v1/insights/cards/preview", json=card).json()["reason"] == "gone"
+
+    set_preferences(db, ana, achievements=False)
+    off = api.get(url).json()
+    assert not off["enabled"] and off["items"] == [] and off["unseen"] == 0

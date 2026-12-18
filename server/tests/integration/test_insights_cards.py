@@ -4,11 +4,14 @@ isn't said, designs, pictures, kept cards and the workflow action's ``make``."""
 from __future__ import annotations
 
 import io
+import json
 import uuid
 from datetime import timedelta
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -18,9 +21,12 @@ from sonara.core.timeutil import utcnow
 from sonara.models import Album, Artwork, InsightsCard, Notification, User
 from sonara.services.insights import card_content, cards, outside
 from sonara.services.insights.card_content import Built, CardAsk
+from tests.helpers import complete_setup, login
 from tests.insights_helpers import (
+    PASSWORD,
     Library,
     Listen,
+    days,
     forget_rollups,
     imported,
     listen,
@@ -29,6 +35,7 @@ from tests.insights_helpers import (
     rebuild_now,
     set_preferences,
     small_library,
+    song,
 )
 from tests.insights_sharing_helpers import NOW, at, world
 
@@ -453,3 +460,117 @@ def test_preferences_turn_it_off(db: Session) -> None:
 
     allow(db)
     assert outside.why_not(db, w.ana) == "person" and outside.why_not(db, w.twin) is None
+
+
+# --- in the API ------------------------------------------------------------------------------------------------------
+
+URL = "/api/v1/insights/cards"
+
+
+def test_chosen_drawn_kept_and_deleted(db: Session, client: TestClient, app: Any) -> None:
+    complete_setup(client)
+    world(db)
+    api = login(TestClient(app), "ana", PASSWORD)
+    choices = api.get(f"{URL}/options").json()
+    assert [k["key"] for k in choices["kinds"]] == list(card_content.KINDS)
+    assert {k["key"] for k in choices["kinds"] if not k["outside"]} == {"blend"}
+    assert [d["ref"] for d in choices["designs"] if d["is_default"]] == ["ink"]
+
+    asked = {
+        "card": {"kind": "top_artists", "period": {"from": "2026-01-01", "to": "2026-03-31"}},
+        "design": "daylight",
+    }
+    seen = api.post(f"{URL}/preview", json=asked).json()
+    assert [(e["title"], e["value"]) for e in seen["content"]["entries"]] == [
+        ("Alpha", "31 plays"), ("Beta", "20 plays"), ("Gamma", "10 plays")]  # fmt: skip
+    assert (
+        seen["basis"]["plays"] == 61 and seen["reason"] is None and "The artists you hide." in seen["hidden"]
+    )
+    assert (seen["first_day"], seen["notes"], seen["changed"]) == ("2026-01-01", [], [])
+    drawn = api.client.post(f"{URL}/picture?image=svg", json=asked, headers=api._headers())
+    assert drawn.status_code == 200 and drawn.headers["content-type"].startswith("image/svg+xml")
+    assert "private" in drawn.headers["cache-control"] and "x-insights-notes" not in drawn.headers
+
+    made = api.post(URL, json={**asked, "title": "My spring"})
+    assert made.status_code == 201, made.text
+    card = made.json()
+    assert card["title"] == "My spring" and card["origin"] == "user" and card["content"] == seen["content"]
+    assert api.get(f"{URL}/{card['id']}").json() == card
+    assert [c["id"] for c in api.get(URL).json()["items"]] == [card["id"]]
+    assert api.get(f"{URL}/{card['id']}.png").content[:4] == b"\x89PNG"
+    stranger = login(TestClient(app), "twin", PASSWORD)
+    for path in (f"{URL}/{card['id']}", f"{URL}/{card['id']}.svg"):
+        assert stranger.get(path).status_code == 404
+    assert stranger.delete(f"{URL}/{card['id']}").status_code == 404
+    assert api.delete(f"{URL}/{card['id']}").status_code == 204 and api.get(URL).json()["items"] == []
+
+
+def test_what_a_card_cannot_say_in_the_api(db: Session, client: TestClient, app: Any) -> None:
+    complete_setup(client)
+    make_user(db, "new")
+    api = login(TestClient(app), "new", PASSWORD)
+    nothing = api.post(f"{URL}/preview", json={"card": {"kind": "top_tracks"}}).json()
+    assert nothing["content"] is None and nothing["reason"] == "no_plays" and nothing["message"]
+    for path in (f"{URL}/picture", URL):
+        refused = api.post(path, json={"card": {"kind": "top_tracks"}})
+        assert refused.status_code == 409 and refused.json()["error"]["details"] == {
+            "reason": "empty",
+            "code": "no_plays",
+        }
+    for wrong in (
+        {"kind": "nope"},
+        {"kind": "top_tracks", "limit": 50},
+        {"kind": "blend"},
+        {"kind": "genres", "user_id": "x"},
+    ):
+        assert api.post(f"{URL}/preview", json={"card": wrong}).status_code == 422
+
+
+def test_designs_in_the_api(db: Session, client: TestClient, app: Any) -> None:
+    complete_setup(client)
+    make_user(db, "ana")
+    api = login(TestClient(app), "ana", PASSWORD)
+    colors = {"background": ["#ffffff"], "text": "#eeeeee", "accent": "#222222"}
+    refused = api.post(f"{URL}/designs", json={"name": "Pale", "design": {"colors": colors}})
+    assert refused.status_code == 422 and "design.colors.text" in refused.json()["error"]["details"]["fields"]
+    moved = api.post(
+        f"{URL}/preview", json={"card": {"kind": "top_tracks"}, "design": {"colors": colors}}
+    ).json()
+    assert moved["changed"] == [
+        "colors.text"
+    ]  # while somebody is still choosing, the nearest that can be read
+    made = api.post(f"{URL}/designs", json={"name": "Mine", "design": {"colors": moved["design"]["colors"]}})
+    assert made.status_code == 201, made.text
+    ref = made.json()["ref"]
+    assert api.put(f"{URL}/designs/default", json={"design_id": ref}).json()["items"][-1]["is_default"]
+    assert api.patch(f"{URL}/designs/{ref}", json={"name": "Still mine"}).json()["name"] == "Still mine"
+    file = api.get(f"{URL}/designs/{ref}/file").json()
+    copy = api.post(f"{URL}/designs", json={"file": file, "name": "A copy"}).json()
+    assert copy["design"] == made.json()["design"] and copy["name"] == "A copy" and copy["ref"] != ref
+    assert api.post(f"{URL}/designs", json={"name": "Nothing"}).status_code == 422
+    assert api.delete(f"{URL}/designs/{ref}").status_code == 204
+    assert [d["ref"] for d in api.get(f"{URL}/designs").json()["items"] if d["own"]] == [copy["ref"]]
+
+
+def test_names_nothing_can_draw_are_said(db: Session, client: TestClient, app: Any) -> None:
+    complete_setup(client)
+    ana = make_user(db, "ana")
+    odd = song(db, "\U00013000\U00013001 live", artist="Somebody")  # hieroglyphs: no font here has them
+    days(db, ana, {utcnow().date() - timedelta(days=3): 3}, track=odd)
+    api = login(TestClient(app), "ana", PASSWORD)
+    asked = {"card": {"kind": "favorite_track", "period": {"preset": "last_30"}}}
+    (note,) = api.post(f"{URL}/preview", json=asked).json()["notes"]
+    drawn = api.client.post(f"{URL}/picture", json=asked, headers=api._headers())
+    assert json.loads(unquote(drawn.headers["x-insights-notes"])) == [note]
+
+
+def test_the_answers_are_the_renderers_own() -> None:
+    """The models of the API name exactly the fields the renderer reads: a new one must be named in both."""
+    from sonara.schemas import insights_sharing as api
+    from sonara.services.insights.render import cards as drawing
+    from sonara.services.insights.render.spec import ChartSpec, Series
+
+    for ours, theirs in ((api.ChartOut, ChartSpec), (api.ChartSeriesOut, Series), (api.CardFactOut, drawing.Fact),
+                         (api.CardEntryOut, drawing.Entry), (api.CardContentOut, drawing.CardContent),
+                         (api.CardDesignOut, drawing.CardDesign), (api.CardColorsOut, drawing.CardColors)):  # fmt: skip
+        assert set(ours.model_fields) == set(theirs.model_fields), ours.__name__

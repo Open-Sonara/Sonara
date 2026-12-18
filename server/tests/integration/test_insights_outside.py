@@ -3,19 +3,33 @@ plays had never been. A twin who never played them is the yardstick."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from sonara.core.errors import Forbidden, ValidationFailed
+from sonara.core.timeutil import utcnow
 from sonara.models import Track
-from sonara.services import statistics
-from sonara.services.insights import outside, scope
-from tests.insights_helpers import forget_rollups, make_user, private_session, rebuild_now
-from tests.insights_sharing_helpers import NOW, World, at, hide, world
+from sonara.services import now_playing, statistics
+from sonara.services.insights import outside, profile, scope
+from tests.helpers import complete_setup, login
+from tests.insights_helpers import (
+    PASSWORD,
+    Listen,
+    forget_rollups,
+    listen,
+    make_user,
+    private_session,
+    rebuild_now,
+    set_settings,
+)
+from tests.insights_sharing_helpers import NOW, World, allow, at, hide, world
 
 pytestmark = pytest.mark.integration
 
@@ -171,3 +185,273 @@ def test_nobody_without_a_history(db: Session) -> None:
     quiet = make_user(db, "quiet")
     found = seen(db, quiet)
     assert found["totals"]["plays"] == 0 and found["tracks"] == [] and found["days"] == {}
+
+
+# --- the public page (``profile.py``, ``GET /public/users/{handle}/statistics``) --------------------------------------
+
+
+QUARTER = {"from": "2026-01-01", "to": "2026-03-31"}
+EVERYTHING = {key: {"on": True} for key in profile.STATISTICS}
+
+
+def publish(db: Session, user: Any, visibility: Any = "public", **config: Any) -> None:
+    shown = profile.read_config({"period": QUARTER, "statistics": EVERYTHING, **config})
+    profile.update(db, user, visibility=visibility, config=shown)
+    db.commit()
+
+
+def page(db: Session, user: Any, now: Any = NOW) -> dict[str, Any] | None:
+    config = profile.at_handle(db, user)
+    return profile.page(db, user, config, now=now) if config is not None else None
+
+
+def test_the_public_page_is_like_the_twins(db: Session) -> None:
+    w = world(db)
+    allow(db)
+    for user in (w.ana, w.twin):
+        publish(db, user)
+    theirs, twins = page(db, w.ana), page(db, w.twin)
+    assert theirs is not None and json.dumps(theirs, sort_keys=True) == json.dumps(twins, sort_keys=True)
+    shown = {s["key"]: s for s in theirs["statistics"]}
+    assert list(shown) == list(profile.STATISTICS)
+    assert shown["listening_time"]["content"]["number"]["value"] == "3 h 3 min"  # 61 times 3 minutes
+    assert shown["listening_time"]["content"]["facts"][0]["value"] == "61"
+    assert shown["listening_time"]["through"] == "2026-03-17"
+    assert [(e["title"], e["value"]) for e in shown["top_artists"]["content"]["entries"]] == [
+        ("Alpha", "31 plays"), ("Beta", "20 plays"), ("Gamma", "10 plays")]  # fmt: skip
+    assert theirs["name"] is None and "Secret" not in json.dumps(theirs)
+
+
+def test_nothing_says_something_was_hidden(db: Session) -> None:
+    """The person reads in their preview what is left out; visitors read nothing of the kind."""
+    w = world(db)
+    allow(db)
+    publish(db, w.ana, include_imported=False)
+    words = ("hidden", "hide", "private", "left out", "explicit", "imported", "not visible")
+    assert not [word for word in words if word in json.dumps(page(db, w.ana)).lower()]
+    config = profile.config_of(profile.get(db, w.ana))
+    assert profile.preview(db, w.ana, config, now=NOW)["left_out"] == [
+        "What you played in private sessions.", "Recordings that aren't in the library.", "The artists you hide.",
+        "Explicit tracks.", "What you started from playlists you hide.", "Imported history.",
+    ]  # fmt: skip
+
+
+def test_too_little_is_not_shown(db: Session) -> None:
+    """Below 20 plays, and for shares of less than 28 days, visitors read only that there isn't enough."""
+    w = world(db)
+    allow(db)
+    few = {"from": "2026-03-01", "to": "2026-03-17"}  # 11 plays
+    short = {"from": "2026-01-05", "to": "2026-01-31"}  # 27 plays in 27 days
+    publish(db, w.ana, statistics={
+        "top_artists": {"on": True, "period": few}, "listening_time": {"on": True, "period": few},
+        "genres": {"on": True, "period": short}, "heatmap": {"on": True, "period": short},
+        "favorite_track": {"on": True, "period": short},
+    })  # fmt: skip
+    shown = {s["key"]: s for s in (page(db, w.ana) or {})["statistics"]}
+    for key in ("top_artists", "listening_time", "genres", "heatmap"):
+        assert shown[key]["content"] is None and shown[key]["message"] == profile.NOT_YET, key
+        assert shown[key]["pictures"] == {} and shown[key]["through"] is None
+    assert shown["favorite_track"]["content"]["lead"]["title"] == "Alpha 1"
+    config = profile.config_of(profile.get(db, w.ana))
+    said = {s["key"]: s["message"] for s in profile.preview(db, w.ana, config, now=NOW)["statistics"]}
+    assert (
+        "20 plays" in said["top_artists"] and "28 days" in said["heatmap"] and said["favorite_track"] is None
+    )
+
+
+def test_delay(db: Session) -> None:
+    """March 17 has a play: it is there with a delay of one day, not with two, and each statistic has its own."""
+    w = world(db)
+    allow(db)
+    publish(db, w.ana, delay_days=2, statistics={
+        "listening_time": {"on": True}, "top_tracks": {"on": True, "delay_days": 1, "limit": 10},
+    })  # fmt: skip
+    time, tracks = (page(db, w.ana) or {})["statistics"]
+    assert time["content"]["facts"][0]["value"] == "60" and time["through"] == "2026-03-16"
+    assert "Alpha 2" in [e["title"] for e in tracks["content"]["entries"]]
+    with pytest.raises(ValidationFailed):
+        profile.read_config({"delay_days": -1})
+
+
+def test_changes_once_a_day(db: Session) -> None:
+    w = world(db)
+    allow(db)
+    publish(db, w.ana, statistics={"listening_time": {"on": True}})
+
+    def number(now: Any) -> str:
+        return str((page(db, w.ana, now) or {})["statistics"][0]["content"]["facts"][0]["value"])
+
+    morning = number(at(3, 18, 8))
+    listen(db, w.ana, *(Listen(w.lib["Beta 1"], at(3, 18, 9, n)) for n in range(5)))
+    assert number(at(3, 18, 23)) == morning == "61"
+    rebuild_now(db, w.ana, now=at(3, 19, 1))
+    assert number(at(3, 19, 2)) == "66"
+
+
+@pytest.mark.parametrize("what", ["artist", "playlist", "explicit", "session", "restrictions", "imported"])
+def test_caches_follow_privacy(db: Session, what: str) -> None:
+    """The page was just counted and is in the cache; the next request after a change has the new numbers."""
+    w = world(db, hiding=False)
+    allow(db)
+    row = now_playing.profile(db, w.ana.id)
+    row.hide_explicit = False
+    db.commit()
+    publish(db, w.ana, statistics={"listening_time": {"on": True}})
+
+    def number() -> int:
+        return int((page(db, w.ana) or {})["statistics"][0]["content"]["facts"][0]["value"])
+
+    # 61, then 46 of the hidden artist, 4 explicit and 2 from the playlist (not what was private, imported or unknown)
+    assert number() == 61 + 46 + 4 + 2
+    if what == "artist":
+        row.hidden_artist_ids = [w.secret["own"].artist_links[0].artist_id]
+    elif what == "playlist":
+        row.hidden_playlist_ids = [w.playlist.id]
+    elif what == "explicit":
+        row.hide_explicit = True
+    elif what == "session":
+        private_session(db, w.ana, at(3, 10), at(3, 10, 23))
+    elif what == "restrictions":
+        w.ana.restrictions = {"hide_explicit": True}
+    else:
+        publish(db, w.ana, statistics={"listening_time": {"on": True}}, include_imported=True)
+    db.commit()
+    left = {"artist": -46, "playlist": -2, "explicit": -4, "session": -1, "restrictions": -4, "imported": 1}
+    assert number() == 113 + left[what]
+
+
+def test_unlisted_is_only_behind_a_link(db: Session, client: TestClient) -> None:
+    w = world(db)
+    allow(db)
+    now_playing.profile(db, w.ana.id).handle = "ana-listens"
+    url = "/api/v1/public/users/ana-listens/statistics"
+    missing = client.get("/api/v1/public/users/nobody-here/statistics")
+    for visibility in ("private", "unlisted"):
+        publish(db, w.ana, visibility)
+        answer = client.get(url)
+        assert (
+            answer.status_code == 404
+            and answer.json()["error"]["message"] == missing.json()["error"]["message"]
+        )
+    publish(db, w.ana, "public")
+    answer = client.get(url)
+    assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+    body = answer.json()
+    assert body["plays"] is None and body["top_tracks"] is None  # the old switch is off
+    assert [s["key"] for s in body["insights"]["statistics"]] == list(profile.STATISTICS)
+    set_settings(db, public_sharing=False)
+    assert client.get(url).status_code == 404
+
+
+def test_only_what_is_on(db: Session) -> None:
+    w = world(db)
+    allow(db)
+    assert page(db, w.ana) is None  # nothing was ever said
+    publish(db, w.ana, statistics={"top_tracks": {"on": False}, "genres": {}})
+    assert page(db, w.ana) is None
+    publish(db, w.ana, statistics={"top_tracks": {"on": True}, "genres": {"on": False}}, show_name=True)
+    shown = page(db, w.ana)
+    assert shown is not None and [s["key"] for s in shown["statistics"]] == ["top_tracks"]
+    assert shown["name"] == w.ana.display_name
+
+
+def test_a_profile_needs_the_server_to_allow_it(db: Session) -> None:
+    w = world(db)
+    config = profile.read_config({"statistics": EVERYTHING})
+    with pytest.raises(Forbidden) as refused:
+        profile.update(db, w.ana, visibility="public", config=config)
+    assert refused.value.details == {"reason": "public_sharing"}
+    profile.update(db, w.ana, visibility="private", config=config)  # choosing is fine
+    found = profile.get_out(db, w.ana)
+    assert not found["available"] and "administrator" in found["reason"] and found["visibility"] == "private"
+    for wrong in ({"statistics": {"blend": {"on": True}}}, {"period": {"spec": "era:1"}}, {"show_mail": True},
+                  {"statistics": {"genres": {"on": True, "period": {"preset": "nope"}}}}):  # fmt: skip
+        with pytest.raises(ValidationFailed):
+            profile.read_config(wrong)
+
+
+# --- what was public before Insights ----------------------------------------------------------------------------------
+
+
+def _recent(db: Session, user: Any, w: World, now: Any) -> None:
+    """This month by the real clock: three plays of a song, two of the hidden artist's, one in a private session."""
+    listen(db, user, *(Listen(w.lib["Alpha 1"], now - timedelta(days=n)) for n in (2, 3, 4)),
+           *(Listen(w.secret["own"], now - timedelta(days=n, hours=1)) for n in (2, 3)),
+           Listen(w.lib["Beta 1"], now - timedelta(days=5)))  # fmt: skip
+    private_session(db, user, now - timedelta(days=5, hours=1), now - timedelta(days=5) + timedelta(hours=1))
+
+
+def test_existing_statistics_route(db: Session, client: TestClient) -> None:
+    """Its totals counted what its lists left out: the difference was the hidden artist."""
+    w = world(db, plays=False)
+    now = utcnow()
+    _recent(db, w.ana, w, now)
+    row = now_playing.profile(db, w.ana.id)
+    row.handle, row.statistics, row.history = "ana-listens", True, True
+    db.commit()
+    body = client.get("/api/v1/public/users/ana-listens/statistics").json()
+    assert (body["range"], body["plays"], body["minutes"], body["tracks"], body["artists"]) == (
+        "30d",
+        3,
+        9,
+        1,
+        1,
+    )
+    assert [a["name"] for a in body["top_artists"]] == ["Alpha"] and len(body["top_tracks"]) == 1
+    assert body["insights"] is None
+    played = client.get("/api/v1/public/users/ana-listens/recently-played").json()["items"]
+    assert [p["track"]["title"] for p in played] == [
+        "Alpha 1"
+    ] * 3  # not what was played in the private session
+    row.hidden_artist_ids = []
+    db.commit()
+    assert client.get("/api/v1/public/users/ana-listens/statistics").json()["plays"] == 5
+
+
+def test_a_public_page_alone_shows_nothing_else(db: Session, client: TestClient) -> None:
+    """Turning the Insights profile on opens neither Now Playing nor the history."""
+    w = world(db)
+    allow(db)
+    now_playing.profile(db, w.ana.id).handle = "ana-listens"
+    publish(db, w.ana)
+    base = "/api/v1/public/users/ana-listens"
+    assert client.get(f"{base}/statistics").status_code == 200
+    assert client.get(f"{base}/recently-played").status_code == 404
+    current = client.get(f"{base}/now-playing").json()
+    assert not current.get("track") and not current.get("playing")
+
+
+# --- in the API ------------------------------------------------------------------------------------------------------
+
+
+def test_choosing_what_is_public(db: Session, client: TestClient, app: Any) -> None:
+    complete_setup(client)
+    world(db)
+    allow(db)
+    api = login(TestClient(app), "ana", PASSWORD)
+    url = "/api/v1/insights/profile"
+    first = api.get(url).json()
+    assert first["visibility"] == "private" and first["available"] and first["config"]["delay_days"] == 1
+    assert [s["key"] for s in first["statistics"]] == list(profile.STATISTICS)
+    config = {
+        "period": QUARTER,
+        "statistics": {"top_tracks": {"on": True, "limit": 3}, "genres": {"on": True}},
+    }
+    before = api.post(f"{url}/preview", json=config).json()
+    assert [e["title"] for e in before["statistics"][0]["content"]["entries"]] == [
+        "Alpha 1",
+        "Beta 1",
+        "Gamma 1",
+    ]
+    assert before["problems"] == [] and before["left_out"]
+    assert api.get(url).json() == first  # looking changed nothing
+    saved = api.put(url, json={"visibility": "unlisted", "config": config})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["config"]["statistics"]["top_tracks"] == {
+        "on": True, "period": None, "delay_days": None, "limit": 3}  # fmt: skip
+    again = api.put(url, json={"visibility": "unlisted", "config": saved.json()["config"]})
+    assert again.json() == saved.json()  # what is read can be sent back
+    assert api.get(url).json() == saved.json()
+    for wrong in ({"visibility": "everybody", "config": {}}, {"visibility": "public"},
+                  {"visibility": "public", "config": {"statistics": {"genres": {"limit": 99}}}}):  # fmt: skip
+        assert api.put(url, json=wrong).status_code == 422
