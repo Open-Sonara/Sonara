@@ -19,6 +19,10 @@ playlist with ``refresh_hours`` refreshes on that period instead of whenever the
 between; opening it doesn't refresh it early); Watch's ``watch.radar`` pass refreshes the generated ones, the
 scheduled refresh the others. Release Radar's rules come from its Watch settings, so they aren't edited here. A
 ``snapshot`` playlist is a dated copy of one (the Radar archive).
+
+Phase 43 (Sonara Insights): a smart playlist may hold a ``question`` instead of rules, when no rules say the same
+(``services/insights/playlists.py``). It is asked again once a day, in Insights' own order; it has no rules to edit. The order
+``plays_in_period`` sorts by the plays in the first period the rules name (without one: of all time).
 """
 
 from __future__ import annotations
@@ -34,18 +38,21 @@ from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Conflict, Forbidden, NotFound, SonaraError, ValidationFailed
+from sonara.core.errors import Conflict, Forbidden, NotFound, QueryTooHeavy, SonaraError, ValidationFailed
 from sonara.core.ids import uuid7
 from sonara.core.ordering import keys_after
 from sonara.core.timeutil import utcnow
 from sonara.db.session import get_sessionmaker
 from sonara.models import Genre, Mood, Playlist, PlaylistEntry, SmartPlaylist, Track, User
 from sonara.services import playlists as playlist_service
+from sonara.services.discovery import listening_rules
 from sonara.services.discovery import rules as rule_engine
 
 logger = logging.getLogger(__name__)
 MAX_TRACKS = 5000
 SCHEDULED_REFRESH = timedelta(hours=6)
+QUESTION_HOURS = 24  # how often a playlist that holds a question of Insights asks it again
+COUNTING = "This playlist is being counted in the background. It is filled within a few minutes."
 
 
 @dataclass(slots=True)
@@ -57,6 +64,7 @@ class Config:
     limit_minutes: int | None
     distinct: bool = False  # Phase 37: one entry per recording (MusicBrainz recording or ISRC)
     generator: str | None = None  # Phase 37: the Watch generator that shapes the list (``generated.shape``)
+    question: dict[str, Any] | None = None  # Phase 43: what Insights is asked, instead of the rules
 
 
 def validate_config(db: Session, *, rules: Any, sort: str, sort_direction: str, limit_tracks: int | None,
@@ -80,10 +88,15 @@ class Evaluation:
     duration_ms: int
 
 
-def evaluate(db: Session, owner_id: uuid.UUID, config: Config, seed: int) -> Evaluation:
+def evaluate(
+    db: Session, owner_id: uuid.UUID, config: Config, seed: int, *, background: bool = False
+) -> Evaluation:
     from sonara.services.versions import prefs as version_prefs
 
-    condition = rule_engine.compile_rules(db, config.rules, owner_id)
+    if config.question is not None:
+        return _asked(db, owner_id, config, background=background)
+    reads = listening_rules.Reads(db, owner_id)
+    condition = rule_engine.compile_rules(db, config.rules, owner_id, reads)
     base = select(Track.id, Track.duration_ms).where(Track.available.is_(True), condition)
     prefs = version_prefs.load(db, owner_id)
     versions_ruled = rule_engine.mentions(config.rules, "version_type")
@@ -95,11 +108,25 @@ def evaluate(db: Session, owner_id: uuid.UUID, config: Config, seed: int) -> Eva
     matched = int(db.scalar(select(func.count()).select_from(base.subquery())) or 0)
     cap = min(config.limit_tracks or MAX_TRACKS, MAX_TRACKS)
     prefer = not versions_ruled and prefs.mode in ("prefer_types", "prefer_original")
-    ordered = base.order_by(*rule_engine.sort_columns(config.sort, config.sort_direction, owner_id, seed))
+    by_plays = config.sort == "plays_in_period"
+    sort = "title" if by_plays else config.sort
+    ordered = base.order_by(
+        *rule_engine.sort_columns(sort, "asc" if by_plays else config.sort_direction, owner_id, seed)
+    )
     # With a preference (or one copy per recording, or a generator's shaping), some recordings may give way: read
     # further than the cap.
     further = prefer or config.distinct or config.generator is not None
-    rows = db.execute(ordered.limit(MAX_TRACKS if further else cap)).all()
+    if (
+        by_plays
+    ):  # the plays were counted here, not in the database; equal ones stay in the order of their titles
+        rank = reads.ranking(listening_rules.period_of(config.rules))
+        turn = 1 if config.sort_direction == "asc" else -1
+        rows = sorted(
+            db.execute(ordered).all(), key=lambda row: tuple(turn * n for n in rank.get(row[0], (0, 0)))
+        )
+        rows = rows[: MAX_TRACKS if further else cap]
+    else:
+        rows = list(db.execute(ordered.limit(MAX_TRACKS if further else cap)).all())
     durations = {track_id: duration or 0 for track_id, duration in rows}
     order = [track_id for track_id, _ in rows]
     if prefer:
@@ -122,6 +149,18 @@ def evaluate(db: Session, owner_id: uuid.UUID, config: Config, seed: int) -> Eva
     if config.sort == "random" and prefs.separate_versions:
         ids = spread_versions(db, ids)
     return Evaluation(ids, matched, total)
+
+
+def _asked(db: Session, owner_id: uuid.UUID, config: Config, *, background: bool) -> Evaluation:
+    """Phase 43: what Insights answers to the playlist's question, in its order."""
+    from sonara.services.insights import playlists as insights
+
+    owner = db.get(User, owner_id)
+    if owner is None or config.question is None:
+        return Evaluation([], 0, 0)
+    limit = min(config.limit_tracks or MAX_TRACKS, MAX_TRACKS)
+    found = insights.evaluate(db, owner, config.question, limit=limit, background=background)
+    return Evaluation([track_id for track_id, _ in found], len(found), sum(length for _, length in found))
 
 
 def prefer_versions(db: Session, track_ids: list[uuid.UUID], prefs: Any) -> list[uuid.UUID]:
@@ -212,13 +251,20 @@ def spread_versions(db: Session, track_ids: list[uuid.UUID], gap: int = 8) -> li
 
 def _config(sp: SmartPlaylist) -> Config:
     return Config(sp.rules, sp.sort, sp.sort_direction, sp.limit_tracks, sp.limit_minutes, sp.distinct_recordings,
-                  sp.generator)  # fmt: skip
+                  sp.generator, sp.question)  # fmt: skip
 
 
-def refresh(db: Session, playlist: Playlist, sp: SmartPlaylist) -> bool:
-    """Re-evaluate the rules and rewrite the entries if they changed. Returns True when they changed."""
+def refresh(db: Session, playlist: Playlist, sp: SmartPlaylist, *, background: bool = False) -> bool:
+    """Re-evaluate the rules and rewrite the entries if they changed. Returns True when they changed. ``background``: nobody
+    waits for it, so a question of Insights may take longer."""
     try:
-        result = evaluate(db, playlist.owner_id, _config(sp), sp.random_seed)
+        result = evaluate(db, playlist.owner_id, _config(sp), sp.random_seed, background=background)
+    except QueryTooHeavy as exc:
+        # while somebody waits: the next scheduled refresh has more time for it
+        sp.error = exc.message[:500] if background else COUNTING
+        sp.dirty, sp.refreshed_at = False, utcnow() if background else None
+        db.flush()
+        return False
     except SonaraError as exc:  # e.g. a genre the rules use was deleted
         sp.error = exc.message[:500]
         sp.dirty = False
@@ -264,7 +310,7 @@ def get_own(db: Session, user: User, playlist_id: uuid.UUID) -> tuple[Playlist, 
 
 def create(db: Session, user: User, *, name: str, description: str, folder_id: uuid.UUID | None, visibility: str,
            config: Config, generator: str | None = None,
-           refresh_hours: int | None = None) -> tuple[Playlist, SmartPlaylist]:  # fmt: skip
+           refresh_hours: int | None = None, background: bool = False) -> tuple[Playlist, SmartPlaylist]:  # fmt: skip
     """A new smart playlist. Phase 37: ``generator`` makes it the one Watch generates for ``user`` under that key
     (the caller checks there's none yet); ``refresh_hours`` its own refresh period."""
     playlist = playlist_service.create_playlist(db, user, name=name, description=description, folder_id=folder_id,
@@ -274,11 +320,11 @@ def create(db: Session, user: User, *, name: str, description: str, folder_id: u
                        sort_direction=config.sort_direction, limit_tracks=config.limit_tracks,
                        limit_minutes=config.limit_minutes, random_seed=random.randint(1, 2**31 - 1),  # noqa: S311
                        distinct_recordings=config.distinct, generator=generator,
-                       generated_for_id=user.id if generator is not None else None,
-                       refresh_hours=refresh_hours)  # fmt: skip
+                       generated_for_id=user.id if generator is not None else None, question=config.question,
+                       refresh_hours=QUESTION_HOURS if config.question is not None else refresh_hours)  # fmt: skip
     db.add(sp)
     db.flush()
-    refresh(db, playlist, sp)
+    refresh(db, playlist, sp, background=background)
     return playlist, sp
 
 
@@ -286,7 +332,11 @@ def update_config(db: Session, playlist: Playlist, sp: SmartPlaylist, config: Co
     if sp.generator == "release_radar":
         raise Conflict("Release Radar is built from its settings: change them on Watch's Release Radar page.",
                        details={"generator": sp.generator})  # fmt: skip
+    if (sp.question is None) != (config.question is None):
+        raise Conflict("This playlist keeps itself up to date from Insights, so it has no rules to change. Make a smart "
+                       "playlist of your own instead.", details={"reason": "question"})  # fmt: skip
     playlist_service._revision(db, playlist, playlist.owner, "Before its rules changed")
+    sp.question = config.question
     sp.rules, sp.sort, sp.sort_direction = config.rules, config.sort, config.sort_direction
     sp.limit_tracks, sp.limit_minutes = config.limit_tracks, config.limit_minutes
     refresh(db, playlist, sp)
@@ -305,6 +355,8 @@ def ensure_fresh(db: Session, playlist: Playlist, viewer: User | None = None) ->
     sp = db.get(SmartPlaylist, playlist.id)
     if sp is None:
         return
+    if sp.question is not None:
+        return  # the scheduled refresh asks again; whoever opens the playlist doesn't wait for Insights
     if sp.refresh_hours is not None:
         # Phase 37: its own period; library changes wait for it
         if sp.refreshed_at is None or sp.refreshed_at < utcnow() - timedelta(hours=sp.refresh_hours):
@@ -368,7 +420,7 @@ def refresh_due(*, limit: int = 200) -> int:
                 if playlist is None or sp is None:
                     continue
             try:
-                refresh(db, playlist, sp)
+                refresh(db, playlist, sp, background=True)
                 db.commit()
                 done += 1
             except Exception:
@@ -448,9 +500,47 @@ def templates(db: Session) -> list[dict[str, Any]]:
                 "rules": {"match": "all", "rules": [{"field": "energy", "op": "gt", "value": 0.7},
                                                     {"field": "bpm", "op": "between", "value": 115, "value2": 165}]}})  # fmt: skip
     out.extend(collection_templates(db))
+    out.extend(listening_templates(db))
     for item in out:
         item.setdefault("sort_direction", "desc")
     return out
+
+
+def listening_templates(db: Session) -> list[dict[str, Any]]:
+    """Phase 43 (spec 58.39): the playlists Sonara Insights names, each as rules that say exactly that."""
+
+    def cond(field: str, op: str, value: Any, **more: Any) -> dict[str, Any]:
+        return {"field": field, "op": op, "value": value, **more}
+
+    last_year = utcnow().year - 1
+    found: list[dict[str, Any]] = [
+        {"name": "My top 100 songs this year", "description": "What you played most since 1 January.",
+         "sort": "plays_in_period", "limit_tracks": 100,
+         "rules": [cond("plays_in_period", "gt", 0, period={"preset": "year"})]},
+        {"name": "Songs I have not played in six months", "description": "Played before, but not in the last 182 days.",
+         "sort": "last_played", "sort_direction": "asc",
+         "rules": [cond("play_count", "gt", 0), cond("last_played", "not_in_last", 182)]},
+        {"name": "My least explored artists", "sort": "artist", "sort_direction": "asc",
+         "description": "Songs you haven't played, by artists of whom you have played a fifth of the library's songs at most.",
+         "rules": [cond("artist_explored", "gt", 0), cond("artist_explored", "lt", 20), cond("play_count", "eq", 0)]},
+        {"name": "Tracks I frequently skip", "sort": "play_count",
+         "description": "Skipped three times or more, and more often than not.",
+         "rules": [cond("skip_count", "gt", 2), cond("skip_rate", "gt", 50)]},
+        {"name": "Favorite tracks discovered through Blend", "sort": "added",
+         "description": "Liked songs that a Blend of yours showed as new to everybody in it.",
+         "rules": [cond("favorite", "eq", True), cond("blend_discovery", "eq", True)]},
+        {"name": "Original versions of my favorite covers", "sort": "artist", "sort_direction": "asc",
+         "description": "The original recordings of songs of which you liked a cover.",
+         "rules": [cond("original_of_favorite_cover", "eq", True)]},
+        {"name": "Lossless favorites", "sort": "added", "description": "Liked songs in lossless quality.",
+         "rules": [cond("favorite", "eq", True), cond("lossless", "eq", True)]},
+        {"name": f"Songs I played from June to August {last_year}", "sort": "plays_in_period",
+         "description": "Everything you played between two dates. Choose your own.",
+         "rules": [cond("plays_in_period", "gt", 0, period={"from": f"{last_year}-06-01", "to": f"{last_year}-08-31"})]},
+    ]  # fmt: skip
+    for item in found:
+        item["rules"] = rule_engine.validate({"match": "all", "rules": item["rules"]}, db)
+    return found
 
 
 def collection_templates(db: Session) -> list[dict[str, Any]]:
