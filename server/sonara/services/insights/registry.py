@@ -286,9 +286,11 @@ def warning(code: str, **details: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class WidgetType:
-    """How a result can be drawn. ``dimensions`` and ``metrics`` are how many it takes (fewest, most); ``parts``: the
-    rows must be parts of one whole (a metric that can be added up, over a dimension where each thing counts once);
-    ``time``: the first dimension runs along time; ``query``: whether it shows a query at all."""
+    """How a result can be drawn. ``dimensions`` and ``metrics`` are how many it takes (fewest, most; a chart of one
+    measure draws the first, or the one the widget names); ``parts``: the rows must be parts of one whole (a metric that
+    can be added up, over a dimension where each thing counts once); ``time``: something runs in order along it (days,
+    hours of the day; a timeline and a calendar need real dates); ``query``: whether it shows a query at all. The rest of
+    the rules is in ``widgets.reasons``."""
 
     label: str
     dimensions: tuple[int, int] = (1, 1)
@@ -303,22 +305,22 @@ class WidgetType:
 
 
 WIDGET_TYPES: dict[str, WidgetType] = {
-    "stat": WidgetType("Number", (0, 0), (1, 6)),
+    "stat": WidgetType("Number", (0, 1), (1, 6)),
     "line": WidgetType("Line chart", (1, 2), (1, 6), time=True),
     "area": WidgetType("Area chart", (1, 2), (1, 6), time=True),
     "bar": WidgetType("Bar chart", (1, 2), (1, 6)),
-    "stacked": WidgetType("Stacked bars", (2, 2), parts=True),
-    "donut": WidgetType("Donut", parts=True),
-    "scatter": WidgetType("Scatter plot", (1, 2), (2, 3)),
+    "stacked": WidgetType("Stacked bars", (2, 2), (1, 6), parts=True),
+    "donut": WidgetType("Donut", (1, 1), (1, 6), parts=True),
+    "scatter": WidgetType("Scatter plot", (1, 2), (2, 6)),
     "histogram": WidgetType("Histogram"),
     "heatmap": WidgetType("Heatmap", (2, 2)),
-    "treemap": WidgetType("Treemap", (1, 2), parts=True),
-    "radar": WidgetType("Radar", (1, 2), (1, 6)),
-    "sankey": WidgetType("Flow between groups", (2, 2)),
+    "treemap": WidgetType("Treemap", (1, 2), (1, 6), parts=True),
+    "radar": WidgetType("Radar", (0, 2), (1, 6)),
+    "sankey": WidgetType("Flow between groups", (2, 3), (1, 6), parts=True),
     "table": WidgetType("Table", (0, 3), (1, 6)),
-    "timeline": WidgetType("Timeline", (1, 2), (1, 2), time=True),
+    "timeline": WidgetType("Timeline", (1, 2), (1, 6), time=True),
     "calendar": WidgetType("Calendar", (1, 1), (1, 1), time=True),
-    "progress": WidgetType("Progress", (0, 0), (1, 2)),
+    "progress": WidgetType("Progress", (0, 1), (1, 6)),
     "text": WidgetType("Text", (0, 0), (0, 0), query=False),
     "module": WidgetType("From a module", (0, 0), (0, 0), query=False),
 }
