@@ -3,7 +3,9 @@
 * :func:`export` — the ``blends`` section of ``GET /me/export`` (``services/privacy.py`` writes it): the Blends they're in
   with their own switches, every record of what they agreed to, invitations they got and sent, their votes (also the
   anonymous ones: nobody else is told about those), notes, suggestions, exclusions, tracks they added, answers to
-  challenges, and their stored taste. Nothing about anyone else: no names of other participants, no scores with them.
+  challenges, what they found through the Blend and how much others found through them, their own numbers in its recaps,
+  what extensions said about them, and their stored taste. Nothing about anyone else: no names of other participants, no
+  scores with them, nobody else's votes, and only what the Blend shows them now.
 * :func:`history_deleted` — listening history was deleted (``privacy._delete_history``, or Sonara Vault doing it again after a
   restore): stored profiles go at once and are built again from what is left, never served as "stale"; scores,
   influence and playlists that came from it follow.
@@ -31,12 +33,13 @@ from sonara.models import (
     BlendInvitation,
     BlendMember,
     BlendNote,
+    BlendRecap,
     BlendSuggestion,
     BlendTasteProfile,
     User,
 )
 from sonara.services import restrictions
-from sonara.services.blend import consent, items, jobs, naming, service
+from sonara.services.blend import consent, influence, items, jobs, module_cards, naming, numbers, service
 
 __all__ = ["FROM_HISTORY", "export", "history_deleted"]
 
@@ -192,7 +195,85 @@ def _membership(db: Session, user: User, blend: Blend, member: BlendMember) -> d
              "created_at": utc_iso(i.created_at), "expires_at": utc_iso(i.expires_at)}
             for i in sent
         ],
+        **_found(db, user, blend, member),
     }  # fmt: skip
+
+
+def _found(db: Session, user: User, blend: Blend, member: BlendMember) -> dict[str, Any]:
+    """What the Blend found about the person, as it shows it to them now: what they found through it (without who it came
+    from), how much others found through them, their own numbers in its recaps, and the cards of extensions about them."""
+    people = naming.people(db, blend, user)
+    found = influence.about_listener(db, blend, member.id, people)
+    hidden = _hidden(db, user, blend, [r for r in found if r.recording_key is not None])
+    artists = numbers.artist_cards(db, user, {r.artist_id for r in found if r.artist_id is not None})
+    genres = numbers.genre_names(db, {r.genre_id for r in found if r.genre_id is not None})
+    rows = []
+    for r in found:
+        if r.recording_key is not None:
+            subject: dict[str, Any] = {"recording": _track(r, hidden)}
+        elif r.artist_id is not None and r.artist_id in artists:
+            subject = {"artist": artists[r.artist_id]["name"]}
+        elif r.genre_id is not None and r.genre_id in genres:
+            subject = {"genre": genres[r.genre_id]}
+        else:  # an artist the library hides from them now
+            continue
+        rows.append({"kind": r.kind, "certainty": r.certainty, "day": r.occurred_on.isoformat(), **subject,
+                     "evidence": dict(r.evidence or {})})  # fmt: skip
+    through = influence.found_through(db, blend, user, people).get(member.id, {})
+    return {
+        "influence": {
+            "found": rows,
+            "found_through_you": {
+                "confirmed": through.get("confirmed", 0),
+                "inferred": through.get("inferred", 0),
+            },
+        },
+        "recaps": _recaps(db, user, blend, member),
+        "module_statistics": module_cards.about(db, blend, member.id, people),
+    }
+
+
+def _recaps(db: Session, user: User, blend: Blend, member: BlendMember) -> list[dict[str, Any]]:
+    """The person's own part of each recap: their plays and time, their most played tracks, what came from them, and the
+    tracks they liked with others or forgot with them (only that they did: who else is in it isn't theirs)."""
+    me = str(member.id)
+    if not consent.current(member).sharing.on("history", "statistics"):
+        return []  # a recap shows nothing of them now
+    out: list[tuple[BlendRecap, dict[str, Any]]] = []
+    wanted: set[uuid.UUID] = set()
+    for recap in db.scalars(
+        select(BlendRecap)
+        .where(BlendRecap.blend_id == blend.id)
+        .order_by(BlendRecap.kind, BlendRecap.period_key)
+    ):
+        data = recap.data or {}
+        mine = (data.get("members") or {}).get(me) or {}
+        part = {
+            "plays": mine.get("plays", 0), "listened_ms": mine.get("listened_ms", 0),
+            "tracks": dict(mine.get("tracks") or {}), "contributed": (data.get("contributed") or {}).get(me),
+            "liked": sorted(t for t, who in (data.get("likes") or {}).items() if me in who),
+            "forgotten": [f["track"] for f in data.get("forgotten") or [] if me in f["members"]],
+        }  # fmt: skip
+        if mine or part["contributed"] or part["liked"] or part["forgotten"]:
+            out.append((recap, part))
+            wanted |= {uuid.UUID(t) for t in (*part["tracks"], *part["liked"], *part["forgotten"])}
+    cards = numbers.track_cards(db, user, wanted)
+
+    def track(raw: str) -> dict[str, Any]:
+        card = cards.get(uuid.UUID(raw))
+        if card is None:  # not in the library anymore, or hidden from them now
+            return {"recording_key": f"t:{raw}", "title": None, "artist": None, "album": None}
+        return {"recording_key": f"t:{raw}", "title": card["title"], "artist": ", ".join(card["artists"]) or None,
+                "album": card["album"]}  # fmt: skip
+
+    return [
+        {"kind": recap.kind, "period_key": recap.period_key, "finalized": recap.finalized,
+         "generated_at": utc_iso(recap.generated_at), "plays": part["plays"], "listened_ms": part["listened_ms"],
+         "tracks": [{**track(t), "plays": n} for t, n in part["tracks"].items()],
+         "contributed": part["contributed"], "liked": [track(t) for t in part["liked"]],
+         "forgotten": [track(t) for t in part["forgotten"]]}
+        for recap, part in out
+    ]  # fmt: skip
 
 
 def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) -> None:

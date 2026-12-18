@@ -26,12 +26,26 @@ from sonara.models import (
     BlendJob,
     BlendMember,
     BlendNote,
+    BlendRecap,
     BlendTasteProfile,
     ListeningEvent,
     User,
 )
 from sonara.services import demo
-from sonara.services.blend import consent, generate, items, jobs, naming, registry, signals, taste, tick
+from sonara.services.blend import (
+    consent,
+    generate,
+    items,
+    jobs,
+    ledger,
+    module_cards,
+    naming,
+    registry,
+    signals,
+    taste,
+    tick,
+    told,
+)
 from sonara.services.blend.taste import profile
 from sonara.services.vault import deletions
 from tests import blend_helpers as h
@@ -720,9 +734,67 @@ def test_the_export_has_ones_own_blends(trio: dict[str, Any], db: Session) -> No
         assert str(trio[name].id) not in text and f'"{name}"' not in text.lower()
         if name != "dan":
             assert str(h.member(db, blend, trio[name]).id) not in text
-    assert "Hers" not in text and not {"compatibility", "scores", "influence"} & set(mine)
+    assert "Hers" not in text and not {"compatibility", "scores"} & set(mine)
+    # what was found through the Blend rested on Ben's listening, which he doesn't share anymore
+    assert mine["influence"] == {"found": [], "found_through_you": {"confirmed": 0, "inferred": 0}}
+    assert (mine["recaps"], mine["module_statistics"]) == ([], [])
     nobody = json.loads(trio["api"]["cleo"].get(f"{API}/me/export").text)["blends"]
     assert len(nobody["blends"]) == 1 and nobody["blends"][0]["votes"] == [] and nobody["taste"] == []
+
+
+def test_the_export_has_what_was_found_about_one(trio: dict[str, Any], db: Session) -> None:
+    """What Ben found through the Blend (not who it came from), how much others found through him, his own part of its
+    recaps and what extensions said about him; nothing of Ana's or Cleo's, not even who liked a track with him."""
+    blend, one, two = trio["blend"], h.song(db, "One", artist="Ida"), h.song(db, "Two", artist="Ida")
+    ana, ben, cleo = (h.member(db, blend, trio[n]) for n in ("ana", "ben", "cleo"))
+    day, what = date(2026, 5, 1), {"blend_id": blend.id, "certainty": "confirmed", "occurred_on": date(2026, 5, 1)}
+
+    def on(track: Any) -> dict[str, Any]:
+        return {"recording_key": f"t:{track.id}", "track_id": track.id, "title": track.title, "subject_key": str(track.id)}
+
+    db.add_all([
+        BlendInfluence(listener_id=ben.id, introducer_ids=[ana.id], kind="first_play", evidence={"plays": 3}, **on(one),
+                       **what),
+        BlendInfluence(listener_id=ana.id, introducer_ids=[ben.id], kind="liked", **on(two), **what),
+        BlendInfluence(listener_id=cleo.id, introducer_ids=[ana.id], kind="liked", **on(two), **what),
+    ])  # fmt: skip
+    me, her = str(ben.id), str(ana.id)
+    db.add(BlendRecap(
+        blend_id=blend.id, kind="month", period_key="2026-05", finalized=True, generated_at=utcnow(),
+        data={"version": 1, "members": {me: {"plays": 5, "listened_ms": 900_000, "tracks": {str(one.id): 5}},
+                                        her: {"plays": 7, "listened_ms": 1_400_000, "tracks": {str(two.id): 7}}},
+              "contributed": {me: {"tracks": 2, "added": 1}, her: {"tracks": 4, "added": 0}},
+              "likes": {str(one.id): [me, her], str(two.id): [her, str(cleo.id)]},
+              "forgotten": [{"track": str(two.id), "members": [her, str(cleo.id)], "plays": 9, "last_on": "2026-03-01"}],
+              "tracks": {}, "discovered": [], "brought": {}, "shown": 2},
+    ))  # fmt: skip
+    about = told.note([ana, ben])
+    cards = [{"label": "Night owl", "value": "yes", "detail": None, "member": me},
+             {"label": "Night owl", "value": "no", "detail": None, "member": her},
+             {"label": "Together", "value": "12 h", "detail": None, "member": None}]  # fmt: skip
+    ledger.put(db, blend.id, module_cards.KIND, data={"as_of": "2026-05-02T00:00:00Z", "answers": [
+        {"module_id": "blender", "key": "cards", "warning": None, "about": about, "cards": cards}]})  # fmt: skip
+    db.commit()
+
+    mine = json.loads(trio["api"]["ben"].get(f"{API}/me/export").text)["blends"]["blends"][0]
+    assert mine["influence"] == {
+        "found": [{"kind": "first_play", "certainty": "confirmed", "day": day.isoformat(), "evidence": {"plays": 3},
+                   "recording": {"recording_key": f"t:{one.id}", "title": "One", "artist": None, "album": None}}],
+        "found_through_you": {"confirmed": 1, "inferred": 0},  # Ana liked Two, which came from him
+    }  # fmt: skip
+    [recap] = mine["recaps"]
+    assert (recap["plays"], recap["listened_ms"], recap["contributed"]) == (5, 900_000, {"tracks": 2, "added": 1})
+    assert [(t["title"], t["plays"]) for t in recap["tracks"]] == [("One", 5)]
+    assert ([t["title"] for t in recap["liked"]], recap["forgotten"]) == (["One"], [])
+    assert mine["module_statistics"] == [{"module_id": "blender", "key": "cards", "as_of": "2026-05-02T00:00:00Z",
+                                          "cards": [{"label": "Night owl", "value": "yes", "detail": None}]}]  # fmt: skip
+    text = json.dumps(mine)
+    assert her not in text and str(cleo.id) not in text and "1400000" not in text and '"no"' not in text
+    assert "12 h" not in text  # about everyone, not about him
+    # once he doesn't share his numbers, the recaps show nothing of him, and neither does the export
+    ok(_put(trio, "ben", statistics=False))
+    mine = json.loads(trio["api"]["ben"].get(f"{API}/me/export").text)["blends"]["blends"][0]
+    assert (mine["recaps"], mine["influence"]["found"]) == ([], [])
 
 
 def test_the_export_keeps_hidden_titles_hidden(trio: dict[str, Any], db: Session) -> None:

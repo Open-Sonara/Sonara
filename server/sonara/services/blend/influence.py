@@ -54,6 +54,7 @@ from sonara.services.timemachine import keys
 __all__ = [
     "KINDS",
     "Cursor",
+    "about_listener",
     "contributions",
     "found_through",
     "job_key",
@@ -563,6 +564,23 @@ def _sentence(row: BlendInfluence, listener: Person, by: list[Person], what: str
     return (
         f"{someone} may have got into {what} through {sources}: "
         f"it's a bigger part of what {'you play' if you else 'they play'} than before."
+    )
+
+
+def about_listener(db: Session, blend: Blend, member_id: uuid.UUID, people: People) -> list[BlendInfluence]:
+    """The rows about what this person found that the Blend shows (their own export: ``people`` is for them), oldest
+    first."""
+    readable = _readable(db, blend, people)
+    if not readable:
+        return []
+    return list(
+        db.scalars(
+            select(BlendInfluence)
+            .where(
+                BlendInfluence.blend_id == blend.id, BlendInfluence.listener_id == member_id, or_(*readable)
+            )
+            .order_by(BlendInfluence.occurred_on, BlendInfluence.id)
+        )
     )
 
 

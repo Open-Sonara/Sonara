@@ -26,7 +26,7 @@ from sonara.models import Blend, BlendMember
 from sonara.services.blend import extensions, jobs, ledger, naming, told
 from sonara.services.blend.naming import People
 
-__all__ = ["KIND", "listing", "refresh", "settle", "warnings"]
+__all__ = ["KIND", "about", "listing", "refresh", "settle", "warnings"]
 
 KIND = "module_statistics"
 FAILED = "This extension didn't answer when it was last asked."
@@ -88,6 +88,31 @@ def warnings(db: Session, blend: Blend) -> set[str]:
     """The warning codes of the extensions that didn't answer when they were last asked."""
     data = ledger.read(db, blend.id, KIND)
     return {a["warning"] for a in data["answers"] if a["warning"]} if data is not None else set()
+
+
+def about(db: Session, blend: Blend, member_id: uuid.UUID, people: People) -> list[dict[str, Any]]:
+    """The cards about one person that count now, by extension (their own export): what modules said about them, and
+    nothing about anybody else."""
+    data = ledger.read(db, blend.id, KIND)
+    if data is None:
+        return []
+    out = []
+    for answer in data["answers"]:
+        cards = [
+            {"label": card["label"], "value": card["value"], "detail": card["detail"]}
+            for card in _counting(answer, told.now(answer["about"], people))
+            if card["member"] == str(member_id)
+        ]
+        if cards:
+            out.append(
+                {
+                    "module_id": answer["module_id"],
+                    "key": answer["key"],
+                    "as_of": data["as_of"],
+                    "cards": cards,
+                }
+            )
+    return out
 
 
 def listing(db: Session, blend: Blend, people: People) -> list[dict[str, Any]]:
