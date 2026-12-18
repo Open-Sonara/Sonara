@@ -1,4 +1,4 @@
-"""Sonara Insights (Phase 43, builder IN): storage, bandwidth, costs, optimization, downloads, automation and the server. Who may
+"""Sonara Insights (Phase 43, builder IN): storage, bandwidth, costs, optimization, downloads, automation, the server and one's own devices. Who may
 call and what answers look like: ``api/insights_common.py``.
 
 Every page takes the period like the website's address: ``period`` (a preset such as ``last_30``, or a Time Machine period such
@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import Depends, Query
 
-from sonara.api.insights_common import Asking, holder, holder_of_any, insights_router, obj
+from sonara.api.insights_common import Asking, InsightsUser, holder, holder_of_any, insights_router, obj
 from sonara.core.errors import ValidationFailed
 from sonara.models import User
 from sonara.schemas.insights_infrastructure import (
@@ -19,6 +19,7 @@ from sonara.schemas.insights_infrastructure import (
     AutomationPageOut,
     BandwidthPageOut,
     CostsPageOut,
+    DevicesPageOut,
     OptimizationPageOut,
     ServerPageOut,
     StoragePageOut,
@@ -28,6 +29,7 @@ from sonara.services.insights.infrastructure.pages import (
     automation,
     bandwidth,
     costs,
+    devices,
     optimization,
     server,
     storage,
@@ -104,6 +106,14 @@ def insights_acquisition(
 ) -> AcquisitionPageOut:
     """Downloads: everybody's for ``acquisition.manage``, otherwise one's own (``scope``)."""
     return AcquisitionPageOut.model_validate(obj(acquisition.page(ctx, period, compare)))
+
+
+@router.get("/devices", response_model=DevicesPageOut)
+def insights_devices(
+    ctx: Asking, _: InsightsUser, period: Asked, compare: Compare | None = None
+) -> DevicesPageOut:
+    """One's own devices and apps: what was played on them and sent to them."""
+    return DevicesPageOut.model_validate(obj(devices.page(ctx, period, compare)))
 
 
 @router.get("/automation", response_model=AutomationPageOut)

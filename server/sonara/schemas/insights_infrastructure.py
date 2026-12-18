@@ -187,7 +187,8 @@ class StreamRequestsOut(Schema):
 class MeasurementLimit(Schema):
     """Something these numbers can't show on this server. ``percent``: how much of the data it concerns, when that is known."""
 
-    code: Literal["not_counted", "direct_links", "cdn", "network_unknown", "diagnostics_off", "external_apps"]
+    code: Literal["not_counted", "direct_links", "cdn", "network_unknown", "diagnostics_off", "external_apps", "device_unknown",
+                  "playback_not_per_device"]  # fmt: skip
     message: str
     percent: float | None
 
@@ -393,6 +394,76 @@ class AcquisitionPageOut(InsightsPageOut):
     matching: InsightsSection[MatchingAccuracy]
     unplayed: InsightsSection[UnplayedDownloads]
     earlier: InsightsSection[EarlierDownloads]
+
+
+# --- one's own devices (58.29) ----------------------------------------------------------------------------------------
+
+
+class DeviceUse(Schema):
+    """A device or app and what was played on it in the period. ``key`` is its id in the rows of the dataset ``devices``.
+    ``device_id`` is there for devices that can still be renamed, grouped or removed (``/devices/{id}``); the fields from ``app`` to
+    ``remote_quality`` are those devices'. ``mostly``: the quality most of its plays arrived in, of the ``plays_with_quality`` whose
+    quality is known; ``converted_plays``: percent of those that the server converted."""
+
+    key: str
+    name: str
+    type: str | None
+    group: str | None
+    device_id: uuid.UUID | None
+    app: str | None
+    app_version: str | None
+    last_active_at: UTCDateTime | None
+    hidden: bool
+    quality: str | None
+    remote_quality: str | None
+    plays: int
+    listened_ms: int
+    mostly: Literal["lossless", "lossy", "transcoded"] | None
+    converted_plays: float | None
+    plays_with_quality: int
+
+
+class AppSignIn(Schema):
+    """An app password or key and the app that used it last. ``key``: its id in the rows of ``device_traffic``."""
+
+    key: str
+    name: str
+    app: str | None
+    last_used_at: UTCDateTime | None
+
+
+class DeviceList(Schema):
+    """``more``: how many there are beyond the 200 listed."""
+
+    items: list[DeviceUse]
+    more: int
+    sign_ins: list[AppSignIn]
+
+
+class DeviceListening(Schema):
+    total: InsightsResult
+    over_time: InsightsResult
+    by_device: InsightsResult
+    by_type: InsightsResult
+    by_group: InsightsResult
+    by_quality: InsightsResult
+    by_source: InsightsResult
+    by_network: InsightsResult
+
+
+class DeviceTrafficOut(Schema):
+    total: InsightsResult
+    over_time: InsightsResult
+    by_device: InsightsResult
+    by_type: InsightsResult
+    by_media: InsightsResult
+
+
+class DevicesPageOut(InsightsPageOut):
+    devices: InsightsSection[DeviceList]
+    listening: InsightsSection[DeviceListening]
+    traffic: InsightsSection[DeviceTrafficOut]
+    limits: InsightsSection[list[MeasurementLimit]]
 
 
 # --- automation (58.31) -------------------------------------------------------------------------------------------------
