@@ -376,6 +376,15 @@ def insights_link_preview(body: io.LinkAsk, db: DB, user: InsightsEditor, limite
     return io.LinkPreview.model_validate(links.preview(db, user, _link_asked(body)))
 
 
+@router.post("/links/picture", response_class=Response)
+def insights_link_preview_picture(
+    body: io.LinkAsk, db: DB, user: InsightsEditor, limiter: Limiter, image: Image = "png"
+) -> Response:
+    """The picture of a link's card before there is a link (``kind: card``): the one a visitor will get."""
+    _counting(limiter, user)
+    return drawn(links.preview_picture(db, user, _link_asked(body), image))
+
+
 @router.post("/links", status_code=201)
 def insights_link_create(body: io.LinkIn, db: DB, user: InsightsEditor, limiter: Limiter, ip: ClientIP,
                          response: Response) -> io.LinkMade:  # fmt: skip

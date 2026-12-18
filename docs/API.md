@@ -5697,7 +5697,7 @@ For others a card needs 20 plays in its time. When there is nothing to show, `re
 - `POST /insights/cards { card, design, title? }` → 201 **`KeptCard`** = `{ id, kind, title, created_at, origin: user | flow, first_day, last_day, ask, content, basis, design }` and `{ pictures, notes }`: kept as it is now, nothing is counted again. At most 200 (409 `details.reason: limit`). `GET /insights/cards?cursor=&limit=` → `{ items: [KeptCard], next_cursor }`; `GET /insights/cards/{id}`; `GET /insights/cards/{id}.png` and `.svg`; `DELETE` → 204 (what was shared of it stays shared).
 - `GET /insights/cards/designs` → `{ items: [CardDesignSummary] }`. `POST /insights/cards/designs { name, design }`, or `{ file, name? }` with an exported one → 201; at most 50. 422 names the color (`design.colors.text`). `PATCH /insights/cards/designs/{id} { name?, description?, design? }`, `DELETE` → 204, `PUT /insights/cards/designs/default { design_id | null }`, `GET …/{id}/file` → `{ format: "sonara.insights_card", version: 1, name, description, design }`. What was made with a design keeps its look.
 
-Previews and pictures: 60 a minute per person.
+Previews and pictures (also `links/picture`): 60 a minute per person.
 
 #### Shares inside the server
 
@@ -5729,6 +5729,7 @@ Previews and pictures: 60 a minute per person.
   | `profile` | `live` | the public profile below, also while it is `unlisted` |
 
   `delay_days` (1; 0 to 365): the last days aren't shown; with 0 a live one is counted once an hour. `show_name`: with the person's display name, never the login name.
+- `POST /insights/links/picture?image=png|svg { kind: card, … }` → the picture of that card before there is a link: with its delay, its imported history and its name, so it is the one a visitor gets. Errors and `X-Insights-Notes` as for `cards/picture`; 422 for another `kind`.
 - A report behind a link has charts about listening only. `left_out` says what is missing: `library` and `server` (not about listening), `personal`, `module`, `grouping` (how, where or with what somebody listens), `number`, `diary` (tracks, artists or albums by day; two groupings by day), `too_short` (patterns and shares of less than 28 days), `not_enough` (fewer than 20 plays), `not_drawn`, `failed`.
 - `POST /insights/links { …, label?, expires_at?, digest? }` → 201 `{ link: LinkOut, token, url }`. **The token is shown this once**: only its hash is stored. Without `expires_at` it ends after 30 days, at most after `insights.link_max_days`. 403 `details.reason` (`public_sharing`, `public_server`, `public_person`, `public_history`, `public_permission`, `public_demo`, `public_inactive`): why this person can't make anything public. 409 `changed`, `empty`, `limit` (50 that work).
 - **`LinkOut`** = `{ id, kind, label, mode, delay_days, card (its kind), title (the report's), state: active | outdated | expired | revoked | private (the profile is) | off, created_at, expires_at, revoked_at, last_used_on (a day), uses }`. `GET /insights/links?cursor=&limit=` → `{ items, available, reason, limit, max_days, next_cursor }`; `PATCH /insights/links/{id} { label?, expires_at? }` (409 `ended`); `DELETE` → the link, `revoked`; a second time takes it off the list (`null`).

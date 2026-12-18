@@ -642,6 +642,10 @@ def test_made_looked_at_and_taken_back(db: Session, client: TestClient, app: Any
     allow(db)
     seen = api.post(f"{MINE}/links/preview", json=body).json()
     assert seen["problems"] == [] and seen["page"]["card"]["content"]["entries"][0]["title"] == "Alpha 1"
+    drawn = api.client.post(f"{MINE}/links/picture?image=svg", json=body, headers=api._headers())
+    assert drawn.headers["content-type"].startswith("image/svg+xml") and "Alpha 1" in drawn.text
+    no_card = api.post(f"{MINE}/links/picture", json={"kind": "profile", "mode": "live"})
+    assert no_card.status_code == 422 and "kind" in no_card.json()["error"]["details"]["fields"]
     changed = api.post(f"{MINE}/links", json={**body, "digest": "0" * 32})
     assert changed.status_code == 409 and changed.json()["error"]["details"]["reason"] == "changed"
     made = api.post(f"{MINE}/links", json={**body, "digest": seen["digest"], "label": "Friends"})
@@ -649,6 +653,7 @@ def test_made_looked_at_and_taken_back(db: Session, client: TestClient, app: Any
     token = made.json()["token"]
     assert made.json()["url"] == f"/shared#{token}" and made.headers["cache-control"] == "no-store"
     assert get(client, "/link", token).json() == seen["page"]
+    assert get(client, "/link/card.svg", token).text == drawn.text  # what was shown before is what they get
     link = made.json()["link"]["id"]
     later = api.patch(f"{MINE}/links/{link}", json={"label": "Everybody"}).json()
     assert later["label"] == "Everybody" and later["uses"] == 1 and later["state"] == "active"
