@@ -518,6 +518,9 @@ test.describe("sharing, notifications, privacy and statistics at 360px", () => {
       await expect(page.getByRole("heading", { name: "Listening statistics" })).toBeVisible();
       await expect(page.getByTestId("stats-overview").or(page.getByText("No listening in this period"))).toBeVisible();
       await noOverflow();
+      await page.goto("/insights?period=lifetime");
+      await expect(page.getByTestId("insights-steps").or(page.getByText("Nothing played yet"))).toBeVisible();
+      await noOverflow();
     } finally {
       await page.request.delete(`/api/v1/playlists/${id}`, { headers: { "X-CSRF-Token": token } });
     }
