@@ -74,6 +74,8 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("inbox.run", inbox_interval, enabled=inbox.enabled and inbox.mode != "manual"),
         SystemSchedule("lyrics.fetch", 900, enabled=lyrics.lrclib_enabled and lyrics.prefetch),
         SystemSchedule("maintenance.purge_sessions", 3600),
+        # Phase 43: plays left open by a player that went silent
+        SystemSchedule("playback.close_open", 3600),
         SystemSchedule("demo.purge", 600),  # expired demo guests (all guests once demo mode is off)
         SystemSchedule("maintenance.notifications", 86400),
         SystemSchedule("rewind.finalize", 6 * 3600),

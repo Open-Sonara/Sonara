@@ -32,6 +32,23 @@ def purge_sessions(entity_id: str | None = None) -> int:
     return removed
 
 
+@celery_app.task(name="playback.close_open", queue="default")
+def playback_close_open(entity_id: str | None = None) -> int:
+    """Phase 43: hourly, plays whose player went silent hours ago are over."""
+    from sonara.services import play_upkeep
+
+    try:
+        with session_scope() as db:
+            closed = play_upkeep.close_open(db)
+    except Exception as exc:
+        _record("playback.close_open", entity_id, f"{type(exc).__name__}: {exc}")
+        raise
+    _record("playback.close_open", entity_id, None)
+    if closed:
+        logger.info("closed plays left open", extra={"closed": closed})
+    return closed
+
+
 @celery_app.task(name="demo.purge", queue="default")
 def demo_purge(entity_id: str | None = None) -> int:
     from sonara.services import demo

@@ -199,6 +199,9 @@ class ServerFeatures(Schema):
     offline_downloads: bool
     webhooks: bool
     single_sign_on: bool
+    # What POST /playback/events understands (2, Phase 43: times, coverage, source…, batches and diagnostics).
+    # Clients send the newer fields only to servers that say so.
+    playback_events: int = 1
     # Demo mode (SONARA_DEMO_MODE): whether this account is a temporary guest, when it's removed, and what
     # guests can't do (feature -> description). None when demo mode is off.
     demo: dict[str, Any] | None = None

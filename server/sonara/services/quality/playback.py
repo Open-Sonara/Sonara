@@ -27,6 +27,7 @@ import contextlib
 import json
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -302,28 +303,68 @@ def delivered(choice: PlaybackChoice, *, codec: str | None, transcoded_quality: 
     }
 
 
-def remember(user_id: uuid.UUID, track_id: uuid.UUID, document: dict[str, Any]) -> None:
-    """Keep what a stream request sent (per listener and track, for :data:`DELIVERED_TTL_S`). Never raises: without
-    Redis nothing is kept and the listening event's ``delivered`` stays empty."""
+def player_keys(device_id: uuid.UUID | None, player: str | None) -> list[str]:
+    """The names one player goes by (:func:`remember`, :func:`delivered_for`): its device, and who streams as
+    ``storage.enforce.session_key`` names it (the sign-in, the API key, the Subsonic app)."""
+    named = [f"device:{device_id}" if device_id is not None else None, player]
+    return list(dict.fromkeys(k for k in named if k))
+
+
+def request_keys(request: Any, device_id: uuid.UUID | None) -> list[str]:
+    """:func:`player_keys` of whoever makes a request."""
+    from sonara.services.storage import enforce
+
+    return player_keys(device_id, enforce.session_key(request, None)) if request is not None else []
+
+
+def remember(
+    user_id: uuid.UUID, track_id: uuid.UUID, document: dict[str, Any], *, players: Sequence[str] = ()
+) -> None:
+    """Keep what a stream request sent (per listener, track and player, for :data:`DELIVERED_TTL_S`; also once for the
+    listener, with whose it was). Never raises: without Redis nothing is kept and the listening event's ``delivered``
+    stays empty."""
     from sonara.core.redis import get_redis
 
     with contextlib.suppress(Exception):
-        get_redis().set(_DELIVERED_KEY.format(user=user_id, track=track_id), json.dumps(document),
-                        ex=DELIVERED_TTL_S)  # fmt: skip
+        key = _DELIVERED_KEY.format(user=user_id, track=track_id)
+        pipe = get_redis().pipeline()
+        for player in players:
+            pipe.set(f"{key}:{player}", json.dumps(document), ex=DELIVERED_TTL_S)
+        pipe.set(key, json.dumps({"document": document, "players": list(players)}), ex=DELIVERED_TTL_S)
+        pipe.execute()
 
 
-def delivered_for(user_id: uuid.UUID, track_id: uuid.UUID) -> dict[str, Any] | None:
-    """What the last stream request of this track sent this listener (None: nothing known)."""
+def delivered_for(
+    user_id: uuid.UUID, track_id: uuid.UUID, *, players: Sequence[str] = (), only_theirs: bool = False
+) -> dict[str, Any] | None:
+    """What the last stream request of this track sent this player (None: nothing known). When nothing was sent to it
+    by name, the listener's last request of the track stands in, unless that was another player's: two devices may get
+    the same song in different qualities. ``only_theirs``: no stand-in (a play from a copy on the device, or one told
+    long after)."""
     from sonara.core.redis import get_redis
 
+    key = _DELIVERED_KEY.format(user=user_id, track=track_id)
     try:
-        raw = get_redis().get(_DELIVERED_KEY.format(user=user_id, track=track_id))
+        raws = get_redis().mget([*(f"{key}:{player}" for player in players), key])
     except Exception:
         return None
-    if not raw:
+    for raw in raws[:-1]:
+        if (value := _document(raw)) is not None:
+            return value
+    general = _document(raws[-1])
+    if general is None or only_theirs:
         return None
+    if "document" not in general:
+        return general  # written before 1.15
+    if players and general.get("players"):
+        return None  # another player's: this one's name wasn't among them
+    document = general["document"]
+    return document if isinstance(document, dict) else None
+
+
+def _document(raw: Any) -> dict[str, Any] | None:
     try:
-        value = json.loads(raw)
+        value = json.loads(raw) if raw else None
     except ValueError:
         return None
     return value if isinstance(value, dict) else None

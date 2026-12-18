@@ -108,7 +108,8 @@ class ListeningEvent(UUIDPrimaryKey, Base):
     # ("mix", "daily-1"), apart from the list it was queued from (``context_*``); ``wall_ms`` time at the clock without
     # pauses (``played_ms`` is media time: they differ at other speeds); ``covered_ms`` distinct parts heard;
     # ``continued_by`` the client event id that went on with this play on another device or after a reload;
-    # ``reported_at`` the last report; ``detail`` {"pauses", "seeks", "skew_ms"}.
+    # ``reported_at`` the last report; ``detail`` pauses, seeks, crossfade_ms, skew_ms, continues and before (the parts
+    # this play goes on with), closed, assumed (see DATABASE.md).
     device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"))
     client: Mapped[str | None] = mapped_column(String(48))
     source_kind: Mapped[str | None] = mapped_column(String(24))

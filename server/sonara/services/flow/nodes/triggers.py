@@ -208,6 +208,10 @@ def describe_event(
 
 
 T, N, B, D, L, BY = "text", "number", "boolean", "date", "list", "bytes"
+# What every playback.started/completed/skipped says (client, source and continues only when known, Phase 43): the
+# client's kind (web, desktop, subsonic), what started the track (mix, radio, autoplay…) and the play it goes on with
+PLAY = {"track_id": T, "event_id": T, "started_at": D, "duration_ms": N, "played_ms": N, "client": T, "source": T,
+        "continues": T, "network": T}  # fmt: skip
 LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playback", "User", "System"
 COLLECTIONS = "Collections"  # Phase 35
 QUALITY = "Quality"  # Phase 36
@@ -323,13 +327,13 @@ for _event, _label, _group, _payload, _description in (
       "score": N, "related_track_id": T},
      "A search found an authorized source for something on your wishlist."),
     # Playback
-    ("playback.started", "Track started", PLAYBACK, {"track_id": T, "event_id": T, "started_at": D},
-     "You started playing a track."),
-    ("playback.completed", "Track completed", PLAYBACK,
-     {"track_id": T, "event_id": T, "played_ms": N, "counted": B, "skipped": B},
-     "A track you were playing ended (played to the end, stopped or skipped: see counted and skipped)."),
-    ("playback.skipped", "Track skipped", PLAYBACK, {"track_id": T, "event_id": T, "played_ms": N},
-     "You skipped a track (it stopped before it counted as a play, within 30 seconds)."),
+    ("playback.started", "Track started", PLAYBACK, PLAY,
+     "You started playing a track. Songs you played offline don't start this when they're reported later."),
+    ("playback.completed", "Track completed", PLAYBACK, {**PLAY, "counted": B, "completed": B, "skipped": B},
+     "A track you were playing ended: counted says whether it was a play, completed whether you heard it to the end, "
+     "skipped whether you skipped it. A song that went on on another device ends once, there."),
+    ("playback.skipped", "Track skipped", PLAYBACK, PLAY,
+     "You skipped a track (it stopped before it counted as a play)."),
     ("playback.paused", "Track paused", PLAYBACK, {"track_id": T, "device_id": T, "position_ms": N},
      "You paused playback (reported by a Sonara Connect device)."),
     ("playback.queue_finished", "Queue finished", PLAYBACK,
