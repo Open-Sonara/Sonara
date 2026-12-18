@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, ValidationFailed
 from sonara.core.paths import safe_join, sanitize_component
 from sonara.models import User
-from sonara.services import audit
+from sonara.services import acquisition_log, audit
 from sonara.services.library.tags import SUPPORTED_EXTENSIONS
 
 MAX_BYTES = 2 * 1024**3  # 2 GB per file
@@ -112,5 +112,10 @@ def receive(db: Session, user: User, filename: str | None, stream: IO[bytes], *,
     relative = target.relative_to(Path(os.path.realpath(root))).as_posix()
     audit.record(db, "inbox.upload", actor=user, target_type="inbox_file",
                  details={"path": relative, "size_bytes": written})  # fmt: skip
+    from sonara.services.modules.service import module_for_service_user
+
+    module = module_for_service_user(db, user.id)
+    if module is not None:  # Phase 43: what a module acquires reaches the download log this way
+        acquisition_log.module_delivered(db, module.id, relative, written)
     return {"path": relative, "batch": folder_name, "size_bytes": written, "sha256": digest.hexdigest(),
             "readiness": cfg.readiness, "complete": complete}  # fmt: skip
