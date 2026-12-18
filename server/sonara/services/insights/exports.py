@@ -220,8 +220,10 @@ def _run(ctx: Context, ask: Ask) -> InsightsReportRun:
 
 def _plan_report(ctx: Context, ask: Ask) -> _Plan:
     if ask.run_id is not None:
+        from sonara.services.insights import report_runs
+
         run = _run(ctx, ask)
-        titles = {str(a["id"]): str(a.get("title") or "") for a in (run.data or {}).get("answers") or ()}
+        titles = {str(a["id"]): str(a.get("title") or "") for a in report_runs.answers_of(run, ctx.user_id)}
         plan = _Plan("report", run.title, list(run.permissions), others=run.user_id != ctx.user_id)
     else:
         assert ask.dashboard_id is not None

@@ -3,7 +3,11 @@
 :func:`start` makes a run (``insights_report_runs``) and an Insights job of kind ``report`` that fills it. ``run.data``::
 
     {"config": …, "sections": [{"title": "", "widgets": ["a", "b"]}], "as_of": "2026-03-01T05:00:00+00:00",
-     "answers": [<what widget_answers.answer gave>, …]}
+     "answers": [<what widget_answers.answer gave>, …], "others": {"answers": […], "left_out": […], "hiding": …, …}}
+
+``others`` is what the people who get the report read (:func:`_for_others`): counted again without what the owner hides from
+others (``outside``), never the owner's own numbers. It's there only for a run that went to somebody, and once the owner
+hides something more or deletes listening from that time, nobody else opens the run any more.
 
 The definition is kept with the run, so a report that is changed later doesn't change what was made. ``as_of`` is the time the
 run is about: the one it was due at, also when the server made it later. While it's being made, the answers so far are in there
@@ -50,6 +54,7 @@ from sonara.services.insights import (
     dashboards,
     frozen,
     jobs,
+    outside,
     registry,
     report_schedule,
     reports,
@@ -57,13 +62,13 @@ from sonara.services.insights import (
     tick,
     widget_answers,
 )
-from sonara.services.insights.query import engine
+from sonara.services.insights.query import datasets, engine
 from sonara.services.insights.query.schema import InsightsQuery
 from sonara.services.insights.reports import Config
 from sonara.services.insights.scope import as_person
 from sonara.services.insights.widgets import Frame
 
-__all__ = ["Started", "delete_run", "forget", "listing", "numbers", "open_run", "out", "run_due", "set_keep", "snapshot",
+__all__ = ["Started", "answers_of", "delete_run", "forget", "listing", "open_run", "open_to_others", "out", "run_due", "set_keep", "snapshot",
            "start"]  # fmt: skip
 
 logger = logging.getLogger("sonara.insights.reports")
@@ -258,6 +263,7 @@ def _make(job: jobs.JobContext) -> dict[str, Any]:
         signals.send(db, "report_started", owner, run_id=run.id, report_id=run.report_id)
     # what an earlier try made, unless the job began again because history was deleted (then its progress is empty)
     made = {a["id"]: a for a in data.get("answers") or ()} if job.progress.get("done") else {}
+    data.pop("others", None)
     permissions = set(run.permissions) if made else set()
     last_try = job.job.failures + 1 >= jobs.MAX_FAILURES
     again, saved = False, time.monotonic()
@@ -298,9 +304,50 @@ def _make(job: jobs.JobContext) -> dict[str, Any]:
     if asked and len(failures) == len(asked):
         error = failures[0]["error"]
         job.fail(error["message"], code=error["code"])
+    report = db.get(InsightsReport, run.report_id) if run.report_id is not None else None
+    if report is not None and (run.origin or {}).get("delivered") and _getting(db, report):
+        save()
+        job.checkpoint(percent=95, done=len(made))
+        data["others"] = _for_others(db, owner, run, config, frame, as_of)
+        run.origin = {**run.origin, "sent": True}
     save()
     _ready(db, owner, run, failures)
     return {"run_id": str(run.id), "warnings": len(run.warnings)}
+
+
+def _for_others(
+    db: Session, owner: User, run: InsightsReportRun, config: Config, frame: Frame, as_of: datetime
+) -> dict[str, Any]:
+    """What the people who get it read: every question asked again as others may see it (``shared_pages.for_people``), without
+    private sessions, hidden artists and playlists, and without what is the owner's alone. ``hiding``: what was hidden then.
+    ``listening``: whether it says anything about what somebody played. ``first``, ``last``, ``since``: the days it rests on."""
+    from sonara.services.insights import shared_pages
+
+    hiding = outside.hiding(db, owner)  # before counting: what is hidden meanwhile closes it
+    page = shared_pages.Page("report", run.title, [], config.widgets, frame, as_of)
+    asked = shared_pages.for_people(db, owner, page, background=True)
+    listening = False
+    for answer in asked.answers:
+        ds = datasets.get((answer["query"] or {}).get("dataset") or "")
+        listening = listening or (ds is not None and (ds.scope == "personal" or ds.listening))
+    return {"answers": json.loads(json.dumps(asked.answers, default=str)), "left_out": asked.left_out, "hiding": hiding,
+            "listening": listening, "first": asked.first, "last": asked.last, "since": asked.since}  # fmt: skip
+
+
+def answers_of(run: InsightsReportRun, reader_id: uuid.UUID | None) -> list[dict[str, Any]]:
+    """The answers of a run for this reader: the owner's own (also for None, a system workflow), or what others may see."""
+    data = run.data or {}
+    if reader_id is not None and reader_id != run.user_id:
+        data = data.get("others") or {}
+    return list(data.get("answers") or ())
+
+
+def open_to_others(db: Session, run: InsightsReportRun) -> bool:
+    """Whether what others read of a run leaves out everything its owner hides today."""
+    others, owner = (run.data or {}).get("others"), db.get(User, run.user_id)
+    if not others or owner is None:
+        return False
+    return not others["listening"] or outside.still_fine(db, owner, others["hiding"], explicit=False)
 
 
 def _ready(db: Session, owner: User, run: InsightsReportRun, failures: Sequence[Mapping[str, Any]]) -> None:
@@ -320,7 +367,8 @@ def _ready(db: Session, owner: User, run: InsightsReportRun, failures: Sequence[
         exports.of_run(db, owner, run, origin["formats"])
     tell = {"run_id": run.id, "report_id": run.report_id, "scope": run.scope, "warnings": len(run.warnings)}
     signals.send(db, "report_finished", owner, **tell, notify=bool(origin.get("notify")))
-    if report is not None and origin.get("delivered"):
+    theirs = ((run.data or {}).get("others") or {}).get("answers") or ()
+    if report is not None and any(a["result"] is not None for a in theirs):
         for person in _getting(db, report):
             if reports.can_open(person, run.permissions):
                 signals.send(db, "report_finished", person, **tell, recipient=True, notify=True)
@@ -436,20 +484,20 @@ def _shared(user: User) -> Any:
     return and_(
         InsightsReportRecipient.report_id == InsightsReportRun.report_id, InsightsReportRecipient.user_id == user.id,
         InsightsReportRecipient.status == "active", InsightsReportRun.created_at >= InsightsReportRecipient.added_at,
-        InsightsReportRun.status == "ready", InsightsReportRun.origin["delivered"].as_boolean().is_(True),
+        InsightsReportRun.status == "ready", InsightsReportRun.origin["sent"].as_boolean().is_(True),
     )  # fmt: skip
 
 
 def open_run(db: Session, user: User, run_id: uuid.UUID, *, via_key: bool = False) -> InsightsReportRun:
-    """A run this person may read now: their own, or one they got. NotFound for anybody else; Forbidden when they lack a
-    permission its numbers needed."""
+    """A run this person may read now: their own, or one they got. NotFound for anybody else, and when its owner hides
+    something now that it still has; Forbidden when they lack a permission its numbers needed."""
     run = db.scalar(
         select(InsightsReportRun).where(
             InsightsReportRun.id == run_id,
             or_(InsightsReportRun.user_id == user.id, select(InsightsReportRecipient.user_id).where(_shared(user)).exists()),
         )
     )  # fmt: skip
-    if run is None:
+    if run is None or (run.user_id != user.id and not open_to_others(db, run)):
         raise NotFound("Report not found.")
     if via_key and (run.scope == "administrative" or run.permissions):
         raise Forbidden(_KEY_REFUSED, details={"api_key": True})
@@ -478,7 +526,7 @@ def listing(
     limit: int = 20,
 ) -> list[InsightsReportRun]:
     """Runs, the newest first: the person's own and those they got (``report_id``: of one report, ``dashboard_id``: snapshots
-    of one dashboard). Those that need a permission they don't hold any more aren't listed."""
+    of one dashboard). Those they can't open now aren't listed."""
     stmt = select(InsightsReportRun).where(
         or_(InsightsReportRun.user_id == user.id, select(InsightsReportRecipient.user_id).where(_shared(user)).exists()),
         InsightsReportRun.permissions.contained_by(sorted(user.permission_codes)),
@@ -487,25 +535,34 @@ def listing(
         stmt = stmt.where(InsightsReportRun.report_id == report_id)
     if dashboard_id is not None:
         stmt = stmt.where(InsightsReportRun.origin["dashboard_id"].astext == str(dashboard_id))
-    if before is not None:
-        stmt = stmt.where(or_(InsightsReportRun.created_at < before[0],
-                              and_(InsightsReportRun.created_at == before[0], InsightsReportRun.id < before[1])))  # fmt: skip
-    return list(
-        db.scalars(
-            stmt.order_by(InsightsReportRun.created_at.desc(), InsightsReportRun.id.desc()).limit(limit)
-        )
-    )
+    stmt = stmt.order_by(InsightsReportRun.created_at.desc(), InsightsReportRun.id.desc())
+    found: list[InsightsReportRun] = []
+    while True:
+        page = stmt
+        if before is not None:
+            page = stmt.where(or_(InsightsReportRun.created_at < before[0],
+                                  and_(InsightsReportRun.created_at == before[0], InsightsReportRun.id < before[1])))  # fmt: skip
+        wanted = limit - len(found)
+        rows = db.scalars(page.limit(wanted)).all()
+        found += [run for run in rows if run.user_id == user.id or open_to_others(db, run)]
+        if len(rows) < wanted or len(found) == limit:
+            return found
+        before = (rows[-1].created_at, rows[-1].id)
 
 
 def out(db: Session, reader: User, run: InsightsReportRun) -> dict[str, Any]:
     """A run to read, as ``reader`` may see it (:func:`open_run` has let them in): its sections and what each widget
-    answered, with the size and the words it has on the page."""
+    answered, with the size and the words it has on the page. ``for_others`` tells the owner what those who got it don't
+    see."""
     data = run.data or {}
     own = reader.id == run.user_id
+    others = data.get("others") if own else None
     owner = reader if own else db.get(User, run.user_id)
     shown = {w.id: w for w in reports.stored(data.get("config")).widgets}
     answers = (
-        frozen.for_reader(db, reader, run.user_id, data.get("answers") or ()) if run.status == "ready" else []
+        frozen.for_reader(db, reader, run.user_id, answers_of(run, reader.id))
+        if run.status == "ready"
+        else []
     )
     for answer in answers:
         widget = shown.get(answer["id"])
@@ -513,14 +570,17 @@ def out(db: Session, reader: User, run: InsightsReportRun) -> dict[str, Any]:
             answer.update(size=widget.size.model_dump(), text=widget.options.text, note=widget.options.note,
                           metric=widget.options.metric)  # fmt: skip
     job = jobs.active(db, _key(run.id)) if own and run.status in ACTIVE else None
+    sections = data.get("sections") or []
+    if not own:
+        there = {a["id"] for a in answers}
+        sections = [{**s, "widgets": [w for w in s["widgets"] if w in there]} for s in sections]
     return {**reports.run_summary(run), "own": own, "owner": owner, "as_of": data.get("as_of"),  # type: ignore[dict-item]
-            "sections": data.get("sections") or [], "widgets": answers, "calculation_version": run.calculation_version,
+            "for_others": None if others is None else {
+                "open": open_to_others(db, run), "left_out": others["left_out"],
+                "hidden": outside.sentences(db, owner, include_imported=True, explicit=False)
+                if others["listening"] and owner is not None else []},
+            "sections": sections, "widgets": answers, "calculation_version": run.calculation_version,
             "current_calculation_version": registry.CALCULATION_VERSION, "job_id": job.id if job is not None else None}  # fmt: skip
-
-
-def numbers(run: InsightsReportRun) -> dict[str, dict[str, Any]]:
-    """The totals of a run for automation (``frozen.numbers``)."""
-    return frozen.numbers((run.data or {}).get("answers") or ())
 
 
 def set_keep(db: Session, user: User, run_id: uuid.UUID, keep: bool) -> InsightsReportRun:

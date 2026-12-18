@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import AuditLog, InsightsExport, InsightsJob, Notification, User
-from sonara.services.insights import dashboards, exports, jobs, report_runs, reports
+from sonara.services.insights import dashboards, exports, jobs, outside, report_runs, reports
 from sonara.services.insights.export_files import PAGE_COLUMNS, Page, Part
 from sonara.services.insights.exports import Ask
 from sonara.services.insights.query import Context, Dimension, context, datasets, refs
@@ -375,8 +375,11 @@ def test_rights_are_looked_at_again(db: Session, ana: User, ben: User) -> None:
 
 
 def test_a_report_taken_back_takes_its_files_along(
-    db: Session, ana: User, ben: User, some_facts: Any, dispatched: Any
+    db: Session, ana: User, ben: User, some_facts: Any, dispatched: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        outside, "DATASETS", frozenset({*outside.DATASETS, "test_facts"})
+    )  # as if others may see it
     report = reports.create(ctx_of(db, ana), name="Ours", config=CONFIG)
     reports.add_recipient(ctx_of(db, ana), report.id, ben.id)
     db.commit()
@@ -385,7 +388,7 @@ def test_a_report_taken_back_takes_its_files_along(
     h.run_jobs_inline(dispatched)
     db.expire_all()
     row = made(db, ben, kind="report", format="csv", run_id=str(run.id))
-    assert len(table(content(db, ben, row))) == 3  # Ana's numbers, which Ben may read
+    assert len(table(content(db, ben, row))) == 3  # of Ana's listening, what Ben may read
     reports.remove_recipient(ctx_of(db, ana), report.id, ben.id)
     db.commit()
     with pytest.raises(NotFound):

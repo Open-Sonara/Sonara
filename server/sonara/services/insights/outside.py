@@ -45,6 +45,7 @@ from sonara.models import (
     Album,
     InsightsCard,
     InsightsLink,
+    InsightsReportRun,
     InsightsShare,
     ListeningEvent,
     PrivateSession,
@@ -340,6 +341,10 @@ def _frozen_merged(db: Session, kind: str, source_id: uuid.UUID, target_id: uuid
         link.snapshot = merges.renamed(link.snapshot, old, new)
     for share in db.scalars(select(InsightsShare).where(cast(InsightsShare.data, Text).contains(old))).all():
         share.data = merges.renamed(share.data, old, new)
+    others = InsightsReportRun.data["others"]
+    for run in db.scalars(select(InsightsReportRun).where(cast(others, Text).contains(old))).all():
+        data = run.data or {}
+        run.data = {**data, "others": merges.renamed(data["others"], old, new)}
 
 
 def digest(value: Any) -> str:
@@ -357,7 +362,8 @@ def history_deleted(
     before: datetime | None = None,
 ) -> int:
     """The person deleted listening (all of it, or from ``since`` on, ``until`` some moment; in the deleting transaction):
-    what was frozen from that time goes. Links and shares are taken back, kept cards deleted, achievements reached then too and
+    what was frozen from that time goes. Links and shares are taken back, those who got a report no longer have it, kept cards
+    deleted, achievements reached then too and
     the others worked out again. What is live counts what is left by itself. ``before``: only what was made by then (an old
     deletion applied again after a restore). Returns how many frozen things it took."""
     from sonara.services.insights import achievements
@@ -379,13 +385,19 @@ def history_deleted(
     def day(column: Any, name: str) -> Any:
         return cast(column[name].astext, Date)
 
-    now, links, shares = utcnow(), InsightsLink, InsightsShare
-    frozen = when(links, day(links.snapshot, "first"), day(links.snapshot, "last"))
-    shown = when(shares, day(shares.data, "first"), day(shares.data, "last"))
+    def begin(column: Any) -> Any:  # what is compared with an earlier period rests on that one too
+        return func.coalesce(day(column, "since"), day(column, "first"))
+
+    now, links, shares, runs = utcnow(), InsightsLink, InsightsShare, InsightsReportRun
+    frozen = when(links, begin(links.snapshot), day(links.snapshot, "last"))
+    shown = when(shares, begin(shares.data), day(shares.data, "last"))
+    others = runs.data["others"]
+    sent = [*when(runs, begin(others), day(others, "last")), others["listening"].as_boolean().is_(True)]
     done = [
         db.execute(update(links).where(*frozen, links.snapshot.is_not(None)).values(snapshot=None, revoked_at=now)),
         db.execute(update(shares).where(*shown, shares.kind != "setup", shares.revoked_at.is_(None))
                    .values(data={}, revoked_at=now)),
+        db.execute(update(runs).where(*sent).values(data=runs.data.op("-")("others"))),
         db.execute(delete(InsightsCard).where(*when(InsightsCard, InsightsCard.first_day, InsightsCard.last_day))),
     ]  # fmt: skip
     achievements.history_deleted(db, user_id, since=first, until=last)
