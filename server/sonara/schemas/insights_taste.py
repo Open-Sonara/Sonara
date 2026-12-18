@@ -612,7 +612,7 @@ class MissingOriginals(Schema):
     total: int
     items: list[MissingOriginal]
     actions: list[str]
-    drill: Drill
+    drill: Drill | None
 
 
 class VersionsOverTime(Schema):

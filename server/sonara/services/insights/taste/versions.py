@@ -21,7 +21,7 @@ from sonara.models import MissingOriginalRecord, RecordingRelationship, Track
 from sonara.services.analytics.breakdown import Weight
 from sonara.services.insights.discovery import _pages
 from sonara.services.insights.discovery._pages import Page, change, drill
-from sonara.services.insights.query import refs
+from sonara.services.insights.query import filters, refs
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.schema import Compare, Period
 from sonara.services.insights.registry import MIN_PLAYS, Definition, define
@@ -269,6 +269,16 @@ def _over_originals(ctx: Context, reader: Reader, now: Listening) -> list[dict[s
     return out
 
 
+def _missing_drill(tracks: list[str]) -> dict[str, Any] | None:
+    """Exactly these (the filter "original isn't in the library" also finds those somebody said no to). Too many to name: that
+    filter."""
+    if not tracks:
+        return None
+    if len(tracks) > filters.MAX_LIST:
+        return drill("listening", ("original_missing", "eq", True))
+    return drill("listening", ("track", "in", tracks))
+
+
 def _missing(ctx: Context, now: Listening) -> dict[str, Any]:
     """Versions that were played and whose original isn't in the library, with what may be done about it."""
     from sonara.services.external_discovery import missing
@@ -285,5 +295,5 @@ def _missing(ctx: Context, now: Listening) -> dict[str, Any]:
         "items": [{**_version(ctx, now, names, r.track_id, now.facts[r.track_id].version_types if r.track_id in now.facts else ()),
                    "original_title": r.original_title, "original_artist": r.original_artist, "status": r.status}
                   for r in ranked[:TOP]],
-        "actions": actions, "drill": drill("listening", ("original_missing", "eq", True)),
+        "actions": actions, "drill": _missing_drill([str(r.track_id) for r in ranked]),
     }  # fmt: skip

@@ -66,7 +66,7 @@ def _check_drills(db: Session, user: User, page: dict[str, Any]) -> None:
         if ds is None:
             assert item["dataset"] == "listening"
         elif item["filters"] is not None:
-            assert checked_filters(ctx, ds, item["filters"]) is not None
+            assert checked_filters(ctx, item["dataset"], item["filters"]) is not None
 
 
 # --- the profile --------------------------------------------------------------------------------------------------------------
@@ -465,6 +465,8 @@ def test_the_six_examples_about_versions(db: Session) -> None:
     missing = page["missing_originals"]
     assert missing["total"] == 1 and missing["items"][0]["original_title"] == "Alone"
     assert "wishlist" in missing["actions"]
+    (track,) = (item["track_id"] for item in missing["items"])
+    assert missing["drill"]["filters"] == {"field": "track", "op": "in", "value": [track]}  # no others
     _check_drills(db, ana, page)
 
 
