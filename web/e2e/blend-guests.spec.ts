@@ -102,9 +102,15 @@ test("a guest joins with a link, enters music, comes back and deletes everything
     // nothing of the app opens with a guest's access
     expect((await guest.request.get(`/api/v1/blends/${id}`)).status()).toBe(401);
 
-    // the host sees them, marked as a guest
-    const guests = (await (await page.request.get(`/api/v1/blends/${id}/guests`)).json()) as { guests: { name: string; added_music: boolean }[] };
-    expect(guests.guests).toMatchObject([{ name: "Gwen (guest)", added_music: true }]);
+    // the host sees them, marked as a guest. Whether they added music shows only once their name is beside what they rate
+    // (off by default): their ratings wait for the next playlist, so the flag would change the moment they begin to count
+    const listed = async () => ((await (await page.request.get(`/api/v1/blends/${id}/guests`)).json()) as { guests: { name: string; added_music: boolean | null }[] }).guests;
+    expect(await listed()).toMatchObject([{ name: "Gwen (guest)", added_music: null }]);
+    const privacy = guest.getByRole("tabpanel", { name: "Privacy" });
+    await privacy.getByRole("switch", { name: "Show my name beside tracks" }).click();
+    await privacy.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(privacy.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(await listed()).toMatchObject([{ name: "Gwen (guest)", added_music: true }]);
 
     await guest.getByRole("button", { name: "Leave and delete what I entered" }).click();
     await guest.getByRole("alertdialog").getByRole("button", { name: "Leave and delete" }).click();
