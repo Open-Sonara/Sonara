@@ -26,6 +26,8 @@ from sonara.models import (
     PlaylistFolder,
     RecommendationHide,
     SmartPlaylist,
+    TimeMachineMonth,
+    TimeMachineState,
     Track,
     TrackEq,
     User,
@@ -402,7 +404,7 @@ def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dic
 # after s.as_of)), the same for skips and listening time, last played = the latest of all (decisions §10: never a sum
 # of sources; "150 plays stay 150 plays"). complete/partial counts come from events only. imported_* keep the share
 # imported history adds, so milestones and live counters can use native plays only.
-_REBUILD = text("""
+_REBUILD_SQL = """
 WITH ids AS (SELECT DISTINCT unnest(CAST(:ids AS uuid[])) AS track_id),
 ev AS (
     SELECT e.track_id,
@@ -418,6 +420,7 @@ ev AS (
     WHERE e.user_id = :user_id
     GROUP BY e.track_id
 ),
+/*sealed*/
 agg AS (
     SELECT a.track_id,
            max(a.play_count + after.plays) AS plays,
@@ -452,12 +455,66 @@ INSERT INTO user_track_statistics (user_id, track_id, play_count, complete_count
 SELECT :user_id, track_id, play_count, complete_count, partial_count, skip_count, total_listened_ms, last_played_at,
        play_count - native_plays, total_listened_ms - native_ms
 FROM combined
-""")
+"""
+_REBUILD = text(_REBUILD_SQL.replace("/*sealed*/", ""))
+# For people with summarized plays (Phase 43, ``timemachine/sealing.py``): what those months counted per recording and day
+# is added to the events. Plays after an imported total was read (``as_of``): by their day, and on that day itself by
+# ``sealed_after``, counted when the month was summarized.
+_REBUILD_SEALED = text(
+    _REBUILD_SQL.replace("ev AS (", "events AS (")
+    .replace(
+        "/*sealed*/",
+        """sealed AS (
+    SELECT m.track_id, m.source_key = 'native' AS native, m.month + (d.key::int - 1) AS day,
+           coalesce((d.value->'t'->>0)::bigint, 0) AS plays, coalesce((d.value->'t'->>1)::bigint, 0) AS complete,
+           coalesce((d.value->'t'->>2)::bigint, 0) AS partial, coalesce((d.value->'t'->>3)::bigint, 0) AS skips,
+           coalesce((d.value->>'listened_ms')::bigint, 0) AS ms, m.last_at
+    FROM timemachine_months m JOIN ids ON ids.track_id = m.track_id
+    CROSS JOIN LATERAL jsonb_each(m.by_day) d
+    WHERE m.user_id = :user_id AND m.sealed
+),
+ev AS (
+    SELECT track_id, sum(plays) AS plays, sum(complete) AS complete, sum(partial) AS partial, sum(skips) AS skips,
+           sum(ms) AS ms, max(last_played) AS last_played, sum(native_plays) AS native_plays,
+           sum(native_ms) AS native_ms
+    FROM (
+        SELECT * FROM events
+        UNION ALL
+        SELECT track_id, sum(plays), sum(complete), sum(partial), sum(skips), sum(ms), max(last_at),
+               coalesce(sum(plays) FILTER (WHERE native), 0), coalesce(sum(ms) FILTER (WHERE native), 0)
+        FROM sealed GROUP BY track_id
+    ) both_kinds
+    GROUP BY track_id
+),""",
+    )
+    .replace(
+        """max(a.play_count + after.plays) AS plays,
+           max(a.skip_count + after.skips) AS skips,
+           max(coalesce(a.listened_ms, 0) + after.ms) AS ms,""",
+        """max(a.play_count + after.plays + summed.plays) AS plays,
+           max(a.skip_count + after.skips + summed.skips) AS skips,
+           max(coalesce(a.listened_ms, 0) + after.ms + summed.ms) AS ms,""",
+    )
+    .replace(
+        """    ) after
+""",
+        """    ) after
+    CROSS JOIN LATERAL (
+        SELECT coalesce(sum(s.plays), 0) + coalesce((a.sealed_after->>0)::bigint, 0) AS plays,
+               coalesce(sum(s.skips), 0) + coalesce((a.sealed_after->>1)::bigint, 0) AS skips,
+               coalesce(sum(s.ms), 0) + coalesce((a.sealed_after->>2)::bigint, 0) AS ms
+        FROM sealed s
+        WHERE s.track_id = a.track_id AND s.day > CASE WHEN a.sealed_after IS NULL THEN (a.as_of AT TIME ZONE :tz)::date
+          ELSE (date_trunc('month', a.as_of AT TIME ZONE :tz) + interval '1 month - 1 day')::date END
+    ) summed
+""",
+    )
+)
 REBUILD_CHUNK = 1000
 
 
 def _user_track_ids(db: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
-    """Every track a person has statistics, events or imported play counts for."""
+    """Every track a person has statistics, events, summarized plays or imported play counts for."""
     from sonara.models import ImportedPlayStatistic
 
     ids: set[uuid.UUID] = set(
@@ -469,7 +526,10 @@ def _user_track_ids(db: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
     ids.update(db.scalars(select(ImportedPlayStatistic.track_id).where(ImportedPlayStatistic.user_id == user_id,
                                                                        ImportedPlayStatistic.track_id.isnot(None))
                           .distinct()))  # fmt: skip
-    return sorted(ids)
+    ids.update(db.scalars(select(TimeMachineMonth.track_id).where(
+        TimeMachineMonth.user_id == user_id, TimeMachineMonth.sealed, TimeMachineMonth.track_id.isnot(None)
+    ).distinct()))  # fmt: skip
+    return sorted(i for i in ids if i is not None)
 
 
 def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: Iterable[uuid.UUID] | None = None, *,
@@ -482,11 +542,14 @@ def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: Iterabl
     ids = (
         _user_track_ids(db, user_id) if track_ids is None else sorted({t for t in track_ids if t is not None})
     )
+    tz = db.scalar(select(TimeMachineState.tz).where(TimeMachineState.user_id == user_id,
+                                                     TimeMachineState.sealed_before.isnot(None)))  # fmt: skip
     for start in range(0, len(ids), REBUILD_CHUNK):
         chunk = ids[start : start + REBUILD_CHUNK]
         db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user_id,
                                                      in_values(UserTrackStatistics.track_id, chunk)))  # fmt: skip
-        db.execute(_REBUILD, {"user_id": user_id, "ids": chunk})
+        params = {"user_id": user_id, "ids": chunk}
+        db.execute(*((_REBUILD, params) if tz is None else (_REBUILD_SEALED, {**params, "tz": tz})))
         if commit:
             db.commit()
     return len(ids)

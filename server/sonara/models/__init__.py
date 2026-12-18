@@ -112,6 +112,7 @@ from sonara.models.insights import (
     InsightsShare,
     InsightsShareRecipient,
 )
+from sonara.models.insights_checks import InsightsCheck
 from sonara.models.integrations import ProviderAccount
 from sonara.models.library import (
     Album,
@@ -421,6 +422,7 @@ __all__ = [
     "InboxItem",
     "InboxRun",
     "InsightsAchievement",
+    "InsightsCheck",
     "InsightsDashboard",
     "InsightsExport",
     "InsightsExtensionResult",

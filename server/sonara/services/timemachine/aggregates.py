@@ -27,6 +27,10 @@ its plays reach (``sessions.BEFORE``/``AFTER``). Stored sessions began before ``
 ``complete_through`` at ``sessions.BEFORE`` days, so each day is split once, when every play that can belong to it is
 in a month that's aggregated. A change of the person's ``session_gap_min`` starts them over, one month per transaction,
 and touches nothing else.
+
+**Sealed rows** (``sealing.py``) are sums of plays that are no longer kept one by one. Nothing here builds, rebuilds or
+drops them, whatever changes (time zone, algorithm, gap, a month marked dirty): what is built from raw events stands
+beside them. Only deleting all of a person's history takes them along.
 """
 
 from __future__ import annotations
@@ -143,7 +147,11 @@ after_rebuild = _FollowUps({}, set())
 # --- state ----------------------------------------------------------------------------------------------------------
 
 
-def _has_history(db: Session, user_id: uuid.UUID) -> bool:
+def has_history(db: Session, user_id: uuid.UUID) -> bool:
+    """Whether the person has plays, kept one by one or not."""
+    state = db.get(TimeMachineState, user_id)
+    if state is not None and state.sealed_before is not None:
+        return True
     return bool(db.scalar(select(exists().where(ListeningEvent.user_id == user_id))))
 
 
@@ -162,7 +170,7 @@ def ensure_state(db: Session, user: User | uuid.UUID, *, build: bool = True) -> 
     ).on_conflict_do_nothing(index_elements=[TimeMachineState.user_id]).returning(TimeMachineState.user_id)).scalar()  # fmt: skip
     state = db.get(TimeMachineState, user_id)
     assert state is not None
-    if created is not None and build and _has_history(db, user_id):
+    if created is not None and build and has_history(db, user_id):
         queue(db, user_id, origin="system")
     return state
 
@@ -276,19 +284,28 @@ def invalidate_at(
 
 def forget(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) -> None:
     """Listening history was deleted (``privacy``, Vault re-applying a deletion): with ``since`` None every rollup of
-    the person goes at once and everything is rebuilt; else the months from ``since`` on are marked dirty (reads skip
-    their rollups from now on) and rebuilt. Call it in the deleting transaction."""
+    the person goes at once, sealed ones too, and everything is rebuilt; else the months from ``since`` on are marked
+    dirty (reads skip their rollups from now on) and rebuilt; their sealed rows are ``sealing.forget``'s. Call it in the
+    deleting transaction."""
     if since is None:
-        _drop(db, user_id)
+        _drop(db, user_id, sealed=True)
         invalidate(db, user_id, everything=True)
         return
     invalidate(db, user_id, spans=[(since, utcnow() + timedelta(days=1))])
 
 
-def _drop(db: Session, user_id: uuid.UUID) -> None:
-    """Every rollup and dirty month of the person goes (their state row stays)."""
-    for model in (*ROLLUPS, TimeMachineDirty):
-        db.execute(delete(model).where(model.user_id == user_id))
+def _drop(db: Session, user_id: uuid.UUID, *, sealed: bool = False) -> None:
+    """Every rollup and dirty month of the person goes (their state row stays), sealed ones only when that's said."""
+    for model in ROLLUPS:
+        query = delete(model).where(model.user_id == user_id)
+        db.execute(query if sealed else query.where(model.sealed.is_(False)))
+    db.execute(delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id))
+    if sealed:
+        db.execute(
+            update(TimeMachineState)
+            .where(TimeMachineState.user_id == user_id)
+            .values(sealed_before=None, sealed_open=[], data_version=TimeMachineState.data_version + 1)
+        )
 
 
 def invalidate_device(db: Session, device_id: uuid.UUID, user_id: uuid.UUID) -> None:
@@ -450,23 +467,29 @@ WHERE e.day BETWEEN :first AND :last
 GROUP BY 1, 2, 3"""  # noqa: S608 - fixed SQL
 
 
-def _lock(db: Session, user_id: uuid.UUID) -> None:
+def lock(db: Session, user_id: uuid.UUID) -> None:
+    """The person's lock for the rest of the transaction: one build (or sealing) of their months at a time."""
     db.execute(
         text("SELECT pg_advisory_xact_lock(:c, :k)"), {"c": jobs.LOCK_CLASS, "k": jobs.lock_key(user_id)}
     )
 
 
-def _build_month(db: Session, user_id: uuid.UUID, tz: str, month: date) -> None:
+def build_month(db: Session, user_id: uuid.UUID, tz: str, month: date) -> None:
     """Replace one month's rollups from raw events, sessions apart (the caller holds the lock and commits)."""
     last = month_end(month)
     db.execute(
         delete(TimeMachineDirty).where(TimeMachineDirty.user_id == user_id, TimeMachineDirty.month == month)
     )
     for model in (TimeMachineDay, ListeningHour):
-        db.execute(delete(model).where(model.user_id == user_id, model.day.between(month, last)))
+        db.execute(
+            delete(model).where(
+                model.user_id == user_id, model.day.between(month, last), model.sealed.is_(False)
+            )
+        )
     db.execute(
-        delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id, TimeMachineMonth.month == month)
-    )
+        delete(TimeMachineMonth).where(TimeMachineMonth.user_id == user_id, TimeMachineMonth.month == month,
+                                       TimeMachineMonth.sealed.is_(False))
+    )  # fmt: skip
     lo, hi = event_bounds(month, last)
     params = {"user_id": user_id, "tz": tz, "lo": lo, "hi": hi, "first": month, "last": last}
     db.execute(text(_MONTH_SQL), params)
@@ -510,12 +533,13 @@ SELECT {columns} FROM jsonb_populate_recordset(NULL::{table}, CAST(:rows AS json
     )
 
 
-def _build_sessions(db: Session, user_id: uuid.UUID, tz: str, gap: int, first: date, last: date) -> None:
+def build_sessions(db: Session, user_id: uuid.UUID, tz: str, gap: int, first: date, last: date) -> None:
     """Replace the stored sessions that began on the local days ``first``…``last``."""
     from sonara.services.timemachine import sessions
 
     db.execute(delete(ListeningSession).where(ListeningSession.user_id == user_id,
-                                              ListeningSession.day.between(first, last)))  # fmt: skip
+                                              ListeningSession.day.between(first, last),
+                                              ListeningSession.sealed.is_(False)))  # fmt: skip
     store_rows(db, "listening_sessions", sessions.store(db, user_id, tz, gap, first, last))
 
 
@@ -540,7 +564,7 @@ def _current_gap(db: Session, user_id: uuid.UUID) -> int:
 
 
 def _refresh(db: Session, user_id: uuid.UUID) -> TimeMachineState:
-    _lock(db, user_id)
+    lock(db, user_id)
     state = db.get(TimeMachineState, user_id, populate_existing=True)
     assert state is not None
     return state
@@ -592,7 +616,11 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
         gap = _current_gap(db, user_id)
         if state.session_gap_min != gap or state.sessions_through is None:
             # sessions split with another gap: they alone start over
-            db.execute(delete(ListeningSession).where(ListeningSession.user_id == user_id))
+            db.execute(
+                delete(ListeningSession).where(
+                    ListeningSession.user_id == user_id, ListeningSession.sealed.is_(False)
+                )
+            )
             first = _first_month(db, user_id, tz)
             state.session_gap_min = gap
             state.sessions_through = (min(first, ct) if first is not None else ct) - sessions.BEFORE
@@ -609,7 +637,7 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
             through, until = state.sessions_through, ct - sessions.BEFORE
             if through < until:
                 state.sessions_through = min(_next_month(through), until)
-                _build_sessions(db, user_id, tz, gap, through, state.sessions_through - timedelta(days=1))
+                build_sessions(db, user_id, tz, gap, through, state.sessions_through - timedelta(days=1))
                 split += 1
             db.commit()
             if through >= until:
@@ -617,14 +645,14 @@ def build(db: Session, user: User, *, checkpoint: Checkpoint | None = None, now:
             if checkpoint is not None:
                 checkpoint(sessions=split, month=through.isoformat())
             continue
-        _build_month(db, user_id, tz, month)
+        build_month(db, user_id, tz, month)
         if month == ct:
             state.complete_through = _next_month(ct)
             if state.sessions_through >= ct - sessions.BEFORE:
                 state.sessions_through = state.complete_through - sessions.BEFORE
         reach = min(month_end(month) + sessions.AFTER, state.sessions_through - timedelta(days=1))
         if month - sessions.BEFORE <= reach:
-            _build_sessions(db, user_id, tz, gap, month - sessions.BEFORE, reach)
+            build_sessions(db, user_id, tz, gap, month - sessions.BEFORE, reach)
         state.data_version += 1
         db.commit()
         built += 1

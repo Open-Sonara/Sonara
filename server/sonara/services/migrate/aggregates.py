@@ -199,6 +199,7 @@ def write_aggregates(ctx: StageContext, records: list[Any]) -> BatchResult:
             ctx.journal("updated", TABLE, current.id, before=before)
             for name, value in values.items():
                 setattr(current, name, value)
+            current.sealed_after = None  # summarized plays after ``as_of`` are counted by their days again
             result.merged += 1
         if new:
             table = cast(Table, ImportedPlayStatistic.__table__)  # Core executemany: one statement, paged

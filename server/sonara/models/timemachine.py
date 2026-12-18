@@ -144,6 +144,8 @@ class TimeMachineDay(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     source_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    # Phase 43 (migration 0114): plays that are no longer kept one by one; never rebuilt (``timemachine/sealing.py``)
+    sealed: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text("false"))
     events: Mapped[int] = _count()
     plays: Mapped[int] = _count()  # counted events
     listened_ms: Mapped[int] = _big()  # known durations only
@@ -182,6 +184,10 @@ class TimeMachineMonth(Base):
     month: Mapped[date] = mapped_column(Date, primary_key=True)
     source_key: Mapped[str] = mapped_column(String(40), primary_key=True)
     recording_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    # migration 0114: as in TimeMachineDay; ``by_day`` (sealed rows only) is what it counted on each day of the month:
+    # ``{"14": {"plays": 1, "events": 1, …, "t": [plays, completed, partial, skipped]}}``
+    sealed: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text("false"))
+    by_day: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     track_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     external_recording_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     title: Mapped[str | None] = mapped_column(String(500))
@@ -233,6 +239,7 @@ class ListeningHour(Base):
     source_kind: Mapped[str] = mapped_column(String(24), primary_key=True, server_default="")
     quality: Mapped[str] = mapped_column(String(12), primary_key=True, server_default="")
     network: Mapped[str] = mapped_column(String(8), primary_key=True, server_default="")
+    sealed: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text("false"))  # 0114
     events: Mapped[int] = _count()
     plays: Mapped[int] = _count()
     listened_ms: Mapped[int] = _big()
@@ -280,6 +287,7 @@ class ListeningSession(Base):
     known_plays: Mapped[int] = _count()
     tracks: Mapped[int] = _count()  # distinct recordings, played or only started
     truncated: Mapped[bool] = _false()  # it goes on beyond the longest a session is shown
+    sealed: Mapped[bool] = _false()  # 0114: its plays are no longer kept one by one
 
     __table_args__ = (Index("ix_listening_sessions_user_day", "user_id", "day"),)
 
@@ -307,6 +315,10 @@ class TimeMachineState(Timestamps, Base):
     session_gap_min: Mapped[int | None] = mapped_column(SmallInteger)
     sessions_through: Mapped[date | None] = mapped_column(Date)
     followed_version: Mapped[int | None] = mapped_column(BigInteger)
+    # migration 0114: plays of the months before ``sealed_before`` are kept as sums only; ``sealed_open``: when
+    # the last play before it ended, per source and device, ``[{"source_key", "client_key", "ended"}]``: a session may go on
+    sealed_before: Mapped[date | None] = mapped_column(Date)
+    sealed_open: Mapped[list[dict[str, Any]]] = _jsonb("'[]'::jsonb")
 
     __table_args__ = (CheckConstraint(_in("status", STATE_STATUSES), name="status"),)
 

@@ -121,6 +121,7 @@ TRANSIENT_TABLES: dict[str, str] = {
     "insights_jobs": "Sonara Insights' own job queue: restoring it would run old reports and exports again.",
     "insights_exports": "Files made from Insights: the files themselves aren't backed up, and are made again when asked.",
     "insights_extension_results": "What modules last answered for Insights: they are asked again.",
+    "insights_checks": "What the checks of the listening data last found: they run again.",
 }
 
 # Rows whose state was only true on the server that made the backup, set right after they are loaded (on every way to

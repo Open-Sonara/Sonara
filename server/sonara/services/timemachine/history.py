@@ -9,6 +9,11 @@ time zone and with the current algorithm. Every other month, and the part of a m
 from raw events within bounded ranges. So answers are the same whichever way they're read; they only get faster as
 the ``aggregate`` job catches up.
 
+Plays that are no longer kept one by one (``sealing.py``) are in sealed rows of the same rollups. They count in every
+read, also where the rest of a month comes from raw events (:func:`_sealed_grouped`): per day exactly, for each recording,
+artist, album, genre and source; per hour, device, list and quality in all, but not per recording. :func:`events` and what
+lists single plays doesn't have them; :attr:`HistoryScope.sealed_before` says until when that is.
+
 What an event counts as (a play, a skip, a completed play) is in ``counting.py``, for rollups and raw reads alike. A
 read can be narrowed (:class:`Only`) to some recordings, devices, contexts, sources of plays, qualities or networks.
 
@@ -224,6 +229,7 @@ class HistoryScope:
     imported: str = "timemachine"
     session_gap_min: int | None = None
     sessions_through: date | None = None
+    sealed_before: date | None = None  # single plays of the days before aren't kept (``sealing.py``)
 
     def day_rollup(self, month: date) -> bool:
         """Whether ``month``'s day rollups can be read (range exclusions are applied per day)."""
@@ -294,7 +300,8 @@ def scope(
                         status=state.status if state is not None else "empty",
                         restrictions=restrictions.of(user), imported=imported,
                         session_gap_min=state.session_gap_min if stored and state is not None else None,
-                        sessions_through=state.sessions_through if stored and state is not None else None)  # fmt: skip
+                        sessions_through=state.sessions_through if stored and state is not None else None,
+                        sealed_before=state.sealed_before if state is not None else None)  # fmt: skip
 
 
 _ensure = ensure
@@ -315,7 +322,8 @@ def statistics_scope(
 
 def in_zone(sc: HistoryScope, tz: str, *, now: datetime | None = None) -> HistoryScope:
     """The same scope with the days of another time zone: everything is read from raw events then (the rollups hold the
-    days of the person's own zone). For ``/stats?tz=`` of people who never saved a zone."""
+    days of the person's own zone; plays that are only there keep those). For ``/stats?tz=`` of people who never saved a
+    zone."""
     if tz == sc.tz:
         return sc
     today = (now or utcnow()).astimezone(ZoneInfo(tz)).date()
@@ -545,14 +553,18 @@ def _raw_grouped(
     params: dict[str, Any] | None = None,
     exclude_recordings: bool = True,
     played_on: bool = False,
+    sealed: bool = True,
 ) -> list[_RawGroup]:
     """Raw events of ``spans`` (local days) grouped by ``by`` (:data:`GROUPS`) and source (and, with ``detail``, by
     recording), narrowed by ``only``. Excluded recordings are left out (``exclude_recordings``): tracks and references
-    in SQL, snapshot keys here. ``played_on``: also the local days with a play. Rows of different spans may share a
-    group: callers add them up."""
+    in SQL, snapshot keys here. ``played_on``: also the local days with a play. ``sealed``: also the plays of these days
+    that aren't kept one by one. Rows of different spans may share a group: callers add them up."""
     if not spans:
         return []
     only = only or Only()
+    summed = (
+        _sealed_grouped(db, sc, spans, by=by, detail=detail, only=only, played_on=played_on) if sealed else []
+    )
     narrowed, narrow_params = _key_where(only.keys)
     wanted = set(only.keys) if only.keys is not None else None
     # snapshot keys can't be made in SQL: they're told apart here
@@ -591,6 +603,104 @@ GROUP BY {", ".join(str(n + 1) for n in range(len(group)))}""")  # noqa: S608 - 
             out.append(_RawGroup(tuple(row[:head]), row[head], key, track_id, ext_id, title, artist, album, counts,
                                  _moment(row[tail]), _moment(row[tail + 1]),
                                  tuple(row[tail + 2] or ()) if played_on else ()))  # fmt: skip
+    return out + summed
+
+
+# --- plays that aren't kept one by one ------------------------------------------------------------------------------
+
+_BY_DAY = frozenset(
+    {"day", "month", "year", "weekday", "source_key"}
+)  # what a recording's sealed plays are known by
+_NOT_KNOWN = ", ".join(f"''::text AS {name}" for name in counting.DIMENSIONS)
+_SEALED_COUNTS = ", ".join(f"{name} bigint" for name in COUNT_NAMES)
+
+
+def _sealed_grouped(
+    db: Session,
+    sc: HistoryScope,
+    spans: Sequence[tuple[date, date]],
+    *,
+    by: Sequence[str] = (),
+    detail: bool,
+    only: Only,
+    played_on: bool = False,
+) -> list[_RawGroup]:
+    """What :func:`_raw_grouped` would give for plays that are only left in sealed rows. A recording's plays are known per
+    day: its hour, device, list and quality are "not known" (hour -1, ``""``). Without recordings they come from the hours,
+    except on days with an excluded recording: what is left of those is known per day too."""
+    if sc.sealed_before is None:
+        return []
+    edge = sc.sealed_before - timedelta(days=1)
+    spans = [(a, min(b, edge)) for a, b in spans if a <= edge]
+    if not spans:
+        return []
+    excluded = sc.exclusions.recording_keys if sc.exclusions.recordings else None
+    by_hour = bool(only.dimensions) or not set(by) <= _BY_DAY
+    if detail or only.keys is not None or (excluded and not by_hour):
+        return _sealed_recordings(db, sc, spans, by=by, only=only, played_on=played_on)
+    lost: list[date] = []
+    if excluded:
+        lost = [
+            day
+            for day in db.scalars(
+                text("""SELECT DISTINCT m.month + (d::int - 1)
+FROM timemachine_months m CROSS JOIN LATERAL jsonb_object_keys(m.by_day) d
+WHERE m.user_id = :user_id AND m.sealed AND m.recording_key = ANY(:keys)"""),
+                {"user_id": sc.user_id, "keys": sorted(excluded)},
+            )
+            if any(a <= day <= b for a, b in spans)
+        ]
+    rows = _hour_rollups(db, sc, spans, (*by, "source_key"), only, sealed=True, without=lost)
+    out = [
+        _RawGroup(key[:-1], key[-1], None, None, None, None, None, None, counts, None, None)
+        for key, counts in rows
+    ]
+    if lost:
+        out += _sealed_recordings(db, sc, merge_spans((d, d) for d in lost), by=by, only=only)
+    return out
+
+
+def _sealed_recordings(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], *, by: Sequence[str],
+                       only: Only, played_on: bool = False) -> list[_RawGroup]:  # fmt: skip
+    """The sealed recording rows' days (``by_day``) in ``spans``. Of a recording's first and last play of the month the
+    moment is known, of the others only the day: its start stands for them."""
+    src, params = sc.sources.rollup_sql("m.source_key")
+    where = src
+    if sc.exclusions.recording_keys:
+        where += " AND NOT (m.recording_key = ANY(:ex_keys))"
+        params["ex_keys"] = sorted(sc.exclusions.recording_keys)
+    if only.keys is not None:
+        where += " AND m.recording_key = ANY(:only_keys)"
+        params["only_keys"] = list(only.keys)
+    inside, bound = _months_sql(m for a, b in spans for m in months_between(a, b))
+    days_, more = _spans_sql(sc, spans)
+    dims, dim_params = only.sql("e")
+    group = [*_group_sql(by, "e"), "e.source_key", "e.recording_key", "e.track_id", "e.ext_id", "e.title", "e.artist",
+             "e.album"]  # fmt: skip
+    start = "(d.day::timestamp AT TIME ZONE :tz)"
+    stmt = text(f"""SELECT {", ".join(group)}, {", ".join(f"coalesce(sum(e.{n}), 0)::bigint" for n in COUNT_NAMES)},
+  min(e.first_at) FILTER (WHERE e.plays > 0), max(e.last_at) FILTER (WHERE e.plays > 0),
+  array_agg(DISTINCT e.day) FILTER (WHERE e.plays > 0)
+FROM (SELECT m.source_key, m.recording_key, m.track_id, m.external_recording_id AS ext_id, m.title, m.artist, m.album,
+    d.day, {NO_HOUR} AS hour, {_NOT_KNOWN}, c.*,
+    CASE WHEN m.day_mask & -m.day_mask = 1 << (d.n - 1) THEN m.first_at ELSE {start} END AS first_at,
+    CASE WHEN m.day_mask >> d.n = 0 THEN m.last_at ELSE {start} END AS last_at
+  FROM timemachine_months m
+  CROSS JOIN LATERAL (SELECT key::int AS n, m.month + (key::int - 1) AS day, value FROM jsonb_each(m.by_day)) d
+  CROSS JOIN LATERAL jsonb_to_record(d.value) AS c({_SEALED_COUNTS})
+  WHERE m.user_id = :user_id AND m.sealed{inside.replace("month BETWEEN", "m.month BETWEEN")}{where}) e
+WHERE true{days_}{dims}
+GROUP BY {", ".join(str(n + 1) for n in range(len(group)))}""")  # noqa: S608 - fixed SQL, values are bound
+    out = []
+    head = len(by)
+    for row in db.execute(
+        stmt, {"user_id": sc.user_id, "tz": sc.tz, **params, **bound, **more, **dim_params}
+    ):
+        source, key, track_id, ext_id, title, artist, album = row[head : head + 7]
+        counts = {name: int(row[head + 7 + i] or 0) for i, name in enumerate(COUNT_NAMES)}
+        first_at, last_at, played = row[head + 7 + len(COUNT_NAMES) :]
+        out.append(_RawGroup(tuple(row[:head]), source, key, track_id, ext_id, title, artist, album, counts,
+                             _moment(first_at), _moment(last_at), tuple(played or ()) if played_on else ()))  # fmt: skip
     return out
 
 
@@ -605,11 +715,19 @@ class DayTotals(Counts):
     source_key: str
 
 
+def _apart(sc: HistoryScope) -> bool:
+    """Excluded recordings are taken away from the rollups' days by reading their raw events. Sealed days have none: they
+    are read recording by recording instead (:func:`_sealed_grouped`)."""
+    return sc.sealed_before is not None and bool(sc.exclusions.recordings)
+
+
 def _day_rollups(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]]) -> list[tuple[Any, ...]]:
     if not spans:
         return []
     src, params = sc.sources.rollup_sql()
     where, more = _spans_sql(sc, spans)
+    if _apart(sc):
+        where += " AND NOT sealed"
     stmt = text(f"""SELECT day, source_key, {", ".join(COUNT_NAMES)}
 FROM timemachine_days WHERE user_id = :user_id{where}{src}""")  # noqa: S608 - fixed SQL, values are bound
     return list(db.execute(stmt, {"user_id": sc.user_id, **params, **more}).all())
@@ -629,13 +747,20 @@ _HOUR_COUNTS = ", ".join("sum(CASE WHEN h.hour = -1 THEN h.events ELSE 0 END)" i
                          else f"sum(h.{name})" for name in COUNT_NAMES)  # fmt: skip
 
 
-def _hour_rollups(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], by: Sequence[str],
-                  only: Only) -> list[tuple[tuple[Any, ...], dict[str, int]]]:  # fmt: skip
-    """``listening_hours`` of ``spans`` grouped by ``by``, narrowed by what plays say about themselves."""
+def _hour_rollups(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], by: Sequence[str], only: Only, *,
+                  sealed: bool | None = None, without: Sequence[date] = ()
+                  ) -> list[tuple[tuple[Any, ...], dict[str, int]]]:  # fmt: skip
+    """``listening_hours`` of ``spans`` grouped by ``by``, narrowed by what plays say about themselves. ``sealed``: only
+    rows that are (not) sealed; ``without``: days left out."""
     if not spans:
         return []
     src, params = sc.sources.rollup_sql()
     where, more = _spans_sql(sc, spans)
+    if sealed is not None:
+        where += " AND sealed" if sealed else " AND NOT sealed"
+    if without:
+        where += " AND NOT (day = ANY(:without))"
+        params["without"] = list(without)
     dims, dim_params = only.sql("h")
     group = _group_sql(by, "h")
     stmt = text(f"""SELECT {"".join(g + ", " for g in group)}{_HOUR_COUNTS}
@@ -677,7 +802,7 @@ WHERE user_id = :user_id AND month = ANY(:months) AND recording_key = ANY(:ex_ke
     if ex.snapshot_keys:
         match.append("(le.track_id IS NULL AND le.external_recording_id IS NULL)")
     rows = _raw_grouped(db, sc, cuts, by=by, detail=True, only=only, where=f" AND ({' OR '.join(match)})",
-                        params=extra, exclude_recordings=False)  # fmt: skip
+                        params=extra, exclude_recordings=False, sealed=False)  # fmt: skip
     return [r for r in rows if r.key is not None and ex.excludes_key(r.key)]
 
 
@@ -709,10 +834,21 @@ def days(
 
     if only is None:
         for day, source, *counted in _day_rollups(db, sc, plan.rollup_days):
-            vars(slot(day, source)).update(zip(COUNT_NAMES, counted, strict=True))  # one row for each
+            found = slot(day, source)
+            values = zip(COUNT_NAMES, counted, strict=True)
+            if found.events:  # a sealed day that got more plays since
+                found.add(dict(values))
+            else:
+                vars(found).update(values)
     else:
-        for (day, source), counts in _hour_rollups(db, sc, plan.rollup_days, ("day", "source_key"), only):
+        for (day, source), counts in _hour_rollups(db, sc, plan.rollup_days, ("day", "source_key"), only,
+                                                   sealed=False if _apart(sc) else None):  # fmt: skip
             slot(day, source).add(counts)
+    if _apart(sc):
+        for group in _sealed_grouped(
+            db, sc, plan.rollup_days, by=("day",), detail=False, only=only or Only()
+        ):
+            slot(group.by[0], group.source_key).add(group.counts)
     for group in _excluded_in_rollups(db, sc, plan.rollup_days, ("day",), only):
         slot(group.by[0], group.source_key).add(group.counts, -1)
     for group in _raw_grouped(db, sc, plan.raw, by=("day",), detail=False, only=only):
@@ -762,8 +898,14 @@ def hours(
             found[key] = Group(key)
         return found[key]
 
-    for key, counts in _hour_rollups(db, sc, plan.rollup_days, by, only or Only()):
+    apart = _apart(sc)
+    for key, counts in _hour_rollups(
+        db, sc, plan.rollup_days, by, only or Only(), sealed=False if apart else None
+    ):
         slot(key).add(counts)
+    if apart:
+        for group in _sealed_grouped(db, sc, plan.rollup_days, by=by, detail=False, only=only or Only()):
+            slot(group.by).add(group.counts)
     for group in _excluded_in_rollups(db, sc, plan.rollup_days, by, only):
         slot(group.by).add(group.counts, -1)
     for group in _raw_grouped(db, sc, plan.raw, by=by, detail=False, only=only):
@@ -1081,7 +1223,8 @@ def _month_rollups(
             tail += " LIMIT :lim OFFSET :off"
             params.update(lim=limit, off=offset)
     # By source first: what is left to sort is a few rows per recording, not every month of every recording. The labels
-    # are those of its latest month, looked up for the recordings that are returned.
+    # are those of its latest month, looked up for the recordings that are returned (``latest``: the 1st of it for a sealed
+    # row, the 2nd for one that isn't; a month can have both).
     names = _BRIEF_COUNTS if brief else ROW_COUNTS
     sums = ", ".join(f"sum({c})::bigint AS {c}" for c in names)
     if brief:
@@ -1089,7 +1232,8 @@ def _month_rollups(
 FROM timemachine_months WHERE user_id = :user_id{where} GROUP BY recording_key{having}{tail}"""  # noqa: S608
     else:
         sql = f"""WITH s AS (
-  SELECT recording_key, source_key, {sums}, min(first_at) AS first_at, max(last_at) AS last_at, max(month) AS latest
+  SELECT recording_key, source_key, {sums}, min(first_at) AS first_at, max(last_at) AS last_at,
+    max(month + (NOT sealed)::int) AS latest
   FROM timemachine_months WHERE user_id = :user_id{where} GROUP BY recording_key, source_key
 ), r AS (
   SELECT recording_key, {sums}, min(first_at) AS first_at, max(last_at) AS last_at,
@@ -1097,7 +1241,8 @@ FROM timemachine_months WHERE user_id = :user_id{where} GROUP BY recording_key{h
   FROM s GROUP BY recording_key{having}{tail}
 )
 SELECT r.*, m.title, m.artist, m.album FROM r LEFT JOIN timemachine_months m ON m.user_id = :user_id
-  AND m.month = r.latest AND m.source_key = r.sources[1] AND m.recording_key = r.recording_key"""  # noqa: S608
+  AND m.month = date_trunc('month', r.latest)::date AND m.sealed = (extract(day FROM r.latest) = 1)
+  AND m.source_key = r.sources[1] AND m.recording_key = r.recording_key"""  # noqa: S608
     out = []
     for key, *found in db.execute(text(sql), {"user_id": sc.user_id, **params}):
         row = _row_for(key)
@@ -1311,9 +1456,10 @@ def recording_count(
 
 
 def first_last(db: Session, sc: HistoryScope) -> tuple[date, date] | None:
-    """The local days of the person's first and last events (sources applied; exclusions not), or None without any.
-    Index lookups: the earliest (latest) instant, then the events within a day of it, since a day-precision event
+    """The local days of the person's first and last events (sources applied; exclusions not), or None without any,
+    plays that aren't kept one by one included. Index lookups: the earliest (latest) instant, then the events within a day of it, since a day-precision event
     keeps its UTC date and so may sort before a native play whose local day is earlier (west of UTC)."""
+    sealed = _sealed_bounds(db, sc)
     src, params = sc.sources.raw_sql()
     out: list[date] = []
     for direction, agg, op, shift in (
@@ -1324,12 +1470,23 @@ def first_last(db: Session, sc: HistoryScope) -> tuple[date, date] | None:
 WHERE le.user_id = :user_id{src} ORDER BY le.started_at {direction} LIMIT 1"""),  # noqa: S608
                          {"user_id": sc.user_id, **params})  # fmt: skip
         if edge is None:
-            return None
+            return sealed
         day = db.scalar(text(f"""SELECT {agg}({LOCAL_DAY_SQL}) FROM listening_events le
 WHERE le.user_id = :user_id{src} AND le.started_at {op} :edge"""),  # noqa: S608
                         {"user_id": sc.user_id, "tz": sc.tz, "edge": edge + shift, **params})  # fmt: skip
         out.append(day)
+    if sealed is not None:
+        return min(out[0], sealed[0]), max(out[1], sealed[1])
     return out[0], out[1]
+
+
+def _sealed_bounds(db: Session, sc: HistoryScope) -> tuple[date, date] | None:
+    if sc.sealed_before is None:
+        return None
+    src, params = sc.sources.rollup_sql()
+    sql = f"SELECT min(day), max(day) FROM timemachine_days WHERE user_id = :user_id AND sealed AND events > 0{src}"  # noqa: S608
+    first, last = db.execute(text(sql), {"user_id": sc.user_id, **params}).one()
+    return (first, last) if first is not None else None
 
 
 def recording_totals(db: Session, sc: HistoryScope, wanted: Sequence[str]) -> dict[str, RecordingRow]:
@@ -1577,7 +1734,7 @@ ORDER BY e.started_at, e.id""").execution_options(yield_per=1000)  # noqa: S608
 def events(db: Session, sc: HistoryScope, start_dt: datetime, end_dt: datetime, *,
            only: Only | None = None) -> Iterator[EventRow]:  # fmt: skip
     """The person's events with ``start_dt <= started_at < end_dt``, oldest first, sources and exclusions applied,
-    narrowed by ``only``. Streamed (fetched 1,000 at a time): iterate it once, inside the transaction."""
+    narrowed by ``only``; plays before ``sc.sealed_before`` aren't kept one by one. Streamed (fetched 1,000 at a time): iterate it once, inside the transaction."""
     return _events(
         db, sc, " AND le.started_at >= :lo AND le.started_at < :hi", {"lo": start_dt, "hi": end_dt}, only
     )

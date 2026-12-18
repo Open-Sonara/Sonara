@@ -249,6 +249,7 @@ def fill_snapshots(db: Session, track_ids: list[uuid.UUID]) -> None:
     name (VG10, VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild
     (the plays are keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
     from sonara.services.timemachine import aggregates as timemachine_aggregates
+    from sonara.services.timemachine import sealing
 
     ids = list(dict.fromkeys(track_ids))
     if not ids:
@@ -267,6 +268,9 @@ UPDATE playlist_entries p SET title_snapshot = coalesce(p.title_snapshot, n.titl
   artist_snapshot = coalesce(p.artist_snapshot, n.artist)
 FROM names n WHERE p.track_id = n.id AND (p.title_snapshot IS NULL OR p.artist_snapshot IS NULL)"""),
                    {"ids": chunk})  # fmt: skip
+        # Phase 43: plays that are only left in sums keep the recording by name as well
+        names = db.execute(text(_FILL_NAMES + " SELECT id, title, artist, album FROM names"), {"ids": chunk})  # noqa: S608
+        sealing.detached(db, {row.id: (row.title, row.artist, row.album) for row in names})
         for table in _BLEND_ROWS:
             db.execute(text(_FILL_NAMES + """
 UPDATE {table} b SET title = coalesce(b.title, n.title), artist = coalesce(b.artist, n.artist),

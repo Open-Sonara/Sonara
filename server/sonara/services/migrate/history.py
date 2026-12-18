@@ -73,6 +73,7 @@ from sonara.services.migrate.engine import (
 )
 from sonara.services.migrate.records import ListenRecord, TrackRecord
 from sonara.services.timemachine import aggregates as timemachine_aggregates
+from sonara.services.timemachine import sealing
 
 INSERT_CHUNK = 1000
 DELETE_CHUNK = 5000
@@ -658,7 +659,8 @@ def after_history_change(db: Session, user_id: uuid.UUID, *, track_ids: Iterable
 
 def relink(db: Session, user_id: uuid.UUID, *, limit: int = 50_000) -> int:
     """Link a person's unmatched imported plays whose reference recording has since been matched to a library track
-    (``external_recordings.local_track_id``), and rebuild those tracks' statistics. Returns how many were linked."""
+    (``external_recordings.local_track_id``), and rebuild those tracks' statistics. Returns how many were linked
+    (recordings, of plays that are only left in sums)."""
     from sonara.services import privacy
 
     rows = db.execute(text(
@@ -670,10 +672,12 @@ def relink(db: Session, user_id: uuid.UUID, *, limit: int = 50_000) -> int:
         "                LIMIT :limit) "
         "AND er.id = le.external_recording_id RETURNING le.track_id, le.started_at"
     ), {"user_id": user_id, "limit": limit}).all()  # fmt: skip
+    summarized = sealing.matched(db, user_id)  # Phase 43: the same for plays that are only left in sums
+    if rows or summarized:
+        privacy.rebuild_track_statistics(db, user_id, {r[0] for r in rows} | summarized)
     if rows:
-        privacy.rebuild_track_statistics(db, user_id, {r[0] for r in rows})
         timemachine_aggregates.invalidate_at(db, user_id, [r[1] for r in rows])
-    return len(rows)
+    return len(rows) + len(summarized)
 
 
 def finish(ctx: StageContext) -> None:
