@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.models import User
 from sonara.services.insights import query as insights_query
+from sonara.services.insights import widgets
 from sonara.services.insights.query import engine
 from sonara.services.insights.query.schema import CompareRequest, InsightsQuery, ItemsRequest, parse
 from tests import insights_helpers as h
@@ -220,3 +221,22 @@ def test_the_cost_gate_cannot_be_talked_out_of(db: Session, ana: User) -> None:
     with pytest.raises(ValidationFailed):  # background is how it runs, not something a query says
         parse(InsightsQuery, {"dataset": "history_days", "metrics": ["plays"], "background": True})
     assert engine.MAX_COST < 10_000_000
+
+
+def test_ready_made_widgets_are_offered_to_whom_their_question_would_be_answered(
+    db: Session, ana: User, admin: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(widgets, "_presets", {})
+    for key, dataset, metric in (("open", "test_facts", "plays"), ("secret", "test_facts", "secret"),
+                                 ("server", "test_admin", "plays")):  # fmt: skip
+        widgets.preset(key, key.title(), "stat", {"dataset": dataset, "metrics": [metric]}, group="server",
+                       description="A test.")  # fmt: skip
+    with h.facts(FACT), h.facts(FACT, admin=True):
+        assert [p.key for p in widgets.available(insights_query.context(db, ana))] == ["open"]
+        assert [p.key for p in widgets.available(insights_query.context(db, admin))] == [
+            "open",
+            "secret",
+            "server",
+        ]
+        by_key = insights_query.context(db, admin, via_key=True)
+        assert [p.key for p in widgets.available(by_key)] == ["open"]

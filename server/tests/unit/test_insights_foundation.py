@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import CheckConstraint
 
 from sonara.db.base import Base
-from sonara.services.insights import jobs, notify, registry, signals
+from sonara.services.insights import jobs, notify, registry, signals, widgets
 from sonara.services.insights.query import datasets, periods, refs, schema
 
 
@@ -73,6 +73,50 @@ def test_every_dataset_is_complete_and_explained() -> None:
                 assert dimension.subject != "person", (
                     f"{ds.key}.{dimension.key}: nobody sees others' listening"
                 )
+
+
+def test_every_ready_made_widget_asks_something_that_can_be_drawn() -> None:
+    """Also for those of the other areas: the question fits its dataset and the way it is drawn."""
+    found = widgets.all_presets()
+    assert "listening_calendar" in [p.key for p in found]
+    for item in found:
+        query = item.question()  # ValidationFailed: not a question
+        ds = datasets.get(query.dataset)
+        assert ds is not None, f"{item.key} asks {query.dataset}, which isn't there"
+        assert all(ds.metric(m) for m in query.metrics), item.key
+        assert all(ds.dimension(d) for d in query.dimensions), item.key
+        assert widgets.reasons(item.type, query) == [], item.key
+        assert item.title[:1].isupper() and item.description.endswith("."), item.key
+
+
+def test_why_a_question_cannot_be_drawn_that_way() -> None:
+    def reasons(kind: str, metrics: list[str], dimensions: list[str]) -> list[str]:
+        return widgets.reasons(
+            kind, schema.InsightsQuery(dataset="history_days", metrics=metrics, dimensions=dimensions)
+        )
+
+    assert reasons("donut", ["plays"], ["origin"]) == []
+    assert reasons("stat", ["plays", "skips"], []) == []
+    assert reasons("donut", ["active_days"], ["origin"]) == [
+        "Donut shows parts of a whole, and Active days can't be added up."
+    ]
+    assert reasons("line", ["plays"], ["weekday"]) == [
+        "Line chart runs along time, so its first grouping is days, weeks, months or years."
+    ]
+    assert reasons("stat", ["plays"], ["day"]) == ["Number takes no grouping, not 1."]
+    assert reasons("heatmap", ["plays"], ["weekday"]) == ["Heatmap takes 2 groupings, not 1."]
+    assert reasons("text", ["plays"], []) == ["Text shows no numbers."]
+
+
+def test_ready_made_widgets_are_registered_once_and_leave_the_period_to_the_dashboard() -> None:
+    asked = {"dataset": "history_days", "metrics": ["plays"]}
+    with pytest.raises(ValueError, match="registered already"):
+        widgets.preset("listening_calendar", "Other", "stat", asked, group="time", description="x.")
+    with pytest.raises(ValueError, match="the dashboard's"):
+        widgets.preset("x", "X", "stat", {**asked, "compare": "previous"}, group="time", description="x.")
+    with pytest.raises(ValueError, match="isn't a widget"):
+        widgets.preset("x", "X", "text", asked, group="time", description="x.")
+    assert widgets.get("x") is None
 
 
 def test_definitions_are_sentences_with_known_numbers_in_them() -> None:
