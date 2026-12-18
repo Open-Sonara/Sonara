@@ -57,6 +57,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "report_failed": ("A report couldn't be made", "Open Insights to see why and to make it again."),
     "export_ready": ("Your file is ready", "Download it in Insights. It is deleted after a few days."),
     "export_failed": ("Your file couldn't be made", "Open Insights to see why and to try again."),
+    "card_ready": ("Your statistics card is ready", "Open it in Insights."),
     "achievement": ("You reached an achievement", "Open Insights to see which."),
 }
 

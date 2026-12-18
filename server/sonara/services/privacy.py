@@ -356,6 +356,9 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
 
     video_plays.forget(db, user.id, since=since)  # Phase 43: and the videos they watched
     rewind_report.history_deleted(db, user.id, since=since)  # Phase 43: the Rewinds it was counted in
+    from sonara.services.insights import outside as insights_outside
+
+    insights_outside.history_deleted(db, user.id, since=since)  # Phase 43: cards, links and shares made of it
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

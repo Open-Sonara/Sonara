@@ -3,10 +3,8 @@ search."""
 
 from __future__ import annotations
 
-import sys
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,9 +12,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import Conflict, Forbidden, InsightsDisabled, ValidationFailed
+from sonara.core.errors import Forbidden, InsightsDisabled, ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import InsightsDashboard, InsightsReport, Permission, Role, User
+from sonara.models import InsightsCardDesign, InsightsDashboard, InsightsReport, Permission, Role, User
 from sonara.services import demo, templates
 from sonara.services.insights import dashboards, report_runs, reports
 from sonara.services.insights.query import context
@@ -158,22 +156,14 @@ def test_who_may_use_one(db: Session, ana: User) -> None:
     assert db.scalars(select(InsightsDashboard.id)).all() == []
 
 
-def test_a_card_design_goes_to_the_cards(db: Session, ana: User, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_card_design_goes_to_the_cards(db: Session, ana: User) -> None:
     built_in = next(iter(cards.DESIGNS.values()))
     content = cards.portable("Plain", "", built_in.design)
-    monkeypatch.setitem(sys.modules, templates.CARDS, None)  # a server without the cards' part
-    with pytest.raises(Conflict):
-        apply(db, ana, "insights_card", content)
-    kept: list[Any] = []
-
-    def save_design(_: Session, user: User, what: Any, *, name: str, ref: str) -> Any:
-        kept.append((user.id, what, name, ref))
-        return SimpleNamespace(id=uuid.UUID(int=7), name=name)
-
-    monkeypatch.setitem(sys.modules, templates.CARDS, SimpleNamespace(save_design=save_design))
     made = apply(db, ana, "insights_card", content)
-    assert made == {"kind": "insights_card", "design_id": str(uuid.UUID(int=7)), "name": "My numbers"}
-    assert kept == [(ana.id, content, "My numbers", "io.github.someone.numbers")]
+    (row,) = db.scalars(select(InsightsCardDesign)).all()
+    assert made == {"kind": "insights_card", "design_id": str(row.id), "name": "My numbers"}
+    assert (row.user_id, row.name, row.ref) == (ana.id, "My numbers", "io.github.someone.numbers")
+    assert row.design == content["design"]
 
 
 # --- the built-in ones ----------------------------------------------------------------------------------------------------

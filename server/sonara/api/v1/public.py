@@ -22,6 +22,7 @@ from sonara.core.errors import NotFound
 from sonara.core.ratelimit import Limit
 from sonara.db.session import get_sessionmaker
 from sonara.models import Artwork
+from sonara.schemas.insights_sharing import PublicStatisticsOut
 from sonara.services import now_playing, widgets
 
 router = APIRouter(prefix="/public", tags=["public"])
@@ -56,10 +57,16 @@ def user_recently_played(handle: str, db: DB, limiter: Limiter, ip: ClientIP,
 
 
 @router.get("/users/{handle}/statistics")
-def user_statistics(handle: str, db: DB, limiter: Limiter, ip: ClientIP) -> dict[str, Any]:
+def user_statistics(
+    handle: str, db: DB, limiter: Limiter, ip: ClientIP, response: Response
+) -> PublicStatisticsOut:
+    """What a listener shares of their statistics: the last 30 days (Settings > Public profile), and in ``insights`` what they
+    turned on for their Insights profile."""
     _limit(limiter, ip, "user")
     user, row = now_playing.by_handle(db, handle)
-    return now_playing.public_statistics(db, user, row)
+    found = now_playing.shared_statistics(db, user, row)
+    response.headers["Cache-Control"] = "no-store"
+    return PublicStatisticsOut.model_validate(found)
 
 
 @router.get("/users/{handle}/now-playing.svg")

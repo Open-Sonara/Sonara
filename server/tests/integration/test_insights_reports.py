@@ -30,6 +30,7 @@ from sonara.services.insights import (
     dashboards,
     frozen,
     jobs,
+    outside,
     report_runs,
     report_schedule,
     reports,
@@ -108,6 +109,13 @@ def ana(db: Session) -> User:
 @pytest.fixture
 def ben(db: Session) -> User:
     return h.make_user(db, "ben")
+
+
+@pytest.fixture(autouse=True)
+def _facts_for_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Who gets a report reads only what can be counted for others: ``test_facts`` as if it could
+    (``test_insights_report_recipients.py`` has real plays)."""
+    monkeypatch.setattr(outside, "DATASETS", frozenset({*outside.DATASETS, "test_facts"}))
 
 
 @pytest.fixture
@@ -201,7 +209,7 @@ def test_a_run_keeps_what_was_counted(db: Session, ana: User, some_facts: Any, d
     db.commit()
     again = report_runs.out(db, ana, report_runs.open_run(db, ana, found.id))
     assert plays(answers(again)["a"]) == 5 and len(again["widgets"]) == 2
-    assert report_runs.numbers(found)["a"] == {
+    assert frozen.numbers(report_runs.answers_of(found, ana.id))["a"] == {
         "plays": 5, "plays_before": 5, "plays_change": 0, "plays_percent": None, "rows": 0,
     }  # fmt: skip
     newer = run(db, ana, row, dispatched)
