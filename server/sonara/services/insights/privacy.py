@@ -217,9 +217,8 @@ class _Raw:
     tracks: set[uuid.UUID] = field(default_factory=set)
     days: list[date] = field(default_factory=list)
     ids: list[uuid.UUID] = field(default_factory=list)
-    played: list[tuple[datetime, str]] = field(
-        default_factory=list
-    )  # (start, recording key) of up to as many
+    # (start, recording key) of up to ``MAX_IDS`` of them, for each key the recording has
+    played: list[tuple[datetime, str]] = field(default_factory=list)
     links: list[tuple[str, str | None, str | None]] = field(default_factory=list)
     edges: list[tuple[str, str, datetime, datetime]] = field(default_factory=list)
     waiting: list[str] = field(default_factory=list)
@@ -232,8 +231,11 @@ def _count_raw(db: Session, chosen: Chosen) -> _Raw:
     return _Raw(**row)
 
 
-def _key(track: str | None, external: str | None, title: str | None, artist: str | None) -> str:
-    return keys.recording_key(uuid.UUID(track) if track else None, uuid.UUID(external) if external else None, title, artist)  # fmt: skip
+def _keys(track: str | None, external: str | None, title: str | None, artist: str | None) -> set[str]:
+    """Every key the recording of a play has: a service that sends it again may find it by another one."""
+    names = {f"t:{track}"} if track else set()
+    names |= {f"x:{external}"} if external else set()
+    return names | {keys.snapshot_key(title, artist)} if title or not names else names
 
 
 def _delete_raw(db: Session, chosen: Chosen, sealed_before: date | None) -> _Raw:
@@ -267,7 +269,8 @@ FROM gone""")  # noqa: S608 - fixed expressions
     out.tracks, out.links = set(row["tracks"] or ()), [(a, b, c) for a, b, c in row["links"] or ()]
     out.ids = [uuid.UUID(n[0]) for n in named]
     if chosen.elsewhere:
-        out.played = [(datetime.fromisoformat(at), _key(*about)) for _, at, *about in named]  # fmt: skip
+        out.played = [(at, key) for _, start, *about in named[:MAX_IDS] for at in [datetime.fromisoformat(start)]
+                      for key in _keys(*about)]  # fmt: skip
     db.expire_all()
     return out
 
@@ -342,7 +345,7 @@ def delete(db: Session, user: User, selection: Selection, *, confirm: int | None
         deletions.selection_deleted(
             db, user, actor_id=user.id,
             subject=chosen.subject(before=utcnow(), sealed_before=sealed_before, ids=raw.ids[:MAX_IDS],
-                                   complete=len(raw.ids) <= MAX_IDS, plays=raw.played[:MAX_IDS]))  # fmt: skip
+                                   complete=len(raw.ids) <= MAX_IDS, plays=raw.played))  # fmt: skip
     protection.finish(db, operation.id, status="completed")
     return outcome
 

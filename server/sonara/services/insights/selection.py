@@ -141,8 +141,9 @@ class Chosen:
 
     @property
     def elsewhere(self) -> bool:
-        """Another service can have the same plays without what they were chosen by."""
-        return self.by_player or self.sources is not None
+        """Another service can send the same plays again without what they were chosen by: it doesn't say on what they
+        were played, and a recording may be part of another one by then."""
+        return self.by_player or self.sources is not None or self.recordings is not None
 
     @property
     def track_ids(self) -> set[uuid.UUID]:
@@ -297,9 +298,7 @@ class Chosen:
         if sealed_before is not None:
             out["sealed_before"] = sealed_before.isoformat()
         if marks := [(int(at.timestamp()), zlib.crc32(key.encode())) for at, key in plays]:
-            out["plays"] = base64.urlsafe_b64encode(
-                b"".join(struct.pack(">II", *m) for m in sorted(marks))
-            ).decode()
+            out["plays"] = _marks(marks)
         if self.recordings is not None:
             out["tracks"] = _pack(self.track_ids)
             out["recordings"] = sorted(k for k in self.recordings if not k.startswith("t:"))
@@ -312,6 +311,11 @@ class Chosen:
                 [s.source, s.device, s.first.isoformat(), s.last.isoformat()] for s in self.sessions
             ]
         return out
+
+
+def _marks(found: Iterable[tuple[int, int]]) -> str:
+    """When a deleted play started and a checksum of its recording's key: enough to know it again, not what it was."""
+    return base64.urlsafe_b64encode(b"".join(struct.pack(">II", *m) for m in sorted(found))).decode()
 
 
 def _salt(user_id: uuid.UUID) -> str:
@@ -396,6 +400,26 @@ def deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None) -
         found = found.where(VaultDeletionRecord.created_at >= since)
     subjects: list[Any] = list(db.scalars(found))
     return [chosen for s in subjects if (chosen := from_subject(s or {})) is not None]
+
+
+def renamed(db: Session, old: str, new: str) -> None:
+    """The recording ``old`` is ``new`` now (two tracks were merged): a deleted play of it that a service sends again is
+    recognized by either name. Only the moments of the plays that were deleted get the second name; what a record deletes
+    after a restore stays the same."""
+    mark = struct.pack(">I", zlib.crc32(old.encode()))
+    other = zlib.crc32(new.encode())
+    column = VaultDeletionRecord.subject["plays"].astext
+    for record_id, packed in db.execute(select(VaultDeletionRecord.id, column).where(
+            VaultDeletionRecord.kind == "listening_selection", column.is_not(None))).all():  # fmt: skip
+        raw = base64.urlsafe_b64decode(packed)
+        if mark not in raw:
+            continue
+        marks = set(struct.iter_unpack(">II", raw))
+        more = {(at, other) for at, crc in marks if crc == zlib.crc32(old.encode())} - marks
+        if more:
+            record = db.get_one(VaultDeletionRecord, record_id)
+            record.subject = {**record.subject, "plays": _marks(marks | more)}
+    db.flush()
 
 
 # --- from what was asked for ------------------------------------------------------------------------------------------
@@ -559,5 +583,6 @@ __all__ = [
     "deleted",
     "device_key",
     "from_subject",
+    "renamed",
     "resolve",
 ]

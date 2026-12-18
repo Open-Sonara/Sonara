@@ -402,6 +402,14 @@ def _recording(item: _Item) -> str:
                                _snapshot(", ".join(item.artists)))  # fmt: skip
 
 
+def _names(item: _Item) -> set[str]:
+    """Every key a play of this recording may have had here: before the library knew the recording, and before the
+    reference did."""
+    title, artist = _snapshot(item.title), _snapshot(", ".join(item.artists))
+    return {_recording(item), rkeys.recording_key(None, item.external_recording_id, title, artist),
+            rkeys.recording_key(None, None, title, artist)}  # fmt: skip
+
+
 def _not_deleted(
     ctx: StageContext, user_id: uuid.UUID, items: list[_Item], options: HistoryOptions
 ) -> list[_Item]:
@@ -416,11 +424,12 @@ def _not_deleted(
         return items
     source, kept = str(ctx.source.id), []
     for item in items:
-        key, day_only = _recording(item), item.record.time_precision == "day"
+        names, day_only = _names(item), item.record.time_precision == "day"
         label = (item.record.device_label or "").strip()[:DEVICE_MAX]
         device = selection.device_key(user_id, None, label, None)
         if not any(c.covers(item.started_at, recording=key, device=device, client=None, source=source, day_only=day_only)
-                   or c.same_play(item.started_at, key, within=options.dedupe_seconds, day_only=day_only) for c in gone):  # fmt: skip
+                   or c.same_play(item.started_at, key, within=options.dedupe_seconds, day_only=day_only)
+                   for c in gone for key in names):  # fmt: skip
             kept.append(item)
     return kept
 
