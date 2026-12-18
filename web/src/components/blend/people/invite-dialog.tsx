@@ -184,11 +184,11 @@ function PersonForm({ blend, data }: { blend: BlendDetail; data: BlendInvitation
   );
 }
 
-export function InviteDialog({ blend, open, onOpenChange }: { blend: BlendDetail; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function InviteDialog({ blend, open, onOpenChange, onCloseAutoFocus }: { blend: BlendDetail; open: boolean; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const data = useQuery({ queryKey: peopleKeys.invited(blend.id), queryFn: () => peopleApi.invitations(blend.id), enabled: open && blend.access.invite, retry: retryBlends });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" data-testid="blend-invite-dialog">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" data-testid="blend-invite-dialog" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Invite people to “{blend.name}”</DialogTitle>
           <DialogDescription>Nothing about them is used before they look at what the Blend asks for and join.</DialogDescription>

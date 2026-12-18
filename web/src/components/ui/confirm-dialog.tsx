@@ -21,6 +21,8 @@ interface ConfirmDialogProps {
   destructive?: boolean;
   /** May return a promise; the dialog stays open (with the button busy) until it settles. */
   onConfirm: () => unknown;
+  /** Where focus goes when it closes; without a trigger of its own, Radix leaves it on the page's start. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function ConfirmDialog({
@@ -31,11 +33,12 @@ export function ConfirmDialog({
   confirmLabel,
   destructive,
   onConfirm,
+  onCloseAutoFocus,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

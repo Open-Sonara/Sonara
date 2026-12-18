@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BlendGuests } from "@/components/blend/guests/manage";
 import { Person } from "@/components/blend/shared/person";
@@ -35,13 +35,27 @@ import { labelOf, useBlendOptions } from "@/lib/blend/use-blends";
 import { formatDate, formatDateTime } from "@/lib/utils/format";
 import { InviteDialog, MadeLink } from "./invite-dialog";
 import { LeaveDialog } from "./leave-dialog";
-import { ArchivedNote, isClosed, NotAllowed, OfflineNote, Section, useOffline } from "./parts";
+import { ArchivedNote, focusInstead, isClosed, NotAllowed, OfflineNote, Section, useOffline } from "./parts";
 
 type Action = { kind: "role" | "weight" | "remove" | "transfer"; member: BlendMember };
+/** What a dialog of this page is given: what to do when it closes, and where focus goes then. */
+type DialogProps = { onDone: (changed: boolean) => void; onCloseAutoFocus: (event: Event) => void };
 
 const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
 
-function MemberRow({ member, blend, share, onAction }: { member: BlendMember; blend: BlendDetail; share: { share: number; weight: number } | undefined; onAction: (a: Action) => void }) {
+function MemberRow({
+  member,
+  blend,
+  share,
+  onAction,
+  menuRef,
+}: {
+  member: BlendMember;
+  blend: BlendDetail;
+  share: { share: number; weight: number } | undefined;
+  onAction: (a: Action) => void;
+  menuRef: (element: HTMLButtonElement | null) => void;
+}) {
   const options = useBlendOptions().data;
   const role = labelOf(options?.roles, member.role) ?? member.role;
   const closed = isClosed(blend);
@@ -72,7 +86,7 @@ function MemberRow({ member, blend, share, onAction }: { member: BlendMember; bl
       {actions.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Manage ${name}`}>
+            <Button ref={menuRef} variant="ghost" size="icon-sm" aria-label={`Manage ${name}`}>
               <MoreHorizontal aria-hidden />
             </Button>
           </DropdownMenuTrigger>
@@ -89,7 +103,7 @@ function MemberRow({ member, blend, share, onAction }: { member: BlendMember; bl
   );
 }
 
-function RoleDialog({ blend, member, onDone }: { blend: BlendDetail; member: BlendMember; onDone: (changed: boolean) => void }) {
+function RoleDialog({ blend, member, onDone, onCloseAutoFocus }: { blend: BlendDetail; member: BlendMember } & DialogProps) {
   const options = useBlendOptions().data;
   const queryClient = useQueryClient();
   const [role, setRole] = useState<BlendRole>(member.role);
@@ -106,7 +120,7 @@ function RoleDialog({ blend, member, onDone }: { blend: BlendDetail; member: Ble
   const roles = [...new Set([member.role, ...member.can.roles])];
   return (
     <Dialog open onOpenChange={(open) => !open && onDone(false)}>
-      <DialogContent className="sm:max-w-md" data-testid="blend-role-dialog">
+      <DialogContent className="sm:max-w-md" data-testid="blend-role-dialog" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Role of {member.name}</DialogTitle>
           <DialogDescription>What they may do in this Blend. What they share stays their own choice.</DialogDescription>
@@ -141,7 +155,7 @@ function RoleDialog({ blend, member, onDone }: { blend: BlendDetail; member: Ble
   );
 }
 
-function WeightDialog({ blend, member, onDone }: { blend: BlendDetail; member: BlendMember; onDone: (changed: boolean) => void }) {
+function WeightDialog({ blend, member, onDone, onCloseAutoFocus }: { blend: BlendDetail; member: BlendMember } & DialogProps) {
   const queryClient = useQueryClient();
   const [weight, setWeight] = useState<number>(member.weight ?? 1);
   const [same, setSame] = useState(member.weight === null);
@@ -157,7 +171,7 @@ function WeightDialog({ blend, member, onDone }: { blend: BlendDetail; member: B
   });
   return (
     <Dialog open onOpenChange={(open) => !open && onDone(false)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>How much {member.name} counts</DialogTitle>
           <DialogDescription>With custom weighting, a person with weight 2 counts twice as much as one with 1. Nobody is guaranteed a share.</DialogDescription>
@@ -183,7 +197,7 @@ function WeightDialog({ blend, member, onDone }: { blend: BlendDetail; member: B
   );
 }
 
-function RemoveDialog({ blend, member, onDone }: { blend: BlendDetail; member: BlendMember; onDone: (changed: boolean) => void }) {
+function RemoveDialog({ blend, member, onDone, onCloseAutoFocus }: { blend: BlendDetail; member: BlendMember } & DialogProps) {
   const queryClient = useQueryClient();
   const [removeTracks, setRemoveTracks] = useState(false);
   const guest = member.kind === "guest";
@@ -221,11 +235,12 @@ function RemoveDialog({ blend, member, onDone }: { blend: BlendDetail; member: B
       confirmLabel="Remove"
       destructive
       onConfirm={remove}
+      onCloseAutoFocus={onCloseAutoFocus}
     />
   );
 }
 
-function TransferDialog({ blend, members, preset, onDone }: { blend: BlendDetail; members: BlendMember[]; preset: BlendMember | null; onDone: (changed: boolean) => void }) {
+function TransferDialog({ blend, members, preset, onDone, onCloseAutoFocus }: { blend: BlendDetail; members: BlendMember[]; preset: BlendMember | null } & DialogProps) {
   const queryClient = useQueryClient();
   const candidates = members.filter((m) => m.can.take_over);
   const [pick, setPick] = useState(preset ? Math.max(0, candidates.indexOf(preset)) : 0);
@@ -243,7 +258,7 @@ function TransferDialog({ blend, members, preset, onDone }: { blend: BlendDetail
   });
   return (
     <Dialog open onOpenChange={(open) => !open && onDone(false)}>
-      <DialogContent className="sm:max-w-md" data-testid="blend-transfer-dialog">
+      <DialogContent className="sm:max-w-md" data-testid="blend-transfer-dialog" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Hand “{blend.name}” over</DialogTitle>
           <DialogDescription>It takes effect at once and they’re told. You stay in the Blend as an administrator. Only people who take part under their name and may run Blends on this server can take it.</DialogDescription>
@@ -358,8 +373,8 @@ function Invitations({ blend }: { blend: BlendDetail }) {
   );
 }
 
-/** Your own place: leave, or (the owner) the ways out. */
-function YourPlace({ blend, members, onTransfer }: { blend: BlendDetail; members: BlendMember[]; onTransfer: () => void }) {
+/** Your own place: leave, or (the owner) the ways out. `button`: its button, the one or the other. */
+function YourPlace({ blend, members, onTransfer, button }: { blend: BlendDetail; members: BlendMember[]; onTransfer: () => void; button: RefObject<HTMLButtonElement | null> }) {
   const [leaving, setLeaving] = useState(false);
   const offline = useOffline();
   if (!blend.me) return null;
@@ -370,7 +385,7 @@ function YourPlace({ blend, members, onTransfer }: { blend: BlendDetail; members
         {canHand ? (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm">Hand it over to someone, then leave if you like. You stay as an administrator after handing it over.</p>
-            <Button variant="outline" onClick={onTransfer} disabled={offline}>
+            <Button ref={button} variant="outline" onClick={onTransfer} disabled={offline}>
               Hand the Blend over…
             </Button>
           </div>
@@ -390,11 +405,11 @@ function YourPlace({ blend, members, onTransfer }: { blend: BlendDetail; members
     <Section title="Your place" testId="blend-your-place">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm">Leaving deletes what you gave this Blend; you choose what happens to your copy and the tracks you added.</p>
-        <Button variant="outline" onClick={() => setLeaving(true)} disabled={offline} data-testid="blend-leave">
+        <Button ref={button} variant="outline" onClick={() => setLeaving(true)} disabled={offline} data-testid="blend-leave">
           Leave the Blend…
         </Button>
       </div>
-      <LeaveDialog blend={blend} open={leaving} onOpenChange={setLeaving} />
+      <LeaveDialog blend={blend} open={leaving} onOpenChange={setLeaving} onCloseAutoFocus={(event) => focusInstead(event, button.current)} />
     </Section>
   );
 }
@@ -404,17 +419,26 @@ export function ParticipantsPage() {
   const params = useSearchParams();
   const offline = useOffline();
   const heading = useRef<HTMLHeadingElement>(null);
+  const inviteButton = useRef<HTMLButtonElement>(null);
+  const placeButton = useRef<HTMLButtonElement>(null);
+  const menus = useRef(new Map<string, HTMLButtonElement>());
+  // where focus goes when a person's dialog closes: back to their menu, or to the list's heading once their row went away
+  const back = useRef<HTMLElement | null>(null);
   const [inviting, setInviting] = useState(params.get("invite") === "1" && blend.access.invite && !isClosed(blend));
   const [action, setAction] = useState<Action | null>(null);
   const [transferring, setTransferring] = useState(false);
   const members = useQuery({ queryKey: blendKeys.members(blend.id), queryFn: () => peopleApi.members(blend.id), retry: retryBlends });
   const tracks = useQuery({ queryKey: blendKeys.tracks(blend.id), queryFn: () => blendsApi.tracks(blend.id), enabled: blend.has_playlist, retry: retryBlends });
   const shares = new Map((tracks.data?.shares?.people ?? []).map((p) => [p.member_id, { share: p.share, weight: p.weight }]));
-  const done = (changed: boolean, kind: Action["kind"]) => {
-    setAction(null);
-    // after a row went away, focus the list's heading rather than the page's start (after the dialog gave focus back)
-    if (changed && kind === "remove") window.setTimeout(() => heading.current?.focus(), 100);
+  const act = (next: Action) => {
+    back.current = menus.current.get(next.member.member_id) ?? null;
+    setAction(next);
   };
+  const done = (changed: boolean, kind: Action["kind"]) => {
+    if (changed && kind === "remove") back.current = heading.current;
+    setAction(null);
+  };
+  const toOpener = (event: Event) => focusInstead(event, back.current, heading.current);
   if (members.isPending)
     return (
       <LoadingRegion label="Loading who is in the Blend">
@@ -441,7 +465,7 @@ export function ParticipantsPage() {
             </p>
           </div>
           {blend.access.invite && !closed && (
-            <Button onClick={() => setInviting(true)} disabled={offline} data-testid="blend-invite">
+            <Button ref={inviteButton} onClick={() => setInviting(true)} disabled={offline} data-testid="blend-invite">
               <UserPlus aria-hidden /> Invite people
             </Button>
           )}
@@ -449,7 +473,17 @@ export function ParticipantsPage() {
         {others.length === 0 && <p className="text-sm text-muted-foreground">{blend.has_playlist ? "Nobody else is in this Blend now." : "Nobody else is here yet. The playlist is made when the first person joins."}</p>}
         <ul className="divide-y rounded-xl border" aria-labelledby="blend-people-title">
           {data.items.map((m) => (
-            <MemberRow key={m.member_id} member={m} blend={blend} share={shares.get(m.member_id)} onAction={setAction} />
+            <MemberRow
+              key={m.member_id}
+              member={m}
+              blend={blend}
+              share={shares.get(m.member_id)}
+              onAction={act}
+              menuRef={(element) => {
+                if (element) menus.current.set(m.member_id, element);
+                else menus.current.delete(m.member_id);
+              }}
+            />
           ))}
         </ul>
         {tracks.data?.shares && tracks.data.shares.hidden > 0 && <p className="text-xs text-muted-foreground">Parts of the playlist are shown only for people who share their statistics and name.</p>}
@@ -457,11 +491,11 @@ export function ParticipantsPage() {
       </section>
       {blend.access.invite && <Invitations blend={blend} />}
       <BlendGuests blend={blend} />
-      <YourPlace blend={blend} members={data.items} onTransfer={() => setTransferring(true)} />
-      {inviting && <InviteDialog blend={blend} open={inviting} onOpenChange={setInviting} />}
-      {action?.kind === "role" && <RoleDialog blend={blend} member={action.member} onDone={(c) => done(c, "role")} />}
-      {action?.kind === "weight" && <WeightDialog blend={blend} member={action.member} onDone={(c) => done(c, "weight")} />}
-      {action?.kind === "remove" && <RemoveDialog blend={blend} member={action.member} onDone={(c) => done(c, "remove")} />}
+      <YourPlace blend={blend} members={data.items} onTransfer={() => setTransferring(true)} button={placeButton} />
+      {inviting && <InviteDialog blend={blend} open={inviting} onOpenChange={setInviting} onCloseAutoFocus={(event) => focusInstead(event, inviteButton.current, heading.current)} />}
+      {action?.kind === "role" && <RoleDialog blend={blend} member={action.member} onDone={(c) => done(c, "role")} onCloseAutoFocus={toOpener} />}
+      {action?.kind === "weight" && <WeightDialog blend={blend} member={action.member} onDone={(c) => done(c, "weight")} onCloseAutoFocus={toOpener} />}
+      {action?.kind === "remove" && <RemoveDialog blend={blend} member={action.member} onDone={(c) => done(c, "remove")} onCloseAutoFocus={toOpener} />}
       {(action?.kind === "transfer" || transferring) && (
         <TransferDialog
           blend={blend}
@@ -471,6 +505,7 @@ export function ParticipantsPage() {
             setTransferring(false);
             done(c, "transfer");
           }}
+          onCloseAutoFocus={(event) => focusInstead(event, transferring ? placeButton.current : back.current, heading.current)}
         />
       )}
     </div>
