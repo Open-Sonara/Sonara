@@ -312,6 +312,7 @@ export function HistoryImportSection() {
   const running = Boolean(s && ["queued", "running"].includes(s.state));
   return (
     <SettingsSection
+      id="history-import"
       title="Import listening history"
       description="Bring in your public listens from ListenBrainz. Listens of recordings that aren’t in this library are kept too and count once the track arrives. Each listen is added once: a listen Sonara already has is linked, not added again, and importing again brings in only newer listens."
     >
