@@ -83,6 +83,11 @@ class NotMeasured(Schema):
 
 
 class Evidence(Schema):
+    """What a trait rests on. ``key`` ``share``: a part of the plays, of the genre, artist, level of energy or type of version
+    with this ``id`` (the others have none)."""
+
+    key: str
+    id: str | None = None
     label: str
     value: float | int | str | None
     unit: str

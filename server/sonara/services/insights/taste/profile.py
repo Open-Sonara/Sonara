@@ -139,9 +139,13 @@ def _trait(
 
 
 def evidence(
-    label: str, value: float | str | None, unit: str, drills: Mapping[str, Any] | None = None
-) -> dict[str, Any]:
+    key: str, label: str, value: float | str | None, unit: str, drills: Mapping[str, Any] | None = None, *,
+    of: str | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """One thing a trait rests on. ``key`` ``share``: a part of the plays, of what ``of`` is the id of."""
     return {
+        "key": key,
+        "id": of,
         "label": label,
         "value": round(value, 1) if isinstance(value, float) else value,
         "unit": unit,
@@ -166,11 +170,13 @@ def _varied(
         found = effective(part.amounts())
         if found is None:
             return None
-        top = [evidence(names.get(k) or "Unknown", 100 * v.plays / part.known_plays, "percent",
-                        drill("listening", (dimension, "eq", k))) for k, v, _ in part.top(3)]  # fmt: skip
+        top = [evidence("share", names.get(k) or "Unknown", 100 * v.plays / part.known_plays, "percent",
+                        drill("listening", (dimension, "eq", k)), of=k) for k, v, _ in part.top(3)]  # fmt: skip
         first = str(top[0]["label"])
         said = say(f"{key}_one", name=first) if found < 1.15 else say(key, n=found)
-        return found, said, [evidence(f"Different {dimension}s", len(part.amounts()), "count"), *top]
+        return found, said, [
+            evidence("different", f"Different {dimension}s", len(part.amounts()), "count"), *top
+        ]  # fmt: skip
 
     return _trait(key, label, "ratio", "effective_number", part.known_plays, part.plays, value=value)
 
@@ -185,8 +191,8 @@ def _exploration(ctx: Context, found: Listening) -> dict[str, Any]:
         count = sum(1 for f in new.found if f.what == "track")
         share = round(100 * count / new.recordings, 1)
         return share, say("exploration", percent=share), [
-            evidence("New to you", count, "count", {"dataset": "discovery", "filters": None}),
-            evidence("Different songs", new.recordings, "count"),
+            evidence("new_tracks", "New to you", count, "count", {"dataset": "discovery", "filters": None}),
+            evidence("recordings", "Different songs", new.recordings, "count"),
         ]  # fmt: skip
 
     return _trait("exploration", "New music", "percent", "new_to_you", found.plays if before else 0, found.plays,
@@ -211,8 +217,10 @@ def _consistency(reader: Reader, found: Listening) -> dict[str, Any]:
         share = round(fmean(n for _, _, n in pairs), 1)
         low = min(pairs, key=lambda p: p[2])
         label = f"{periods.bucket_label('month', low[0])} to {periods.bucket_label('month', low[1])}"
-        return share, say("consistency", percent=share), [evidence("Months compared", len(months), "count"),
-                                                         evidence(f"Least alike: {label}", low[2], "percent")]  # fmt: skip
+        return share, say("consistency", percent=share), [
+            evidence("months", "Months compared", len(months), "count"),
+            evidence("least_alike", f"Least alike: {label}", low[2], "percent"),
+        ]  # fmt: skip
 
     return _trait("consistency", "Same genres over time", "percent", "genre_consistency", len(months), max(len(months), MIN_MONTHS),
                   of="months", needed=MIN_MONTHS, value=value,
@@ -229,7 +237,7 @@ def _older(found: Listening, last: date) -> dict[str, Any]:
         middle = percentile([(float(y), n) for y, n in years], 0.5)
         share = round(100 * old / known, 1)
         return share, say("older_music", percent=share, years=OLD_YEARS), [
-            evidence("Middle release year of your plays", str(int(middle or 0)), "text")
+            evidence("middle_year", "Middle release year of your plays", str(int(middle or 0)), "text")
         ]  # fmt: skip
 
     return _trait("older_music", "Older music", "percent", "older_music", known, found.plays, value=value,
@@ -240,8 +248,8 @@ def _repeats(found: Listening) -> dict[str, Any]:
     def value() -> tuple[float, str, list[dict[str, Any]]] | None:
         share = round(100 * (found.plays - found.recordings) / found.plays, 1)
         return share, say("repeats", percent=share), [
-            evidence("Plays per song", found.plays / found.recordings, "ratio"),
-            evidence("Different songs", found.recordings, "count"),
+            evidence("plays_per_recording", "Plays per song", found.plays / found.recordings, "ratio"),
+            evidence("recordings", "Different songs", found.recordings, "count"),
         ]  # fmt: skip
 
     return _trait(
@@ -271,9 +279,9 @@ def _energy(found: Listening) -> dict[str, Any]:
         most = max(shares, key=lambda k: shares[k])
         steps = {name: (low, high) for name, low, high in LEVELS}
         return mean, say("energy", percent=round(shares[most], 1), level=most), [
-            evidence(f"{name.capitalize()} energy", shares[name], "percent",
+            evidence("share", f"{name.capitalize()} energy", shares[name], "percent",
                      drill("listening", ("exact_energy", "gte", steps[name][0]), ("exact_energy", "lt", steps[name][1]))
-                     if name != "high" else drill("listening", ("exact_energy", "gte", steps[name][0])))
+                     if name != "high" else drill("listening", ("exact_energy", "gte", steps[name][0])), of=name)
             for name in shares
         ]  # fmt: skip
 
@@ -291,9 +299,9 @@ def _tempo(found: Listening) -> dict[str, Any]:
         if low is None or middle is None or high is None:
             return None
         return round(middle), say("tempo", low=round(low), high=round(high)), [
-            evidence("A quarter is slower than", round(low), "bpm"),
-            evidence("Middle tempo", round(middle), "bpm"),
-            evidence("A quarter is faster than", round(high), "bpm"),
+            evidence("low", "A quarter is slower than", round(low), "bpm"),
+            evidence("middle", "Middle tempo", round(middle), "bpm"),
+            evidence("high", "A quarter is faster than", round(high), "bpm"),
         ]  # fmt: skip
 
     made = _trait(
@@ -322,7 +330,7 @@ def _versions(found: Listening, part: Breakdown, names: Mapping[str, str | None]
         if not top:
             return 0.0, say("versions_none"), []
         return share, say("versions", percent=share, name=top[0][0]), [
-            evidence(name, n, "percent", drill("listening", ("version_type", "eq", k))) for name, n, k in top[:3]
+            evidence("share", name, n, "percent", drill("listening", ("version_type", "eq", k)), of=k) for name, n, k in top[:3]
         ]  # fmt: skip
 
     return _trait(

@@ -102,7 +102,8 @@ class ModuleFormat(widgets.Strict):
 
 class Ask(widgets.Strict):
     """What file somebody wants. ``kind`` decides what else it takes: ``history`` a ``period`` (default: everything), ``query``
-    a ``query``, ``report`` a ``run_id`` or a ``dashboard_id`` (``widget``: only this one), ``comparison`` a ``compare``."""
+    a ``query``, ``report`` a ``run_id`` or a ``dashboard_id`` (``widget``: only this one), ``comparison`` a ``compare``, ``taste`` a ``period`` (default: the last
+    year, as on its page)."""
 
     kind: Literal["history", "query", "report", "comparison", "taste"]
     format: Literal["csv", "json", "jsonl", "png", "svg", "pdf", "module"]
@@ -153,7 +154,7 @@ class _Plan:
 _NEEDS: dict[str, tuple[str, ...]] = {"query": ("query",), "comparison": ("compare",)}
 _TAKES: dict[str, set[str]] = {
     "history": {"period"}, "query": {"query", "chart", "module"}, "report": {"run_id", "dashboard_id", "widget", "chart"},
-    "comparison": {"compare"}, "taste": set(),
+    "comparison": {"compare"}, "taste": {"period"},
 }  # fmt: skip
 _PARTS = ("period", "query", "run_id", "dashboard_id", "widget", "compare", "chart", "module")
 
@@ -254,6 +255,9 @@ def _plan_taste(ctx: Context, ask: Ask) -> _Plan:
     jobs.load_modules()
     if "taste" not in _contents:
         raise Conflict("There is no taste profile on this server yet.")
+    if ask.period is not None:
+        with as_person(ctx.db, ctx.user):
+            engine.span_for(ctx, None, ask.period)  # says what is wrong with it
     return _Plan("taste", "Taste profile", [])
 
 
