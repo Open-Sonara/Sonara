@@ -65,7 +65,7 @@ def main() -> int:
 
     from sonara.db.migrations import upgrade_to_head
     from sonara.db.session import get_engine, session_scope
-    from sonara.models import Genre, Track
+    from sonara.models import Genre, LibraryRoot, StorageLocation, StorageProvider, Track
     from sonara.services import accounts
     from sonara.services.settings import SetupState, put_group
 
@@ -79,8 +79,18 @@ def main() -> int:
         user_id = user.id
         put_group(db, "setup", SetupState(completed=True, completed_at=datetime.now(UTC).isoformat()))
         genre_ids = list(db.scalars(select(Genre.id)))
+        provider = StorageProvider(name="Bench", kind="local", flavor="local")
+        db.add(provider)
+        db.flush()
+        location = StorageLocation(provider_id=provider.id, name="Bench", purpose="library", enabled=True,
+                                   health_status="healthy")  # fmt: skip
+        db.add(location)
+        db.flush()
+        root = LibraryRoot(name="Bench", path="/music/bench", storage_location_id=location.id)
+        db.add(root)
+        db.flush()
+        root_id = root.id
     now = datetime.now(UTC)
-    root_id = uuid7()
 
     artists_n = max(50, n // 8)
     albums_n = max(20, n // 10)
@@ -130,9 +140,6 @@ def main() -> int:
     raw = get_engine().raw_connection()
     try:
         cursor = raw.cursor()
-        cursor.execute(
-            "INSERT INTO library_roots (id, name, path) VALUES (%s, 'Bench', '/music/bench')", (root_id,)
-        )
         copy_rows(cursor, "artists", ["id", "name", "sort_name", "name_normalized", "created_at", "updated_at"],
                   artist_rows)  # fmt: skip
         copy_rows(cursor, "albums", ["id", "title", "title_normalized", "album_artist_id", "release_year",

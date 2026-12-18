@@ -1615,7 +1615,8 @@ class InsightsSettings(_Group):
     stalls and errors, stored per day without the person or the track. ``record_offers``: remember which recommendations
     were offered, shown and chosen. Rollups follow new plays every ``aggregation_interval_min``. ``digest_frequency``:
     people who turned on notifications about achievements get them as one daily or weekly summary by default ("off": at
-    once)."""
+    once). When the library's completeness score falls by ``completeness_drop_points`` from one day to the next, the event
+    ``insights.completeness_dropped`` is sent (0: never)."""
 
     enabled: bool = True
     play_min_seconds: int = Field(default=30, ge=1, le=600)
@@ -1634,6 +1635,7 @@ class InsightsSettings(_Group):
     record_offers: bool = True
     aggregation_interval_min: int = Field(default=60, ge=15, le=1440)
     digest_frequency: Literal["off", "daily", "weekly"] = "off"
+    completeness_drop_points: int = Field(default=5, ge=0, le=100)
     retention: InsightsRetention = Field(default_factory=InsightsRetention)
 
 
