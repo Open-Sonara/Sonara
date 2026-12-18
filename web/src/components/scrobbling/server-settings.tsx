@@ -21,7 +21,7 @@ const SWITCHES: { name: keyof ScrobblingServerSettings; title: string; descripti
     description: "Off: nothing is sent for anyone. Accounts stay connected for when you turn it back on; plays that were waiting are dropped.",
   },
   { name: "listenbrainz", title: "ListenBrainz", description: "People connect with their own user token. The server needs no key." },
-  { name: "lastfm", title: "Last.fm", description: "Needs an API key and its shared secret. Sending plays works without Last.fm Pro." },
+  { name: "lastfm", title: "Last.fm", description: "Needs an API key and its shared secret. Last.fm makes new keys only for accounts with Last.fm Pro; a key you already have sends plays without it." },
   {
     name: "custom_servers",
     title: "People’s own servers",

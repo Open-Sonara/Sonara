@@ -16,7 +16,8 @@ Checked on 2026-12-18 against:
   a session key that isn't valid anymore, 10 and 26 the API key.
 * Last.fm's "API keys will require Pro from 1st December" (https://support.last.fm/t/121030): without Pro an API key
   may only use ``track.scrobble``, ``track.updateNowPlaying``, ``auth.getToken`` and ``auth.getSession``; everything
-  else, ``track.love`` and ``user.getRecentTracks`` included, answers error 33.
+  else, ``track.love`` and ``user.getRecentTracks`` included, answers error 33. Making a new key needs Pro; a key made
+  earlier keeps sending plays without it (Last.fm's update of 26 November 2026).
 """
 
 from __future__ import annotations
