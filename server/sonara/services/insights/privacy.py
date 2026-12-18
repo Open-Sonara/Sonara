@@ -436,9 +436,12 @@ def _follow(db: Session, gone: Gone, out: Outcome) -> None:
 def _after(db: Session, gone: Gone) -> None:
     """Whoever is working on the history now begins again, and nothing stored answers for it any more."""
     from sonara.services.insights import jobs
+    from sonara.services.insights.library import snapshots
     from sonara.services.insights.query import engine
 
     jobs.start_over(db, gone.user_id)
+    if gone.events or gone.totals:
+        snapshots.plays_deleted(db)  # what the library's numbers say anybody plays
     jobs.forget(db, gone.user_id)
     claims = [InsightsLedgerEntry.user_id == gone.user_id]
     if gone.since is not None:
@@ -541,7 +544,7 @@ def _video_plays(db: Session, gone: Gone) -> int:
                         tracks=c.track_ids if c.recordings is not None else None, dry_run=gone.dry_run)  # fmt: skip
 
 
-@on_history_deleted("scrobbles", tables=("scrobble_items", "scrobble_accounts"),
+@on_history_deleted("scrobbles", tables=("scrobble_queue", "scrobble_accounts"),
                     one="play waiting to be sent to a service", many="plays waiting to be sent to a service")  # fmt: skip
 def _scrobbles(db: Session, gone: Gone) -> int:
     from sonara.services import scrobble
@@ -732,10 +735,10 @@ def _achievements(db: Session, gone: Gone) -> int:
 
 @on_history_deleted("extensions", tables=("insights_extension_results",))
 def _extension_results(db: Session, gone: Gone) -> int:
-    """What modules said about the person: they are asked again."""
-    if gone.nothing or gone.dry_run:
-        return 0
-    return count_or_delete(db, InsightsExtensionResult, InsightsExtensionResult.user_id == gone.user_id, dry_run=False)  # fmt: skip
+    """What modules said about the person goes whole, also an answer that is on its way: they are asked again."""
+    from sonara.services.insights import extensions
+
+    return 0 if gone.dry_run else extensions.forget(db, gone.user_id)
 
 
 # --- everything Insights has of somebody -------------------------------------------------------------------------------
