@@ -22,6 +22,7 @@ from sonara.models import (
     BlendFeedback,
     BlendGuest,
     BlendInvitation,
+    BlendJob,
     BlendMember,
 )
 from sonara.services.blend import access, config, guests, members, naming, signals, taste, tick
@@ -218,7 +219,12 @@ def test_joining(place: dict[str, Any], app: Any, db: Session, dispatched: list[
     assert db.scalars(select(BlendInvitation)).one().uses == 1
     assert not db.scalars(select(BlendConsent).where(BlendConsent.user_id.is_(None))).all()
     db.refresh(blend)
-    assert blend.dirty_since is None and not dispatched  # nothing to count yet
+    asked = {uuid.UUID(m["job_id"]) for _, m in dispatched}
+    kinds = set(db.scalars(select(BlendJob.kind).where(BlendJob.id.in_(asked)))) if asked else set()
+    assert blend.dirty_since is None and kinds <= {
+        "profile",
+        "compatibility",
+    }  # no playlist: nothing to count yet
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "blend.guest.join")).one()
     assert entry.actor_id is None and entry.ip_address is None and "Gwen" not in str(entry.details)
 

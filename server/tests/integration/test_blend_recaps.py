@@ -268,7 +268,9 @@ def test_the_tick_knows_each_blends_own_midnight(trio: SimpleNamespace, db: Sess
         t.blend.status = "archived"
         db.commit()
         tick.run(now=now, only="recaps.finish")
-        made_jobs = db.scalars(select(BlendJob).where(BlendJob.blend_id == blend.id)).all()
+        made_jobs = db.scalars(
+            select(BlendJob).where(BlendJob.blend_id == blend.id, BlendJob.kind == "recap")
+        ).all()  # (joining asks for taste jobs too)
         months = [j.params["period_key"] for j in made_jobs if j.params["kind"] == "month"]
         last = period.month_key((first - timedelta(days=1)).date())
         assert months.count(last) == made, zone
