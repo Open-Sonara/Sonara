@@ -14,6 +14,11 @@ The rules, exactly:
   day precision.
 * **Similar length when both are known.** When both say how long they played and the shorter is under half of the
   longer (and more than 30 seconds apart), they're different plays.
+* **What Sonara sent itself.** A play Sonara scrobbled to this source's account is that play, whatever names the
+  service gives it now (``services/scrobble/returning.py``: same second, from the queue of sent plays).
+* **An exact start settles it.** When one candidate started in the very second the new play names, and no other new
+  play did, that's the one, however close other plays of the same song are (a short track on repeat). The event is
+  then nobody else's candidate.
 * **One-to-one.** An existing event already merged with an event of this source isn't a candidate again; a merge
   happens only when the new play has exactly one candidate and that event is the candidate of no other new play in
   the batch. Anything else is *ambiguous*: the caller keeps it separate (default) or asks for review.
@@ -26,7 +31,7 @@ batch's time span.
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -37,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from sonara.models import Artist, ListeningEvent, ListeningEventSource, Track, TrackArtist
 from sonara.services.library.text import search_key
+from sonara.services.scrobble import returning
 
 PRECISION_SLACK_S = {"second": 0, "minute": 60, "day": 86_400}
 # windows of close plays queried together: a new window after a gap this long, or once a window spans this much
@@ -106,6 +112,33 @@ def _similar_length(played_ms: int | None, other: _Existing) -> bool:
         return True
     short, long_ = sorted((played_ms, other.played_ms))
     return short >= long_ * LENGTH_RATIO or long_ - short <= LENGTH_SLACK_MS
+
+
+def _exact(listen: Any, started_at: datetime, other: _Existing) -> bool:
+    """Both starts are known to the second (or better), and it's the same second."""
+    if other.slack_s or PRECISION_SLACK_S.get(getattr(listen, "time_precision", None) or "second", 0):
+        return False
+    return started_at.replace(microsecond=0) == other.started_at.replace(microsecond=0)
+
+
+def _settle(
+    candidates: dict[int, list[uuid.UUID]], exact: dict[int, list[uuid.UUID]]
+) -> dict[int, uuid.UUID]:
+    """One-to-one pairs with the same start; their events leave everyone else's candidates."""
+    wanted = Counter(event_id for events in exact.values() for event_id in events)
+    settled = {i: events[0] for i, events in exact.items() if len(events) == 1 and wanted[events[0]] == 1}
+    _take(candidates, settled)
+    return settled
+
+
+def _take(candidates: dict[int, list[uuid.UUID]], settled: dict[int, uuid.UUID]) -> None:
+    taken = set(settled.values())
+    for index in list(candidates):
+        left = [] if index in settled else [e for e in candidates[index] if e not in taken]
+        if left:
+            candidates[index] = left
+        else:
+            del candidates[index]
 
 
 def _windows(order: list[int], starts: list[datetime]) -> list[list[int]]:
@@ -194,7 +227,7 @@ def find(db: Session, *, user_id: uuid.UUID, source_id: uuid.UUID, records: list
     artists = [artist_keys(r.artists or []) for r in records]
     order = sorted(range(len(records)), key=lambda i: starts[i])
     candidates: dict[int, list[uuid.UUID]] = {}
-    seen_by: dict[uuid.UUID, set[int]] = defaultdict(set)
+    exact: dict[int, list[uuid.UUID]] = {}
     for window in _windows(order, starts):
         reach = max(slack[i] for i in window) + PRECISION_SLACK_S["day"]
         found = _existing(db, user_id, source_id, starts[window[0]] - timedelta(seconds=reach),
@@ -213,18 +246,26 @@ def find(db: Session, *, user_id: uuid.UUID, source_id: uuid.UUID, records: list
                 if not _similar_length(getattr(record, "played_ms", None), other):
                     continue
                 mine.append(other.id)
+                if _exact(record, starts[index], other):
+                    exact.setdefault(index, []).append(other.id)
             if mine:
                 candidates[index] = mine
-                for event_id in mine:
-                    seen_by[event_id].add(index)
-    out: list[DedupeMatch] = []
+    settled = returning.own_plays(db, user_id=user_id, source_id=source_id, starts=starts)
+    _take(candidates, settled)
+    still = {i: [e for e in events if e in candidates.get(i, ())] for i, events in exact.items()}
+    settled |= _settle(candidates, {i: events for i, events in still.items() if events})
+    seen_by = Counter(event_id for events in candidates.values() for event_id in events)
+    out = [
+        DedupeMatch(index=index, event_id=event_id, candidates=[event_id])
+        for index, event_id in settled.items()
+    ]
     for index in sorted(candidates):
         mine = candidates[index]
-        if len(mine) == 1 and len(seen_by[mine[0]]) == 1:
+        if len(mine) == 1 and seen_by[mine[0]] == 1:
             out.append(DedupeMatch(index=index, event_id=mine[0], candidates=mine))
         else:
             out.append(DedupeMatch(index=index, event_id=None, ambiguous=True, candidates=mine))
-    return out
+    return sorted(out, key=lambda match: match.index)
 
 
 def summarize(matches: Iterable[DedupeMatch]) -> dict[str, int]:
