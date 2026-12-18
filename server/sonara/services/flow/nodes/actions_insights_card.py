@@ -1,70 +1,21 @@
 """The workflow action "Make a statistics card" (Phase 43, decisions §15 and §16, spec 58.46).
 
-**Not connected yet.** It isn't in ``nodes.BUILTIN_MODULES``, so nobody sees it: what it calls
-(``services/insights/cards.py``) belongs to the part of Insights that shares statistics. To connect it, :class:`Cards`
-has to be that module's ``make`` (or ``_cards`` an adapter to what it has instead) and this module goes into the list.
-
 The rules are ``actions_insights.py``'s. Cards are about a person's own listening, so only personal workflows make them.
-Making one shares nothing: it's a picture on the person's own page.
+Making one shares nothing: ``services/insights/cards.py`` keeps it as it is now and draws it, and it stands on the person's own
+page. The newest hundred that workflows made stay.
 """
 
 from __future__ import annotations
 
-import importlib
-import uuid
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any
 
 from sonara.services.flow import expr
 from sonara.services.flow.nodes import Field, NodeResult, Option, Produced, node
-from sonara.services.flow.nodes.actions_insights import NOTIFY, PERIODS, _Action, _errors, _id, _key, _person
+from sonara.services.flow.nodes.actions_insights import PERIODS, _Action, _errors, _id, _key, _person
 
 if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
-
-    from sonara.models import User
     from sonara.services.flow.nodes.base import Scope
     from sonara.services.flow.runtime import RunContext
-
-SERVICE = "sonara.services.insights.cards"
-
-
-class Card(Protocol):
-    """What was made: the id of the picture, where the person sees it, and its size."""
-
-    id: uuid.UUID
-    url: str
-    size_bytes: int
-
-
-class Cards(Protocol):
-    """What this needs of the service."""
-
-    def make(
-        self,
-        db: Session,
-        user: User,
-        *,
-        kind: str,
-        period: dict[str, Any],
-        design: str | None,
-        image: str,
-        subject_id: uuid.UUID | None = None,
-        by: str = "user",
-        notify: bool = False,
-        key: str | None = None,
-        actor_id: uuid.UUID | None = None,
-    ) -> Card:
-        """Draw a card and keep the picture for ``user``. ``kind``: one of :data:`KINDS`. ``period`` as queries take it.
-        ``design``: the key of a design Sonara comes with or the id of a saved one (None: the person's usual one).
-        ``image``: png or svg. ``subject_id``: the achievement or the Blend it is about. ``key``: the same key gives the
-        same card. Refusals are SonaraErrors: nothing to show for this time (Conflict, ``details.reason`` ``empty``), an
-        achievement that isn't theirs (NotFound)."""
-        ...
-
-
-def _cards() -> Cards:
-    return cast("Cards", importlib.import_module(SERVICE))
-
 
 # spec 58.40, named like the content builders in services/insights/render/cards.py
 KINDS = (
@@ -93,7 +44,8 @@ class StatisticsCard(_Action):
               help="The name of one of Sonara's designs, or the id of yours. Empty: the one you use."),
         Field("image", "Format", "select", default="png", expressions=False,
               options=(Option("png", "PNG picture"), Option("svg", "SVG picture"))),
-        NOTIFY,
+        Field("notify", "Send the notification", "boolean", default=False, expressions=False,
+              help="“Your statistics card is ready”, with your webhooks and quiet hours."),
     )  # fmt: skip
     produces = (Produced("card_id", "text", "Card's id"), Produced("url", "text", "Page"),
                 Produced("size_bytes", "bytes", "Size"))  # fmt: skip
@@ -105,6 +57,8 @@ class StatisticsCard(_Action):
         return problems
 
     def run(self, ctx: RunContext, config: dict[str, Any]) -> NodeResult:
+        from sonara.services.insights import cards
+
         user = _person(ctx, config)
         kind = str(config.get("kind") or "top_tracks")
         subject = None
@@ -113,9 +67,10 @@ class StatisticsCard(_Action):
         elif kind == "blend_numbers":
             subject = _id(config.get("blend_id"), "a Blend")
         with _errors():
-            card = _cards().make(
+            card = cards.make(
                 ctx.db, user, kind=kind, period={"preset": str(config.get("period") or "last_month")},
-                design=expr.to_text(config.get("design")).strip() or None, image=str(config.get("image") or "png"),
+                design=expr.to_text(config.get("design")).strip() or None,
+                image="svg" if config.get("image") == "svg" else "png",
                 subject_id=subject, by="flow", notify=bool(config.get("notify")), key=_key(ctx), actor_id=user.id,
             )  # fmt: skip
         return NodeResult(output={"card_id": str(card.id), "url": card.url, "size_bytes": card.size_bytes})
