@@ -51,8 +51,21 @@ from tests.infrastructure_helpers import (
 pytestmark = pytest.mark.integration
 
 URL = "/api/v1/insights"
+# of the server; one's own devices are in test_insights_devices.py
 PAGES = ("storage", "bandwidth", "costs", "optimization", "acquisition", "automation", "server")
 GB = 10**9
+MINE = {
+    "storage",
+    "storage_days",
+    "traffic",
+    "costs",
+    "acquisition",
+    "flow",
+    "flow_steps",
+    "server",
+    "devices",
+    "device_traffic",
+}
 
 
 def ago(days: int) -> date:
@@ -377,6 +390,61 @@ def test_limits_are_the_ones_of_storage(admin: ApiClient, db: Session) -> None:
     assert found["warns_at"] == [50, 75, 90, 100] and found["suspends_at"] is None
 
 
+def test_the_costs_page_and_storages_usage_page_agree(admin: ApiClient, db: Session) -> None:
+    cloud = provider(db, "Cloud", pricing={"currency": "EUR", "per_gb_month": 0.02, "per_gb_egress": 0.09, "per_1k_class_a": 5,
+                                           "fixed_monthly": 3})  # fmt: skip
+    for name, stored in (("One", 50), ("Two", 7)):
+        place = location(db, cloud, name)
+        usage(db, ago(3), place, stored_bytes=stored * GB, downloaded_bytes=4 * GB, requests_class_a=700)
+        usage(db, ago(1), place, downloaded_bytes=3 * GB)
+        sent(db, ago(2), at=place, delivery="gateway", exact=GB, requests=9)
+        sent(db, ago(2), at=place, delivery="direct", estimated=2 * GB, links=4)
+    days = {"start": ago(3).isoformat(), "end": ago(0).isoformat()}
+    response = admin.get("/api/v1/storage/usage", params={"period": "custom", **days})
+    assert response.status_code == 200, response.text
+    usage_page = response.json()
+    asked = {"from_": days["start"], "to": days["end"]}
+    costs_page, bandwidth_page = get(admin, "costs", **asked), get(admin, "bandwidth", **asked)
+    [block] = data(costs_page, "estimates")["currencies"]
+    theirs = {i["location"]["name"]: i["totals"] for i in usage_page["locations"]}
+    assert values(block["by_location"], "cost") == {
+        name: pytest.approx(theirs[name]["estimated_cost"], abs=1e-4) for name in ("One", "Two")
+    }
+    assert totals(data(costs_page, "usage")["total"])["downloaded_bytes"] == 14 * GB
+    [account] = [a for a in data(costs_page, "accounts") if a["name"] == "Cloud"]
+    [shown] = [p for p in usage_page["providers"] if p["name"] == "Cloud"]
+    assert (account["estimated"], account["projected"]) == (shown["estimated_to_date"], shown["projected"])
+    sent_there, total = usage_page["transfer"]["totals"], totals(data(bandwidth_page, "traffic")["total"])
+    assert (total["counted_bytes"], total["estimated_bytes"], total["links"]) == (2 * GB, 4 * GB, 8)
+    assert (sent_there["exact_bytes"], sent_there["estimated_bytes"], sent_there["presigns"]) == (2 * GB, 4 * GB, 8)  # fmt: skip
+
+
+def test_a_limit_that_is_reached_is_told_to_open_pages(
+    admin: ApiClient, someone: Any, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From the count to the event: Storage notices, Insights tells whoever may see its numbers, and nobody else."""
+    from sonara.services.storage import budgets
+
+    _keeper, keeper = someone("ben", holds=["storage.manage"])
+    _listener, listener = someone("ana")
+    boss = db.scalar(select(User.id).where(User.username == "admin"))
+    cloud = provider(db, f"{SECRET} cloud", pricing={"currency": "EUR", "per_1k_class_a": 10})
+    usage(db, ago(0), location(db, cloud), requests_class_a=100)  # 1.00 of 1.00 EUR
+    put_group(db, "storage_budget", {"monthly_allowance": 1, "currency": "EUR"})
+    db.commit()
+    with h.recorded_events(monkeypatch) as seen:
+        budgets.evaluate(db)
+        db.commit()
+    told = [(set(ids), p) for ids, name, p in seen.realtime if name == "insights.threshold_reached"]
+    assert told and all(ids == {keeper.id, boss} and listener.id not in ids for ids, _payload in told)
+    assert {p["source"] for _ids, p in told} == {"budget"} and max(p["percent"] for _ids, p in told) == 100
+    assert SECRET not in json.dumps([p for _ids, p in told], default=str)
+    with h.recorded_events(monkeypatch) as again:
+        budgets.evaluate(db)
+        db.commit()
+    assert [n for _ids, n, _p in again.realtime if n == "insights.threshold_reached"] == []
+
+
 # --- acquisition ------------------------------------------------------------------------------------------------------
 
 
@@ -692,3 +760,18 @@ def test_nothing_anywhere_is_an_answer_too(admin: ApiClient) -> None:
         sections = {k: v for k, v in body.items() if isinstance(v, dict) and "status" in v}
         assert sections and {s["status"] for s in sections.values()} <= {"ok", "empty"}, page
         assert all(s["message"] for s in sections.values() if s["status"] == "empty")
+
+
+def test_every_ready_made_widget_can_be_answered(admin: ApiClient, someone: Any, db: Session) -> None:
+    """Those of these areas, on a new server: each is an answer, and a listener gets the ones about themselves."""
+    from sonara.services.insights import widgets
+    from sonara.services.insights.query.context import Context
+
+    ours = [p for p in widgets.all_presets() if p.query["dataset"] in MINE]
+    assert {p.query["dataset"] for p in ours} == MINE
+    for item in ours:
+        response = admin.post(f"{URL}/query", json={**item.query, "period": {"preset": "last_30"}})
+        assert response.status_code == 200, (item.key, response.text)
+    _api, ana = someone("ana")
+    offered = {p.query["dataset"] for p in widgets.available(Context(db, ana))} & MINE
+    assert offered == {"devices", "device_traffic", "flow"}
