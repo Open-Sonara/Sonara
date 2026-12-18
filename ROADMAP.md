@@ -301,6 +301,15 @@ Your own listening explored through the years, in the Time Machine center (`/tim
 - Historical playlists and library from Vault's revisions and recovery points, and Historical Rewind for any period up to ten years.
 - Sharing with people and roles on the same server, with previews and redactions; a daily run, opt-in notifications with quiet hours, Flow conditions and actions, eleven automation templates and `timemachine.*` events for modules.
 
+## Phase 42 — Sonara Blend (§57)
+Playlists made from the music taste of several people on one server, in the Blends center (`/blends`), from what each of them chose to share: taste profiles and musical compatibility, fair playlists that say why each track is there, voting and curating, discoveries, history and Blend Rewind, optional challenges, guests without an account, and extensions from modules. Released in 1.14.0.
+- Consent first: eleven switches per Blend, taking part without a name, nothing read before someone agrees and no role or administrator above their choices; nine types, six roles, invitations by name and by link.
+- Taste profiles from listening, likes, ratings and version preferences; musical compatibility in ten categories that is about music, not people; what people have in common and what connects different tastes; a taste document to take to another server as a guest.
+- Playlists from nine sources in eight modes and seven weightings, with a measured share for everyone, content and sound rules, one version of each song for the group, an explanation for every track, refreshes on a schedule and when people or taste change, and past playlists to keep.
+- Votes, vetoes, suggestions, exclusions and curating; discoveries new to everyone, requests and a watchlist for what's missing, and collections of a Blend.
+- Statistics, what people found through each other, how a Blend changes, Blend Rewind, the playlist on any day and reconstructions with their coverage, and challenges that are optional and give playback back.
+- Guests without an account, covers drawn or designed, notifications with digests, Flow conditions and actions with five templates, `blend:extend` extensions and `blend.*` events for modules, the Vault, the export and deleting what a Blend made of someone.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
