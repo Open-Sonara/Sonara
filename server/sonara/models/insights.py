@@ -61,6 +61,8 @@ LINK_KINDS = ("profile", "report", "card", "blend")
 LINK_MODES = ("snapshot", "live")
 PROFILE_VISIBILITIES = ("private", "unlisted", "public")
 ACHIEVEMENT_BASES = ("native", "history")
+CARD_KINDS = ("favorite_track", "favorite_artist", "top_tracks", "top_artists", "listening_time", "genres", "heatmap",
+              "discovery", "achievement", "taste_profile", "blend")  # fmt: skip
 EXTENSION_KINDS = ("metric", "dimension", "report", "widget", "billing", "export")
 JOB_KINDS = ("query", "report", "export", "recount", "achievements", "extension", "snapshot", "playlist", "cleanup",
              "validate")  # fmt: skip
@@ -320,6 +322,61 @@ class InsightsProfile(Base):
     __table_args__ = (CheckConstraint(_in("visibility", PROFILE_VISIBILITIES), name="visibility"),)
 
 
+# --- cards (migration 0112) -----------------------------------------------------------------------------------------
+
+
+class InsightsCardDesign(UUIDPrimaryKey, Timestamps, Base):
+    """How somebody's statistics cards look (``design``: ``render.cards.CardDesign``). ``ref``: the template it came from.
+    ``is_default``: the one used when none is chosen (at most one per person)."""
+
+    __tablename__ = "insights_card_designs"
+
+    user_id: Mapped[uuid.UUID] = _user()
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(String(1000), nullable=False, server_default="")
+    design: Mapped[dict[str, Any]] = _jsonb()
+    ref: Mapped[str | None] = mapped_column(String(64))
+    is_default: Mapped[bool] = _false()
+
+    __table_args__ = (
+        Index("ix_insights_card_designs_user", "user_id", "created_at"),
+        Index(
+            "uq_insights_card_designs_default", "user_id", unique=True, postgresql_where=text("is_default")
+        ),
+    )
+
+
+class InsightsCard(UUIDPrimaryKey, CreatedAt, Base):
+    """A statistics card somebody kept, as it was when it was made: ``data`` has the question (``ask``), what it says
+    (``content``), what that names (``names``, ids), its pictures' ids, what the numbers rest on (``basis``) and what was hidden
+    then (``hiding``). The picture is drawn when it's wanted. ``first_day`` to ``last_day``: the days it counted, so deleting
+    them deletes it. ``job_key``: the same key gives the same card (a workflow's step that is tried again)."""
+
+    __tablename__ = "insights_cards"
+
+    user_id: Mapped[uuid.UUID] = _user()
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    data: Mapped[dict[str, Any]] = _jsonb()
+    design: Mapped[dict[str, Any]] = _jsonb()
+    first_day: Mapped[date | None] = mapped_column(Date)
+    last_day: Mapped[date | None] = mapped_column(Date)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="user")
+    job_key: Mapped[str | None] = mapped_column(String(200))
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", CARD_KINDS), name="kind"),
+        Index("ix_insights_cards_user", "user_id", "created_at"),
+        Index(
+            "uq_insights_cards_key",
+            "user_id",
+            "job_key",
+            unique=True,
+            postgresql_where=text("job_key IS NOT NULL"),
+        ),
+    )
+
+
 # --- things that happened -------------------------------------------------------------------------------------------
 
 
@@ -343,6 +400,19 @@ class InsightsAchievement(UUIDPrimaryKey, CreatedAt, Base):
         UniqueConstraint("user_id", "key", "subject_key", name="uq_insights_achievements_user_key_subject"),
         Index("ix_insights_achievements_reached", "user_id", "reached_on"),
     )
+
+
+class InsightsAchievementState(Base):
+    """When somebody's achievements were worked out (migration 0112): ``checked_at`` last of all, ``full_at`` the last time
+    everything was (null: do it next). ``data``: what the next time compares with (plays until then, imported plays, the
+    most played artist)."""
+
+    __tablename__ = "insights_achievement_states"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    checked_at: Mapped[datetime | None]
+    full_at: Mapped[datetime | None]
+    data: Mapped[dict[str, Any]] = _jsonb()
 
 
 class InsightsLedgerEntry(UUIDPrimaryKey, CreatedAt, Base):

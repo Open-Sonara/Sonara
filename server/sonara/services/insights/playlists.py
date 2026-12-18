@@ -250,11 +250,11 @@ def _ranked(ctx: Context, query: InsightsQuery, limit: int) -> _Found:
     return found
 
 
-def _widget_of(run: InsightsReportRun, widget_id: str | None) -> dict[str, Any]:
-    """The answer of a widget that lists recordings (without an id: the first one)."""
+def _widget_of(run: InsightsReportRun, reader_id: uuid.UUID, widget_id: str | None) -> dict[str, Any]:
+    """The answer of a widget that lists recordings (without an id: the first one), as this person got it."""
     if run.status != "ready":
         raise Conflict("This report isn't ready.", details={"reason": "not_ready", "status": run.status})
-    answers = (run.data or {}).get("answers") or []
+    answers = report_runs.answers_of(run, reader_id)
     if widget_id is not None:
         answers = [a for a in answers if a["id"] == widget_id]
         if not answers:
@@ -272,7 +272,7 @@ def _widget_of(run: InsightsReportRun, widget_id: str | None) -> dict[str, Any]:
 
 def _kept(ctx: Context, run: InsightsReportRun, widget_id: str | None, limit: int) -> _Found:
     """What a widget of a run lists, as it was counted then and as this person may see it today."""
-    answer = frozen.for_reader(ctx.db, ctx.user, run.user_id, [_widget_of(run, widget_id)])[0]
+    answer = frozen.for_reader(ctx.db, ctx.user, run.user_id, [_widget_of(run, ctx.user_id, widget_id)])[0]
     found = _listed(answer["result"])
     del found.rows[limit:]
     title = str(answer.get("title") or "") or run.title
@@ -464,7 +464,9 @@ def _smart(ctx: Context, ask: Ask) -> Made:
     db, user = ctx.db, ctx.user
     items, query = ask.items, ask.query
     if ask.run_id is not None:
-        query = _asked_by(report_runs.open_run(db, user, ask.run_id, via_key=ctx.via_key), ask.widget)
+        query = _asked_by(
+            report_runs.open_run(db, user, ask.run_id, via_key=ctx.via_key), user.id, ask.widget
+        )
     equal = None
     if items is not None and (convert := _converters.get(items.dataset)) is not None:
         equal = convert(ctx, items)
@@ -509,10 +511,10 @@ def _question(ctx: Context, ask: Ask, items: Items | None, query: InsightsQuery 
     return config, _name(ask, f"{name}, {label}")
 
 
-def _asked_by(run: InsightsReportRun, widget_id: str | None) -> InsightsQuery:
+def _asked_by(run: InsightsReportRun, reader_id: uuid.UUID, widget_id: str | None) -> InsightsQuery:
     """The question behind a widget of a run, with the run's period and filters (one that moves, such as last week, goes on
     moving)."""
-    answer = _widget_of(run, widget_id)
+    answer = _widget_of(run, reader_id, widget_id)
     stored = reports.stored((run.data or {}).get("config"))
     widget = next((w for w in stored.widgets if w.id == answer["id"]), None)
     if widget is None or stored.period is None:
@@ -603,7 +605,8 @@ def later(ctx: Context, ask: Ask, *, origin: str = "user", actor_id: uuid.UUID |
     """Make it in a job (kind ``playlist``); its result has what :class:`Made` says."""
     _check(ctx, ask)
     if ask.run_id is not None:
-        _widget_of(report_runs.open_run(ctx.db, ctx.user, ask.run_id, via_key=ctx.via_key), ask.widget)
+        run = report_runs.open_run(ctx.db, ctx.user, ask.run_id, via_key=ctx.via_key)
+        _widget_of(run, ctx.user_id, ask.widget)
     raw = ask.model_dump(mode="json", by_alias=True, exclude_none=True)
     return jobs.create(ctx.db, "playlist", user_id=ctx.user_id, params={"ask": raw},
                        origin=origin if origin in registry.JOB_ORIGINS else "system", actor_id=actor_id)  # fmt: skip

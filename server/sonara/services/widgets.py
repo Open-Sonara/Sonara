@@ -29,6 +29,7 @@ from sonara.models import Artwork, User, WidgetToken
 from sonara.services import now_playing
 
 PREFIX = "wgt_"
+KIND = "now_playing"  # statistics cards have tokens of their own (``insights/embeds.py``): neither opens the other
 MAX_WIDGETS = 20
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _DOMAIN = re.compile(r"^(\*\.)?([a-z0-9-]+\.)+[a-z]{2,63}$|^localhost(:\d+)?$")
@@ -70,7 +71,7 @@ def options_of(widget: WidgetToken) -> WidgetOptions:
         return WidgetOptions()
 
 
-def _domains(values: list[str]) -> list[str]:
+def domains(values: list[str]) -> list[str]:
     cleaned = []
     for raw in values:
         value = raw.strip().lower().removeprefix("https://").removeprefix("http://").rstrip("/")
@@ -85,7 +86,7 @@ def _domains(values: list[str]) -> list[str]:
 # --- tokens ---------------------------------------------------------------------------------------------------------
 
 
-def _hash(token: str) -> bytes:
+def hashed(token: str) -> bytes:
     return hashlib.sha256(token.encode("utf-8")).digest()
 
 
@@ -94,7 +95,9 @@ def create(
 ) -> tuple[WidgetToken, str]:
     count = len(
         db.scalars(
-            select(WidgetToken.id).where(WidgetToken.user_id == user.id, WidgetToken.revoked_at.is_(None))
+            select(WidgetToken.id).where(
+                WidgetToken.user_id == user.id, WidgetToken.kind == KIND, WidgetToken.revoked_at.is_(None)
+            )
         ).all()
     )
     if count >= MAX_WIDGETS:
@@ -106,9 +109,9 @@ def create(
     token = PREFIX + secrets.token_urlsafe(24)
     from sonara.core.crypto import encrypt_secret
 
-    widget = WidgetToken(user_id=user.id, name=name.strip()[:100] or "Now Playing", token_hash=_hash(token),
+    widget = WidgetToken(user_id=user.id, name=name.strip()[:100] or "Now Playing", token_hash=hashed(token),
                          token_encrypted=encrypt_secret(token),
-                         prefix=token[:10], options=opts.model_dump(), allowed_domains=_domains(allowed_domains))  # fmt: skip
+                         prefix=token[:10], options=opts.model_dump(), allowed_domains=domains(allowed_domains))  # fmt: skip
     db.add(widget)
     db.flush()
     return widget, token
@@ -128,7 +131,7 @@ def token_of(widget: WidgetToken) -> str | None:
 
 def own(db: Session, user: User, widget_id: uuid.UUID) -> WidgetToken:
     widget = db.get(WidgetToken, widget_id)
-    if widget is None or widget.user_id != user.id:
+    if widget is None or widget.user_id != user.id or widget.kind != KIND:
         raise NotFound("Widget not found.")
     return widget
 
@@ -143,7 +146,7 @@ def update_widget(db: Session, widget: WidgetToken, *, name: str | None, options
         except ValidationError as exc:
             raise ValidationFailed({"options": [str(e["msg"]) for e in exc.errors()]}) from exc
     if allowed_domains is not None:
-        widget.allowed_domains = _domains(allowed_domains)
+        widget.allowed_domains = domains(allowed_domains)
     db.flush()
     return widget
 
@@ -151,7 +154,9 @@ def update_widget(db: Session, widget: WidgetToken, *, name: str | None, options
 def list_for(db: Session, user: User) -> list[WidgetToken]:
     return list(
         db.scalars(
-            select(WidgetToken).where(WidgetToken.user_id == user.id).order_by(WidgetToken.created_at.desc())
+            select(WidgetToken)
+            .where(WidgetToken.user_id == user.id, WidgetToken.kind == KIND)
+            .order_by(WidgetToken.created_at.desc())
         )
     )
 
@@ -169,14 +174,19 @@ def revoke(db: Session, widget: WidgetToken) -> bool:
 
 def resolve(db: Session, token: str) -> WidgetToken:
     widget = (
-        db.scalar(select(WidgetToken).where(WidgetToken.token_hash == _hash(token)))
+        db.scalar(
+            select(WidgetToken).where(WidgetToken.token_hash == hashed(token), WidgetToken.kind == KIND)
+        )
         if token.startswith(PREFIX)
         else None
     )
     user = db.get(User, widget.user_id) if widget is not None else None
-    if widget is None or widget.revoked_at is not None or user is None or not user.is_active:
-        raise NotFound("Widget not found.")
     now = utcnow()
+    ended = widget is not None and (
+        widget.revoked_at is not None or (widget.expires_at is not None and widget.expires_at <= now)
+    )
+    if widget is None or ended or user is None or not user.is_active:
+        raise NotFound("Widget not found.")
     if widget.last_used_at is None or now - widget.last_used_at > timedelta(minutes=5):
         db.execute(update(WidgetToken).where(WidgetToken.id == widget.id).values(last_used_at=now))
     return widget

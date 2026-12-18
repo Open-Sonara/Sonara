@@ -68,6 +68,7 @@ __all__ = [
     "EventRow",
     "Group",
     "HistoryScope",
+    "LeftOut",
     "MonthRow",
     "Only",
     "Ranked",
@@ -207,6 +208,28 @@ class SourceFilter:
 
 
 @dataclass(frozen=True)
+class LeftOut:
+    """Plays that are left out one by one, whatever they are of: what other people see (Phase 43,
+    ``services/insights/outside.py``) has none of private sessions, none started from ``playlists`` and none of recordings
+    that aren't in the library. No rollup tells them apart, so whoever makes such a scope puts the months that hold one
+    into ``HistoryScope.dirty``: those are read from the plays. ``key`` names all of it (and the scope's exclusions) in
+    cache keys."""
+
+    key: str
+    playlists: frozenset[uuid.UUID] = frozenset()
+
+    def sql(self) -> tuple[str, dict[str, Any]]:
+        out = (" AND le.track_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM private_sessions ps"
+               " WHERE ps.user_id = le.user_id AND ps.started_at <= le.started_at AND ps.ends_at > le.started_at)")  # fmt: skip
+        if not self.playlists:
+            return out, {}
+        out += (" AND NOT (coalesce(le.context_type, '') = 'playlist' AND coalesce(le.context_id = ANY(:lo_lists), false))"
+                " AND NOT (coalesce(le.source_kind, '') = 'playlist' AND coalesce(le.source_ref = ANY(:lo_refs), false))")  # fmt: skip
+        ids = sorted(self.playlists, key=str)
+        return out, {"lo_lists": ids, "lo_refs": [str(i) for i in ids]}
+
+
+@dataclass(frozen=True)
 class HistoryScope:
     """What one person's reads see (see the module docstring). ``today`` is their local date; ``imported`` names the
     imported-history scope; ``session_gap_min`` and ``sessions_through`` say which sessions are stored."""
@@ -224,6 +247,7 @@ class HistoryScope:
     imported: str = "timemachine"
     session_gap_min: int | None = None
     sessions_through: date | None = None
+    left_out: LeftOut | None = None
 
     def day_rollup(self, month: date) -> bool:
         """Whether ``month``'s day rollups can be read (range exclusions are applied per day)."""
@@ -245,9 +269,10 @@ class HistoryScope:
         through = self.complete_through.isoformat() if self.complete_through is not None else "-"
         dirty = (hashlib.sha256(",".join(sorted(m.isoformat() for m in self.dirty)).encode()).hexdigest()[:16]
                  if self.dirty else "-")  # fmt: skip
+        left_out = f":{self.left_out.key}" if self.left_out is not None else ""
         return (
             f"{self.user_id}:{self.tz}:{self.data_version}:{registry.ALGORITHM_VERSIONS['aggregate']}:"
-            f"{through}:{dirty}"
+            f"{through}:{dirty}{left_out}"
         )
 
 
@@ -502,11 +527,16 @@ def _range_sql(sc: HistoryScope, column: str, prefix: str) -> tuple[str, dict[st
 
 
 def raw_filters(sc: HistoryScope, *, recordings: bool = True) -> tuple[str, dict[str, Any]]:
-    """Sources, excluded date ranges and (with ``recordings``) excluded tracks and reference recordings."""
+    """Sources, excluded date ranges, single plays left out and (with ``recordings``) excluded tracks and reference
+    recordings."""
     sql, params = sc.sources.raw_sql()
     ranges, more = _range_sql(sc, LOCAL_DAY_SQL, "rx")
     sql += ranges
     params.update(more)
+    if sc.left_out is not None:
+        left_out, more = sc.left_out.sql()
+        sql += left_out
+        params.update(more)
     if recordings and sc.exclusions.track_ids:
         sql += " AND (le.track_id IS NULL OR NOT (le.track_id = ANY(:ex_tracks)))"
         params["ex_tracks"] = list(sc.exclusions.track_ids)
