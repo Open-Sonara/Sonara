@@ -5,6 +5,8 @@ Read when asked, from the Blend's own plays (``plays``), never from anyone's who
 ``artists`` or ``genres``; their plays still count in the totals. Anonymous votes aren't counted at all: a number that
 moves the moment somebody vetoes would tell on them.
 
+Numbers about the group as a whole (``group``, Phase 43) are in ``group_statistics``: they need three people.
+
 What modules add (``modules``) was asked for by the daily job and is read here like everything else (``module_cards``).
 """
 
@@ -24,6 +26,7 @@ from sonara.services.blend import (
     config,
     feedback,
     generate,
+    group_statistics,
     items,
     module_cards,
     naming,
@@ -169,6 +172,7 @@ def of_blend(db: Session, blend: Blend, viewer: User, period: Period, *, limit: 
         ],
         "people": rows,
         "others": others,
+        "group": group_statistics.of_group(db, blend, people, period, found, share),
         "modules": module_cards.listing(db, blend, people),
         "note": NOTE,
     }
