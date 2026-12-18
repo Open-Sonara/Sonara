@@ -172,6 +172,7 @@ function EditFilter({ view, label }: { view: InsightsView; label?: string }) {
         <FilterDialog
           dataset={dataset}
           value={usableFilter(view.filter, dataset.fields).filter}
+          canSave={dataset.key !== ""}
           onApply={(filter) => view.setFilter(allOf([...partsOf(filter), ...view.unused]))}
           onClose={() => setOpen(false)}
         />
