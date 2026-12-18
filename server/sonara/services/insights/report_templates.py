@@ -44,9 +44,9 @@ def _where(*conditions: tuple[str, str, Any]) -> dict[str, Any]:
 L = "listening"
 _NIGHTCORE = _where(("version_type", "eq", "nightcore"), ("network", "eq", "remote"))
 _WEEKEND = _where(("weekday", "in", ["6", "7"]))
-_UNHEARD = _where(("lossless", "eq", True), ("played", "eq", False))
-_VIDEOS = _where(("media_kind", "eq", "video"), ("provider", "eq", "s3"))
-_BLEND = _where(("source_kind", "eq", "blend"))
+_LOSSLESS = _where(("lossless", "eq", "yes"))
+_VIDEOS = _where(("media", "eq", "video"), ("backend", "eq", "s3"))
+_BLEND = _where(("source", "eq", "blend"))
 
 TEMPLATES: tuple[ReportTemplate, ...] = (
     ReportTemplate(
@@ -62,18 +62,18 @@ TEMPLATES: tuple[ReportTemplate, ...] = (
         "weekend_genres", "Most discovered genres during weekends",
         "Which genres your discoveries on Saturdays and Sundays belong to.",
         (
-            Slot("Genres discovered at weekends", "bar", (ask("discovery", "tracks", "genre", limit=15, filters=_WEEKEND),), (4, 1)),
-            Slot("Tracks discovered at weekends", "stat", (ask("discovery", "tracks artists", filters=_WEEKEND),)),
+            Slot("Genres discovered at weekends", "bar", (ask("discovery", "new_tracks", "genre", limit=15, filters=_WEEKEND),), (4, 1)),
+            Slot("Tracks discovered at weekends", "stat", (ask("discovery", "new_tracks new_artists", filters=_WEEKEND),)),
         ),
     ),
     ReportTemplate(
         "lossless_unheard", "Lossless tracks that have never been played",
         "Lossless recordings in the library that you haven't played yet.",
         (
-            Slot("Lossless tracks never played", "table", (ask("library", "tracks", "track", limit=100, filters=_UNHEARD),
-                                                           ask("library", "tracks", "album", limit=100, filters=_UNHEARD)), (4, 2)),
-            Slot("How many", "stat", (ask("library", "tracks", filters=_UNHEARD),), (1, 1)),
-            Slot("By artist", "bar", (ask("library", "tracks", "artist", limit=15, filters=_UNHEARD),)),
+            Slot("Lossless tracks never played, by album", "table", (
+                ask("usage", "never_played tracks", "album", limit=100, sort="never_played", filters=_LOSSLESS),), (4, 2)),
+            Slot("How many", "stat", (ask("usage", "never_played played_share", filters=_LOSSLESS),)),
+            Slot("By artist", "bar", (ask("usage", "never_played", "artist", limit=15, filters=_LOSSLESS),)),
         ),
         compare=None,
     ),
@@ -81,25 +81,18 @@ TEMPLATES: tuple[ReportTemplate, ...] = (
         "video_bandwidth", "S3 bandwidth consumed by music videos",
         "How much your object storage sent for music videos.",
         (
-            Slot("Sent for music videos", "line", (ask("traffic", "bytes", "day", filters=_VIDEOS),
-                                                   ask("traffic", "bytes", "day", filters=_where(("category", "eq", "video")))),
-                 (4, 1)),
-            Slot("In all", "stat", (ask("traffic", "bytes", filters=_VIDEOS),
-                                    ask("traffic", "bytes", filters=_where(("category", "eq", "video")))), (1, 1)),
-            Slot("By location", "bar", (ask("traffic", "bytes", "location", limit=10, filters=_VIDEOS),
-                                        ask("traffic", "bytes", "location", limit=10,
-                                            filters=_where(("category", "eq", "video"))))),
+            Slot("Sent for music videos", "line", (ask("traffic", "bytes", "day", filters=_VIDEOS),), (4, 1)),
+            Slot("In all", "stat", (ask("traffic", "bytes requests", filters=_VIDEOS),)),
+            Slot("By location", "bar", (ask("traffic", "bytes", "location", limit=10, filters=_VIDEOS),)),
         ),
     ),
     ReportTemplate(
         "blend_artists", "Artists discovered through Blend",
         "The artists you first heard in a Blend during the last year.",
         (
-            Slot("Artists discovered through Blend", "table", (ask("discovery", "tracks plays", "artist", limit=100, filters=_BLEND),
-                                                               ask("discovery", "tracks", "artist", limit=100, filters=_BLEND)), (4, 2)),
-            Slot("How many artists", "stat", (ask("discovery", "artists", filters=_BLEND),), (1, 1)),
-            Slot("Over the year", "line", (ask("discovery", "artists", "month", filters=_BLEND),
-                                           ask("discovery", "tracks", "month", filters=_BLEND))),
+            Slot("Artists discovered through Blend", "table", (ask("discovery", "new_artists new_tracks", "artist", limit=100, filters=_BLEND),), (4, 2)),
+            Slot("How many artists", "stat", (ask("discovery", "new_artists", filters=_BLEND),), (1, 1)),
+            Slot("Over the year", "line", (ask("discovery", "new_artists new_tracks", "month", filters=_BLEND),)),
         ),
         period="last_year", schedule=YEARLY,
     ),
@@ -108,10 +101,9 @@ TEMPLATES: tuple[ReportTemplate, ...] = (
         "Whose recommendations you hear to the end.",
         (
             Slot("Heard to the end, by provider", "table", (
-                ask("recommendations", "completion_rate played completed", "provider", limit=20, sort="completion_rate"),
-                ask("recommendations", "completion_rate", "provider", limit=20, sort="completion_rate"),
+                ask("recommendations", "completed_rate played completed", "provider", limit=20, sort="completed_rate"),
             ), (4, 1)),
-            Slot("Offered and played", "bar", (ask("recommendations", "offered played", "provider", limit=10),)),
+            Slot("Shown and played", "bar", (ask("recommendations", "shown played", "provider", limit=10),)),
         ),
         period="last_90",
     ),

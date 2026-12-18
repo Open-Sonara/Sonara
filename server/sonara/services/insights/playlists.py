@@ -152,6 +152,7 @@ def as_rules(dataset: str) -> Callable[[_Converter], _Converter]:
 
 
 @as_rules("history_days")
+@as_rules("listening")  # lists the same recordings in the same order
 def _played(ctx: Context, items: Items) -> Rules | None:
     """Everything played in a period, the most played first."""
     from sonara.services.discovery.listening_rules import PERIOD_PRESETS
