@@ -16,7 +16,8 @@ looks at the permission again.
 ``values`` (a metric's days), ``labels`` and ``labels:00`` to ``labels:ff`` (a dimension: its names, and the labels of the recordings
 whose id begins that way), ``charges`` (billing), ``content:<from>:<to>`` (a widget or report for a period). Pages read only these
 rows. A failure keeps the last good answer, says ``module_failed`` with it, and waits longer after each one before the
-module is asked again.
+module is asked again. What is about a person belongs to the library restrictions and the choice about imported history it
+was made under (the end of its ``params_hash``, :func:`_view`): under others it isn't there, and the module is asked anew.
 
 **While it waits.** :func:`content` answers at once: what is stored (``stale`` when it is due again), or ``waiting`` with the
 job that asks.
@@ -24,6 +25,7 @@ job that asks.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 import uuid
@@ -53,7 +55,7 @@ from sonara.models import (
     User,
     UserPreferences,
 )
-from sonara.services import audit
+from sonara.services import audit, imported_history
 from sonara.services.insights import config, jobs, preferences, registry, scope, tick
 from sonara.services.insights import extension_contracts as contracts
 from sonara.services.insights.extension_contracts import BadAnswer, Charge
@@ -328,7 +330,17 @@ def _settings(extension: Extension, given: Mapping[str, Any]) -> tuple[dict[str,
 
 def forget(db: Session, user_id: uuid.UUID) -> int:
     """Delete everything modules said about a person (their listening history was deleted): they are asked again, about
-    what is left."""
+    what is left. An answer that is on its way now was about what is gone, so it isn't kept either (:func:`_still`)."""
+    db.scalar(
+        select(UserPreferences)
+        .where(UserPreferences.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    chosen, user = preferences.get(db, user_id).extensions, db.get(User, user_id)
+    if chosen and user is not None:
+        now = utcnow()
+        _choose(db, user, {k: v.model_copy(update={"since": now}) for k, v in chosen.items()})
     result = db.execute(delete(InsightsExtensionResult).where(InsightsExtensionResult.user_id == user_id))
     return int(getattr(result, "rowcount", 0) or 0)
 
@@ -346,22 +358,39 @@ def _of(extension: Extension, user_id: uuid.UUID | None) -> list[Any]:
             table.user_id.is_(None) if user_id is None else table.user_id == user_id]  # fmt: skip
 
 
+def _view(db: Session, user_id: uuid.UUID | None) -> str:
+    """What a person's answers are made under, for the end of their ``params_hash`` (the server's have none)."""
+    if user_id is None:
+        return ""
+    user = db.get(User, user_id)
+    if user is None:
+        return "|"
+    imported = imported_history.get(db, user).model_dump_json()
+    seen = f"{scope.restriction_signature(user)}|{imported}"
+    return "|" + hashlib.sha256(seen.encode()).hexdigest()[:16]
+
+
 def row(
     db: Session, extension: Extension, user_id: uuid.UUID | None, params: str
 ) -> InsightsExtensionResult | None:
     """A stored answer, as fresh as the database has it."""
+    key = params + _view(db, user_id)
     return db.scalar(
         select(InsightsExtensionResult)
-        .where(*_of(extension, user_id), InsightsExtensionResult.params_hash == params)
+        .where(*_of(extension, user_id), InsightsExtensionResult.params_hash == key)
         .execution_options(populate_existing=True)
     )
 
 
 def _store(db: Session, extension: Extension, user_id: uuid.UUID | None, params: str, **values: Any) -> None:
     given = {"kind": extension.kind, **values}
+    view = _view(db, user_id)
+    if view:  # what was said under other restrictions is of no use any more
+        db.execute(delete(InsightsExtensionResult).where(
+            *_of(extension, user_id), ~InsightsExtensionResult.params_hash.endswith(view, autoescape=True)))  # fmt: skip
     stmt = insert(InsightsExtensionResult).values(
         id=uuid.uuid4(), module_id=extension.module_id, extension_key=extension.key, user_id=user_id,
-        params_hash=params, **given)  # fmt: skip
+        params_hash=params + view, **given)  # fmt: skip
     db.execute(stmt.on_conflict_do_update(constraint="uq_insights_extension_results_asked", set_=given))
 
 
@@ -459,6 +488,7 @@ class _Asker:
     user_id: uuid.UUID | None
     chosen: ExtensionChoice | None
     today: date
+    view: str = ""
 
     def body(self) -> dict[str, Any]:
         if self.chosen is None:
@@ -482,16 +512,16 @@ def _asker(db: Session, extension: Extension, user_id: uuid.UUID | None) -> _Ask
     if chosen is None or not prefs.enabled:
         raise off
     today = utcnow().astimezone(timemachine_preferences.zone(db, user)).date()
-    return _Asker(current, user.id, chosen, today)
+    return _Asker(current, user.id, chosen, today, _view(db, user.id))
 
 
 def _still(db: Session, asker: _Asker) -> bool:
-    """Whether what was asked may still be kept: nobody took anything back while the module worked."""
+    """Whether what was asked may still be kept: nobody took anything back, or may see less, while the module worked."""
     try:
         now = _asker(db, asker.extension, asker.user_id)
     except ExtensionFailed:
         return False
-    return now.chosen == asker.chosen
+    return now.chosen == asker.chosen and now.view == asker.view
 
 
 def _with_inputs(
@@ -618,7 +648,7 @@ def _keeping(asker: _Asker, params: str, ask: Callable[[], dict[str, Any]]) -> N
                 .with_for_update()
             )
         if not _still(db, asker):
-            raise ExtensionFailed("off", "It was turned off meanwhile.")
+            raise ExtensionFailed("off", "It was turned off or changed meanwhile.")
         if failure is None:
             _answered(db, asker.extension, asker.user_id, params, data, utcnow())
         else:
@@ -859,6 +889,7 @@ def _run(ctx: jobs.JobContext) -> dict[str, Any]:
         elif extension.kind in ("widget", "report"):
             _content(extension, user_id, date.fromisoformat(given["from"]), date.fromisoformat(given["to"]))
     except ExtensionFailed as exc:
+        ctx.checkpoint()  # a job that was told to begin again does that instead
         ctx.fail(str(exc), code=f"module_{exc.code}")
     return {
         "module_id": extension.module_id,
@@ -1025,7 +1056,8 @@ def fetch(db: Session, user: User, module_id: str, key: str, first: date, last: 
         _content(extension, user.id if extension.personal else None, first, last)
     except ExtensionFailed:
         logger.debug("an Insights extension failed while a report was made", exc_info=True)
-    return content(db, user, module_id, key, first, last, ask=False)
+    shown = content(db, user, module_id, key, first, last, ask=False)
+    return {**shown, "status": "failed"} if shown["status"] == "waiting" else shown
 
 
 def billing(db: Session) -> list[dict[str, Any]]:

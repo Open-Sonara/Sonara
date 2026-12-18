@@ -29,7 +29,7 @@ from sonara.models import (
     User,
 )
 from sonara.schemas.insights import InsightsResult
-from sonara.services.insights import extension_data, extensions, preferences, tick
+from sonara.services.insights import extension_data, extensions, jobs, preferences, tick
 from sonara.services.insights.query import ItemsRequest
 from tests import insights_helpers as h
 from tests.insights_automation_helpers import (
@@ -237,6 +237,78 @@ def test_an_answer_that_comes_after_it_was_turned_off_is_dropped(
     assert h.run_jobs_inline(dispatched) == ["failed"]
     assert len(module.calls) == 1
     assert not stored(db, "slow", ana)
+
+
+def test_an_answer_about_a_history_that_was_deleted_meanwhile_is_dropped(
+    db: Session, ana: User, module: FakeInsightsModule, dispatched: Queue
+) -> None:
+    install(db, extension("metric", "mood"), extension("widget", "card"))
+    gone = {"values": [{"day": day(0), "value": 1}]}
+
+    def meanwhile(body: dict[str, Any]) -> dict[str, Any]:
+        extensions.forget(db, ana.id)
+        jobs.start_over(db, ana.id)
+        db.commit()
+        module.answers["mood"] = {"values": [{"day": day(0), "value": 2}]}
+        return gone
+
+    module.answers["mood"] = meanwhile
+    turn_on(db, ana, "mood")
+    assert h.run_jobs_inline(dispatched)[-1] == "completed"  # the same job, from the beginning
+    assert len(module.calls) == 2
+    (row,) = stored(db, "mood", ana)
+    assert row.data is not None and row.data["values"] == {day(0): 2}
+
+    def again(body: dict[str, Any]) -> dict[str, Any]:
+        extensions.forget(db, ana.id)
+        db.commit()
+        return {"blocks": [{"type": "text", "text": "You played it 9 times"}]}
+
+    module.answers["card"] = again
+    turn_on(db, ana, "card")
+    shown = extensions.fetch(db, ana, MODULE_ID, "card", TODAY, TODAY)
+    assert (shown["status"], shown["blocks"]) == ("failed", [])
+    assert not stored(db, "card", ana)
+
+
+def test_what_was_said_under_other_restrictions_is_not_shown(
+    db: Session, ana: User, module: FakeInsightsModule, dispatched: Queue
+) -> None:
+    """A module may have written names into its answer that somebody's account may not see any more."""
+    install(db, extension("widget", "card", inputs=["top_artists"]), extension("metric", "mood"))
+    module.answers = {"card": {"blocks": [{"type": "text", "text": "Mostly Rude Band"}]},
+                      "mood": {"values": [{"day": day(0), "value": 1}]}}  # fmt: skip
+    turn_on(db, ana, "card", "top_artists")
+    turn_on(db, ana, "mood")
+    h.run_jobs_inline(dispatched)
+    assert extensions.fetch(db, ana, MODULE_ID, "card", TODAY, TODAY)["status"] == "ready"
+
+    def content() -> dict[str, Any]:
+        db.expire_all()
+        return extensions.content(db, ana, MODULE_ID, "card", TODAY, TODAY, ask=False)
+
+    assert content()["status"] == "ready"
+    ana.restrictions = {"hide_explicit": True}
+    db.commit()
+    assert (content()["status"], content()["blocks"]) == ("waiting", [])
+    assert extensions.row(db, extensions.offered(db, "metric")[0], ana.id, "values") is None
+    module.answers["card"] = {"blocks": [{"type": "text", "text": "Nobody yet"}]}
+    assert extensions.fetch(db, ana, MODULE_ID, "card", TODAY, TODAY)["blocks"][0]["text"] == "Nobody yet"
+    assert len(stored(db, "card", ana)) == 1  # the earlier one is gone
+    tick.run(only="extensions.due")
+    assert h.run_jobs_inline(dispatched) == ["completed"]
+    assert len(stored(db, "mood", ana)) == 1
+
+    def meanwhile(body: dict[str, Any]) -> dict[str, Any]:
+        user = db.get(User, ana.id, populate_existing=True)
+        assert user is not None
+        user.restrictions = {}
+        db.commit()
+        return {"blocks": [{"type": "text", "text": "Asked as somebody else"}]}
+
+    module.answers["card"] = meanwhile
+    yesterday = TODAY - timedelta(days=1)
+    assert extensions.fetch(db, ana, MODULE_ID, "card", yesterday, yesterday)["status"] == "failed"
 
 
 def test_permissions_of_the_module_and_of_the_person(

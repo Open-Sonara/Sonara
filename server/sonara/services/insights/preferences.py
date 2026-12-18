@@ -36,7 +36,8 @@ DefaultPeriod = Literal["last_7", "last_30", "last_90", "last_365", "week", "mon
 
 
 class ExtensionChoice(BaseModel):
-    """An extension of a module the person turned on: the totals about them it may have, and its settings."""
+    """An extension of a module the person turned on: the totals about them it may have, and its settings. ``since``: what
+    the module says is about this choice and the history from then on (``extensions.forget`` sets it anew)."""
 
     model_config = ConfigDict(extra="forbid")
 
