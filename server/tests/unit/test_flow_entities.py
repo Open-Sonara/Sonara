@@ -108,7 +108,7 @@ def test_every_event_has_a_described_trigger() -> None:
         assert info.label and info.description and info.group in ("Library", "Acquisition", "Playback", "User",
                                                                    "System", "Collections", "Quality", "Watch",
                                                                    "Migration", "Vault", "Time Machine",
-                                                                   "Blend")  # fmt: skip
+                                                                   "Blend", "Insights")  # fmt: skip
         node = get(f"trigger.{event_type}")
         assert node is not None and node.label == info.label
     liked = {p.path for p in get("trigger.track.liked").produces}  # type: ignore[union-attr]

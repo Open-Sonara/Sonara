@@ -42,9 +42,9 @@ from sonara.services.vault import maintenance, registry
 logger = logging.getLogger("sonara.vault.schedule")
 
 TASK = "vault.policy"
-SCHEDULE_MODES = ("manual", "interval", "hourly", "daily", "weekly", "monthly", "cron")
-SCHEDULE_KEYS = ("mode", "time", "days", "day_of_month", "every_minutes", "minute", "cron", "timezone", "jitter_s",
-                 "catch_up")  # fmt: skip
+SCHEDULE_MODES = ("manual", "interval", "hourly", "daily", "weekly", "monthly", "quarterly", "yearly", "cron")
+SCHEDULE_KEYS = ("mode", "time", "days", "day_of_month", "month", "month_of_quarter", "every_minutes", "minute",
+                 "cron", "timezone", "jitter_s", "catch_up")  # fmt: skip
 MIN_EVERY_MINUTES = 15
 MAX_JITTER_S = 6 * 3600
 OVERDUE_FACTOR = 1.5
@@ -110,6 +110,8 @@ def validate(value: Any) -> tuple[dict[str, Any], dict[str, list[str]]]:
         ("every_minutes", MIN_EVERY_MINUTES, 10080),
         ("minute", 0, 59),
         ("day_of_month", 1, 31),
+        ("month", 1, 12),
+        ("month_of_quarter", 1, 3),
     ):
         if key in config and config[key] is not None:
             item = config[key]
