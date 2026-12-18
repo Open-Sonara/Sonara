@@ -438,8 +438,11 @@ export interface OptionsDraft {
   thresholds: { monthly_cost_warning: number | null; daily_egress_gb_limit: number | null; restrict_background: boolean; count_estimated?: boolean };
 }
 
-/** The keys the location form edits; anything else in a location's prices is kept as it is. */
-const FORM_PRICING_KEYS = new Set(["currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days"]);
+/**
+ * The keys the location form edits; anything else in a location's prices is kept as it is. `valid_from` and `history`
+ * aren't sent back: the server keeps the prices before for the days before.
+ */
+const FORM_PRICING_KEYS = new Set(["valid_from", "history", "currency", "per_gb_month", "per_gb_egress", "per_gb_ingress", "per_1k_class_a", "per_1k_class_b", "minimum_storage_days"]);
 
 export function initialOptions(flavor?: Pick<Flavor, "flavor"> | null, defaultUrlExpiry = 300): OptionsDraft {
   return {

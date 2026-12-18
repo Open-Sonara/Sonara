@@ -28,6 +28,7 @@ import type {
   MediaPin,
   MigrationIn,
   MigrationJob,
+  FormulaHelp,
   PricingPreset,
   Provider,
   ProviderIn,
@@ -188,7 +189,7 @@ export const storageApi = {
   createReport: (body?: ReportIn) => api.post<StorageReportFile>(`${base}/reports`, body),
 
   // pricing, billed charges, budget, enforcement (Phase 34)
-  pricingPresets: () => api.get<Items<PricingPreset> & { notice: string }>(`${base}/pricing-presets`),
+  pricingPresets: () => api.get<Items<PricingPreset> & { notice: string; formula?: FormulaHelp }>(`${base}/pricing-presets`),
   billedCharges: (providerId?: UUID) => api.get<Items<BilledCharge>>(`${base}/billed-charges`, { query: { provider_id: providerId } }),
   addBilledCharge: (body: { provider_id: UUID; period_start: string; amount: string; currency: string; note?: string | null }) =>
     api.post<BilledCharge>(`${base}/billed-charges`, body),

@@ -90,6 +90,9 @@ export const COST_CATEGORY_LABELS: Record<string, string> = {
   restore: "Restore requests",
   early_deletion: "Early deletions",
   gateway: "Gateway",
+  formula: "By your formula",
+  fixed: "Fixed fee",
+  minimum: "Up to the minimum charge",
 };
 
 /** The name of a group's key in one dimension, for display. */
@@ -144,7 +147,11 @@ export const PRICE_FIELDS = [
   { key: "minimum_storage_days", label: "Minimum storage days", group: "storage", integer: true, suffix: "days" },
   { key: "gateway_per_1m_requests", label: "Gateway: 1 million requests", group: "gateway" },
   { key: "gateway_compute_per_1m_requests", label: "Gateway compute: 1 million requests", group: "gateway" },
+  { key: "fixed_monthly", label: "Fixed fee", group: "bill" },
+  { key: "minimum_monthly", label: "Minimum charge", group: "bill" },
 ] as const;
+
+export const FORMULA_MAX = 500;
 
 export type PriceKey = (typeof PRICE_FIELDS)[number]["key"];
 
@@ -158,6 +165,11 @@ export interface PricingDraft {
   preset: string | null;
   presetAsOf: string | null;
   storageTiers: PriceTier[] | null;
+  unit: "gb" | "gib";
+  formula: string;
+  /** Since when changed prices apply: the ones before stay for the days before. */
+  from: "today" | "day" | "always";
+  fromDay: string;
 }
 
 const finite = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -179,13 +191,58 @@ export function pricingDraftFrom(p: ProviderPricing | undefined | null): Pricing
     preset: pricing.preset ?? null,
     presetAsOf: pricing.preset_as_of ?? null,
     storageTiers: pricing.storage_tiers ?? null,
+    unit: pricing.unit === "gb" ? "gb" : "gib",
+    formula: pricing.formula ?? "",
+    from: "today",
+    fromDay: "",
   };
+}
+
+/** Whether a profile has any price, so that a change has earlier prices to keep. */
+export function hasPrices(p: ProviderPricing | undefined | null): boolean {
+  const pricing = p ?? {};
+  return (
+    PRICE_FIELDS.some((f) => f.group !== "free" && f.key !== "minimum_storage_days" && finite(pricing[f.key]) !== null) ||
+    [pricing.per_1k_class_a, pricing.per_1k_class_b].some((v) => finite(v) !== null) ||
+    Boolean(pricing.formula || pricing.storage_tiers?.length || pricing.egress_tiers?.length || Object.keys(pricing.retrieval_per_gb ?? {}).length)
+  );
+}
+
+export interface EarlierPrices {
+  /** The first and last day they applied (null: from the beginning). */
+  from: string | null;
+  to: string;
+  prices: { label: string; value: string }[];
+}
+
+/** The prices kept for earlier days, newest first, each with the days it applied and what it charged. */
+export function earlierPrices(p: ProviderPricing | undefined | null, money: (amount: number, currency?: string) => string): EarlierPrices[] {
+  const history = p?.history ?? [];
+  const starts = [...history.slice(1).map((h) => h.valid_from), p?.valid_from];
+  return history
+    .map((entry, i) => ({
+      from: entry.valid_from ?? null,
+      to: dayBefore(starts[i] ?? ""),
+      prices: [
+        ...PRICE_FIELDS.filter((f) => f.group !== "free" && f.key !== "minimum_storage_days" && finite(entry[f.key]) !== null).map((f) => ({
+          label: f.label.replace("GB", entry.unit === "gb" ? "GB" : "GiB"),
+          value: money(entry[f.key] as number, entry.currency),
+        })),
+        ...(entry.formula ? [{ label: "Formula", value: entry.formula }] : []),
+      ],
+    }))
+    .reverse();
+}
+
+function dayBefore(day: string): string {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  return Number.isNaN(at) ? day : new Date(at - 86_400_000).toISOString().slice(0, 10);
 }
 
 /** A draft from a preset: its prices, marked as a preset with its date. */
 export function draftFromPreset(preset: PricingPreset, current: PricingDraft): PricingDraft {
   const next = pricingDraftFrom({ ...preset.pricing, source: "preset", preset: preset.key, preset_as_of: preset.as_of });
-  return { ...next, billingCycleDay: current.billingCycleDay };
+  return { ...next, billingCycleDay: current.billingCycleDay, from: current.from, fromDay: current.fromDay };
 }
 
 const optional = (v: number | null): number | null => (v == null || Number.isNaN(v) ? null : v);
@@ -194,7 +251,7 @@ export function validatePricingDraft(d: PricingDraft): FieldErrors {
   const errors: FieldErrors = {};
   const currency = d.currency.trim();
   if (currency && !/^[A-Za-z]{3}$/.test(currency)) errors.currency = "Use a three-letter currency code, such as USD or EUR.";
-  const anyPrice = PRICE_FIELDS.some((f) => optional(d.values[f.key]) !== null) || d.egressTiers.length > 0;
+  const anyPrice = PRICE_FIELDS.some((f) => optional(d.values[f.key]) !== null) || d.egressTiers.length > 0 || d.formula.trim() !== "";
   if (anyPrice && !currency) errors.currency = "Choose the currency of these prices.";
   for (const f of PRICE_FIELDS) {
     const v = optional(d.values[f.key]);
@@ -204,6 +261,8 @@ export function validatePricingDraft(d: PricingDraft): FieldErrors {
   }
   const day = optional(d.billingCycleDay);
   if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31)) errors.billingCycleDay = "Use a day from 1 to 31.";
+  if (d.formula.trim().length > FORMULA_MAX) errors.formula = `Use at most ${FORMULA_MAX} characters.`;
+  if (d.from === "day" && !/^\d{4}-\d{2}-\d{2}$/.test(d.fromDay)) errors.fromDay = "Choose the first day these prices apply.";
   let previous = 0;
   d.egressTiers.forEach((t, i) => {
     const price = optional(t.price);
@@ -241,7 +300,18 @@ export function buildPricing(d: PricingDraft): ProviderPricing {
   if (d.storageTiers?.length) out.storage_tiers = d.storageTiers;
   const retrieval = Object.fromEntries(d.retrieval.filter((r) => r.storageClass.trim()).map((r) => [r.storageClass.trim(), optional(r.price) ?? 0]));
   if (Object.keys(retrieval).length) out.retrieval_per_gb = retrieval;
-  return Object.keys(out).length === 1 && out.source === "manual" ? {} : out;
+  if (d.formula.trim()) out.formula = d.formula.trim();
+  if (Object.keys(out).length === 1 && out.source === "manual" && d.unit === "gib") return {};
+  if (d.unit === "gb") out.unit = "gb";
+  if (d.from === "always") out.valid_from = null;
+  if (d.from === "day") out.valid_from = d.fromDay;
+  return out;
+}
+
+/** The server's messages about a profile, under the names the form's fields have. */
+export function pricingFieldErrors(fields: FieldErrors): FieldErrors {
+  const names: Record<string, string> = { "pricing.formula": "formula", "pricing.valid_from": "fromDay", "pricing.currency": "currency" };
+  return Object.fromEntries(Object.entries(fields).map(([name, message]) => [names[name] ?? name.replace(/^pricing\./, ""), message]));
 }
 
 /** Whether a draft changed what's charged (a preset edited by hand becomes a manual profile). */
