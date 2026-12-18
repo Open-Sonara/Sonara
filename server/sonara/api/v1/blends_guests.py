@@ -60,7 +60,7 @@ from sonara.schemas.blend_guests import (
     GuestVotesOut,
 )
 from sonara.services import audit
-from sonara.services.blend import access, config, feedback, guest_page, guests, naming
+from sonara.services.blend import access, config, feedback, guest_page, guests, naming, period
 from sonara.services.blend.guests import Found, Guest
 
 router = blends_router()
@@ -84,7 +84,9 @@ def blends_guests_list(blend_id: uuid.UUID, db: DB, user: BlendUser) -> GuestsOu
             GuestOut(
                 member_id=member.id, name=shown["name"], color=shown["color"], anonymous=member.anonymous,
                 joined_at=member.joined_at, expires_at=row.expires_at,
-                last_seen_on=row.last_seen_at.date() if row.last_seen_at and not member.anonymous else None,
+                last_seen_on=(
+                    period.day_of(blend, row.last_seen_at) if row.last_seen_at and not member.anonymous else None
+                ),  # the Blend's day
                 # not for anyone whose name isn't shown: it would change in the moment their ratings begin to count
                 added_music=None if feedback.hidden(member) else not guests.stored(row).empty,
             )

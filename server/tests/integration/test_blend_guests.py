@@ -24,7 +24,7 @@ from sonara.models import (
     BlendInvitation,
     BlendMember,
 )
-from sonara.services.blend import access, config, guests, members, naming, signals, taste, tick
+from sonara.services.blend import access, config, guests, members, naming, period, signals, taste, tick
 from sonara.services.blend.taste.document import GuestArtist, GuestInput
 from tests import blend_helpers as h
 from tests.blend_guests_helpers import Visitor, error, link, ok, party
@@ -299,7 +299,7 @@ def test_names(place: dict[str, Any], app: Any, db: Session) -> None:
     assert people[one.member_id(db)].name == "Ana Smith (guest)"  # never to be mistaken for Ana
     listed = ok(place["api"]["ana"].get(f"{place['url']}/guests"))["guests"][0]
     assert (listed["name"], listed["anonymous"], listed["added_music"]) == ("Ana Smith (guest)", False, False)
-    assert listed["last_seen_on"] == utcnow().date().isoformat()
+    assert listed["last_seen_on"] == period.day_of(place["blend"], utcnow()).isoformat()  # the Blend's day
 
 
 def test_anonymous_guests(place: dict[str, Any], app: Any, db: Session) -> None:
