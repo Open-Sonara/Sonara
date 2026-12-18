@@ -21,11 +21,10 @@ from sonara.services.insights.render.scene import Scene
 from sonara.services.insights.render.spec import MAX_SLICES, WEEKDAYS, ChartSpec, describe
 from sonara.services.insights.render.theme import LIGHT, Theme
 from sonara.services.insights.render.values import (
-    UNKNOWN,
     bare,
+    caption,
     change_text,
     format_value,
-    is_word,
     share,
     ticks,
     total,
@@ -103,7 +102,7 @@ def draw_chart(scene: Scene, spec: ChartSpec, box: Box, *, theme: Theme = LIGHT,
         pen.text(
             box.x + box.w / 2,
             box.y + box.h / 2 + 5 * u,
-            "Nothing recorded",
+            spec.nothing,
             14,
             theme.muted,
             anchor="middle",
@@ -247,8 +246,8 @@ def _plot(pen: _Pen, box: Box, unit: str, values: Sequence[float], *, below: flo
     u = pen.u
     steps = ticks(min(values, default=0), max(values, default=0), unit, min(5, max(1, int(box.h / (36 * u)))))
     names = [format_value(t, bare(unit), short=True) for t in steps]
-    if is_word(unit):  # once above the numbers, not beside each
-        pen.text(box.x, box.y + 9 * u, unit, 12, pen.theme.muted, width=box.w)
+    if word := caption(unit):  # once above the numbers, not beside each
+        pen.text(box.x, box.y + 9 * u, word, 12, pen.theme.muted, width=box.w)
         box = Box(box.x, box.y + 22 * u, box.w, box.h - 22 * u)
     left = max(pen.width(n, 12) for n in names) + 10 * u
     inner = Box(box.x + left, box.y + 8 * u, box.w - left, box.h - below - 8 * u)
@@ -308,7 +307,7 @@ def _named(
 def _line(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     u, theme, scene = pen.u, pen.theme, pen.scene
     many = len(spec.series) > 1
-    colors = [theme.color(n) if many else theme.accent for n in range(len(spec.series))]
+    colors = _colors(spec, theme) if many else [theme.accent]
     box = _named(pen, spec, colors, "line", box)
     values = [v for s in spec.series for v in s.values if v is not None]
     values += [v for v in spec.previous if v is not None] + ([spec.target] if spec.target is not None else [])
@@ -323,7 +322,7 @@ def _line(pen: _Pen, spec: ChartSpec, box: Box) -> None:
         for part in _pieces(spec.previous):
             scene.line([(xs[n], plot.y(v)) for n, v in part], theme.other, width=1.6 * u, dash=(5 * u, 4 * u))
     for at, series in enumerate(spec.series):
-        color = theme.color(at) if many else theme.accent
+        color = colors[at]
         for part in _pieces(series.values):
             points = [(xs[n], plot.y(v)) for n, v in part]
             if len(points) == 1:  # nothing known on either side: a line would be invisible
@@ -488,7 +487,7 @@ def _lying(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     box = _named(pen, spec, [theme.accent], "box", box)
     high, shown = _fitting(box, len(spec.labels), 34 * u, 17 * u)
     names = min(max(pen.width(label, 13) for label in spec.labels[:shown]), box.w * 0.4)
-    texts = [("≈ " if spec.is_estimated(n) and v is not None else "") + format_value(v, spec.unit)
+    texts = [("≈ " if spec.is_estimated(n) and v is not None else "") + spec.say(v)
              for n, v in enumerate(spec.values[:shown])]  # fmt: skip
     numbers = max(pen.width(t, 12) for t in texts)
     left = box.x + names + 12 * u
@@ -534,7 +533,7 @@ def _more(pen: _Pen, x: float, y: float, count: int) -> None:
 
 def _stacked(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     u, theme, scene = pen.u, pen.theme, pen.scene
-    colors = [theme.other if s.label == "Other" else theme.color(n) for n, s in enumerate(spec.series)]
+    colors = _colors(spec, theme)
     box = _named(pen, spec, colors, "box", box)
     count = len(spec.labels)
     sums = [total([s.values[n] for s in spec.series]) for n in range(count)]
@@ -599,7 +598,7 @@ def _list(pen: _Pen, spec: ChartSpec, box: Box) -> None:
             _move(pen, spec.moves[n], box.x + rank + 2 * u, first)
         if side:
             _artwork(pen, spec.pictures[n], box.x + rank + moves, y + 2 * u, side, spec.labels[n])
-        text = ("≈ " if spec.is_estimated(n) and value is not None else "") + format_value(value, spec.unit)
+        text = ("≈ " if spec.is_estimated(n) and value is not None else "") + spec.say(value)
         room = pen.width(text, 14)
         pen.text(box.right, first, text, 14, theme.muted if value is None else theme.text, anchor="end")
         pen.text(left, first, spec.labels[n], 15, weight=BOLD, width=box.right - left - room - 16 * u)
@@ -653,13 +652,14 @@ def _artwork(pen: _Pen, name: str | None, x: float, y: float, side: float, label
 def _stat(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     u, theme = pen.u, pen.theme
     value = spec.values[0]
-    text = ("≈ " if spec.is_estimated(0) and value is not None else "") + format_value(value, spec.unit)
+    text = ("≈ " if spec.is_estimated(0) and value is not None else "") + spec.say(value)
     size = 56.0
     while size > 20 and pen.width(text, size, BOLD) > box.w:
         size -= 2
     y = box.y + size * 0.78 * u
     pen.text(box.x, y, text, size, weight=BOLD, width=box.w)
-    changed = change_text(value, spec.previous[0] if spec.previous else None, spec.unit, spec.compared)
+    changed = change_text(value, spec.previous[0] if spec.previous else None, spec.unit, spec.compared,
+                          percent=spec.percentages)  # fmt: skip
     if changed:
         y += 28 * u
         pen.text(box.x, y, changed, 14, theme.muted, width=box.w)
@@ -690,11 +690,18 @@ def _spark(pen: _Pen, values: Sequence[float | None], box: Box) -> None:
     pen.scene.circle(*at(last, values[last] or 0), 4 * pen.u, pen.theme.accent)
 
 
+def _colors(spec: ChartSpec, theme: Theme) -> list[str]:
+    """One for each series; what was left over and what isn't known stay gray."""
+    gray = {"Other": theme.other, "Not known": theme.axis}
+    return [gray.get(s.label) or theme.color(n) for n, s in enumerate(spec.series)]
+
+
 def _slices(spec: ChartSpec, theme: Theme) -> list[tuple[str, float, str]]:
     """``(name, value, color)``: at most seven parts with a color each, then the rest together, then what isn't known."""
     parts = [(label, v) for label, v in zip(spec.labels, spec.values, strict=True) if v]
-    named = [p for p in parts if p[0] != "Other"]
+    named = [p for p in parts if p[0] not in ("Other", "Not known")]
     rest = sum(v for label, v in parts if label == "Other")
+    unknown = sum(v for label, v in parts if label == "Not known")
     if len(named) > MAX_SLICES:
         keep = sorted(range(len(named)), key=lambda n: (-named[n][1], n))[:MAX_SLICES]
         rest += sum(v for n, (_, v) in enumerate(named) if n not in keep)
@@ -702,9 +709,11 @@ def _slices(spec: ChartSpec, theme: Theme) -> list[tuple[str, float, str]]:
     out = [(label, v, theme.color(n)) for n, (label, v) in enumerate(named)]
     if rest:
         out.append(("Other", rest, theme.other))
-    known = sum(v for _, v, _ in out)
+    known = sum(v for _, v, _ in out) + unknown
     if spec.whole is not None and spec.whole - known > known * 0.0005:
-        out.append(("Not known", spec.whole - known, theme.axis))
+        unknown += spec.whole - known
+    if unknown:
+        out.append(("Not known", unknown, theme.axis))
     return out
 
 
@@ -740,10 +749,10 @@ def _donut(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     while size > 10 and pen.width(text, size, BOLD) > r * 1.08:
         size -= 1
     pen.text(
-        cx, cy + size * (0.2 if is_word(spec.unit) else 0.355) * u, text, size, weight=BOLD, anchor="middle"
+        cx, cy + size * (0.2 if caption(spec.unit) else 0.355) * u, text, size, weight=BOLD, anchor="middle"
     )
-    if is_word(spec.unit):
-        pen.text(cx, cy + (size * 0.2 + 18) * u, spec.unit, 13, theme.muted, anchor="middle", width=r * 1.1)
+    if word := caption(spec.unit):
+        pen.text(cx, cy + (size * 0.2 + 18) * u, word, 13, theme.muted, anchor="middle", width=r * 1.1)
     left = box.x + across + 32 * u if beside else box.x
     y = box.y + (box.h - len(slices) * row) / 2 if beside else box.y + across + 16 * u
     values = [format_value(v, spec.unit) for _, v, _ in slices]
@@ -773,7 +782,7 @@ def _progress(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     for n, (label, value) in enumerate(zip(spec.labels[:shown], spec.values[:shown], strict=True)):
         y = box.y + n * high
         goal = full[n]
-        text = format_value(value, spec.unit)
+        text = spec.say(value)
         if value is not None and goal:
             text = f"{format_value(value, bare(spec.unit))} of {format_value(goal, spec.unit)} ({share(value, goal)})"
         room = min(pen.width(text, 13), box.w * 0.6)
@@ -814,8 +823,8 @@ def _scale(pen: _Pen, spec: ChartSpec, box: Box, y: float, most: float) -> None:
     x -= pen.width("0", 12)
     if any(v is None for s in spec.series for v in s.values):
         x -= 14 * u
-        pen.text(x, y, UNKNOWN, 12, theme.muted, anchor="end")
-        x -= pen.width(UNKNOWN, 12) + 6 * u
+        pen.text(x, y, spec.unknown, 12, theme.muted, anchor="end")
+        x -= pen.width(spec.unknown, 12) + 6 * u
         pen.scene.circle(x, y - 4 * u, 1.5 * u, theme.axis)
     best = max(
         (
@@ -959,7 +968,7 @@ def _table(pen: _Pen, spec: ChartSpec, box: Box) -> None:
         if len(spec.labels) <= min(fitting, _TABLE_ROWS)
         else max(1, min(fitting - 1, _TABLE_ROWS))
     )
-    cells = [[format_value(s.values[n], s.unit or spec.unit) for n in range(shown)] for s in spec.series]
+    cells = [[spec.say(s.values[n], s, heading=s.label) for n in range(shown)] for s in spec.series]
     wide = [max(pen.width(s.label, 12, BOLD), *(pen.width(c, 13) for c in column)) + 22 * u
             for s, column in zip(spec.series, cells, strict=True)]  # fmt: skip
     space = box.w * 0.72

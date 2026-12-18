@@ -32,6 +32,7 @@ from tests.insights_render_helpers import (
     make_outlines,
     make_variable,
 )
+from tests.unit.test_insights_render_results import answer, key, line
 
 WHEN = datetime(2026, 10, 1, 6, 30, tzinfo=UTC)
 
@@ -450,18 +451,29 @@ def test_fifty_pages_take_less_than_ten_seconds() -> None:
 
 
 def test_a_table_from_an_answer_of_the_engine() -> None:
-    result = {
-        "query": {"dimensions": ["artist"], "metrics": ["plays", "listening_time"]},
-        "columns": [{"key": "artist", "label": "Artist"}, {"key": "plays", "label": "Plays", "unit": "count"},
-                    {"key": "listening_time", "label": "Listening time", "unit": "ms"}],
-        "rows": [
-            {"keys": {"artist": {"id": "1", "label": "Björk"}}, "values": {"plays": 12, "listening_time": 3_600_000}},
-            {"keys": {"artist": None}, "values": {"plays": 3, "listening_time": None}},
-        ],
-    }  # fmt: skip
+    result = answer(
+        "artist", "plays listened_ms completion",
+        [(key("1", "Björk"), 1200, 3_600_000, 80), (None, 3, None, None)],
+        other=[line(["artist"], ["plays", "listened_ms", "completion"], (key(None, "Other"), 7, None, None))],
+    )  # fmt: skip
     text = words(make([p.table_from_result(result)]))
-    for part in ("Artist", "Plays", "Listening time", "Björk", "12", "1 h", "Unknown", "not recorded"):
+    for part in (
+        "Artist",
+        "Plays",
+        "Listening time",
+        "Björk",
+        "1,200",
+        "1 h",
+        "80%",
+        "Not known",
+        "not recorded",
+        "no value",
+        "Other",
+    ):
         assert part in text
+    assert "1,200 plays" not in text  # the head says it
+    whole = answer("", "plays", [], totals={"plays": {"value": 5}})
+    assert "5" in words(make([p.table_from_result(whole)]))
 
 
 def test_bundled_fonts_may_be_embedded() -> None:

@@ -18,14 +18,10 @@ from sonara.services.insights.render.charts import chart
 from sonara.services.insights.render.fonts import bundled
 from sonara.services.insights.render.scene import Circle, Line, Path, Rect, Scene, Text
 from sonara.services.insights.render.spec import (
-    HOURS,
     KINDS,
-    WEEKDAYS,
     ChartSpec,
     Series,
     describe,
-    from_result,
-    suggest,
 )
 from sonara.services.insights.render.theme import DARK, LIGHT, THEMES
 from tests.insights_render_helpers import HOSTILE, hostile
@@ -104,6 +100,18 @@ def check_layout(scene: Scene) -> None:
         (0.00001, "share", "<0.1%"),
         (12.5, "EUR", "12.50 EUR"),
         (112, "bpm", "112 BPM"),
+        (1, "plays", "1 play"),
+        (1, "days", "1 day"),
+        (1284, "count", "1,284"),
+        (2.456, "ratio", "2.46"),
+        (72.4, "score", "72.4 of 100"),
+        (4.5, "rating", "4.5 of 5"),
+        (44_100, "hz", "44.1 kHz"),
+        (2.5 * 1024**2, "bytes_per_second", "2.5 MB/s"),
+        (3.2, "money", "3.20"),
+        (1_788_566_400_000, "date", "5 Sep 2026"),
+        (None, "date", "not recorded"),
+        (340, "latency_ms", "340 ms"),
         (-9.2, "lufs", "−9.2 LUFS"),  # noqa: RUF001
     ],
 )
@@ -126,6 +134,9 @@ def test_a_change_names_the_difference_and_the_period() -> None:
     assert v.change_text(134, 100, "plays", "June") == "+34 plays (34%) from June"
     assert v.change_text(80, 100) == "−20 (20%)"  # noqa: RUF001
     assert v.change_text(0.34, 0.30, "share") == "+4 points"
+    assert v.change_text(0.31, 0.30, "share") == "+1 point"
+    assert v.change_text(72, 70, "score", "June") == "+2 points from June"
+    assert v.change_text(134, 100, "plays", "June", percent=False) == "+34 plays from June"
     assert v.change_text(5, 0, "plays", "June") == "New since June"  # no percentage of nothing
     assert v.change_text(5, 5, "", "June") == "The same as June"
     assert v.change_text(None, 5) == v.change_text(5, None) == ""
@@ -384,122 +395,3 @@ def test_a_chart_in_words() -> None:
     spec = make("line", (5.0, None, 9.0), labels=("Mon", "Tue", "Wed"), estimated=(2,))
     assert describe(spec) == ("Line chart: A title. 2026. Highest: 9 plays (Wed). Lowest: 5 plays (Mon). "
                               "1 value not recorded. Some values are estimates.")  # fmt: skip
-
-
-# --- from the query engine ----------------------------------------------------------------------------------------------------------
-
-
-def result(
-    dims: list[str], rows: list[dict[str, Any]], metrics: tuple[str, ...] = ("plays",), **more: Any
-) -> dict[str, Any]:
-    columns = [
-        {"key": d, "label": d.capitalize(), "kind": more.pop(f"{d}_kind", "entity"), "unit": None}
-        for d in dims
-    ]
-    columns += [
-        {"key": m, "label": m.capitalize(), "kind": "metric", "unit": {"plays": "plays", "time": "ms"}[m]}
-        for m in metrics
-    ]
-    return {"query": {"dimensions": dims, "metrics": list(metrics)}, "period": {}, "columns": columns, "rows": rows,
-            "totals": {"plays": {"value": 30, "previous": 20}}, "coverage": [], "basis": "recorded", "warnings": [], **more}  # fmt: skip
-
-
-def row(keys: dict[str, Any], **values: Any) -> dict[str, Any]:
-    cells = {k: x if isinstance(x, dict) else {"value": x} for k, x in values.items()}
-    return {
-        "keys": {
-            d: {"id": str(k), "label": str(k).capitalize()} if not isinstance(k, dict) else k
-            for d, k in keys.items()
-        },
-        "values": cells,
-    }
-
-
-def test_a_ranking_from_a_result() -> None:
-    rows = [
-        row({"artist": {"id": "1", "label": "Björk", "image": "/a/1"}}, plays=20)
-        | {"rank": 1, "rank_change": 2},
-        row({"artist": {"id": "2", "label": "Кино"}}, plays={"value": None})
-        | {"rank": 2, "rank_change": None},
-    ]
-    found = result(
-        ["artist"], rows, coverage=[{"label": "Genres", "known": 812, "total": 1204}], basis="estimated"
-    )
-    assert suggest(found) == "list"
-    spec = from_result(found, title="Artists", subtitle="2026")
-    assert (spec.kind, spec.labels, spec.values, spec.unit) == (
-        "list",
-        ("Björk", "Кино"),
-        (20.0, None),
-        "plays",
-    )
-    assert spec.pictures == ("/a/1", None) and spec.moves == (2, None)
-    assert spec.estimated is True
-    assert spec.notes == ("Estimated.", "Genres: known for 812 of 1,204 plays.")
-    check_layout(chart(spec, fonts=bundled()))
-
-
-def test_a_single_number_from_a_result() -> None:
-    spec = from_result(result([], []), compared="June")
-    assert spec.kind == "stat" and spec.values == (30.0,) and spec.previous == (20.0,)
-    assert "+10 plays (50%) from June" in texts(chart(spec, fonts=bundled()))
-
-
-def test_a_course_of_time_from_a_result() -> None:
-    rows = [row({"day": f"2026-01-{n:02d}"}, plays={"value": n, "previous": n + 1}) for n in range(1, 31)]
-    found = result(["day"], rows, day_kind="time")
-    assert suggest(found) == "line"
-    spec = from_result(found, compared="December")
-    assert len(spec.values) == 30 and spec.previous[0] == 2.0 and spec.ordered
-    grid = from_result(found, kind="calendar")
-    assert grid.labels[0] == "2026-01-01"
-
-
-def test_every_hour_of_every_weekday_from_a_result() -> None:
-    rows = [row({"hour": 13, "weekday": 2}, plays=4), row({"hour": 0, "weekday": 7}, plays=1)]
-    found = result(["hour", "weekday"], rows, hour_kind="ordinal", weekday_kind="ordinal")
-    assert suggest(found) == "heatmap"
-    spec = from_result(found, kind="heatmap", along=HOURS, by=WEEKDAYS, absent=0)
-    assert len(spec.labels) == 24 and [s.label for s in spec.series] == [name for _, name in WEEKDAYS]
-    assert spec.series[1].values[13] == 4 and spec.series[6].values[0] == 1 and spec.series[0].values[0] == 0
-    unknown = from_result(found, kind="heatmap", along=HOURS, by=WEEKDAYS)
-    assert unknown.series[0].values[0] is None  # nothing is assumed unless the caller knows it
-
-
-def test_too_many_groups_become_other_only_where_they_add_up() -> None:
-    rows = [row({"month": m, "genre": f"g{g}"}, plays=g + 1) for m in ("jan", "feb") for g in range(12)]
-    found = result(["month", "genre"], rows, month_kind="time")
-    spec = from_result(found, kind="stacked")
-    assert len(spec.series) == 8 and spec.series[-1].label == "Other"
-    assert sum(s.values[0] or 0 for s in spec.series) == sum(range(1, 13))
-    with pytest.raises(ValueError, match="at most 8 groups"):
-        from_result(found, kind="line")
-
-
-def test_a_table_shows_all_measures() -> None:
-    rows = [row({"artist": "a", "album": "x"}, plays=3, time=7_200_000)]
-    found = result(["artist", "album"], rows, metrics=("plays", "time"))
-    assert suggest(found) == "table"
-    spec = from_result(found)
-    assert spec.labels == ("A · X",) and spec.header == "Artist · Album"
-    assert [s.label for s in spec.series] == ["Plays", "Time"]
-    assert {"3 plays", "2 h"} <= set(texts(chart(spec, fonts=bundled())))
-
-
-def test_what_a_result_can_not_become_is_said() -> None:
-    one = result(["artist"], [row({"artist": "a"}, plays=3)])
-    with pytest.raises(ValueError, match="needs two dimensions"):
-        from_result(one, kind="heatmap")
-    with pytest.raises(ValueError, match="no measure"):
-        from_result(one, metric="nope")
-    two = result(["artist", "album"], [row({"artist": "a", "album": "b"}, plays=3)])
-    with pytest.raises(ValueError, match="one dimension"):
-        from_result(two, kind="donut")
-    with pytest.raises(ValueError, match="only a stat"):
-        from_result(result([], []), kind="list")
-
-
-def test_an_empty_result_draws() -> None:
-    for dims in (["artist"], ["month"], []):
-        found = result(dims, [], totals={"plays": {"value": None}})
-        assert "Nothing recorded" in texts(chart(from_result(found), fonts=bundled()))

@@ -13,7 +13,7 @@ import io
 import logging
 import re
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -27,6 +27,7 @@ from PIL import Image
 
 from sonara.services.insights.render.charts import Box, draw_chart, natural_height
 from sonara.services.insights.render.fonts import BOLD, Face, FontSet, bundled, clean, font_set, note
+from sonara.services.insights.render.results import Shape
 from sonara.services.insights.render.scene import (
     Circle,
     Gradient,
@@ -42,7 +43,7 @@ from sonara.services.insights.render.scene import (
 from sonara.services.insights.render.scene import Path as Outline
 from sonara.services.insights.render.spec import ChartSpec
 from sonara.services.insights.render.theme import PRINT, rgb
-from sonara.services.insights.render.values import bare, format_value
+from sonara.services.insights.render.values import UNKNOWN, format_value, under
 
 __all__ = ["PAPER", "Block", "Chart", "Column", "Document", "Heading", "Note", "Number", "Numbers", "PageBreak", "Paragraph",
            "Table", "pdf", "table_from_result"]  # fmt: skip
@@ -98,12 +99,14 @@ class Numbers:
 @dataclass(frozen=True, slots=True)
 class Column:
     """``unit``: how numbers are written (``values.format_value``). ``number``: at the right, in one line; text can take
-    three lines. ``weight``: how much of the room a text column gets, compared with the others."""
+    three lines. ``weight``: how much of the room a text column gets, compared with the others. ``unknown``: what ``None``
+    is called."""
 
     label: str
     unit: str = ""
     number: bool = False
     weight: float | None = None
+    unknown: str = UNKNOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,28 +149,20 @@ class Document:
 
 
 def table_from_result(result: Mapping[str, Any]) -> Table:
-    """A query engine's ``Result`` as a table with all its dimensions and measures."""
-    query, rows = result.get("query") or {}, result.get("rows") or []
-    first = rows[0] if rows else {}
-    dims = [str(d) for d in query.get("dimensions") or first.get("keys") or {}]
-    metrics = [str(m) for m in query.get("metrics") or first.get("values") or {}]
-    named = {str(c.get("key")): c for c in result.get("columns") or [] if isinstance(c, Mapping)}
-    columns = [Column(str(named.get(d, {}).get("label") or d)) for d in dims]
-    columns += [
-        Column(str(named.get(m, {}).get("label") or m), str(named.get(m, {}).get("unit") or ""), number=True)
-        for m in metrics
-    ]
-
-    def cells() -> Iterator[tuple[Any, ...]]:
-        for row in rows:
-            keys, values = row.get("keys") or {}, row.get("values") or {}
-            names = [
-                k.get("label") or k.get("id") if isinstance(k := keys.get(d), Mapping) else k for d in dims
-            ]
-            numbers = [v.get("value") if isinstance(v := values.get(m), Mapping) else v for m in metrics]
-            yield (*(n if n not in (None, "") else "Unknown" for n in names), *numbers)
-
-    return Table(columns, cells())
+    """An answer of the query engine as a table with all its groupings and measures, what was left over ("Other") last."""
+    shape = Shape(result)
+    columns = [Column(d.label) for d in shape.dimensions]
+    columns += [Column(m.label, m.unit, number=True, unknown=m.unknown) for m in shape.metrics]
+    rows: list[Any] = [*shape.rows, *shape.other]
+    if not shape.dimensions:
+        rows = [{"keys": {}, "values": result.get("totals") or {}}]
+    return Table(
+        columns,
+        (
+            (*(shape.name(d, r) for d in shape.dimensions), *(shape.value(m, r) for m in shape.metrics))
+            for r in rows
+        ),
+    )
 
 
 # --- pages -----------------------------------------------------------------------------------------------------------------
@@ -209,12 +204,14 @@ def _row(columns: Sequence[Column], row: Sequence[Any]) -> _Row:
     cells = []
     for column, value in zip(columns, row, strict=True):
         if value is None:
-            cells.append(format_value(None))
+            cells.append(column.unknown)
         elif isinstance(value, bool):
             cells.append("Yes" if value else "No")
         elif isinstance(value, int | float | Decimal):
             cells.append(
-                format_value(float(value) if isinstance(value, Decimal) else value, bare(column.unit))
+                format_value(
+                    float(value) if isinstance(value, Decimal) else value, under(column.label, column.unit)
+                )
             )
         else:
             cells.append(clean(value, 600))

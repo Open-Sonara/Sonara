@@ -3,16 +3,35 @@ isn't known is said in words, never as 0."""
 
 from __future__ import annotations
 
+import calendar
 import math
 import re
 from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime, timedelta
 
-__all__ = ["UNKNOWN", "change_text", "format_value", "listening", "plural", "ticks"]
+__all__ = [
+    "UNKNOWN",
+    "bare",
+    "caption",
+    "change_text",
+    "format_value",
+    "listening",
+    "one_of",
+    "plural",
+    "ticks",
+    "under",
+]
 
 UNKNOWN = "not recorded"
 _BYTES = ("B", "KB", "MB", "GB", "TB", "PB")
-_UNITS = {"bpm": "BPM", "lufs": "LUFS", "lu": "LU", "db": "dB", "kbps": "kbps", "hz": "Hz", "days": "days",
-          "years": "years"}  # fmt: skip
+_UNITS = {"bpm": "BPM", "lufs": "LUFS", "lu": "LU", "db": "dB", "kbps": "kbps", "khz": "kHz", "hz": "Hz",
+          "latency_ms": "ms"}  # fmt: skip
+_OF = {"score": 100, "rating": 5}
+_PLAIN = frozenset({"", "count", "ratio", "number", "text", "year"})
+_SIGNS = frozenset(
+    {*_PLAIN, *_UNITS, *_OF, "ms", "bytes", "bytes_per_second", "percent", "share", "points", "money", "date"}
+)
+_POINTS = ("percent", "share", "score", "rating", "points")  # what changes by points, not by percent
 _MONEY = re.compile(r"[A-Z]{3}")
 _MINUTE, _HOUR, _DAY = 60_000, 3_600_000, 86_400_000
 
@@ -55,8 +74,10 @@ def _short(value: float) -> str:
 
 
 def format_value(value: float | None, unit: str = "", *, short: bool = False) -> str:
-    """``unit``: ``""`` or ``count`` (a plain number), ``ms`` (listening time), ``bytes``, ``percent`` (0 to 100), ``share``
-    (0 to 1), a currency code (``EUR``), one of BPM, LUFS, dB, kbps, Hz, days, years, or a word put after the number."""
+    """``unit``: one of the query engine's (``registry.UNITS``: ``count``, ``ms`` for listening time, ``percent``, ``ratio``,
+    ``score``, ``days``, ``date`` in milliseconds, ``bytes``, ``bytes_per_second``, ``money``, ``bpm``, ``lufs``, ``hz``,
+    ``kbps``, ``rating``, ``text``), ``share`` (0 to 1), ``points``, a currency code (``EUR``), ``""`` for a plain number, or
+    a word for what is counted (``plays``)."""
     if value is None or not math.isfinite(value):
         return "\u2013" if short else UNKNOWN
     if unit == "ms":
@@ -65,24 +86,51 @@ def format_value(value: float | None, unit: str = "", *, short: bool = False) ->
         if value >= _HOUR or value == 0:
             return f"{_number(value / _HOUR, 0 if value >= 10 * _HOUR else 1)} h"
         return f"{_number(value / _MINUTE, 0)} min" if value >= _MINUTE else f"{_number(value / 1000, 0)} s"
-    if unit == "bytes":
+    if unit in ("bytes", "bytes_per_second"):
         size, at = float(max(0.0, value)), 0
         while size >= 1024 and at < len(_BYTES) - 1:
             size, at = size / 1024, at + 1
-        return f"{_number(size, 0 if at == 0 or size >= 100 else 1)} {_BYTES[at]}"
+        speed = "/s" if unit == "bytes_per_second" else ""
+        return f"{_number(size, 0 if at == 0 or size >= 100 else 1)} {_BYTES[at]}{speed}"
     if unit in ("percent", "share"):
         part = value * 100 if unit == "share" else value
         return f"{'<' if 0 < part < 0.1 else ''}{_number(max(part, 0.1) if 0 < part < 0.1 else part, 0 if abs(part) >= 10 else 1)}%"
-    if _MONEY.fullmatch(unit):
-        return f"{chr(0x2212) if value < 0 else ''}{abs(value):,.2f} {unit}"
-    number = _short(value) if short else _number(value)
-    if unit in ("", "count"):
+    if unit == "money" or _MONEY.fullmatch(unit):  # without a code the amount still isn't a plain number
+        return f"{chr(0x2212) if value < 0 else ''}{abs(value):,.2f}{'' if unit == 'money' else ' ' + unit}"
+    if unit == "date":
+        return _date(value)
+    if unit == "year":
+        return str(round(value))
+    if unit == "hz" and abs(value) >= 1000:
+        return f"{_number(value / 1000, 1)} kHz"
+    number = _short(value) if short else _number(value, 1 if unit in _OF else None)
+    if unit in _PLAIN or (short and unit in _OF):
         return number
-    return f"{number} {_UNITS.get(unit.lower(), unit)}"
+    if unit in _OF:
+        return f"{number} of {_OF[unit]}"
+    return f"{number} {_UNITS.get(unit.lower()) or (one_of(unit) if value == 1 else unit)}"
 
 
-def change_text(value: float | None, previous: float | None, unit: str = "", compared: str = "") -> str:
-    """What changed since an earlier period: ``+34 (12%) from June``. No percentage when there was nothing before."""
+def _date(value: float) -> str:
+    """A moment in milliseconds as a day: ``5 Sep 2026``."""
+    try:
+        day = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=value)
+    except OverflowError:
+        return UNKNOWN
+    return f"{day.day} {calendar.month_abbr[day.month]} {day.year}"
+
+
+def one_of(word: str) -> str:
+    """What one of them is called: ``plays`` → ``play``."""
+    if word == "people":
+        return "person"
+    return word[:-3] + "y" if word.endswith("ies") else word[:-1] if word.endswith("s") else word
+
+
+def change_text(value: float | None, previous: float | None, unit: str = "", compared: str = "", *,
+                percent: bool = True) -> str:  # fmt: skip
+    """What changed since an earlier period: ``+34 (12%) from June``. No percentage when there was nothing before, for
+    shares and scores (their change is in points), and where ``percent`` is off: there's too little to take one of."""
     if value is None or previous is None:
         return ""
     since = f" from {compared}" if compared else ""
@@ -93,10 +141,13 @@ def change_text(value: float | None, previous: float | None, unit: str = "", com
         return f"New since {compared}" if compared else "New"
     sign = "+" if difference > 0 else "\u2212"
     shown = format_value(abs(difference), unit, short=unit in ("", "count") and abs(difference) >= 100_000)
-    if unit in ("percent", "share"):  # a difference of two percentages is in points
-        points = abs(difference) * (100 if unit == "share" else 1)
-        return f"{sign}{_number(points, 1)} points{since}"
-    return f"{sign}{shown} ({format_value(abs(difference / previous) * 100, 'percent')}){since}"
+    if unit == "date":
+        return ""
+    if unit in _POINTS:
+        points = round(abs(difference) * (100 if unit == "share" else 1), 1)
+        return f"{sign}{_number(points, 1)} {'point' if points == 1 else 'points'}{since}"
+    part = f" ({format_value(abs(difference / previous) * 100, 'percent')})" if percent else ""
+    return f"{sign}{shown}{part}{since}"
 
 
 _TIME_STEPS = (1000, 2000, 5000, 10_000, 15_000, 30_000, _MINUTE, 2 * _MINUTE, 5 * _MINUTE, 10 * _MINUTE, 15 * _MINUTE,
@@ -123,7 +174,7 @@ def _steps(low: float, high: float, unit: str, least: float) -> Iterator[float]:
         for step in _steps(low, high, "", least / _HOUR):
             yield step * _HOUR
         return
-    if unit == "bytes":
+    if unit in ("bytes", "bytes_per_second"):
         size = 1.0
         while True:
             yield from (n * size for n in (1, 2, 5, 10, 20, 50, 100, 200, 500) if n * size >= least)
@@ -138,16 +189,21 @@ def _steps(low: float, high: float, unit: str, least: float) -> Iterator[float]:
         power *= 10
 
 
-def is_word(unit: str) -> bool:
-    """Whether the unit is a word after the number ("plays"), which needn't be said with every one."""
-    return (
-        bool(unit) and unit not in ("count", "ms", "bytes", "percent", "share") and not _MONEY.fullmatch(unit)
-    )
+def caption(unit: str) -> str:
+    """The unit as a word that can stand once beside many numbers (``plays``, ``BPM``); "" when it belongs to each."""
+    if unit.lower() in _UNITS and unit.lower() != "hz":
+        return _UNITS[unit.lower()]
+    return "" if unit.lower() in _SIGNS or _MONEY.fullmatch(unit) else unit
 
 
 def bare(unit: str) -> str:
-    """The unit for numbers beside which the word stands already."""
-    return "" if is_word(unit) else unit
+    """The unit for numbers beside which its word stands already."""
+    return "" if caption(unit) else unit
+
+
+def under(heading: str, unit: str) -> str:
+    """The unit for numbers under a heading: none when it says what is counted ("Plays")."""
+    return "" if unit.lower() not in _SIGNS and unit.lower() in heading.lower() else unit
 
 
 def share(value: float, whole: float) -> str:
