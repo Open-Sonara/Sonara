@@ -150,7 +150,7 @@ function DownloadData() {
   return (
     <SettingsSection
       title="Download my data"
-      description="A JSON file with everything Sonara keeps about you: your account and preferences, playlists and folders, favorites, ratings, hidden items, devices, play counts and your complete listening history. Passwords, sign-in tokens and other people’s data are never included."
+      description="A JSON file with everything Sonara keeps about you: your account and preferences, playlists and folders, favorites, ratings, hidden items, devices, play counts, videos you watched, how much you streamed and downloaded, and your complete listening history. Passwords, sign-in tokens and other people’s data are never included."
     >
       <div>
         <Button asChild variant="outline">

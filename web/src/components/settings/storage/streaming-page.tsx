@@ -72,7 +72,9 @@ function NetworkSection({ settings }: { settings: ReturnType<typeof useSettingsG
           </FormField>
           <p className="text-sm text-muted-foreground" data-testid="this-browser-network">
             {here.data
-              ? `This browser counts as ${here.data.network === "local" ? "local" : "remote"}${here.data.client_ip ? ` (${here.data.client_ip})` : ""}, by the saved networks.`
+              ? here.data.client_known === false
+                ? `The proxy at ${here.data.client_ip ?? "an unknown address"} didn’t say where this browser is, so it counts as ${here.data.network}, and usage records leave the network out. Let the proxy send X-Forwarded-For.`
+                : `This browser counts as ${here.data.network === "local" ? "local" : "remote"}${here.data.client_ip ? ` (${here.data.client_ip})` : ""}, by the saved networks.`
               : here.isError
                 ? "Couldn’t check where this browser is."
                 : "Checking where this browser is…"}{" "}

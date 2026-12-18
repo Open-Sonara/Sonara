@@ -260,8 +260,17 @@ def remove(db: Session, user: User) -> None:
         return
     db.execute(delete(RewindChallenge).where(RewindChallenge.created_by_id == user.id))
     _leave_blends(db, [user])
+    _forget_traffic(db, [user])
     db.delete(user)
     db.flush()
+
+
+def _forget_traffic(db: Session, guests: list[User]) -> None:
+    """The server's traffic totals stay, without the person (Phase 43)."""
+    from sonara.services.storage import metering
+
+    if guests:
+        metering.forget(db, [g.id for g in guests])
 
 
 def _leave_blends(db: Session, guests: list[User]) -> None:
@@ -294,6 +303,7 @@ def purge(db: Session, *, everyone: bool = False) -> int:
         # what a guest made that would otherwise outlive it (created_by is set to null on delete)
         db.execute(delete(RewindChallenge).where(RewindChallenge.created_by_id.in_([g.id for g in guests])))
         _leave_blends(db, guests)
+        _forget_traffic(db, guests)
     removed = 0
     for user in guests:
         db.delete(user)

@@ -22,8 +22,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core import outbound
+from sonara.models import AcquisitionLog, LibraryScan, Module, ModuleFieldValue, User, WebhookDelivery
 from sonara.models import ApiKey as ApiKeyModel
-from sonara.models import LibraryScan, Module, ModuleFieldValue, User, WebhookDelivery
 from sonara.services import hooks
 from sonara.services.library import scanner
 from sonara.services.modules import client
@@ -752,6 +752,10 @@ def test_modules_start_scans_and_hand_files_to_the_inbox(lib: dict[str, Any], ne
     assert (
         second["path"] == "Upload Band - Sent/song.mp3" and third["path"] == "Upload Band - Sent/song (2).mp3"
     )
+    # Phase 43: the download log knows which module delivered what, without its name
+    log = list(db.scalars(select(AcquisitionLog)))
+    assert [(s.event, s.module_id, s.bytes) for s in log] == [("requested", SCANNER, len(data))] * 3
+    assert len({s.job_id for s in log}) == 3
     assert upload("notes.txt", b"hello").status_code == 422
     assert upload("empty.mp3", b"").status_code == 422
     assert upload("song.mp3", data, batch="../outside").status_code == 422

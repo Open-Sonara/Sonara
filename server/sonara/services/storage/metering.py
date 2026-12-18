@@ -5,15 +5,22 @@ enforce.
 Recording (contract)
     :func:`record_transfer` adds to Redis counters (one hash per day, a field per dimension tuple and metric; cheap,
     from any thread, never raises) that ``storage.usage_flush`` moves into ``transfer_usage_records`` with
-    :func:`flush`. Dashboards add today's and yesterday's unflushed counts (:func:`rows`).
+    :func:`flush`. Dashboards add today's and yesterday's unflushed counts (:func:`rows`). A response that ends in
+    the event loop leaves its counts to a background thread (:func:`counters.later`), so metering never holds up
+    other requests.
 
     * ``exact_bytes``: counted as sent. Proxied streams count what reached the client; local files, cached copies
-      and transcodes count what Sonara served (on servers with a remote location only: a local-only server records
-      nothing); a gateway reports its own counts (``delivery="gateway"``).
+      and transcodes count what Sonara served; a gateway reports its own counts (``delivery="gateway"``). Since
+      Phase 43 servers with only local folders are metered too, unless ``insights.meter_local_streams`` is off
+      (:func:`wanted`), and a stored variant sent from this server's disk is ``transcoded`` (it was ``local``).
     * ``estimated_bytes``: direct streaming hands out a signed link and never sees the bytes. Sonara estimates them
       when it signs: the requested range, else the rest of the object, else the remaining duration * bitrate
       (:meth:`Meter.estimate`). A link can be used again until it expires, so this is a floor, never a measurement.
     * ``requests``: stream requests Sonara answered; ``presigns``: signed links it handed out.
+
+    * ``network``: null when a trusted proxy didn't say who the client is (:func:`client_network`).
+
+    A person's rows lose the person and the device when the account is deleted (:func:`forget`); the totals stay.
 
     These never feed the location totals in ``storage_usage_records`` (Sonara's own provider requests and bytes);
     cost estimates add direct estimates and gateway traffic to them (see :mod:`~sonara.services.storage.pricing`).
@@ -39,12 +46,12 @@ from __future__ import annotations
 import calendar
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.responses import FileResponse
@@ -53,8 +60,10 @@ from starlette.types import Message, Receive, Scope, Send
 from sonara.core.ids import uuid7
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
-from sonara.models import StorageLocation, StorageProvider, TransferUsageRecord
+from sonara.models import StorageLocation, StorageProvider, TransferUsageRecord, User
 from sonara.models.storage import DELIVERIES, NETWORKS, TRAFFIC_CLASSES, TRANSFER_MEDIA_TYPES
+from sonara.services import counters
+from sonara.services import metrics as server_metrics
 
 logger = logging.getLogger("sonara.storage.metering")
 
@@ -64,12 +73,7 @@ PURPOSES = ("stream", "prefetch", "offline", "sync")
 PURPOSE_CLASSES = {"stream": "interactive", "prefetch": "prefetch", "offline": "offline", "sync": "sync"}
 # Deliveries that transfer from a cloud provider (as opposed to the server's disks and the cache)
 CLOUD_DELIVERIES = ("proxied", "direct", "gateway")
-_DIRTY = "storage:transfer:dirty"
-_TTL_S = 7 * 86400
-
-
-def _key(day: date) -> str:
-    return f"storage:transfer:{day.isoformat()}"
+COUNTERS = counters.DayCounters("storage:transfer")
 
 
 def traffic_class(purpose: str | None) -> str:
@@ -77,6 +81,15 @@ def traffic_class(purpose: str | None) -> str:
 
 
 # --- recording ----------------------------------------------------------------------------------------------------
+
+
+def wanted(db: Session) -> bool:
+    """Whether stream requests are metered: always with a remote location (costs and allowances need it), and on
+    servers with only local folders while ``insights.meter_local_streams`` is on."""
+    from sonara.services.insights import config
+    from sonara.services.storage import media
+
+    return media.remote_enabled(db) or config.settings(db).meter_local_streams
 
 
 def record_transfer(
@@ -95,28 +108,40 @@ def record_transfer(
 ) -> None:
     """Add to today's transfer counters. Never raises (metering must not break playback); unknown values are
     dropped with a debug log."""
+    values = _increments(
+        location_id=location_id, user_id=user_id, device_id=device_id, media_type=media_type,
+        traffic_class=traffic_class, delivery=delivery, exact_bytes=exact_bytes, estimated_bytes=estimated_bytes,
+        requests=requests, presigns=presigns, network=network,
+    )  # fmt: skip
+    if not values:
+        return
+    try:
+        pipe = get_redis().pipeline()
+        COUNTERS.add_to(pipe, values)
+        pipe.execute()
+    except Exception:
+        logger.debug("transfer not recorded", exc_info=True)
+
+
+def _increments(*, location_id: uuid.UUID | str | None, user_id: uuid.UUID | str | None,
+                device_id: uuid.UUID | str | None, media_type: str, traffic_class: str, delivery: str,
+                exact_bytes: int, estimated_bytes: int, requests: int, presigns: int,
+                network: str | None) -> dict[str, int]:  # fmt: skip
+    """What a transfer adds to the day's hash: a field per dimension tuple and metric (empty for nothing to add)."""
     try:
         if (media_type not in TRANSFER_MEDIA_TYPES or traffic_class not in TRAFFIC_CLASSES
                 or delivery not in DELIVERIES or (network is not None and network not in NETWORKS)):  # fmt: skip
             logger.debug("transfer not recorded: unknown dimension",
                          extra={"media_type": media_type, "traffic_class": traffic_class, "delivery": delivery})  # fmt: skip
-            return
+            return {}
         values = {"exact_bytes": exact_bytes, "estimated_bytes": estimated_bytes, "requests": requests,
                   "presigns": presigns}  # fmt: skip
-        values = {k: int(v) for k, v in values.items() if v and int(v) > 0}
-        if not values:
-            return
         dims = "|".join(str(v) if v else "-" for v in (location_id, user_id, device_id, media_type, traffic_class,
                                                        delivery, network))  # fmt: skip
-        key = _key(utcnow().date())
-        pipe = get_redis().pipeline()
-        for name, amount in values.items():
-            pipe.hincrby(key, f"{dims}|{name}", amount)
-        pipe.expire(key, _TTL_S)
-        pipe.sadd(_DIRTY, key)
-        pipe.execute()
+        return {f"{dims}|{name}": int(v) for name, v in values.items() if v and int(v) > 0}
     except Exception:
         logger.debug("transfer not recorded", exc_info=True)
+        return {}
 
 
 def _uuid(raw: str) -> uuid.UUID | None:
@@ -154,28 +179,11 @@ def _parse(values: Mapping[Any, Any]) -> dict[tuple[Any, ...], dict[str, int]]:
 def flush(db: Session) -> int:
     """Move the transfer counters into ``transfer_usage_records`` (adding to each day's row). Returns rows touched.
 
-    Like ``usage.flush``: each hash is renamed before it's read, and put back if the database write fails."""
-    r = get_redis()
-    try:
-        keys = sorted(str(k) for k in r.smembers(_DIRTY))
-    except Exception:
-        logger.warning("transfer flush skipped: Redis unavailable", exc_info=True)
-        return 0
+    Each count is written once (:mod:`~sonara.services.counters`). Traffic of an account that was deleted since it
+    was counted is kept without the person."""
     touched = 0
-    for key in keys:
-        try:
-            day = date.fromisoformat(key.rsplit(":", 1)[-1])
-        except ValueError:
-            r.srem(_DIRTY, key)
-            continue
-        temp = f"{key}:flushing:{uuid.uuid4().hex}"
-        try:
-            r.srem(_DIRTY, key)
-            r.rename(key, temp)
-        except Exception:  # noqa: S112 - nothing was counted since the last flush
-            continue
-        raw = dict(r.hgetall(temp))
-        grouped = _parse(raw)
+    for claim in COUNTERS.claim(db):
+        grouped = _without_gone(db, _parse(claim.values))
         locations = {d[0] for d in grouped if d[0] is not None}
         known = set(db.scalars(select(StorageLocation.id).where(StorageLocation.id.in_(locations)))) if locations \
             else set()  # fmt: skip
@@ -187,7 +195,7 @@ def flush(db: Session) -> int:
                     values = {k: v for k, v in metrics.items() if v}
                     if not values:
                         continue
-                    stmt = insert(TransferUsageRecord).values(id=uuid7(), day=day, **dict(zip(DIMENSIONS, dims,
+                    stmt = insert(TransferUsageRecord).values(id=uuid7(), day=claim.day, **dict(zip(DIMENSIONS, dims,
                                                                                               strict=True)), **values)  # fmt: skip
                     stmt = stmt.on_conflict_do_update(
                         constraint="uq_transfer_usage_records_dims",
@@ -197,28 +205,85 @@ def flush(db: Session) -> int:
                     )
                     db.execute(stmt)
                     touched += 1
-            r.delete(temp)
         except Exception:
-            logger.warning("transfer flush failed; counts kept", extra={"key": key}, exc_info=True)
-            pipe = r.pipeline()
-            for field, amount in raw.items():
-                pipe.hincrby(key, field, int(amount))
-            pipe.expire(key, _TTL_S)
-            pipe.sadd(_DIRTY, key)
-            pipe.delete(temp)
-            pipe.execute()
+            logger.warning(
+                "transfer flush failed; counts kept", extra={"day": claim.day.isoformat()}, exc_info=True
+            )
+            claim.put_back()
     return touched
+
+
+def _without_gone(
+    db: Session, grouped: dict[tuple[Any, ...], dict[str, int]]
+) -> dict[tuple[Any, ...], dict[str, int]]:
+    """The same counts, with the person and the device left out where the account doesn't exist any more."""
+    people = {d[1] for d in grouped if d[1] is not None}
+    gone = people - set(db.scalars(select(User.id).where(User.id.in_(people)))) if people else set()
+    if not gone:
+        return grouped
+    out: dict[tuple[Any, ...], dict[str, int]] = {}
+    for dims, values in grouped.items():
+        key = (dims[0], None, None, *dims[3:]) if dims[1] in gone else dims
+        entry = out.setdefault(key, dict.fromkeys(METRICS, 0))
+        for name, amount in values.items():
+            entry[name] += amount
+    return out
+
+
+_FORGET = text("""
+WITH gone AS (
+    DELETE FROM transfer_usage_records t
+    WHERE t.user_id IS NOT NULL AND (t.user_id = ANY(:users)
+          OR (:everyone AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id)))
+    RETURNING *
+)
+INSERT INTO transfer_usage_records AS kept (id, day, location_id, user_id, device_id, media_type, traffic_class,
+    delivery, network, exact_bytes, estimated_bytes, requests, presigns)
+SELECT gen_random_uuid(), day, location_id, NULL, NULL, media_type, traffic_class, delivery, network,
+       sum(exact_bytes), sum(estimated_bytes), sum(requests), sum(presigns)
+FROM gone GROUP BY day, location_id, media_type, traffic_class, delivery, network
+ON CONFLICT ON CONSTRAINT uq_transfer_usage_records_dims DO UPDATE SET
+    exact_bytes = kept.exact_bytes + EXCLUDED.exact_bytes,
+    estimated_bytes = kept.estimated_bytes + EXCLUDED.estimated_bytes,
+    requests = kept.requests + EXCLUDED.requests,
+    presigns = kept.presigns + EXCLUDED.presigns
+""")
+
+
+def forget(db: Session, user_ids: Collection[uuid.UUID] = ()) -> None:
+    """Keep the totals of these accounts' traffic without the person and the device (Phase 43). Without ids: of every
+    account that doesn't exist any more (the daily clean-up, for accounts removed some other way)."""
+    db.execute(_FORGET, {"users": list(user_ids), "everyone": not user_ids})
+
+
+def export(db: Session, user_id: uuid.UUID) -> Iterator[dict[str, Any]]:
+    """The person's own traffic for their data export, a row per day and dimension. Locations are the server's
+    business: ``delivery`` says whether it came from the cloud."""
+    from sonara.models import Device
+    from sonara.models.subsonic import SubsonicCredential
+
+    names: dict[uuid.UUID, str] = {}
+    for owned in (SubsonicCredential, Device):
+        for own_id, name in db.execute(select(owned.id, owned.name).where(owned.user_id == user_id)):
+            names[own_id] = name
+    rows = db.execute(
+        select(TransferUsageRecord).where(TransferUsageRecord.user_id == user_id)
+        .order_by(TransferUsageRecord.day, TransferUsageRecord.id).execution_options(yield_per=1000)
+    ).scalars()  # fmt: skip
+    for r in rows:
+        yield {
+            "day": r.day.isoformat(), "device": names.get(r.device_id) if r.device_id else None,
+            "media": r.media_type, "purpose": r.traffic_class, "delivery": r.delivery, "network": r.network,
+            "bytes": int(r.exact_bytes or 0), "estimated_bytes": int(r.estimated_bytes or 0),
+            "requests": int(r.requests or 0), "signed_links": int(r.presigns or 0),
+        }  # fmt: skip
 
 
 def pending(day: date) -> list[dict[str, Any]]:
     """A day's counts not flushed yet, as rows like :func:`rows` returns."""
-    try:
-        raw = dict(get_redis().hgetall(_key(day)))
-    except Exception:
-        return []
     return [
         {"day": day, **dict(zip(DIMENSIONS, dims, strict=True)), **metrics}
-        for dims, metrics in _parse(raw).items()
+        for dims, metrics in _parse(COUNTERS.read(day)).items()
     ]
 
 
@@ -250,6 +315,12 @@ class Meter:
     network: str | None = None
     duration_s: float | None = None
     bitrate_kbps: int | None = None
+    ranged: bool = False  # the client asked for a part of the file
+
+    def _request(self, delivery: str) -> counters.Increment:
+        """Phase 43: one answered stream request, for the server's own numbers (no person, no file)."""
+        kind = "range" if self.ranged else "full"
+        return server_metrics.increment("range_request", self.media_type, delivery, kind)
 
     def record(self, *, location_id: uuid.UUID | None, delivery: str, exact_bytes: int = 0,
                estimated_bytes: int = 0, requests: int = 0, presigns: int = 0) -> None:  # fmt: skip
@@ -259,10 +330,16 @@ class Meter:
                         network=self.network)  # fmt: skip
 
     def served(self, location_id: uuid.UUID | None, delivery: str) -> Callable[[int], None]:
-        """A callback for a response that ends having sent ``n`` bytes."""
+        """A callback for a response that ends having sent ``n`` bytes. It never waits: responses end in the event
+        loop, where a slow Redis would hold up every other request."""
 
         def done(n: int) -> None:
-            self.record(location_id=location_id, delivery=delivery, exact_bytes=n, requests=1)
+            values = _increments(
+                location_id=location_id, user_id=self.user_id, device_id=self.device_id, media_type=self.media_type,
+                traffic_class=self.traffic_class, delivery=delivery, exact_bytes=n, estimated_bytes=0, requests=1,
+                presigns=0, network=self.network,
+            )  # fmt: skip
+            counters.later([(COUNTERS, values), self._request(delivery)])
 
         return done
 
@@ -287,6 +364,7 @@ class Meter:
         """Record a signed link handed out for direct streaming (an estimate)."""
         self.record(location_id=location_id, delivery="direct", presigns=1,
                     estimated_bytes=self.estimate(size=size, range_header=range_header))  # fmt: skip
+        counters.later([self._request("direct")])
 
 
 def _range_bounds(header: str | None) -> tuple[int | None, int | None]:
@@ -309,19 +387,15 @@ def _range_bounds(header: str | None) -> tuple[int | None, int | None]:
 
 
 def client_network(request: Any) -> str | None:
-    """``local`` or ``remote`` from the routing builder's network detection when this server has it (None
-    otherwise)."""
-    import importlib
+    """``local`` or ``remote`` as playback routing sees the client, for the records. None when the request came through
+    a trusted proxy that didn't say who the client is (Phase 43): routing then goes by the proxy's own address, which
+    is a fine guess for picking a copy and a wrong one to write down."""
+    from sonara.core import net, network
 
     try:
-        network_module = importlib.import_module("sonara.core.network")
-    except ImportError:
-        return None
-    try:
-        value = network_module.client_network(request)
+        return network.client_network(request) if net.client_known(request) else None
     except Exception:
         return None
-    return value if value in NETWORKS else None
 
 
 def meter_for(
@@ -334,9 +408,12 @@ def meter_for(
     duration_s: float | None = None,
     bitrate_kbps: int | None = None,
 ) -> Meter:
+    headers = getattr(request, "headers", None)
+    if device_id is None:  # a Subsonic app's credential (``subsonic.media.mark``)
+        device_id = getattr(getattr(request, "state", None), "meter_device", None)
     return Meter(traffic_class=traffic_class(purpose), user_id=getattr(user, "id", None), device_id=device_id,
                  media_type=media_type, network=client_network(request), duration_s=duration_s,
-                 bitrate_kbps=bitrate_kbps)  # fmt: skip
+                 bitrate_kbps=bitrate_kbps, ranged=bool(headers and headers.get("range")))  # fmt: skip
 
 
 class MeteredFileResponse(FileResponse):
@@ -518,10 +595,12 @@ __all__ = [
     "file_response",
     "flavor_capabilities",
     "flush",
+    "forget",
     "meter_for",
     "pending",
     "period_containing",
     "record_transfer",
     "rows",
     "traffic_class",
+    "wanted",
 ]

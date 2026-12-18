@@ -12,10 +12,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.models import DownloadJob, LibraryScan, MusicVideo, TrackVideoLink, User, VideoFile
+from sonara.models import (
+    DownloadJob,
+    LibraryScan,
+    MusicVideo,
+    TrackVideoLink,
+    TransferUsageRecord,
+    User,
+    VideoFile,
+)
 from sonara.providers.acquisition import youtube
 from sonara.services import connect
 from sonara.services.library import scanner
+from sonara.services.storage import metering
 from sonara.services.videos import media
 from sonara.services.videos import service as videos
 from tests.audio import make_mp3
@@ -67,6 +76,14 @@ def test_local_videos_are_catalogued_linked_and_streamed(lib: dict[str, Any], db
                                  "qualities": ["original"], "width": None, "height": None}  # fmt: skip
     ranged = admin.get(video["playback"]["stream_url"], headers={"Range": "bytes=0-9"})
     assert ranged.status_code == 206 and ranged.content == b"\x00\x00\x00\x18ftypmp"
+    # Phase 43: videos are metered too, with the device that asked
+    device = uuid.uuid4()
+    assert admin.get(video["playback"]["stream_url"], params={"device_id": str(device)}).status_code == 200
+    metering.flush(db)
+    db.commit()
+    transfers = select(TransferUsageRecord).order_by(TransferUsageRecord.exact_bytes)
+    assert [(t.media_type, t.delivery, t.exact_bytes, t.device_id) for t in db.scalars(transfers)] == [
+        ("video", "local", 10, None), ("video", "local", 2012, device)]  # fmt: skip
 
     # A Matroska file needs converting: without FFmpeg that is refused, with it a copy is prepared in the background.
     night = admin.get(f"/api/v1/tracks/{lib['tracks']['Night Drive']}/videos").json()["items"]

@@ -1187,6 +1187,11 @@ def _catalog(db: Session, item: InboxItem, root: LibraryRoot, target: Path, raw:
     else:
         audio.content_hash = item.sha256
     item.status, item.audio_file_id, item.track_id = "imported", audio.id, audio.track_id
+    if item.folder_path is None:  # Phase 43: the download log, when a module delivered the file
+        from sonara.services import acquisition_log
+
+        db.flush()
+        acquisition_log.module_imported(db, item.source_path, audio)
     from sonara.services import events
 
     events.after_commit(db, events.library_users(db), "library.track_added",
@@ -1816,9 +1821,24 @@ def _run_folder(session_factory: Any, cfg: InboxSettings, rcfg: RecognitionSetti
             roots = {r.id: Path(r.path) for r in all_roots if not r.path.startswith("storage://")}
             remote = {r.id: r for r in all_roots if r.path.startswith("storage://")}
             _copy_covers(cfg, folder.operation, result, items, roots, remote, db)
+            if folder.id is None:
+                _log_refused(db, items)
         finished = handled_batches - unfinished
         _cleanup(cfg, folder.path, {d for d in handled_dirs if d.split("/", 1)[0] in finished or d == ""},
                  set(finished))  # fmt: skip
+
+
+def _log_refused(db: Session, items: list[InboxItem]) -> None:
+    """Phase 43: files a module delivered that didn't get into the library, for the download log."""
+    from sonara.services import acquisition_log
+
+    for item in items:
+        if item.status not in ("quarantined", "skipped"):
+            continue
+        duplicate = item.reason == "duplicate"
+        acquisition_log.module_imported(db, item.source_path, None, event="skipped" if duplicate else "failed",
+                                        failure_kind=None if duplicate else "invalid")  # fmt: skip
+    db.commit()
 
 
 # --- reading ------------------------------------------------------------------------------------------------------

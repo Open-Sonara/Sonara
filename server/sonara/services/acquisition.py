@@ -43,7 +43,7 @@ from sonara.models import (
     Track,
     User,
 )
-from sonara.models.acquisition import ACTIVE_JOB_STATES
+from sonara.models.acquisition import ACTIVE_JOB_STATES, TERMINAL_JOB_STATES
 from sonara.providers.acquisition import registry
 from sonara.providers.acquisition.base import (
     SINGLE_KINDS,
@@ -54,7 +54,7 @@ from sonara.providers.acquisition.base import (
     SourceRef,
 )
 from sonara.providers.acquisition.youtube import guess_artist_title
-from sonara.services import audit
+from sonara.services import acquisition_log, audit
 from sonara.services.library import organize
 from sonara.services.library.tags import AudioUnavailable, UnreadableAudio, read_metadata
 from sonara.services.settings import AcquisitionSettings, BackgroundSettings, LibrarySettings, get_group
@@ -364,6 +364,9 @@ def request(
     if have is not None and have.track_id:
         _link_result(db, job, have.track_id)
     _keep_flow_origin(job)
+    acquisition_log.record(db, job, "requested")
+    if state == "skipped":
+        acquisition_log.record(db, job, "skipped")
     if state == "queued":
         dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     elif state == "awaiting_approval":
@@ -463,6 +466,7 @@ def cancel(db: Session, job: DownloadJob) -> DownloadJob:
         job.state, job.failure_kind, job.finished_at = "cancelled", "cancelled", utcnow()
         job.message = "Cancelled."
         db.flush()
+        acquisition_log.record(db, job, "cancelled")
     return job
 
 
@@ -477,6 +481,7 @@ def retry(db: Session, job: DownloadJob, *, automatic: bool = False) -> Download
         )
     ):
         raise Conflict("This item is already queued.")
+    acquisition_log.record(db, job, "retried", by_hand=True)
     job.state, job.failure_kind, job.message = "queued", None, None
     job.attempts, job.next_attempt_at, job.finished_at, job.heartbeat_at = 0, None, None, utcnow()
     job.automatic = job.automatic or automatic
@@ -543,6 +548,8 @@ def bulk(db: Session, action: str, *, ids: list[uuid.UUID] | None, states: list[
             if job.state in RUNNING_STATES:
                 cancel(db, job)  # its worker stops at the next progress report
             else:
+                if job.state in ACTIVE_JOB_STATES:  # it never ran
+                    acquisition_log.record(db, job, "cancelled")
                 db.delete(job)
         else:
             continue
@@ -555,6 +562,8 @@ def clear_all(db: Session) -> int:
     """Empty the download list: running downloads are cancelled (they stop at their next progress report and
     disappear with the next clear), everything else is removed. Files already in the library stay."""
     now = utcnow()
+    unfinished = db.scalars(select(DownloadJob).where(DownloadJob.state.in_(ACTIVE_JOB_STATES)))
+    acquisition_log.record_many(db, unfinished, "cancelled")
     running = db.execute(
         update(DownloadJob)
         .where(DownloadJob.state.in_(RUNNING_STATES))
@@ -800,6 +809,8 @@ def _finish(job_id: uuid.UUID, state: str, kind: str | None, message: str) -> No
             .returning(DownloadJob.id)
         ).first()
         job = db.get(DownloadJob, job_id) if changed is not None else None
+        if job is not None and state in TERMINAL_JOB_STATES:
+            acquisition_log.record(db, job, state)
         if job is not None and state == "failed":
             _notify_failed(db, job)
             _emit_failed(db, job)
@@ -881,6 +892,7 @@ def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
             job.state, job.failure_kind, job.message = "queued", "transient", f"{exc} Retrying."[:2000]
             job.next_attempt_at = utcnow() + _backoff(job.attempts)
             job.speed_bps = job.eta_s = None
+            acquisition_log.record(db, job, "retried")
             db.commit()
             return "retrying"
         job.state, job.failure_kind, job.message, job.finished_at = (
@@ -890,6 +902,7 @@ def _handle_provider_error(job_id: uuid.UUID, exc: AcquisitionError) -> str:
             utcnow(),
         )
         db.flush()
+        acquisition_log.record(db, job, "failed")
         _notify_failed(db, job)
         _emit_failed(db, job)
         db.commit()
@@ -995,6 +1008,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
                 utcnow(),
                 have.track_id,
             )
+            acquisition_log.record(db, job, "skipped")
             db.commit()
             return "skipped"
         over = _automatic_quota_problem(db, job_id)
@@ -1010,6 +1024,7 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             return "deferred"
         rate_bps = _download_rate(db, job)
         job.state = "downloading"
+        acquisition_log.record(db, job, "started")
         db.commit()
 
     last = 0.0
@@ -1068,7 +1083,12 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
         if staged_for is not None and (staged_for.origin or {}).get("kind") == "quality_upgrade":
             from sonara.services.quality import upgrade as quality_upgrade
 
+            size = downloaded.stat().st_size  # it moves to the upgrade's staging folder
             quality_upgrade.on_download_finished(db, staged_for, path=downloaded)
+            if staged_for.state in TERMINAL_JOB_STATES:
+                staged = staged_for.state == "completed"
+                acquisition_log.record(db, staged_for, staged_for.state, size=size if staged else None,
+                                       quality=acquisition_log.quality_of(meta) if staged else None)  # fmt: skip
             db.commit()
             return str(staged_for.state)
     _write_tags(downloaded, title=title, artist=artist, album=album, url=ref.canonical_url)
@@ -1128,6 +1148,8 @@ def _execute(job_id: uuid.UUID, workdir: Path) -> str:
             )  # who uploaded it, never the performer
         _link_result(db, job, track_id)
         job.state, job.finished_at, job.message = "completed", utcnow(), None
+        db.flush()
+        acquisition_log.record(db, job, "completed", audio=audio)
         from sonara.services import events
 
         if job.requested_by_id is not None:
@@ -1189,6 +1211,7 @@ def _execute_video(job_id: uuid.UUID, workdir: Path) -> str:
         if not (_could_be_authorized(db, ref, job.via_playlist_id) or _requester_any_source(db, job)):
             raise _Stop("failed", "policy", "This source is no longer authorized for acquisition.")
         job.state = "downloading"
+        acquisition_log.record(db, job, "started")
         db.commit()
     acquire_video = getattr(provider, "acquire_video", None)
     if acquire_video is None:
@@ -1207,6 +1230,8 @@ def _execute_video(job_id: uuid.UUID, workdir: Path) -> str:
         file = videos.store_acquired(db, downloaded, ref.id, title=job.title)
         job.result_video_id, job.result_path = file.video_id, file.relative_path
         job.state, job.finished_at, job.message = "completed", utcnow(), None
+        acquisition_log.record(db, job, "completed", size=file.size_bytes, quality={
+            "codec": file.video_codec, "width": file.width, "height": file.height})  # fmt: skip
         if job.requested_by_id is not None:
             from sonara.services import events
 
@@ -1345,8 +1370,11 @@ def reconcile(db: Session) -> int:
         if job.attempts >= job.max_attempts:
             job.state, job.failure_kind, job.finished_at = "failed", "internal", now
             job.message = "The worker stopped responding too many times."
+            acquisition_log.record(db, job, "failed")
         else:
-            job.state, job.heartbeat_at = "queued", now
+            job.failure_kind = "internal"
+            acquisition_log.record(db, job, "retried")
+            job.state, job.heartbeat_at, job.failure_kind = "queued", now, None
             job.message = "Requeued after the worker stopped responding."
             dispatch.enqueue_after_commit(db, "acquisition.run", queue="acquisition", job_id=str(job.id))
     if not _held(db):

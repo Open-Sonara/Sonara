@@ -5,9 +5,9 @@ Sonara Storage. Files on remote locations (Phase 31) go through :mod:`sonara.ser
 is sent as a file, a remote copy streams direct (a redirect to a short-lived link) or proxied, and copies fail over
 in order. Transcoding a remote file works from the cache or a staged copy.
 
-On servers with an enabled remote location, every stream request is metered (Phase 34,
-:mod:`sonara.services.storage.metering`): who it was for, its ``purpose`` as the traffic class, and how it was delivered.
-A local-only server meters nothing and answers exactly as before.
+Every stream request is metered (Phase 34, :mod:`sonara.services.storage.metering`): who it was for, its ``purpose`` as
+the traffic class, and how it was delivered. Since Phase 43 that includes servers with only local folders, unless
+``insights.meter_local_streams`` is off; being counted changes nothing about the answer.
 
 Phase 34: copies are ordered for where the client is (``core.network.client_network`` and each location's routing
 preference; unchanged while every location is at "allow"), a stored streaming variant is sent instead of an
@@ -240,8 +240,8 @@ def _serve_variant(db: Session, audio: AudioFile, choice: Any, request: Any, *, 
                    network: media.Network | None, allow_direct: bool, headers: dict[str, str], meter: Any = None,
                    guard: Any = None) -> Any:  # fmt: skip
     """The stored variant for this plan's profile as a response, or None (none current, or none readable now).
-    ``meter`` and ``guard`` (Phase 34) count it like any other delivery: a file from this server, a direct link or a
-    proxied stream of a copy on a storage location."""
+    ``meter`` and ``guard`` (Phase 34) count it like any other delivery: a file from this server (``transcoded``, as
+    it isn't the original), a direct link or a proxied stream of a copy on a storage location."""
     from sonara.services.storage import metering, variants
     from sonara.services.storage.base import StorageError
 
@@ -257,7 +257,7 @@ def _serve_variant(db: Session, audio: AudioFile, choice: Any, request: Any, *, 
             if local is not None and local.is_file():
                 location = None if isinstance(c, Path) else c.location
                 response = metering.file_response(local, meter=meter, location_id=location.id if location else None,
-                                                  delivery="local", media_type=choice.media_type, headers=out,
+                                                  delivery="transcoded", media_type=choice.media_type, headers=out,
                                                   content_disposition_type="inline")  # fmt: skip
                 return (
                     guard.serve_file(response, location, "local", cloud=False)
@@ -331,7 +331,7 @@ def authorize(
     isn't ``track`` itself (a part of it, :func:`respond_part`); its playback reports keep the stream's lease."""
     from sonara.services.library import transcode
     from sonara.services.quality import playback
-    from sonara.services.storage import enforce, metering
+    from sonara.services.storage import enforce, metering, streams
 
     net = network if network is not None else request_network(request)
     accept = _accept(formats)
@@ -340,7 +340,7 @@ def authorize(
     meter = (
         metering.meter_for(request, user=user, purpose=purpose, device_id=device_id, media_type="audio",
                            duration_s=(audio.duration_ms or 0) / 1000 or None, bitrate_kbps=audio.bitrate_kbps)
-        if media.remote_enabled(db)
+        if metering.wanted(db)
         else None
     )  # fmt: skip
     # Phase 34: the stream authorization step (None on a local-only server without allowances, protective actions,
@@ -351,6 +351,10 @@ def authorize(
     if guard is not None:
         found = guard.plan(found, lambda c: _delivery_of(db, c, audio, accept, proxy=proxy, request=request))
         quality = lower_quality(quality, guard.quality)
+    elif meter is not None and purpose == "stream" and getattr(request, "method", "GET") == "GET":
+        streams.seen(
+            user.id, track.id, remote=net == "remote"
+        )  # no lease to count: for the number of streams
     choice = transcode.plan(db, user, audio, quality=quality, bitrate=bitrate, accept=accept, device_id=device_id,
                             network=net, codec=codec, metered=metered)  # fmt: skip
     return Authorized(chosen=chosen, audio=audio, found=found, meter=meter, guard=guard, choice=choice,
@@ -376,8 +380,7 @@ def respond(
 ) -> Any:
     """Answer ``GET``/``HEAD /tracks/{id}/stream``: the original (local file, cached copy, direct link, gateway or
     proxied stream), a stored variant, or a cached transcode. ``proxy`` (``?proxy=1``) never redirects. ``purpose``
-    (``stream``, ``prefetch``, ``offline``, ``sync``) is recorded as the traffic class when the server meters
-    transfers; ``network`` defaults to where the request comes from.
+    (``stream``, ``prefetch``, ``offline``, ``sync``) is recorded as the traffic class; ``network`` defaults to where the request comes from.
 
     Phase 36: the asset comes from ``quality.playback.pick`` (the preferred one, or another present asset of the
     recording when it can't be reached); ``audio_file_id`` streams one asset on purpose (``GET

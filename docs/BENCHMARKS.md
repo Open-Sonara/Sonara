@@ -212,3 +212,28 @@ Every Blend is well within the target of 30 s, a 10-person first playlist with m
 
 Reproduce: the command above; the generation rows come at the end of the same table.
 
+## Counting stream requests (Sonara Insights, Phase 43)
+
+Since Phase 43 Sonara counts the traffic of every stream, also on servers with only local folders (before, only servers with remote storage did). A player that reads ahead in pieces sends over a hundred requests for one song, so this is where counting could hurt. `server/benchmarks/streams.py` plays one 10 MB file over HTTP, piece by piece, from three servers: the version before the change, the version with it, and that version with `insights.meter_local_streams` off (neither the first nor the last counts).
+
+Each server is a process of its own (uvicorn, without the gateway) with its own database; the player is another process that takes turns between them: 8 rounds per row, 50 to 400 requests per server and round, after one round to warm up. Each cell has the median time of a request, the 95th percentile in brackets, requests per second, and the server's processor time per request.
+
+| Requests | Before | Counted | Counting off |
+|---|---:|---:|---:|
+| 1 player, 64 KiB pieces | 17.7 ms (82.6), 26/s, 14.1 ms CPU | 17.9 ms (83.9), 34/s, 14.3 ms CPU | 17.7 ms (82.8), 33/s, 13.5 ms CPU |
+| 1 player, 4 KiB pieces | 15.0 ms (73.7), 42/s, 13.1 ms CPU | 16.1 ms (77.1), 36/s, 14.4 ms CPU | 15.6 ms (76.2), 40/s, 13.2 ms CPU |
+| 8 players, 64 KiB pieces | 95.1 ms (156.1), 72/s, 13.9 ms CPU | 101.0 ms (165.5), 68/s, 14.4 ms CPU | 97.6 ms (158.1), 70/s, 14.1 ms CPU |
+| 1 player, 1 MiB pieces | 21.1 ms (80.6), 24/s, 17.9 ms CPU | 22.3 ms (82.4), 25/s, 17.0 ms CPU | 21.5 ms (79.8), 27/s, 18.0 ms CPU |
+
+With one player the median request takes 0.2 to 1.2 ms longer when it's counted, with eight at once 6 ms (of 95); the processor time per request goes from 0.9 ms less to 1.3 ms more. The two servers that don't count differ by up to 2.5 ms among themselves, so on this busy machine it can't be said more exactly. What a request costs is checking who asks and finding the file, as before. Every request and byte was counted: 9,650 requests and 927,334,400 bytes after this run and a shorter one before it, exactly what the player had asked for.
+
+**Why it costs little.** When an answer ends, its numbers go to a list in memory and a background thread adds up what came together and writes it to Redis in one go. The answer itself never waits for Redis, and a Redis that's slow or away holds up nobody.
+
+Measured on 2026-12-18 on the machine above while other builds used all of its processors (100 % load from start to end), so the times are higher than on a quiet machine, and the 95th percentile says more about the machine than about Sonara. Compare the columns, not the numbers with other tables. Redis was the Python stand-in `fakeredis` in a process of its own, as this machine has no Redis: a real one answers faster, and its time isn't in the server's processor time either way.
+
+Reproduce (from `server/`, with an empty database and an empty Redis database you can throw away; for a comparison start one server per version, each on its own port, and name them all):
+
+```bash
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench SONARA_REDIS_URL=redis://… uv run python -m benchmarks.streams serve --port 8101
+uv run python -m benchmarks.streams load "counted=http://127.0.0.1:8101"
+```

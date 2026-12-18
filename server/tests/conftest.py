@@ -55,6 +55,7 @@ def _fake_from_url(cls: type, url: str, **kwargs: Any) -> fakeredis.FakeRedis:
 redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign,assignment]
 
 from sonara.core.redis import get_redis  # noqa: E402
+from sonara.services import counters  # noqa: E402
 from tests.module_storage import loopback, storage_module  # noqa: E402, F401 - module storage adapter fixtures
 from tests.storage_helpers import moto_s3, moto_server  # noqa: E402, F401 - Sonara Storage fixtures
 from tests.vault_helpers import vault_dir  # noqa: E402, F401 - Sonara Vault fixtures
@@ -112,6 +113,7 @@ def _admins_follow_authorized_sources(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_redis() -> None:
+    counters.drain()  # what the test before this one still had to write
     get_redis().flushall()
 
 

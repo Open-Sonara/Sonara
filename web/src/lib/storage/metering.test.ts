@@ -24,7 +24,7 @@ describe("Cloud Usage labels and periods", () => {
     expect(groupLabel(group("traffic_class", "prefetch"), "traffic_class")).toBe("Next track, preloaded");
     expect(groupLabel(group("user", "u1", "zoey"), "user")).toBe("zoey");
     expect(groupLabel(group("user", "u1", null), "user")).toBe("Deleted user");
-    expect(groupLabel(group("user", null), "user")).toBe("No user (shared links, background)");
+    expect(groupLabel(group("user", null), "user")).toBe("No user (shared links, background, deleted accounts)");
     expect(groupLabel(group("network", null), "network")).toBe("Not detected");
     expect(groupLabel(group("location", null), "location")).toBe("This server’s folders");
   });

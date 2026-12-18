@@ -82,10 +82,14 @@ def test_a_local_only_server_without_allowances_streams_as_before(
     assert r.status_code == 200 and len(r.content) == file_size(db, library["Alpha"])
     info = admin.get(f"{API}/tracks/{library['Alpha']}/stream-info").json()
     assert not {"prefetch_allowed", "quality_hint", "enforcement", "remaining_bytes"} & set(info)
-    leftovers = [
+    leftovers = {
         k for k in get_redis().scan_iter("sonara:*") if k.startswith(("sonara:quota", "sonara:streams"))
-    ]
-    assert leftovers == []  # no lease, no counter: nothing touched Redis for this
+    }
+    # no lease and no counter; only the number of streams playing is kept (Phase 43), under ids that say nothing
+    assert leftovers <= {"sonara:streams:z:seen", "sonara:streams:z:seen-remote"}
+    from sonara.services.storage import streams
+
+    assert streams.listing() == [] and streams.sample() in {(1, 0), (1, 1)}
 
 
 # --- allowances on files Sonara sends -----------------------------------------------------------------------------------

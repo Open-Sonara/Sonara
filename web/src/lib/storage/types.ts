@@ -477,6 +477,8 @@ export interface VariantsOverview {
 export interface NetworkInfo {
   network: "local" | "remote";
   client_ip: string | null;
+  /** Phase 43: false when a trusted proxy didn't send the client's address: `client_ip` is the proxy's own. */
+  client_known?: boolean;
 }
 
 /** Settings group `storage_cache` (GET/PUT /settings/storage_cache). */

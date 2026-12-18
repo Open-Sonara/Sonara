@@ -2493,6 +2493,10 @@ export interface Device {
   created_at: ISODateTime;
   online: boolean;
   active: boolean;
+  /** Phase 43: the person's own name for devices that belong together. */
+  group_name?: string | null;
+  /** Phase 43: past the 50 listed ones; back in the list as soon as it connects again. */
+  hidden?: boolean;
 }
 
 export interface DeviceCreateRequest {
@@ -2505,6 +2509,7 @@ export interface DeviceCreateRequest {
 
 export interface DeviceUpdateRequest {
   name?: string;
+  group_name?: string | null;
   quality_override?: ServerStreamingQuality | null;
   remote_quality_override?: ServerStreamingQuality | null;
 }
@@ -3623,6 +3628,8 @@ export interface Video {
   official: boolean;
   channel: string | null;
   duration_ms: number | null;
+  /** Phase 43: watched for this long, it's a play (`POST /videos/{id}/plays`). */
+  counts_after_ms?: number;
   thumbnail_artwork_id: string | null;
   thumbnail_url: string | null;
   local_copy: boolean;

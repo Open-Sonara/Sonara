@@ -9,10 +9,19 @@ from __future__ import annotations
 import logging
 import socket
 import threading
+import time
 from typing import Any
 
 from celery import Celery
-from celery.signals import setup_logging, task_failure, worker_process_init, worker_ready, worker_shutdown
+from celery.signals import (
+    setup_logging,
+    task_failure,
+    task_postrun,
+    task_prerun,
+    worker_process_init,
+    worker_ready,
+    worker_shutdown,
+)
 from kombu import Queue
 
 from sonara.core.config import get_settings
@@ -60,6 +69,7 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_blend",
             "sonara.worker.tasks_scrobble",
             "sonara.worker.tasks_insights",
+            "sonara.worker.tasks_metrics",
         ],
     )
     app.conf.update(
@@ -146,6 +156,30 @@ def _own_database_connections(**_: Any) -> None:
 @worker_shutdown.connect
 def _stop_heartbeat(**_: Any) -> None:
     _stop.set()
+
+
+_started: dict[str, float] = {}
+
+
+@task_prerun.connect
+def _task_started(task_id: str | None = None, **_: Any) -> None:
+    if task_id:
+        _started[task_id] = time.perf_counter()
+
+
+_OUTCOMES = {"SUCCESS": "succeeded", "FAILURE": "failed", "RETRY": "retried"}
+
+
+@task_postrun.connect
+def _task_ended(task_id: str | None = None, task: Any = None, state: str | None = None, **_: Any) -> None:
+    """Phase 43: every task's runs, failures and time per day (``services/metrics.py``), scheduled or not."""
+    from sonara.services import metrics
+
+    started = _started.pop(task_id or "", None)
+    outcome = _OUTCOMES.get(str(state or ""))
+    name = str(getattr(task, "name", "") or "")
+    if outcome is not None and name and not name.startswith("celery."):
+        metrics.count("task", name, outcome, ms=(time.perf_counter() - started) * 1000 if started else 0)
 
 
 @task_failure.connect

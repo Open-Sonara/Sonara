@@ -805,6 +805,9 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     from sonara.services.insights import merges as insights_merges
 
     insights_merges.merged(db, "track", source_id, target_id)  # Phase 43: saved filters, dashboards, reports
+    from sonara.services import acquisition_log
+
+    acquisition_log.move_track(db, source_id, target_id)  # Phase 43: where its files came from
     if imported:
         from sonara.services import privacy
 

@@ -219,27 +219,27 @@ def test_too_many_batches_are_refused_as_a_whole(
 # --- diagnostics --------------------------------------------------------------------------------------------------
 
 
-def test_diagnostics_are_counted_without_anyone(
-    api: ApiClient, db: Session, me: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_diagnostics_are_counted_without_anyone(api: ApiClient, db: Session, me: User) -> None:
     from sonara.services import metrics
     from sonara.services.insights import config, preferences
     from sonara.services.settings import InsightsSettings, put_group
 
-    counted: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(
-        metrics, "count", lambda metric, *dims, n=1, ms=0: counted.append((metric, *dims, n, ms))
-    )
+    today = utcnow().date()
+
+    def counted() -> dict[str, list[tuple[Any, ...]]]:
+        found = {m: metrics.days(db, m, today, today, group_by=("client", "delivery", last))
+                 for m, last in (("playback_start", "network"), ("playback_stall", "network"),
+                                 ("playback_error", "code"))}  # fmt: skip
+        return {m: [(r["client"], r["delivery"], *([r["code"]] if "code" in r else []), r["count"], r["sum_ms"])
+                    for r in rows] for m, rows in found.items()}  # fmt: skip
+
     body = {"client": "web", "delivery": "stream", "startup_ms": 420.4, "stalls": 2, "stalled_ms": 3_000,
-            "errors": ["decode", "gremlins", 5]}  # fmt: skip
+            "errors": ["decode", "not_supported", "gremlins", 5]}  # fmt: skip
     url = f"{API}/playback/diagnostics"
     assert api.post(url, json=body).json() == {"recorded": True}
-    network = counted[0][3]
-    assert counted == [
-        ("playback_start", "web", "stream", network, 1, 420), ("playback_stall", "web", "stream", network, 2, 3_000),
-        ("playback_error", "web", "decode", 1, 0), ("playback_error", "web", "other", 1, 0),
-    ]  # fmt: skip
-    counted.clear()
+    first = {"playback_start": [("web", "stream", 1, 420)], "playback_stall": [("web", "stream", 2, 3_000)],
+             "playback_error": [("web", "stream", code, 1, 0) for code in ("decode", "other", "unsupported")]}  # fmt: skip
+    assert counted() == first
     odd = {
         "client": "tv",
         "delivery": 5,
@@ -248,7 +248,7 @@ def test_diagnostics_are_counted_without_anyone(
         "errors": "none",
         "track_id": "x",
     }
-    assert api.post(url, json=odd).json() == {"recorded": True} and counted == []
+    assert api.post(url, json=odd).json() == {"recorded": True} and counted() == first
     preferences.update(db, me, {"diagnostics": False})
     db.commit()
     assert api.post(url, json=body).json() == {"recorded": False}
@@ -256,7 +256,13 @@ def test_diagnostics_are_counted_without_anyone(
     put_group(db, "insights", InsightsSettings(diagnostics=False))
     db.commit()
     config.invalidate()
-    assert api.post(url, json=body).json() == {"recorded": False} and counted == []
+    assert api.post(url, json=body).json() == {"recorded": False} and counted() == first
+    put_group(db, "insights", InsightsSettings())
+    db.commit()
+    config.invalidate()
+    offline = {"client": "tv", "delivery": "offline", "startup_ms": 90}  # a copy on the device, an unknown player
+    assert api.post(url, json=offline).json() == {"recorded": True}
+    assert ("other", "client_cache", 1, 90) in counted()["playback_start"]
 
 
 # --- what was delivered, per player (IL10) ------------------------------------------------------------------------

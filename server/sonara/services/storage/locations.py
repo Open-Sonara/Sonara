@@ -975,16 +975,17 @@ def disable(
 
 
 def refresh_usage(db: Session, location: StorageLocation) -> StorageLocation:
-    """Recompute stored bytes and objects (a library folder counts its audio files; anything else asks the adapter),
-    record today's snapshot and check the quota (``storage.quota_exceeded``)."""
+    """Recompute stored bytes and objects (a library folder counts the audio files on it, ``sizes.on_disk``: not the
+    missing ones nor replaced originals that were removed; anything else asks the adapter), record today's snapshot and
+    check the quota (``storage.quota_exceeded``)."""
     from sonara.models import AudioFile
-    from sonara.services.storage import objects
+    from sonara.services.storage import objects, sizes
 
     root = library_root_of(db, location)
     provider = get_provider(db, location.provider_id)
     if root is not None and provider.kind == "local":
         used, count = db.execute(select(func.coalesce(func.sum(AudioFile.size_bytes), 0), func.count())
-                                 .where(AudioFile.library_root_id == root.id)).one()  # fmt: skip
+                                 .where(AudioFile.library_root_id == root.id, sizes.on_disk())).one()  # fmt: skip
         used, count = int(used), int(count)
     else:
         result = registry.adapter_for(db, location).usage()

@@ -27,10 +27,11 @@ from sonara.models import (
     MediaAssetLocation,
     StorageLocation,
     Track,
+    TransferUsageRecord,
     User,
 )
 from sonara.services.library import media_key, scanner, transcode
-from sonara.services.storage import media, variants
+from sonara.services.storage import media, metering, variants
 from tests.audio import make_flac, make_mp3
 from tests.helpers import ApiClient, complete_setup
 from tests.integration.test_storage_streaming import audio_of, replica, set_location
@@ -412,6 +413,13 @@ def test_variants_are_generated_served_and_detected_when_outdated(
         r.headers["x-sonara-variant"] == "remote_opus_128"
         and r.headers["x-sonara-transcoded"] == "opus; 128 kbps"
     )
+    # Phase 43 (II4): it isn't the original, so its traffic counts as transcoded, not as a local file
+    metering.flush(db)
+    db.commit()
+    (row,) = db.scalars(
+        select(TransferUsageRecord).where(TransferUsageRecord.exact_bytes == len(VARIANT_BYTES))
+    )
+    assert (row.delivery, row.location_id, row.requests) == ("transcoded", None, 1)
     info = admin.get(f"{API}/tracks/{library['Charlie']}/stream-info", params={"quality": "standard"}).json()
     assert (info["variant"], info["bitrate_kbps"]) == ("remote_opus_128", 128)
     assert info["media_key"] == r.headers["x-sonara-media-key"] and info["media_key"].endswith(

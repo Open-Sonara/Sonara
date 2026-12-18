@@ -53,6 +53,7 @@ ESSENTIAL_TASKS = frozenset({
     "storage.usage_flush",
     "storage.enforcement",
     "modules.health",
+    "metrics.flush",
 })  # fmt: skip
 HELD_DELIVERY = "Held: the server is in recovery mode until an administrator approves production activation."
 HELD_RETRY = timedelta(minutes=5)

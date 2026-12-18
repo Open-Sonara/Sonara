@@ -210,6 +210,7 @@ from sonara.models.quality import (
 )
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.scrobble import ScrobbleAccount, ScrobbleItem
+from sonara.models.server_metrics import AcquisitionLog, LibrarySnapshot, ServerMetricDay, StorageCategoryDay
 from sonara.models.sound import EqPreset, TrackEq
 from sonara.models.storage import (
     AudioVariant,
@@ -301,7 +302,14 @@ from sonara.models.versions import (
     TrackGenreSuggestion,
     UserVersionPreferences,
 )
-from sonara.models.videos import MusicVideo, TrackVideoLink, VideoCaption, VideoFile, VideoPreferences
+from sonara.models.videos import (
+    MusicVideo,
+    TrackVideoLink,
+    VideoCaption,
+    VideoFile,
+    VideoPlay,
+    VideoPreferences,
+)
 from sonara.models.watch import (
     CatalogChangeEvent,
     MonitoringProviderUsage,
@@ -322,6 +330,7 @@ from sonara.models.workspace import (
 )
 
 __all__ = [
+    "AcquisitionLog",
     "AcquisitionSource",
     "Album",
     "AlbumAlias",
@@ -426,6 +435,7 @@ __all__ = [
     "Invite",
     "LibraryRoot",
     "LibraryScan",
+    "LibrarySnapshot",
     "ListeningEvent",
     "ListeningEventSource",
     "LyricsContribution",
@@ -509,12 +519,14 @@ __all__ = [
     "ScheduledTask",
     "ScrobbleAccount",
     "ScrobbleItem",
+    "ServerMetricDay",
     "SmartPlaylist",
     "SourceSubscription",
     "SourceSyncRun",
     "StorageBilledCharge",
     "StorageBudgetState",
     "StorageCapability",
+    "StorageCategoryDay",
     "StorageCredential",
     "StorageGatewayCallback",
     "StorageHealthRecord",
@@ -610,6 +622,7 @@ __all__ = [
     "VaultVerification",
     "VideoCaption",
     "VideoFile",
+    "VideoPlay",
     "VideoPreferences",
     "VirtualTrack",
     "WatchCalendarFeed",

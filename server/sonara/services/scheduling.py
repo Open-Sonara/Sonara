@@ -93,6 +93,9 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         SystemSchedule("modules.registry", 21600),
         SystemSchedule("smart_playlists.refresh", 300),
         SystemSchedule("maintenance.transcode_cache", 3600),
+        # Phase 43: the server's own numbers: counters into the database; sizes, the library's totals and retention
+        SystemSchedule("metrics.flush", 300),
+        SystemSchedule("metrics.daily", 86400),
         # Sonara Storage (Phase 31): health probes of due locations, usage counters, stored bytes, stale uploads
         SystemSchedule("storage.health", 60),
         SystemSchedule("storage.usage_flush", 300),

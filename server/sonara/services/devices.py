@@ -1,4 +1,8 @@
-"""A listener's devices (browsers, apps, speakers): registration, names, quality overrides and Connect status."""
+"""A listener's devices (browsers, apps, speakers): registration, names, groups, quality overrides and Connect status.
+
+A person sees at most :data:`MAX_DEVICES`. Phase 43: registering another hides the one that has been away longest
+instead of deleting it, so plays and traffic keep the name of the device they came from; it's back in the list as soon
+as it connects again (:func:`used`)."""
 
 from __future__ import annotations
 
@@ -6,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound
@@ -15,6 +19,7 @@ from sonara.models import Device, User
 from sonara.services import connect
 
 MAX_DEVICES = 50
+MAX_HIDDEN = 1000  # a browser that forgets its id registers anew every time; past this the oldest are deleted
 DEVICE_TYPES = ("browser", "desktop", "mobile", "tablet", "tv", "speaker", "other")
 QUALITY_OVERRIDES = ("original", "high", "standard", "data_saver")
 
@@ -33,40 +38,72 @@ def get_own(db: Session, user: User, device_id: uuid.UUID) -> Device:
     return device
 
 
-def views(db: Session, user_id: uuid.UUID) -> list[DeviceView]:
-    devices = list(
-        db.scalars(
-            select(Device)
-            .where(Device.user_id == user_id)
-            .order_by(Device.last_active_at.desc().nulls_last(), Device.created_at.desc())
-        )
+def views(db: Session, user_id: uuid.UUID, *, include_hidden: bool = False) -> list[DeviceView]:
+    """The person's devices, most recently active first."""
+    stmt = select(Device).where(Device.user_id == user_id)
+    if not include_hidden:
+        stmt = stmt.where(Device.hidden_at.is_(None))
+    return _views(
+        user_id,
+        list(db.scalars(stmt.order_by(Device.last_active_at.desc().nulls_last(), Device.created_at.desc()))),
     )
+
+
+def view(device: Device) -> DeviceView:
+    return _views(device.user_id, [device])[0]
+
+
+def _views(user_id: uuid.UUID, devices: list[Device]) -> list[DeviceView]:
     online = connect.online_ids(user_id, [d.id for d in devices])
     active = connect.active_device(user_id)
     return [DeviceView(d, d.id in online, d.id == active and d.id in online) for d in devices]
 
 
-def register(db: Session, user: User, *, name: str, device_type: str, client_name: str | None,
-             client_version: str | None, capabilities: dict[str, Any]) -> Device:  # fmt: skip
-    count = db.scalar(select(func.count()).select_from(Device).where(Device.user_id == user.id)) or 0
-    if count >= MAX_DEVICES:
-        # Make room by forgetting the devices that have been away the longest (never one that is connected).
-        online = connect.online_ids(
-            user.id, list(db.scalars(select(Device.id).where(Device.user_id == user.id)))
-        )
-        stale = db.scalars(
-            select(Device)
-            .where(Device.user_id == user.id, Device.id.not_in(online or {uuid.UUID(int=0)}))
+def _make_room(db: Session, user_id: uuid.UUID) -> bool:
+    """Hide the devices that have been away the longest until there's room for one more (never one that is connected).
+    False when all of them are connected."""
+    shown = select(Device).where(Device.user_id == user_id, Device.hidden_at.is_(None))
+    count = db.scalar(select(func.count()).select_from(shown.subquery())) or 0
+    if count < MAX_DEVICES:
+        return True
+    online = connect.online_ids(
+        user_id,
+        list(db.scalars(select(Device.id).where(Device.user_id == user_id, Device.hidden_at.is_(None)))),
+    )
+    away = list(
+        db.scalars(
+            shown.where(Device.id.not_in(online or {uuid.UUID(int=0)}))
             .order_by(Device.last_active_at.asc().nulls_first(), Device.created_at.asc())
             .limit(count - MAX_DEVICES + 1)
         )
-        removed = 0
-        for device in stale:
-            db.delete(device)
-            removed += 1
-        if removed == 0:
-            raise Conflict(f"You have {MAX_DEVICES} connected devices. Disconnect one first.")
-        db.flush()
+    )
+    now = utcnow()
+    for device in away:
+        device.hidden_at = now
+    db.flush()
+    oldest = (
+        select(Device.id)
+        .where(Device.user_id == user_id, Device.hidden_at.is_not(None))
+        .order_by(Device.hidden_at.desc(), Device.id.desc())
+        .offset(MAX_HIDDEN)
+    )
+    db.execute(delete(Device).where(Device.id.in_(oldest)))
+    return bool(away)
+
+
+def used(db: Session, device: Device) -> None:
+    """The device is in use: its last activity is now, and a hidden one is back in the list (in place of the one away
+    the longest; if all the others are connected, beside them)."""
+    device.last_active_at = utcnow()
+    if device.hidden_at is not None:
+        _make_room(db, device.user_id)
+        device.hidden_at = None
+
+
+def register(db: Session, user: User, *, name: str, device_type: str, client_name: str | None,
+             client_version: str | None, capabilities: dict[str, Any]) -> Device:  # fmt: skip
+    if not _make_room(db, user.id):
+        raise Conflict(f"You have {MAX_DEVICES} connected devices. Disconnect one first.")
     device = Device(user_id=user.id, name=name.strip(), device_type=device_type, client_name=client_name,
                     client_version=client_version, capabilities=capabilities, last_active_at=utcnow())  # fmt: skip
     db.add(device)

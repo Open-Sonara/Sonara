@@ -678,11 +678,14 @@ def proxy_options(db: Session) -> dict[str, int]:
 
 
 def heartbeat_playback(db: Session, user: User, track_id: uuid.UUID, *, final: bool) -> None:
-    """A playback report keeps the device's stream lease alive (or ends it with the play). Cheap; never raises."""
-    from sonara.services.storage import media
+    """A playback report keeps the device's stream lease alive (or ends it with the play). Cheap; never raises. A
+    server without leases only notes that something is playing, for its own numbers (Phase 43)."""
+    from sonara.services.storage import media, metering
 
     try:
         if not active(db) and not media.remote_enabled(db):
+            if metering.wanted(db):
+                streams.seen(user.id, track_id, final=final)
             return
         streams.touch(user.id, track_id, final=final, ttl_s=protection.settings(db).stream_lease_s)
     except Exception:

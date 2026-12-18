@@ -136,7 +136,7 @@ describe("Cloud Usage", () => {
     expect(within(totals).getByTestId("usage-saved")).toHaveTextContent("Estimated");
     const users = screen.getByTestId("usage-by-user");
     expect(within(users).getByRole("rowheader", { name: "zoey" })).toBeInTheDocument();
-    expect(within(users).getByRole("rowheader", { name: "No user (shared links, background)" })).toBeInTheDocument();
+    expect(within(users).getByRole("rowheader", { name: "No user (shared links, background, deleted accounts)" })).toBeInTheDocument();
     expect(within(users).getAllByText("Exact and estimated")[0]).toBeInTheDocument();
     const mediaTable = screen.getByTestId("usage-by-media");
     expect(within(mediaTable).getByRole("rowheader", { name: "Video" })).toBeInTheDocument();

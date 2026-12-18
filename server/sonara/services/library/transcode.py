@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from sonara.core.config import get_settings
 from sonara.core.errors import ServiceUnavailable
 from sonara.models import AudioFile, Device, User, UserPreferences
+from sonara.services import metrics
 from sonara.services.library.streaming import BROWSER_PLAYABLE
 
 logger = logging.getLogger(__name__)
@@ -276,7 +277,16 @@ def cached(audio: AudioFile, p: Plan) -> Path | None:
     if not target.exists():
         return None
     os.utime(target)  # most recently used
+    _count(audio, p, "hit")
     return target
+
+
+def _count(audio: AudioFile, p: Plan, outcome: str, *, ms: float = 0) -> None:
+    """Phase 43: the ``transcode`` metric. A play asks for its transcode many times (one request per range), so a hit
+    counts once per file and encoding in ten minutes, and not right after the transcode was made."""
+    key = f"transcode:{audio.id.hex}:{p.encoding}"
+    metrics.count("transcode", p.codec, outcome, "cache", ms=ms, once=key if outcome == "hit" else None,
+                  seen=key if outcome == "made" else None)  # fmt: skip
 
 
 def ffmpeg_binary() -> str | None:
@@ -384,6 +394,7 @@ def ensure(source: Path, audio: AudioFile, p: Plan) -> Path:
     target = _cache_file(audio, p)
     if target.exists():
         os.utime(target)  # most recently used
+        _count(audio, p, "hit")
         return target
     binary = ffmpeg_binary()
     if binary is None:
@@ -391,16 +402,20 @@ def ensure(source: Path, audio: AudioFile, p: Plan) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     lock = target.with_suffix(target.suffix + ".lock")
     if not _wait_for_lock(lock):
+        _count(audio, p, "busy")
         raise ServiceUnavailable("The server is busy preparing this track; try again shortly.")
     slots = _transcode_slots()
     if not slots.acquire(timeout=SLOT_WAIT_S):
         lock.unlink(missing_ok=True)
+        _count(audio, p, "busy")
         raise ServiceUnavailable("The server is busy transcoding other tracks; try again shortly.")
     try:
-        if target.exists():
+        if target.exists():  # another request made it while this one waited
+            _count(audio, p, "hit")
             return target
         partial = target.with_suffix(target.suffix + ".part")
         flags = int(getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if sys.platform == "win32" else 0
+        started = time.perf_counter()
         try:
             done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
                 command(binary, source, partial, p), capture_output=True, timeout=TIMEOUT_S, check=False,
@@ -408,14 +423,17 @@ def ensure(source: Path, audio: AudioFile, p: Plan) -> Path:
             )  # fmt: skip
         except subprocess.TimeoutExpired as exc:
             partial.unlink(missing_ok=True)
+            _count(audio, p, "timeout")
             raise ServiceUnavailable("Transcoding took too long.") from exc
         if done.returncode != 0 or not partial.exists() or partial.stat().st_size == 0:
             partial.unlink(missing_ok=True)
             message = done.stderr.decode("utf-8", "replace").strip().splitlines()
             logger.warning("transcode failed", extra={"audio_file_id": str(audio.id),
                                                       "reason": message[-1] if message else done.returncode})  # fmt: skip
+            _count(audio, p, "failed")
             raise ServiceUnavailable("This track couldn't be transcoded.")
         os.replace(partial, target)
+        _count(audio, p, "made", ms=(time.perf_counter() - started) * 1000)
         return target
     finally:
         slots.release()

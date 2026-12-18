@@ -24,6 +24,8 @@ class DeviceOut(Schema):
     created_at: UTCDateTime
     online: bool
     active: bool
+    group_name: str | None = None  # Phase 43: the person's name for devices that belong together
+    hidden: bool = False  # Phase 43: past the 50 shown; back in the list when it connects again
 
     @classmethod
     def from_view(cls, view: DeviceView) -> DeviceOut:
@@ -32,7 +34,7 @@ class DeviceOut(Schema):
                    client_version=d.client_version, quality_override=d.quality_override,
                    remote_quality_override=d.remote_quality_override,
                    last_active_at=d.last_active_at, created_at=d.created_at, online=view.online,
-                   active=view.active)  # fmt: skip
+                   active=view.active, group_name=d.group_name, hidden=d.hidden_at is not None)  # fmt: skip
 
 
 class DeviceIn(Schema):
@@ -63,6 +65,12 @@ class DeviceUpdateIn(Schema):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     quality_override: QualityOverride | None = None
     remote_quality_override: QualityOverride | None = None
+    group_name: str | None = Field(default=None, max_length=64)
+
+    @field_validator("group_name")
+    @classmethod
+    def _group(cls, value: str | None) -> str | None:
+        return " ".join(value.split()) or None if value is not None else None
 
 
 class ConnectOut(Schema):

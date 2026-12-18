@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    AcquisitionLog,
     AudioBackup,
     AudioFile,
     Collection,
@@ -762,6 +763,14 @@ def test_an_upgrade_a_workflow_approved_downloads_as_automatic(lab: Lab, db: Ses
     download = db.scalar(select(DownloadJob))
     assert download is not None and download.automatic is True and download.requested_by_id == admin.id
     assert download.origin["kind"] == "quality_upgrade" and download.origin["automatic"] is True
+    # Phase 43: in the download log like any other, with what the upgrade got
+    log = list(db.scalars(select(AcquisitionLog).where(AcquisitionLog.job_id == download.id)
+                          .order_by(AcquisitionLog.at, AcquisitionLog.id)))  # fmt: skip
+    assert [s.event for s in log] == ["requested", "started", "completed"]
+    assert {(s.origin_kind, s.automatic, s.requester_id) for s in log} == {
+        ("quality_upgrade", True, admin.id)
+    }
+    assert log[-1].bytes and log[-1].quality and log[-1].quality["codec"]
     assert db.scalar(select(func.count()).select_from(AcquisitionSource).where(
         AcquisitionSource.revoked_at.is_(None))) == 1  # fmt: skip
 

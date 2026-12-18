@@ -31,8 +31,6 @@ Listener = Annotated[User, Depends(require("library.stream"))]
 BATCHES_PER_MINUTE = 60  # refused ones stay on the device and are sent again
 DIAGNOSTICS_PER_MINUTE = 60
 
-ERROR_CODES = ("network", "decode", "not_supported", "not_found", "denied", "unavailable", "stalled", "other")
-CLIENTS = ("web", "desktop")
 
 
 def _client_network(request: Request) -> str | None:
@@ -147,17 +145,14 @@ def playback_diagnostics(
         limiter.consume(Limit(f"playback-diagnostics:{user.id}", DIAGNOSTICS_PER_MINUTE, 60))
     except RateLimited:
         return PlaybackDiagnosticsOut(recorded=False)  # nothing worth sending again
-    client = body.client if body.client in CLIENTS else "other"
-    dims: tuple[Any, ...] = (
-        client,
-        body.delivery if body.delivery in ("stream", "offline") else "other",
-        _client_network(request) or "unknown",
-    )
+    # what isn't on the metrics' own lists is counted as "other", what wasn't said as "unknown"
+    played = body.client, "client_cache" if body.delivery == "offline" else body.delivery
+    dims = (*played, _client_network(request))
     startup, stalls = body.whole("startup_ms"), body.whole("stalls", 1000)
     if startup is not None:
         metrics.count("playback_start", *dims, ms=startup)
     if stalls:
         metrics.count("playback_stall", *dims, n=stalls, ms=body.whole("stalled_ms") or 0)
     for code in body.errors:
-        metrics.count("playback_error", client, code if code in ERROR_CODES else "other")
+        metrics.count("playback_error", *played, code)
     return PlaybackDiagnosticsOut(recorded=True)

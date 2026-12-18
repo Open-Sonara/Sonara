@@ -69,7 +69,7 @@ This document is the design for the whole schema. Tables are created in the phas
 Index: `(user_id) WHERE revoked_at IS NULL`.
 
 ### `devices` — Phase 1 (used from Phase 8c: Sonara Connect)
-`id`, `user_id` FK (cascade), `name`, `device_type` (`browser`/`desktop`/`mobile`/`tablet`/`tv`/`speaker`/`other`), `client_name`, `client_version`, `last_active_at`, `capabilities jsonb` (volume control, codecs), `quality_override` null, `remote_quality_override` null (the device's quality on remote connections; migration 0055), `created_at`.
+`id`, `user_id` FK (cascade), `name`, `device_type` (`browser`/`desktop`/`mobile`/`tablet`/`tv`/`speaker`/`other`), `client_name`, `client_version`, `last_active_at`, `capabilities jsonb` (volume control, codecs), `quality_override` null, `remote_quality_override` null (the device's quality on remote connections; migration 0055), `created_at`. Migration 0105 (Phase 43): `group_name` varchar 64 null (the person's own name for devices that belong together) and `hidden_at` null. A person sees their 50 most recent devices; registering another hides the one that has been away longest (it used to be deleted, and what it had played lost its device), and it's back when it connects again. Past 1,000 hidden ones the oldest are deleted.
 
 ### `invites` — Phase 1
 `id`, `token_hash` bytea unique, `created_by` FK → users (set null), `role_id` FK → roles, `email` null, `expires_at`, `used_at` null, `used_by` FK → users null, `revoked_at` null, `created_at`. Migration 0077 (Phase 38): `user_id` FK → users null (cascade), set on a claim invitation for an inactive account a migration made; registering with it activates that account instead of creating one (see Sonara Migration).
@@ -158,7 +158,7 @@ Other releases a recording appears on (§48.2). A track has one album (`tracks.a
 Unique `(library_root_id, relative_path)`. Index on `content_hash`.
 
 ### `artwork` — Phase 2
-`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`/`theme`; `video` for video thumbnails since migration 0034, and for a YouTube download's thumbnail standing in as its cover until a real one is found, `theme` for theme images since 0036, `migration` for cover art a Sonara Migration job brought in since 0079), `dominant_colors jsonb` (palette for UI), `created_at`.
+`id`, `sha256` bytea unique, `mime_type`, `width`, `height`, `storage_path` (relative to artwork dir), `thumbnail_sizes int[]` (pre-rendered WebP sizes), `source` (`embedded`/`folder`/`cover_art_archive`/`user`/`generated`/`video`/`theme`; `video` for video thumbnails since migration 0034, and for a YouTube download's thumbnail standing in as its cover until a real one is found, `theme` for theme images since 0036, `migration` for cover art a Sonara Migration job brought in since 0079), `dominant_colors jsonb` (palette for UI), `size_bytes` bigint null (the original and its thumbnails together, written when the image is stored; migration 0105, and `metrics.daily` measures the images from before), `created_at`.
 
 ### `genres` — Phase 6 (implemented, migration 0009)
 `id`, `name`, `slug` unique, `parent_id` FK → genres null (restrict), `is_system`, `auto_created` (made from a file's genre tag), `needs_review`, `description`, timestamps. Migration 0009 seeds the specification's hierarchy (45 genres, deterministic UUIDv5 ids). "Uncategorized" is not stored: it is the set of tracks without genres.
@@ -529,9 +529,9 @@ A local copy of a remote asset under `data_dir/cache/storage` (never scanned, ne
 ### Storage metering and budgets — Phase 34 (migration 0056)
 Transfer accounting with dimensions, provider pricing profiles, billed charges and budget state. Existing data: location `pricing` documents are kept exactly as they are (they become overrides of the new, empty provider profiles, and the older keys keep their meaning); the new counters start at 0; nothing is backfilled. `system_settings` gains the group `storage_budget` (no migration).
 
-**`transfer_usage_records`**: bytes delivered to listeners per day and dimension, flushed from Redis (`storage:transfer:<day>` hashes) by `storage.usage_flush`. Written only on servers with an enabled remote location.
-- `id`, `day`, `location_id` (FK storage_locations, cascade; null for media in the server's folders without a location, such as the videos folder), `user_id`, `device_id` (no foreign keys: totals stay right after an account or device is deleted; the ids then show as deleted).
-- `media_type` (`audio`, `video`, `artwork`, `other`), `traffic_class` (`interactive`, `prefetch`, `offline`, `sync`, `background`), `delivery` (`local`, `cached`, `proxied`, `direct`, `gateway`, `transcoded`), `network` (`local`, `remote`, or null when not detected); check constraints on each.
+**`transfer_usage_records`**: bytes delivered to listeners per day and dimension, flushed from Redis (`storage:transfer:<day>` hashes) by `storage.usage_flush`. Since Phase 43 servers with only local folders are metered too, unless `insights.meter_local_streams` is off; before that only servers with an enabled remote location wrote rows, so earlier days say nothing about the others. A stored variant sent from the server's disk is `transcoded` from then on (it was `local`).
+- `id`, `day`, `location_id` (FK storage_locations, cascade; null for media in the server's folders without a location, such as the videos folder), `user_id`, `device_id` (no foreign keys; the device is one of `devices` or a Subsonic credential). Deleting an account adds its rows to the ones without a person (`metering.forget`, also for demo guests and a deletion done again after a restore), and migration 0105 did so for accounts that were gone already; a deleted device's id stays.
+- `media_type` (`audio`, `video`, `artwork`, `other`), `traffic_class` (`interactive`, `prefetch`, `offline`, `sync`, `background`), `delivery` (`local`, `cached`, `proxied`, `direct`, `gateway`, `transcoded`), `network` (`local`, `remote`, or null when not detected, such as behind a trusted proxy that doesn't send the client's address); check constraints on each.
 - `exact_bytes` (counted as sent, or reported by a gateway), `estimated_bytes` (what a signed link was expected to transfer when it was issued), `requests` (stream requests answered), `presigns` (signed links handed out); bigint, default 0.
 - Unique `uq_transfer_usage_records_dims` on (`day`, `location_id`, `user_id`, `device_id`, `media_type`, `traffic_class`, `delivery`, `network`) with `NULLS NOT DISTINCT` (flushes add to the row). Indexes on `day` and (`user_id`, `day`).
 
@@ -1639,3 +1639,43 @@ One worker at a time sends for an account (advisory lock class 46). `scheduled_t
 In a backup: `scrobble_accounts` is included; `scrobble_queue` is left out (`TRANSIENT_TABLES`), because what waited then has been sent since. Right after a restore `AFTER_RESTORE` in `services/backup.py` sets `checked_at` null, `plays_from` now and clears the waiting time of every account.
 
 The downgrade drops both tables and deletes the group's settings, scheduled task and notifications.
+
+## The server's own numbers — Phase 43 (migration 0105)
+
+Records for Sonara Insights that nothing kept before. None of them says who did what, except `video_plays` and the requester in `acquisition_log`, which belong to that person. All are part of a database backup: what they hold can't be worked out again. `insights.retention.metrics` and `insights.retention.acquisition` (days) limit `server_metric_days` and `acquisition_log`; `metrics.daily` deletes what's older.
+
+**`server_metric_days`** — what the server counted about itself, per UTC day. Counted in Redis (`metrics:<day>` hashes) by `services/metrics.py`, moved here every five minutes by `metrics.flush`, each count exactly once.
+- Primary key (`day`, `metric`, `d1`, `d2`, `d3`); dimensions varchar 160, `''` when a metric has fewer. `count`, `sum_ms`, `max_ms` bigint. Index (`metric`, `day`).
+- A dimension is a code from a fixed list, an id or a node type; anything else is stored as `other`, a value that wasn't known as `unknown`. Never a person, a title or a file.
+
+| `metric` | `d1`, `d2`, `d3` | Numbers |
+|----------|------------------|---------|
+| `transcode` | codec; `hit`/`made`/`failed`/`timeout`/`busy`; `cache`/`live`/`variant` | FFmpeg's time for `made`. A hit counts once per file and ten minutes, so one play's many range requests are one |
+| `task` | background task; `succeeded`/`failed`/`retried` | runs and their time |
+| `range_request` | media; delivery; `range`/`full` | stream requests answered |
+| `playback_start`, `playback_stall` | client; delivery; network | plays that started and the time until sound; interruptions and their length |
+| `playback_error` | client; delivery; code | plays that failed |
+| `streams` | `all`/`remote` | one sample a minute: `sum_ms / count` is the average number of streams playing, `max_ms` the peak |
+| `queue_depth` | queue | one sample a minute of the tasks waiting, the same way |
+| `flow_run` | workflow id; trigger; state | runs and their running time |
+| `flow_node` | node type; error code; state | steps and their time |
+| `flow_retry` | node type | attempts after the first |
+
+The `flow_*` rows are added up from `flow_executions` and `flow_steps` by `flow.cleanup` before it deletes anything (successful runs go after `flow.history_days`, failed ones after twice that, so a success rate from the runs that are left is too low). A day is replaced, and only by at least as many runs as it has.
+
+**`storage_category_days`** — how much space each kind of data takes, measured once a day by `metrics.daily` (`services/storage/sizes.py`).
+- `id`, `day`, `category` (check), `location_id` (no foreign key; null: the server's own folders), `bytes` null (couldn't be measured, never 0), `objects` null, `unsized` (objects that are there without a known size: the bytes are at least that much), `basis` (`counted` from the database, `walked` a folder added up, `reported` by PostgreSQL), `measured_at`. Unique (`day`, `category`, `location_id`) `NULLS NOT DISTINCT`.
+- Categories: `audio` (music in the library), `audio_held` (on disk but not in the library: recycle bin, replaced, unreadable, quarantine), `video`, `artwork`, `replica`, `variant`, `media_cache`, `transcode_cache`, `staging`, `quality_backup`, `vault`, `backup`, `export`, `database`. Every byte is in one of them.
+- **Logical size**: `audio` + `video`, the library with each file once (for audio the size `browse.library_stats` shows). **Physical size**: all categories together. `sizes.totals` is the one place that adds them up. `storage_usage_records.stored_bytes` is the size of a location, whatever is on it: never add the two. It leaves out files that are missing and replaced originals that were removed since 1.15.
+
+**`library_snapshots`** — the library's totals per day: `id`, `day`, `root_id` (FK library_roots, cascade; null: the whole library), `data` jsonb, `computed_at`. Unique (`day`, `root_id`) `NULLS NOT DISTINCT`. Sections in `data` are written one by one (`snapshots.store` merges them): `totals` (`tracks`, `albums`, `artists`, `duration_ms`, `size_bytes`, `missing_files`, `unreadable_files`, as `browse.library_stats` counts them) and `files` (`count`, `bytes`, `duration_ms`, `codecs: [{ codec, count, bytes, duration_ms }]`). A track with files in two folders is in both, so folders don't add up to the whole.
+
+**`acquisition_log`** — what happened to downloads, one row per step, kept when the list is cleared (append-only, `services/acquisition_log.py`).
+- `id`, `at`, `event` (`requested`, `started`, `retried`, `completed`, `failed`, `skipped`, `cancelled`; check), `job_id` (ties the steps together; no foreign key), `provider`, `module_id`, `media` (`audio`, `video`), `failure_kind`, `attempt`, `seconds`, `bytes`, `origin_kind` (`person`, `import`, `subscription`, `collection`, `watch_playlist`, `watch_video`, `quality_upgrade`, `flow`, `module`, `automatic`, `other`, `unknown`), `automatic`, `requester_id` (FK users, set null), `track_id` (FK tracks, set null; a merge moves it), `recording_key` (`t:<track id>`), `quality` jsonb (`codec`, `lossless`, `bitrate_kbps`, `sample_rate_hz`, `bit_depth`; a video: `codec`, `width`, `height`), `basis` (`recorded`, `backfilled`; check).
+- No title, link, server path, error text or workflow name. Files a module hands to the Inbox are `provider = 'module'` with its `module_id`; their `job_id` is made from the file's path in the Inbox, which isn't stored.
+- Migration 0105 starts it with the downloads still listed and the acquired files whose download was cleared (`basis = 'backfilled'`). Failures that were cleared before are unknown, so rates over that time are too high.
+- Indexes on `at`, `job_id`, (`requester_id`, `at`) and `track_id` (the last three partial).
+
+**`video_plays`** — how often a person watched a video and when last: `video_id` (FK music_videos, cascade), `user_id` (cascade), `plays`, `last_at`; primary key (`video_id`, `user_id`), index (`user_id`, `last_at`). Nothing is counted while the listening history is off or in a private session. Deleted with the listening history; deleting recent history deletes the videos watched since then whole, as there is no time per play.
+
+The downgrade drops the tables and columns; people removed from `transfer_usage_records` don't come back.
