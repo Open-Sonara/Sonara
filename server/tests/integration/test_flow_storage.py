@@ -261,6 +261,45 @@ def test_report_action_writes_files(admin: ApiClient, dispatched: list[Any], lib
     assert (costs.reports_dir() / f"{out['report_id']}.json").is_file()
     assert (costs.reports_dir() / f"{out['report_id']}.csv").is_file()
     assert admin.get(out["url"]).json()["estimated"] is True
+    # what later steps can decide by; nothing is known without prices, and that is no 0
+    assert {k: out[k] for k in ("cost", "projected", "currency", "over_budget")} == dict.fromkeys(
+        ("cost", "projected", "currency", "over_budget"))  # fmt: skip
+
+
+def test_a_workflow_decides_by_the_projected_cost(
+    admin: ApiClient, db: Session, dispatched: list[Any], lib: dict[str, Any]
+) -> None:
+    """Ten gigabytes at 3 EUR a gigabyte and month, against an allowance of 20 and then of 60."""
+    from sonara.core.timeutil import utcnow
+    from sonara.models import StorageUsageRecord
+
+    location = db.get(StorageLocation, uuid.UUID(lib["location_id"]))
+    assert location is not None
+    location.pricing = {"currency": "EUR", "per_gb_month": 3}
+    db.add(
+        StorageUsageRecord(
+            location_id=location.id, day=utcnow().date().replace(day=1), stored_bytes=10 * costs.GB
+        )
+    )
+    db.commit()
+    over = {"field": "expr:nodes.report.over_budget", "op": "eq", "value": True}
+    g = graph([node("start", "trigger.manual"), node("report", "action.storage.report"), node("if", "logic.if", condition=over),
+               node("say", "transform.template", template="{{nodes.report.projected}} {{nodes.report.currency}}")],
+              [("start", "report"), ("report", "if"), ("if", "say", "true")])  # fmt: skip
+    wf = create(admin, g, scope="system")
+    for allowance, expected in ((20, True), (60, False)):
+        r = admin.put(
+            "/api/v1/settings/storage_budget", json={"currency": "EUR", "monthly_allowance": allowance}
+        )
+        assert r.status_code == 200, r.text
+        r = admin.post(f"{FLOW}/workflows/{wf['id']}/run", json={})
+        assert r.status_code == 200, r.text
+        drain(dispatched)
+        done = {s["node_id"]: s for s in admin.get(f"{FLOW}/executions/{r.json()['id']}").json()["steps"]}
+        out = done["report"]["output"]
+        assert out["projected"] == pytest.approx(30, rel=0.01) and out["budget"] == allowance, out
+        assert out["over_budget"] is expected and done["if"]["output"]["result"] is expected
+        assert done["say"]["state"] == ("completed" if expected else "skipped")
 
 
 def test_storage_conditions_and_the_space_check(

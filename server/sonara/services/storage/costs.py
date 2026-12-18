@@ -717,8 +717,9 @@ def create_report(
     dimensions: Iterable[str] = ("provider", "user", "delivery"),
 ) -> dict[str, Any]:
     """Write a storage report as JSON and CSV (usage per location and day) plus a transfers CSV grouped by
-    ``dimensions``; returns ``{id, url, csv_url, transfers_csv_url, created_at, period, dimensions}``."""
-    from sonara.services.storage import cloud_usage
+    ``dimensions``; returns ``{id, url, csv_url, transfers_csv_url, created_at, period, dimensions, costs}`` (``costs``:
+    :func:`budgets.outlook`)."""
+    from sonara.services.storage import budgets, cloud_usage
 
     dims = list(dict.fromkeys(dimensions))
     unknown = [d for d in dims if d not in DIMENSION_CHOICES]
@@ -769,4 +770,4 @@ def create_report(
     url = f"/api/v1/storage/reports/{report_id}"
     return {"id": report_id, "url": url, "csv_url": f"{url}?format=csv",
             "transfers_csv_url": f"{url}?format=csv&table=transfers", "created_at": now,
-            "period": report["period"], "dimensions": dims}  # fmt: skip
+            "period": report["period"], "dimensions": dims, "costs": budgets.outlook(db, report)}  # fmt: skip

@@ -589,7 +589,8 @@ class StorageReport(_StorageAction):
     type = "action.storage.report"
     label = "Generate storage report"
     description = "Writes a storage report (JSON and CSV): locations, usage and estimated costs, health, cache and " \
-                  "jobs. Costs are Sonara's estimates, not the provider's bill."  # fmt: skip
+                  "jobs. Later steps can use the estimated and projected cost of this billing period and the " \
+                  "share of the allowance. Costs are Sonara's estimates, not the provider's bill."  # fmt: skip
     icon = "file-bar-chart"
     fields = (
         Field("days", "Days of usage", "number", default=30, min=1, max=366, expressions=False),
@@ -597,7 +598,12 @@ class StorageReport(_StorageAction):
               options=(Option("none", "Don't notify"), Option("admins", "Notify administrators"))),
     )  # fmt: skip
     produces = (Produced("report_id", "text", "Report id"), Produced("url", "text", "Download address (JSON)"),
-                Produced("csv_url", "text", "Download address (CSV)"), Produced("sent", "number", "People notified"))  # fmt: skip
+                Produced("csv_url", "text", "Download address (CSV)"), Produced("sent", "number", "People notified"),
+                Produced("cost", "number", "Estimated cost so far"), Produced("projected", "number", "Projected cost"),
+                Produced("currency", "text", "Currency"), Produced("budget", "number", "Monthly allowance"),
+                Produced("projected_percent", "number", "Projected share of the allowance (%)"),
+                Produced("over_budget", "boolean", "Projected cost is over the allowance"),
+                Produced("left_out", "number", "Locations without a cost in these numbers"))  # fmt: skip
     idempotent = False  # it writes files
 
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
@@ -619,7 +625,7 @@ class StorageReport(_StorageAction):
                 data={"kind": "flow", "workflow_id": str(ctx.workflow.id), "execution_id": str(ctx.execution.id),
                       "url": report["url"]}, group_key=f"flow-storage-report:{ctx.workflow.id}")  # fmt: skip
         return NodeResult(output={"report_id": report["id"], "url": report["url"], "csv_url": report["csv_url"],
-                                  "sent": sent})  # fmt: skip
+                                  "sent": sent, **report["costs"]})  # fmt: skip
 
 
 # --- a check ------------------------------------------------------------------------------------------------------
