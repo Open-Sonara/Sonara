@@ -17,7 +17,7 @@ let pathname = "/insights";
 let search = "";
 let guest: object | null = null;
 const { api, router, workspace } = vi.hoisted(() => ({
-  api: { status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
+  api: { filters: vi.fn(async () => ({ items: [] })), status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
   router: { push: vi.fn(), replace: vi.fn() },
   workspace: { workspace: vi.fn() },
 }));
@@ -290,10 +290,16 @@ describe("the period and the filter", () => {
     page();
     await screen.findByTestId("insights-total-plays");
     await userEvent.click(await screen.findByTestId("insights-add-filter"));
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Saturday" }));
-    await userEvent.click(screen.getByRole("button", { name: "Use this filter" }));
+    const dialog = await screen.findByRole("dialog", { name: "Filter" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Filter by something" }));
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "What" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Weekday" }));
+    await userEvent.click(within(dialog).getByTestId("filter-values"));
+    await userEvent.click(await screen.findByRole("option", { name: "Saturday" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use this filter" }));
     const [address] = router.replace.mock.calls.at(-1) as [string];
-    expect(JSON.parse(new URLSearchParams(address.split("?")[1]).get("filter") as string)).toEqual({ field: "weekday", op: "in", value: ["6"] });
+    expect(JSON.parse(new URLSearchParams(address.split("?")[1]).get("filter") as string)).toEqual({ field: "weekday", op: "eq", value: "6" });
   });
 
   it("uses what this page's data knows of it, and says what it doesn't", async () => {

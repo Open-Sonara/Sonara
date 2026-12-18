@@ -2,26 +2,24 @@
 
 /**
  * Sonara Insights (Phase 43): above a page's numbers: the period, what it's compared with, and the filter, all kept in the
- * address (`useInsightsView`). Filters on fields with a short list of values can be added here; what came from a link or a
- * row is shown in words and can be taken out.
+ * address (`useInsightsView`). The filter is made and changed in `filters/filter-dialog.tsx`; its parts are shown in words
+ * and can be taken out one by one, also the ones that came from a link or a row.
  */
 import { CalendarDays, ListFilter, X } from "lucide-react";
-import { useId, useState } from "react";
-import { toast } from "sonner";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { allOf, isCondition, nodeText, partsOf, withoutPart } from "@/lib/insights/filters";
+import { allOf, nodeText, partsOf, usableFilter, withoutPart } from "@/lib/insights/filters";
 import { COMPARE_LABELS, comparable, isDay, isPreset, periodText, PRESET_GROUPS, PRESET_LABELS } from "@/lib/insights/period";
-import type { CompareTo, FieldInfo, FilterNode, Period } from "@/lib/insights/types";
+import type { CompareTo, Period } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
+import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { cn } from "@/lib/utils";
+import { FilterDialog } from "./filters/filter-dialog";
 import type { InsightsView } from "./use-view";
 
 const YEARS_SHOWN = 30;
@@ -154,73 +152,31 @@ export function ComparePicker({ period, compare, onChange, className }: { period
   );
 }
 
-/** Fields that can be added here: the server lists all their values. */
-export function quickFields(fields: readonly FieldInfo[]): FieldInfo[] {
-  return fields.filter((f) => f.kind === "choice" && f.values.length > 1 && f.ops.includes("in"));
-}
-
-function AddFilter({ fields, filter, onChange }: { fields: FieldInfo[]; filter: FilterNode | null; onChange: (filter: FilterNode | null) => void }) {
+/** Opens the filter editor. The filter of the address may have parts this page can't use; they stay as they are. */
+function EditFilter({ view, label }: { view: InsightsView; label?: string }) {
   const [open, setOpen] = useState(false);
-  const [key, setKey] = useState(fields[0].key);
-  const [chosen, setChosen] = useState<string[]>([]);
-  const group = useId();
-  const field = fields.find((f) => f.key === key) ?? fields[0];
-  // One condition per field: choosing values again replaces what was chosen before.
-  const others = partsOf(filter).filter((p) => !(isCondition(p) && p.field === field.key && p.op === "in"));
-  const current = (of: string) => {
-    const part = partsOf(filter).find((p) => isCondition(p) && p.field === of && p.op === "in");
-    return part && isCondition(part) && Array.isArray(part.value) ? part.value.map(String) : [];
-  };
-  const add = () => {
-    onChange(allOf(chosen.length ? [...others, { field: field.key, op: "in", value: chosen }] : others));
-    setOpen(false);
-  };
+  const dataset = view.dataset;
+  if (!dataset || dataset.fields.length === 0) return null;
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setChosen(current(field.key));
-        setOpen(next);
-      }}
-    >
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="lg" data-testid="insights-add-filter">
+    <>
+      {label ? (
+        <Button variant="ghost" size="sm" onClick={() => setOpen(true)} aria-label={`${label} the filter`}>
+          {label}
+        </Button>
+      ) : (
+        <Button variant="outline" size="lg" onClick={() => setOpen(true)} data-testid="insights-add-filter">
           <ListFilter aria-hidden /> Filter
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="grid w-72 gap-3">
-        <FormField label="Filter by">
-          {(c) => (
-            <SelectField
-              {...c}
-              value={field.key}
-              onValueChange={(next) => {
-                setKey(next);
-                setChosen(current(next));
-              }}
-              options={fields.map((f) => ({ value: f.key, label: f.label }))}
-            />
-          )}
-        </FormField>
-        <fieldset className="grid max-h-64 gap-1 overflow-y-auto">
-          <legend className="sr-only">{field.label}</legend>
-          {field.values.map((v) => {
-            const id = `${group}-${v.id}`;
-            return (
-              <div key={v.id} className="flex min-h-8 items-center gap-2">
-                <Checkbox id={id} checked={chosen.includes(v.id)} onCheckedChange={(on) => setChosen(on === true ? [...chosen, v.id] : chosen.filter((c) => c !== v.id))} />
-                <Label htmlFor={id} className="flex-1 font-normal">
-                  {v.label}
-                </Label>
-              </div>
-            );
-          })}
-        </fieldset>
-        <Button onClick={add} disabled={chosen.length === 0 && current(field.key).length === 0} className="justify-self-start">
-          {chosen.length === 0 && current(field.key).length > 0 ? "Remove this filter" : "Use this filter"}
-        </Button>
-      </PopoverContent>
-    </Popover>
+      )}
+      {open && (
+        <FilterDialog
+          dataset={dataset}
+          value={usableFilter(view.filter, dataset.fields).filter}
+          onApply={(filter) => view.setFilter(allOf([...partsOf(filter), ...view.unused]))}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -228,6 +184,7 @@ function AddFilter({ fields, filter, onChange }: { fields: FieldInfo[]; filter: 
 export function FilterChips({ view, labels }: { view: InsightsView; labels?: Record<string, string> }) {
   const parts = partsOf(view.filter);
   const fields = view.dataset?.fields ?? [];
+  const { names, waiting } = useFilterNames(view.dataset, view.filter && usableFilter(view.filter, fields).filter, labels);
   if (parts.length === 0 || !view.dataset) return null;
   const unused = new Set(view.unused.map((p) => JSON.stringify(p)));
   return (
@@ -235,10 +192,10 @@ export function FilterChips({ view, labels }: { view: InsightsView; labels?: Rec
       <ul aria-label="Filters" className="contents">
         {parts.map((part, index) => {
           const off = unused.has(JSON.stringify(part));
-          const text = off ? "A filter this page can’t use" : nodeText(part, fields, labels);
+          const text = off ? "A filter this page can’t use" : nodeText(part, fields, names, waiting ? "…" : undefined);
           return (
             <li key={JSON.stringify(part)} className={cn("flex max-w-full items-center gap-1 rounded-full border bg-card py-0.5 pr-0.5 pl-3 text-sm", off && "border-dashed text-muted-foreground")}>
-              <span className="min-w-0 truncate" title={text}>
+              <span className="min-w-0 truncate" title={text} dir="auto">
                 {text}
               </span>
               <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label={`Remove: ${text}`} onClick={() => view.setFilter(withoutPart(view.filter, index))}>
@@ -248,6 +205,7 @@ export function FilterChips({ view, labels }: { view: InsightsView; labels?: Rec
           );
         })}
       </ul>
+      <EditFilter view={view} label="Change" />
       {parts.length > 1 && (
         <Button variant="ghost" size="sm" onClick={() => view.setFilter(null)}>
           Remove all
@@ -259,16 +217,12 @@ export function FilterChips({ view, labels }: { view: InsightsView; labels?: Rec
 
 /** The row above a page: period, comparison (`compare={false}` leaves it out) and filter. */
 export function InsightsToolbar({ view, labels, compare = true, filters = true }: { view: InsightsView; labels?: Record<string, string>; compare?: boolean; filters?: boolean }) {
-  const quick = filters ? quickFields(view.dataset?.fields ?? []) : [];
-  const setFilter = (filter: FilterNode | null) => {
-    if (!view.setFilter(filter)) toast.error("This filter is too long for an address.");
-  };
   return (
     <div className="grid min-w-0 gap-3" data-testid="insights-toolbar">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <PeriodPicker period={view.period} onChange={view.setPeriod} className="min-w-0 flex-1 sm:flex-none" />
         {compare && <ComparePicker period={view.period} compare={view.compare} onChange={view.setCompare} className="min-w-0" />}
-        {quick.length > 0 && <AddFilter fields={quick} filter={view.filter} onChange={setFilter} />}
+        {filters && <EditFilter view={view} />}
       </div>
       {filters && <FilterChips view={view} labels={labels} />}
     </div>
