@@ -8,7 +8,7 @@
  */
 import { api } from "@/lib/api/client";
 import type { ISODateTime } from "@/lib/api/types";
-import { formatDay } from "./format";
+import { formatDay, formatListening } from "./format";
 import { playsText, precisionNote, type StoredPage } from "./lists";
 import { timeMachineKeys } from "./realtime";
 import type { Period, TimeMachineItem } from "./types";
@@ -155,7 +155,8 @@ export function milestoneDetail(m: Pick<Milestone, "kind" | "evidence">): string
   const e = m.evidence ?? {};
   if (m.kind === "top_day") {
     const plays = num(e.plays);
-    return plays !== null ? `${playsText(plays)} that day` : null;
+    const listened = num(e.listened_ms);
+    return plays !== null ? `${listened ? `${formatListening(listened)}, ` : ""}${playsText(plays)} that day` : null;
   }
   if (m.kind === "longest_session") {
     const minutes = num(e.minutes);

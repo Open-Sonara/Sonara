@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import ListeningEvent, PrivateSession
-from sonara.services.timemachine import history, keys
+from sonara.services.timemachine import counting, history, keys
 
 __all__ = ["PrivatePlays", "any_between", "changed", "exclude", "export", "history_deleted", "plays"]
 
@@ -111,7 +111,8 @@ def plays(
     e = ListeningEvent
     query = select(
         e.started_at, e.time_precision, e.origin, e.migration_source_id, e.track_id, e.external_recording_id,
-        e.title_snapshot, e.artist_snapshot, e.counted, e.skipped, e.completed, e.played_ms,
+        e.title_snapshot, e.artist_snapshot, counting.is_play(e).label("counted"), counting.is_skip(e).label("skipped"),
+        counting.is_completed(e).label("completed"), e.played_ms,
     ).where(e.user_id == user_id, ~exclude())  # fmt: skip
     if first is not None:
         query = query.where(e.started_at >= history.event_bounds(first, first)[0])

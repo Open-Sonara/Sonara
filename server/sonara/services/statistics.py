@@ -1,16 +1,24 @@
 """Personal listening statistics and Sonara Wrapped, computed from the listener's own history.
 
+Everything about a period is read through :class:`Reading`, which counts with ``timemachine/history.py``: the same reader,
+rollups and definitions (``timemachine/counting.py``) as Time Machine, Rewind and Insights, so their numbers agree.
+
 Definitions used throughout:
-* **listening time** is the sum of ``played_ms`` of every listening event in the period, counted or not;
-* a **play** is an event that passed the play-counting rule (see :mod:`sonara.services.playback`);
-* days, hours and weekdays are in the listener's time zone (``tz``, an IANA name; UTC by default);
+* **listening time** is the sum of ``played_ms`` of every listening event in the period, counted or not: an artist's
+  or album's time includes recordings that were started and skipped;
+* a **play** is an event that passed the play-counting rule (see :mod:`sonara.services.playback`); a play that went on
+  on another device counts once;
+* **tracks** are the different recordings played, those that aren't in the library included (``unmatched_tracks``);
+  top lists, artists, albums and genres are of library recordings the person may see;
+* days, hours and weekdays are in the person's saved time zone (``tz`` only counts for people who never saved one);
+* equal values rank by the other measure (plays, then listening time, or the other way round), then by name;
 * artists are the ones credited with the performance (:func:`credited_artists`), so a duet counts for both, a
   cover counts for whoever performed it and a nightcore edit for the original performers, never its editor;
 * a composition's plays are the plays of every recording with a **confirmed** link to it (suggested links wait for
   review and don't count); a recording performing several compositions (a mashup, a medley) counts for each;
 * imported listening history (Phase 38) counts like native plays unless the person's ``history.imported``
-  preference leaves it out (:mod:`sonara.services.imported_history`, applied in :func:`_where` and every query
-  here); plays whose recording isn't in the library count in totals but not in top lists; plays without a known
+  preference leaves it out (:mod:`sonara.services.imported_history`; Time Machine's exclusions are Time Machine's
+  own and don't apply here); plays whose recording isn't in the library count in totals but not in top lists; plays without a known
   duration add no listening time (:func:`coverage` says how many, with an estimate labelled as such); plays known
   only to the day are left out of hour-of-day buckets.
 """
@@ -20,31 +28,18 @@ from __future__ import annotations
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from functools import cached_property
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import (
-    ColumnElement,
-    Date,
-    and_,
-    case,
-    cast,
-    distinct,
-    exists,
-    extract,
-    false,
-    func,
-    not_,
-    or_,
-    select,
-    true,
-)
+from sqlalchemy import ColumnElement, distinct, exists, func, select, union
 from sqlalchemy.orm import Session, aliased, object_session
 
 from sonara.core.errors import ValidationFailed
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
@@ -60,6 +55,10 @@ from sonara.models import (
     User,
 )
 from sonara.services import imported_history
+from sonara.services.library.text import search_key
+from sonara.services.timemachine import history as reader
+from sonara.services.timemachine import keys, preferences
+from sonara.services.timemachine.history import EntityCount, HistoryScope, RecordingRow
 
 RANGES = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
 ARTIST_ROLES = ("primary", "featured")
@@ -94,14 +93,25 @@ def zone(name: str | None) -> ZoneInfo:
         raise ValidationFailed({"tz": ["unknown time zone"]}) from exc
 
 
+def zone_for(db: Session, user: User, tz: str | None = None) -> ZoneInfo:
+    """The time zone a person's days are in: the one they saved, else ``tz`` (what an app sends), else UTC. One zone per
+    person, so every page agrees and the stored counts can be used. Raises ValidationFailed for an unknown ``tz``."""
+    given = zone(tz)
+    prefs = user.preferences
+    if prefs is None or not prefs.timezone:
+        return given
+    return ZoneInfo(preferences.zone_name(db, user))
+
+
 def _local_midnight(day: date, tz: ZoneInfo) -> datetime:
     return datetime.combine(day, time.min, tzinfo=tz)
 
 
 def period(db: Session, user: User, *, range_: str = "30d", year: int | None = None, month: int | None = None,
            tz: str | None = None, now: datetime | None = None) -> Period:  # fmt: skip
-    """Resolve ``range_`` (7d, 30d, 90d, 365d, all) or an explicit ``year`` [+ ``month``] in ``tz``."""
-    zone_info = zone(tz)
+    """Resolve ``range_`` (7d, 30d, 90d, 365d, all) or an explicit ``year`` [+ ``month``] in the person's time zone
+    (:func:`zone_for`)."""
+    zone_info = zone_for(db, user, tz)
     now = now or utcnow()
     today = now.astimezone(zone_info).date()
     if month is not None and year is None:
@@ -122,8 +132,8 @@ def period(db: Session, user: User, *, range_: str = "30d", year: int | None = N
         return Period(key, _local_midnight(first, zone_info).astimezone(ZoneInfo("UTC")),
                       _local_midnight(after, zone_info).astimezone(ZoneInfo("UTC")), zone_info, first, last)  # fmt: skip
     if range_ == "all":
-        first_at = db.scalar(select(func.min(ListeningEvent.started_at)).where(*_ever(user)))
-        first = first_at.astimezone(zone_info).date() if first_at else today
+        bounds = reader.first_last(db, scope(db, user, zone_info, now=now))
+        first = bounds[0] if bounds is not None else today
         return Period("all", None, now + timedelta(minutes=5), zone_info, min(first, today), today)
     if range_ not in RANGES:
         raise ValidationFailed({"range": [f"must be one of {', '.join([*RANGES, 'all'])}"]})
@@ -144,35 +154,6 @@ def _imported(user: User) -> list[ColumnElement[bool]]:
 def _ever(user: User) -> list[ColumnElement[bool]]:
     """The person's events of all time that count (the preference applied)."""
     return [ListeningEvent.user_id == user.id, *_imported(user)]
-
-
-def _where(user: User, p: Period) -> list[ColumnElement[bool]]:
-    """The period's events. Events known only to the day (stored at midnight UTC of their date) belong to the period
-    holding that date, wherever the person lives (Phase 41, TD5), not to the one holding the UTC instant."""
-    utc = ZoneInfo("UTC")
-    precise = [ListeningEvent.started_at < p.end]
-    by_date = [ListeningEvent.started_at < _local_midnight(p.last_day + timedelta(days=1), utc)]
-    if p.start is not None:
-        precise.append(ListeningEvent.started_at >= p.start)
-        by_date.append(ListeningEvent.started_at >= _local_midnight(p.first_day, utc))
-    return [*_ever(user), or_(
-        and_(ListeningEvent.time_precision.is_distinct_from("day"), *precise),
-        and_(ListeningEvent.time_precision == "day", *by_date),
-    )]  # fmt: skip
-
-
-def local_time(tz: str) -> Any:
-    """An event's local wall-clock time in ``tz`` (an IANA name). Events known only to the day
-    (``time_precision = 'day'``) keep their stored calendar date (midnight UTC) and are never shifted into another
-    day (Phase 41, TD5): their hour means nothing and hour buckets leave them out."""
-    return case(
-        (ListeningEvent.time_precision == "day", func.timezone("UTC", ListeningEvent.started_at)),
-        else_=func.timezone(tz, ListeningEvent.started_at),
-    )
-
-
-def _local(p: Period) -> Any:
-    return local_time(p.tz.key)
 
 
 # --- who a play is credited to ----------------------------------------------------------------------------------
@@ -248,43 +229,427 @@ def confirmed_compositions(db: Session, track_ids: Sequence[uuid.UUID]) -> dict[
     return dict(out)
 
 
-def _played(user: User, p: Period | None = None) -> Any:
-    """A select of the track ids of the user's listening events (in ``p``, or ever)."""
-    conds = _where(user, p) if p is not None else _ever(user)
-    return select(ListeningEvent.track_id).where(*conds, ListeningEvent.track_id.isnot(None))
+# What a day belongs to, for each kind of bucket but the hours
+_BUCKETS: dict[str, Callable[[date], str]] = {
+    "weekday": lambda d: str(d.isoweekday()),
+    "day": lambda d: d.isoformat(),
+    "month": lambda d: f"{d.year}-{d.month:02d}",
+    "year": lambda d: str(d.year),
+}
+
+
+# --- reading a period -------------------------------------------------------------------------------------------
+
+
+def scope(db: Session, user: User, tz: ZoneInfo, *, now: datetime | None = None) -> HistoryScope:
+    """What the readers here see of the person's history: the imported history the current use may have
+    (``imported_history.current_scope``: statistics, or Rewind inside its entry points), in the days of ``tz``."""
+    found = reader.scope(db, user, now=now, imported=imported_history.current_scope())
+    return reader.in_zone(found, tz.key, now=now)
+
+
+@dataclass(frozen=True, slots=True)
+class Edge:
+    """The first or last play of a period. ``timed``: its time of day is known (an import may only know the day)."""
+
+    track_id: uuid.UUID
+    at: datetime
+    day: date  # local
+    timed: bool
+
+
+class Reading:
+    """One period of somebody's listening, for everything shown about it: what is needed of it is read once, through
+    ``timemachine/history.py`` (rollups where months are counted, plays elsewhere), so a page's numbers agree with each
+    other and with Time Machine's and Insights'. ``sc``: a scope to share between periods. :meth:`narrowed` gives the
+    same period for some tracks only (an artist's, a genre's)."""
+
+    def __init__(self, db: Session, user: User, p: Period, *, sc: HistoryScope | None = None) -> None:
+        self.db, self.user, self.period = db, user, p
+        self.sc = sc if sc is not None else scope(db, user, p.tz)
+        self.first, self.last = p.first_day, p.last_day
+        self.only: reader.Only | None = None
+
+    def narrowed(self, track_ids: Collection[uuid.UUID]) -> Reading:
+        """This period, for these tracks alone (of those the person may see)."""
+        wanted = {t for t in track_ids if t in self.visible.tracks}
+        part = Reading(self.db, self.user, self.period, sc=self.sc)
+        part.only = reader.Only(keys=sorted(_key(t) for t in wanted))
+        rows = [self.visible.tracks[t] for t in wanted]
+        part.rows = rows
+        part.visible = reader.VisibleRows({r.track_id: r for r in rows if r.track_id}, 0, 0)
+        part.credits = [(t, a) for t, a in self.credits if t in wanted]
+        part.album_of = {t: a for t, a in self.album_of.items() if t in wanted}
+        return part
+
+    # what was read
+
+    @cached_property
+    def _all_days(self) -> list[reader.DayTotals]:
+        """Days of every source, those the person left out included (:func:`coverage` counts them)."""
+        sc = replace(self.sc, sources=reader.SourceFilter())
+        return reader.days(self.db, sc, self.first, self.last, only=self.only)
+
+    @cached_property
+    def days(self) -> dict[date, reader.Counts]:
+        """The period's local days with listening."""
+        out: dict[date, reader.Counts] = {}
+        for d in self._all_days:
+            if not self.sc.sources.allows(d.source_key):
+                continue
+            before = out.get(d.day)
+            if before is None:  # most days have one source: its row is the day
+                out[d.day] = d
+            else:
+                both = out[d.day] = reader.Counts()
+                both.add(before.counts())
+                both.add(d.counts())
+        return out
+
+    @cached_property
+    def counts(self) -> reader.Counts:
+        """The whole period."""
+        out = reader.Counts()
+        for d in self.days.values():
+            out.add(d.counts())
+        return out
+
+    @cached_property
+    def rows(self) -> list[RecordingRow]:
+        """Every recording of the period, started or played, in the library or not (``brief``: without labels, time at the
+        clock and the parts heard, which no page made of this shows)."""
+        return reader.recordings(self.db, self.sc, self.first, self.last, played_only=False, only=self.only,
+                                 brief=True)  # fmt: skip
+
+    @cached_property
+    def played(self) -> list[RecordingRow]:
+        return [r for r in self.rows if r.plays > 0]
+
+    @cached_property
+    def visible(self) -> reader.VisibleRows:
+        """The library recordings the person may see: lists and their counts are made of these."""
+        return reader.visible_rows(self.db, self.sc, self.rows)
+
+    @cached_property
+    def credits(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """(track, artist) for each artist a play of the visible tracks counts for."""
+        return reader.credited(self.db, list(self.visible.tracks))
+
+    @cached_property
+    def album_of(self) -> dict[uuid.UUID, uuid.UUID]:
+        """The album of each visible track that has one."""
+        return dict(_albums_of(self.db, Track.id, list(self.visible.tracks)))
+
+    def genre_tracks(self, genre_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+        """The visible tracks with one of these genres."""
+        tracks = list(self.visible.tracks)
+        if not tracks or not genre_ids:
+            return set()
+        table = Track.__table__
+        effective = effective_genres(select(table.c.id).where(in_values(table.c.id, tracks)))
+        return set(
+            self.db.scalars(
+                select(effective.c.track_id).where(in_values(effective.c.genre_id, list(genre_ids)))
+            )
+        )
+
+    @cached_property
+    def artists(self) -> reader.Ranked:
+        return reader.artists(self.db, self.sc, self.first, self.last, limit=None, rows=self.visible,
+                              credits=self.credits)  # fmt: skip
+
+    @cached_property
+    def albums(self) -> reader.Ranked:
+        return reader.albums(self.db, self.sc, self.first, self.last, limit=None, rows=self.visible)
+
+    @cached_property
+    def genres(self) -> reader.Ranked:
+        return reader.genres(self.db, self.sc, self.first, self.last, limit=None, rows=self.visible)
+
+    @cached_property
+    def hours(self) -> dict[int, reader.Counts]:
+        """By local hour of the day; plays known only to the day have none and are left out."""
+        found = reader.hours(self.db, self.sc, self.first, self.last, by=("hour",), only=self.only)
+        return {g.by[0]: g for g in found if g.by[0] != reader.NO_HOUR}
+
+    @cached_property
+    def starts_at(self) -> datetime | None:
+        """When the person's history begins (its first event of any kind)."""
+        return self.db.scalar(select(func.min(ListeningEvent.started_at)).where(*_ever(self.user)))
+
+    # answers
+
+    def totals(self) -> dict[str, int]:
+        c = self.counts
+        return {"listening_ms": c.listened_ms, "plays": c.plays, "completed": c.completed, "skips": c.skipped,
+                "tracks": len(self.played), "unmatched_tracks": sum(1 for r in self.played if r.track_id is None),
+                "active_days": sum(1 for d in self.days.values() if d.plays > 0),
+                "artists": self.artists.total, "albums": self.albums.total}  # fmt: skip
+
+    def top_tracks(self, order: str = "plays", limit: int | None = 50) -> list[TrackStat]:
+        if limit is not None and order != "skips" and "rows" not in self.__dict__:
+            found = self._leading_tracks("listened" if order == "time" else "plays", limit)
+            if found is not None:
+                return [_track_stat(r) for r in found]
+        tracks = self.visible.tracks.values()
+        if order == "skips":
+            found = sorted((r for r in tracks if r.skipped > 0),
+                           key=lambda r: (-r.skipped, r.plays, -r.listened_ms, r.key))[:limit]  # fmt: skip
+        elif order == "time":
+            found = reader.in_order(
+                self.db, (r for r in tracks if r.listened_ms > 0), "listened", limit=limit
+            )
+        else:
+            found = reader.in_order(self.db, (r for r in tracks if r.plays > 0), limit=limit)
+        return [_track_stat(r) for r in found]
+
+    def _leading_tracks(self, order: Literal["plays", "listened"], limit: int) -> list[RecordingRow] | None:
+        """The first ``limit`` tracks when nothing else is asked of the period: only the leading recordings are read, with
+        some to spare for those not in the library or hidden. None when that wasn't enough."""
+        wanted = limit * 2 + 20
+        rows = reader.recordings(self.db, self.sc, self.first, self.last, order=order, limit=wanted, only=self.only,
+                                 played_only=order == "plays", names=True, brief=True)  # fmt: skip
+        shown = reader.visible_tracks(self.db, self.sc, [r.track_id for r in rows if r.track_id is not None])
+        found = [r for r in rows if r.track_id in shown and (r.plays or r.listened_ms)]
+        return found[:limit] if len(found) >= limit or len(rows) < wanted else None
+
+    def top_artists(self, limit: int | None = 50) -> list[dict[str, Any]]:
+        items = self.artists.items[:limit]
+        found = _rows_by_id(self.db, Artist, [i.id for i in items])
+        return [{"artist": found[i.id], "plays": i.plays, "listening_ms": i.listened_ms, "tracks": i.recordings}
+                for i in items if i.id in found]  # fmt: skip
+
+    def top_albums(self, limit: int | None = 50) -> list[dict[str, Any]]:
+        items = self.albums.items[:limit]
+        found = _rows_by_id(self.db, Album, [i.id for i in items])
+        return [{"album": found[i.id], "plays": i.plays, "listening_ms": i.listened_ms}
+                for i in items if i.id in found]  # fmt: skip
+
+    def top_genres(self, limit: int | None = 50) -> dict[str, Any]:
+        from sonara.models import Genre
+
+        items = self.genres.items[:limit]
+        found = _rows_by_id(self.db, Genre, [i.id for i in items])
+        return {"items": [{"genre": found[i.id], "plays": i.plays, "listening_ms": i.listened_ms, "share": i.share}
+                          for i in items if i.id in found],
+                "genre_count": self.genres.total, "diversity": self.genres.diversity}  # fmt: skip
+
+    def series(self, bucket: str) -> list[dict[str, Any]]:
+        """Plays and listening time per hour of day, ISO weekday, day, month or year (zero-filled)."""
+        p = self.period
+        if bucket == "day" and p.days > MAX_DAY_BUCKETS:
+            raise ValidationFailed({"bucket": ["too many days for daily buckets; use month"]})
+        if bucket != "hour" and bucket not in _BUCKETS:
+            raise ValidationFailed({"bucket": ["must be hour, weekday, day, month or year"]})
+        found: dict[str, reader.Counts] = {}
+        if bucket == "hour":
+            found = {str(h): c for h, c in self.hours.items()}
+            wanted = [str(h) for h in range(24)]
+        else:
+            for day, counts in self.days.items():
+                found.setdefault(_BUCKETS[bucket](day), reader.Counts()).add(counts.counts())
+            if bucket == "weekday":
+                wanted = [str(d) for d in range(1, 8)]
+            elif bucket == "day":
+                wanted = [(p.first_day + timedelta(days=i)).isoformat() for i in range(p.days)]
+            elif bucket == "month":
+                wanted = [f"{m.year}-{m.month:02d}" for m in reader.months_between(p.first_day, p.last_day)]
+            else:
+                wanted = [str(y) for y in range(p.first_day.year, p.last_day.year + 1)]
+        none = reader.Counts()
+        return [{"key": k, "plays": found.get(k, none).plays, "listening_ms": found.get(k, none).listened_ms}
+                for k in wanted]  # fmt: skip
+
+    def busiest_day(self) -> dict[str, Any] | None:
+        day = reader.busiest(self.days)
+        if day is None:
+            return None
+        return {
+            "key": day.isoformat(),
+            "plays": self.days[day].plays,
+            "listening_ms": self.days[day].listened_ms,
+        }
+
+    def streaks(self) -> dict[str, Any]:
+        inside = reader.streaks_of((d for d, c in self.days.items() if c.plays > 0), self.sc.today)
+        bounds = reader.first_last(self.db, self.sc)
+        everything = bounds is not None and self.first <= bounds[0] and self.last >= self.sc.today
+        ever = inside if everything else reader.streaks(self.db, self.sc, only=self.only)
+        return {"longest_streak": _streak(inside.longest, inside.longest_start, inside.longest_end),
+                "current_streak": _streak(ever.current, ever.current_start, ever.current_end)}  # fmt: skip
+
+    @cached_property
+    def known_before(self) -> set[uuid.UUID]:
+        """The period's tracks that were played before it too."""
+        tracks = {r.key: t for t, r in self.visible.tracks.items() if r.plays > 0}
+        return {tracks[k] for k in reader.played_before(self.db, self.sc, list(tracks), self.first)}
+
+    def _first_known(self, owners: Iterable[tuple[uuid.UUID, uuid.UUID]], played: Iterable[EntityCount],
+                     tracks_of: Callable[[set[uuid.UUID]], Iterable[tuple[uuid.UUID, uuid.UUID]]]
+                     ) -> list[EntityCount]:  # fmt: skip
+        """Those of ``played`` (artists or albums) none of whose recordings was played before the period. ``owners``:
+        (track, artist or album) of the period's tracks; ``tracks_of`` finds all their tracks."""
+        heard = {owner for track, owner in owners if track in self.known_before}
+        fresh = {e.id: e for e in played if e.id not in heard}
+        if fresh:
+            bounds = reader.first_last(self.db, self.sc)
+            if bounds is not None and bounds[0] < self.first:  # else nothing at all was played before it
+                others: dict[str, list[uuid.UUID]] = defaultdict(list)
+                for track, owner in tracks_of(set(fresh)):
+                    others[_key(track)].append(owner)
+                for key in reader.played_before(self.db, self.sc, list(others), self.first):
+                    for owner in others[key]:
+                        fresh.pop(owner, None)
+        return list(fresh.values())
+
+    def first_known_play(self, artist_id: uuid.UUID) -> tuple[uuid.UUID, date] | None:
+        """The first play of an artist the person's history knows, whenever it was: the track and its day."""
+        tracks = {_key(t): t for t, _ in tracks_of_artists(self.db, {artist_id})}
+        shown = reader.visible_tracks(self.db, self.sc, list(tracks.values()))
+        rows = reader.recording_totals(self.db, self.sc, [k for k, t in tracks.items() if t in shown])
+        found = min(((r.first_at, k) for k, r in rows.items() if r.first_at is not None), default=None)
+        if found is None:
+            return None
+        return tracks[found[1]], reader.first_days(self.db, self.sc, [found[1]])[found[1]]
+
+    @cached_property
+    def new_artists(self) -> list[EntityCount]:
+        """Artists whose first known play is in the period: no recording credited to them was played on an earlier
+        day, going by the days of plays known only to the day too."""
+        return self._first_known(
+            self.credits, self.artists.items, lambda ids: tracks_of_artists(self.db, ids)
+        )
+
+    @cached_property
+    def new_albums(self) -> list[EntityCount]:
+        """Albums whose first known play is in the period."""
+        return self._first_known(self.album_of.items(), self.albums.items,
+                                 lambda ids: _albums_of(self.db, Track.album_id, list(ids)))  # fmt: skip
+
+    def repeats(self, limit: int = 1) -> list[reader.DayRepeat]:
+        """The visible tracks played most often in a single day (twice or more), with the day."""
+        spare = 20 if self.sc.restrictions.active else 0  # some may be of recordings the person may not see
+        found = reader.most_in_a_day(self.db, self.sc, self.first, self.last, limit=limit + spare,
+                                     keys=list(self.only.keys) if self.only and self.only.keys is not None else None)  # fmt: skip
+        shown = {r.key for r in self.visible.tracks.values()}
+        return [d for d in found if d.key in shown][:limit]
+
+    def discoveries(self, limit: int | None = 50) -> list[dict[str, Any]]:
+        """The new artists, the latest first, with their plays in the period."""
+        found = _rows_by_id(self.db, Artist, [e.id for e in self.new_artists])
+        items = [
+            (e.first_at, found[e.id], e.plays)
+            for e in self.new_artists
+            if e.id in found and e.first_at is not None
+        ]
+        items.sort(key=lambda i: (-i[0].timestamp(), search_key(i[1].name), str(i[1].id)))
+        return [{"artist": a, "first_played_at": at, "plays": plays} for at, a, plays in items[:limit]]
+
+    def edge(self, *, last: bool = False) -> Edge | None:
+        """The first (last) play of the period whose track is in the library."""
+        found = [(at, str(t), t) for t, r in self.visible.tracks.items()
+                 if (at := r.last_at if last else r.first_at) is not None]  # fmt: skip
+        if not found:
+            return None
+        at, _, track = max(found) if last else min(found)
+        day_only = self.db.scalar(select(ListeningEvent.time_precision == "day").where(
+            ListeningEvent.user_id == self.user.id, ListeningEvent.track_id == track, ListeningEvent.started_at == at,
+            ListeningEvent.counted.is_(True)).limit(1))  # fmt: skip
+        day = reader.local_day(at, "day" if day_only else None, self.sc.tz)
+        return Edge(track, at, day, timed=not day_only)
+
+    def coverage(self) -> dict[str, Any]:
+        """How complete the period's numbers are: see :func:`coverage`."""
+        prefs = imported_history.get(self.db, self.user)
+        kind = imported_history.current_scope()
+        native = imported = excluded = 0
+        for d in self._all_days:
+            if d.source_key == keys.NATIVE:
+                native += d.events
+            elif self.sc.sources.allows(d.source_key):
+                imported += d.events
+            else:
+                excluded += d.events
+        c = self.counts
+        starts = self.starts_at
+        aggregates = _aggregate_coverage(self.db, self.user, prefs, kind)
+        bounds = reader.first_last(self.db, self.sc) if self.period.start is not None else None
+        notes: list[str] = []
+        if bounds is not None and bounds[0] > self.first:
+            notes.append("starts_mid_period")  # the person's history begins after this period began
+        if c.unknown_duration:
+            notes.append("unknown_durations")
+        if aggregates and aggregates["counted"] and aggregates["plays"]:
+            notes.append("undated_plays")
+        if c.day_precision:
+            notes.append("day_precision")
+        if excluded or (aggregates and not aggregates["counted"]):
+            notes.append("imported_excluded")
+        return {
+            "native_events": native,
+            "imported_events": imported,
+            "excluded_events": excluded,
+            "unknown_duration_events": c.unknown_duration,
+            "unknown_duration_plays": c.unknown_plays,
+            "day_precision_events": c.day_precision,
+            "unmatched_events": c.unmatched,
+            "estimated_listening_ms": c.listened_ms + c.estimate_ms if c.estimate_ms else None,
+            "imported_aggregates": aggregates,
+            "history_starts_at": starts,
+            "imported_included": prefs.includes(kind),
+            "incomplete": any(
+                n in notes for n in ("starts_mid_period", "unknown_durations", "undated_plays")
+            ),
+            "notes": notes,
+        }
+
+
+def _key(track_id: uuid.UUID) -> str:
+    return keys.recording_key(track_id, None, None, None)
+
+
+def _albums_of(db: Session, column: Any, ids: Sequence[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """(track, album) of tracks found by ``column`` (their id, or their album's)."""
+    if not ids:
+        return []
+    table = Track.__table__
+    stmt = select(table.c.id, table.c.album_id).where(
+        in_values(table.c[column.key], ids), table.c.album_id.isnot(None)
+    )
+    return [(track, album) for track, album in db.execute(stmt)]
+
+
+def _rows_by_id(db: Session, model: Any, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Any]:
+    return {r.id: r for r in db.scalars(select(model).where(in_values(model.id, list(ids))))} if ids else {}
+
+
+def tracks_of_artists(db: Session, artist_ids: Collection[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """(track, artist) for every track of the library whose plays count for one of these artists
+    (:func:`credited_artists`)."""
+    if not artist_ids:
+        return []
+    ids = list(artist_ids)
+    link = aliased(RecordingRelationship)
+    # whatever names them, or was made from a recording that does: the rules then decide who it counts for
+    named = union(
+        select(TrackArtist.track_id).where(in_values(TrackArtist.artist_id, ids)),
+        select(RecordingArtistCredit.track_id).where(in_values(RecordingArtistCredit.artist_id, ids)),
+        select(link.track_id).join(TrackArtist, TrackArtist.track_id == link.related_track_id).where(
+            link.kind == "derived_from", link.status == "confirmed", in_values(TrackArtist.artist_id, ids)),
+    ).subquery()  # fmt: skip
+    credited = credited_artists(select(named.c.track_id))
+    found = db.execute(select(credited.c.track_id, credited.c.artist_id)
+                       .where(in_values(credited.c.artist_id, ids)).distinct())  # fmt: skip
+    return [(t, a) for t, a in found]
 
 
 # --- building blocks ---------------------------------------------------------------------------------------------
 
 
 def totals(db: Session, user: User, p: Period) -> dict[str, int]:
-    counted = ListeningEvent.counted.is_(True)
-    row = db.execute(
-        select(
-            func.coalesce(func.sum(ListeningEvent.played_ms), 0),
-            func.count().filter(counted),
-            func.count().filter(ListeningEvent.completed.is_(True)),
-            func.count().filter(ListeningEvent.skipped.is_(True)),
-            func.count(distinct(ListeningEvent.track_id)).filter(counted),
-            func.count(distinct(cast(_local(p), Date))).filter(counted),
-        ).where(*_where(user, p))
-    ).one()
-    credited = credited_artists(_played(user, p))
-    artists = db.scalar(
-        select(func.count(distinct(credited.c.artist_id)))
-        .select_from(ListeningEvent)
-        .join(credited, credited.c.track_id == ListeningEvent.track_id)
-        .where(*_where(user, p), counted)
-    )
-    albums = db.scalar(
-        select(func.count(distinct(Track.album_id)))
-        .select_from(ListeningEvent)
-        .join(Track, Track.id == ListeningEvent.track_id)
-        .where(*_where(user, p), counted)
-    )
-    return {"listening_ms": int(row[0]), "plays": int(row[1]), "completed": int(row[2]), "skips": int(row[3]),
-            "tracks": int(row[4]), "active_days": int(row[5]), "artists": int(artists or 0),
-            "albums": int(albums or 0)}  # fmt: skip
+    """``listening_ms``, ``plays``, ``completed``, ``skips``, ``tracks`` (different recordings played;
+    ``unmatched_tracks`` of them aren't in the library), ``active_days``, and the ``artists`` and ``albums`` played."""
+    return Reading(db, user, p).totals()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,83 +661,30 @@ class TrackStat:
     last_played_at: datetime | None
 
 
+def _track_stat(r: RecordingRow) -> TrackStat:
+    assert r.track_id is not None
+    return TrackStat(r.track_id, r.plays, r.listened_ms, r.skipped, r.last_at)
+
+
 def per_track(db: Session, user: User, p: Period) -> list[TrackStat]:
-    counted = ListeningEvent.counted.is_(True)
-    rows = db.execute(
-        select(
-            ListeningEvent.track_id,
-            func.count().filter(counted),
-            func.coalesce(func.sum(ListeningEvent.played_ms), 0),
-            func.count().filter(ListeningEvent.skipped.is_(True)),
-            func.max(ListeningEvent.started_at).filter(counted),
-        )
-        .where(*_where(user, p), ListeningEvent.track_id.isnot(None))
-        .group_by(ListeningEvent.track_id)
-    ).all()
-    return [TrackStat(r[0], int(r[1]), int(r[2]), int(r[3]), r[4]) for r in rows if r[0] is not None]
+    return [_track_stat(r) for r in Reading(db, user, p).visible.tracks.values()]
 
 
 def top_tracks(
     db: Session, user: User, p: Period, *, order: str = "plays", limit: int = 50
 ) -> list[TrackStat]:
-    stats = per_track(db, user, p)
-    if order == "skips":
-        stats = [s for s in stats if s.skips > 0]
-        key = lambda s: (s.skips, -s.plays, s.listening_ms)  # noqa: E731
-    elif order == "time":
-        stats = [s for s in stats if s.listening_ms > 0]
-        key = lambda s: (s.listening_ms, s.plays, 0)  # noqa: E731
-    else:
-        stats = [s for s in stats if s.plays > 0]
-        key = lambda s: (s.plays, s.listening_ms, 0)  # noqa: E731
-    stats.sort(key=key, reverse=True)
-    return stats[:limit]
+    """Library tracks by ``plays`` (then listening time), ``time`` (then plays) or ``skips``; ties by title."""
+    return Reading(db, user, p).top_tracks(order, limit)
 
 
 def top_artists(db: Session, user: User, p: Period, *, limit: int = 50) -> list[dict[str, Any]]:
-    credited = credited_artists(_played(user, p))
-    pairs = (
-        select(ListeningEvent.id.label("event_id"), credited.c.artist_id.label("artist_id"),
-               ListeningEvent.track_id.label("track_id"), ListeningEvent.played_ms.label("played_ms"),
-               ListeningEvent.counted.label("counted"))
-        .join(credited, credited.c.track_id == ListeningEvent.track_id)
-        .where(*_where(user, p))
-        .distinct()
-        .subquery()
-    )  # fmt: skip
-    plays = func.count().filter(pairs.c.counted.is_(True))
-    listening = func.coalesce(func.sum(pairs.c.played_ms), 0)
-    rows = db.execute(
-        select(
-            Artist, plays, listening, func.count(distinct(pairs.c.track_id)).filter(pairs.c.counted.is_(True))
-        )
-        .join(Artist, Artist.id == pairs.c.artist_id)
-        .group_by(Artist.id)
-        .having(plays > 0)
-        .order_by(plays.desc(), listening.desc(), Artist.sort_name)
-        .limit(limit)
-    ).all()
-    return [
-        {"artist": r[0], "plays": int(r[1]), "listening_ms": int(r[2]), "tracks": int(r[3])} for r in rows
-    ]
+    """Artists by plays, then listening time (time with their recordings, those that were skipped included), then
+    name; a duet counts for both."""
+    return Reading(db, user, p).top_artists(limit)
 
 
 def top_albums(db: Session, user: User, p: Period, *, limit: int = 50) -> list[dict[str, Any]]:
-    counted = ListeningEvent.counted.is_(True)
-    plays = func.count().filter(counted)
-    listening = func.coalesce(func.sum(ListeningEvent.played_ms), 0)
-    rows = db.execute(
-        select(Album, plays, listening)
-        .select_from(ListeningEvent)
-        .join(Track, Track.id == ListeningEvent.track_id)
-        .join(Album, Album.id == Track.album_id)
-        .where(*_where(user, p))
-        .group_by(Album.id)
-        .having(plays > 0)
-        .order_by(plays.desc(), listening.desc(), Album.title)
-        .limit(limit)
-    ).all()
-    return [{"album": r[0], "plays": int(r[1]), "listening_ms": int(r[2])} for r in rows]
+    return Reading(db, user, p).top_albums(limit)
 
 
 def effective_genres(scope: Any) -> Any:
@@ -396,33 +708,9 @@ def effective_genres(scope: Any) -> Any:
 
 
 def genres(db: Session, user: User, p: Period, *, limit: int = 50) -> dict[str, Any]:
-    """Top genres (a track counts for each of its effective genres) and genre diversity, aggregated in SQL."""
-    from sonara.models import Genre
-
-    counted = ListeningEvent.counted.is_(True)
-    plays_by_track = (
-        select(ListeningEvent.track_id.label("track_id"), func.count().filter(counted).label("plays"),
-               func.coalesce(func.sum(ListeningEvent.played_ms), 0).label("ms"))
-        .where(*_where(user, p), ListeningEvent.track_id.isnot(None))
-        .group_by(ListeningEvent.track_id)
-        .subquery()
-    )  # fmt: skip
-    effective = effective_genres(select(plays_by_track.c.track_id))
-    plays = func.sum(plays_by_track.c.plays)
-    listening = func.sum(plays_by_track.c.ms)
-    rows = db.execute(
-        select(Genre, plays, listening)
-        .select_from(effective)
-        .join(plays_by_track, plays_by_track.c.track_id == effective.c.track_id)
-        .join(Genre, Genre.id == effective.c.genre_id)
-        .where(plays_by_track.c.plays > 0)
-        .group_by(Genre.id)
-        .order_by(plays.desc(), listening.desc(), Genre.name)
-    ).all()
-    total = sum(int(r[1]) for r in rows)
-    items = [{"genre": r[0], "plays": int(r[1]), "listening_ms": int(r[2]),
-              "share": round(int(r[1]) / total, 4) if total else 0.0} for r in rows[:limit]]  # fmt: skip
-    return {"items": items, "genre_count": len(rows), "diversity": diversity([int(r[1]) for r in rows])}
+    """Top genres (a track counts for each of its effective genres: shares are of those counts together) and genre
+    diversity."""
+    return Reading(db, user, p).top_genres(limit)
 
 
 def diversity(counts: Sequence[int]) -> float | None:
@@ -438,147 +726,38 @@ def diversity(counts: Sequence[int]) -> float | None:
 
 
 def history(db: Session, user: User, p: Period, bucket: str) -> list[dict[str, Any]]:
-    """Plays and listening time per hour of day, ISO weekday, day, month or year (zero-filled)."""
-    local = _local(p)
-    if bucket == "hour":
-        key: Any = extract("hour", local)
-    elif bucket == "weekday":
-        key = extract("isodow", local)
-    elif bucket == "day":
-        if p.days > MAX_DAY_BUCKETS:
-            raise ValidationFailed({"bucket": ["too many days for daily buckets; use month"]})
-        key = func.to_char(local, "YYYY-MM-DD")
-    elif bucket == "month":
-        key = func.to_char(local, "YYYY-MM")
-    elif bucket == "year":
-        key = func.to_char(local, "YYYY")
-    else:
-        raise ValidationFailed({"bucket": ["must be hour, weekday, day, month or year"]})
-    # a play known only to the day has no hour (imported from a daily history)
-    precise = [ListeningEvent.time_precision.is_distinct_from("day")] if bucket == "hour" else []
-    rows = db.execute(
-        select(key, func.count().filter(ListeningEvent.counted.is_(True)),
-               func.coalesce(func.sum(ListeningEvent.played_ms), 0))
-        .where(*_where(user, p), *precise)
-        .group_by(key)
-    ).all()  # fmt: skip
-    found = {
-        (str(int(r[0])) if bucket in ("hour", "weekday") else str(r[0])): (int(r[1]), int(r[2])) for r in rows
-    }
-    keys: list[str]
-    if bucket == "hour":
-        keys = [str(h) for h in range(24)]
-    elif bucket == "weekday":
-        keys = [str(d) for d in range(1, 8)]
-    elif bucket == "day":
-        keys = [(p.first_day + timedelta(days=i)).isoformat() for i in range(p.days)]
-    elif bucket == "month":
-        keys = []
-        y, m = p.first_day.year, p.first_day.month
-        while (y, m) <= (p.last_day.year, p.last_day.month):
-            keys.append(f"{y}-{m:02d}")
-            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-    else:
-        keys = [str(y) for y in range(p.first_day.year, p.last_day.year + 1)]
-    return [
-        {"key": k, "plays": found.get(k, (0, 0))[0], "listening_ms": found.get(k, (0, 0))[1]} for k in keys
-    ]
+    """Plays and listening time per hour of day, ISO weekday, day, month or year (zero-filled). A play known only to
+    the day has no hour (imported from a daily history)."""
+    return Reading(db, user, p).series(bucket)
 
 
 def busiest_day(db: Session, user: User, p: Period) -> dict[str, Any] | None:
     """The local day with the most listening time (then plays; the earliest on a tie), for a period of any
-    length (no zero-filled day buckets, so lifetime and long ranges work too). None without listening time."""
-    day = cast(_local(p), Date)
-    listening = func.coalesce(func.sum(ListeningEvent.played_ms), 0)
-    plays = func.count().filter(ListeningEvent.counted.is_(True))
-    row = db.execute(
-        select(day, plays, listening).where(*_where(user, p)).group_by(day)
-        .order_by(listening.desc(), plays.desc(), day).limit(1)
-    ).first()  # fmt: skip
-    if row is None or row[0] is None or int(row[2]) <= 0:
-        return None
-    return {"key": row[0].isoformat(), "plays": int(row[1]), "listening_ms": int(row[2])}
+    length. None without any listening."""
+    return Reading(db, user, p).busiest_day()
 
 
-def _play_days(db: Session, user: User, p: Period | None, tz: ZoneInfo) -> list[date]:
-    local = local_time(tz.key)
-    stmt = select(cast(local, Date)).where(*_ever(user), ListeningEvent.counted.is_(True)).distinct()
-    if p is not None:
-        stmt = stmt.where(*_where(user, p))
-    return sorted(d for d in db.scalars(stmt) if d is not None)
+def _streak(days: int, start: date | None, end: date | None) -> dict[str, Any]:
+    return {
+        "days": days,
+        "start": start.isoformat() if start else None,
+        "end": end.isoformat() if end else None,
+    }
 
 
-def _runs(days: Sequence[date]) -> list[tuple[date, date]]:
-    runs: list[tuple[date, date]] = []
-    for d in days:
-        if runs and d - runs[-1][1] == timedelta(days=1):
-            runs[-1] = (runs[-1][0], d)
-        else:
-            runs.append((d, d))
-    return runs
-
-
-def _streak(run: tuple[date, date] | None) -> dict[str, Any]:
-    if run is None:
-        return {"days": 0, "start": None, "end": None}
-    return {"days": (run[1] - run[0]).days + 1, "start": run[0].isoformat(), "end": run[1].isoformat()}
-
-
-def streaks(db: Session, user: User, p: Period, *, now: datetime | None = None) -> dict[str, Any]:
-    """The longest run of consecutive listening days in the period, and the current run (all time), which
-    is still alive if it ended yesterday."""
-    in_period = _runs(_play_days(db, user, p, p.tz))
-    longest = max(in_period, key=lambda r: ((r[1] - r[0]).days, r[1]), default=None)
-    today = (now or utcnow()).astimezone(p.tz).date()
-    all_runs = _runs(_play_days(db, user, None, p.tz))
-    current = all_runs[-1] if all_runs and all_runs[-1][1] >= today - timedelta(days=1) else None
-    return {"longest_streak": _streak(longest), "current_streak": _streak(current)}
+def streaks(db: Session, user: User, p: Period) -> dict[str, Any]:
+    """The longest run of consecutive listening days in the period (the first of equally long ones), and the current
+    run (all time), which is still alive if it ended yesterday."""
+    return Reading(db, user, p).streaks()
 
 
 def discoveries(db: Session, user: User, p: Period, *, limit: int = 50) -> list[dict[str, Any]]:
     """Artists first played (ever) during the period, newest first, with their plays in the period."""
-    counted = ListeningEvent.counted.is_(True)
-    ever = credited_artists(_played(user))
-    first = (
-        select(ever.c.artist_id.label("artist_id"), func.min(ListeningEvent.started_at).label("first_at"))
-        .join(ever, ever.c.track_id == ListeningEvent.track_id)
-        .where(*_ever(user), counted)
-        .group_by(ever.c.artist_id)
-        .subquery()
-    )
-    conds = [first.c.first_at < p.end] + ([first.c.first_at >= p.start] if p.start is not None else [])
-    credited = credited_artists(_played(user, p))
-    in_period = (
-        select(
-            credited.c.artist_id.label("artist_id"), func.count(distinct(ListeningEvent.id)).label("plays")
-        )
-        .join(credited, credited.c.track_id == ListeningEvent.track_id)
-        .where(*_where(user, p), counted)
-        .group_by(credited.c.artist_id)
-        .subquery()
-    )
-    rows = db.execute(
-        select(Artist, first.c.first_at, func.coalesce(in_period.c.plays, 0))
-        .join(first, first.c.artist_id == Artist.id)
-        .outerjoin(in_period, in_period.c.artist_id == Artist.id)
-        .where(*conds)
-        .order_by(first.c.first_at.desc())
-        .limit(limit)
-    ).all()
-    return [{"artist": r[0], "first_played_at": r[1], "plays": int(r[2])} for r in rows]
+    return Reading(db, user, p).discoveries(limit)
 
 
 def new_artist_count(db: Session, user: User, p: Period) -> int:
-    ever = credited_artists(_played(user))
-    first = (
-        select(func.min(ListeningEvent.started_at).label("first_at"))
-        .join(ever, ever.c.track_id == ListeningEvent.track_id)
-        .where(*_ever(user), ListeningEvent.counted.is_(True))
-        .group_by(ever.c.artist_id)
-        .subquery()
-    )
-    conds = [first.c.first_at < p.end] + ([first.c.first_at >= p.start] if p.start is not None else [])
-    return int(db.scalar(select(func.count()).select_from(first).where(*conds)) or 0)
+    return len(Reading(db, user, p).new_artists)
 
 
 def _peak(series: list[dict[str, Any]]) -> str | None:
@@ -590,92 +769,99 @@ def _peak(series: list[dict[str, Any]]) -> str | None:
 
 
 def overview(db: Session, user: User, p: Period) -> dict[str, Any]:
-    t = totals(db, user, p)
-    g = genres(db, user, p, limit=1)
-    hours = history(db, user, p, "hour")
-    first_at = db.scalar(select(func.min(ListeningEvent.started_at)).where(*_ever(user)))
+    r = Reading(db, user, p)
+    t = r.totals()
+    g = r.top_genres(1)
     return {
         "period": p.out(),
         **t,
-        "daily_average_ms": t["listening_ms"] // max(p.days, 1),
-        **streaks(db, user, p),
-        "top_hour": int(h) if (h := _peak(hours)) is not None else None,
+        "daily_average_ms": t["listening_ms"] // max(p.days, 1),  # all its days up to today, silent ones too
+        **r.streaks(),
+        "top_hour": int(h) if (h := _peak(r.series("hour"))) is not None else None,
         "genre_count": g["genre_count"],
         "genre_diversity": g["diversity"],
-        "new_artists": new_artist_count(db, user, p),
-        "first_played_at": first_at,
+        "new_artists": len(r.new_artists),
+        "first_played_at": r.starts_at,
         "history_enabled": user.history_enabled,
-        "coverage": coverage(db, user, p, listening_ms=t["listening_ms"]),
+        "coverage": r.coverage(),
     }
 
 
 def wrapped(db: Session, user: User, p: Period) -> dict[str, Any]:
-    """A summary of a year or month: totals, top five of everything, habits and highlights."""
-    t = totals(db, user, p)
-    g = genres(db, user, p, limit=5)
-    hours = history(db, user, p, "hour")
-    weekdays = history(db, user, p, "weekday")
-    days = history(db, user, p, "day")
-    busiest = max(days, key=lambda b: (b["listening_ms"], b["plays"]), default=None)
-    first = db.execute(
-        select(ListeningEvent.track_id, ListeningEvent.started_at)
-        .where(*_where(user, p), ListeningEvent.counted.is_(True), ListeningEvent.track_id.isnot(None))
-        .order_by(ListeningEvent.started_at)
-        .limit(1)
-    ).first()
-    months = history(db, user, p, "month") if len(p.key) == 4 else []
+    """A summary of a year or month: totals, top five of everything, habits and highlights. While it is running,
+    ``previous_listening_ms`` is the same part of the year or month before (:func:`same_part`)."""
+    r = Reading(db, user, p)
+    t = r.totals()
+    g = r.top_genres(5)
+    first_play = r.edge()
     previous = _previous(p)
-    previous_ms = totals(db, user, previous)["listening_ms"] if previous is not None else None
+    before = Reading(db, user, same_part(p, previous, r.sc.today), sc=r.sc) if previous is not None else None
     return {
         "period": p.out(),
         "available": t["plays"] > 0,
         **t,
         "minutes": t["listening_ms"] // 60_000,
-        "new_artists": new_artist_count(db, user, p),
-        "top_tracks": top_tracks(db, user, p, limit=5),
-        "top_artists": top_artists(db, user, p, limit=5),
-        "top_albums": top_albums(db, user, p, limit=5),
+        "new_artists": len(r.new_artists),
+        "top_tracks": r.top_tracks(limit=5),
+        "top_artists": r.top_artists(5),
+        "top_albums": r.top_albums(5),
         "top_genres": g["items"],
         "genre_count": g["genre_count"],
         "genre_diversity": g["diversity"],
-        "top_hour": int(h) if (h := _peak(hours)) is not None else None,
-        "top_weekday": int(w) if (w := _peak(weekdays)) is not None else None,
-        "busiest_day": busiest if busiest and busiest["listening_ms"] > 0 else None,
-        "longest_streak": streaks(db, user, p)["longest_streak"],
-        "first_play": {"track_id": first[0], "played_at": first[1]} if first else None,
-        "months": months,
-        "previous_listening_ms": previous_ms,
-        "coverage": coverage(db, user, p, listening_ms=t["listening_ms"]),
+        "top_hour": int(h) if (h := _peak(r.series("hour"))) is not None else None,
+        "top_weekday": int(w) if (w := _peak(r.series("weekday"))) is not None else None,
+        "busiest_day": r.busiest_day(),
+        "longest_streak": r.streaks()["longest_streak"],
+        "first_play": {"track_id": first_play.track_id, "played_at": first_play.at} if first_play else None,
+        "months": r.series("month") if len(p.key) == 4 else [],
+        "previous_listening_ms": before.counts.listened_ms if before is not None else None,
+        "coverage": r.coverage(),
     }
+
+
+def days_period(key: str, first: date, last: date, tz: ZoneInfo) -> Period:
+    """The local days ``first`` to ``last`` (inclusive)."""
+    utc = ZoneInfo("UTC")
+    return Period(key, _local_midnight(first, tz).astimezone(utc),
+                  _local_midnight(last + timedelta(days=1), tz).astimezone(utc), tz, first, last)  # fmt: skip
 
 
 def _previous(p: Period) -> Period | None:
     if len(p.key) == 4:
         year = int(p.key) - 1
-        first, after = date(year, 1, 1), date(year + 1, 1, 1)
-    elif len(p.key) == 7:
-        year, month = int(p.key[:4]), int(p.key[5:])
-        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
-        first = date(year, month, 1)
-        after = date(year + (month == 12), month % 12 + 1, 1)
+        return days_period("previous", date(year, 1, 1), date(year, 12, 31), p.tz)
+    if len(p.key) == 7:
+        before = date(int(p.key[:4]), int(p.key[5:]), 1) - timedelta(days=1)
+        return days_period("previous", before.replace(day=1), before, p.tz)
+    return None
+
+
+def same_part(p: Period, previous: Period, today: date) -> Period:
+    """``previous`` up to the day that corresponds to today, while ``p`` is still running (a year in June is compared
+    with January to June of the year before); all of it once ``p`` is over."""
+    ends = p.end.astimezone(p.tz).date() - timedelta(days=1)
+    if p.start is None or ends <= today:
+        return previous
+    if (p.first_day.month, p.first_day.day) == (previous.first_day.month, previous.first_day.day):
+        month = reader.month_end(
+            date(today.year - p.first_day.year + previous.first_day.year, today.month, 1)
+        )
+        last = min(
+            month, month.replace(day=min(today.day, month.day))
+        )  # the same date (28 February for the 29th)
     else:
-        return None
-    utc = ZoneInfo("UTC")
-    return Period("previous", _local_midnight(first, p.tz).astimezone(utc), _local_midnight(after, p.tz).astimezone(utc),
-                  p.tz, first, after - timedelta(days=1))  # fmt: skip
+        last = previous.first_day + (today - p.first_day)
+    return days_period(previous.key, previous.first_day, min(last, previous.last_day), p.tz)
 
 
 def wrapped_periods(db: Session, user: User, tz: str | None) -> list[dict[str, Any]]:
     """Years and months that have plays, newest first."""
-    zone_info = zone(tz)
-    local = local_time(zone_info.key)
-    y, m = extract("year", local), extract("month", local)
-    rows = db.execute(
-        select(y, m, func.count()).where(*_ever(user), ListeningEvent.counted.is_(True)).group_by(y, m)
-    ).all()
+    sc = scope(db, user, zone_for(db, user, tz))
+    bounds = reader.first_last(db, sc)
     years: dict[int, dict[int, int]] = defaultdict(dict)
-    for year, month, plays in rows:
-        years[int(year)][int(month)] = int(plays)
+    for month, counts in (reader.months(db, sc, *bounds) if bounds is not None else {}).items():
+        if counts.plays > 0:
+            years[month.year][month.month] = counts.plays
     return [{"year": year, "plays": sum(months.values()),
              "months": [{"month": mo, "plays": months[mo]} for mo in sorted(months, reverse=True)]}
             for year, months in sorted(years.items(), reverse=True)]  # fmt: skip
@@ -692,65 +878,14 @@ COVERAGE_NOTES = (
 )
 
 
-def coverage(db: Session, user: User, p: Period, *, listening_ms: int | None = None) -> dict[str, Any]:
+def coverage(db: Session, user: User, p: Period) -> dict[str, Any]:
     """How complete a period's numbers are (spec §54.24): native and imported events, imported events the
     preference leaves out, events without a known duration (they count as plays but add no listening time; an
     estimate from the tracks' lengths is given separately, labelled), events known only to the day, unmatched
     events (in totals, not in top lists), imported play counts (totals without dates: never in a period's numbers),
     when the person's history starts, and ``incomplete`` with the reasons (``notes``, see
     :data:`COVERAGE_NOTES`)."""
-    scope = imported_history.current_scope()
-    prefs = imported_history.get(db, user)
-    included = _imported(user)
-    counts = and_(*included) if included else true()
-    imported = ListeningEvent.origin.isnot(None)
-    unknown = ListeningEvent.duration_source == "unknown"
-    in_period = [ListeningEvent.user_id == user.id, ListeningEvent.started_at < p.end,
-                 *([ListeningEvent.started_at >= p.start] if p.start is not None else [])]  # fmt: skip
-    row = db.execute(select(
-        func.count().filter(ListeningEvent.origin.is_(None)),
-        func.count().filter(imported, counts),
-        func.count().filter(imported, not_(counts)) if included else func.count().filter(false()),
-        func.count().filter(unknown, counts),
-        func.count().filter(unknown, counts, ListeningEvent.counted.is_(True)),
-        func.count().filter(ListeningEvent.time_precision == "day", counts),
-        func.count().filter(ListeningEvent.track_id.is_(None), counts),
-        func.coalesce(func.sum(ListeningEvent.duration_ms).filter(unknown, counts, ListeningEvent.counted.is_(True)), 0),
-    ).where(*in_period)).one()  # fmt: skip
-    native, imported_n, excluded, unknown_n, unknown_plays, day_n, unmatched, estimate_extra = (
-        int(v or 0) for v in row
-    )
-    starts = db.scalar(select(func.min(ListeningEvent.started_at)).where(*_ever(user)))
-    aggregates = _aggregate_coverage(db, user, prefs, scope)
-    notes: list[str] = []
-    if p.start is not None and starts is not None and starts > p.start:
-        notes.append("starts_mid_period")  # the person's history begins after this period began
-    if unknown_n:
-        notes.append("unknown_durations")
-    if aggregates and aggregates["counted"] and aggregates["plays"]:
-        notes.append("undated_plays")
-    if day_n:
-        notes.append("day_precision")
-    if excluded or (aggregates and not aggregates["counted"]):
-        notes.append("imported_excluded")
-    if listening_ms is None:
-        listening_ms = int(db.scalar(select(func.coalesce(func.sum(ListeningEvent.played_ms), 0))
-                                     .where(*_where(user, p))) or 0)  # fmt: skip
-    return {
-        "native_events": native,
-        "imported_events": imported_n,
-        "excluded_events": excluded,
-        "unknown_duration_events": unknown_n,
-        "unknown_duration_plays": unknown_plays,
-        "day_precision_events": day_n,
-        "unmatched_events": unmatched,
-        "estimated_listening_ms": listening_ms + estimate_extra if estimate_extra else None,
-        "imported_aggregates": aggregates,
-        "history_starts_at": starts,
-        "imported_included": prefs.includes(scope),
-        "incomplete": any(n in notes for n in ("starts_mid_period", "unknown_durations", "undated_plays")),
-        "notes": notes,
-    }
+    return Reading(db, user, p).coverage()
 
 
 def _aggregate_coverage(db: Session, user: User, prefs: imported_history.ImportedHistoryPreferences,

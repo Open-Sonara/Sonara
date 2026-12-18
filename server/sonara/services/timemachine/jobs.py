@@ -73,7 +73,9 @@ LOCK_CLASS = 41
 FINAL = ("completed", "failed", "cancelled")
 STOPPED_TOO_OFTEN = "The worker stopped too many times."
 DISABLED = "Time Machine is turned off."
-RUN_WHILE_OFF = ("delete_data",)  # deleting a person's data runs even while Time Machine is off
+# What runs even while Time Machine is off: deleting a person's data, and counting listening history for everyone
+# (Statistics, Rewind and Insights read the same rollups).
+RUN_WHILE_OFF = ("delete_data", "aggregate")
 FLOW_ORIGIN = "_flow_origin"  # params key: the Sonara Flow step a job was started from (recursion limits)
 
 Handler = Callable[["JobContext"], dict[str, Any] | None]
@@ -665,23 +667,21 @@ def reconcile(db: Session) -> int:
 
 def tick(db: Session, *, now: datetime | None = None) -> dict[str, int]:
     """The hourly ``timemachine.tick`` (one schedule, never one row per person): queue an ``aggregate`` job for
-    people whose rollups need work (dirty months, a watermark behind, another time zone or algorithm), send the
-    Time Machine notifications held for the end of quiet hours (``notify.deliver_due``), and queue a ``daily`` job
+    people whose rollups need work (``aggregates.queue_due``: changed months, a watermark behind, first use, another
+    time zone or algorithm; for everyone with listening history, whether Time Machine is on or not), send the Time
+    Machine notifications held for the end of quiet hours (``notify.deliver_due``), and queue a ``daily`` job
     for people whose daily run is due (``daily.due``: their local date changed since their last run, at or after
     their ``notify_hour``, outside their quiet hours) when they have automation on and some history, or
-    notifications on (memory reminders). People with Time Machine off are skipped. Returns the counts."""
+    notifications on (memory reminders). Nothing but the rollups happens while Time Machine is off for the server
+    or the person. Returns the counts."""
     from sonara.models import TimeMachineState
     from sonara.services.timemachine import aggregates, config, notify, preferences
 
-    if not config.enabled(db):
-        return {"aggregate": 0, "daily": 0, "delivered": 0}
     load_modules()
     now = now or utcnow()
-    queued = {"aggregate": 0, "daily": 0, "delivered": 0}
-    for user_id in aggregates.needing_work(db, now=now):
-        if preferences.enabled_for(db, user_id):
-            aggregates.queue(db, user_id, origin="system")
-            queued["aggregate"] += 1
+    queued = {"aggregate": aggregates.queue_due(db, now=now), "daily": 0, "delivered": 0}
+    if not config.enabled(db):
+        return queued
     queued["delivered"] = notify.deliver_due(db, now=now)
     if handler_for("daily") is None:
         return queued

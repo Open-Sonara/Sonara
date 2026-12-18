@@ -16,7 +16,7 @@ from sonara.db.migrations import alembic_config, upgrade_to_head
 from sonara.db.session import get_engine
 
 pytestmark = pytest.mark.integration
-BEFORE = "0103"
+BEFORE = "0104"
 TABLES = (
     "server_metric_days",
     "storage_category_days",

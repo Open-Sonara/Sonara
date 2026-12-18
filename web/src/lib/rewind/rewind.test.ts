@@ -4,6 +4,7 @@ import {
   accuracyText,
   answerSummary,
   artworkSrc,
+  beforeWords,
   CHALLENGE_DIFFICULTIES,
   challengeLink,
   changeText,
@@ -14,9 +15,13 @@ import {
   monthKey,
   nextQuestion,
   parsePeriodKey,
+  parseScopeKey,
   periodTitle,
+  plural,
   quarterKey,
   quizPeriodOptions,
+  reportTitle,
+  rewindHref,
   rewindPreferences,
   sharePercent,
   slideTitle,
@@ -162,6 +167,39 @@ describe("weeks", () => {
     expect(new Set(values).size).toBe(values.length);
     expect(options.find((o) => o.value === "2025-W21")?.label).toBe("Week 21, 2025 (May 19 – 25)");
     expect(options[1].label).toBe("This week (Week 48, 2026)");
+  });
+});
+
+describe("Rewinds of one artist or genre (Phase 43)", () => {
+  const id = "0192f0c4-1111-7222-8333-444455556666";
+  const scope = { kind: "artist" as const, id, name: "Nova Lines", artwork_id: "art-9" };
+
+  it("are named in the address and the title", () => {
+    expect(rewindHref("2026")).toBe("/rewind/2026");
+    expect(rewindHref("2026", scope)).toBe(`/rewind/2026?about=artist:${id}`);
+    expect(parseScopeKey(`artist:${id}`)).toEqual({ kind: "artist", id });
+    expect(parseScopeKey(`genre:${id}`)).toEqual({ kind: "genre", id });
+    for (const bad of [null, "", "artist", `album:${id}`, "artist:../x", `artist:${id}&x=1`]) expect(parseScopeKey(bad)).toBeNull();
+    expect(reportTitle("2026-11", scope)).toBe("Nova Lines, November 2026");
+    expect(reportTitle("2026-11", null)).toBe("November 2026");
+  });
+
+  it("have their own share card and file name", () => {
+    const c = composeShare(report({ scope }), { periodTitle: "2026", displayName: null });
+    expect(c.owner).toBe("My year with Nova Lines");
+    expect(c.artworkUrl).toBe("/api/v1/artwork/art-9?size=512");
+    expect(c.footer).toContain(plural(report().totals.tracks, "track"));
+    expect(c.footer).not.toContain("artist");
+    expect(composeShare(report({ kind: "lifetime", scope: { ...scope, kind: "genre", name: "Folk" } }), { periodTitle: "All time", displayName: "Zoey" }).owner).toBe("Zoey’s time with Folk");
+    expect(shareFileName("2026", "story", "Beyoncé & Jay/Z")).toBe("sonara-rewind-2026-beyonce-jay-z-story.png");
+    expect(shareFileName("2026", "story", "日本")).toBe("sonara-rewind-2026-story.png");
+  });
+
+  it("say what changes are measured against", () => {
+    const running = { compared_with: { first_day: "2025-01-01", last_day: "2025-06-15", same_part: true } };
+    expect(changeText(30, 20, beforeWords(running))).toBe("+50% on the same part of the period before");
+    expect(changeText(30, 20, beforeWords({ compared_with: null }))).toBe("+50% on the period before");
+    expect(changeText(30, 0, beforeWords(running))).toBeNull();
   });
 });
 

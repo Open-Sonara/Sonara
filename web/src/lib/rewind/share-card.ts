@@ -33,8 +33,12 @@ function card<T extends RewindCard["type"]>(report: Pick<RewindReport, "cards">,
   return report.cards.find((c) => c.type === type) as Extract<RewindCard, { type: T }> | undefined;
 }
 
-function ownerText(kind: RewindKind, name: string | null): string {
+function ownerText(kind: RewindKind, name: string | null, about: string | null): string {
   const who = name ? `${name}’s` : "My";
+  if (about) {
+    const span = { year: "year", month: "month", quarter: "quarter", week: "week" }[kind as string];
+    return span ? `${who} ${span} with ${about}` : kind === "lifetime" ? `${who} time with ${about}` : `${who} music`;
+  }
   switch (kind) {
     case "year":
       return `${who} year in music`;
@@ -51,8 +55,10 @@ function ownerText(kind: RewindKind, name: string | null): string {
   }
 }
 
-export function composeShare(report: Pick<RewindReport, "kind" | "cards" | "totals" | "personality">, opts: { periodTitle: string; displayName?: string | null }): ShareContent {
+export function composeShare(report: Pick<RewindReport, "kind" | "cards" | "totals" | "personality" | "scope">, opts: { periodTitle: string; displayName?: string | null }): ShareContent {
   const name = opts.displayName?.trim() || null;
+  const scope = report.scope ?? null;
+  const ofArtist = scope?.kind === "artist";
   const listening = card(report, "listening_time");
   const minutes = listening ? listening.minutes : Math.floor(report.totals.listening_ms / 60_000);
   const topTrack = card(report, "top_track");
@@ -60,17 +66,17 @@ export function composeShare(report: Pick<RewindReport, "kind" | "cards" | "tota
   const topAlbum = card(report, "top_album");
   const streak = card(report, "longest_streak");
   const tracks = topTrack ? [{ track: topTrack.track, plays: topTrack.plays }, ...topTrack.runners_up] : [];
-  const art = topAlbum?.album.artwork_id ?? topTrack?.track?.artwork_id ?? topArtist?.artist.artwork_id ?? null;
+  const art = (ofArtist ? scope.artwork_id : null) ?? topAlbum?.album.artwork_id ?? topTrack?.track?.artwork_id ?? topArtist?.artist.artwork_id ?? null;
   const footer = [
     plural(report.totals.plays, "play"),
-    plural(report.totals.artists, "artist"),
+    ofArtist ? plural(report.totals.tracks, "track") : plural(report.totals.artists, "artist"),
     report.personality ? report.personality.name : streak ? `${streak.days}-day streak` : null,
   ].filter((p): p is string => Boolean(p));
   return {
     wordmark: "Sonara",
     eyebrow: "Rewind",
     title: opts.periodTitle,
-    owner: ownerText(report.kind, name),
+    owner: ownerText(report.kind, name, scope?.name ?? null),
     headline: { value: minutes.toLocaleString("en-US"), label: minutes === 1 ? "minute listened" : "minutes listened" },
     topArtist: topArtist?.artist.name ?? null,
     listTitle: "Top tracks",
@@ -88,8 +94,15 @@ export function shareStrings(c: ShareContent): string[] {
   return [c.wordmark, c.eyebrow, c.title, c.owner, c.headline.value, c.headline.label, ...(c.topArtist ? ["Top artist", c.topArtist] : []), ...(c.list.length ? [c.listTitle, ...c.list] : []), c.footer].filter(Boolean);
 }
 
-export function shareFileName(periodKey: string, format: ShareFormat): string {
-  return `sonara-rewind-${periodKey.replace("..", "-to-").replace(/[^0-9a-z-]/gi, "")}-${format}.png`;
+export function shareFileName(periodKey: string, format: ShareFormat, about?: string | null): string {
+  const name = (about ?? "")
+    .normalize("NFD")
+    .toLowerCase()
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^0-9a-z]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return `sonara-rewind-${periodKey.replace("..", "-to-").replace(/[^0-9a-z-]/gi, "")}${name ? `-${name}` : ""}-${format}.png`;
 }
 
 // --- drawing ------------------------------------------------------------------------------------------------------

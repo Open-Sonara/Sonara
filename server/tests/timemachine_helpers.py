@@ -9,7 +9,8 @@
 * ``Play`` + ``seed_events(db, user, plays)``: listening events in bulk: native or imported (``source``: a
   ``MigrationSource``, its id, or ``"imported"`` for a source that's gone), ``precision`` ``second``/``minute``/
   ``day`` (day precision stores midnight UTC of the date, as the importers do), ``played_ms=None`` for an unknown
-  duration, unmatched plays with snapshots (``title``/``artist``/``album``) and/or an external recording. Commits.
+  duration, unmatched plays with snapshots (``title``/``artist``/``album``) and/or an external recording, and what a
+  play says about itself (device, client, context, ``event_id``/``continued_by``…). Commits.
 * ``seed_aggregate(db, user, source, plays=…, track=…, title=…, artist=…, first_played=…, last_played=…)``: an
   imported total (``imported_play_statistics``). Commits.
 * ``rebuild_now(db, user, now=None)``: build the person's rollups in this session (``aggregates.rebuild_now``).
@@ -37,6 +38,8 @@ from sonara.models import (
     ExternalRecording,
     ImportedPlayStatistic,
     ListeningEvent,
+    ListeningHour,
+    ListeningSession,
     MigrationSource,
     TimeMachineDay,
     TimeMachineDirty,
@@ -199,6 +202,19 @@ class Play:
     album: str | None = None
     external: ExternalRecording | uuid.UUID | None = None
     device_label: str | None = None
+    # what a play says about itself since 1.15 (migration 0102)
+    device_id: uuid.UUID | None = None
+    client: str | None = None
+    context_type: str | None = None
+    source_kind: str | None = None
+    delivered: dict[str, Any] | None = None
+    wall_ms: int | None = None
+    covered_ms: int | None = None
+    start_position_ms: int | None = None
+    detail: dict[str, Any] | None = None
+    event_id: str | None = None  # client_event_id (made up when not given)
+    continued_by: str | None = None  # the event_id it went on as
+    duration_ms: int | None = None  # the track's length as the event knows it (default: 200 s with a track)
 
 
 def _instant(at: datetime | date, precision: str) -> datetime:
@@ -231,16 +247,21 @@ def seed_events(db: Session, user: User, plays: Iterable[Play]) -> list[uuid.UUI
         played = p.played_ms
         row_id = uuid.uuid4()
         rows.append({
-            "id": row_id, "user_id": user.id, "track_id": track_id, "client_event_id": f"tm-{row_id.hex}-{n}",
+            "id": row_id, "user_id": user.id, "track_id": track_id,
+            "client_event_id": p.event_id or f"tm-{row_id.hex}-{n}",
             "started_at": started,
             "ended_at": started + timedelta(milliseconds=played) if played is not None and precision != "day" else None,
-            "played_ms": played if played is not None else 0, "duration_ms": 200_000 if track_id else None,
+            "played_ms": played if played is not None else 0,
+            "duration_ms": p.duration_ms or (200_000 if track_id else None),
             "counted": p.counted, "completed": p.completed if p.completed is not None else (p.counted and not p.skipped),
             "skipped": p.skipped, "origin": origin, "migration_source_id": source_id,
             "time_precision": None if origin is None and precision == "second" else precision,
             "duration_source": ("unknown" if played is None else "source") if origin else None,
             "device_label": p.device_label, "title_snapshot": p.title, "artist_snapshot": p.artist,
-            "album_snapshot": p.album, "external_recording_id": ext_id,
+            "album_snapshot": p.album, "external_recording_id": ext_id, "device_id": p.device_id, "client": p.client,
+            "context_type": p.context_type, "source_kind": p.source_kind, "delivered": p.delivered,
+            "wall_ms": p.wall_ms, "covered_ms": p.covered_ms, "continued_by": p.continued_by,
+            "start_position_ms": p.start_position_ms, "detail": p.detail,
         })  # fmt: skip
     for start in range(0, len(rows), 1000):
         db.execute(insert(ListeningEvent), rows[start : start + 1000])
@@ -279,7 +300,14 @@ def rebuild_now(db: Session, user: User, *, now: datetime | None = None) -> dict
 
 def forget_rollups(db: Session, user: User) -> None:
     """Drop the person's rollups, dirty months and state: reads go raw (and the next ``scope`` starts over)."""
-    for model in (TimeMachineDay, TimeMachineMonth, TimeMachineDirty, TimeMachineState):
+    for model in (
+        TimeMachineDay,
+        TimeMachineMonth,
+        ListeningHour,
+        ListeningSession,
+        TimeMachineDirty,
+        TimeMachineState,
+    ):
         db.execute(delete(model).where(model.user_id == user.id))
     db.commit()
 

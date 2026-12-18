@@ -13,7 +13,8 @@ Long periods (:data:`INLINE_DAYS`, :data:`INLINE_PLAYS`) run as a ``rewind`` job
 ``label``). Saved reports are never stored, finalized or listed by Rewind itself (its archive, ``finalize_due`` and
 stored periods only know week, month, quarter and year keys), are never overwritten unless the person confirms
 replacing one (``replace_id`` + ``confirm_replace``), and are marked stale like Rewind's when imported history changes
-their days. Shares use subject ``rewind`` (a saved report, redacted).
+their days. When listening they were counted from is deleted, their numbers go and they're counted again from what is
+left when next opened (long periods in a job: ``recounting`` until it has run). Shares use subject ``rewind`` (a saved report, redacted).
 """
 
 from __future__ import annotations
@@ -141,7 +142,7 @@ def _present(user: User, data: dict[str, Any], **extra: Any) -> dict[str, Any]:
 
 
 _PRESENTATION = ("hidden_cards", "personality_hidden", "generated_at", "saved", "id", "label", "finalized", "stale",
-                 "stale_at", "created_at")  # fmt: skip
+                 "stale_at", "created_at", "recounting", "counted_before")  # fmt: skip
 
 
 def _stored_form(report: dict[str, Any]) -> dict[str, Any]:
@@ -287,6 +288,13 @@ def _job_handler(ctx: jobs.JobContext) -> dict[str, Any]:
 
     db, user = ctx.db, ctx.user
     params = ctx.params
+    save_params = params.get("save")
+    if isinstance(save_params, dict) and save_params.get("rebuild"):
+        row = _own_saved(db, user, uuid.UUID(str(save_params["rebuild"])))
+        ctx.step("building")
+        if _awaits_counting(row):
+            _recount(db, user, row, _saved_period(row))
+        return {"report_id": str(row.id), "saved": True, "available": bool(row.data.get("available"))}
     period = periods.resolve(db, history.scope(db, user), str(params["spec"]))
     wanted = (str(params.get("start_day")), str(params.get("end_day")))
     if (period.start_day.isoformat(), period.end_day.isoformat()) != wanted:
@@ -296,7 +304,6 @@ def _job_handler(ctx: jobs.JobContext) -> dict[str, Any]:
                         subject_id=period.subject_id)  # fmt: skip
     ctx.step("building")
     data = _build(db, user, period)
-    save_params = params.get("save")
     if isinstance(save_params, dict):
         replace = save_params.get("replace_id")
         row = _store(db, user, period, _label(save_params.get("label"), period), data,
@@ -313,15 +320,55 @@ jobs.register("rewind", _job_handler)
 # --- reading saved reports ------------------------------------------------------------------------------------------
 
 
+def _awaits_counting(row: RewindReport) -> bool:
+    """History this report was counted from was deleted since (``rewind.report.history_deleted``): its numbers are gone
+    and it's counted again when it's opened."""
+    return bool((row.data or {}).get("rebuild"))
+
+
+def _saved_period(row: RewindReport) -> Period:
+    """The period a saved report is of, as it was named then."""
+    named = (row.data or {}).get("historical", {}).get("period") or {}
+    subject = named.get("subject_id")
+    return Period(spec=str(named.get("spec") or f"{row.first_day}..{row.last_day}"), kind=str(named.get("kind") or "range"),
+                  start_day=row.first_day, end_day=row.last_day, label=str(named.get("label") or row.label or ""),
+                  precision=str(named.get("precision") or "range"),
+                  subject_id=uuid.UUID(subject) if subject else None)  # fmt: skip
+
+
+def _count_again(db: Session, user: User, row: RewindReport) -> bool:
+    """Counts a report again after a deletion, now or (a long period) in a job; False while that job has to run."""
+    period = _saved_period(row)
+    if _large(db, user, period):
+        _job(db, user, period, {"rebuild": str(row.id)})
+        return False
+    _recount(db, user, row, period)
+    return True
+
+
+def _recount(db: Session, user: User, row: RewindReport, period: Period) -> None:
+    title_then = ((row.data or {}).get("historical") or {}).get("title")
+    data = _build(db, user, period)
+    if title_then:
+        data["historical"]["title"] = title_then
+    row.data, row.tz, row.generated_at, row.stale_at = data, data["historical"]["tz"], utcnow(), None
+    db.flush()
+
+
 def _headline(row: RewindReport) -> dict[str, Any]:
+    from sonara.services.rewind import report
+
     data = row.data or {}
+    waiting = _awaits_counting(row)
     totals = data.get("totals") or {}
     historical = data.get("historical") or {}
     return {"id": str(row.id), "label": row.label, "title": historical.get("title"),
             "period": historical.get("period"), "first_day": row.first_day.isoformat(),
             "last_day": row.last_day.isoformat(), "tz": row.tz, "available": bool(data.get("available")),
-            "plays": int(totals.get("plays") or 0), "minutes": int(totals.get("listening_ms") or 0) // 60_000,
-            "artists": int(totals.get("artists") or 0), "generated_at": utc_iso(row.generated_at),
+            "plays": None if waiting else int(totals.get("plays") or 0),
+            "minutes": None if waiting else int(totals.get("listening_ms") or 0) // 60_000,
+            "artists": None if waiting else int(totals.get("artists") or 0), "recounting": waiting,
+            "counted_before": report.counted_before(data), "generated_at": utc_iso(row.generated_at),
             "created_at": utc_iso(row.created_at), "stale": row.stale_at is not None,
             "stale_at": utc_iso(row.stale_at)}  # fmt: skip
 
@@ -342,10 +389,18 @@ def list_saved(db: Session, user: User, *, limit: int = 50, offset: int = 0) -> 
 
 def get(db: Session, user: User, report_id: uuid.UUID) -> dict[str, Any]:
     """A saved report as the person sees it (their current card choices apply)."""
+    from sonara.services.rewind import report
+
     row = _own_saved(db, user, report_id)
-    return _present(user, dict(row.data or {}), id=str(row.id), label=row.label, saved=True, finalized=True,
+    waiting = _awaits_counting(row) and not _count_again(db, user, row)
+    data = dict(row.data or {})
+    if waiting:
+        data = {"version": report.REPORT_VERSION, "kind": "custom", "available": False, "cards": [], "totals": {},
+                "personality": None, "historical": data.get("historical") or {}}  # fmt: skip
+    return _present(user, data, id=str(row.id), label=row.label, saved=True, finalized=True, recounting=waiting,
                     generated_at=utc_iso(row.generated_at), created_at=utc_iso(row.created_at),
-                    stale=row.stale_at is not None, stale_at=utc_iso(row.stale_at))  # fmt: skip
+                    stale=row.stale_at is not None, stale_at=utc_iso(row.stale_at),
+                    counted_before=report.counted_before(data))  # fmt: skip
 
 
 def delete(db: Session, user: User, report_id: uuid.UUID) -> None:

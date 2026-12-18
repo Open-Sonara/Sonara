@@ -113,8 +113,16 @@ export function ReportView({ report }: { report: HistoricalReport }) {
           Imported listening history changed some of this period’s days after this report was saved, so it may not include all of it. Generate it again to see the difference.
         </p>
       )}
+      {report.counted_before && !report.stale && (
+        <p className="flex items-start gap-2 rounded-xl border bg-card p-3 text-sm" role="status" data-testid="timemachine-rewind-counted-before">
+          <History className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          Counted before Sonara {report.counted_before}, which counts some things differently. Generate it again to see the difference.
+        </p>
+      )}
       <CoverageNote coverage={h?.coverage} variant="expanded" label={h?.period.label} />
-      {!report.available ? (
+      {report.recounting ? (
+        <EmptyState icon={ListMusic} title="Being counted again" description="You deleted listening this Rewind was counted from. It’s counted again from what’s left; look back in a few minutes." />
+      ) : !report.available ? (
         <EmptyState icon={ListMusic} title="Not enough listening in this period" description="A Rewind needs at least five plays in the period, as far as Sonara knows." />
       ) : (
         <>

@@ -3,10 +3,9 @@
 import { ChevronLeft, ChevronRight, LayoutGrid, Pause, Play, Rows3 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type TouchEvent } from "react";
 import { Button } from "@/components/ui/button";
-import type { RewindReport } from "@/lib/api/types";
 import { slideTitle, type StorySlide } from "@/lib/rewind/rewind";
 import { cn } from "@/lib/utils";
-import { SlideContent } from "./cards";
+import { type CardReport, SlideContent } from "./cards";
 
 const AUTOPLAY_MS = 7_000;
 
@@ -15,7 +14,7 @@ const AUTOPLAY_MS = 7_000;
  * Nothing moves on its own unless the listener presses Play (and Pause stops it); animations follow
  * `prefers-reduced-motion`. "See all cards" shows the whole story as a list.
  */
-export function Story({ slides, report, title }: { slides: StorySlide[]; report: Pick<RewindReport, "kind">; title: string }) {
+export function Story({ slides, report, title }: { slides: StorySlide[]; report: CardReport; title: string }) {
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [playing, setPlaying] = useState(false);

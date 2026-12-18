@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.models import Composition, RecordingRelationship, User
-from sonara.services.timemachine import compare, eras, history, memories, mixes, periods, rewind
+from sonara.services.timemachine import aggregates, compare, eras, history, memories, mixes, periods, rewind
 from tests.helpers import ApiClient, complete_setup, login
 from tests.timemachine_helpers import PASSWORD, Play, make_track, make_user, rebuild_now, seed_events
 
@@ -195,6 +195,9 @@ def test_a_song_none_of_whose_recordings_the_recipient_sees_is_hidden(
         db.add(RecordingRelationship(track_id=track.id, kind="recording_of", composition_id=work.id,
                                      status="confirmed"))  # fmt: skip
     seed_events(db, owner, [Play(at(2019, 9, 20) + timedelta(minutes=5 * n), live) for n in range(3)])
+    aggregates.invalidate_at(
+        db, owner.id, [at(2019, 9, 20)], queue_job=False
+    )  # that month was counted already
     db.commit()
     rebuild_now(db, owner)
     report = rewind.save(db, owner, periods.resolve(db, history.scope(db, owner), "year:2019"), "Loud songs")
