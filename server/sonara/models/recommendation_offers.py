@@ -27,7 +27,8 @@ def _user() -> Mapped[uuid.UUID]:
 
 
 def _providers(*, primary_key: bool = False) -> Mapped[list[str]]:
-    return mapped_column(ARRAY(String(64)), nullable=False, primary_key=primary_key,
+    # (a list can't be part of an object's identity, a tuple can)
+    return mapped_column(ARRAY(String(64), as_tuple=primary_key), nullable=False, primary_key=primary_key,
                          server_default=text("'{}'::character varying[]"))  # fmt: skip
 
 

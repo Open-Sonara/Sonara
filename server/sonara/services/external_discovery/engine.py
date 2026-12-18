@@ -772,6 +772,7 @@ def generate(db: Session, user: User) -> dict[str, int]:
             user_id=user.id, recording_id=c.recording_id, section="discovery_mix", score=c.score, reasons=c.reasons,
             providers=c.providers, status=c.status)  # fmt: skip
     per_section: dict[str, int] = defaultdict(int)
+    offered: list[DiscoveryCandidate] = []
     for c in sorted(best.values(), key=lambda c: -c.score):
         limit = 30 if c.section != "because" else 12
         bucket = c.section + ":" + (c.seed or "")
@@ -779,7 +780,9 @@ def generate(db: Session, user: User) -> dict[str, int]:
             continue
         per_section[bucket] += 1
         db.add(c)
+        offered.append(c)
     db.flush()
+    _remember(db, user, offered)
     from sonara.core.redis import get_redis
 
     try:
@@ -790,6 +793,16 @@ def generate(db: Session, user: User) -> dict[str, int]:
                                                        "seconds": round(time.monotonic() - started, 1)})  # fmt: skip
     return {"candidates": sum(per_section.values()), "sources": len(sources),
             "errors": sum(len(s.errors) for s in sources)}  # fmt: skip
+
+
+def _remember(db: Session, user: User, offered: list[DiscoveryCandidate]) -> None:
+    """What was recommended, for Insights (Phase 43; never fails): by the section it is in and where it came from."""
+    from sonara.services.insights.discovery import offers
+
+    offers.record(db, user, "discover", [
+        offers.Offer(f"x:{c.recording_id}", c.section, f"{c.section}:{c.seed}" if c.section in SEEDED and c.seed else c.section,
+                     tuple(c.providers)) for c in offered if c.status == "new"
+    ])  # fmt: skip
 
 
 def config(db: Session) -> Any:

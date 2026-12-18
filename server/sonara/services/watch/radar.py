@@ -242,6 +242,7 @@ def _create(
     playlist, sp = smart.create(db, user, name=NAME, description=generated.RADAR_DESCRIPTION, folder_id=None,
                                 visibility="private", config=config, generator=RADAR,
                                 refresh_hours=period(db, prefs))  # fmt: skip
+    _remember_entries(db, user, playlist)
     events.publish(db, [user.id], "watch.radar_updated", {"playlist_id": playlist.id, "generator": RADAR})
     return sp
 
@@ -257,7 +258,26 @@ def rebuild(db: Session, user: User, sp: SmartPlaylist, prefs: preferences.Watch
     if playlist is None:
         return
     smart.refresh(db, playlist, sp)
+    _remember_entries(db, user, playlist)
     events.publish(db, [user.id], "watch.radar_updated", {"playlist_id": playlist.id, "generator": RADAR})
+
+
+def _remember_entries(db: Session, user: User, playlist: Playlist) -> None:
+    """What Release Radar recommends, for Insights (Phase 43; never fails)."""
+    from sonara.services.insights.discovery import offers
+
+    found = db.scalars(select(PlaylistEntry.track_id).where(PlaylistEntry.playlist_id == playlist.id,
+                                                            PlaylistEntry.track_id.isnot(None))).all()  # fmt: skip
+    offers.record(db, user, "watch", [offers.Offer(f"t:{t}", "release_radar", "radar") for t in found])
+
+
+def _remember_suggestions(db: Session, user: User, suggestions: list[dict[str, Any]]) -> None:
+    """The recordings shown beside it that aren't in the library (releases have no recording yet)."""
+    from sonara.services.insights.discovery import offers
+
+    found = [s["external_recording_id"] for s in suggestions if s["kind"] == "recording"]
+    offers.record(db, user, "watch", [offers.Offer(f"x:{i}", "release_radar_outside", "radar-suggestions")
+                                      for i in found])  # fmt: skip
 
 
 def ensure(
@@ -533,10 +553,12 @@ def get(db: Session, user: User) -> RadarView:
         )
     hours = sp.refresh_hours or period(db, prefs)
     sig = signals(db, user.id, prefs.personalization)
+    suggestions = _suggestions(db, user, prefs) if prefs.radar.include_suggestions else []
+    _remember_suggestions(db, user, suggestions)
     return RadarView(enabled=True, playlist_id=sp.playlist_id, refreshed_at=sp.refreshed_at,
                      next_refresh_at=sp.refreshed_at + timedelta(hours=hours) if sp.refreshed_at else None,
                      entries=_entries(db, user, sp, prefs, sig),
-                     suggestions=_suggestions(db, user, prefs) if prefs.radar.include_suggestions else [],
+                     suggestions=suggestions,
                      settings=settings, reasons=_summary(prefs, sig))  # fmt: skip
 
 

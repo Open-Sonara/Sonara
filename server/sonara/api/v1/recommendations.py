@@ -168,6 +168,13 @@ def _exclude(raw: list[uuid.UUID] | None) -> set[uuid.UUID]:
     return set(raw or [])
 
 
+def _offered(db: DB, user: User, surface: str, algorithm: str, found: list[str], name: str) -> None:
+    """What was recommended, for Insights (Phase 43; never fails)."""
+    from sonara.services.insights.discovery import offers
+
+    offers.record(db, user, surface, [offers.Offer(key, algorithm, name) for key in found])
+
+
 @router.get("/radio/track/{track_id}", response_model=RadioOut)
 def track_radio(
     track_id: uuid.UUID,
@@ -175,9 +182,13 @@ def track_radio(
     user: Listener,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     exclude: Annotated[list[uuid.UUID] | None, Query(max_length=500)] = None,
+    purpose: Literal["radio", "autoplay"] = "radio",
 ) -> RadioOut:
-    """A queue of tracks like this one. Pass what was already queued as ``exclude`` to continue it."""
+    """A queue of tracks like this one. Pass what was already queued as ``exclude`` to continue it. ``purpose``:
+    ``autoplay`` when it goes on after the last song of a queue (Insights tells the two apart)."""
     ids = recommend.track_radio(db, user, track_id, limit=limit, exclude=_exclude(exclude))
+    _offered(db, user, purpose, "autoplay" if purpose == "autoplay" else "track_radio",
+             [f"t:{i}" for i in ids if i != track_id], f"track:{track_id}")  # fmt: skip
     return RadioOut(tracks=_tracks(db, user, ids))
 
 
@@ -190,18 +201,20 @@ def artist_radio(
     exclude: Annotated[list[uuid.UUID] | None, Query(max_length=500)] = None,
 ) -> RadioOut:
     ids = recommend.artist_radio(db, user, artist_id, limit=limit, exclude=_exclude(exclude))
+    _offered(db, user, "radio", "artist_radio", [f"t:{i}" for i in ids], f"artist:{artist_id}")
     return RadioOut(tracks=_tracks(db, user, ids))
 
 
 @router.get("/artists/{artist_id}/related", response_model=Items[RelatedArtistOut])
 def related(
-    artist_id: uuid.UUID, db: DB, _: Annotated[User, Depends(require("library.view"))],
+    artist_id: uuid.UUID, db: DB, user: Annotated[User, Depends(require("library.view"))],
     limit: Annotated[int, Query(ge=1, le=50)] = 12,
 ) -> Items[RelatedArtistOut]:  # fmt: skip
     from sonara.services.library import browse
 
     found = recommend.related_artists(db, artist_id, limit=limit)
     artists = {a.id: a for a in db.scalars(select(Artist).where(Artist.id.in_([a for a, _, _ in found])))}
+    _offered(db, user, "related", "related_artists", [f"a:{a}" for a in artists], f"artist:{artist_id}")
     art = browse.artist_artwork_ids(
         db, artists
     )  # the picture their pages show (an album cover when they have none)

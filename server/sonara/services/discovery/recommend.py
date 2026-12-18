@@ -400,9 +400,18 @@ def collections(
             data = json.loads(cached)
             return bool(data["cold"]), [Mix(**m) for m in data["mixes"]]
     cold, mixes = generate(db, user, tz_offset_minutes=tz_offset_minutes)
+    _remember(db, user, mixes)
     with contextlib.suppress(Exception):  # Redis down: serve uncached
         redis.set(key, json.dumps({"cold": cold, "mixes": [asdict(m) for m in mixes]}), ex=CACHE_TTL)
     return cold, mixes
+
+
+def _remember(db: Session, user: User, mixes: list[Mix]) -> None:
+    """What was recommended, for Insights (Phase 43; never fails)."""
+    from sonara.services.insights.discovery import algorithms, offers
+
+    offers.record(db, user, "mix", [offers.Offer(f"t:{track}", algorithms.key(mix.kind), mix.id)
+                                    for mix in mixes for track in mix.track_ids])  # fmt: skip
 
 
 def hide(db: Session, user: User, entity_type: str, entity_id: uuid.UUID) -> None:
