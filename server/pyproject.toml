@@ -34,6 +34,7 @@ dependencies = [
     "boto3>=1.40",
     "ijson>=3.3",
     "pyrage>=1.4,<2",
+    "fpdf2>=2.9,<3",
 ]
 
 [project.scripts]
@@ -51,6 +52,7 @@ dev = [
     "types-defusedxml>=0.7.0.20260504",
     "types-pyyaml>=6.0",
     "moto[server]>=5.1",
+    "pypdf>=7",
 ]
 
 [build-system]
@@ -85,7 +87,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["celery.*", "kombu.*", "fakeredis.*", "yt_dlp.*", "deno.*", "croniter.*", "boto3.*", "botocore.*", "moto.*", "pyrage.*"]
+module = ["celery.*", "kombu.*", "fakeredis.*", "yt_dlp.*", "deno.*", "croniter.*", "boto3.*", "botocore.*", "moto.*", "pyrage.*", "fontTools.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

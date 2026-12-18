@@ -52,6 +52,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara import __version__
+from sonara.core.csv import csv_lines, plain_cell
 from sonara.core.errors import Forbidden, SonaraError, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import (
@@ -427,15 +428,12 @@ CSV_COLUMNS = ("title", "artist", "album", "duration_ms", "isrc", "musicbrainz_r
 def export_csv(db: Session, user: User, collection: Collection) -> str:
     """The requirements as CSV (one row each), for editing by hand; the columns read back as a playlist file."""
     file = export(db, user, collection, public=True)
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(CSV_COLUMNS)
-    for r in file["requirements"]:
-        writer.writerow([r.get("title") or "", r.get("artist") or "", r.get("release") or "", r.get("length_ms") or "",
-                         r.get("isrc") or "", r.get("musicbrainz_recording_id") or "", r.get("disc_number") or "",
-                         r.get("position") or "", r["kind"], r["state"], r.get("exclusion_reason") or "",
-                         ";".join(f"{k}:{v}" for k, v in sorted((r.get("provider_ids") or {}).items()))])  # fmt: skip
-    return buffer.getvalue()
+    rows = ([r.get("title"), r.get("artist"), r.get("release"), r.get("length_ms") or None, r.get("isrc"),
+             r.get("musicbrainz_recording_id"), r.get("disc_number") or None, r.get("position") or None, r["kind"],
+             r["state"], r.get("exclusion_reason"),
+             ";".join(f"{k}:{v}" for k, v in sorted((r.get("provider_ids") or {}).items()))]
+            for r in file["requirements"])  # fmt: skip
+    return "".join(csv_lines(CSV_COLUMNS, rows))
 
 
 @jobs.handler("export")
@@ -853,7 +851,7 @@ def _own_csv(text: str) -> list[dict[str, Any]] | None:
         return None
     out = []
     for row in reader:
-        row = {k.strip().lower(): (v or "").strip() for k, v in row.items() if k}
+        row = {k.strip().lower(): plain_cell((v or "").strip()).strip() for k, v in row.items() if k}
         if not row.get("title"):
             continue
         providers = dict(p.split(":", 1) for p in row.get("provider_ids", "").split(";") if ":" in p)

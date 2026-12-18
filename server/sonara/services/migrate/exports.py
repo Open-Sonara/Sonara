@@ -23,7 +23,6 @@ identifiers (``urn:isrc:``, MusicBrainz recording URLs) and carries a location o
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import io
 import json
@@ -45,6 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
+from sonara.core.csv import csv_line, safe_cell
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.paths import safe_join
 from sonara.core.timeutil import utcnow
@@ -91,7 +91,6 @@ FORMAT_CATEGORIES: dict[str, tuple[str, ...]] = {
 ORDER = ("library", "tags", "playlists", "smart_playlists", "favorites", "ratings", "follows", "play_counts", "history",
          "collections", "monitoring", "quality_profiles", "automation", "lyrics", "relationships", "music_videos",
          "preferences", "settings", "media")  # fmt: skip
-_FORMULA = ("=", "+", "-", "@", "\t", "\r")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LINE_BREAKS = re.compile("[\r\n\u2028\u2029]+")
 
@@ -345,17 +344,8 @@ def _one_line(value: Any) -> str:
 
 
 def cell(value: Any) -> str:
-    """A CSV cell that a spreadsheet won't run as a formula."""
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, list):
-        value = ", ".join(str(v) for v in value)
-    if hasattr(value, "isoformat"):
-        value = value.isoformat()
-    text = _CONTROL.sub("", str(value))
-    return "'" + text if text.startswith(_FORMULA) else text
+    """A protected CSV cell (:func:`sonara.core.csv.safe_cell`); several names become one text."""
+    return safe_cell(", ".join(str(v) for v in value) if isinstance(value, list) else value)
 
 
 def _xml(value: Any) -> str:
@@ -706,11 +696,10 @@ def write_export(
                     target = archive if not single else None
                     name = f"{category.replace('_', '-')}.csv" if target is not None else writing.part.name
                     with _text_member(target, name, writing.folder) as text:
-                        out_csv = csv.writer(text)
-                        out_csv.writerow(columns)
+                        text.write(csv_line(columns))
                         n = 0
                         for row in csv_rows(reader, category, user, scope):
-                            out_csv.writerow([cell(row.get(c)) for c in columns])
+                            text.write(csv_line(cell(row.get(c)) for c in columns))
                             n += 1
                             checker.tick()
                     counts[category] = n

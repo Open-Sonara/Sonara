@@ -34,8 +34,10 @@ Sonara is licensed **AGPL-3.0-or-later**. All dependencies must be compatible. T
 | boto3 (+ botocore, s3transfer) | Sonara Storage: Amazon S3 and S3-compatible providers (R2, B2, Wasabi, MinIO, Garage, Google Cloud Storage's XML API) | Apache-2.0 | 31 |
 | ijson | Sonara Migration: streaming large JSON exports (Spotify, Apple, Google Takeout, ListenBrainz) item by item instead of loading them whole | BSD-3-Clause | 38 |
 | pyrage (bundles the Rust `age` crate, MIT / Apache-2.0) | Sonara Vault: age encryption of backups (X25519 recipients, scrypt recovery passphrases), streamed; the files it writes are readable by the reference `age` tool | MIT | 40 |
+| fpdf2 (brings fonttools, MIT) | Sonara Insights: PDF files of reports, and the direction of right-to-left text in pictures; fonttools reads the fonts in `<data>/fonts` and takes the letters a PDF uses out of them | LGPL-3.0-only | 43 |
+| Geist (the files `Geist-Regular.ttf` and `Geist-SemiBold.ttf` in `server/sonara/assets/fonts`, with their license) | The font of pictures and PDF files made on the server | SIL OFL 1.1 | 42, 43 |
 
-Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0), moto[server] (Apache-2.0; a local S3 server for the storage tests, nothing contacts AWS).
+Development only: pytest (MIT), pytest-cov (MIT), fakeredis (BSD-3-Clause), ruff (MIT), mypy (MIT), types-defusedxml (Apache-2.0), types-PyYAML (Apache-2.0), moto[server] (Apache-2.0; a local S3 server for the storage tests, nothing contacts AWS), pypdf (BSD-3-Clause; reads back the PDF files the tests make).
 
 ## Web (TypeScript)
 

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from csv import reader as csv_reader
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -229,6 +230,18 @@ def test_storage_report_files(
         "location,location_id,day,stored_bytes"
     )
     assert location["name"] in csv.text
+    # a name that looks like a formula stays text in a spreadsheet, and numbers stay numbers
+    formula = '=HYPERLINK("http://evil.example","x")'
+    db.execute(
+        update(StorageLocation).where(StorageLocation.id == uuid.UUID(location["id"])).values(name=formula)
+    )
+    db.commit()
+    named = admin.post(f"{API}/reports").json()
+    rows = list(csv_reader(admin.get(named["csv_url"]).text.splitlines()))
+    priced = [dict(zip(rows[0], r, strict=True)) for r in rows[1:] if r[1] == location["id"]]
+    assert {r["location"] for r in priced} == {f"'{formula}"} and str(GB) in {
+        r["stored_bytes"] for r in priced
+    }
     # the files are where the contract says
     folder = costs.reports_dir()
     assert (folder / f"{made['id']}.json").is_file() and (folder / f"{made['id']}.csv").is_file()

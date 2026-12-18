@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import uuid
 from collections.abc import Sequence
@@ -14,6 +12,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
+from sonara.core.csv import csv_lines
 from sonara.core.errors import BadRequest, Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.ordering import key_between, keys_after
 from sonara.core.pagination import decode_cursor, encode_cursor
@@ -1270,15 +1269,8 @@ def export_playlist(db: Session, playlist: Playlist, fmt: str, *, paths: str = "
         )
         return ExportFile(body, "application/json", f"{safe_name}.json")
     if fmt == "csv":
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=list(rows[0].keys()) if rows else ["title"])
-        writer.writeheader()
-        for row in rows:
-            # Neutralize spreadsheet formula injection.
-            writer.writerow(
-                {k: (f"'{v}" if isinstance(v, str) and v[:1] in "=+-@\t\r" else v) for k, v in row.items()}
-            )
-        return ExportFile(buffer.getvalue(), "text/csv", f"{safe_name}.csv")
+        columns = list(rows[0].keys()) if rows else ["title"]
+        return ExportFile("".join(csv_lines(columns, rows)), "text/csv", f"{safe_name}.csv")
     # an entry without a file becomes a "# Missing:" comment line, never dropped (MD41)
     body = f"#EXTM3U\n#PLAYLIST:{_one_line(playlist.name)}\n"
     for row, known in zip(rows, in_library, strict=True):

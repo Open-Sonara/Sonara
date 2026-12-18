@@ -221,7 +221,7 @@ def test_restricted_user_cannot_create_playlists(app: Any, library: dict[str, An
         assert kid.put(f"/api/v1/me/favorites/track/{library['tracks']['Alpha']['id']}").status_code == 204
 
 
-def test_export_formats(library: dict[str, Any]) -> None:
+def test_export_formats(library: dict[str, Any], db: Session) -> None:
     admin: ApiClient = library["admin"]
     t = library["tracks"]
     pl = admin.post(
@@ -240,6 +240,10 @@ def test_export_formats(library: dict[str, Any]) -> None:
     assert [x["title"] for x in data["tracks"]] == ["Alpha", "Golf"]
     csv_text = admin.get(f"/api/v1/playlists/{pl['id']}/export", params={"format": "csv"}).text
     assert csv_text.splitlines()[0].startswith("title,artists,album")
+    db.execute(update(Track).where(Track.id == uuid.UUID(t["Alpha"]["id"])).values(title="  =1+1"))
+    db.commit()
+    csv_text = admin.get(f"/api/v1/playlists/{pl['id']}/export", params={"format": "csv"}).text
+    assert csv_text.splitlines()[1].startswith("'  =1+1,Band A,")  # text a spreadsheet won't calculate
 
 
 def test_folders(library: dict[str, Any]) -> None:

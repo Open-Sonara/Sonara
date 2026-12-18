@@ -16,8 +16,6 @@ bytes are, and keep the recording's title and artist after the recording is gone
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import uuid
 from collections.abc import Iterable, Iterator
@@ -28,6 +26,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
+from sonara.core.csv import csv_line, safe_cell
 from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.models import QualityHistory, Track
 from sonara.models.quality import HISTORY_OUTCOMES
@@ -48,7 +47,6 @@ CSV_COLUMNS = ("created_at", "action", "outcome", "verified", "count", "track_id
                "audio_file_id", "actor", "origin", *(f"before_{c}" for c in SUMMARY_COLUMNS),
                *(f"after_{c}" for c in SUMMARY_COLUMNS), "details")  # fmt: skip
 BATCH = 500
-_FORMULA = ("=", "+", "-", "@", "\t", "\r")
 
 
 def _uuid(value: Any, name: str) -> uuid.UUID:
@@ -220,23 +218,6 @@ def _batches(db: Session, user: User, filters: dict[str, Any]) -> Iterator[list[
         before = (rows[-1].created_at, rows[-1].id)
 
 
-def safe_cell(value: Any) -> str:
-    """A CSV cell that a spreadsheet won't run as a formula: text starting with ``=``, ``+``, ``-``, ``@``, a tab or a
-    carriage return (or spaces and then one of the first four) gets a leading apostrophe; numbers stay numbers."""
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int | float):
-        return str(value)
-    if isinstance(value, dict | list):
-        value = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    text = str(value)
-    if text.startswith(_FORMULA) or text.lstrip(" ").startswith(_FORMULA[:4]):
-        return f"'{text}"
-    return text
-
-
 def _tier(summary: dict[str, Any] | None) -> Any:
     if not summary:
         return None
@@ -265,18 +246,12 @@ def _row(entry: dict[str, Any]) -> list[str]:
     return [safe_cell(c) for c in cells]
 
 
-def _line(cells: Iterable[str]) -> str:
-    buffer = io.StringIO()
-    csv.writer(buffer, lineterminator="\r\n").writerow(list(cells))
-    return buffer.getvalue()
-
-
 def export_csv(db: Session, user: User, *, filters: dict[str, Any] | None = None) -> Iterator[str]:
     """CSV lines (header first), formula-safe escaping."""
-    yield _line(CSV_COLUMNS)
+    yield csv_line(CSV_COLUMNS)
     for batch in _batches(db, user, filters or {}):
         for entry in batch:
-            yield _line(_row(entry))
+            yield csv_line(_row(entry))
 
 
 def export_json(db: Session, user: User, *, filters: dict[str, Any] | None = None) -> Iterator[str]:
@@ -311,5 +286,4 @@ def stream(user_id: uuid.UUID, *, format: str, filters: dict[str, Any]) -> Itera
             yield chunk.encode("utf-8")
 
 
-__all__ = ["CSV_COLUMNS", "FILTERS", "clean_filters", "export_csv", "export_json", "history_page", "safe_cell",
-           "serialize", "stream"]  # fmt: skip
+__all__ = ["CSV_COLUMNS", "FILTERS", "clean_filters", "export_csv", "export_json", "history_page", "serialize", "stream"]  # fmt: skip
