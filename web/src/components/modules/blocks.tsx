@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { albumsApi, artistsApi, modulesApi, tracksApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { Album, ApiTrack, Artist, ModulePageAction, UiBlock, UiInnerBlock, UiTone } from "@/lib/api/types";
+import { PlaySourceScope } from "@/components/library/play-source-scope";
 import { playTracks } from "@/lib/library/play";
 import { blockEntityIds, blockTrackIds, knownBlocks, linkTarget, progressPercent } from "@/lib/modules/modules";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -415,9 +416,11 @@ export function ModuleBlocks({
     },
   };
   return (
-    <div className="grid min-w-0 gap-3" data-testid="module-blocks">
-      {known.map((b, i) => renderBlock(b, i, ctx))}
-    </div>
+    <PlaySourceScope source={{ kind: "module" }}>
+      <div className="grid min-w-0 gap-3" data-testid="module-blocks">
+        {known.map((b, i) => renderBlock(b, i, ctx))}
+      </div>
+    </PlaySourceScope>
   );
 }
 

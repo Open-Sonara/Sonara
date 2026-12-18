@@ -29,6 +29,10 @@ soundtrack.
 * ``custom``: what you played then, filtered by the configuration, sorted by ``sort``.
 * ``on_this_day``: what you played on a date (``day``) in earlier years (``include_nearby``: also within ``window``
   days).
+* ``top_artists``: what you played most by the 20 artists you played most then, the artists taking turns.
+* ``forgotten_albums``: what you played of albums you played a lot then (``forgotten``: the same thresholds as for
+  recordings, for the album as a whole), and nothing of them for a long time; album by album, in the albums' order.
+* ``past_genres``: what you played most of the genres you listened to often then and rarely in the last 12 months.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ import random
 import statistics as stats_lib
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
@@ -61,11 +65,15 @@ __all__ = [
     "JOURNEYS",
     "MAX_TRACKS",
     "REASONS",
+    "AlbumThen",
     "Cand",
     "Context",
     "ForgottenRule",
+    "GenreThen",
     "MixConfig",
     "candidates",
+    "forgotten_albums",
+    "past_genres",
     "validate",
 ]
 
@@ -75,6 +83,14 @@ JOURNEYS = ("history", "introduction", "favorite_era", "forgotten", "then_and_no
 RECOMMENDATION_MODES = ("era_discovery", "then_and_now", "historical_library", "extended")
 DEEP_CUT_MIN_RECORDINGS = 3
 PREVIOUS_FAVORITES_TOP = 20
+TOP_ARTISTS = 20
+ALBUM_MIN_RECORDINGS = (
+    3  # different recordings of an album you must have played: one hit isn't a favorite album
+)
+PAST_GENRE_SHARE = 0.05  # a genre you listened to often: at least this part of your plays then…
+PAST_GENRE_PLAYS = 20  # …and this many plays
+PAST_GENRE_LEFT = 0.25  # you rarely do now: less than this part of what it was
+RECENT_DAYS = 365
 
 # Why an entry is in a soundtrack (evidence ``reason`` and ``reason_label``).
 REASONS: dict[str, str] = {
@@ -94,6 +110,9 @@ REASONS: dict[str, str] = {
     "custom": "Played then",
     "on_this_day": "Played on this date",
     "on_this_day_nearby": "Played a few days from this date",
+    "top_artist": "By one of the artists you played most then",
+    "forgotten_album": "From an album you played a lot, then not for a long time",
+    "past_genre": "Of a genre you listened to often then and rarely now",
     "recommendation": "A suggestion, not something you played",
 }
 
@@ -138,6 +157,7 @@ class MixConfig(_Strict):
     strategy: Literal[
         "most_played", "most_listened", "historical_favorites", "first_discoveries", "forgotten_favorites",
         "representative", "chronological", "deep_cuts", "artist_journey", "custom", "on_this_day",
+        "top_artists", "forgotten_albums", "past_genres",
     ]  # fmt: skip
     max_tracks: int = Field(default=50, ge=1, le=MAX_TRACKS)
     target_minutes: int | None = Field(default=None, ge=1, le=6000)
@@ -673,6 +693,186 @@ def _on_this_day(ctx: Context) -> Iterator[Cand]:
     )
 
 
+def _top_artists(ctx: Context) -> Iterator[Cand]:
+    """The most played recordings of the most played artists of the spans: first each artist's most played one, then each
+    one's second, so no artist is left out of a short list. A duet comes once, with the artist played more."""
+    rows = _rows(ctx)
+    library = {r.track_id: r for r in rows if r.track_id is not None}
+    visible = history.visible_tracks(ctx.db, ctx.sc, list(library))
+    tracks = {t: r for t, r in library.items() if t in visible}
+    top = history.artists(ctx.db, ctx.sc, ctx.today, ctx.today, limit=TOP_ARTISTS,
+                          rows=history.VisibleRows(tracks, 0, 0)).items  # fmt: skip
+    credited = _artists_of(ctx.db, tracks)
+    queues: list[tuple[int, uuid.UUID, list[RecordingRow]]] = []
+    taken: set[uuid.UUID] = set()
+    for rank, artist in enumerate(top, start=1):
+        theirs = [r for t, r in tracks.items() if t not in taken and artist.id in credited.get(t, ())]
+        taken.update(r.track_id for r in theirs if r.track_id is not None)
+        queues.append((rank, artist.id, theirs))  # (``rows`` is most played first, and so is this)
+    for turn in range(max((len(theirs) for _, _, theirs in queues), default=0)):
+        for rank, artist_id, theirs in queues:
+            if turn < len(theirs):
+                yield Cand.of(theirs[turn], "top_artist", artist_id=str(artist_id), artist_rank=rank)
+
+
+def _forgotten_albums(ctx: Context) -> Iterator[Cand]:
+    """Albums played a lot in the spans and not at all for a long time: what was played of them, in the album's order.
+    A single song that stayed is enough for an album not to be forgotten."""
+    rule = _rule(ctx)
+    found = forgotten_albums(ctx.db, ctx.sc, _rows(ctx), min_plays=rule["min_plays"],
+                             min_days_since=rule["min_days_since"], recent_days=rule["recent_days"],
+                             max_recent_plays=rule["max_recent_plays"])  # fmt: skip
+    if found and _recent_uncertain(ctx, rule["recent_days"]):
+        ctx.warnings.add("recent_history_incomplete")
+    for album in found:
+        for row in album.rows:
+            yield Cand.of(row, "forgotten_album", album_id=str(album.id), album_plays=album.plays,
+                          last_known_play=album.last_day.isoformat() if album.last_day else None)  # fmt: skip
+
+
+@dataclass
+class AlbumThen:
+    """An album of :func:`forgotten_albums`: its plays in the range asked about, ``rows`` (what was played of it, in the
+    album's order) and the day it was last played."""
+
+    id: uuid.UUID
+    plays: int
+    rows: list[RecordingRow]
+    last_day: date | None
+
+
+def forgotten_albums(
+    db: Session,
+    sc: HistoryScope,
+    rows: Iterable[RecordingRow],
+    *,
+    min_plays: int,
+    min_days_since: int,
+    recent_days: int,
+    max_recent_plays: int,
+) -> list[AlbumThen]:
+    """The albums among ``rows`` (recordings with their plays in some range) with at least ``min_plays`` plays of at least
+    :data:`ALBUM_MIN_RECORDINGS` different recordings, none of them played in the last ``min_days_since`` days and at most
+    ``max_recent_plays`` in the last ``recent_days``; most played first. Only what the person may see."""
+    library = {r.track_id: r for r in rows if r.track_id is not None and r.plays > 0}
+    visible = history.visible_tracks(db, sc, list(library))
+    t = Track.__table__
+    place: dict[uuid.UUID, tuple[int, int, str]] = {}
+    groups: dict[uuid.UUID, list[RecordingRow]] = defaultdict(list)
+    if visible:
+        stmt = select(t.c.id, t.c.album_id, t.c.disc_number, t.c.track_number).where(
+            in_values(t.c.id, sorted(visible)), t.c.album_id.is_not(None)
+        )
+        for track_id, album_id, disc, number in db.execute(stmt):
+            place[track_id] = (disc or 1, number or 10_000, str(track_id))
+            groups[album_id].append(library[track_id])
+    groups = {a: theirs for a, theirs in groups.items()
+              if len(theirs) >= ALBUM_MIN_RECORDINGS and sum(r.plays for r in theirs) >= min_plays}  # fmt: skip
+    if not groups:
+        return []
+    # every track of these albums counts, also one that wasn't played then
+    on_album: dict[uuid.UUID, uuid.UUID] = dict(
+        db.execute(select(t.c.id, t.c.album_id).where(in_values(t.c.album_id, list(groups)))).all()
+    )
+    window = max(recent_days, min_days_since)
+    since = sc.today - timedelta(days=min_days_since - 1)
+    zone = ZoneInfo(sc.tz)
+    recent: dict[uuid.UUID, int] = defaultdict(int)
+    lately: set[uuid.UUID] = set()
+    for row in history.recordings(db, sc, sc.today - timedelta(days=window - 1), sc.today,
+                                  keys=[f"t:{i}" for i in on_album]):  # fmt: skip
+        if row.track_id is None:
+            continue
+        album_id = on_album[row.track_id]
+        recent[album_id] += row.plays
+        if row.last_at is not None and row.last_at.astimezone(zone).date() >= since:
+            lately.add(album_id)
+    totals = history.recording_totals(db, sc, [f"t:{i}" for i, a in on_album.items() if a not in lately])
+    last: dict[uuid.UUID, date] = {}
+    for total in totals.values():
+        if total.track_id is not None and total.last_at is not None:
+            album_id, day = on_album[total.track_id], total.last_at.astimezone(zone).date()
+            last[album_id] = max(last.get(album_id, day), day)
+    out = [AlbumThen(a, sum(r.plays for r in theirs), sorted(theirs, key=lambda r: place[r.track_id]),  # type: ignore[index]
+                     last.get(a))
+           for a, theirs in groups.items()
+           if a not in lately and (recent[a] <= max_recent_plays or recent_days <= min_days_since)]  # fmt: skip
+    out.sort(key=lambda album: (-album.plays, str(album.id)))
+    return out
+
+
+@dataclass(frozen=True)
+class GenreThen:
+    """A genre of :func:`past_genres`: its part of the plays then and in the last 12 months."""
+
+    id: uuid.UUID
+    plays: int
+    share: float
+    recent_plays: int
+    recent_share: float
+
+
+def past_genres(
+    db: Session, sc: HistoryScope, then: Sequence[RecordingRow] | history.VisibleRows
+) -> list[GenreThen]:
+    """The genres that were at least :data:`PAST_GENRE_SHARE` of ``then`` (with :data:`PAST_GENRE_PLAYS` plays) and are
+    less than a quarter of that part in the last 12 months; most played then first. Nothing without enough plays in the
+    last 12 months: then it isn't the genre that was left."""
+    today = sc.today
+    before = {g.id: g for g in history.genres(db, sc, today, today, limit=None, rows=then).items}
+    plays = sum(g.plays for g in before.values())
+    recent = history.genres(db, sc, today - timedelta(days=RECENT_DAYS - 1), today, limit=None).items
+    recent_plays = sum(g.plays for g in recent)
+    if not plays or recent_plays < PAST_GENRE_PLAYS:
+        return []
+    now = {g.id: g.plays for g in recent}
+    out = []
+    for genre_id, g in before.items():
+        share, left = g.plays / plays, now.get(genre_id, 0) / recent_plays
+        if share >= PAST_GENRE_SHARE and g.plays >= PAST_GENRE_PLAYS and left < share * PAST_GENRE_LEFT:
+            out.append(GenreThen(genre_id, g.plays, round(share, 4), now.get(genre_id, 0), round(left, 4)))
+    out.sort(key=lambda g: (-g.plays, str(g.id)))
+    return out
+
+
+def _past_genres(ctx: Context) -> Iterator[Cand]:
+    """Recordings of :func:`past_genres`, most played then first. "Then" never reaches into the last 12 months."""
+    limit = ctx.today - timedelta(days=RECENT_DAYS)
+    ctx.spans = [(a, min(b, limit)) for a, b in ctx.spans if a <= limit]
+    if not ctx.spans:
+        return
+    rows = _rows(ctx)
+    split = history.visible_rows(ctx.db, ctx.sc, rows)
+    wanted = {g.id: g for g in past_genres(ctx.db, ctx.sc, split)}
+    if not wanted:
+        ctx.note("no_past_genres", "No genre was a regular part of your listening then and rare in the last 12 "
+                 "months.")  # fmt: skip
+        return
+    of = _genres_of(ctx.db, split.tracks)
+    for row in rows:
+        mine = (
+            [wanted[g] for g in of.get(row.track_id, ()) if g in wanted] if row.track_id is not None else []
+        )
+        if mine:
+            lead = max(mine, key=lambda g: (g.plays, str(g.id)))
+            yield Cand.of(row, "past_genre", genre_id=str(lead.id), genre_share_then=lead.share,
+                          genre_share_recently=lead.recent_share)  # fmt: skip
+
+
+def _genres_of(db: Session, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """The genres a play of these tracks counts for (``statistics.effective_genres``)."""
+    from sonara.services import statistics
+
+    ids = list(track_ids)
+    out: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    if ids:
+        table = Track.__table__
+        found = statistics.effective_genres(select(table.c.id).where(in_values(table.c.id, ids)))
+        for track_id, genre_id in db.execute(select(found.c.track_id, found.c.genre_id)):
+            out[track_id].add(genre_id)
+    return out
+
+
 def _recommended(ctx: Context, mode: str, *, limit: int) -> list[Cand]:
     """Suggestions for the periods from nostalgia recommendations (``recommend.for_period``), labeled as
     suggestions."""
@@ -719,6 +919,9 @@ STRATEGY_FUNCTIONS: dict[str, Any] = {
     "artist_journey": _artist_journey,
     "custom": _custom,
     "on_this_day": _on_this_day,
+    "top_artists": _top_artists,
+    "forgotten_albums": _forgotten_albums,
+    "past_genres": _past_genres,
 }
 assert set(STRATEGY_FUNCTIONS) == set(registry.STRATEGIES)
 

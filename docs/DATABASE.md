@@ -1446,7 +1446,7 @@ The **outcome columns** of days, months and hours (migration 0104): `known_outco
 
 **Mixes**
 
-**`timemachine_mixes`**: soundtrack definitions. `name` (200), `strategy` (`most_played`, `most_listened`, `historical_favorites`, `first_discoveries`, `forgotten_favorites`, `representative`, `chronological`, `deep_cuts`, `artist_journey`, `custom`, `on_this_day`), `config` (jsonb), `seed` (bigint), `period` (jsonb list of period specs), `origin` (`user`, `flow`, `preset`, `on_this_day`), `preset` (40), `dynamic`, `refresh` (`daily`, `weekly`, `monthly` or null), `playlist_id` (FK playlists, set null: the playlist a dynamic mix keeps current), `algorithm_version`, timestamps.
+**`timemachine_mixes`**: soundtrack definitions. `name` (200), `strategy` (`most_played`, `most_listened`, `historical_favorites`, `first_discoveries`, `forgotten_favorites`, `representative`, `chronological`, `deep_cuts`, `artist_journey`, `custom`, `on_this_day`; since migration 0107 also `top_artists`, `forgotten_albums`, `past_genres`), `config` (jsonb), `seed` (bigint), `period` (jsonb list of period specs), `origin` (`user`, `flow`, `preset`, `on_this_day`), `preset` (40), `dynamic`, `refresh` (`daily`, `weekly`, `monthly` or null), `playlist_id` (FK playlists, set null: the playlist a dynamic mix keeps current), `algorithm_version`, timestamps.
 
 **`timemachine_mix_snapshots`**: one generation, frozen. `mix_id` (FK cascade), `number` (unique per mix), `generated_at`, `config`, `seed`, `algorithm_version`, `data_version`, `coverage`, `counts` (jsonb), `saved_playlist_id` (FK playlists, set null).
 
@@ -1645,6 +1645,14 @@ In a restored database, report runs that were queued or running when the backup 
 The downgrade drops the tables and columns and deletes the `insights` notifications, settings, preferences, scheduled tasks, recycle bin entries, deletion records, widget tokens other than now playing, and the permission. Columns of 0102 stay.
 
 Migration 0111 adds the format `module` and `smart_playlists.question`. Its downgrade deletes the exports in that format and turns playlists with a question into ordinary ones. Migration 0112 adds `insights_card_designs`, `insights_cards` and `insights_achievement_states`; its downgrade drops them.
+
+### What was recommended (migration 0107)
+
+**`recommendation_offers`**: which recordings Sonara recommended to whom, and when their list was on a screen. PK (`user_id` (FK users, cascade), `month` (its first day, UTC), `surface` (24: `mix`, `radio`, `autoplay`, `related`, `discover`, `watch`, `blend`, `time_machine`), `algorithm` (64: `daily_mix`, `track_radio`, `release_radar`…), `recording_key` (80: `t:<track>`, `x:<reference recording>`, or `a:<artist>` where artists are recommended; no FK, merges move it)), so a list that is made again in the same month adds no rows. `algorithm_version` (smallint), `providers` (varchar[]: the music services or modules it came from; empty: Sonara itself), `sets` (varchar[], at most 20: the lists it was in; a section of Discover named after an artist or genre is kept as a hash), `times`, `first_at`, `last_at`, `shown_at` (null: never on a screen, or the place has no list). Indexes on `last_at` and `recording_key`. What was chosen, played or liked isn't stored: it is worked out from the plays and from `preference_changes` when somebody asks. Written only while the person's history, `insights.record_offers` and their `record_outcomes` are on, and never in a private session.
+
+**`recommendation_offer_days`**: what is left of them after `insights.retention.offers` days (180). PK (`user_id` (FK users, cascade), `day`, `surface`, `algorithm`, `algorithm_version`, `providers`), and counts: `offered`, `shown`, `selected`, `played`, `completed`, `skipped`, `first_listens`, `repeated`, `liked`, `hidden`, `added`, `acquired`. No recording can be told from them. The step `offers.retention` of `insights.tick` fills it every 6 hours, 5,000 rows per person at a time; for people without a history the rows go without leaving sums.
+
+Both are in backups, in `GET /me/export` (`recommendations`, `recommendation_days`), and deleted with the listening history and the account. Migration 0107 also adds three values to `timemachine_mixes.strategy` (`top_artists`, `forgotten_albums`, `past_genres`); its downgrade drops both tables and deletes the mixes with those strategies.
 
 ## Scrobbling — Phase 43 (migration 0106)
 

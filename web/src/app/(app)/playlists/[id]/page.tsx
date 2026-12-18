@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CollectionActions } from "@/components/library/collection-actions";
 import type { MenuKit } from "@/components/library/menu-kit";
+import { PlaySourceScope } from "@/components/library/play-source-scope";
 import { PlaylistEntryList } from "@/components/playlists/playlist-entries";
 import { PlaylistCover } from "@/components/playlists/playlist-grid";
 import { ModuleSlot } from "@/components/modules/slots";
@@ -180,7 +181,7 @@ export default function PlaylistPage() {
   // Download a video link straight into this playlist (no subscription): the server adds the finished download only to
   // the requester's own manual playlists (never a Release Radar snapshot or one a Blend keeps).
   // Phase 43: reported with each play from here.
-  const source: PlaySource = { kind: playlist && !playlist.is_owner ? "shared_playlist" : "playlist" };
+  const source: PlaySource = { kind: playlist && !playlist.is_owner ? "shared_playlist" : "playlist", ref: id };
   const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && !kept && playlist?.kind !== "snapshot" && hasPermission(user, "acquisition.request");
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
@@ -329,7 +330,7 @@ export default function PlaylistPage() {
   const offlineSaved = offlineCollection !== null;
   const showAddedBy = playlist.member_count > 0 || playlist.collaborative;
 
-  return (
+  const page = (
     <div className="grid min-w-0 gap-6 pt-6">
       <header className="grid gap-6" {...headerArt(playlist.artwork_url ?? playlist.cover_urls[0])}>
         <div className="flex min-w-0 flex-col gap-6 sm:flex-row sm:items-end">
@@ -625,4 +626,5 @@ export default function PlaylistPage() {
       {canDownload && <AddDownloadDialog open={downloading} onOpenChange={setDownloading} playlistId={playlist.id} />}
     </div>
   );
+  return <PlaySourceScope source={source}>{page}</PlaySourceScope>;
 }

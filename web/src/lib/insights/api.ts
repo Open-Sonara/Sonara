@@ -21,6 +21,7 @@ import type {
   ItemsRequest,
   Methodology,
   SavedFilter,
+  ShownList,
 } from "./types";
 
 const BASE = "/insights";
@@ -40,6 +41,8 @@ export const insightsApi = {
   jobResult: <M extends string, D extends string>(id: UUID) => api.get<InsightsResult<M, D>>(`${BASE}/jobs/${id}/result`),
   preferences: () => api.get<InsightsPreferences>(`${BASE}/preferences`),
   savePreferences: (changes: InsightsPreferenceChanges) => api.put<InsightsPreferences>(`${BASE}/preferences`, changes),
+  /** These lists were on the screen (`./use-shown.ts`). `recordings`: how many count as shown from now on. */
+  shown: (lists: ShownList[], options: { keepalive?: boolean } = {}) => api.post<{ recordings: number }>(`${BASE}/offers/shown`, { lists }, options),
   filters: (dataset?: string) => api.get<{ items: SavedFilter[] }>(`${BASE}/filters`, { query: { dataset } }),
   createFilter: (body: { name: string; dataset: string; filters: FilterNode }) => api.post<SavedFilter>(`${BASE}/filters`, body),
   updateFilter: (id: UUID, body: { name?: string; filters?: FilterNode }) => api.patch<SavedFilter>(`${BASE}/filters/${id}`, body),

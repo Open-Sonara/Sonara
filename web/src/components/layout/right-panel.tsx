@@ -15,6 +15,7 @@ import { TrackIdentifiersPanel, TrackVideosPanel } from "@/components/videos/tra
 import { ModulePanelView } from "@/components/modules/extension-surfaces";
 import { useModuleItems } from "@/components/modules/use-extensions";
 import { artistsApi, developerApi, radioApi } from "@/lib/api/endpoints";
+import { useShown } from "@/lib/insights/use-shown";
 import { playTracks } from "@/lib/library/play";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { formatRelativeTime } from "@/lib/utils/format";
@@ -88,16 +89,17 @@ function ArtistView() {
 
 function RelatedView() {
   const track = useCurrentTrack();
-  const related = useQuery({ queryKey: ["radio", "panel", track?.id], queryFn: () => radioApi.track(track!.id, [], 12), enabled: Boolean(track) });
+  const related = useQuery({ queryKey: ["radio", "panel", track?.id], queryFn: () => radioApi.track(track!.id, [], 12, "related"), enabled: Boolean(track) });
+  const shown = useShown("related", track ? `track:${track.id}` : null, related.data);
   if (!track) return <NothingPlaying />;
   if (related.isPending) return <Skeleton className="h-40" />;
   const tracks = related.data?.tracks ?? [];
   if (tracks.length === 0) return <p className="text-sm text-muted-foreground">Nothing similar found in your library yet.</p>;
   return (
-    <ol className="grid gap-1" data-testid="panel-related">
+    <ol ref={shown} className="grid gap-1" data-testid="panel-related">
       {tracks.map((t, i) => (
         <li key={t.id}>
-          <button type="button" className="grid w-full min-w-0 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => playTracks(tracks, i, { source: { kind: "related" } })}>
+          <button type="button" className="grid w-full min-w-0 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => playTracks(tracks, i, { source: { kind: "related", ref: `track:${track.id}` } })}>
             <span className="truncate text-sm font-medium">{t.title}</span>
             <span className="truncate text-xs text-muted-foreground">{t.artists.map((a) => a.name).join(", ")}</span>
           </button>

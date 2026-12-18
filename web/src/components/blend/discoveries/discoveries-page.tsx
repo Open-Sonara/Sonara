@@ -35,6 +35,7 @@ import { blendKeys } from "@/lib/blend/keys";
 import { playlistApi, retryAt } from "@/lib/blend/playlist";
 import type { BlendDetail, BlendJob, BlendWarning } from "@/lib/blend/types";
 import { ballotMap, votesApi, voteKeys } from "@/lib/blend/votes";
+import { useShown } from "@/lib/insights/use-shown";
 import { formatDateTime } from "@/lib/utils/format";
 import { ClosedNote, isClosed, PageSection, QueryProblem } from "../music/page-parts";
 import { useFollowedJob } from "../music/use-job";
@@ -63,6 +64,7 @@ export function BlendDiscoveriesPage() {
   const jobs = useQuery({ queryKey: [...blendKeys.jobs(blend.id), "w2-discover"], queryFn: () => blendsApi.jobs(blend.id, 30), retry: false });
   const items = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data]);
   const keys = useMemo(() => [...new Set(items.map((i) => i.key))].slice(0, 200), [items]);
+  const shown = useShown("blend", `blend:${blend.id}`, items.length);
   const votes = useQuery({ queryKey: voteKeys.some(blend.id, keys), queryFn: () => votesApi.votes(blend.id, keys), enabled: keys.length > 0, retry: retryBlends });
   const ballots = useMemo(() => ballotMap(votes.data), [votes.data]);
   const followed = useFollowedJob(blend.id, started, (job) => {
@@ -131,7 +133,7 @@ export function BlendDiscoveriesPage() {
             className="max-w-3xl"
           />
         ) : (
-          <ul className="grid gap-3" aria-label="Discoveries" data-testid="blend-discovery-list">
+          <ul ref={shown} className="grid gap-3" aria-label="Discoveries" data-testid="blend-discovery-list">
             {items.map((d) => (
               <DiscoveryCard key={d.id} blend={blend} item={d} canReject={first?.can_reject ?? false} ballot={ballots.get(d.key)} rule={votes.data?.rule ?? null} />
             ))}

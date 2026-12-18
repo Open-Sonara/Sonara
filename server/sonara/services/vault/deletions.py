@@ -500,6 +500,7 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
     from sonara.services import preference_changes, private_sessions
     from sonara.services.blend import privacy as blend_privacy
     from sonara.services.blend import vault as blend_vault
+    from sonara.services.insights.discovery import offers
     from sonara.services.rewind import report as rewind_report
     from sonara.services.videos import plays as video_plays
 
@@ -508,6 +509,7 @@ def _apply_history(db: Session, user_id: uuid.UUID | None, since: datetime | Non
         db, user_id, since=since, now=before
     )  # Phase 42: when they listened privately
     deleted += preference_changes.history_deleted(db, user_id, since=since, before=before)  # Phase 43
+    offers.history_deleted(db, user_id, since=since, before=before)  # Phase 43: what Sonara recommended
     blend_privacy.history_deleted(db, user_id, since=since)  # and what Blends made of it
     rewind_report.history_deleted(db, user_id, since=since, before=before)  # Phase 43: and its stored Rewinds
     deleted += blend_vault.forget_influence(

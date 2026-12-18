@@ -13,6 +13,7 @@ import { isPlayable } from "@/lib/library/track-mapping";
 import { MAX_BULK_TRACKS } from "@/lib/metadata/edit";
 import { useMetadataDialogStore } from "@/stores/metadata-dialog-store";
 import { dropdownKit } from "./menu-kit";
+import { usePlaySource } from "./play-source-scope";
 import { AddToPlaylistItems } from "./track-menu";
 import { StorageSelectionMenu } from "@/components/storage/storage-menu";
 
@@ -71,6 +72,7 @@ export function SelectCheckbox({ selection, id, label }: { selection: TrackSelec
 export function SelectionToolbar({ selection, tracks, total }: { selection: TrackSelection; tracks: ApiTrack[]; total: number }) {
   const canEdit = useCanEditMetadata();
   const openMetadata = useMetadataDialogStore((s) => s.open);
+  const playSource = usePlaySource();
   if (selection.ids.length === 0) return null;
   const byId = new Map(tracks.map((t) => [t.id, t]));
   const chosen = selection.ids.map((id) => byId.get(id)).filter((t): t is ApiTrack => Boolean(t));
@@ -97,10 +99,10 @@ export function SelectionToolbar({ selection, tracks, total }: { selection: Trac
           <PencilLine aria-hidden /> Edit {count.toLocaleString()} track{count === 1 ? "" : "s"}…
         </Button>
       )}
-      <Button size="sm" variant="ghost" disabled={playable.length === 0} onClick={() => playNextTracks(playable)}>
+      <Button size="sm" variant="ghost" disabled={playable.length === 0} onClick={() => playNextTracks(playable, playSource())}>
         <ListStart aria-hidden /> Play next
       </Button>
-      <Button size="sm" variant="ghost" disabled={playable.length === 0} onClick={() => addTracksToQueue(playable)}>
+      <Button size="sm" variant="ghost" disabled={playable.length === 0} onClick={() => addTracksToQueue(playable, playSource())}>
         <ListEnd aria-hidden /> Add to queue
       </Button>
       <DropdownMenu>
