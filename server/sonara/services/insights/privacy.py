@@ -27,7 +27,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete as delete_rows
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict
@@ -35,6 +35,7 @@ from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     BlendMember,
+    DiscoveryCandidate,
     ImportedPlayStatistic,
     InsightsAchievement,
     InsightsAchievementState,
@@ -51,8 +52,10 @@ from sonara.models import (
     InsightsReport,
     InsightsReportRun,
     InsightsShare,
+    Notification,
     ScrobbleAccount,
     ScrobbleItem,
+    TimeMachineLedger,
     TimeMachineMilestone,
     TimeMachineState,
     User,
@@ -66,8 +69,10 @@ from sonara.services.timemachine import counting, keys, sealing
 
 __all__ = [
     "CONFIRM",
+    "CORE",
     "Gone",
     "Outcome",
+    "account_deleted",
     "again",
     "analytics_again",
     "analytics_followers",
@@ -664,6 +669,53 @@ def _blends(db: Session, gone: Gone) -> int:
     return count
 
 
+# Discover's sections that say nothing about what is played, and Time Machine's notifications that do
+DECIDED = ("original_recordings", "alternative_versions")
+ABOUT_PLAYS = ("memories_today", "anniversary")
+
+
+@on_history_deleted("suggestions", tables=("discovery_candidates",),
+                    one="suggestion in Discover, worked out again", many="suggestions in Discover, worked out again")  # fmt: skip
+def _suggestions(db: Session, gone: Gone) -> int:
+    """Discover says why it suggests something ("an artist you play often"): these are worked out again without the deleted
+    plays."""
+    if gone.nothing:
+        return 0
+    where = [DiscoveryCandidate.user_id == gone.user_id, DiscoveryCandidate.section.not_in(DECIDED)]
+    if gone.before is not None:
+        where.append(DiscoveryCandidate.generated_at <= gone.before)
+    count = count_or_delete(db, DiscoveryCandidate, *where, dry_run=gone.dry_run)
+    if count and not gone.dry_run and gone.before is None:
+        from sonara.services.external_discovery import engine as discover
+
+        user = db.get(User, gone.user_id)
+        if user is not None and discover.config(db).enabled and discover.preferences(db, user).enabled:
+            discover.request(db, user)
+    return count
+
+
+@on_history_deleted("notices", tables=("notifications", "timemachine_ledger"),
+                    one="notification about your listening", many="notifications about your listening")  # fmt: skip
+def _notices(db: Session, gone: Gone) -> int:
+    """Time Machine's "you played music on this date in three earlier years": those sent since the first deleted play, and one
+    that waits for the end of the quiet hours. (Insights' and Rewind's say nothing about what was played.)"""
+    if gone.nothing:
+        return 0
+    when = [Notification.created_at >= gone.since] if gone.since is not None else []
+    if gone.before is not None:
+        when.append(Notification.created_at <= gone.before)
+    count = count_or_delete(db, Notification, Notification.user_id == gone.user_id, Notification.category == "timemachine",
+                            Notification.data["event"].astext.in_(ABOUT_PLAYS), *when, dry_run=gone.dry_run)  # fmt: skip
+    if not gone.dry_run:
+        db.execute(
+            update(TimeMachineLedger)
+            .where(TimeMachineLedger.user_id == gone.user_id, TimeMachineLedger.kind.in_(ABOUT_PLAYS),
+                   TimeMachineLedger.notification.is_not(None))
+            .values(due_at=None, notification=None)
+        )  # fmt: skip
+    return count
+
+
 # --- Insights' own -------------------------------------------------------------------------------------------------------
 
 ABOUT_OTHER_THINGS = (
@@ -785,6 +837,44 @@ def _extension_results(db: Session, gone: Gone) -> int:
     from sonara.services.insights import extensions
 
     return 0 if gone.dry_run else extensions.forget(db, gone.user_id)
+
+
+@on_history_deleted("checks", tables=("insights_checks",))
+def _check_results(db: Session, gone: Gone) -> int:
+    """What the checks of the listening data found names days and plays: they run again."""
+    from sonara.models import InsightsCheck
+
+    if not gone.dry_run and not gone.nothing:
+        where = [InsightsCheck.user_id == gone.user_id]
+        if gone.before is not None:
+            where.append(InsightsCheck.checked_at <= gone.before)
+        count_or_delete(db, InsightsCheck, *where, dry_run=False)
+    return 0
+
+
+# What deleting history goes through itself, without a follower
+CORE = ("listening_events", "imported_play_statistics", "user_track_statistics", "listening_hours", "listening_sessions",
+        "timemachine_days", "timemachine_months", "timemachine_state", "timemachine_dirty", "insights_jobs",
+        "insights_ledger")  # fmt: skip
+
+
+# --- an account that goes ------------------------------------------------------------------------------------------------
+
+
+def account_deleted(db: Session, user_id: uuid.UUID, *, plays: bool = True) -> None:
+    """Somebody's account is being deleted, in that transaction and before the row goes. Their rows go with it; this is what
+    they don't reach: files on the disk, the schedules of their reports, answers that are kept for a while, and what the
+    library's numbers say anybody plays (``plays`` False: not worth counting again, for a guest of the demo)."""
+    from sonara.services.insights import report_schedule
+    from sonara.services.insights.library import snapshots
+    from sonara.services.insights.query import engine
+
+    _drop_exports(db, InsightsExport.user_id == user_id, dry_run=False)
+    for report_id in db.scalars(select(InsightsReport.id).where(InsightsReport.user_id == user_id)).all():
+        report_schedule.remove(db, report_id)
+    engine.forget(user_id)
+    if plays:
+        snapshots.plays_deleted(db)
 
 
 # --- everything Insights has of somebody -------------------------------------------------------------------------------

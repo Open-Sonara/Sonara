@@ -486,6 +486,9 @@ def _apply_user(
     from sonara.services.storage import metering
 
     metering.forget(db, [user.id])  # Phase 43: so is their traffic
+    from sonara.services.insights import privacy as insights_privacy
+
+    insights_privacy.account_deleted(db, user.id)
     db.delete(user)
     db.flush()
     return 1

@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import (
+    DiscoveryCandidate,
+    ExternalRecording,
     InsightsAchievementState,
     InsightsCheck,
     InsightsDashboard,
@@ -21,6 +23,8 @@ from sonara.models import (
     InsightsProfile,
     InsightsReport,
     ListeningEvent,
+    Notification,
+    TimeMachineLedger,
     User,
     UserPreferences,
     VaultDeletionRecord,
@@ -155,6 +159,64 @@ def test_a_finished_quiz_keeps_its_result_without_the_questions(db: Session, two
     assert (quiz.score, quiz.questions) == (300, [{"gone": True}])
     assert privacy.preview(db, ana, Selection()).also[0]["count"] >= 0
     assert "quizzes" not in {a["code"] for a in privacy.preview(db, ana, Selection()).also if a["count"]}
+
+
+def _said(db: Session, user: User, at: Any) -> None:
+    """Discover's suggestions, Time Machine's notifications and the checks of the data, all made at ``at``."""
+    wanted = ExternalRecording(title="Wanted", artists=["Band"], title_key="wanted", artist_key=user.username)
+    db.add(wanted)
+    db.flush()
+    db.add_all([
+        DiscoveryCandidate(user_id=user.id, recording_id=wanted.id, section="recommended_tracks", generated_at=at,
+                           reasons=[{"code": "artist_you_play"}]),
+        DiscoveryCandidate(user_id=user.id, recording_id=wanted.id, section=privacy.DECIDED[0], generated_at=at),
+        Notification(user_id=user.id, category="timemachine", title="On this day", data={"event": "memories_today"}, created_at=at),
+        Notification(user_id=user.id, category="timemachine", title="Ready", data={"event": "import_done"}, created_at=at),
+        TimeMachineLedger(user_id=user.id, kind="memories_today", subject_key="2026-05-01", period_key="2026-05-01", due_at=at, notification={"title": "x"}),
+        InsightsCheck(user_id=user.id, check_key="sums", found=1),
+    ])  # fmt: skip
+    db.commit()
+
+
+def _still(db: Session, user: User) -> tuple[list[str], list[str], int, int]:
+    db.expire_all()
+    sections = list(
+        db.scalars(select(DiscoveryCandidate.section).where(DiscoveryCandidate.user_id == user.id))
+    )
+    notices = [
+        n.data["event"] for n in db.scalars(select(Notification).where(Notification.user_id == user.id))
+    ]
+    held_back = db.scalars(select(TimeMachineLedger).where(TimeMachineLedger.user_id == user.id)).all()
+    return sorted(sections), sorted(notices), sum(row.notification is not None for row in held_back), held.count(db, InsightsCheck, user)  # fmt: skip
+
+
+def test_suggestions_notices_and_checks_go_too(db: Session, two: dict[str, Any]) -> None:
+    """Suggestions name what somebody plays, so they go with any deletion; a notification only when it was sent since the
+    first deleted play. What says nothing about plays stays, and so does another person's."""
+    ana, ben, now = two["ana"], two["ben"], two["now"]
+    for user in (ana, ben):
+        _said(db, user, now - timedelta(days=5))
+    before = _still(db, ana)
+    assert before == (["original_recordings", "recommended_tracks"], ["import_done", "memories_today"], 1, 1)
+
+    nobody = Selection(tracks=(h.song(db, "Gamma", artist="Three").id,))
+    privacy.delete(db, ana, nobody)
+    db.commit()
+    assert _still(db, ana) == before
+
+    beta = Selection(tracks=(two["beta"].id,))  # played after the notification was sent
+    counts = {a["code"]: a["count"] for a in privacy.preview(db, ana, beta).also}
+    assert (counts["suggestions"], counts["notices"]) == (1, 0)
+    privacy.delete(db, ana, beta)
+    db.commit()
+    assert _still(db, ana) == (["original_recordings"], ["import_done", "memories_today"], 0, 0)
+
+    counts = {a["code"]: a["count"] for a in privacy.preview(db, ana, Selection()).also}
+    assert (counts["suggestions"], counts["notices"]) == (0, 1)
+    privacy.delete(db, ana, Selection())
+    db.commit()
+    assert _still(db, ana) == (["original_recordings"], ["import_done"], 0, 0)
+    assert _still(db, ben) == before
 
 
 def test_a_like_of_another_song_stays(db: Session, two: dict[str, Any]) -> None:

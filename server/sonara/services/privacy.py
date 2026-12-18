@@ -1,4 +1,7 @@
-"""A listener's own data: a complete export, and deleting listening history (all or recent)."""
+"""A listener's own data: a complete export, and deleting listening history (all or recent).
+
+The export is one JSON document, written section by section. Its ``readme`` says what each section is and what isn't in the file;
+``services/insights/held.py`` has the list of every table with a person in it, and writes the sections that are plain rows."""
 
 from __future__ import annotations
 
@@ -86,6 +89,8 @@ def _list(name: str, items: Iterable[dict[str, Any]]) -> Iterator[str]:
 
 def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     """Yield the user's data as one JSON document, section by section, without holding it all in memory."""
+    from sonara.services.insights import held
+
     user = db.get(User, user_id)
     assert user is not None
     prefs = user.preferences
@@ -93,9 +98,11 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
         "exported_at": utcnow().isoformat(),
+        "readme": held.readme(),
         "account": {"username": user.username, "display_name": user.display_name, "email": user.email,
                     "created_at": _iso(user.created_at), "roles": user.role_codes,
-                    "history_enabled": user.history_enabled},
+                    "history_enabled": user.history_enabled, "last_login_at": _iso(user.last_login_at),
+                    "restrictions": user.restrictions or {}},
         "preferences": {
             "theme": prefs.theme, "accent_color": prefs.accent_color, "streaming_quality": prefs.streaming_quality,
             "custom_bitrate_kbps": prefs.custom_bitrate_kbps, "custom_codec": prefs.custom_codec,
@@ -238,6 +245,9 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     from sonara.services.blend import privacy as blend_privacy
 
     yield ', "blends": ' + json.dumps(blend_privacy.export(db, user_id), ensure_ascii=False, default=str)
+    db.expunge_all()
+
+    yield from held.stream(db, user_id)  # Phase 43: everything that is only rows
     db.expunge_all()
 
     yield ', "track_statistics": ['
