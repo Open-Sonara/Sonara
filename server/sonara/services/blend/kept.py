@@ -19,7 +19,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
-from sonara.models import Blend, BlendLedgerEntry, BlendMember, Playlist, PlaylistEntry, User
+from sonara.models import Artwork, Blend, BlendLedgerEntry, BlendMember, Playlist, PlaylistEntry, User
 from sonara.services import playlists
 from sonara.services.blend import config, generate, jobs, ledger, signals, snapshots, tick
 
@@ -33,7 +33,14 @@ DESCRIPTION = "Kept up to date by Sonara Blend."
 
 def let_go(db: Session, playlist_ids: Iterable[uuid.UUID]) -> None:
     """These kept playlists don't follow a Blend anymore: they stay as their owners' ordinary private playlists, with
-    the tracks they have (``members.erase`` and ``service.delete`` call it, so none is left that nobody can change)."""
+    the tracks they have (``members.erase`` and ``service.delete`` call it, so none is left that nobody can change).
+
+    An ordinary playlist can be shared, made public and copied, so it never keeps a cover a Blend drew (``generated``: it
+    may show people's initials). Sonara puts none on a kept copy; this is for one that got there anyway (an upload of the
+    same picture before that was refused, an older version). The copy shows the covers of its tracks again, and the picture
+    goes when nothing else shows it."""
+    from sonara.services.blend import artwork
+
     ids = list(playlist_ids)
     if not ids:
         return
@@ -43,6 +50,22 @@ def let_go(db: Session, playlist_ids: Iterable[uuid.UUID]) -> None:
         .values(playlist_id=None, keep_playlist=False)
     )
     db.execute(update(Playlist).where(Playlist.id.in_(ids), Playlist.kind == "blend").values(kind="custom"))
+    drawn = set(
+        db.scalars(
+            select(Artwork.id)
+            .join(Playlist, Playlist.artwork_id == Artwork.id)
+            .where(Playlist.id.in_(ids), Artwork.source == "generated")
+        )
+    )
+    if drawn:
+        db.execute(
+            update(Playlist)
+            .where(Playlist.id.in_(ids), Playlist.artwork_id.in_(drawn))
+            .values(artwork_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
+        for artwork_id in sorted(drawn, key=str):
+            artwork.discard(db, artwork_id)
 
 
 def sync(db: Session, blend: Blend) -> int:

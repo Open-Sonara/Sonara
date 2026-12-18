@@ -217,16 +217,28 @@ def drawing(db: Session, blend: Blend) -> Plan | None:
     if design is None:
         return None
     drawn = cover.compose(design, _parts(db, blend, design), show_title=settings.artwork.show_title)
-    chosen = (  # a design somebody chose is drawn as it is
-        [e.model_dump(mode="json") for e in settings.rules.extensions]
-        if settings.artwork.mode == "generated"
-        else []
-    )
+    chosen = (
+        _cover_extensions(db, blend) if settings.artwork.mode == "generated" else []
+    )  # a design is drawn as it is
     digest = drawn.digest()
     if chosen:  # a module may draw it: once for each playlist
         more = json.dumps([digest, chosen, str(blend.current_snapshot_id)], sort_keys=True)
         digest = hashlib.sha256(more.encode()).hexdigest()
     return Plan(drawn, digest, bool(chosen))
+
+
+def _cover_extensions(db: Session, blend: Blend) -> list[dict[str, Any]]:
+    """The Blend's choices of cover extensions (kind ``artwork``) that can be asked now. Others (a strategy, a rule…)
+    don't draw covers, so they don't make it drawn again with each playlist."""
+    if not config.load(blend).rules.extensions:
+        return []
+    from sonara.services.blend import extensions
+
+    return [
+        choice.model_dump(mode="json")
+        for choice, extension, problem in extensions.chosen(db, blend)
+        if extension is not None and extension.kind == "artwork" and problem is None
+    ]
 
 
 PREVIEW_EDGE = 480  # pixels of a preview's side

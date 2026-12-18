@@ -46,7 +46,12 @@ _STATEMENTS = (
     " AND d.status = 'pending'",
     "UPDATE blend_suggestions SET replaces_key = :new WHERE replaces_key = :old",
     # Votes: the later word of the same person on the same thing. A veto is a row of its own, so it is never lost.
-    # A vote that counts wins over one that waits for the next tick (held), also a newer one: it was never seen.
+    # A vote that counts wins over one that waits for the next tick (held): it was never seen. A newer held one becomes
+    # its change for the next tick (``next_value``, as ``feedback.give`` stores it), so nothing shows before then.
+    "UPDATE blend_feedback o SET next_value = h.value, updated_at = h.updated_at FROM blend_feedback h"
+    " WHERE h.blend_id = o.blend_id AND h.member_id = o.member_id AND h.aspect = o.aspect"
+    " AND h.recording_key IN (:old, :new) AND o.recording_key IN (:old, :new) AND h.id <> o.id AND h.held"
+    " AND NOT o.held AND h.updated_at > o.updated_at",
     "DELETE FROM blend_feedback h USING blend_feedback o WHERE h.blend_id = o.blend_id AND h.member_id = o.member_id"
     " AND h.aspect = o.aspect AND h.recording_key IN (:old, :new) AND o.recording_key IN (:old, :new) AND h.id <> o.id"
     " AND h.held AND NOT o.held",
