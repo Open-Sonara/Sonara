@@ -5,7 +5,7 @@
  */
 export const BUILT = {
   library: true,
-  quality: false,
+  quality: true,
   /** `/insights/devices`: linked from pages, not in the section list. */
   devices: false,
   storage: false,

@@ -66,7 +66,8 @@ export function figureNote(figure: LibraryFigure, about = false): string | undef
     parts.push(words ? words(formatCount(coverage.known), formatCount(coverage.total)) : coverageText(coverage));
   }
   if (figure.note) parts.push(figure.note.replace(/\.$/, ""));
-  return parts.length ? parts.join(" · ") : undefined;
+  const text = parts.join(" · ");
+  return text ? text[0].toUpperCase() + text.slice(1) : undefined;
 }
 
 /**

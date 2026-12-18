@@ -190,7 +190,7 @@ export function KeyNumbers({ items, note, testId }: { items: readonly KeyNumber[
     <div className="@container grid min-w-0 gap-4 rounded-2xl border bg-card p-4 md:p-5" data-testid={testId}>
       <div className={cn("grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))] gap-5", COLUMNS[items.length])}>
         {items.map(({ key, term, label, ...item }) => (
-          <Stat key={key} bare label={label} labelEnd={<ExplainButton term={term} label={label} />} missing={UNKNOWN_TEXT} testId={`number-${key}`} {...item} />
+          <Stat key={key} bare className="row-span-2 grid-rows-subgrid" label={label} labelEnd={<ExplainButton term={term} label={label} />} missing={UNKNOWN_TEXT} testId={`number-${key}`} {...item} />
         ))}
       </div>
       {note && <div className="text-xs text-pretty text-muted-foreground">{note}</div>}
