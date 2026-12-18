@@ -1589,6 +1589,51 @@ class BlendSettings(_Group):
     digest_frequency: Literal["off", "daily", "weekly"] = "off"
 
 
+class InsightsRetention(_Group):
+    """How long detailed data is kept, in days (``None``: for good). ``play_details``: pauses, seeks, clock corrections
+    and device names of plays; ``raw_plays``: single plays, whose months are summarized for good first; ``report_runs``,
+    ``exports``, ``offers`` (recommendations shown), ``sessions`` (stored listening sessions)."""
+
+    play_details: int | None = Field(default=None, ge=30, le=36500)
+    raw_plays: int | None = Field(default=None, ge=400, le=36500)
+    report_runs: int | None = Field(default=None, ge=7, le=36500)
+    sessions: int | None = Field(default=None, ge=90, le=36500)
+    offers: int = Field(default=180, ge=30, le=3650)
+    exports: int = Field(default=7, ge=1, le=90)
+    metrics: int = Field(default=730, ge=30, le=36500)
+    acquisition: int = Field(default=730, ge=30, le=36500)
+
+
+class InsightsSettings(_Group):
+    """Sonara Insights (Phase 43, spec §58). ``enabled`` false makes every ``/insights`` route answer 409
+    ``insights_disabled`` and hides the pages; plays are still recorded and Statistics, Rewind, Time Machine and Blend
+    keep working. A play counts once ``play_min_seconds`` or ``play_min_percent`` of the track (whichever is less) was
+    heard and is complete from ``complete_percent`` on; a change applies to new plays only. Queries may take
+    ``query_timeout_s``, each person may ask ``query_rate_per_minute``. ``public_sharing`` (off): people may make links
+    and a public page of chosen statistics, links valid at most ``link_max_days``. ``meter_local_streams``: count the
+    bytes of every stream, also on servers without remote storage. ``diagnostics``: players report start-up time,
+    stalls and errors, stored per day without the person or the track. ``record_offers``: remember which recommendations
+    were offered, shown and chosen. Rollups follow new plays every ``aggregation_interval_min``."""
+
+    enabled: bool = True
+    play_min_seconds: int = Field(default=30, ge=1, le=600)
+    play_min_percent: int = Field(default=50, ge=1, le=100)
+    complete_percent: int = Field(default=90, ge=50, le=100)
+    query_timeout_s: int = Field(default=10, ge=1, le=120)
+    query_rate_per_minute: int = Field(default=60, ge=5, le=600)
+    max_dashboards: int = Field(default=12, ge=1, le=100)
+    max_reports: int = Field(default=50, ge=1, le=500)
+    max_exports: int = Field(default=3, ge=1, le=20)
+    max_concurrent_jobs: int = Field(default=1, ge=1, le=4)
+    public_sharing: bool = False
+    link_max_days: int = Field(default=365, ge=1, le=3650)
+    meter_local_streams: bool = True
+    diagnostics: bool = True
+    record_offers: bool = True
+    aggregation_interval_min: int = Field(default=60, ge=15, le=1440)
+    retention: InsightsRetention = Field(default_factory=InsightsRetention)
+
+
 class VaultSettings(_Group):
     """Sonara Vault (Phase 40, spec §55). ``timezone``: the zone schedules, retention buckets and reports use when a
     policy doesn't name its own. At most ``max_concurrent_jobs`` Vault jobs run at once. Protected operations store
@@ -1752,6 +1797,7 @@ GROUPS: dict[str, type[_Group]] = {
     "vault": VaultSettings,
     "timemachine": TimeMachineSettings,
     "blend": BlendSettings,
+    "insights": InsightsSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,
     "storage_cache": StorageCacheSettings,

@@ -17,7 +17,7 @@ from sonara.services.settings import GROUPS, _Group, all_public_groups, put_grou
 _SETUP_STEP_FOR_GROUP = {"audio": "audio", "library": "audio", "background": "background"}
 _SCHEDULED_GROUPS = ("background", "library", "analysis", "lyrics", "backups", "maintenance", "recognition", "inbox",
                      "storage_cache", "storage_streaming", "collections", "quality", "watch",
-                     "timemachine", "blend")  # fmt: skip
+                     "timemachine", "blend", "insights")  # fmt: skip
 
 
 def validation_failed(exc: ValidationError) -> ValidationFailed:
@@ -90,6 +90,11 @@ def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) ->
 
         blend_config.invalidate()
         dispatch.after_commit(db, blend_config.invalidate)
+    if group == "insights":
+        from sonara.services.insights import config as insights_config
+
+        insights_config.invalidate()
+        dispatch.after_commit(db, insights_config.invalidate)
     if group == "flow":
         from sonara.services.flow import intake
 
