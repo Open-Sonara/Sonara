@@ -168,6 +168,7 @@ from sonara.models.playback import (
     ListeningEvent,
     PlaybackQueue,
     PlaybackQueueEntry,
+    PreferenceChange,
     UserTrackStatistics,
 )
 from sonara.models.playlists import (
@@ -441,6 +442,7 @@ __all__ = [
     "PlaylistEntry",
     "PlaylistFolder",
     "PlaylistMember",
+    "PreferenceChange",
     "PrivateSession",
     "ProviderAccount",
     "PublicProfile",

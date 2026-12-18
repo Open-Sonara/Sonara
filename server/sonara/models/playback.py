@@ -4,7 +4,19 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import (
+    REAL,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -91,10 +103,34 @@ class ListeningEvent(UUIDPrimaryKey, Base):
     external_recording_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("external_recordings.id", ondelete="SET NULL")
     )
+    # Phase 43 (migration 0102): null means it wasn't recorded (earlier plays, imports, apps that can't tell).
+    # ``client`` "web", "desktop" or "subsonic:<app>"; ``source_kind``/``source_ref`` what started this track
+    # ("mix", "daily-1"), apart from the list it was queued from (``context_*``); ``wall_ms`` time at the clock without
+    # pauses (``played_ms`` is media time: they differ at other speeds); ``covered_ms`` distinct parts heard;
+    # ``continued_by`` the client event id that went on with this play on another device or after a reload;
+    # ``reported_at`` the last report; ``detail`` {"pauses", "seeks", "skew_ms"}.
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"))
+    client: Mapped[str | None] = mapped_column(String(48))
+    source_kind: Mapped[str | None] = mapped_column(String(24))
+    source_ref: Mapped[str | None] = mapped_column(String(96))
+    wall_ms: Mapped[int | None] = mapped_column(Integer)
+    covered_ms: Mapped[int | None] = mapped_column(Integer)
+    start_position_ms: Mapped[int | None] = mapped_column(Integer)
+    end_position_ms: Mapped[int | None] = mapped_column(Integer)
+    speed: Mapped[float | None] = mapped_column(REAL)
+    offline: Mapped[bool | None] = mapped_column(Boolean)
+    shuffle: Mapped[bool | None] = mapped_column(Boolean)
+    repeat_mode: Mapped[str | None] = mapped_column(String(8))
+    continued_by: Mapped[str | None] = mapped_column(String(64))
+    schema_version: Mapped[int | None] = mapped_column(SmallInteger)
+    reported_at: Mapped[datetime | None]
+    detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
     __table_args__ = (
         Index("uq_listening_events_client", "user_id", "client_event_id", unique=True),
         Index("ix_listening_events_user_started", "user_id", "started_at"),
+        Index("ix_listening_events_user_track_started", "user_id", "track_id", "started_at"),
+        Index("ix_listening_events_device", "device_id", postgresql_where=text("device_id IS NOT NULL")),
         Index("ix_listening_events_track", "track_id"),
         # Phase 42: plays started from a Blend (context type "blend", its id)
         Index("ix_listening_events_blend", "context_id", "started_at",
@@ -134,3 +170,45 @@ class UserTrackStatistics(Base):
     imported_listened_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
 
     __table_args__ = (Index("ix_user_track_statistics_last_played", "user_id", "last_played_at"),)
+
+
+PREFERENCE_CHANGE_KINDS = (
+    "liked",
+    "unliked",
+    "rated",
+    "unrated",
+    "playlist_added",
+    "playlist_removed",
+    "hidden",
+    "unhidden",
+)
+
+
+class PreferenceChange(UUIDPrimaryKey, Base):
+    """A like, rating, playlist change or hide when it happened (Phase 43, migration 0102; append-only). The tables they
+    change keep only the present: an unlike deletes the row. ``entity_id`` and ``track_id`` have no foreign key, so a
+    removed track's history stays readable through its name snapshots elsewhere; merges move them. ``old``/``new`` are
+    ratings; ``date_known`` false: the date is the import's."""
+
+    __tablename__ = "preference_changes"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    track_id: Mapped[uuid.UUID | None]
+    playlist_id: Mapped[uuid.UUID | None]
+    old: Mapped[int | None] = mapped_column(SmallInteger)
+    new: Mapped[int | None] = mapped_column(SmallInteger)
+    source: Mapped[str] = mapped_column(String(12), nullable=False, server_default="native")
+    date_known: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    occurred_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_preference_changes_user_at", "user_id", "occurred_at"),
+        Index("ix_preference_changes_user_track", "user_id", "track_id",
+              postgresql_where=text("track_id IS NOT NULL")),
+        CheckConstraint(f"kind IN ({', '.join(repr(k) for k in PREFERENCE_CHANGE_KINDS)})", name="kind"),
+        CheckConstraint("entity_type IN ('track', 'album', 'artist', 'playlist')", name="entity_type"),
+        CheckConstraint("source IN ('native', 'import', 'migration', 'job')", name="source"),
+    )  # fmt: skip
