@@ -208,6 +208,7 @@ from sonara.models.quality import (
     QualityWatch,
     RecordingQualityStatus,
 )
+from sonara.models.recommendation_offers import RecommendationOffer, RecommendationOfferDay
 from sonara.models.rewind import RewindAchievement, RewindChallenge, RewindQuiz, RewindReport
 from sonara.models.scrobble import ScrobbleAccount, ScrobbleItem
 from sonara.models.server_metrics import AcquisitionLog, LibrarySnapshot, ServerMetricDay, StorageCategoryDay
@@ -498,6 +499,8 @@ __all__ = [
     "QualityUpgradeCandidate",
     "QualityWatch",
     "RecommendationHide",
+    "RecommendationOffer",
+    "RecommendationOfferDay",
     "RecordingArtistCredit",
     "RecordingFingerprint",
     "RecordingMatch",
