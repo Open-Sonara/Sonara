@@ -50,7 +50,7 @@ from sonara.models import (
     User,
 )
 from sonara.services import statistics
-from sonara.services.insights import jobs, ledger, merges, preferences, scope, signals, tick
+from sonara.services.insights import jobs, ledger, merges, outside, preferences, scope, signals, tick
 from sonara.services.insights.query import engine, periods, refs
 from sonara.services.insights.query.datasets import Label
 from sonara.services.timemachine import aggregates, history, keys
@@ -59,7 +59,7 @@ from sonara.services.timemachine import preferences as timemachine_preferences
 from sonara.services.timemachine.history import HistoryScope
 
 __all__ = ["COUNTS", "DIFFERENCE", "FAMILIES", "KEYS", "About", "Family", "Found", "compute", "count_again", "describe", "for_card",
-           "history_deleted", "listing", "mark_seen", "public", "ready", "summary"]  # fmt: skip
+           "history_deleted", "listing", "mark_seen", "out", "public", "ready", "summary"]  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -711,6 +711,21 @@ def listing(
     )
 
 
+def out(db: Session, user: User, rows: Sequence[InsightsAchievement]) -> list[dict[str, Any]]:
+    """Achievements for the person themselves. ``drill`` opens the plays of the day (``query.schema.ItemsRequest``)."""
+    said = describe(db, user, rows)
+    return [
+        {
+            "id": row.id, "key": row.key, "family": KEYS[row.key], "title": (about := said[row.id]).title, "detail": about.detail,
+            "reached_on": row.reached_on, "value": row.value, "basis": row.basis, "seen": row.seen_at is not None,
+            "subject": about.subject, "outside": FAMILIES[KEYS[row.key]].outside,
+            "drill": {"dataset": "history_days",
+                      "period": {"from": row.reached_on.isoformat(), "to": row.reached_on.isoformat()}},
+        }
+        for row in rows
+    ]  # fmt: skip
+
+
 def summary(db: Session, user: User) -> dict[str, Any]:
     """``{families: {key: how many}, unseen}``."""
     rows = db.execute(
@@ -741,7 +756,7 @@ def mark_seen(db: Session, user: User, ids: Sequence[uuid.UUID] | None = None) -
 def public(db: Session, sc: HistoryScope) -> list[About]:
     """The counts that what others may see adds up to (``outside.scope_for``), the latest first, dated by the month."""
     h = _History(db, sc)
-    if h.span is None:
+    if h.span is None or sum(d.plays for d in h.days.values()) < outside.MIN_PLAYS:
         return []
     found = [f for f in (*_added_up(h), *_variety(h)) if FAMILIES[f.family].outside]
     found.sort(key=lambda f: (f.day, f.value or 0, f.key), reverse=True)

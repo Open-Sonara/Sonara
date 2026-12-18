@@ -27,21 +27,25 @@ import json
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cached_property
-from typing import Any
+from typing import Any, NoReturn
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import cast, exists, func, or_, select, text, union
+from sqlalchemy import Date, Text, cast, delete, exists, func, or_, select, text, union, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 from sqlalchemy.types import Uuid
 
 from sonara.core import cache
+from sonara.core.errors import Forbidden
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import (
     Album,
+    InsightsCard,
+    InsightsLink,
+    InsightsShare,
     ListeningEvent,
     PrivateSession,
     PublicProfile,
@@ -60,8 +64,8 @@ from sonara.services.timemachine.counting import LOCAL_DAY_SQL
 from sonara.services.timemachine.exclusions import ExclusionSet
 from sonara.services.timemachine.history import HistoryScope, LeftOut, SourceFilter
 
-__all__ = ["DATASETS", "LEFT_OUT", "MIN_PLAYS", "NOTHING", "OutsideContext", "digest", "hiding", "left_out", "scope_for", "state", "still_fine",
-           "through", "why_not"]  # fmt: skip
+__all__ = ["DATASETS", "LEFT_OUT", "MIN_PLAYS", "NOTHING", "OutsideContext", "digest", "hiding", "history_deleted", "left_out", "refuse", "scope_for",
+           "sentences", "state", "still_fine", "through", "why_not"]  # fmt: skip
 
 MIN_PLAYS = 20  # with fewer, a share or a ranking is a list of what was played
 #: The datasets whose every number is read through the context's ``history``, so they can be asked through this door.
@@ -107,6 +111,11 @@ def why_not(db: Session, user: User) -> str | None:
     if not user.history_enabled:
         return "history"
     return None
+
+
+def refuse(reason: str) -> NoReturn:
+    """Say why nothing can be made public (:func:`why_not`), to the person themselves."""
+    raise Forbidden(NOTHING[reason], details={"reason": f"public_{reason}"})
 
 
 # --- what is hidden ---------------------------------------------------------------------------------------------------
@@ -156,6 +165,11 @@ def left_out(db: Session, user: User, *, include_imported: bool, explicit: bool 
     if not include_imported and imported_history.get(db, user).includes("statistics"):
         out.append("imported")
     return out
+
+
+def sentences(db: Session, user: User, *, include_imported: bool, explicit: bool = True) -> list[str]:
+    """:func:`left_out` in words."""
+    return [LEFT_OUT[k] for k in left_out(db, user, include_imported=include_imported, explicit=explicit)]
 
 
 def _hidden_tracks(
@@ -279,9 +293,11 @@ class OutsideContext(Context):
     """A question asked through the door. Only datasets of :data:`DATASETS` read nothing but ``history``: ask no others."""
 
     def __init__(self, db: Session, user: User, *, include_imported: bool = False, explicit: bool = True,
-                 **rest: Any) -> None:  # fmt: skip
+                 delay_days: int = 0, **rest: Any) -> None:  # fmt: skip
+        """``delay_days``: asked as if it were so many days ago."""
         super().__init__(db, user, **rest)
         self.include_imported, self.explicit = include_imported, explicit
+        self.now -= timedelta(days=max(0, delay_days))
 
     @cached_property
     def history(self) -> HistoryScope:
@@ -315,7 +331,62 @@ def _hidden_artist_merged(db: Session, kind: str, source_id: uuid.UUID, target_i
         row.updated_at = utcnow()
 
 
+@merges.on_merge
+def _frozen_merged(db: Session, kind: str, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
+    """What links and shares were frozen with keeps saying what it names and what was hidden then."""
+    del kind  # an id is in there whatever it is of
+    old, new = str(source_id), str(target_id)
+    for link in db.scalars(select(InsightsLink).where(cast(InsightsLink.snapshot, Text).contains(old))).all():
+        link.snapshot = merges.renamed(link.snapshot, old, new)
+    for share in db.scalars(select(InsightsShare).where(cast(InsightsShare.data, Text).contains(old))).all():
+        share.data = merges.renamed(share.data, old, new)
+
+
 def digest(value: Any) -> str:
     """The same content has the same digest: what a person saw in a preview is what is stored."""
     raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def history_deleted(
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    before: datetime | None = None,
+) -> int:
+    """The person deleted listening (all of it, or from ``since`` on, ``until`` some moment; in the deleting transaction):
+    what was frozen from that time goes. Links and shares are taken back, kept cards deleted, achievements reached then too and
+    the others worked out again. What is live counts what is left by itself. ``before``: only what was made by then (an old
+    deletion applied again after a restore). Returns how many frozen things it took."""
+    from sonara.services.insights import achievements
+
+    # (a day of slack each side for the person's own time zone)
+    first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
+    last = until.astimezone(UTC).date() + timedelta(days=1) if until is not None else None
+
+    def when(model: Any, start: Any, end: Any) -> list[Any]:
+        found = [model.user_id == user_id]
+        if first is not None:
+            found.append(or_(end.is_(None), end >= first))
+        if last is not None:
+            found.append(or_(start.is_(None), start <= last))
+        if before is not None:
+            found.append(model.created_at <= before)
+        return found
+
+    def day(column: Any, name: str) -> Any:
+        return cast(column[name].astext, Date)
+
+    now, links, shares = utcnow(), InsightsLink, InsightsShare
+    frozen = when(links, day(links.snapshot, "first"), day(links.snapshot, "last"))
+    shown = when(shares, day(shares.data, "first"), day(shares.data, "last"))
+    done = [
+        db.execute(update(links).where(*frozen, links.snapshot.is_not(None)).values(snapshot=None, revoked_at=now)),
+        db.execute(update(shares).where(*shown, shares.kind != "setup", shares.revoked_at.is_(None))
+                   .values(data={}, revoked_at=now)),
+        db.execute(delete(InsightsCard).where(*when(InsightsCard, InsightsCard.first_day, InsightsCard.last_day))),
+    ]  # fmt: skip
+    achievements.history_deleted(db, user_id, since=first, until=last)
+    return sum(int(getattr(r, "rowcount", 0) or 0) for r in done)

@@ -36,8 +36,8 @@ from sonara.services.insights.card_content import Built, CardAsk
 if TYPE_CHECKING:
     from sonara.services.insights.render.cards import CardDesign
 
-__all__ = ["DEFAULT", "Card", "Picture", "ask_of", "content", "delete_card", "delete_design", "design_file", "design_of", "designs",
-           "drawn", "get", "keep", "listing", "make", "once", "out", "picture", "save_design", "set_default",
+__all__ = ["DEFAULT", "Card", "Picture", "ask_of", "choices", "content", "delete_card", "delete_design", "design_file", "design_of", "designs",
+           "drawn", "drawn_chart", "get", "inlined", "keep", "listing", "look", "make", "once", "out", "picture", "save_design", "set_default",
            "update_design"]  # fmt: skip
 
 DEFAULT = "ink"
@@ -53,6 +53,10 @@ OWN_TTL_S = 120  # the person's own preview: the picture asked for right after i
 LIVE_TTL_S = 3600  # without a delay: others see new plays once an hour
 DAILY_TTL_S = 6 * 3600
 PICTURE_TTL_S = 6 * 3600
+SMALL, SMALL_BYTES = (
+    128,
+    64 * 1024,
+)  # a cover in a page's data: pixels, and what one without small versions may have
 BUSY_S, WAIT_S = 30, 1.0
 
 
@@ -182,6 +186,34 @@ def design_of(
         raise NotFound("Design not found.") from None
 
 
+def look(db: Session, user: User, value: Any = None) -> tuple[CardDesign, list[str]]:
+    """:func:`design_of` for a preview: colors somebody is still choosing are moved to the nearest that can be read, and the
+    fields that were moved are named."""
+    from sonara.services.insights.query.schema import problems
+    from sonara.services.insights.render import cards
+
+    if not isinstance(value, Mapping):
+        return design_of(db, user, value), []
+    try:
+        return cards.corrected(value)
+    except ValidationError as exc:
+        raise ValidationFailed(problems(exc, "design")) from None
+
+
+def choices(db: Session, user: User) -> list[dict[str, Any]]:
+    """Every design there is to choose: Sonara's, then the person's own."""
+    from sonara.services.insights.render.cards import DESIGNS
+
+    own = designs(db, user)
+    usual = next((str(r.id) for r in own if r.is_default), DEFAULT)
+    return [
+        *({"ref": b.key, "name": b.name, "description": b.description, "own": False, "is_default": b.key == usual,
+           "design": b.design.model_dump(mode="json")} for b in DESIGNS.values()),
+        *({"ref": str(r.id), "name": r.name, "description": r.description, "own": True, "is_default": str(r.id) == usual,
+           "design": r.design} for r in own),
+    ]  # fmt: skip
+
+
 def _design(db: Session, user: User, design_id: uuid.UUID) -> InsightsCardDesign:
     row = db.get(InsightsCardDesign, design_id)
     if row is None or row.user_id != user.id:
@@ -282,12 +314,11 @@ class Picture:
     notes: tuple[str, ...] = ()
 
 
-def _images(db: Session, content: Mapping[str, Any], pictures: Mapping[str, str]) -> dict[str, bytes]:
-    """The image files by the names in the content: the whole picture for the one the card is about, small ones for rows.
-    One that can't be read is left out, and a plain tile is drawn."""
+def _files(db: Session, pictures: Mapping[str, str], size: Callable[[str], int | None]) -> dict[str, tuple[bytes, str]]:  # fmt: skip
+    """The image files (and what they are) by the names in the content. One that can't be read is left out, and a plain tile
+    is drawn. ``size``: how large for a name (None: as it is)."""
     from sonara.services.library import artwork
 
-    large = {content.get("backdrop"), (content.get("lead") or {}).get("picture")}
     ids = {name: uuid.UUID(i) for name, i in pictures.items()}
     rows = {a.id: a for a in db.scalars(select(Artwork).where(Artwork.id.in_(ids.values())))} if ids else {}
     out = {}
@@ -296,11 +327,19 @@ def _images(db: Session, content: Mapping[str, Any], pictures: Mapping[str, str]
         if row is None:
             continue
         try:
-            path, _ = artwork.resolve_file(row, None if name in large else 256, db=db)
-            out[name] = path.read_bytes()
+            path, kind = artwork.resolve_file(row, size(name), db=db)
+            out[name] = (path.read_bytes(), kind)
         except (OSError, ValueError):
             continue
     return out
+
+
+def _images(db: Session, content: Mapping[str, Any], pictures: Mapping[str, str]) -> dict[str, bytes]:
+    """The whole picture for the one the card is about, small ones for rows."""
+    large = {content.get("backdrop"), (content.get("lead") or {}).get("picture")}
+    return {
+        n: data for n, (data, _) in _files(db, pictures, lambda name: None if name in large else 256).items()
+    }
 
 
 def drawn(
@@ -333,11 +372,43 @@ def drawn(
     return Picture(base64.b64decode(made["data"]), MEDIA[image], tuple(made["notes"]))
 
 
+def inlined(db: Session, pictures: Mapping[str, str]) -> dict[str, str]:
+    """Small versions of the covers as data, by the names in the content, for pages that draw a card themselves: a link to
+    a cover would carry its id."""
+    if not pictures:
+        return {}
+
+    def read() -> dict[str, Any]:
+        return {name: f"data:{kind};base64,{base64.b64encode(data).decode()}"
+                for name, (data, kind) in _files(db, pictures, lambda _: SMALL).items()
+                if len(data) <= SMALL_BYTES}  # fmt: skip
+
+    return dict(once(cache.key("insights-covers", dict(pictures)), PICTURE_TTL_S, read))
+
+
 def picture(db: Session, user: User, built: Built, design: CardDesign, image: Image = "png") -> Picture:
     """The picture of a card that has content."""
     if built.content is None:
         raise _empty(built)
     return drawn(db, design, built.content, built.pictures, image=image, name=user.display_name)
+
+
+def drawn_chart(chart: Mapping[str, Any], image: Image = "png", *, dark: bool = False) -> Picture:
+    """A chart on its own (``ChartSpec`` as JSON), for pages about a report."""
+    from sonara.services.insights.render import charts
+    from sonara.services.insights.render.spec import ChartSpec
+    from sonara.services.insights.render.theme import DARK, LIGHT
+
+    spec = ChartSpec.model_validate(dict(chart), strict=False)
+
+    def draw() -> dict[str, Any]:
+        scene = charts.chart(spec, theme=DARK if dark else LIGHT)
+        file = scene.png(2) if image == "png" else scene.svg()
+        return {"data": base64.b64encode(file.data).decode(), "notes": file.notes}
+
+    key = cache.key("insights-chart", registry.CALCULATION_VERSION, spec.model_dump(mode="json"), dark, image)
+    made = once(key, PICTURE_TTL_S, draw)
+    return Picture(base64.b64decode(made["data"]), MEDIA[image], tuple(made["notes"]))
 
 
 def _empty(built: Built) -> Conflict:
@@ -498,6 +569,26 @@ def make(
 
 def _tell(db: Session, user: User, row: InsightsCard) -> None:
     notify.send(db, user.id, "export_ready", subject=row.id, text="card_ready", card_id=row.id)
+
+
+# --- a preview --------------------------------------------------------------------------------------------------------------------------
+
+
+def preview(
+    db: Session, user: User, ask: CardAsk, design: Any = None, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """What a card would say and look like. ``notes``: what to tell about its PNG (``Picture.notes``; an SVG has names as text,
+    so whoever opens it draws them)."""
+    chosen, changed = look(db, user, design)
+    built = content(db, user, ask, now=now)
+    notes = picture(db, user, built, chosen, "png").notes if built.content is not None else ()
+    hides = ask.hide and ask.kind not in ("achievement", "blend")
+    return {
+        "content": built.content, "pictures": inlined(db, built.pictures), "design": chosen.model_dump(mode="json"),
+        "changed": changed, "reason": built.reason, "message": built.message, "first_day": built.first, "last_day": built.last,
+        "basis": built.basis, "notes": list(notes),
+        "hidden": outside.sentences(db, user, include_imported=bool(ask.include_imported)) if hides else [],
+    }  # fmt: skip
 
 
 # --- what else changes -------------------------------------------------------------------------------------------------------------
