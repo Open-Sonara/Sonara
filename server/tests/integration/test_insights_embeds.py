@@ -72,7 +72,8 @@ def test_formats(db: Session, client: TestClient) -> None:
     assert _read(seen["svg"].content).tag.endswith("svg")
     assert Image.open(io.BytesIO(seen["png"].content)).size == (1080, 1080)
     assert f'<img src="{token}.svg"' in seen["html"].text and "<script" not in seen["html"].text
-    assert f"{URL}/{token}.html" in seen["js"].text
+    # the script finds its frame beside itself, so it needs no address of this server
+    assert 's.src.replace(/\\.js([?#].*)?$/,".html")' in seen["js"].text and "/api/v1" not in seen["js"].text
     card = seen["json"].json()
     assert [(e["title"], e["value"]) for e in card["content"]["entries"]][:2] == [("Alpha 1", "30 plays"), ("Beta 1", "20 plays")]  # fmt: skip
     assert card["name"] is None and card["message"] is None and card["design"]["format"] == "square"

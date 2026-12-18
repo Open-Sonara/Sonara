@@ -15,7 +15,6 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from sonara.api.deps import DB, ClientIP, Limiter
 from sonara.api.insights_common import limit_public
-from sonara.api.v1.public import _api_base as api_base
 from sonara.api.v1.public import _cors as cors
 from sonara.schemas.insights_sharing import EmbedCard, SharedLinkPage
 from sonara.services import widgets
@@ -86,12 +85,10 @@ def insights_embed_page(token: EmbedToken, db: DB, limiter: Limiter, ip: ClientI
 
 
 @router.get("/embeds/{token}.js", response_class=Response)
-def insights_embed_script(token: EmbedToken, request: Request, db: DB, limiter: Limiter, ip: ClientIP) -> Response:  # fmt: skip
+def insights_embed_script(token: EmbedToken, db: DB, limiter: Limiter, ip: ClientIP) -> Response:
     """Puts the frame where the script stands."""
     limit_public(limiter, ip)
-    return Response(
-        embeds.script(db, token, api_base=api_base(request)), media_type="text/javascript", headers=HEADERS
-    )
+    return Response(embeds.script(db, token), media_type="text/javascript", headers=HEADERS)
 
 
 @router.get("/embeds/{token}.{image}", response_class=Response)

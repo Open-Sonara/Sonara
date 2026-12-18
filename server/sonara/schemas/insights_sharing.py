@@ -290,7 +290,7 @@ class SharedPage(Schema):
 
 
 class SharedSetup(Schema):
-    """``file``: the portable form (``GET …/export``); ``POST /insights/shared-with-me/{id}/use`` makes it one's own."""
+    """``file``: the portable form (``GET …/file``); ``POST /insights/shared-with-me/{id}/use`` makes it one's own."""
 
     kind: Literal["dashboard", "report"]
     name: str

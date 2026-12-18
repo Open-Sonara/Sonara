@@ -55,7 +55,7 @@ SHARE_DAYS = 28  # percentages and patterns that others see cover at least this 
 MIN_KNOWN = 0.5  # a tempo, a decade or a mood is said when at least half of the plays have one
 EARLIEST = date(1900, 1, 1)
 
-#: What each kind is called and shows, for who chooses one
+#: What each kind is called and shows, for who chooses one. Visitors read the names too, so they say "you" to nobody.
 KINDS: dict[str, tuple[str, str]] = {
     "favorite_track": ("Favorite track", "The track you played most."),
     "favorite_artist": ("Favorite artist", "The artist you played most."),
@@ -63,7 +63,7 @@ KINDS: dict[str, tuple[str, str]] = {
     "top_artists": ("Top artists", "Up to ten artists, the most played first."),
     "listening_time": ("Listening time", "How long you listened, with plays, tracks and artists."),
     "genres": ("Genres", "How your plays spread over genres."),
-    "heatmap": ("When you listen", "Days of the week and hours of the day."),
+    "heatmap": ("Days and hours", "When you listen: days of the week and hours of the day."),
     "discovery": ("Discoveries", "How much you heard for the first time."),
     "achievement": ("Achievement", "One of your achievements, with its date."),
     "taste_profile": ("Taste profile", "Your main genres, and the decade, tempo and mood of what you play."),
@@ -204,12 +204,18 @@ def check_outside(ask: CardAsk) -> None:
     """Refuse what can't be shown without an account, whoever asks."""
     if ask.kind == "blend":
         raise ValidationFailed(
-            {"kind": ["A Blend's numbers are also its other participants'. They can't be shown to others."]}
+            {
+                "card.kind": [
+                    "A Blend's numbers are also its other participants'. They can't be shown to others."
+                ]
+            }
         )
     if not ask.hide:
-        raise ValidationFailed({"hide": ["What you hide from others can't be part of something others see."]})
+        raise ValidationFailed(
+            {"card.hide": ["What you hide from others can't be part of something others see."]}
+        )
     if ask.period.spec is not None:
-        raise ValidationFailed({"period": ["Choose a month, a year or dates for something others see."]})
+        raise ValidationFailed({"card.period": ["Choose a month, a year or dates for something others see."]})
 
 
 class _Card:

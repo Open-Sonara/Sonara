@@ -107,7 +107,7 @@ def test_told_when_wanted(ana: Person, dispatched: list[Any], db: Session) -> No
 def test_refusals(admin: ApiClient, ana: Person, dispatched: list[Any], db: Session) -> None:
     api, me = ana
     step = dry_run(api, dispatched, CARD, kind="heatmap")
-    assert step["output"] == {"simulated": True, "would": "Draw a statistics card: when you listen"}
+    assert step["output"] == {"simulated": True, "would": "Draw a statistics card: days and hours"}
     h.set_preferences(db, me, enabled=False)
     assert one_action(api, dispatched, CARD)["error"]["code"] == "insights_disabled" and cards(db) == []
     for who, scope, kind, words in ((admin, "system", "top_tracks", "can't be used in a system workflow"),

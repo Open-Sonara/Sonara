@@ -499,7 +499,7 @@ def test_the_list_in_words(db: Session) -> None:
     rows = _rows(db, ana)
     about = achievements.describe(db, ana, rows)
     assert [(about[r.id].title, about[r.id].detail, about[r.id].reached) for r in rows] == [
-        ("A genre you hadn't played before", "Test folk", "1 March 2026"),
+        ("A genre not played before", "Test folk", "1 March 2026"),
         ("First album heard in full", "First by One", "1 February 2026"),
         ("100 plays", "", "10 January 2026"),
     ]  # fmt: skip

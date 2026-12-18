@@ -22,7 +22,7 @@ KINDS = (
     Option("favorite_track", "Favorite track"), Option("favorite_artist", "Favorite artist"),
     Option("top_tracks", "Top tracks"), Option("top_artists", "Top artists"),
     Option("listening_time", "Listening time"), Option("genre_distribution", "Genres"),
-    Option("heatmap", "When you listen"), Option("discovery", "Discoveries"),
+    Option("heatmap", "Days and hours"), Option("discovery", "Discoveries"),
     Option("taste_profile", "Taste profile"), Option("achievement", "An achievement"), Option("blend_numbers", "A Blend"),
 )  # fmt: skip
 

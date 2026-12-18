@@ -605,6 +605,7 @@ def _merged(db: Session, kind: str, source_id: uuid.UUID, target_id: uuid.UUID) 
 
 
 # --- in words -------------------------------------------------------------------------------------------------------------------
+# A card carries these words to other people, so they say "you" to nobody.
 
 
 @dataclass(frozen=True)
@@ -633,7 +634,7 @@ def _count_title(family: str, n: int) -> str:
 
 
 _NAMES = {"first_album": "album", "discography": "artist", "new_genre": "genre", "favorite_again": "track"}
-GONE = "Not in your library any more"
+GONE = "Not in the library any more"
 
 
 def _span_text(days: int) -> str:
@@ -649,7 +650,7 @@ def _about(row: InsightsAchievement, names: Mapping[tuple[str, str], Label]) -> 
     if family == "anniversary":
         years = int(row.value or 0)
         first = date.fromisoformat(row.data["first_day"])
-        return About(f"{years} year{'' if years == 1 else 's'} since your first play", f"First play on {_day(first)}", **said)  # fmt: skip
+        return About(f"{years} year{'' if years == 1 else 's'} since the first play", f"First play on {_day(first)}", **said)  # fmt: skip
     kind = _NAMES[family]
     ident = str(row.data.get(f"{kind}_id"))
     label = names.get((kind, ident))
@@ -661,12 +662,10 @@ def _about(row: InsightsAchievement, names: Mapping[tuple[str, str], Label]) -> 
         return About("First album heard in full", by, **said)
     if family == "discography":
         albums = int(row.value or 0)
-        title = (
-            f"Every album by {called} in your library" if label is not None else "Every album of an artist"
-        )
+        title = f"Every album by {called} in the library" if label is not None else "Every album of an artist"
         return About(title, f"{albums} albums" if label is not None else GONE, **said)
     if family == "new_genre":
-        return About("A genre you hadn't played before", called, **said)
+        return About("A genre not played before", called, **said)
     away = _span_text(int(row.value or 0))
     return About(
         "A favorite from before, played again", f"{by}, after {away}" if label is not None else GONE, **said

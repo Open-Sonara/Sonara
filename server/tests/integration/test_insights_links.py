@@ -19,7 +19,16 @@ from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import AuditLog, InsightsLink, Role, User
 from sonara.services import now_playing
-from sonara.services.insights import card_content, dashboards, links, outside, profile, shared_pages, tick
+from sonara.services.insights import (
+    card_content,
+    dashboards,
+    links,
+    outside,
+    profile,
+    registry,
+    shared_pages,
+    tick,
+)
 from sonara.services.insights.card_content import CardAsk
 from sonara.services.insights.links import Wanted
 from sonara.services.insights.query import context, datasets, engine
@@ -135,6 +144,33 @@ def test_a_report_in_charts(db: Session) -> None:
     for number in (0, 3, -1):  # a text, and nothing
         with pytest.raises(NotFound):
             links.chart_picture(db, token, number, "svg", now=NOW)
+
+
+def test_visitors_are_not_spoken_to_as_the_owner(db: Session) -> None:
+    """What an answer warns about is written for whose numbers they are: "your first known play" would be the visitor's. And
+    a warning about what is hidden or gone isn't passed on at all."""
+    w = world(db)
+    allow(db)
+    board = a_board(
+        db, w.ana, {"type": "bar", **plays("month"), "period": {"from": "2025-12-01", "to": "2026-01-31"}}
+    )
+    made = links.preview(db, w.ana, Wanted("report", dashboard_id=board), now=NOW)
+    (chart,) = [b["chart"] for b in made["page"]["report"]["sections"][0]["blocks"]]
+    assert "The period starts before the first known play." in chart["notes"]
+    spoken = re.compile(r"\byou(r|rs)?\b", re.IGNORECASE)
+    assert not spoken.search(json.dumps(made["page"], default=str))
+    for text in (
+        *shared_pages.WARNINGS.values(),
+        *(profile.LABELS[k][0] for k in profile.STATISTICS),
+        profile.NOT_YET,
+    ):
+        assert not spoken.search(text), text
+    said = shared_pages._said(
+        {"warnings": [registry.warning(c) for c in registry.WARNINGS]}, shared_pages.WARNINGS
+    )
+    assert {x["code"] for x in said["warnings"]}.isdisjoint(
+        {"hidden", "entity_gone", "module_failed", "stale"}
+    )
 
 
 def test_the_profile_behind_one(db: Session) -> None:

@@ -31,6 +31,7 @@ from sonara.services.insights import (
     dashboards,
     frozen,
     outside,
+    registry,
     report_runs,
     reports,
     scope,
@@ -62,6 +63,20 @@ LEFT_OUT: dict[str, str] = {
     "not_drawn": "This can't be drawn as a picture.",
     "failed": "This couldn't be counted.",
 }
+
+# What an answer warns about is written for its owner. Behind a link it is said like this, and a warning that isn't here not at
+# all: what is hidden or gone is nobody's business.
+WARNINGS: dict[str, str] = {
+    "too_little_data": registry.WARNINGS["too_little_data"],
+    "comparison_too_little_data": registry.WARNINGS["comparison_too_little_data"],
+    "comparison_before_history": "The earlier period starts before the first known play.",
+    "before_history": "The period starts before the first known play.",
+    "day_not_over": "The last day wasn't over yet when this was counted.",
+    "other_overlaps": registry.WARNINGS["other_overlaps"],
+    "truncated": "There are more rows than are shown.",
+}
+# People of this server also see numbers about the library and the server.
+_HERE = {k: v for k, v in registry.WARNINGS.items() if k not in ("hidden", "entity_gone")} | WARNINGS
 
 # What a chart behind a link may be grouped by. Anything new is left out until it's named here.
 _FINE = frozenset({"day", "week"})
@@ -192,7 +207,16 @@ def for_people(db: Session, user: User, page: Page) -> Asked:
         asked.counts(answer["result"]["period"]["from"], answer["result"]["period"]["to"])
         asked.answers.append(answer)
     asked.answers = frozen.fit(asked.answers, 1024 * 1024)
+    for answer in asked.answers:
+        if answer["result"] is not None:
+            answer["result"] = _said(answer["result"], _HERE)
     return asked
+
+
+def _said(result: Mapping[str, Any], known: Mapping[str, str]) -> dict[str, Any]:
+    """An answer with its warnings as others read them."""
+    said = [{**w, "message": known[w["code"]]} for w in result["warnings"] if w["code"] in known]
+    return {**result, "warnings": said}
 
 
 def _question(asked: Asked, widget: Widget, frame: Frame) -> InsightsQuery | None:
@@ -288,6 +312,7 @@ def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> dict[str
     if answer["state"] != "ready" or result is None:
         asked.leave(widget, "failed", (answer["error"] or {}).get("message"))
         return None
+    result = _said(result, WARNINGS)
     title = widgets.title_of(widget)
     try:
         spec = results.from_result(result, kind=widget.type, title=title, metric=widget.options.metric)

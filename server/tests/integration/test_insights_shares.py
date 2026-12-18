@@ -163,6 +163,17 @@ def test_what_is_left_out(db: Session) -> None:
         assert nothing.value.details == {"reason": "empty"}
 
 
+def test_warnings_as_others_read_them(db: Session, ben: User) -> None:
+    w = world(db)
+    early = {"period": {"from": "2025-12-01", "to": "2026-01-31"}}
+    it = board(db, w.ana, {"type": "bar", **plays("month"), **early})
+    found = sees(db, ben, share(db, w.ana, Wanted("dashboard", dashboard_id=it), ben))
+    assert found is not None
+    (widget,) = found["page"]["widgets"]
+    said = {x["code"]: x["message"] for x in widget["result"]["warnings"]}
+    assert said["before_history"] == "The period starts before the first known play."
+
+
 def test_preview_is_what_is_stored(db: Session, ben: User) -> None:
     w = world(db)
     wanted = Wanted("dashboard", dashboard_id=board(db, w.ana, {"type": "stat", **plays()}))

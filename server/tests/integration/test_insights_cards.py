@@ -386,6 +386,29 @@ def test_a_kept_card_stays_as_it_was(db: Session) -> None:
     assert cards.listing(db, w.ana) == []
 
 
+def test_history_deleted(db: Session) -> None:
+    """A kept card goes with the days it counted, and nobody else's does."""
+    w = world(db)
+    design = cards.design_of(db, w.ana)
+    january = cards.keep(
+        db, w.ana, ask("top_tracks", {"from": "2026-01-01", "to": "2026-01-31"}), design, now=NOW
+    )
+    march = cards.keep(
+        db, w.ana, ask("top_tracks", {"from": "2026-03-01", "to": "2026-03-31"}), design, now=NOW
+    )
+    twins = cards.keep(
+        db, w.twin, ask("top_tracks", {"from": "2026-03-01", "to": "2026-03-31"}), design, now=NOW
+    )
+    db.commit()
+    assert outside.history_deleted(db, w.ana.id, since=at(3, 5)) == 1
+    db.commit()
+    assert [c.id for c in cards.listing(db, w.ana)] == [january.id] and march.id != january.id
+    assert [c.id for c in cards.listing(db, w.twin)] == [twins.id]
+    outside.history_deleted(db, w.ana.id)
+    db.commit()
+    assert cards.listing(db, w.ana) == []
+
+
 def test_for_workflows(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     """What ``action.insights.card`` calls."""
     w = world(db)

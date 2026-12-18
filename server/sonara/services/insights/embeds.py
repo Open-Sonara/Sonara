@@ -301,13 +301,13 @@ def _alt(built: Built) -> str:
     return ", ".join(str(s) for s in said if s)
 
 
-def script(db: Session, token: str, *, api_base: str, now: datetime | None = None) -> str:
-    """Puts the frame where the script tag is. It has nothing in it but the address."""
+def script(db: Session, token: str, *, now: datetime | None = None) -> str:
+    """Puts the frame where the script tag is. The frame is beside the script, wherever that was loaded from, so it works
+    without knowing this server's address."""
     _, _, options = resolve(db, token, now=now)
     width, height = SIZES[options.design.get("format", "square")]
-    src = json.dumps(f"{api_base}/public/insights/embeds/{token}.html").replace("<", "\\u003c")
     title = json.dumps(card_content.KINDS[options.card.kind][0])
-    return f"""(function(){{var s=document.currentScript;var f=document.createElement("iframe");f.src={src};
+    return f"""(function(){{var s=document.currentScript;var f=document.createElement("iframe");f.src=s.src.replace(/\\.js([?#].*)?$/,".html");
 f.title={title};f.loading="lazy";f.style.border="0";f.style.width=s.getAttribute("data-width")||"{width}px";
 f.style.maxWidth="100%";f.style.aspectRatio="{width}/{height}";
 var t=s.getAttribute("data-target");var el=t&&document.querySelector(t);(el||s.parentNode).insertBefore(f,el?null:s);}})();"""
