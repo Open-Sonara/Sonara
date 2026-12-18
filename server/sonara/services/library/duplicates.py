@@ -781,6 +781,9 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     ]
     for statement in statements:
         db.execute(text(statement), params)
+    from sonara.services import preference_changes
+
+    preference_changes.merged(db, "track", source_id, target_id)  # Phase 43: when it was liked, rated, added
     from sonara.services.collections import merges as collection_merges
 
     collection_merges.on_track_merge(

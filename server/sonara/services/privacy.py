@@ -32,7 +32,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
-from sonara.services import private_sessions
+from sonara.services import preference_changes, private_sessions
 
 EXPORT_FORMAT = "sonara-user-export"
 EXPORT_VERSION = 1
@@ -68,6 +68,11 @@ def _tracks(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, Track]:
             select(Track).where(in_values(Track.id, ids)).options(selectinload(Track.artist_links))
         ).unique()
     }
+
+
+# Phase 43: what the player said about a play, where it said it (``docs/DATABASE.md``, listening_events)
+_PLAY_DETAILS = ("client", "source_kind", "source_ref", "wall_ms", "covered_ms", "start_position_ms",
+                 "end_position_ms", "speed", "offline", "shuffle", "repeat_mode", "delivered", "detail")  # fmt: skip
 
 
 def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
@@ -253,21 +258,29 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
             event: dict[str, Any] = {
                 "started_at": _iso(ev.started_at), "ended_at": _iso(ev.ended_at), **_describe(tracks, ev.track_id),
                 "played_ms": ev.played_ms, "counted": ev.counted, "completed": ev.completed, "skipped": ev.skipped,
-                "context": ev.context_type,
+                "context": ev.context_type, **{k: v for k in _PLAY_DETAILS if (v := getattr(ev, k)) is not None},
             }  # fmt: skip
             if ev.origin is not None:
                 # imported history (Phase 38): say so, and keep an unmatched play's names
                 event["imported"] = True
                 event["time_precision"] = ev.time_precision or "second"
                 event["duration_known"] = ev.duration_source != "unknown"
-                if ev.device_label:
-                    event["device"] = ev.device_label
                 if event.get("title") is None:
                     event.update({"title": ev.title_snapshot, "artists": ev.artist_snapshot,
                                   "album": ev.album_snapshot})  # fmt: skip
+            if ev.device_label:
+                event["device"] = ev.device_label
             yield ("" if first else ",") + json.dumps(event, ensure_ascii=False)
             first = False
         cursor = (batch[-1].started_at, batch[-1].id)
+        db.expunge_all()
+    yield "]"
+
+    yield ', "preference_changes": ['  # Phase 43: when likes, ratings, playlists and hides changed
+    first = True
+    for changes in preference_changes.export(db, user_id):
+        yield ("" if first else ",") + ",".join(json.dumps(change, ensure_ascii=False) for change in changes)
+        first = False
         db.expunge_all()
     yield "]}\n"
 
@@ -315,6 +328,7 @@ def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
     private_sessions.history_deleted(
         db, user.id, since=since
     )  # Phase 42: when they listened privately goes too
+    preference_changes.history_deleted(db, user.id, since=since)  # Phase 43: when likes and ratings changed
     if since is None:
         from sonara.models import ImportedPlayStatistic
 

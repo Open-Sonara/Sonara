@@ -10,6 +10,7 @@ from this person) are never touched by an app.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -81,10 +82,17 @@ def replace_entries(ctx: Ctx, playlist: Playlist, tracks: Sequence[Track], *, na
     with revisions_playlists.replacing(ctx.db, locked, ctx.user, "Before an app replaced its songs"):
         if name:
             _rename(ctx, locked, name)
+        before = Counter(track.id for _, track in visible_entries(ctx, locked))
         if current:
-            playlist_service.remove_entries(ctx.db, locked, current, actor=ctx.user, rights=rights)
+            playlist_service.remove_entries(ctx.db, locked, current, actor=ctx.user, rights=rights,
+                                            change_source=None)  # fmt: skip
         if tracks:
-            playlist_service.add_tracks(ctx.db, locked, ctx.user, track_ids=[t.id for t in tracks])
+            playlist_service.add_tracks(ctx.db, locked, ctx.user, track_ids=[t.id for t in tracks],
+                                        change_source=None)  # fmt: skip
+        # apps send the whole list to change one song: the person changed only what differs
+        after = Counter(t.id for t in tracks)
+        playlist_service.log_changes(ctx.db, ctx.user, locked.id, added=list((after - before).elements()),
+                                     removed=list((before - after).elements()))  # fmt: skip
     if operation is not None:
         protection.finish(ctx.db, operation.id, status="completed")
     return locked

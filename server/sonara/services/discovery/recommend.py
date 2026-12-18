@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound
@@ -33,7 +33,7 @@ from sonara.models import (
     UserRating,
     UserTrackStatistics,
 )
-from sonara.services import imported_history
+from sonara.services import imported_history, preference_changes
 from sonara.services.discovery import library_index
 from sonara.services.discovery import profile as profiles
 from sonara.services.discovery.library_index import LibraryIndex, TrackInfo, similarity
@@ -422,6 +422,18 @@ def hide(db: Session, user: User, entity_type: str, entity_id: uuid.UUID) -> Non
         # "Not interested" / "don't recommend this" is Sonara's dislike of a track (Sonara Flow: track disliked).
         hooks.emit(db, "track.disliked", {"track_id": str(entity_id), "via": "not_recommended"},
                    user_id=user.id)  # fmt: skip
+    if added is not None:
+        preference_changes.log(db, user, preference_changes.Change("hidden", entity_type, entity_id))
+    taste_changed(db, user)
+    forget(user)
+
+
+def unhide(db: Session, user: User, entity_type: str, entity_id: uuid.UUID) -> None:
+    removed = db.execute(delete(RecommendationHide).where(
+        RecommendationHide.user_id == user.id, RecommendationHide.entity_type == entity_type,
+        RecommendationHide.entity_id == entity_id).returning(RecommendationHide.entity_id)).first()  # fmt: skip
+    if removed is not None:
+        preference_changes.log(db, user, preference_changes.Change("unhidden", entity_type, entity_id))
     taste_changed(db, user)
     forget(user)
 

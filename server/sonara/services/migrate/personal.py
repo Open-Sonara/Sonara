@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -48,6 +49,7 @@ from sonara.models import (
     User,
     UserRating,
 )
+from sonara.services import preference_changes
 from sonara.services.library.text import fold
 from sonara.services.migrate import journal, mappings, reviews
 from sonara.services.migrate import records as rec
@@ -828,12 +830,15 @@ def rollback_personal(db: Session, job: MigrationJob, entries: list[MigrationJou
     value while nobody changed them since; follows of rows that existed before are switched off again. Rows someone
     changed since are kept and reported."""
     out = RollbackOutcome()
+    # Phase 43: the changes of taste the migration wrote go with them
+    undone: dict[tuple[uuid.UUID, str, str], list[uuid.UUID]] = defaultdict(list)
     for entry in entries:
         parts = _target(entry)
         table = entry.target_table
         if table == "favorites" and entry.op == "created" and len(parts) == 3:
             user_id, entity_type, entity_id = _uuid(parts[0]), parts[1], _uuid(parts[2])
             if user_id and entity_id and not dry_run:
+                undone[(user_id, "liked", entity_type)].append(entity_id)
                 db.execute(delete(Favorite).where(Favorite.user_id == user_id, Favorite.entity_type == entity_type,
                                                   Favorite.entity_id == entity_id))  # fmt: skip
             out.reverted.append(entry.id)
@@ -842,6 +847,8 @@ def rollback_personal(db: Session, job: MigrationJob, entries: list[MigrationJou
             mapping = db.get(MigrationSourceMapping, entry.mapping_id) if entry.mapping_id else None
             written = (mapping.details or {}).get("written") if mapping is not None else None
             row = db.get(UserRating, (user_id, track_id)) if user_id and track_id else None
+            if user_id and track_id and row is not None and (written is None or row.rating == written):
+                undone[(user_id, "rated", "track")].append(track_id)
             if row is None:
                 out.reverted.append(entry.id)
             elif written is not None and row.rating != written:
@@ -896,6 +903,10 @@ def rollback_personal(db: Session, job: MigrationJob, entries: list[MigrationJou
         else:
             out.review.append(entry.id)
     if not dry_run:
+        for (person, kind, entity_type), ids in undone.items():
+            preference_changes.migration_undone(
+                db, kind, user_id=person, entity_type=entity_type, entity_ids=ids
+            )
         db.flush()
     return out
 

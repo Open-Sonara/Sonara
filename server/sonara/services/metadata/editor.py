@@ -903,6 +903,9 @@ def _move_favorites(db: Session, entity_type: str, source_id: uuid.UUID, target_
         params,
     )
     db.execute(text("UPDATE favorites SET entity_id = :d WHERE entity_type = :t AND entity_id = :s"), params)
+    from sonara.services import preference_changes
+
+    preference_changes.merged(db, entity_type, source_id, target_id)  # Phase 43
 
 
 def _merge_album_into(db: Session, source: Album, target: Album) -> list[uuid.UUID]:
