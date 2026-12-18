@@ -2,7 +2,8 @@
 
 Each available track is reduced to its artists, album, genres (with their parent genres), effective moods,
 era year and audio features. The index is cached per process for a few minutes and rebuilt when the library
-changes size or tracks are updated.
+changes size or tracks are updated. It holds only what the session may see, so there is one for each set of
+restrictions: a person's recommendations never come from music an administrator hid from them.
 
 Similarity between two tracks combines genres, moods, shared artists, the sound (tempo, energy,
 danceability, key) and era. It is a hand-built "sound profile", not a machine-learned embedding.
@@ -14,7 +15,7 @@ import math
 import threading
 import time
 import uuid
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -22,12 +23,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.models import AudioFeatures, Track, TrackArtist
+from sonara.services import restrictions
 from sonara.services.discovery.rules import year_expr
 from sonara.services.metadata import categories, genres
 
 CACHE_SECONDS = 300
+CACHE_SLOTS = 4  # sets of restrictions in use at once; each index holds a large part of the library in memory
 _lock = threading.Lock()
-_cache: tuple[tuple[int, datetime | None], float, LibraryIndex] | None = None
+_Restriction = tuple[bool, tuple[str, ...]]
+_cache: OrderedDict[_Restriction, tuple[tuple[int, datetime | None], float, LibraryIndex]] = OrderedDict()
 
 
 @dataclass(slots=True)
@@ -130,23 +134,37 @@ def build(db: Session) -> LibraryIndex:
     return index
 
 
+def _restriction(db: Session) -> _Restriction:
+    r = restrictions.current(db)
+    if r is None:
+        return False, ()
+    return r.hide_explicit, tuple(sorted(str(root) for root in r.library_root_ids))
+
+
 def load(db: Session) -> LibraryIndex:
-    """The cached index, rebuilt when it is older than a few minutes and the library changed."""
-    global _cache
-    signature = _signature(db)
+    """The cached index of what this session may see, rebuilt when it is older than a few minutes or the library
+    changed."""
+    who, signature = _restriction(db), _signature(db)
     with _lock:
-        if _cache is not None and _cache[0] == signature and time.monotonic() - _cache[1] < CACHE_SECONDS:
-            return _cache[2]
+        now = time.monotonic()
+        for key in [k for k, (_, at, _) in _cache.items() if now - at >= CACHE_SECONDS]:
+            del _cache[key]
+        found = _cache.get(who)
+        if found is not None and found[0] == signature:
+            _cache.move_to_end(who)
+            return found[2]
     index = build(db)
     with _lock:
-        _cache = (signature, time.monotonic(), index)
+        _cache[who] = (signature, time.monotonic(), index)
+        _cache.move_to_end(who)
+        while len(_cache) > CACHE_SLOTS:
+            _cache.popitem(last=False)
     return index
 
 
 def clear_cache() -> None:
-    global _cache
     with _lock:
-        _cache = None
+        _cache.clear()
 
 
 # --- similarity ------------------------------------------------------------------------------------------------
