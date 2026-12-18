@@ -158,6 +158,7 @@ def _build(page: Page) -> dict[str, Any]:
         page.cover(dimension, parts[dimension].known_plays, now.plays)
     grain, steps = reader.steps(span, page.earlier.first if page.earlier is not None else None)
     over = [(s, reader.between(s.first, s.last)) for s in steps]
+    ctx.limit_statements()
     new = firsts.read(ctx.db, ctx.history, steps[0].first, span.last, entities=("track",)) if steps else None
     return {
         "plays": change(now.plays, then.plays if then is not None else None, enough=page.enough and page.enough_before),
@@ -387,6 +388,7 @@ def _rediscovered(
     }
     if not maybe or ctx.first_day is None:
         return []
+    ctx.limit_statements()
     pairs = statistics.tracks_of_artists(ctx.db, list(maybe))
     seen = history.visible_tracks(ctx.db, ctx.history, [t for t, _ in pairs])
     of: dict[str, list[str]] = defaultdict(list)

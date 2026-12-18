@@ -185,6 +185,7 @@ def _exploration(ctx: Context, found: Listening) -> dict[str, Any]:
     before = ctx.first_day is not None and ctx.first_day < found.first
 
     def value() -> tuple[float, str, list[dict[str, Any]]] | None:
+        ctx.limit_statements()
         new = firsts.read(ctx.db, ctx.history, found.first, found.last, entities=("track",))
         if not new.recordings:
             return None

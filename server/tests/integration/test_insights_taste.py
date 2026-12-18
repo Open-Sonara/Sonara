@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from sonara.core.errors import ValidationFailed
+from sonara.core.errors import QueryTooHeavy, ValidationFailed
 from sonara.models import ListeningEvent, MissingOriginalRecord, Mood, RecordingArtistCredit, Track, User
 from sonara.services.insights import preferences
 from sonara.services.insights import query as engine
@@ -253,6 +253,29 @@ def test_new_subgenres_and_interests_that_came_back(db: Session) -> None:
     assert (back["name"], back["plays"], back["plays_before"], back["months_without"]) == ("Back", 6, 12, 12)
     assert back["sentence"] == "Back is back: 6 plays after 12 months without one."
     assert back["back_on"] == "2026-03-02"
+
+
+def test_a_page_has_the_time_of_one_question(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every stretch of it is read fast enough, but there are many: all of them together have the time limit."""
+    from sonara.services.timemachine import history
+
+    ana = h.make_user(db, "ana")
+    for month in range(1, 13):
+        _play(db, ana, h.song(db, f"Song {month}", genres=["Rock"]), date(2025, month, 10), 2)
+    year, read = Period(spec="year:2025"), history.recordings
+
+    def slow(db: Session, *args: Any, **options: Any) -> Any:
+        db.execute(select(func.pg_sleep(0.2)))
+        return read(db, *args, **options)
+
+    monkeypatch.setattr(history, "recordings", slow)
+    ctx = _ctx(db, ana)
+    ctx.timeout_s = 1
+    with pytest.raises(QueryTooHeavy) as late:
+        diversity.diversity_page(ctx, year, None)
+    assert late.value.details == {"reason": "timeout", "can_queue": False}
+    monkeypatch.undo()
+    assert diversity.diversity_page(ctx, year, None)["over_time"]["grain"] == "month"  # and it goes on
 
 
 def test_restrictions_apply_to_taste(db: Session) -> None:

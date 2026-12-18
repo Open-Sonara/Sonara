@@ -5450,7 +5450,7 @@ The profile as a file: `POST /insights/exports { kind: "taste", format, period? 
 - `GET /insights/discovery?compare=` → `{ totals: { new_tracks, new_artists, new_albums, new_share, days_with_new (Changes), plays, recordings }, released: { new, older: { tracks, drill }, unknown, new_share }, over_time: { grain, items: [{ id, label, new_tracks, new_artists, new_albums, drill }] }, sources: [{ id, label, new_tracks, share, played_again, liked, played_again_rate, enough_data, drill }], best_sources: { enough_data, needs: 20, items }, after: { discovered, within_days: 30, enough_data, played_again, liked, added_to_playlists: { tracks, rate } }, time_to_first_play: { since_added, since_recommended: { median_days, tracks, enough_data } }, newest: [{ track_id, title, artist, image, day, source, source_label, new_music }] }`.
   - **Discovered** is the first known play of a recording, an artist or an album, among everything known, imported plays included: importing an older history moves discoveries to where they belong.
   - `released.new`: released within the 12 months before the first play; `older`: only new to this person; `unknown`: the release date (often only a year) leaves both open.
-  - `sources`: where the play was started (`mix`, `search`, `album`, `radio`…). Known for plays in Sonara's apps since 1.15; `id` null ("Not known") for all others, never guessed. `played_again_rate` (within 30 days) is null below 20 discoveries.
+  - `sources`: where the play was started (`mix`, `search`, `library`, `radio`…). Known for plays in Sonara's apps since 1.15; `id` null ("Not known") for all others, never guessed. `played_again_rate` (within 30 days) is null below 20 discoveries.
 
 #### Recommendations
 

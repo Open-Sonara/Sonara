@@ -43,6 +43,7 @@ def _discovery(page: Page) -> dict[str, Any]:
     now = firsts.read(ctx.db, ctx.history, span.first, span.last, catalog=catalog)
     then = None
     if page.earlier is not None:
+        ctx.limit_statements()
         then = firsts.read(ctx.db, ctx.history, page.earlier.first, page.earlier.last, catalog=catalog)
         if ctx.first_day is None or page.earlier.first < ctx.first_day:
             page.warn("comparison_before_history")
@@ -184,6 +185,7 @@ def _waits(ctx: Context, span: Span, tracks: list[First]) -> dict[str, Any]:
             if added_at <= here[track_id].at:  # (imported plays can be older than the file)
                 since_added.append((here[track_id].at - added_at).total_seconds() / 86400)
     offered: dict[str, datetime] = {}
+    ctx.limit_statements()
     for o in outcomes.read(ctx.db, ctx.history, span.first, span.last).offers:
         if o.track_id is not None and o.first_listens:
             key = f"t:{o.track_id}"

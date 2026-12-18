@@ -169,6 +169,7 @@ def _repetition(now: Listening, then: Listening | None, enough: bool) -> dict[st
 def _new(page: Page, now: Listening) -> dict[str, Any]:
     """How often something new was found, and how much of the listening went to songs and artists that were new."""
     ctx = page.ctx
+    ctx.limit_statements()
     found = firsts.read(ctx.db, ctx.history, now.first, now.last, entities=("track", "artist"))
     tracks = [f for f in found.found if f.what == "track"]
     artists = {f.id for f in found.found if f.what == "artist"}

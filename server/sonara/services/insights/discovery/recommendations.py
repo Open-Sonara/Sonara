@@ -117,6 +117,7 @@ def rate(part: int, whole: int) -> float | None:
 
 def read(ctx: Context, first: date, last: date) -> tuple[Found, list[RecommendationOfferDay]]:
     """The offers of these days with what became of them, and the sums of those that are gone."""
+    ctx.limit_statements()
     found = outcomes.read(ctx.db, ctx.history, first, last)
     sums = ctx.db.scalars(select(RecommendationOfferDay).where(
         RecommendationOfferDay.user_id == ctx.user_id, RecommendationOfferDay.day.between(first, last)))  # fmt: skip

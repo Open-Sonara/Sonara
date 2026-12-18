@@ -84,6 +84,7 @@ class Reader:
         if (found := self._read.get((first, last))) is not None:
             return found
         db, sc = self.ctx.db, self.ctx.history
+        self.ctx.limit_statements()  # a page reads many stretches, and has the time of one question for all of them
         rows = history.recordings(db, sc, first, last, played_only=False, brief=True)
         split = history.visible_rows(db, sc, rows)
         facts = self.catalog.facts(split.tracks)
