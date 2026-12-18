@@ -55,6 +55,12 @@ class ExtrasOut(Schema):
     moods: list[NamedRef]
     tags: list[NamedRef]
     blends: list[NamedRef] = Field(description="Your own Blends by name (empty while Blend is off).")
+    insights_dashboards: list[NamedRef] = Field(
+        description="Your own Insights dashboards by name (empty while Insights is off for the server or for you)."
+    )
+    insights_reports: list[NamedRef] = Field(
+        description="Your own Insights reports by name, as the dashboards."
+    )
 
 
 class Suggestion(Schema):
@@ -81,13 +87,26 @@ def interpret(db: Session, user: User, q: str, *, limit: int = 50) -> Interpreta
     )  # fmt: skip
 
 
+def _insights(db: Session, user: User, q: str) -> tuple[list[NamedRef], list[NamedRef]]:
+    from sonara.services.insights import config, dashboards, preferences, registry, reports
+
+    if (
+        not user.has_permission(registry.USE)
+        or not config.enabled(db)
+        or not preferences.get(db, user).enabled
+    ):
+        return [], []
+    return ([NamedRef(id=d.id, name=d.name) for d in dashboards.search(db, user, q)],
+            [NamedRef(id=r.id, name=r.name, kind=r.scope) for r in reports.search(db, user, q)])  # fmt: skip
+
+
 @router.get("/extras", response_model=ExtrasOut)
 def extras(
     db: DB, user: Viewer, q: Annotated[str, Query(min_length=1, max_length=200)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ExtrasOut:  # fmt: skip
-    """What a phrase was understood as (with matching tracks), and playlists, genres, moods, tags and your Blends by
-    name."""
+    """What a phrase was understood as (with matching tracks), and playlists, genres, moods, tags, your Blends and your
+    Insights dashboards and reports by name."""
     key = search_key(q)
     pattern = f"%{key}%"
     playlists = list(db.scalars(
@@ -104,6 +123,7 @@ def extras(
             select(Tag).where(Tag.slug.like(f"%{key.replace(' ', '-')}%")).order_by(Tag.name).limit(10)
         )
     )
+    dashboards, reports = _insights(db, user, q)
     return ExtrasOut(
         query=q,
         interpretation=interpret(db, user, q, limit=limit),
@@ -114,6 +134,8 @@ def extras(
         blends=[NamedRef(id=b.id, name=b.name, kind=b.type) for b in blends.search(db, user, q)]
         if blend_config.enabled(db)
         else [],
+        insights_dashboards=dashboards,
+        insights_reports=reports,
     )
 
 

@@ -142,6 +142,39 @@ test.describe("smart playlists, tags and ratings", () => {
     await expect(page.getByTestId("playlist-entries")).toContainText(target.title);
   });
 
+  test("rules go by a period, and a playlist that Insights fills has none to edit", async ({ page }) => {
+    const every = await page.request.post("/api/v1/smart-playlists/preview", { data: { rules: { match: "all", rules: [] } }, headers: { "X-CSRF-Token": await csrf(page) } });
+    const { matched: total } = (await every.json()) as { matched: number };
+    const name = unique("E2E Period");
+    await page.goto("/smart-playlists/new");
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    const condition = page.getByTestId("rule-condition").first();
+    await pick(page, condition.getByRole("combobox", { name: "Field" }), /^Plays in a period/);
+    await expect(condition.getByRole("combobox", { name: "Period" })).toHaveText("This year");
+    await pick(page, condition.getByRole("combobox", { name: "Operator" }), "less than");
+    await condition.getByLabel("Plays in a period", { exact: true }).fill("1");
+    await pick(page, condition.getByRole("combobox", { name: "Period" }), "Between two dates");
+    await condition.getByLabel("First day").fill("2001-01-01");
+    await condition.getByLabel("Last day").fill("2001-12-31");
+    // Nobody played anything here in 2001.
+    await expect(page.getByTestId("preview-matched")).toHaveText(total.toLocaleString());
+    await page.getByRole("button", { name: "Create smart playlist" }).click();
+    playlists.push(await savedPlaylistId(page));
+    await expect(page.getByTestId("smart-summary")).toContainText("Plays less than 1 (");
+    await expect(page.getByTestId("smart-summary")).toContainText("2001");
+
+    const asked = { dataset: "history_days", period: { preset: "lifetime" }, filters: { field: "weekday", op: "in", value: ["1", "2", "3", "4", "5", "6", "7"] } };
+    const made = await page.request.post("/api/v1/insights/playlists", { data: { kind: "smart", name: unique("E2E Insights"), items: asked }, headers: { "X-CSRF-Token": await csrf(page) } });
+    expect(made.status(), await made.text()).toBe(201);
+    const { playlist_id: id, rules } = (await made.json()) as { playlist_id: string; rules: boolean };
+    expect(rules).toBe(false);
+    playlists.push(id);
+    await page.goto(`/playlists/${id}`);
+    await expect(page.getByTestId("smart-summary")).toContainText("From Sonara Insights:");
+    await expect(page.getByRole("button", { name: "Refresh now" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Edit rules" })).toHaveCount(0);
+  });
+
   test("creates a tag, tags a track and finds it under the tag", async ({ page }) => {
     const tagName = unique("e2e-tag");
     await page.goto("/settings/tags");

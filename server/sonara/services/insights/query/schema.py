@@ -41,7 +41,15 @@ Preset = Literal["today", "yesterday", "last_7", "last_30", "last_90", "last_365
                  "last_week", "last_month", "last_quarter", "last_year", "lifetime"]  # fmt: skip
 PRESETS: tuple[str, ...] = get_args(Preset)
 Compare = Literal["previous", "year_before"]
-Key = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_.]*$")]
+# a metric or a dimension; ``module:<module id>:<key>`` is one a module adds
+Key = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=128,
+        pattern=r"^([a-z][a-z0-9_.]{0,63}|module:[a-z0-9._-]{3,64}:[a-z][a-z0-9_]{1,31})$",
+    ),
+]
 
 
 class _Strict(BaseModel):

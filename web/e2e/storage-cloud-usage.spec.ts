@@ -179,7 +179,7 @@ async function mockCloud(page: Page, calls: Call[]) {
       return json(route, provider);
     }
     if (path === "/storage/flavors") return json(route, { items: [] });
-    if (path === "/storage/pricing-presets") return json(route, { items: [PRESET], notice: PRESET.notice });
+    if (path === "/storage/pricing-presets") return json(route, { items: [PRESET], notice: PRESET.notice, formula: { variables: [{ key: "stored_gb", label: "GB-months stored" }, { key: "prices", label: "What the other prices of the profile come to" }], functions: [{ key: "max", label: "The largest of its values" }], max_length: 500 } });
     if (path === "/storage/billing-periods") return json(route, { items: [{ start: "2026-12-01", end: "2026-12-31" }, { start: "2026-11-01", end: "2026-11-30" }] });
     if (path === "/storage/billed-charges" && method === "POST") return json(route, { id: "c1", provider_id: PROVIDER.id, period_start: "2026-11-01", period_end: "2026-11-30", amount: 1.4, currency: "USD", note: null, created_at: null, measurement: "billed" }, 201);
     if (path === "/settings/storage_budget" && method === "GET") return json(route, BUDGET_SETTINGS);
@@ -254,6 +254,31 @@ test.describe("Cloud Usage (answered here)", () => {
     await expect
       .poll(() => (calls.find((c) => c.method === "PATCH" && c.path === `/storage/providers/${PROVIDER.id}`)?.body as { pricing?: Record<string, unknown> } | undefined)?.pricing)
       .toMatchObject({ currency: "USD", source: "preset", preset: "r2_standard", preset_as_of: "2025-06-01", per_gb_month: 0.015, billing_cycle_day: 15 });
+  });
+
+  test("a provider's prices can have a fee, a formula and a first day", async ({ page }) => {
+    const calls: Call[] = [];
+    await mockCloud(page, calls);
+    await page.goto(`/settings/storage/providers/${PROVIDER.id}`);
+    const editor = page.getByTestId("pricing-editor");
+    await editor.getByLabel("Currency").fill("EUR");
+    await editor.getByRole("combobox", { name: "A gigabyte on the bill is" }).click();
+    await page.getByRole("option", { name: "GB (1,000,000,000 bytes)" }).click();
+    await editor.getByLabel("Storage per GB-month (optional)").fill("0.01");
+    await editor.getByLabel("Fixed fee (optional)").fill("2");
+    await expect(editor.getByTestId("pricing-from")).toHaveCount(0); // the first prices apply to every day
+    await editor.getByTestId("pricing-save").click();
+    await expect(editor.getByTestId("pricing-from")).toBeVisible();
+    await editor.getByText("What a formula can use").click();
+    await expect(editor.getByText("stored_gb", { exact: true })).toBeVisible();
+    await editor.getByLabel("Formula").fill("max(6.99, prices)");
+    await editor.getByRole("combobox", { name: "These prices apply" }).click();
+    await page.getByRole("option", { name: "From another day" }).click();
+    await editor.getByLabel("First day").fill("2026-03-01");
+    await editor.getByTestId("pricing-save").click();
+    await expect
+      .poll(() => (calls.filter((c) => c.method === "PATCH" && c.path === `/storage/providers/${PROVIDER.id}`)[1]?.body as { pricing?: Record<string, unknown> } | undefined)?.pricing)
+      .toEqual({ currency: "EUR", source: "manual", unit: "gb", per_gb_month: 0.01, fixed_monthly: 2, formula: "max(6.99, prices)", valid_from: "2026-03-01" });
   });
 
   for (const theme of ["dark", "light"] as const) {

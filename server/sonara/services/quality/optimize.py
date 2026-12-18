@@ -22,6 +22,21 @@ nothing, the estimated savings:
 * ``archival``: files nobody played for :data:`ARCHIVE_AFTER_DAYS` days, when a cold or archive location exists;
   moved by a Storage tiering rule (a move, not a saving).
 * ``temporary_files``: the transcoding cache, trimmed to its limit automatically (nothing to do).
+* ``popular_not_remote`` (Phase 43): songs played at least :data:`POPULAR_PLAYS` times and again in the last
+  :data:`POPULAR_DAYS` days that have no copy on a remote location, when there is one. It is how often everybody together
+  played them, without names, and only said for at least :data:`POPULAR_MIN` songs. Changed through Storage's replication rules.
+* ``idle_copies`` (Phase 43): the only remote copies of songs nobody played for :data:`ARCHIVE_AFTER_DAYS` days, with what they
+  cost a month. They can be the only thing left after a disk fails, so no savings are counted.
+* ``idle_videos`` (Phase 43): large music videos hardly anybody watched, once watching has been counted for
+  :data:`VIDEO_DAYS` days.
+* ``busy_locations`` (Phase 43, only for ``storage.manage``): remote locations whose requests are mostly Sonara's own background work,
+  or whose files are rarely found in the cache.
+* ``nearly_full`` (Phase 43, only for ``storage.manage``): disks and locations with a limit that are nearly full or soon will be
+  (``storage.capacity``).
+
+The first three rest on what everybody plays, so only ``storage.manage`` and ``quality.manage`` get them. Each can carry
+``evidence``: the numbers it rests on. None of the kinds added in Phase 43 has an action of its own: what they ask for
+is a rule or a setting, and deleting copies or videos stays where it is confirmed one by one.
 
 Actions are previews first (:func:`preview`: an ``optimize_preview`` job ``ready`` with what would be removed, for
 :data:`~sonara.services.quality.jobs.PREVIEW_TTL`); confirming one (``POST /quality/jobs/{id}/confirm``, the
@@ -56,12 +71,22 @@ logger = logging.getLogger("sonara.quality.optimize")
 
 KIND = "optimize_preview"
 KINDS = ("obsolete_variants", "oversized_variants", "duplicate_encodings", "suspected_lossy_sources",
-         "redundant_copies", "archival", "temporary_files")  # fmt: skip
+         "redundant_copies", "archival", "temporary_files", "popular_not_remote", "idle_copies", "idle_videos",
+         "busy_locations", "nearly_full")  # fmt: skip
+STORAGE_ONLY = ("busy_locations", "nearly_full")  # they are about places, so only for who manages storage
+# they rest on what everybody plays, so a listener doesn't get them: only who manages storage or Quality, as counts without names
+MANAGERS_ONLY = ("popular_not_remote", "idle_copies", "idle_videos")
 # action -> the report item it works on
 ACTIONS = {"remove_obsolete_variants": "obsolete_variants", "remove_oversized_variants": "oversized_variants"}
 NOTICE = ("Estimates from the library's records and Sonara Storage's prices; real savings can differ. Originals are "
           "never deleted here.")  # fmt: skip
 ARCHIVE_AFTER_DAYS = 365
+POPULAR_PLAYS, POPULAR_DAYS = 20, 90
+POPULAR_MIN = 5  # with fewer songs, their size could tell which ones somebody plays
+VIDEO_BYTES, VIDEO_PLAYS, VIDEO_DAYS = 200 * 1024**2, 1, 90  # large; hardly watched; for so long
+BUSY_DAYS, BUSY_REQUESTS = 30, 10_000
+BUSY_SHARE = 50  # percent of the requests by background work
+CACHE_LOOKUPS, CACHE_RATE = 100, 30  # at least so many, and fewer than so many percent found
 PREVIEW_LIMIT = 5000
 ESTIMATE_TTL_S = 900
 _ESTIMATE_KEY = "sonara:quality:optimize:estimate"
@@ -73,6 +98,11 @@ _LABELS = {
     "redundant_copies": "Redundant cloud copies",
     "archival": "Files that could move to archive storage",
     "temporary_files": "Temporary files",
+    "popular_not_remote": "Songs played often that aren't on remote storage",
+    "idle_copies": "Remote copies of songs nobody plays",
+    "idle_videos": "Large music videos hardly anybody watches",
+    "busy_locations": "Storage with many requests",
+    "nearly_full": "Storage that is nearly full",
 }
 
 
@@ -215,7 +245,7 @@ def _remote_locations(db: Session) -> dict[uuid.UUID, StorageLocation]:
             if not media._is_local(db, loc)}  # fmt: skip
 
 
-def _redundant(db: Session, user: User) -> dict[str, Any]:
+def _redundant(db: Session, user: User | None) -> dict[str, Any]:
     """Files with copies on more than one remote location (backups and protected copies left out): the extra
     copies' bytes and, per priced location, what storing them costs a month (estimated)."""
     remote = _remote_locations(db)
@@ -246,7 +276,7 @@ def _redundant(db: Session, user: User) -> dict[str, Any]:
         "bytes": nbytes,
         "savings_bytes": nbytes,
     }
-    if user.has_permission("storage.manage") and extra:
+    if (user is None or user.has_permission("storage.manage")) and extra:
         out["costs"] = _monthly_costs(db, {remote[k]: v for k, v in extra.items()})
     return out
 
@@ -300,6 +330,149 @@ def _temporary() -> dict[str, Any]:
     return {"count": files, "bytes": size, "savings_bytes": None}
 
 
+# --- what is streamed, and what isn't (Phase 43) ------------------------------------------------------------------------
+
+
+def _unavailable(reason: str) -> dict[str, Any]:
+    return {"count": 0, "bytes": 0, "savings_bytes": None, "available": False, "unavailable_reason": reason}
+
+
+def _evidence(label: str, value: Any, unit: str, name: str | None = None) -> dict[str, Any]:
+    """One number an item rests on. ``name``: the place it is about."""
+    return {"label": label, "value": value, "unit": unit, "name": name}
+
+
+def _popular_not_remote(db: Session) -> dict[str, Any]:
+    from sonara.models import LibraryRoot, UserTrackStatistics
+
+    remote = list(_remote_locations(db))
+    if not remote:
+        return _unavailable("No remote storage location is set up.")
+    plays = UserTrackStatistics
+    popular = (
+        select(plays.track_id).group_by(plays.track_id)
+        .having(func.sum(plays.play_count) >= POPULAR_PLAYS,
+                func.max(plays.last_played_at) >= utcnow() - timedelta(days=POPULAR_DAYS))
+    )  # fmt: skip
+    copied = select(MediaAssetLocation.asset_id).where(MediaAssetLocation.asset_type == "audio", MediaAssetLocation.state == "present",
+                                                       MediaAssetLocation.location_id.in_(remote))  # fmt: skip
+    there = select(LibraryRoot.id).where(LibraryRoot.storage_location_id.in_(remote))
+    n, size = db.execute(
+        select(func.count(), func.coalesce(func.sum(AudioFile.size_bytes), 0)).where(
+            AudioFile.status == "present", AudioFile.track_id.in_(popular), AudioFile.id.not_in(copied),
+            AudioFile.library_root_id.not_in(there))
+    ).one()  # fmt: skip
+    if int(n or 0) < POPULAR_MIN:
+        return _unavailable(f"Fewer than {POPULAR_MIN} songs are played often and not on remote storage.")
+    return {"count": int(n), "bytes": int(size or 0), "savings_bytes": None,
+            "evidence": [_evidence("Played at least", POPULAR_PLAYS, "count"), _evidence("Last played within", POPULAR_DAYS, "days")]}  # fmt: skip
+
+
+def _idle_copies(db: Session, user: User | None) -> dict[str, Any]:
+    """Copies on one remote location only (several are ``redundant_copies``)."""
+    from sonara.models import UserTrackStatistics
+
+    remote = _remote_locations(db)
+    if not remote:
+        return _unavailable("No remote storage location is set up.")
+    cutoff, copy = utcnow() - timedelta(days=ARCHIVE_AFTER_DAYS), MediaAssetLocation
+    ours = (copy.asset_type == "audio", copy.state == "present", copy.role.in_(("secondary", "replica")),
+            copy.protected.is_(False), copy.location_id.in_(list(remote)))  # fmt: skip
+    once = select(copy.asset_id).where(*ours).group_by(copy.asset_id).having(func.count() == 1)
+    played = select(UserTrackStatistics.track_id).where(UserTrackStatistics.last_played_at >= cutoff)
+    found = db.execute(
+        select(copy.location_id, func.count(), func.coalesce(func.sum(copy.size_bytes), 0))
+        .join(AudioFile, AudioFile.id == copy.asset_id)
+        .where(*ours, copy.asset_id.in_(once), copy.created_at < cutoff, AudioFile.track_id.not_in(played))
+        .group_by(copy.location_id)
+    ).all()  # fmt: skip
+    rows = [(location_id, int(n or 0), int(size or 0)) for location_id, n, size in found]
+    out: dict[str, Any] = {"count": sum(n for _id, n, _size in rows), "bytes": sum(size for _id, _n, size in rows),
+                           "savings_bytes": None, "evidence": [_evidence("Not played for", ARCHIVE_AFTER_DAYS, "days")]}  # fmt: skip
+    if rows and (user is None or user.has_permission("storage.manage")):
+        out["costs"] = _monthly_costs(db, {remote[i]: [size] for i, _n, size in rows})
+    return out
+
+
+def _idle_videos(db: Session) -> dict[str, Any]:
+    from sonara.models import VideoFile, VideoPlay
+    from sonara.services import metrics
+
+    since = metrics.first_day(db)  # the server's numbers and the plays of videos began with the same version
+    days = (utcnow().date() - since).days if since is not None else 0
+    if days < VIDEO_DAYS:
+        return _unavailable(
+            f"Plays of videos are counted since Sonara 1.15. This can be said after {VIDEO_DAYS} days."
+        )
+    watched = (
+        select(VideoPlay.video_id)
+        .group_by(VideoPlay.video_id)
+        .having(func.sum(VideoPlay.plays) > VIDEO_PLAYS)
+    )
+    n, size = db.execute(
+        select(func.count(), func.coalesce(func.sum(VideoFile.size_bytes), 0)).where(
+            VideoFile.status == "present", VideoFile.video_id.is_not(None), VideoFile.size_bytes >= VIDEO_BYTES,
+            VideoFile.created_at < utcnow() - timedelta(days=VIDEO_DAYS), VideoFile.video_id.not_in(watched))
+    ).one()  # fmt: skip
+    return {"count": int(n or 0), "bytes": int(size or 0), "savings_bytes": None,
+            "evidence": [_evidence("Larger than", VIDEO_BYTES, "bytes"), _evidence("Watched at most", VIDEO_PLAYS, "count"),
+                         _evidence("Counted for", days, "days")]}  # fmt: skip
+
+
+def _busy_locations(db: Session) -> dict[str, Any]:
+    from sonara.services.storage import costs
+
+    remote = list(_remote_locations(db).values())
+    if not remote:
+        return _unavailable("No remote storage location is set up.")
+    today = utcnow().date()
+    loaded = costs.Usage(db, remote, since=today - timedelta(days=BUSY_DAYS - 1), until=today)
+    evidence, downloaded, busy = [], 0, 0
+    for location in remote:
+        days = [v for day, v in loaded.day_values(location.id).items() if day >= loaded.since]
+        sums = {k: sum(int(v[k] or 0) for v in days) for k in ("requests_class_a", "requests_class_b", "requests_background",
+                                                                "cache_hits", "cache_misses", "downloaded_bytes")}  # fmt: skip
+        requests, lookups = (
+            sums["requests_class_a"] + sums["requests_class_b"],
+            sums["cache_hits"] + sums["cache_misses"],
+        )
+        share = 100 * sums["requests_background"] / requests if requests else 0
+        found = 100 * sums["cache_hits"] / lookups if lookups else 100
+        many, uncached = (
+            requests >= BUSY_REQUESTS and share >= BUSY_SHARE,
+            lookups >= CACHE_LOOKUPS and found < CACHE_RATE,
+        )
+        if many:
+            evidence += [_evidence(f"Requests in {BUSY_DAYS} days", requests, "count", location.name),
+                         _evidence("By background work", round(share, 1), "percent", location.name)]  # fmt: skip
+        if uncached:
+            evidence += [_evidence("Found in the cache", round(found, 1), "percent", location.name),
+                         _evidence("Looked for in the cache", lookups, "count", location.name)]  # fmt: skip
+        if many or uncached:
+            busy += 1
+            downloaded += sums["downloaded_bytes"]
+    return {"count": busy, "bytes": downloaded, "savings_bytes": None, "evidence": evidence}
+
+
+def _nearly_full(db: Session) -> dict[str, Any]:
+    from sonara.services.storage import capacity
+
+    today = utcnow().date()
+    near = [room for room in capacity.rooms(db, today=today) if room.near(today)]
+    evidence = []
+    for room in near:
+        name = ", ".join((*room.names, *(("This server's own folders",) if room.own_folders else ())))
+        evidence.append(_evidence("Full", room.percent, "percent", name))
+        if room.full_on is not None:
+            evidence.append(_evidence("Expected to be full on", room.full_on.isoformat(), "date", name))
+    return {
+        "count": len(near),
+        "bytes": sum(room.free_bytes for room in near),
+        "savings_bytes": None,
+        "evidence": evidence,
+    }
+
+
 # --- the report -----------------------------------------------------------------------------------------------------
 
 
@@ -320,9 +493,16 @@ def _variant_items(db: Session) -> dict[str, dict[str, Any]]:
     return {k: {**v, "savings_bytes": v["bytes"]} for k, v in totals.items()}
 
 
-def report(db: Session, user: User, *, filters: dict[str, Any] | None = None) -> dict[str, Any]:
-    """``{"estimated": true, "savings_bytes", "items": [{"kind", "label", "bytes", "count", "action"}], …}``."""
-    wanted = _filters(filters)
+def report(db: Session, user: User | None, *, filters: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``{"estimated": true, "savings_bytes", "items": [{"kind", "label", "bytes", "count", "action"}], …}``. ``user``
+    None: for the server itself (a system workflow), which has everything."""
+    asked = _filters(filters)
+    wanted = asked
+    if user is not None:
+        storage_manager = user.has_permission("storage.manage")
+        wanted = asked if storage_manager else asked - set(STORAGE_ONLY)
+        if not (storage_manager or user.has_permission("quality.manage")):
+            wanted -= set(MANAGERS_ONLY)
     items: list[dict[str, Any]] = []
     if wanted & {"obsolete_variants", "oversized_variants"}:
         variants = _variant_items(db)
@@ -344,8 +524,24 @@ def report(db: Session, user: User, *, filters: dict[str, Any] | None = None) ->
         items.append(_item("archival", _archival(db), {"type": "link", "href": "/settings/storage/rules"}))
     if "temporary_files" in wanted:
         items.append(_item("temporary_files", _temporary(), None))
+    rules, storage = (
+        {"type": "link", "href": "/settings/storage/rules"},
+        {"type": "link", "href": "/settings/storage"},
+    )
+    if "popular_not_remote" in wanted:
+        items.append(_item("popular_not_remote", _popular_not_remote(db), rules))
+    if "idle_copies" in wanted:
+        items.append(_item("idle_copies", _idle_copies(db, user), rules))
+    if "idle_videos" in wanted:
+        items.append(_item("idle_videos", _idle_videos(db), {"type": "link", "href": "/library/videos"}))
+    if "busy_locations" in wanted:
+        items.append(
+            _item("busy_locations", _busy_locations(db), {"type": "link", "href": "/settings/storage/usage"})
+        )
+    if "nearly_full" in wanted:
+        items.append(_item("nearly_full", _nearly_full(db), storage))
     savings = sum(int(i["savings_bytes"] or 0) for i in items if i["available"])
-    if wanted == set(KINDS):
+    if asked == set(KINDS):
         _cache_estimate(savings)
     return {"estimated": True, "notice": NOTICE, "savings_bytes": savings, "items": items,
             "computed_at": utcnow().isoformat()}  # fmt: skip

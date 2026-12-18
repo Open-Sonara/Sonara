@@ -1,4 +1,4 @@
-import type { RuleCondition, RuleGroup, RuleMatch, SmartField } from "@/lib/api/types";
+import type { RuleCondition, RuleGroup, RuleMatch, RulePeriod, SmartField } from "@/lib/api/types";
 
 /** Editor model: the API rule tree plus stable ids for React keys and error mapping. */
 export interface EditorCondition {
@@ -8,6 +8,8 @@ export interface EditorCondition {
   op: string;
   value: unknown;
   value2: unknown;
+  /** Null: none is needed, or all time. */
+  period: RulePeriod | null;
 }
 
 export interface EditorGroup {
@@ -48,9 +50,14 @@ export function defaultValue(field: SmartField | undefined, op: string): unknown
   return null;
 }
 
+/** The period a condition starts with: one is only asked for where the field can't do without. */
+export function defaultPeriod(field: SmartField | undefined): RulePeriod | null {
+  return field?.period === "needed" ? { preset: "year" } : null;
+}
+
 export function newCondition(field?: SmartField): EditorCondition {
   const op = field?.ops[0] ?? "eq";
-  return { type: "condition", id: nextId(), field: field?.name ?? "", op, value: defaultValue(field, op), value2: null };
+  return { type: "condition", id: nextId(), field: field?.name ?? "", op, value: defaultValue(field, op), value2: null, period: defaultPeriod(field) };
 }
 
 export function newGroup(match: RuleMatch = "all", rules: EditorNode[] = []): EditorGroup {
@@ -65,7 +72,7 @@ export function fromApi(tree: RuleGroup | null | undefined): EditorGroup {
     rules: (group.rules ?? []).map((node) =>
       isGroup(node)
         ? convert(node)
-        : { type: "condition" as const, id: nextId(), field: node.field, op: node.op, value: node.value ?? null, value2: node.value2 ?? null },
+        : { type: "condition" as const, id: nextId(), field: node.field, op: node.op, value: node.value ?? null, value2: node.value2 ?? null, period: node.period ?? null },
     ),
   });
   return convert(tree ?? { match: "all", rules: [] });
@@ -80,6 +87,7 @@ export function toApi(group: EditorGroup): RuleGroup {
       const out: RuleCondition = { field: node.field, op: node.op };
       if (opNeedsValue(node.op)) out.value = node.value;
       if (node.op === "between") out.value2 = node.value2;
+      if (node.period) out.period = node.period;
       return out;
     }),
   };
@@ -172,7 +180,8 @@ export function rulesReducer(limits: RuleLimits = DEFAULT_LIMITS) {
 /** Changing a condition's field keeps the operator when the new field supports it, otherwise picks its first. */
 export function changeField(condition: EditorCondition, field: SmartField): Partial<EditorCondition> {
   const op = field.ops.includes(condition.op) ? condition.op : field.ops[0];
-  return { field: field.name, op, value: defaultValue(field, op), value2: null };
+  const period = field.period && condition.period ? condition.period : defaultPeriod(field);
+  return { field: field.name, op, value: defaultValue(field, op), value2: null, period };
 }
 
 export function changeOp(condition: EditorCondition, field: SmartField | undefined, op: string): Partial<EditorCondition> {

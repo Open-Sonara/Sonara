@@ -198,6 +198,12 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
                     ("discovery_status", "text", "discovery status"),
                     ("missing_recording_id", "text", "missing recording id"),
                     ("quality_compliance", "text", "quality profile compliance")),
+    # Phase 43 (Sonara Insights): ``services/insights/flow.py``
+    "genre": (("id", "text", "id"), ("name", "text", "name"), ("family", "text", "family")),
+    "previous_artist": (("id", "text", "id"), ("name", "text", "name"), ("play_count", "number", "play count")),
+    "report": (("title", "text", "name"), ("status", "text", "status"), ("warnings", "number", "parts not counted"),
+               ("from", "date", "first day"), ("to", "date", "last day"), ("currency", "text", "currency"),
+               ("url", "text", "page"), ("widgets", "object", "numbers (report.<widget>.<metric>)")),
 }  # fmt: skip
 
 

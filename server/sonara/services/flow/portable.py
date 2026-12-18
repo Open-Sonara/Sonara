@@ -62,7 +62,7 @@ STORED_FIELDS = frozenset({"notification_webhook", "device", "playlist", "playli
                            "library_root", "workflow", "subscription", "storage_location", "collection",
                            "collection_profile", "quality_profile", "release_group", "monitoring_target",
                            "migration_source", "migration_job", "vault_policy", "vault_destination",
-                           "vault_recovery_point", "blend"})  # fmt: skip
+                           "vault_recovery_point", "blend", "insights_report", "insights_dashboard"})  # fmt: skip
 # settings that hold such an id whatever their field type: whom a system workflow's action acts for, a subscription
 STORED_KEYS = frozenset({"as_user", "subscription_id"})
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -323,6 +323,7 @@ def _label(node: dict[str, Any], node_type: NodeType | None) -> str:
 def _options(user: User, raw: dict[str, Any], db: Session) -> dict[str, Any]:
     from sonara.schemas.flow import FlowOptionsIn
     from sonara.services.flow import engine
+    from sonara.services.flow.service import RAISED_BY_ADMINS
 
     try:
         options = FlowOptionsIn.model_validate(raw).model_dump(exclude_none=True, mode="json")
@@ -335,9 +336,8 @@ def _options(user: User, raw: dict[str, Any], db: Session) -> dict[str, Any]:
         raise ValidationFailed(fields) from exc
     if not user.has_permission("flow.manage"):
         settings = engine.flow_settings(db)
-        for key, server in (("max_runs_per_hour", settings.max_runs_per_hour),
-                            ("daily_acquisitions", settings.daily_acquisitions)):  # fmt: skip
-            if (options.get(key) or 0) > server:
+        for key in RAISED_BY_ADMINS:
+            if (options.get(key) or 0) > getattr(settings, key):
                 options.pop(key)  # only Flow administrators raise these above the server's defaults
     return options
 

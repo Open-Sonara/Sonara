@@ -30,7 +30,7 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   // Phase 43: an account at ListenBrainz or Last.fm that has to be connected again.
   if (n.category === "scrobbling") return "/settings/integrations/scrobbling";
   // Phase 43: Sonara Insights notifications (category `insights`, `data.event` says which) open the page they're about.
-  if (n.category === "insights") return insightsTarget(n.data?.event, id("report_id"));
+  if (n.category === "insights") return insightsTarget(n.data?.event, id("report_id"), id("run_id"));
   // Phase 38: Sonara Migration notifications (category `migration`) open the job (its preview, progress or report), else
   // the Migration center. Only the category counts: Sonara Storage's own jobs also send `data.kind: "migration"`.
   // An export's "ready" or "failed" notification (`data.kind: "migration_export"`, no job) opens the Exports page.
@@ -60,10 +60,14 @@ export function notificationTarget(n: Pick<AppNotification, "data"> & Partial<Pi
   return null;
 }
 
-function insightsTarget(event: unknown, report: string | null): string {
-  if ((event === "report_ready" || event === "report_failed") && insightsPageBuilt("reports")) return report ? `/insights/reports/${report}` : "/insights/reports";
-  if (event === "export_ready" && insightsPageBuilt("exports")) return "/insights/exports";
-  if (event === "achievement" && insightsPageBuilt("achievements")) return "/insights/achievements";
+/**
+ * A report opens at the run it's about (`?run=`): by the time somebody reads it there may be a newer one. A run without a
+ * report (made once from a dashboard) opens from the list. Achievements told about together open like one.
+ */
+export function insightsTarget(event: unknown, report: string | null, run: string | null, built: (page: "reports" | "exports" | "achievements") => boolean = insightsPageBuilt): string {
+  if ((event === "report_ready" || event === "report_failed") && built("reports")) return `/insights/reports${report ? `/${report}` : ""}${run ? `?run=${run}` : ""}`;
+  if (event === "export_ready" && built("exports")) return "/insights/exports";
+  if ((event === "achievement" || event === "digest") && built("achievements")) return "/insights/achievements";
   return "/insights";
 }
 

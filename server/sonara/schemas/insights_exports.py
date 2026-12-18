@@ -1,4 +1,5 @@
-"""Files made from Insights (Phase 43, builder IE). What can be asked for: ``services/insights/exports.py:Ask``."""
+"""Files, playlists and collections made from Insights (Phase 43, builder IE). What can be asked for:
+``services/insights/exports.py:Ask``, ``services/insights/playlists.py:Ask``."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from typing import Literal
 from pydantic import Field
 
 from sonara.schemas.common import Schema, UTCDateTime
+from sonara.services.insights import playlists
 from sonara.services.insights.exports import Ask
 
 
@@ -75,4 +77,42 @@ class ExportFormatList(Schema):
     items: list[ExportFormat]
 
 
-__all__ = ["ExportError", "ExportFormat", "ExportFormatList", "ExportIn", "ExportList", "ExportOut"]
+class PlaylistIn(playlists.Ask):
+    """Exactly one of ``items``, ``query`` and ``run_id`` (with ``widget``; without it the first one that lists tracks)."""
+
+    def ask(self) -> playlists.Ask:
+        return playlists.Ask.model_validate(self.model_dump(by_alias=True, exclude_none=True))
+
+
+class PlaylistMade(Schema):
+    """``status`` ``queued``: it is being made, ``GET /insights/jobs/{job_id}`` has the rest in its ``result``.
+    ``created``: false when the playlist named by ``into`` was filled again, ``changed``: false when it held the same already.
+    ``added``: how many are in it, ``without_file``: of them, those this server has no file of. Left out were ``hidden``, which
+    your account may not see, and ``skipped``, of which too little is known. ``rules``: a smart playlist with rules you can
+    edit; false: Insights fills it once a day (null: it isn't a smart playlist)."""
+
+    status: Literal["ready", "queued"]
+    job_id: uuid.UUID | None
+    kind: Literal["static", "collection", "smart"]
+    name: str | None = None
+    playlist_id: uuid.UUID | None = None
+    collection_id: uuid.UUID | None = None
+    created: bool | None = None
+    changed: bool | None = None
+    added: int | None = None
+    without_file: int | None = None
+    hidden: int | None = None
+    skipped: int | None = None
+    rules: bool | None = None
+
+
+__all__ = [
+    "ExportError",
+    "ExportFormat",
+    "ExportFormatList",
+    "ExportIn",
+    "ExportList",
+    "ExportOut",
+    "PlaylistIn",
+    "PlaylistMade",
+]

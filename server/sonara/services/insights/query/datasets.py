@@ -107,6 +107,7 @@ class Metric:
     permission: Permission | None = None
     description: str = ""
     zero: bool | None = None
+    external: str | None = None  # the module that reports it (its name): not counted by Sonara
 
     @property
     def empty(self) -> Value:
@@ -138,6 +139,7 @@ class Dimension:
     ops: tuple[str, ...] | None = None
     subject: Literal["music", "person"] | None = None
     description: str = ""
+    external: str | None = None  # the module its labels come from
 
     def __post_init__(self) -> None:
         if (self.kind == "entity") != (self.entity is not None) or (self.kind == "time") != (
@@ -279,8 +281,9 @@ class Dataset:
     permission). ``listening``: it reads plays, so the engine knows the first known play, gives no numbers before it and
     sends the person's history scope along (``ctx.history``). ``evidence``: the metric that says whether there is
     enough to compare (fewer than ``registry.MIN_PLAYS``: no percentages). ``timeless``: it counts what is there now, so
-    the period says nothing and there is nothing to compare with. ``tiebreak``: what decides between rows with
-    the same value."""
+    the period says nothing and there is nothing to compare with. ``recorded``: ``first_day`` is when Sonara began to write it
+    down, so what happened before isn't known (instead of 0). ``tiebreak``: what decides between rows with
+    the same value. ``dynamic``: what it has depends on the server or the person (modules): :meth:`for_context`."""
 
     key: str = ""
     label: str = ""
@@ -289,12 +292,14 @@ class Dataset:
     scope: Literal["personal", "library", "administrative"] = "personal"
     listening: bool = False
     timeless: bool = False
+    recorded: bool = False
     metrics: tuple[Metric, ...] = ()
     dimensions: tuple[Dimension, ...] = ()
     fields: tuple[Field, ...] = ()
     evidence: str | None = None
     tiebreak: str | None = None
     has_items: bool = False
+    dynamic: bool = False
     cache_ttl_s: int = (
         600  # answers about a period that may still change; finished ones are kept longer (``settled``)
     )
@@ -311,6 +316,10 @@ class Dataset:
         return found
 
     # --- what a dataset may override ---
+
+    def for_context(self, ctx: Context) -> Dataset | None:
+        """This dataset as somebody may ask it (None: there is nothing in it for them). Only ``dynamic`` ones differ."""
+        return self
 
     def check(self, ctx: Context, plan: Plan) -> None:
         """Refuse combinations this dataset can't count (ValidationFailed naming ``dimensions`` or ``metrics``)."""
@@ -347,7 +356,7 @@ _lock = threading.Lock()
 
 
 def _validate(dataset: Dataset) -> None:
-    if not dataset.key or not dataset.label or not dataset.metrics:
+    if not dataset.key or not dataset.label or not (dataset.metrics or dataset.dynamic):
         raise ValueError("a dataset needs a key, a label and metrics")
     for names in (
         [m.key for m in dataset.metrics],

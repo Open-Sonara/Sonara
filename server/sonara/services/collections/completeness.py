@@ -814,6 +814,26 @@ def _sizes(db: Session, collection: Collection) -> tuple[int, float | None]:
 # --- the albums list (Collections → Albums) ----------------------------------------------------------------------
 
 
+def album_totals(db: Session) -> dict[str, int]:
+    """How many owned albums are ``complete``, ``incomplete``, ``unknown`` (nothing says how many tracks they have) and
+    ``pending`` (not checked yet). They are the whole library's: never show them to a restricted person."""
+    expected, owned = ReleaseEditionStats.expected, ReleaseEditionStats.owned
+    complete, incomplete, unknown = db.execute(select(
+        func.count().filter(expected > 0, owned >= expected),
+        func.count().filter(expected > 0, owned < expected),
+        func.count().filter(expected == 0)).where(
+        ReleaseEditionStats.album_id.isnot(None), ReleaseEditionStats.computed_at.isnot(None))).one()  # fmt: skip
+    pending = db.scalar(select(func.count()).select_from(Album).where(
+        or_(Album.musicbrainz_release_id.isnot(None), Album.total_tracks.isnot(None)),
+        ~exists().where(ReleaseEditionStats.album_id == Album.id, ReleaseEditionStats.computed_at.isnot(None))))  # fmt: skip
+    return {
+        "complete": int(complete),
+        "incomplete": int(incomplete),
+        "unknown": int(unknown),
+        "pending": int(pending or 0),
+    }
+
+
 def album_list(db: Session, user: User, *, state: str = "incomplete", q: str | None = None, sort: str = "completion",
                limit: int = 50, cursor: str | None = None) -> dict[str, Any]:  # fmt: skip
     """``GET /library/album-completeness``: owned albums with their stored completeness. ``state``: ``complete``,
@@ -889,13 +909,7 @@ def album_list(db: Session, user: User, *, state: str = "incomplete", q: str | N
                       "edition_label": edition.edition_label if edition else None,
                       "catalog_state": edition.catalog_state if edition else "provisional", **counts,
                       "computed_at": stats.computed_at.isoformat() if stats.computed_at else None})  # fmt: skip
-    pending = int(db.scalar(select(func.count()).select_from(Album).where(
-        or_(Album.musicbrainz_release_id.isnot(None), Album.total_tracks.isnot(None)),
-        ~exists().where(ReleaseEditionStats.album_id == Album.id, ReleaseEditionStats.computed_at.isnot(None)))) or 0)  # fmt: skip
-    complete, incomplete, unknown = db.execute(select(
-        func.count().filter(ReleaseEditionStats.expected > 0, ReleaseEditionStats.owned >= ReleaseEditionStats.expected),
-        func.count().filter(ReleaseEditionStats.expected > 0, ReleaseEditionStats.owned < ReleaseEditionStats.expected),
-        func.count().filter(ReleaseEditionStats.expected == 0)).where(
-        ReleaseEditionStats.album_id.isnot(None), ReleaseEditionStats.computed_at.isnot(None))).one()  # fmt: skip
+    totals = album_totals(db)
+    pending = totals.pop("pending")
     return {"items": items, "next_cursor": nxt, "pending": pending, "restricted": restricted,
-            "totals": None if restricted else {"complete": complete, "incomplete": incomplete, "unknown": unknown}}  # fmt: skip
+            "totals": None if restricted else totals}  # fmt: skip

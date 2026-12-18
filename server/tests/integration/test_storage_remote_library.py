@@ -39,6 +39,7 @@ from tests.storage_helpers import (
     s3_location,
     test_and_enable,
 )
+from tests.vault_automation_helpers import recent_database_point
 
 pytestmark = pytest.mark.integration
 ROOTS = "/api/v1/library/roots"
@@ -154,6 +155,7 @@ def test_remote_library_creation(admin: Any, moto_s3: str, db: Session, music_di
     put(made, "a.txt", b"keep me")
     r = admin.patch(f"{ROOTS}/{root['id']}", json={"name": "Renamed"})
     assert r.status_code == 200 and r.json()["name"] == "Renamed"
+    recent_database_point()  # Sonara Vault: removing a library root needs a recent database point
     assert admin.delete(f"{ROOTS}/{root['id']}").status_code == 204
     assert "music/a.txt" in keys(made)
     location = admin.get(f"/api/v1/storage/locations/{made['location']['id']}").json()

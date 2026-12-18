@@ -15,7 +15,11 @@ their notifications on.
 **Digest.** Only achievements can wait for one (setting ``digest_frequency``, or the person's choice); reports and files
 somebody waits for are told at once. What waits is a ledger row of kind ``held``; the step ``notify.digest`` tells
 about all of it a day or a week after the first. During the person's quiet hours Sonara itself shows a notification
-at once, webhooks and modules get it afterwards.
+at once, webhooks and modules get it afterwards (``notify.quiet``).
+
+**Every report of its own.** Each run is a notification of its own: one that is merged into an unread one isn't sent to
+webhooks and modules again, so who reads them in Discord would hear of the first week only. In Sonara the newest one
+takes the place of those about earlier runs of the same report, which count as read then.
 """
 
 from __future__ import annotations
@@ -24,11 +28,11 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import InsightsLedgerEntry
+from sonara.models import InsightsLedgerEntry, Notification
 from sonara.services import notifications
 from sonara.services.insights import config, events, ledger, preferences, registry, signals, tick
 from sonara.services.timemachine import preferences as timemachine_preferences
@@ -36,6 +40,7 @@ from sonara.services.timemachine.notify import quiet_at
 
 CATEGORY = "insights"
 DIGEST = "digest"  # ``data.event`` of a digest
+REPORTS = ("report_ready", "report_failed")
 DIGEST_KINDS = frozenset({"achievement"})
 PERIODS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 SLACK = timedelta(minutes=10)  # the step runs hourly: don't make a day 25 hours long for a few minutes
@@ -114,6 +119,21 @@ def send(
     return row is not None
 
 
+def _replaces(db: Session, user_id: uuid.UUID, report_id: uuid.UUID | None, run_id: uuid.UUID) -> None:
+    """The newest run of a report is the one to open: what is still unread about its earlier ones counts as read."""
+    if report_id is None:
+        return
+    about = and_(
+        Notification.data["event"].astext.in_(REPORTS), Notification.data["run_id"].astext != str(run_id)
+    )
+    db.execute(
+        update(Notification)
+        .where(Notification.user_id == user_id, Notification.category == CATEGORY, Notification.read_at.is_(None),
+               about, Notification.data["report_id"].astext == str(report_id))
+        .values(read_at=utcnow())
+    )  # fmt: skip
+
+
 @signals.on("report_finished", "report_failed", "export_finished", "export_failed", "milestone", order=600)
 def _tell(db: Session, user_id: uuid.UUID | None, data: Any) -> None:
     if user_id is None:
@@ -122,13 +142,13 @@ def _tell(db: Session, user_id: uuid.UUID | None, data: Any) -> None:
         case signals.ReportFinished():
             if data.notify:
                 text = "report_shared" if data.recipient else "report_incomplete" if data.warnings else None
-                send(db, user_id, "report_ready", subject=data.run_id, text=text, run_id=data.run_id,
-                     report_id=data.report_id, group=f"report:{data.report_id or data.run_id}")  # fmt: skip
+                if send(db, user_id, "report_ready", subject=data.run_id, text=text, run_id=data.run_id,
+                        report_id=data.report_id):  # fmt: skip
+                    _replaces(db, user_id, data.report_id, data.run_id)
         case signals.ReportFailed():
-            if data.notify:
-                send(db, user_id, "report_failed", subject=data.run_id, run_id=data.run_id,
-                     report_id=data.report_id, code=data.code,
-                     group=f"report:{data.report_id or data.run_id}")  # fmt: skip
+            if data.notify and send(db, user_id, "report_failed", subject=data.run_id, run_id=data.run_id,
+                                    report_id=data.report_id, code=data.code):  # fmt: skip
+                _replaces(db, user_id, data.report_id, data.run_id)
         case signals.ExportFinished() | signals.ExportFailed():
             if data.notify:
                 failed = isinstance(data, signals.ExportFailed)
@@ -139,6 +159,15 @@ def _tell(db: Session, user_id: uuid.UUID | None, data: Any) -> None:
             if data.announce:
                 send(db, user_id, "achievement", subject=data.achievement_id, achievement_id=data.achievement_id,
                      key=data.key, group="achievements")  # fmt: skip
+
+
+@tick.step("notify.quiet", every=timedelta(minutes=15), order=690, always=True)
+def _after_quiet_hours(db: Session, now: datetime) -> int:
+    """Give webhooks and modules what waited for people's quiet hours to end. Watch and Blend send everybody's when they
+    have something waiting; this is for a server where both are off."""
+    deferred = Notification.data[notifications.OUTBOUND].astext == "deferred"
+    held = db.scalar(select(Notification.id).where(Notification.category == CATEGORY, deferred).limit(1))
+    return notifications.deliver_deferred(db) if held is not None else 0
 
 
 @tick.step("notify.digest", every=timedelta(hours=1), order=700)

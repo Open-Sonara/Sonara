@@ -133,10 +133,12 @@ class Answer:
 
     def _columns(self) -> list[dict[str, Any]]:
         dims = [{"key": d.key, "label": d.label, "kind": "dimension", "unit": None, "type": d.kind, "entity": d.entity,
-                 "grain": d.grain, "basis": d.basis, "definition": None, "additive": not d.overlaps}
+                 "grain": d.grain, "basis": d.basis, "definition": None, "additive": not d.overlaps,
+                 "external": d.external}
                 for d in self.p.dimensions]  # fmt: skip
         metrics = [{"key": m.key, "label": m.label, "kind": "metric", "unit": m.unit, "type": None, "entity": None,
-                    "grain": None, "basis": m.basis, "definition": m.explained_by(), "additive": m.additive}
+                    "grain": None, "basis": m.basis, "definition": m.explained_by(), "additive": m.additive,
+                    "external": m.external}
                    for m in self.p.metrics]  # fmt: skip
         return [*dims, *metrics]
 
@@ -305,11 +307,15 @@ class Answer:
         if before_history(self.ctx, self.ds, span):
             before.known = False
             return before
+        if self.ds.recorded and before.first is not None and span.first < before.first:
+            self.warn("comparison_before_recording")
+            before.enough = False
         self._count_before(before, rows)
         totals = self._totals(span, None, main=False)
         before.cells[()] = totals
         if self.ds.evidence:
-            before.enough = min(evidence or 0, totals.get(self.ds.evidence) or 0) >= registry.MIN_PLAYS
+            least = min(evidence or 0, totals.get(self.ds.evidence) or 0)
+            before.enough = before.enough and least >= registry.MIN_PLAYS
             if not before.enough:
                 self.warn("comparison_too_little_data")
         return before
@@ -431,6 +437,8 @@ class Earlier:
         self.known = True  # anything was recorded then
         self.enough = True  # for percentages
         self.comparable = True  # its rows are about the same things
+        # the first day there is anything for: earlier days aren't known, so they aren't 0
+        self.first = answer.ds.first_day(answer.ctx) if answer.ds.listening or answer.ds.recorded else None
 
     def take(self, rows: Iterable[Row]) -> None:
         self.cells.update({r.ids: r.values for r in rows})
@@ -460,12 +468,13 @@ class Earlier:
             return None
         if (found := self.cells.get(place)) is not None:
             return found.get(key)
-        first = self.answer.ctx.first_day if self.answer.ds.listening else None
+        if self.first is not None and self.span.last < self.first:
+            return None  # before anything was recorded
         for dim, ident in zip(self.answer.p.dimensions, place, strict=False):
-            if first is None or dim.grain is None or ident is None:
+            if self.first is None or dim.grain is None or ident is None:
                 continue
-            if periods.bucket_span(dim.grain, ident)[1] < first:
-                return None  # before anything was recorded
+            if periods.bucket_span(dim.grain, ident)[1] < self.first:
+                return None
         return self.answer.metric(key).empty
 
     def value(self, ids: Ids, key: str, now: Value) -> dict[str, Any]:

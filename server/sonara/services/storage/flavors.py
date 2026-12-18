@@ -206,6 +206,17 @@ for _flavor in (
            capabilities=_S3_BASE | {C.PRESIGNED_URLS, C.CONTENT_MD5},
            pricing_defaults={"minimum_storage_days": 90},
            notes=("Wasabi charges for at least 90 days of storage for every object, even one deleted sooner.",)),
+    # What S4 supports: https://github.com/meganz/s4-specs (checked 2026-12-18). Its endpoints are a list that MEGA keeps
+    # on a help page, so the form asks for one instead of deriving it from a region.
+    Flavor("s3", "mega", "MEGA S4", "MEGA's S3-compatible object storage.",
+           fields=(FormField("endpoint_url", "Endpoint", required=True, placeholder="https://s3.eu-amsterdam.megas4.com",
+                             help="Shown in your MEGA account under Object storage, with s3. in front and https://."),
+                   _REGION, *_S3_CREDENTIALS),
+           region="us-east-1", requires_endpoint=True,
+           capabilities=_S3_BASE | {C.PRESIGNED_URLS, C.CONTENT_MD5, C.CONDITIONAL_WRITE},
+           options={"checksum_mode": "when_required"},
+           notes=("S4 has one storage class and no versioning: a deleted or replaced file is gone.",
+                  "It doesn't take S3's checksums, so uploads are checked with MD5.")),
     Flavor("s3", "minio", "MinIO", "A self-hosted MinIO server.",
            fields=(_ENDPOINT, FormField("region", "Region", placeholder="us-east-1"), *_S3_CREDENTIALS),
            region="us-east-1", addressing_style="path", requires_endpoint=True,
