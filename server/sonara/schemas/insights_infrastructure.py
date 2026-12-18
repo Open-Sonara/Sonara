@@ -256,7 +256,8 @@ class ProviderUsage(Schema):
 
 
 class StorageLimit(Schema):
-    """A budget or alert of Storage's settings. ``used`` null: not known here. ``cache_hit_rate`` is the only one that is a
+    """A budget or alert of Storage's settings. ``used`` null: not known here, or not yet
+    (Storage checks a new budget within the hour). ``cache_hit_rate`` is the only one that is a
     minimum: ``used`` is the rate. ``stopped``: what it guards is paused or suspended now. ``scope_id``: the provider's or
     location's; ``person``: for each person on their own."""
 

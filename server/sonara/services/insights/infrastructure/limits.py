@@ -31,9 +31,9 @@ class _Limits:
         self.locations = list(db.scalars(stmt))
         self.settings = budgets.settings(db)
         self.names = {str(loc.id): loc.name for loc in self.locations}
-        self.names |= {
-            str(i): name for i, name in db.execute(select(StorageProvider.id, StorageProvider.name))
-        }
+        providers = list(db.scalars(select(StorageProvider)))
+        self.names |= {str(p.id): p.name for p in providers}
+        self.currencies = {str(p.id): (p.pricing or {}).get("currency") for p in providers}
         self.items: list[dict[str, Any]] = []
 
     def add(self, kind: str, unit: str, limit: float, used: float | None, *, scope: str = "installation",
@@ -55,13 +55,26 @@ class _Limits:
     # --- budgets ---
 
     def budgets(self, states: list[dict[str, Any]]) -> None:
-        installation = next((s for s in states if s["provider_id"] is None), None)
-        for state in states:
-            if state["allowance"]:
-                last = date.fromisoformat(state["period_end"])
-                self.add("budget", "money", state["allowance"], state["estimated_cost"], scope=state["scope"],
-                         scope_id=state["provider_id"], start=date.fromisoformat(state["period_start"]),
-                         end=last + timedelta(days=1), currency=state["currency"], estimated=True, stopped=state["suspended"])  # fmt: skip
+        from sonara.services.storage import metering
+
+        checked = {s["provider_id"]: s for s in states}
+        installation = checked.get(None)
+        wanted: list[tuple[str | None, float | None]] = [(None, self.settings.monthly_allowance)]
+        wanted += self.settings.provider_allowances.items()
+        for provider_id, allowance in wanted:
+            if not allowance or (provider_id is not None and provider_id not in self.names):
+                continue
+            state = checked.get(provider_id) or {}
+            # what a budget that was just set, or a new period, has used isn't known before Storage's next check
+            start, end = metering.billing_period(
+                self.db, provider_id=uuid.UUID(provider_id) if provider_id else None, today=self.today
+            )
+            current = state.get("period_start") == start.isoformat()
+            currency = self.settings.currency if provider_id is None else self.currencies.get(provider_id)
+            self.add("budget", "money", allowance, state.get("estimated_cost") if current else None,
+                     scope="provider" if provider_id else "installation",
+                     scope_id=provider_id, start=start, end=end, currency=state.get("currency") or currency, estimated=True,
+                     stopped=bool(state.get("suspended")))  # fmt: skip
         if limit := self.settings.max_replication_storage_gb:
             copies = select(func.coalesce(func.sum(MediaAssetLocation.size_bytes), 0)).where(
                 MediaAssetLocation.state.in_(("present", "archived", "restoring", "copying"))

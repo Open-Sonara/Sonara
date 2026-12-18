@@ -6,6 +6,7 @@ from __future__ import annotations
 import calendar
 import json
 import logging
+import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -388,6 +389,32 @@ def test_limits_are_the_ones_of_storage(admin: ApiClient, db: Session) -> None:
         ("cache_hit_rate", "installation"): (None, 50, 75.0, 150.0, "measured"),
     }
     assert found["warns_at"] == [50, 75, 90, 100] and found["suspends_at"] is None
+
+
+def test_a_new_budget_is_shown_before_storage_checked_it(admin: ApiClient, db: Session) -> None:
+    from sonara.services.storage import budgets
+
+    cloud = provider(db, "Cloud", pricing={"currency": "EUR", "per_1k_class_a": 10})
+    usage(db, ago(0), location(db, cloud, "Bucket"), requests_class_a=100)
+    put_group(db, "storage_budget", {"monthly_allowance": 4, "currency": "EUR",
+                                     "provider_allowances": {str(cloud.id): 2, str(uuid.uuid4()): 9}})  # fmt: skip
+    db.commit()
+
+    def shown() -> list[tuple[Any, ...]]:
+        items = data(get(admin, "costs"), "limits")["items"]
+        return [(i["scope"], i["name"], i["limit"], i["used"], i["percent"], i["currency"]) for i in items]
+
+    # the other provider is gone; what is used isn't known yet, which isn't 0
+    assert shown() == [
+        ("installation", None, 4, None, None, "EUR"),
+        ("provider", "Cloud", 2, None, None, "EUR"),
+    ]
+    budgets.evaluate(db)
+    db.commit()
+    assert shown() == [
+        ("installation", None, 4, 1.0, 25.0, "EUR"),
+        ("provider", "Cloud", 2, 1.0, 50.0, "EUR"),
+    ]
 
 
 def test_the_costs_page_and_storages_usage_page_agree(admin: ApiClient, db: Session) -> None:
