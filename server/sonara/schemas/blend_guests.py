@@ -39,14 +39,14 @@ class GuestLinkCreated(Schema):
 
 
 class GuestOut(Schema):
-    """A guest for the people who run the Blend. An anonymous one has no name, no color, and nothing about what they
-    did."""
+    """A guest for the people who run the Blend. An anonymous one has no name, no color, no time they joined, and nothing
+    about what they did."""
 
     member_id: uuid.UUID
     name: str
     color: int | None
     anonymous: bool
-    joined_at: UTCDateTime
+    joined_at: UTCDateTime | None
     expires_at: UTCDateTime
     last_seen_on: date | None
     added_music: bool | None

@@ -71,7 +71,8 @@ router = blends_router()
 
 @router.get("/{blend_id}/guests")
 def blends_guests_list(blend_id: uuid.UUID, db: DB, user: BlendUser) -> GuestsOut:
-    """The guests of a Blend, its open guest links (without the links themselves) and what's possible."""
+    """The guests of a Blend, its open guest links (without the links themselves) and what's possible. Anonymous guests
+    come last, without the moment they joined."""
     blend, granted = access.get_blend(db, user, blend_id, "guest_links", archived_ok=True)
     limits = config.settings(db)
     people = naming.people(db, blend, user).present
@@ -83,7 +84,7 @@ def blends_guests_list(blend_id: uuid.UUID, db: DB, user: BlendUser) -> GuestsOu
         listed.append(
             GuestOut(
                 member_id=member.id, name=shown["name"], color=shown["color"], anonymous=member.anonymous,
-                joined_at=member.joined_at, expires_at=row.expires_at,
+                joined_at=None if member.anonymous else member.joined_at, expires_at=row.expires_at,
                 last_seen_on=(
                     period.day_of(blend, row.last_seen_at) if row.last_seen_at and not member.anonymous else None
                 ),  # the Blend's day
@@ -91,6 +92,7 @@ def blends_guests_list(blend_id: uuid.UUID, db: DB, user: BlendUser) -> GuestsOu
                 added_music=None if feedback.hidden(member) else not guests.stored(row).empty,
             )
         )  # fmt: skip
+    listed.sort(key=lambda g: (g.anonymous, str(g.member_id) if g.anonymous else ""))  # the others as joined
     return GuestsOut(
         available=limits.guests_enabled,
         allow_guests=blend.allow_guests,

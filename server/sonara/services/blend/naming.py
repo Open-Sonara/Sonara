@@ -124,11 +124,13 @@ def _switches(sharing: config.Sharing) -> frozenset[str]:
 
 def faces(db: Session, blend_ids: Iterable[uuid.UUID], viewer: User) -> dict[uuid.UUID, list[dict[str, Any]]]:
     """Who is in several Blends, for lists of Blends (one query): ``{name, color, you, role}`` each, the owner first, then
-    in the order they joined. Anonymous people are "Participant" without a color."""
+    who is named in the order they joined, then the others (in no order that says anything). Anonymous people are
+    "Participant" without a color."""
     ids = list(blend_ids)
     out: dict[uuid.UUID, list[dict[str, Any]]] = {i: [] for i in ids}
     if not ids:
         return out
+    later: dict[uuid.UUID, list[tuple[str, dict[str, Any]]]] = {i: [] for i in ids}
     rows = db.execute(
         select(BlendMember, User.display_name, BlendGuest.display_name)
         .outerjoin(User, User.id == BlendMember.user_id)
@@ -140,9 +142,14 @@ def faces(db: Session, blend_ids: Iterable[uuid.UUID], viewer: User) -> dict[uui
         you = member.user_id is not None and member.user_id == viewer.id
         hidden = member.anonymous and not you
         listed = NOT_LISTED if hidden else name if member.user_id is not None else guest_name
-        out[member.blend_id].append({
-            "name": "You" if you else listed or NOT_LISTED,
-            "color": None if hidden else member.color, "you": you, "role": member.role})  # fmt: skip
+        face = {"name": "You" if you else listed or NOT_LISTED, "color": None if hidden else member.color, "you": you,
+                "role": member.role}  # fmt: skip
+        if hidden and member.role != "owner":
+            later[member.blend_id].append((str(member.id), face))
+        else:
+            out[member.blend_id].append(face)
+    for blend_id, faces_later in later.items():
+        out[blend_id].extend(face for _, face in sorted(faces_later, key=lambda e: e[0]))
     return out
 
 

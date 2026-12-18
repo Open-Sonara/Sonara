@@ -1,7 +1,7 @@
 """Helpers for the tests of Blend's guests (Phase 42, builder BQ), beside ``blend_helpers``.
 
 * ``party(db, owner, *people, …)``: a Blend that takes guests, on a server that does.
-* ``link(db, blend, hours=…, max_uses=…) -> str``: a guest link's token.
+* ``link(db, blend, hours=…, max_uses=…) -> str``: a guest link's token, made by the owner.
 * ``Visitor(app)``: someone with a browser and no account: ``.invitation(token)``, ``.join(token, "Gwen", …)`` (keeps the
   guest's token), ``.get/.post/.put/.patch/.delete(path)`` under ``/public/blends`` with it, ``.member_id(db)``.
 * ``artwork(db, album=None)``: a cover (a row, no file), of this album if given.
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.security import hash_token
 from sonara.models import Album, Artwork, Blend, BlendGuest, User
-from sonara.services.blend import guests
+from sonara.services.blend import access, guests
 from tests import blend_helpers as h
 
 PUBLIC = "/api/v1/public/blends"
@@ -44,7 +44,9 @@ def party(db: Session, owner: User, *people: User, **more: Any) -> Blend:
 
 
 def link(db: Session, blend: Blend, *, hours: int | None = None, max_uses: int | None = None) -> str:
-    made = guests.create_link(db, blend, made_by=None, hours=hours, max_uses=max_uses)
+    """Made by the owner: a link works only while whoever made it may make links."""
+    owner = next(m for m in access.members(db, blend.id) if m.role == "owner")
+    made = guests.create_link(db, blend, made_by=owner.id, hours=hours, max_uses=max_uses)
     db.commit()
     return made.token
 
