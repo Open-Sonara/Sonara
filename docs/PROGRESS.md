@@ -730,7 +730,7 @@ Analytics of a person's listening, the library and the server. Listening is coun
 | 43ip: Vault, deleting selected history, retention, checks | ⬜ | |
 | 43w1: website — overview, listening, heatmap, sessions, history, comparing | ⬜ | |
 | 43w2: website — tracks, artists, albums, genres, taste, discovery, achievements | ⬜ | |
-| 43w3: website — library, quality and the server's pages | ⬜ | |
+| 43w3: website — library, quality and the server's pages | ✅ | Nine pages (Library with Contents, Completeness, What you play and duplicates; Quality; Storage; Bandwidth; Costs; Acquisition; Automation; Server; Devices), each with the numbers first, then charts and lists; what is estimated, projected, billed and reported by a module stands apart and is never added up; every number that has something behind it opens it (`/insights/<page>/details`: the same measures of just that, split another way, with its tracks to play or save as a playlist); the period and every choice are in the address; a part that fails doesn't take the page with it. Checks of the library lead to Sonara's own repairs and merge dialog. Linked from Storage, Cloud Usage, Streaming, Quality, Acquisition, Downloads, Flow, System status and Devices. Looked at in Chromium in both themes, at 1280, 640, 360 and 320 px, with a full, a small and an empty server. `web/e2e/insights-w3.spec.ts` passed against the real API with made-up data in a development server; it runs again at the merge. Data quality (`/insights/settings/data`) is built and passed its test against the branch of 43ip; its link in the settings of Insights comes with that part |
 | 43w4: website — dashboards, reports, schedules, exports | ⬜ | |
 | 43w5: website — sharing, public pages, privacy, retention, scrobbling | ⬜ | |
 
