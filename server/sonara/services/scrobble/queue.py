@@ -1,8 +1,8 @@
 """What goes into the queue: finished plays and loved tracks of people who connected an account, at once and without
 asking anyone outside.
 
-:func:`enqueue` is called by ``playback.record_event`` with every first and last report of a play, **also when the
-person keeps no history in Sonara**. It costs one lookup for people without an account, never raises and never undoes
+:func:`enqueue` is called by ``playback`` when a play starts and when it's over and counts (its player said so, or it
+went silent), **also when the person keeps no history in Sonara**. It costs one lookup for people without an account, never raises and never undoes
 anything of the play (its own savepoint). What decides:
 
 1. The server lets this service get plays, the account isn't paused, and the person isn't a demo guest.
@@ -13,7 +13,9 @@ anything of the play (its own savepoint). What decides:
    Plays of Subsonic apps are off by default because most of these apps send plays to the same services themselves.
 5. It started after the account was connected, and after the last time history was deleted (``plays_from``).
 
-A play is queued once per account and event (``uq_scrobble_queue_account_event``), with its exact start and the names as
+A play is queued once per account and event (``uq_scrobble_queue_account_event``). One that goes on on another device or
+after a reload is several events with one start, and still one play: what is there with this start isn't queued again.
+It's kept with its exact start and the names as
 they are now, so whatever is sent again later is exactly the same. A play that can't be sent at all (no artist, too old)
 is kept as refused or expired: the person sees it on the page instead of wondering.
 """
@@ -64,12 +66,12 @@ FUTURE_SLACK = timedelta(minutes=5)
 
 @dataclass(frozen=True, slots=True)
 class Play:
-    """One report of a play, as ``record_event`` knows it after its own checks and corrections."""
+    """A play that started or ended, as ``playback`` knows it after its own checks and corrections."""
 
     client_event_id: str
     track_id: uuid.UUID
-    started_at: datetime  # corrected, exact: the event's own
-    played_ms: int
+    started_at: datetime  # corrected, exact; of its first part when it went on elsewhere
+    played_ms: int  # of all its parts, and never more than the clock allows
     final: bool
     # Sonara's answer; None when there is no event (the person's history is off)
     counted: bool | None
@@ -128,11 +130,8 @@ def _enqueue(db: Session, user: User, play: Play) -> None:
     if not play.final:
         _announce(db, accounts, track, play, now)
         return
-    played_ms = play.played_ms
-    if play.counted is None:  # no event that capped it: never more than the clock allows
-        played_ms = min(played_ms, max(0, int((now - play.started_at).total_seconds() * 1000) + 10_000))
     for account in accounts:
-        _queue_play(db, account, track, play, played_ms, now)
+        _queue_play(db, account, track, play, now)
 
 
 def _private(db: Session, user_id: uuid.UUID, started_at: datetime) -> bool:
@@ -183,15 +182,13 @@ def names(track: Track, service: str) -> dict[str, Any]:
     return {k: v for k, v in values.items() if v is not None}
 
 
-def _queue_play(
-    db: Session, account: ScrobbleAccount, track: Track, play: Play, played_ms: int, now: datetime
-) -> None:
+def _queue_play(db: Session, account: ScrobbleAccount, track: Track, play: Play, now: datetime) -> None:
     service = registry.SERVICES[account.service]
     if play.started_at < account.plays_from or not registry.long_enough(
-        service, played_ms, track.duration_ms
+        service, play.played_ms, track.duration_ms
     ):
         return
-    if play.counted is None and _overlaps(db, account, track, play):
+    if _queued_already(db, account, track, play):
         return
     payload = names(track, account.service)
     expires = now + registry.KEEP_WAITING
@@ -214,10 +211,11 @@ def _queue_play(
         wake(db, account)
 
 
-def _overlaps(db: Session, account: ScrobbleAccount, track: Track, play: Play) -> bool:
-    """Without Sonara's history nothing else tells that two devices reported the same play: a play of the same track
+def _queued_already(db: Session, account: ScrobbleAccount, track: Track, play: Play) -> bool:
+    """Whether another event of this very play is in the queue: an earlier part of it has the same start. Without
+    Sonara's history nothing else tells that two devices reported the same play either: then a play of the same track
     that would still have been running isn't another one."""
-    window = timedelta(milliseconds=track.duration_ms or 30_000)
+    window = timedelta(milliseconds=(track.duration_ms or 30_000) if play.counted is None else 1)
     return (
         db.scalar(
             select(ScrobbleItem.id)

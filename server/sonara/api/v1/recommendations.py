@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 from pydantic import Field
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from sonara.api.deps import DB, require
 from sonara.api.v1._playlists import playlist_out
@@ -230,9 +230,5 @@ def hide(body: HideIn, db: DB, user: Listener) -> Response:
 
 @router.delete("/recommendations/hidden/{entity_type}/{entity_id}", status_code=status.HTTP_204_NO_CONTENT)
 def unhide(entity_type: Literal["track", "artist"], entity_id: uuid.UUID, db: DB, user: Listener) -> Response:
-    db.execute(delete(RecommendationHide).where(RecommendationHide.user_id == user.id,
-                                                RecommendationHide.entity_type == entity_type,
-                                                RecommendationHide.entity_id == entity_id))  # fmt: skip
-    recommend.taste_changed(db, user)
-    recommend.forget(user)
+    recommend.unhide(db, user, entity_type, entity_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

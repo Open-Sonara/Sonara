@@ -45,6 +45,7 @@ import type { ApiTrack, ExportFormat, Paginated, Playlist, PlaylistEntry, Playli
 import { playTracks } from "@/lib/library/play";
 import type { ReorderPlan } from "@/lib/library/reorder";
 import { formatLongDuration, isPlayable, toPlayerTrack } from "@/lib/library/track-mapping";
+import type { PlaySource } from "@/lib/player/types";
 import { invalidatePlaylist } from "@/lib/library/use-playlists";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { useDialogStore } from "@/stores/dialog-store";
@@ -178,6 +179,8 @@ export default function PlaylistPage() {
   const showHistory = Boolean(playlist?.is_owner) && vault.use;
   // Download a video link straight into this playlist (no subscription): the server adds the finished download only to
   // the requester's own manual playlists (never a Release Radar snapshot or one a Blend keeps).
+  // Phase 43: reported with each play from here.
+  const source: PlaySource = { kind: playlist && !playlist.is_owner ? "shared_playlist" : "playlist" };
   const canDownload = Boolean(playlist?.is_owner) && !managed && !smart && !kept && playlist?.kind !== "snapshot" && hasPermission(user, "acquisition.request");
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
@@ -283,13 +286,13 @@ export default function PlaylistPage() {
     const target = loaded[index]?.track;
     const start = target ? tracks.indexOf(target) : 0;
     const context = { type: "playlist", id };
-    if (!playTracks(tracks, Math.max(0, start), { context })) return;
+    if (!playTracks(tracks, Math.max(0, start), { context, source })) return;
     // Long playlist: append the rest to the queue once loaded, if it's still this playlist playing.
     if (hasNextPage) {
       const all = await loadAllTracks();
       const store = usePlayerStore.getState();
       if (store.context?.type === "playlist" && store.context.id === id) {
-        store.addToQueue(all.slice(tracks.length).filter(isPlayable).map(toPlayerTrack));
+        store.addToQueue(all.slice(tracks.length).filter(isPlayable).map(toPlayerTrack), source);
       }
     }
   };
@@ -368,7 +371,7 @@ export default function PlaylistPage() {
           moduleTarget={{ type: "playlist", id }}
           disabled={entriesQuery.isPending}
           onPlay={(shuffle) => {
-            void loadAllTracks().then((all) => playTracks(all, 0, { context: { type: "playlist", id }, shuffle }));
+            void loadAllTracks().then((all) => playTracks(all, 0, { context: { type: "playlist", id }, shuffle, source }));
           }}
           extraButtons={
             <>

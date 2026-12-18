@@ -26,6 +26,7 @@ from sonara.core.config import get_settings
 from sonara.core.timeutil import utcnow
 from sonara.models import ScrobbleAccount, ScrobbleItem, Track, User
 from sonara.services import playback
+from sonara.services.play_reports import PlayReport
 from tests.helpers import ApiClient, complete_setup
 from tests.timemachine_helpers import make_track
 
@@ -265,12 +266,16 @@ def ago(**kwargs: float) -> datetime:
 
 
 def play(db: Session, user: User, track: Track, at: datetime | None = None, *, played_ms: int = 190_000,
-         event: str | None = None, final: bool = True, device_label: str | None = None) -> str:  # fmt: skip
-    """One report of a play through the real path, committed."""
+         event: str | None = None, final: bool = True, device_label: str | None = None,
+         **report: Any) -> str:  # fmt: skip
+    """One report of a play through the real path, committed. ``device_label``: a Subsonic app; ``report``: what newer
+    players say beside it (``PlayReport``)."""
+    if device_label:
+        report.setdefault("client", f"subsonic:{device_label.lower()}")
     name = event or uuid.uuid4().hex
     playback.record_event(db, db.get_one(User, user.id), client_event_id=name, track_id=track.id,
                           started_at=at or ago(minutes=5), played_ms=played_ms, final=final,
-                          device_label=device_label)  # fmt: skip
+                          device_label=device_label, report=PlayReport(**report) if report else None)  # fmt: skip
     db.commit()
     return name
 

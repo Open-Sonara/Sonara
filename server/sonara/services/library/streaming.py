@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +38,15 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound, PathNotAllowed, ServiceUnavailable
 from sonara.core.paths import safe_join
-from sonara.models import AudioFile, AudioVariant, MediaAssetLocation, StorageLocation, Track, User
+from sonara.models import (
+    AudioFile,
+    AudioVariant,
+    MediaAssetLocation,
+    StorageLocation,
+    Track,
+    User,
+    VirtualTrack,
+)
 from sonara.services.library import media_key as keys
 from sonara.services.storage import media
 
@@ -316,9 +324,11 @@ def authorize(
     codec: str | None = None,
     audio_file_id: uuid.UUID | None = None,
     metered: bool = False,
+    playing: uuid.UUID | None = None,
 ) -> Authorized:
     """The first steps of a stream request (see :func:`respond`): pick the asset, meter it, authorize it (Phase 34's
-    guard may refuse here, or lower the quality) and plan what is sent."""
+    guard may refuse here, or lower the quality) and plan what is sent. ``playing``: the track that plays when it
+    isn't ``track`` itself (a part of it, :func:`respond_part`); its playback reports keep the stream's lease."""
     from sonara.services.library import transcode
     from sonara.services.quality import playback
     from sonara.services.storage import enforce, metering
@@ -335,7 +345,9 @@ def authorize(
     )  # fmt: skip
     # Phase 34: the stream authorization step (None on a local-only server without allowances, protective actions,
     # rate limits or detection: everything below is then exactly as before).
-    guard = enforce.guard_for(db, request, user=user, device_id=device_id, asset=audio, track_id=track.id)
+    guard = enforce.guard_for(
+        db, request, user=user, device_id=device_id, asset=audio, track_id=playing or track.id
+    )
     if guard is not None:
         found = guard.plan(found, lambda c: _delivery_of(db, c, audio, accept, proxy=proxy, request=request))
         quality = lower_quality(quality, guard.quality)
@@ -399,7 +411,8 @@ def respond(
                 pick_choice, codec=choice.codec if transcoded else source.codec,
                 transcoded_quality=choice.quality if transcoded else None, network=net,
                 bit_depth=source.bit_depth, lossless=lossless,
-                sample_rate_hz=_sent_rate(choice, source) if transcoded else source.sample_rate_hz))  # fmt: skip
+                sample_rate_hz=_sent_rate(choice, source) if transcoded else source.sample_rate_hz),
+                players=playback.request_keys(request, device_id))  # fmt: skip
         return _keyed(response, response_key)
 
     if choice.transcode:
@@ -461,6 +474,49 @@ def respond(
     return sent(media.stream_response(db, audio, request, user=user, formats=accept, allow_direct=not proxy,
                                       headers=headers, found=found, meter=meter, guard=guard, entity_tag=key),
                 key, transcoded=False)  # fmt: skip
+
+
+def respond_part(
+    db: Session,
+    track: Track,
+    virtual: VirtualTrack,
+    request: Any,
+    *,
+    user: User,
+    device_id: uuid.UUID | None = None,
+    purpose: str = "stream",
+    attachment: Callable[[Path], str] | None = None,
+) -> Any:
+    """A part of a compilation (``track``, a span of another recording's file) as a stream: cut once, cached and sent
+    like a transcode of its original, so it's authorized, metered and remembered as one. ``attachment`` makes the
+    ``Content-Disposition`` of a download from the file (else it plays inline)."""
+    from sonara.services.compilations import service as compilations
+    from sonara.services.quality import playback
+    from sonara.services.storage import metering
+
+    original = db.get(Track, virtual.source_track_id)
+    if original is None:
+        raise NotFound("The recording this part comes from is gone.")
+    authorized = authorize(
+        db, original, request, user=user, device_id=device_id, purpose=purpose, playing=track.id
+    )
+    path, kind = compilations.segment_file(db, virtual)
+    headers = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
+    if attachment is not None:
+        headers["Content-Disposition"] = attachment(path)
+    response = authorized.guard_transcode(metering.file_response(
+        path, meter=authorized.meter, location_id=authorized.transcode_source()[1], delivery="transcoded",
+        media_type=kind, headers=headers, content_disposition_type="inline"))  # fmt: skip
+    if purpose != "sync" and getattr(request, "method", "GET") == "GET":
+        audio = primary_file(db, original)  # what it was cut from
+        codec = compilations.segment_codec(audio)
+        own = codec == (audio.codec or "").lower() or codec == "flac"
+        playback.remember(user.id, track.id, playback.delivered(
+            playback.PlaybackChoice(audio.id, None), codec=codec, transcoded_quality=None if own else "high",
+            network=authorized.network, bit_depth=audio.bit_depth, lossless=codec == "flac",
+            sample_rate_hz=48000 if codec == "opus" and not own else audio.sample_rate_hz),
+            players=playback.request_keys(request, device_id))  # fmt: skip
+    return response
 
 
 def _sent_rate(plan: Any, audio: AudioFile) -> int | None:

@@ -501,6 +501,13 @@ def apply(
         entry.playlist_entry_id = pe.id
     batch.playlist_id = playlist.id
     batch.state = "applied"
+    from sonara.services import preference_changes as changes
+
+    # a playlist file doesn't say when a track was added: the date is the import's
+    changes.log_many(db, user.id, [changes.Change("playlist_added", "track", e.track_id, playlist_id=playlist.id,
+                                                  date_known=False)
+                                   for e in included if e.status == "matched" and e.track_id is not None],
+                     source="import")  # fmt: skip
     playlist_service._touch(db, playlist)
     from sonara.services import providers
 

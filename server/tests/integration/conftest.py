@@ -11,12 +11,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sonara.models import LibraryScan
+from sonara.models import LibraryScan, User
 from sonara.providers.acquisition import registry
 from sonara.services.library import scanner
 from tests.audio import make_mp3
-from tests.helpers import complete_setup
+from tests.helpers import ApiClient, complete_setup
 from tests.integration.fakes import FakeProvider
+from tests.integration.play_helpers import Clock
 from tests.integration.subsonic_helpers import subsonic_library  # noqa: F401 - Phase 39 (Subsonic apps)
 
 
@@ -49,3 +50,29 @@ def setup(client: TestClient, music_dir: Path, db: Session, fake: FakeProvider) 
     for scan_id in list(db.scalars(select(LibraryScan.id).where(LibraryScan.state == "queued"))):
         scanner.run_scan(scan_id)
     return {"admin": admin, "managed": managed}
+
+
+# --- Phase 43: recorded plays (helpers in play_helpers.py) --------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """The time playback reports are taken at."""
+    from sonara.services import playback
+
+    clock = Clock()
+    monkeypatch.setattr(playback, "utcnow", clock)
+    return clock
+
+
+@pytest.fixture
+def api(client: TestClient) -> ApiClient:
+    """Signed in as the administrator of a server without music."""
+    return complete_setup(client)
+
+
+@pytest.fixture
+def me(api: ApiClient, db: Session) -> User:
+    user = db.scalar(select(User).where(User.username == "admin"))
+    assert user is not None
+    return user

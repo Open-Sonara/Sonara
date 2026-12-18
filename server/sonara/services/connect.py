@@ -140,6 +140,11 @@ def clean_state(raw: object) -> dict[str, Any] | None:
     version = raw.get("queue_version")
     if isinstance(version, int) and not isinstance(version, bool) and version >= 0:
         state["queue_version"] = version
+    # Phase 43: the play being reported and what started the track, so the device taking over goes on with both
+    for name, limit in (("play_id", 64), ("source_kind", 24), ("source_ref", 96)):
+        value = raw.get(name)
+        if isinstance(value, str) and value and len(value) <= limit and value.isprintable():
+            state[name] = value
     return state
 
 

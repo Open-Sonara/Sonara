@@ -1381,6 +1381,14 @@ def segment(db: Session, track: Track) -> VirtualTrack | None:
     return db.get(VirtualTrack, track.id)
 
 
+def segment_codec(audio: AudioFile) -> str:
+    """The codec :func:`segment_file` cuts a part of this file to: FLAC for lossless originals, Opus for codecs that
+    can't be cut as they are, otherwise the original's own (copied, not encoded again)."""
+    options, _ = _codec_plan(audio, accurate=False)
+    encoder = options[1]
+    return {"libopus": "opus", "copy": (audio.codec or "").lower()}.get(encoder, encoder)
+
+
 def segment_file(db: Session, virtual: VirtualTrack) -> tuple[Path, str]:
     """The span of the original as a file (cut once with FFmpeg and cached), with its media type."""
     from sonara.services.library import streaming, transcode

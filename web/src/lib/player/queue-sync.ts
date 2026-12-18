@@ -1,5 +1,5 @@
-import type { PatchQueueRequest, PutQueueRequest, RepeatModeApi } from "@/lib/api/types";
-import { serverContext, type PlaybackContext, type QueueEntry, type RepeatMode } from "./types";
+import type { PatchQueueRequest, PutQueueRequest, QueueEntrySource, RepeatModeApi } from "@/lib/api/types";
+import { serverContext, type PlaybackContext, type PlaySource, type QueueEntry, type RepeatMode } from "./types";
 
 /** The parts of the local queue the server remembers. */
 export interface QueueSnapshot {
@@ -7,6 +7,22 @@ export interface QueueSnapshot {
   index: number;
   shuffle: boolean;
   repeat: RepeatMode;
+  /** Phase 43: what put each track there, as far as the server keeps it. Not compared: it never changes by itself. */
+  sources?: QueueEntrySource[];
+}
+
+/** A source as the server's queue keeps it: the kind, with which one it was after a colon. */
+const sourceForServer = (source: PlaySource | undefined): QueueEntrySource => (!source ? "context" : source.ref ? `${source.kind}:${source.ref}` : source.kind);
+
+/** What the server's queue says about its tracks' sources, for the player. */
+export function sourcesFromServer(sources: readonly QueueEntrySource[] | undefined): (PlaySource | null)[] {
+  return (sources ?? []).map((source) => {
+    if (source === "context" || source === "user") return null;
+    const colon = source.indexOf(":");
+    // an unknown kind (a newer server) goes back as it came; the server names it "other" when a play says so
+    const kind = (colon < 0 ? source : source.slice(0, colon)) as PlaySource["kind"];
+    return colon < 0 ? { kind } : { kind, ref: source.slice(colon + 1) };
+  });
 }
 
 export type QueueSyncPlan =
@@ -22,6 +38,7 @@ export function snapshotOf(state: { queue: QueueEntry[]; index: number; shuffle:
     index: state.index < 0 ? 0 : state.index,
     shuffle: state.shuffle,
     repeat: state.repeat,
+    sources: state.queue.map((e) => sourceForServer(e.source)),
   };
 }
 
@@ -64,9 +81,11 @@ export function serverHolds(server: QueueSnapshot, local: QueueSnapshot): boolea
 export function putBodyFor(
   snapshot: QueueSnapshot,
   positionMs: number,
-  options: { context?: PlaybackContext | null; expectedVersion?: number } = {},
+  options: { context?: PlaybackContext | null; expectedVersion?: number; /** The server knows `sources`. */ withSources?: boolean } = {},
 ): PutQueueRequest {
   const windowed = windowForServer(snapshot.trackIds, snapshot.index);
+  const start = snapshot.index - windowed.index;
+  const sources = options.withSources ? snapshot.sources?.slice(start, start + windowed.trackIds.length) : undefined;
   return {
     track_ids: windowed.trackIds,
     current_index: windowed.index,
@@ -75,5 +94,6 @@ export function putBodyFor(
     repeat_mode: snapshot.repeat as RepeatModeApi,
     context: serverContext(options.context),
     ...(options.expectedVersion !== undefined ? { expected_version: options.expectedVersion } : {}),
+    ...(sources?.some((s) => s !== "context") ? { sources } : {}),
   };
 }

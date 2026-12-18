@@ -51,6 +51,7 @@ def add(db: Session, playlist: Playlist, user: User, recording_id: uuid.UUID, *,
     db.add(entry)
     db.flush()
     svc._touch(db, playlist)
+    svc.log_changes(db, user, playlist.id, added=[local])
     svc.record_activity(db, playlist, user, "tracks_added", {"count": 1, "tracks": [{"title": rec.title, "artist": artists}]},
                         merge=True)  # fmt: skip
     svc._tell_owner(db, playlist, user, "added", 1)

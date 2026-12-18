@@ -145,9 +145,9 @@ def stream_track(
     virtual = compilations.segment(db, track)
     if virtual is not None:
         # A part of a compilation: its span of the original, cut once and cached.
-        path, media_type = compilations.segment_file(db, virtual)
-        return FileResponse(path, media_type=media_type, content_disposition_type="inline",
-                            headers={"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"})  # fmt: skip
+        part: Response = streaming.respond_part(db, track, virtual, request, user=user, device_id=device_id,
+                                                purpose=purpose)  # fmt: skip
+        return part
     response: Response = streaming.respond(db, track, request, user=user, quality=quality, bitrate=bitrate,
                                            formats=formats, device_id=device_id, proxy=proxy, purpose=purpose,
                                            codec=codec if quality == "custom" else None, metered=metered)  # fmt: skip

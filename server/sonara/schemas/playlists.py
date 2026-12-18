@@ -278,6 +278,8 @@ class QueueOut(Schema):
     context: QueueContext | None
     version: int
     updated_at: UTCDateTime
+    # Phase 43: what put each track there, in ``tracks``' order: context (the list that was played), user or autoplay
+    sources: list[str] = []
 
 
 class QueueReplaceIn(Schema):
@@ -288,6 +290,7 @@ class QueueReplaceIn(Schema):
     repeat_mode: Literal["off", "all", "one"] = "off"
     context: QueueContext | None = None
     expected_version: int | None = None
+    sources: list[str] | None = Field(default=None, max_length=2000)  # Phase 43: one per track id
 
 
 class QueueUpdateIn(Schema):
@@ -296,24 +299,6 @@ class QueueUpdateIn(Schema):
     shuffle: bool | None = None
     repeat_mode: Literal["off", "all", "one"] | None = None
     expected_version: int | None = None
-
-
-class ListeningEventIn(Schema):
-    client_event_id: str = Field(min_length=1, max_length=64)
-    track_id: uuid.UUID
-    started_at: UTCDateTime
-    played_ms: int = Field(ge=0, le=24 * 3600 * 1000)
-    final: bool = False
-    context: QueueContext | None = None
-    # the client played its own cached copy (Phase 34; for Sonara Flow's "client has cached media")
-    cached: bool | None = None
-
-
-class ListeningEventOut(Schema):
-    recorded: bool
-    counted: bool
-    completed: bool
-    skipped: bool
 
 
 class HistoryItem(Schema):

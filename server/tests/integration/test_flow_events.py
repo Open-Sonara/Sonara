@@ -4,7 +4,7 @@ ownership of personal events, and playback events staying cheap."""
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,7 @@ from sonara.services import (
     acquisition,
     hooks,
     maintenance,
+    play_reports,
     playback,
     providers,
     scheduling,
@@ -364,10 +365,12 @@ def test_playback_events(emitted: Emitted, listening: None, lib: dict[str, Any],
     admin: ApiClient = lib["admin"]
     owner = uuid.UUID(lib["me"])
     assert listen(admin, lib["city"], "skip-1", 4_000)["skipped"] is True
-    assert of(emitted, "playback.skipped") == [
-        # Phase 34: where the client is (the test client's address isn't one: it counts as remote)
-        {"track_id": lib["city"], "event_id": "skip-1", "played_ms": 4000, "network": "remote"}
-    ]
+    [skipped] = of(emitted, "playback.skipped")
+    assert datetime.fromisoformat(skipped.pop("started_at")).utcoffset() == timedelta(0)
+    # Phase 34: where the client is (the test client's address isn't one: it counts as remote)
+    assert skipped == {"track_id": lib["city"], "event_id": "skip-1", "played_ms": 4000, "network": "remote",
+                       "duration_ms": skipped["duration_ms"]}  # fmt: skip
+    assert skipped["duration_ms"] > 190_000
     assert [u for kind, _, u in emitted if kind == "playback.skipped"] == [owner]
 
     # The queue ends on the last track (repeat off).
@@ -423,7 +426,7 @@ def test_playback_events_stay_cheap(
         statements: list[str] = []
 
         def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
-            statements.append(statement)
+            statements.append(f"{statement} {args[0]}")
 
         event.listen(get_engine(), "before_cursor_execute", count)
         try:
@@ -447,7 +450,11 @@ def test_playback_events_stay_cheap(
     monkeypatch.setattr(hooks, "wanted", lambda *a, **k: False)
     silent = measure("silent")
     assert len(real) == len(silent), (real, silent)
-    assert not any("flow_events" in s or "pg_advisory_xact_lock" in s for s in real)
+    assert not any("flow_events" in s for s in real)
+    locks = [s for s in real if "pg_advisory_xact_lock" in s]
+    assert len(locks) == 2 and all(f"'ns': {play_reports.PERSON_LOCK}" in s for s in locks), (
+        locks
+    )  # one per report
 
 
 # --- user ------------------------------------------------------------------------------------------------------

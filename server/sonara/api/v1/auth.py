@@ -32,7 +32,7 @@ from sonara.schemas.accounts import (
     UserOut,
 )
 from sonara.schemas.common import Items, Schema, UTCDateTime
-from sonara.services import audit, demo, notifications, oidc, two_factor
+from sonara.services import audit, demo, notifications, oidc, play_reports, two_factor
 from sonara.services import auth as auth_service
 from sonara.services.auth import IssuedSession
 
@@ -48,6 +48,7 @@ def server_features(db: Session, user: User) -> ServerFeatures:
         offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads and not demo.is_guest(user),
         webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
         single_sign_on=oidc.configured(oidc.config(db)),
+        playback_events=play_reports.SCHEMA_VERSION,
         demo=demo.info_for(user),
     )
 

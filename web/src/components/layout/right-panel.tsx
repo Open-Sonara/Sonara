@@ -97,7 +97,7 @@ function RelatedView() {
     <ol className="grid gap-1" data-testid="panel-related">
       {tracks.map((t, i) => (
         <li key={t.id}>
-          <button type="button" className="grid w-full min-w-0 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => playTracks(tracks, i)}>
+          <button type="button" className="grid w-full min-w-0 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => playTracks(tracks, i, { source: { kind: "related" } })}>
             <span className="truncate text-sm font-medium">{t.title}</span>
             <span className="truncate text-xs text-muted-foreground">{t.artists.map((a) => a.name).join(", ")}</span>
           </button>

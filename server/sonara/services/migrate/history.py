@@ -56,6 +56,8 @@ from sonara.models import (
     Track,
     User,
 )
+from sonara.services import play_reports
+from sonara.services.insights import config as insights_config
 from sonara.services.migrate import context as mctx
 from sonara.services.migrate import dedupe
 from sonara.services.migrate.adapters.base import CategoryEstimate
@@ -213,20 +215,13 @@ def _reference(db: Session, track: TrackRecord, state: dict[str, bool]) -> uuid.
         return None
 
 
-def _counted(record: ListenRecord, played: int | None, duration: int | None) -> bool:
-    from sonara.services.playback import PLAY_THRESHOLD_MS, _threshold
-
+def _counted(db: Session, record: ListenRecord, played: int | None, duration: int | None) -> bool:
+    """Whether the source's entry is a play: as it says, else by the same threshold as Sonara's own plays."""
     if record.counted is not None:
         return bool(record.counted)
     if played is None:
         return True  # a history entry without a played time is a play (the source listed it as one)
-    return played >= (_threshold(duration) if duration else PLAY_THRESHOLD_MS)
-
-
-def _completed(played: int | None, duration: int | None) -> bool:
-    from sonara.services.playback import COMPLETE_RATIO
-
-    return bool(played is not None and duration and played >= duration * COMPLETE_RATIO)
+    return play_reports.counts_as_play(db, played, duration)
 
 
 @dataclass(slots=True)
@@ -511,6 +506,7 @@ def _insert(
         return 0
     lengths = _durations(db, items)
     now = utcnow()
+    cfg = insights_config.settings(db)
     columns: dict[str, list[Any]] = {name: [] for name, _ in _EVENT_COLUMNS}
     keys: dict[str, str] = {}
     for item in items:
@@ -522,8 +518,8 @@ def _insert(
         values = (
             uuid7(), item.track_id, item.cid, item.started_at,
             item.started_at + timedelta(milliseconds=played) if played is not None else None,
-            played if played is not None else 0, duration, _counted(record, played, duration),
-            _completed(played, duration), bool(record.skipped), record.time_precision or "second",
+            played if played is not None else 0, duration, _counted(db, record, played, duration),
+            play_reports.is_complete(played, duration, cfg), bool(record.skipped), record.time_precision or "second",
             "source" if played is not None else "unknown", (record.device_label or "").strip()[:DEVICE_MAX] or None,
             _snapshot(track.title) if unmatched else None,
             _snapshot(", ".join(track.artists or [])) if unmatched else None,

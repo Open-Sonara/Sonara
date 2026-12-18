@@ -77,7 +77,6 @@ LIVE_KBPS = 320  # a live pipe's bitrate when neither the plan nor maxBitRate gi
 CHUNK = 64 * 1024
 LIVE_PER_PERSON = 2  # live pipes a person may hold at once (per process); a newer one ends their oldest
 LIVE_STALL_S = 15 * 60  # a live pipe whose app read nothing for this long ends
-STREAM_HEADERS = {"Cache-Control": "private, max-age=3600", "Accept-Ranges": "bytes"}
 # getCoverArt's ids name albums, artists, tracks and playlists, whose art can change: cached for a day, not forever
 # like the website's content-addressed /artwork/{id}.
 COVER_CACHE = "private, max-age=86400"
@@ -171,10 +170,8 @@ def stream(ctx: Ctx) -> Response:
         return _live(ctx, track, virtual, options)
     if virtual is not None:
         # A part of a compilation: its span of the original, cut once and cached (like the website's stream).
-        path, media_type = compilations.segment_file(ctx.db, virtual)
-        return FileResponse(
-            path, media_type=media_type, content_disposition_type="inline", headers=STREAM_HEADERS
-        )
+        part: Response = streaming.respond_part(ctx.db, track, virtual, ctx.request, user=ctx.user)
+        return part
     response: Response = streaming.respond(ctx.db, track, ctx.request, user=ctx.user, quality=options.quality,
                                            bitrate=options.bitrate, formats=options.formats, purpose="stream",
                                            codec=options.codec)  # fmt: skip
@@ -204,10 +201,10 @@ def download(ctx: Ctx) -> Response:
 
     virtual = compilations.segment(ctx.db, track)
     if virtual is not None:
-        path, media_type = compilations.segment_file(ctx.db, virtual)
-        name = f"{track.track_number or 1:02d} - {track.title}{path.suffix}"
-        return FileResponse(path, media_type=media_type,
-                            headers={**STREAM_HEADERS, "Content-Disposition": attachment(name)})  # fmt: skip
+        part: Response = streaming.respond_part(
+            ctx.db, track, virtual, ctx.request, user=ctx.user, purpose="offline",
+            attachment=lambda path: attachment(f"{track.track_number or 1:02d} - {track.title}{path.suffix}"))  # fmt: skip
+        return part
     everything = ",".join(sorted(set(NATIVE_CODECS) | _codecs(ctx, track)))
     response: Response = streaming.respond(ctx.db, track, ctx.request, user=ctx.user, quality="original",
                                            formats=everything, purpose="offline")  # fmt: skip
@@ -321,7 +318,11 @@ def _live_response(ctx: Ctx, track: Track, virtual: VirtualTrack | None, options
 
         duration_ms: int | None = virtual.end_ms - virtual.start_ms
         original = ctx.db.get(Track, virtual.source_track_id)
-        plan = _live_plan(None, options, original.primary_audio_file if original is not None else None)
+        if original is None:
+            raise not_found("Song")
+        authorized = streaming.authorize(ctx.db, original, ctx.request, user=ctx.user, purpose="stream",
+                                         playing=track.id)  # fmt: skip
+        plan = _live_plan(None, options, original.primary_audio_file)
         if not head:
             source = compilations.segment_file(ctx.db, virtual)[0]
     else:
@@ -368,7 +369,8 @@ def _remember(ctx: Ctx, track: Track, authorized: streaming.Authorized, plan: tr
     rate = 48000 if plan.codec == "opus" else (plan.sample_rate_hz or audio.sample_rate_hz)
     playback.remember(ctx.user.id, track.id, playback.delivered(
         authorized.chosen.choice, codec=plan.codec, transcoded_quality=plan.quality, network=authorized.network,
-        bit_depth=audio.bit_depth, lossless=plan.lossless, sample_rate_hz=rate))  # fmt: skip
+        bit_depth=audio.bit_depth, lossless=plan.lossless, sample_rate_hz=rate),
+        players=playback.request_keys(ctx.request, None))  # fmt: skip
 
 
 def _error_document(ctx: Ctx) -> Callable[[str], Response]:

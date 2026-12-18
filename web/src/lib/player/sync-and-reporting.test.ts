@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlaybackEventRequest, PlaybackEventResponse } from "@/lib/api/types";
 import { ListeningReporter } from "./listening-reporter";
-import { planQueueSync, putBodyFor, serverHolds, snapshotOf, windowForServer, type QueueSnapshot } from "./queue-sync";
+import { planQueueSync, putBodyFor, serverHolds, snapshotOf, sourcesFromServer, windowForServer, type QueueSnapshot } from "./queue-sync";
 
 const snap = (over: Partial<QueueSnapshot> = {}): QueueSnapshot => ({
   trackIds: ["a", "b", "c"],
@@ -77,6 +77,22 @@ describe("queue sync planning", () => {
       expected_version: 4,
     });
     expect(snapshotOf({ queue: [], index: -1, shuffle: false, repeat: "off" }).index).toBe(0);
+  });
+
+  it("tells servers that know it what started each track", () => {
+    const entries = (n: number) => Array.from({ length: n }, (_, i) => ({ uid: `u${i}`, track: { id: `t${i}` }, ...(i % 2 ? { source: { kind: "autoplay" } } : { source: { kind: "mix", ref: "m1" } }) }));
+    const state = { queue: entries(4), index: 1, shuffle: false, repeat: "off" as const };
+    expect(putBodyFor(snapshotOf(state as never), 0, { withSources: true }).sources).toEqual(["mix:m1", "autoplay", "mix:m1", "autoplay"]);
+    expect(putBodyFor(snapshotOf(state as never), 0)).not.toHaveProperty("sources"); // older servers refuse it
+    // nothing to say: the server takes every track for one of the list's own
+    expect(putBodyFor(snapshotOf({ ...state, queue: entries(1).map((e) => ({ ...e, source: undefined })) } as never), 0, { withSources: true })).not.toHaveProperty("sources");
+
+    // a long queue is sent as a window: the sources are those of its tracks
+    const long = putBodyFor(snapshotOf({ ...state, queue: entries(5001), index: 3001 } as never), 0, { withSources: true });
+    expect(long.sources).toHaveLength(long.track_ids.length);
+    long.track_ids.forEach((id, i) => expect(long.sources![i]).toBe(Number(id.slice(1)) % 2 ? "autoplay" : "mix:m1"));
+    expect(sourcesFromServer(["context", "user", "autoplay", "radio:track:t1"])).toEqual([null, null, { kind: "autoplay" }, { kind: "radio", ref: "track:t1" }]);
+    expect(sourcesFromServer(undefined)).toEqual([]);
   });
 });
 

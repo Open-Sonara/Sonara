@@ -15,9 +15,10 @@ offline scrobble instead).
 **Plays** go through ``playback.record_event`` (Sonara's own threshold, completion, history switch and idempotency):
 a ``reportPlayback`` play with the measured playing time when it ends (unless ``ignoreScrobble``, and never one that
 didn't play at all), a ``scrobble`` with the song's full duration. Each gets a deterministic ``client_event_id``, so
-a retried scrobble or a repeated ``stopped`` counts once, and the app's name as the event's ``device_label``. An app
-that reports *and* scrobbles the same play doesn't count it twice: a play of the same song by the same person that
-overlaps it (in either direction, by the song's duration) and already counted means the new one isn't recorded.
+a retried scrobble or a repeated ``stopped`` counts once, and the app's name as the event's ``device_label`` and
+``client`` (``subsonic:<app>``). An app that reports *and* scrobbles the same play doesn't count it twice: a play of the
+same song by the same person at the same time (``play_reports.overlaps_counted``) that already counted means the new one
+isn't recorded. A scrobble from an app that was offline keeps the date the app sends, however long ago.
 """
 
 from __future__ import annotations
@@ -38,9 +39,11 @@ from sqlalchemy import select
 from sonara.core.redis import get_redis
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
-from sonara.models import Device, ListeningEvent, PublicProfile, Track, User
-from sonara.services import connect, playback
+from sonara.models import Device, PublicProfile, Track, User
+from sonara.services import connect, play_reports, playback
 from sonara.services import now_playing as sonara_now_playing
+from sonara.services.insights import config as insights_config
+from sonara.services.play_reports import PlayReport
 from sonara.services.subsonic import mappers, visibility
 from sonara.services.subsonic.context import Ctx
 from sonara.services.subsonic.errors import generic, invalid
@@ -54,8 +57,7 @@ REPORT_GRACE_S = 30 * 60  # a report session lasts until 30 minutes past its pla
 SCROBBLE_GRACE_S = 5 * 60  # a now-playing scrobble: the song's duration and 5 minutes
 MAX_RATE = 10.0
 MAX_SESSIONS = 1000  # getNowPlaying reads at most this many live sessions (newest expiry first)
-# record_event accepts plays that started up to 30 days ago; a minute of margin for the time the request takes
-ACCEPTED_PAST = timedelta(days=30) - timedelta(minutes=1)
+EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)  # an app sending an older time has no idea when it was
 SONARA_PLAYER = "Sonara"
 
 
@@ -76,6 +78,9 @@ class Session:
     played_ms: int  # playing time measured up to updated_ms
     duration_ms: int | None
     ignore_scrobble: bool = False
+    wall_ms: int = 0  # the same at the clock (the rate may change during the play)
+    start_position_ms: int | None = None
+    last_played_ms: int | None = None  # when it last played (epoch ms)
 
     def running(self, now_ms: int) -> int:
         """Media time played since the last report (the clock runs only while playing)."""
@@ -89,6 +94,15 @@ class Session:
 
     def played_at(self, now_ms: int) -> int:
         return self.played_ms + self.running(now_ms)
+
+    def advance(self, now_ms: int) -> None:
+        """Bring the measured time up to now."""
+        if self.kind == "report" and self.state == "playing":
+            self.played_ms = self.played_at(now_ms)
+            self.wall_ms += max(0, now_ms - self.updated_ms)
+            self.position_ms = self.position_at(now_ms)
+            self.last_played_ms = now_ms
+        self.updated_ms = now_ms
 
     def dump(self) -> str:
         return json.dumps(asdict(self), separators=(",", ":"))
@@ -166,23 +180,6 @@ def _event_id(prefix: str, *parts: str) -> str:
     return f"{prefix}:{digest}"
 
 
-def _overlaps_counted(ctx: Ctx, track: Track, started: datetime) -> bool:
-    """A counted play of this song by this person overlaps one starting at ``started`` (either way)."""
-    window = timedelta(milliseconds=track.duration_ms or playback.PLAY_THRESHOLD_MS)
-    found = ctx.db.scalar(
-        select(ListeningEvent.id)
-        .where(
-            ListeningEvent.user_id == ctx.user.id,
-            ListeningEvent.track_id == track.id,
-            ListeningEvent.counted.is_(True),
-            ListeningEvent.started_at > started - window,
-            ListeningEvent.started_at < started + window,
-        )
-        .limit(1)
-    )
-    return found is not None
-
-
 def _heartbeat(ctx: Ctx, track_id: uuid.UUID, *, final: bool) -> None:
     """Keep the stream lease of what the app plays alive, or end it with the play, as Sonara's own players' reports
     do (Phase 34 allowances; cheap, never raises)."""
@@ -191,15 +188,26 @@ def _heartbeat(ctx: Ctx, track_id: uuid.UUID, *, final: bool) -> None:
     enforce.heartbeat_playback(ctx.db, ctx.user, track_id, final=final)
 
 
-def _record(ctx: Ctx, track: Track, *, event_id: str, started: datetime, played_ms: int) -> None:
+def _record(
+    ctx: Ctx, track: Track, *, event_id: str, started: datetime, played_ms: int, report: PlayReport
+) -> None:
     """A finished play through ``record_event`` (which records nothing when history is off), unless a counted play
     of the same song overlaps it."""
-    started = max(started, utcnow() - ACCEPTED_PAST)
-    if ctx.user.history_enabled and _overlaps_counted(ctx, track, started):
+    ended = report.ended_at or started + timedelta(milliseconds=played_ms)
+    cfg = insights_config.settings(ctx.db)
+    if ctx.user.history_enabled and play_reports.overlaps_counted(
+        ctx.db, ctx.user.id, track.id, started_at=started, ended_at=ended,
+        completed=play_reports.is_complete(played_ms, track.duration_ms, cfg), duration_ms=track.duration_ms,
+        speed=report.speed, cfg=cfg):  # fmt: skip
         _heartbeat(ctx, track.id, final=True)
         return
     playback.record_event(ctx.db, ctx.user, client_event_id=event_id, track_id=track.id, started_at=started,
-                          played_ms=played_ms, final=True, device_label=ctx.client)  # fmt: skip
+                          played_ms=played_ms, final=True, device_label=ctx.client, report=report, keep_date=True,
+                          player=f"subsonic:{ctx.credential.id}:{ctx.client}")  # fmt: skip
+
+
+def _client(ctx: Ctx) -> str:
+    return f"subsonic:{ctx.client}"[:48]
 
 
 def _close(ctx: Ctx, session: Session, *, ignore: bool) -> None:
@@ -215,7 +223,12 @@ def _close(ctx: Ctx, session: Session, *, ignore: bool) -> None:
         _heartbeat(ctx, track_id, final=True)
         return
     event_id = _event_id("rp", str(ctx.user.id), session.track_id, str(session.started_ms), session.client)
-    _record(ctx, track, event_id=event_id, started=_at(session.started_ms), played_ms=session.played_ms)
+    speed = round(session.played_ms / session.wall_ms, 3) if session.wall_ms else None
+    report = PlayReport(client=_client(ctx), wall_ms=session.wall_ms or None, speed=speed,
+                        start_position_ms=session.start_position_ms, end_position_ms=session.position_ms,
+                        ended_at=_at(session.last_played_ms) if session.last_played_ms else None)  # fmt: skip
+    _record(ctx, track, event_id=event_id, started=_at(session.started_ms), played_ms=session.played_ms,
+            report=report)  # fmt: skip
 
 
 def scrobble(ctx: Ctx, track: Track, time_ms: int | None) -> None:
@@ -223,19 +236,21 @@ def scrobble(ctx: Ctx, track: Track, time_ms: int | None) -> None:
     when it was listened to; a play can't have started later than its duration before now, so a later time (apps that
     send the moment they scrobble) is moved back to that."""
     now = utcnow()
-    duration = track.duration_ms or playback.PLAY_THRESHOLD_MS
+    duration = track.duration_ms or play_reports.play_threshold_ms(None, insights_config.settings(ctx.db))
     latest_start = now - timedelta(milliseconds=duration)
     if time_ms is not None:
         try:
             given = _at(time_ms)
         except (OverflowError, OSError, ValueError) as exc:
             raise invalid("time", "must be a time in milliseconds since 1970") from exc
-        started, key = min(given, latest_start), str(time_ms)
+        started = min(given, latest_start) if given >= EARLIEST else latest_start
+        key = str(time_ms)
     else:
         started = latest_start
         key = str(int(started.timestamp() * 1000))
     event_id = _event_id("sub", str(ctx.user.id), str(track.id), key)
-    _record(ctx, track, event_id=event_id, started=started, played_ms=duration)
+    _record(ctx, track, event_id=event_id, started=started, played_ms=duration,
+            report=PlayReport(client=_client(ctx), assumed=True))  # fmt: skip
 
 
 def announce(ctx: Ctx, track: Track) -> None:
@@ -248,7 +263,7 @@ def announce(ctx: Ctx, track: Track) -> None:
         if previous is not None and previous.kind == "report":
             if previous.track_id == str(track.id):
                 return  # the app's playback report already says so, with more detail
-            previous.played_ms = previous.played_at(now_ms)
+            previous.advance(now_ms)
             _close(ctx, previous, ignore=previous.ignore_scrobble)
         session = Session(user_id=str(ctx.user.id), client=ctx.client, track_id=str(track.id), kind="scrobble",
                           state=None, position_ms=0, rate=1.0, updated_ms=now_ms, started_ms=now_ms, played_ms=0,
@@ -267,8 +282,7 @@ def report(
     try:
         previous = _get(key)
         if previous is not None and previous.kind == "report":
-            previous.played_ms = previous.played_at(now_ms)
-            previous.updated_ms = now_ms
+            previous.advance(now_ms)
         same = previous is not None and previous.track_id == str(track.id)
         if previous is not None and (not same or state == "starting"):
             _close(ctx, previous, ignore=previous.ignore_scrobble)  # another song, or this one again
@@ -283,7 +297,8 @@ def report(
         if previous is None or previous.kind != "report":
             session = Session(user_id=str(ctx.user.id), client=ctx.client, track_id=str(track.id), kind="report",
                               state=state, position_ms=position_ms, rate=rate, updated_ms=now_ms,
-                              started_ms=now_ms, played_ms=0, duration_ms=track.duration_ms)  # fmt: skip
+                              started_ms=now_ms, played_ms=0, duration_ms=track.duration_ms,
+                              start_position_ms=position_ms)  # fmt: skip
         else:
             session = previous
         session.state, session.position_ms, session.rate = state, position_ms, rate

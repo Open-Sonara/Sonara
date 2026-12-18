@@ -34,6 +34,7 @@ from sonara.models import (
     Playlist,
     PlaylistEntry,
     PlaylistFolder,
+    PreferenceChange,
     SmartPlaylist,
     Tag,
     Track,
@@ -444,6 +445,11 @@ def test_rollback_removes_only_what_the_job_created_and_nobody_changed(
     assert set(left) == {"My own name now", "Added to"}
     assert len(outcome.kept_modified) >= 2 and outcome.notes
     assert _titles(db, left["Added to"]) == ["First", "Second"]
+    # Phase 43: the history of what went into playlists is that of the playlists that stayed
+    changes = db.scalars(select(PreferenceChange)).all()
+    assert {(c.kind, c.source, c.playlist_id) for c in changes} == {
+        ("playlist_added", "migration", p.id) for p in left.values()
+    }
 
 
 def test_folders_from_itunes_and_smart_playlists_as_labelled_snapshots(
@@ -545,6 +551,13 @@ def test_favorites_ratings_and_follows_are_written_in_bulk_without_per_row_hooks
     assert follows["Somebody New"].monitoring == "disabled" and follows["Somebody New"].followed
     created = journal.summary(db, job.id)
     assert created["favorites"]["created"] >= 3 and created["followed_artists"]["created"] == 2
+    # Phase 43: likes and ratings have a history from here on; a rating's date isn't in the source, and says so
+    changes = {(c.kind, c.entity_id): c for c in db.scalars(select(PreferenceChange))}
+    assert {c.source for c in changes.values()} == {"migration"}
+    liked, rated = changes[("liked", known["First"].id)], changes[("rated", known["First"].id)]
+    assert (liked.occurred_at, liked.date_known) == (WHEN, True)
+    assert (rated.old, rated.new, rated.date_known) == (None, 4, False)
+    assert ("liked", artist.id) in changes and ("rated", known["Second"].id) not in changes
 
     # rollback: what nobody changed since goes away
     _rollback(db, job, "ratings")
@@ -554,6 +567,7 @@ def test_favorites_ratings_and_follows_are_written_in_bulk_without_per_row_hooks
     assert db.scalar(select(func.count()).select_from(UserRating)) == 0
     assert db.scalar(select(func.count()).select_from(Favorite)) == 0
     assert db.scalar(select(func.count()).select_from(FollowedArtist)) == 0
+    assert db.scalar(select(func.count()).select_from(PreferenceChange)) == 0
 
 
 def test_follows_past_the_cap_wait_for_review(

@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
@@ -29,8 +29,6 @@ from sonara.schemas.playlists import (
     HistoryItem,
     LibrarySidebar,
     LikedTrackOut,
-    ListeningEventIn,
-    ListeningEventOut,
     MemberIn,
     MemberOut,
     MembersOut,
@@ -443,6 +441,7 @@ def _queue_out(db: DB, user: User, state: playback.QueueState) -> QueueOut:
         context=QueueContext(type=q.context_type, id=q.context_id) if q.context_type else None,
         version=q.version,
         updated_at=q.updated_at,
+        sources=state.sources,
     )
 
 
@@ -464,6 +463,7 @@ def replace_queue(body: QueueReplaceIn, db: DB, user: Listener) -> QueueOut:
         context_type=body.context.type if body.context else None,
         context_id=body.context.id if body.context else None,
         expected_version=body.expected_version,
+        sources=body.sources,
     )
     return _queue_out(db, user, state)
 
@@ -473,43 +473,6 @@ def update_queue(body: QueueUpdateIn, db: DB, user: Listener) -> QueueOut:
     fields = {k: getattr(body, k) for k in body.model_fields_set if k != "expected_version"}
     state = playback.update_queue_state(db, user, fields=fields, expected_version=body.expected_version)
     return _queue_out(db, user, state)
-
-
-def _client_network(request: Request) -> str | None:
-    """``local`` or ``remote`` for the client's address (``sonara.core.network``, when this server has it)."""
-    import importlib
-
-    try:
-        network = importlib.import_module("sonara.core.network")
-    except ModuleNotFoundError:
-        return None
-    try:
-        return str(network.client_network(request))
-    except Exception:
-        return None
-
-
-@router.post("/playback/events", response_model=ListeningEventOut)
-def listening_event(body: ListeningEventIn, db: DB, user: Listener, request: Request) -> ListeningEventOut:
-    outcome = playback.record_event(
-        db,
-        user,
-        client_event_id=body.client_event_id,
-        track_id=body.track_id,
-        started_at=body.started_at,
-        played_ms=body.played_ms,
-        final=body.final,
-        context_type=body.context.type if body.context else None,
-        context_id=body.context.id if body.context else None,
-        network=_client_network(request),
-        client_cached=body.cached,
-    )
-    return ListeningEventOut(
-        recorded=outcome.recorded,
-        counted=outcome.counted,
-        completed=outcome.completed,
-        skipped=outcome.skipped,
-    )
 
 
 @router.get("/me/history", response_model=Page[HistoryItem])

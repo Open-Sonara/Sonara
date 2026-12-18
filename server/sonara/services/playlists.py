@@ -563,7 +563,9 @@ def add_tracks(
     before_entry_id: uuid.UUID | None = None,
     after_entry_id: uuid.UUID | None = None,
     skip_duplicates: bool = False,
+    change_source: str | None = "native",
 ) -> AddResult:
+    """``change_source``: what the person's preference changes say did it (Phase 43); None: the caller writes them."""
     ensure_manual(playlist)
     ids = _resolve_track_ids(
         db, user, track_ids=track_ids, album_id=album_id, artist_id=artist_id, playlist_id=from_playlist_id
@@ -611,6 +613,8 @@ def add_tracks(
             db.flush()
             entry_ids.append(entry.id)
         _touch(db, playlist)
+        if change_source is not None:
+            log_changes(db, user, playlist.id, added=ids, source=change_source)
         sample = [{"title": snapshots[i][0], "artist": snapshots[i][1]} for i in ids[:5] if i in snapshots]
         record_activity(db, playlist, user, "tracks_added", {"count": len(ids), "tracks": sample}, merge=True)
         _tell_owner(db, playlist, user, "added", len(ids))
@@ -630,14 +634,16 @@ def remove_entries(
     *,
     actor: User | None = None,
     rights: Access | None = None,
+    change_source: str | None = "native",
 ) -> int:
-    """Remove entries. A collaborator without ``can_remove`` may only remove entries they added."""
+    """Remove entries. A collaborator without ``can_remove`` may only remove entries they added. ``change_source``:
+    see :func:`add_tracks`."""
     ensure_manual(playlist)
     if not entry_ids:
         raise ValidationFailed({"entry_ids": ["at least one entry is required"]})
     rows = db.execute(
         select(PlaylistEntry.id, PlaylistEntry.added_by_id, PlaylistEntry.title_snapshot,
-               PlaylistEntry.artist_snapshot)
+               PlaylistEntry.artist_snapshot, PlaylistEntry.track_id)
         .where(PlaylistEntry.playlist_id == playlist.id, in_values(PlaylistEntry.id, entry_ids))
     ).all()  # fmt: skip
     own_only = rights is not None and not rights.remove_any and actor is not None
@@ -649,12 +655,23 @@ def remove_entries(
     db.execute(delete(PlaylistEntry).where(PlaylistEntry.id.in_([r.id for r in rows])))
     _touch(db, playlist)
     if actor is not None:
+        if change_source is not None:
+            log_changes(db, actor, playlist.id, removed=[r.track_id for r in rows], source=change_source)
         sample = [{"title": r.title_snapshot, "artist": r.artist_snapshot} for r in rows[:5]]
         record_activity(
             db, playlist, actor, "tracks_removed", {"count": len(rows), "tracks": sample}, merge=True
         )
         _tell_owner(db, playlist, actor, "removed", len(rows))
     return len(rows)
+
+
+def log_changes(db: Session, user: User, playlist_id: uuid.UUID, *, added: Sequence[uuid.UUID | None] = (),
+                removed: Sequence[uuid.UUID | None] = (), source: str = "native") -> None:  # fmt: skip
+    """The person put tracks into a playlist or took them out (Phase 43, ``preference_changes``)."""
+    from sonara.services import preference_changes as changes
+
+    changes.log_many(db, user.id, [*changes.tracks("playlist_removed", removed, playlist_id),
+                                   *changes.tracks("playlist_added", added, playlist_id)], source=source)  # fmt: skip
 
 
 def move_entries(
@@ -942,6 +959,7 @@ def merge(
                                  title_snapshot=row.title_snapshot, artist_snapshot=row.artist_snapshot))  # fmt: skip
         db.flush()
         _touch(db, target)
+        log_changes(db, user, target.id, added=[row.track_id for row in rows])
     record_activity(db, target, user, "merged", {"from": [s.name for s in sources], "count": len(rows)})
     if rows:
         _tell_owner(db, target, user, "added", len(rows))
@@ -1402,10 +1420,12 @@ def room_left(db: Session, playlist: Playlist) -> int:
     return max(0, MAX_ENTRIES - int(count))
 
 
-def bulk_add_entries(db: Session, playlist: Playlist, entries: Sequence[BulkEntry], *,
-                     added_by_id: uuid.UUID | None) -> list[uuid.UUID]:  # fmt: skip
+def bulk_add_entries(db: Session, playlist: Playlist, entries: Sequence[BulkEntry], *, added_by_id: uuid.UUID | None,
+                     change_source: str | None = None) -> list[uuid.UUID]:  # fmt: skip
     """Append entries in their order (duplicates kept) in bulk statements. No hooks, activity or counters: call
-    :func:`_recount` once afterwards. The caller keeps within :func:`room_left`. Returns the new entries' ids."""
+    :func:`_recount` once afterwards. The caller keeps within :func:`room_left`. Returns the new entries' ids.
+    ``change_source``: these are tracks the person put into a playlist, not a copy of a list Sonara made, and their
+    preference changes say so (Phase 43), dated as the entries are."""
     if not entries:
         return []
     from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -1424,6 +1444,14 @@ def bulk_add_entries(db: Session, playlist: Playlist, entries: Sequence[BulkEntr
     for start in range(0, len(rows), 1000):
         db.execute(pg_insert(PlaylistEntry).values(rows[start : start + 1000]))
     db.flush()
+    if change_source is not None:
+        from sonara.services import preference_changes as changes
+
+        changes.log_many(db, added_by_id, [
+            changes.Change("playlist_added", "track", e.track_id, playlist_id=playlist.id,
+                           occurred_at=e.added_at if e.added_at is not None and e.added_at <= now else now,
+                           date_known=e.added_at is not None and e.added_at <= now)
+            for e in entries if e.track_id is not None], source=change_source)  # fmt: skip
     return ids
 
 

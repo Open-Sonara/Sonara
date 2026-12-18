@@ -56,12 +56,10 @@ class PlaybackQueueEntry(UUIDPrimaryKey, Base):
     )
     track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
-    source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="context")
+    # what put it there: context, user or (Phase 43) what started it, "mix:daily-1" (services.playback.entry_source)
+    source: Mapped[str] = mapped_column(String(128), nullable=False, server_default="context")
 
-    __table_args__ = (
-        Index("uq_playback_queue_entries_position", "user_id", "position", unique=True),
-        CheckConstraint("source IN ('context', 'user', 'autoplay')", name="source"),
-    )
+    __table_args__ = (Index("uq_playback_queue_entries_position", "user_id", "position", unique=True),)
 
 
 class ListeningEvent(UUIDPrimaryKey, Base):
@@ -108,7 +106,8 @@ class ListeningEvent(UUIDPrimaryKey, Base):
     # ("mix", "daily-1"), apart from the list it was queued from (``context_*``); ``wall_ms`` time at the clock without
     # pauses (``played_ms`` is media time: they differ at other speeds); ``covered_ms`` distinct parts heard;
     # ``continued_by`` the client event id that went on with this play on another device or after a reload;
-    # ``reported_at`` the last report; ``detail`` {"pauses", "seeks", "skew_ms"}.
+    # ``reported_at`` the last report; ``detail`` pauses, seeks, crossfade_ms, skew_ms, continues and before (the parts
+    # this play goes on with), closed, assumed (see DATABASE.md).
     device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"))
     client: Mapped[str | None] = mapped_column(String(48))
     source_kind: Mapped[str | None] = mapped_column(String(24))

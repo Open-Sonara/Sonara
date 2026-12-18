@@ -235,10 +235,17 @@ def test_scrobble_counts_a_play_once(client: TestClient, subsonic_library: Libra
     assert _plays(db, fan, lib.tracks["Delta"]) == 1
     s.ok("scrobble", {"id": str(lib.tracks["Bravo"]), "time": int(utcnow().timestamp() * 1000)})
     assert _plays(db, fan, lib.tracks["Bravo"]) == 1
-    # a time older than Sonara accepts is kept at the oldest it accepts
+    # an app that was offline for long: the play keeps its date (Phase 43), and it's known which client told it
     old = int((utcnow() - timedelta(days=90)).timestamp() * 1000)
     s.ok("scrobble", {"id": str(lib.virtual), "time": old})
     assert _plays(db, fan, lib.virtual) == 1
+    oldest = _events(db, fan)[0]
+    assert oldest.track_id == lib.virtual and abs(oldest.started_at.timestamp() * 1000 - old) < 2
+    assert oldest.client == "subsonic:DSub"
+    # a time from before there were apps is no date: the play counts as one that ended now
+    s.ok("scrobble", {"id": str(lib.virtual), "time": 1000})
+    assert _plays(db, fan, lib.virtual) == 2
+    assert _events(db, fan)[-1].started_at > utcnow() - timedelta(minutes=1)
     # wrong parameters
     assert s.error("scrobble") == (10, "Required parameter is missing: id")
     assert s.error("scrobble", {"id": [str(alpha), str(charlie)], "time": when})[0] == 10

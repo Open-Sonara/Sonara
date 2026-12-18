@@ -482,7 +482,8 @@ def _add(ctx: StageContext, write: _Write, part: Part, playlist: Playlist, owner
         result.fail(part.key, f"{playlist.name} is full ({playlist_service.MAX_ENTRIES} entries): "
                               f"{len(chosen) - room} entries weren't added.", "PlaylistRecord")  # fmt: skip
         chosen = chosen[:room]
-    ids = playlist_service.bulk_add_entries(ctx.db, playlist, [e for _, e in chosen], added_by_id=owner.id)
+    ids = playlist_service.bulk_add_entries(ctx.db, playlist, [e for _, e in chosen], added_by_id=owner.id,
+                                            change_source="migration")  # fmt: skip
     write.created_entries.extend(str(i) for i in ids)
     for (item, entry), entry_id in zip(chosen, ids, strict=True):
         write.entry_maps.append(_entry_mapping(ctx, part, item, entry, entry_id, resolver, playlist.id))
@@ -900,6 +901,8 @@ def rollback(
     handled: set[uuid.UUID] = set()
     touched: set[uuid.UUID] = set()
     removed_playlists: set[uuid.UUID] = set()
+    emptied: set[uuid.UUID] = set()  # playlists whose imported entries all go
+    taken_out: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
 
     def current_of(playlist_id: uuid.UUID) -> set[uuid.UUID]:
         return set(db.scalars(select(PlaylistEntry.id).where(PlaylistEntry.playlist_id == playlist_id)))
@@ -928,6 +931,7 @@ def rollback(
                                                  significant=True, source="migration")  # fmt: skip
             playlist_service.restore_entries(db, playlist, list((entry.before or {}).get("entries") or []))
             touched.add(playlist.id)
+            emptied.add(playlist.id)
         out.reverted.append(entry.id)
         out.reverted.extend(e.id for e in mine)
         handled |= _ids(mine)
@@ -947,6 +951,7 @@ def rollback(
             continue
         removed_playlists.add(playlist.id)
         if not dry_run:
+            emptied.add(playlist.id)
             db.delete(playlist)
             db.flush()
         out.reverted.append(entry.id)
@@ -958,6 +963,8 @@ def rollback(
         row = db.get(PlaylistEntry, entry_id)
         if row is not None and not dry_run:
             touched.add(row.playlist_id)
+            if row.track_id is not None:
+                taken_out[row.playlist_id].append(row.track_id)
             db.delete(row)
         out.reverted.append(entry.id)
     for entry in [e for e in by_table["playlist_entries"] if e.op == "updated"]:
@@ -968,7 +975,15 @@ def rollback(
             touched.add(row.playlist_id)
         out.reverted.append(entry.id)
     if not dry_run:
+        from sonara.services import preference_changes
+
         db.flush()
+        if emptied:
+            preference_changes.migration_undone(db, "playlist_added", playlist_ids=emptied)
+        for playlist_id, tracks in taken_out.items():
+            preference_changes.migration_undone(
+                db, "playlist_added", entity_ids=tracks, playlist_ids=[playlist_id]
+            )
         for playlist_id in touched:
             playlist = db.get(Playlist, playlist_id)
             if playlist is not None:

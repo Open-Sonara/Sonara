@@ -20,6 +20,7 @@ from sonara.core.config import get_settings
 from sonara.core.timeutil import utcnow
 from sonara.models import AuditLog, ListeningEvent, ScrobbleAccount, ScrobbleItem, Track, TrackArtist, User
 from sonara.services import playback, privacy, private_sessions, scrobble
+from sonara.services.play_upkeep import close_open as playback_close_open
 from tests.helpers import ApiClient, login
 from tests.scrobble_helpers import (  # noqa: F401  (the fixtures, with a leading underscore, are used by name)
     API,
@@ -286,6 +287,51 @@ def test_switches_decide_per_account(
         "Rude",
     ]  # what was played during the pause isn't sent later
     assert admin.patch(f"{API}/accounts/{ana.id}", json={"token": "x"}).status_code == 422
+
+
+def test_a_play_that_goes_on_elsewhere_is_sent_once(
+    ana: ScrobbleAccount, fake: FakeServices, user: User, db: Session, dispatched: Dispatched
+) -> None:
+    """From the phone to the computer: one play with the first part's start, also when that part alone was too short for
+    the service, and never a second one when the first part was long enough already."""
+    song = make_track(db, "Long", duration_ms=300_000)
+    for at, phone, computer in ((ago(minutes=50), 60_000, 230_000), (ago(minutes=30), 200_000, 90_000)):
+        fake.listens.clear()
+        first = play(db, user, song, at, played_ms=phone, interrupted=True, schema_version=2)
+        work(dispatched)
+        assert fake.titles() == (["Long"] if phone > 150_000 else [])
+        play(db, user, song, at + timedelta(milliseconds=phone), played_ms=computer, continues=first, schema_version=2)
+        work(dispatched)
+        assert [(x.title, x.at) for x in fake.listens] == [("Long", int(at.timestamp()))]
+
+
+def test_a_first_part_that_arrives_last_completes_the_play(
+    ana: ScrobbleAccount, fake: FakeServices, user: User, db: Session, dispatched: Dispatched
+) -> None:
+    """The phone was offline: the computer's part alone was too short."""
+    song, at = make_track(db, "Long", duration_ms=300_000), ago(minutes=20)
+    play(db, user, song, at + timedelta(minutes=2), played_ms=100_000, continues="phone", schema_version=2)
+    work(dispatched)
+    assert fake.listens == []
+    play(db, user, song, at, played_ms=120_000, event="phone", interrupted=True, schema_version=2)
+    work(dispatched)
+    assert [(x.title, x.at) for x in fake.listens] == [("Long", int(at.timestamp()))]
+
+
+def test_a_play_whose_player_went_silent_is_sent_when_it_is_closed(
+    ana: ScrobbleAccount, fake: FakeServices, user: User, track: Track, db: Session, dispatched: Dispatched
+) -> None:
+    """A closed tab never says the play is over."""
+    at = ago(hours=8)
+    event = play(db, user, track, at, final=False, schema_version=2)
+    work(dispatched)
+    assert fake.listens == []
+    db.execute(update(ListeningEvent).where(ListeningEvent.client_event_id == event)
+               .values(reported_at=at + timedelta(minutes=4)))  # fmt: skip
+    db.commit()
+    assert playback_close_open(db) == 1
+    work(dispatched)
+    assert [(x.title, x.at) for x in fake.listens] == [("Roads", int(at.timestamp()))]
 
 
 def test_a_paused_account_keeps_what_waited(

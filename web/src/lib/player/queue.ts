@@ -1,4 +1,4 @@
-import type { QueueEntry, Track } from "./types";
+import type { PlaybackContext, PlaySource, PlaySourceKind, QueueEntry, Track } from "./types";
 
 let uidCounter = 0;
 
@@ -11,8 +11,31 @@ export function createUid(): string {
   return `q${uidCounter.toString(36)}-${random}`;
 }
 
-export function toEntries(tracks: Track[]): QueueEntry[] {
-  return tracks.map((track) => ({ uid: createUid(), track }));
+export function toEntries(tracks: Track[], source?: PlaySource | null): QueueEntry[] {
+  return tracks.map((track) => ({ uid: createUid(), track, ...(source ? { source } : {}) }));
+}
+
+/** The entries with what put them there (Phase 43): "a mix", "a radio station"… Reported with each play. */
+export function withSource<T extends object>(entries: readonly T[], kind: PlaySourceKind, ref?: string): (T & { source: PlaySource })[] {
+  const source: PlaySource = ref ? { kind, ref: ref.slice(0, 96) } : { kind };
+  return entries.map((entry) => ({ ...entry, source }));
+}
+
+/** Contexts that say by themselves what a play was started from. */
+const CONTEXT_SOURCES: Record<string, PlaySourceKind> = {
+  mix: "mix",
+  radio: "radio",
+  search: "search",
+  blend: "blend",
+  timemachine: "time_machine",
+  history: "history",
+};
+
+/** The source a context stands for; null when it only names a list that can be played from anywhere (an album). */
+export function sourceOfContext(context: PlaybackContext | null | undefined): PlaySource | null {
+  const kind = context ? CONTEXT_SOURCES[context.type] : undefined;
+  if (!context || !kind) return null;
+  return (kind === "mix" || kind === "radio") && context.id ? { kind, ref: context.id.slice(0, 96) } : { kind };
 }
 
 /** Fisher–Yates shuffle returning a new array. */

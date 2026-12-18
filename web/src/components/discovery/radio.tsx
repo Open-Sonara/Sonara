@@ -10,6 +10,7 @@ import type { HiddenEntityType } from "@/lib/api/types";
 import { excludeIds, newRadioTracks, parseRadioContext, radioContext, shouldExtendRadio, type RadioKind } from "@/lib/discovery/discovery";
 import { playTracks } from "@/lib/library/play";
 import { isPlayable, toPlayerTrack } from "@/lib/library/track-mapping";
+import { sourceOfContext } from "@/lib/player/queue";
 import { usePlayerStore } from "@/stores/player-store";
 import { usePlaybackSettings } from "@/stores/playback-settings-store";
 
@@ -56,7 +57,7 @@ export function RadioContinuation() {
         if (state.context?.id !== station) return; // the listener moved on
         const fresh = newRadioTracks(tracks, state.queue.map((e) => e.track.id)).filter(isPlayable);
         if (fresh.length === 0) exhausted.current = station;
-        else state.addToQueue(fresh.map(toPlayerTrack));
+        else state.addToQueue(fresh.map(toPlayerTrack), sourceOfContext(context));
       })
       .catch(() => {
         // Try again on the next track change rather than looping on errors.
@@ -94,7 +95,7 @@ export function AutoplayContinuation() {
         const state = usePlayerStore.getState();
         if (state.queue[state.queue.length - 1]?.uid !== current.uid) return; // the queue changed meanwhile
         const fresh = newRadioTracks(tracks, state.queue.map((e) => e.track.id)).filter(isPlayable);
-        if (fresh.length > 0) state.addToQueue(fresh.map(toPlayerTrack));
+        if (fresh.length > 0) state.addToQueue(fresh.map(toPlayerTrack), { kind: "autoplay" });
       })
       .catch(() => undefined);
   }, [autoplay, context, index, length, repeat, isPlaying]);

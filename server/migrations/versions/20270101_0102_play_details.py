@@ -4,6 +4,8 @@
   speed, offline, shuffle, repeat, the event that continued it, the protocol version, the last report and details. All
   nullable: null means it wasn't recorded (earlier plays, imports, apps that can't tell).
 * An index on (person, track, start): a track's, artist's or album's listening over time.
+* ``playback_queue_entries.source`` takes everything that can start a track (``mix:daily-1``), so a queue that moves to
+  another device still knows it.
 * ``preference_changes``: likes, ratings, playlist changes and hides as they happen, from now on (append-only).
 
 Revision ID: 0102
@@ -62,6 +64,9 @@ def upgrade() -> None:
     op.create_index("ix_listening_events_user_track_started", "listening_events", ["user_id", "track_id", "started_at"])
     op.create_index("ix_listening_events_device", "listening_events", ["device_id"],
                     postgresql_where=sa.text("device_id IS NOT NULL"))  # fmt: skip
+    op.drop_constraint(op.f("ck_playback_queue_entries_source"), "playback_queue_entries", type_="check")
+    op.alter_column("playback_queue_entries", "source", type_=sa.String(128), existing_type=sa.String(16),
+                    existing_nullable=False, existing_server_default="context")  # fmt: skip
     op.create_table(
         "preference_changes",
         sa.Column("id", sa.UUID(), nullable=False),
@@ -90,6 +95,12 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("preference_changes")
+    op.execute("UPDATE playback_queue_entries SET source = CASE WHEN split_part(source, ':', 1) = 'autoplay' "
+               "THEN 'autoplay' ELSE 'context' END WHERE source NOT IN ('context', 'user', 'autoplay')")  # fmt: skip
+    op.alter_column("playback_queue_entries", "source", type_=sa.String(16), existing_type=sa.String(128),
+                    existing_nullable=False, existing_server_default="context")  # fmt: skip
+    op.create_check_constraint(op.f("ck_playback_queue_entries_source"), "playback_queue_entries",
+                               "source IN ('context', 'user', 'autoplay')")  # fmt: skip
     op.drop_index("ix_listening_events_device", table_name="listening_events")
     op.drop_index("ix_listening_events_user_track_started", table_name="listening_events")
     op.drop_constraint(op.f("fk_listening_events_device_id_devices"), "listening_events", type_="foreignkey")

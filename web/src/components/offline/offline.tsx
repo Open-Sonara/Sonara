@@ -252,7 +252,7 @@ function OfflineMusicList({ onPlay }: { onPlay?: () => void }) {
       toast.info("None of these tracks are saved yet.");
       return;
     }
-    usePlayerStore.getState().setQueue(list, 0, { autoplay: true, context: c.kind === "liked" ? { type: "liked", id: null } : { type: c.kind, id: c.id } });
+    usePlayerStore.getState().setQueue(list, 0, { autoplay: true, context: c.kind === "liked" ? { type: "liked", id: null } : { type: c.kind, id: c.id }, source: { kind: "library" } });
     onPlay?.();
   };
   if (collections.length === 0) return <p className="text-sm text-muted-foreground">Nothing is saved for offline listening on this device.</p>;

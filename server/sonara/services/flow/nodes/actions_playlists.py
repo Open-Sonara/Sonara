@@ -187,7 +187,12 @@ class CreatePlaylist(_PlaylistAction):
             added = 0
             if track_ids:
                 result = playlists.add_tracks(
-                    ctx.db, playlist, user, track_ids=track_ids, skip_duplicates=not created
+                    ctx.db,
+                    playlist,
+                    user,
+                    track_ids=track_ids,
+                    skip_duplicates=not created,
+                    change_source="job",
                 )
                 added = result.added
         return NodeResult(output={"playlist_id": str(playlist.id), "name": playlist.name, "created": created,
@@ -230,7 +235,8 @@ class AddToPlaylist(_PlaylistAction):
         with common.service_errors():
             playlist, _ = playlists.get_for_entries(ctx.db, _playlist_id(config), user, "add")
             result = playlists.add_tracks(ctx.db, playlist, user, track_ids=track_ids,
-                                          skip_duplicates=config.get("skip_duplicates") is not False)  # fmt: skip
+                                          skip_duplicates=config.get("skip_duplicates") is not False,
+                                          change_source="job")  # fmt: skip
         return NodeResult(output={"added": result.added, "skipped": result.skipped_duplicates,
                                   "entry_ids": [str(e) for e in result.entry_ids]})  # fmt: skip
 
@@ -262,8 +268,8 @@ class RemoveFromPlaylist(_PlaylistAction):
             playlist, rights = playlists.get_for_entries(ctx.db, _playlist_id(config), user, "remove")
             entry_ids = list(ctx.db.scalars(select(PlaylistEntry.id).where(
                 PlaylistEntry.playlist_id == playlist.id, PlaylistEntry.track_id.in_(track_ids))))  # fmt: skip
-            removed = playlists.remove_entries(ctx.db, playlist, entry_ids, actor=user, rights=rights) \
-                if entry_ids else 0  # fmt: skip
+            removed = playlists.remove_entries(ctx.db, playlist, entry_ids, actor=user, rights=rights,
+                                               change_source="job") if entry_ids else 0  # fmt: skip
         return NodeResult(output={"removed": removed})
 
 

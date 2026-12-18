@@ -213,6 +213,9 @@ import type {
   Paginated,
   PatchQueueRequest,
   PlaybackEventRequest,
+  PlaybackDiagnosticsRequest,
+  PlaybackEventBatchRequest,
+  PlaybackEventBatchResponse,
   PlaybackEventResponse,
   PlaybackQueue,
   Playlist,
@@ -949,6 +952,11 @@ export const playbackApi = {
   /** Listening reports are best-effort: a 401 here never redirects. */
   event: (body: PlaybackEventRequest, options?: { keepalive?: boolean }) =>
     api.post<PlaybackEventResponse>("/playback/events", body, { ...options, skipAuthRedirect: true }),
+  /** Plays that waited on this device (Phase 43). */
+  events: (body: PlaybackEventBatchRequest) =>
+    api.post<PlaybackEventBatchResponse>("/playback/events/batch", body, { skipAuthRedirect: true }),
+  diagnostics: (body: PlaybackDiagnosticsRequest, options?: { keepalive?: boolean }) =>
+    api.post<{ recorded: boolean }>("/playback/diagnostics", body, { ...options, skipAuthRedirect: true }),
 };
 
 /** Devices and Sonara Connect (the live socket is in lib/connect). */

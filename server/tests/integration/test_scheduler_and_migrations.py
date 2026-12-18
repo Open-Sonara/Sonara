@@ -68,6 +68,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "migrate.cleanup",
         "modules.health",
         "modules.registry",
+        "playback.close_open",
         "quality.backups",
         "quality.digest",
         "quality.monitor",

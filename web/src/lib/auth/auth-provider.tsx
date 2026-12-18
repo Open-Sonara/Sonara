@@ -11,6 +11,7 @@ import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { MeResponse, Preferences, SessionResponse, SetupStatus, User } from "@/lib/api/types";
 import { useTheme } from "@/components/layout/theme-provider";
+import { leaveReporting } from "@/lib/player/play-reporting";
 import { usePlayerStore } from "@/stores/player-store";
 import { DEMO_ENDED_PATH, guestDemo } from "./demo";
 import { loginPathFor } from "./gate";
@@ -157,6 +158,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(
     async (to?: string) => {
+      // Phase 43: the play under way is reported while the session still works; none stays here for the next person.
+      // The queue goes only afterwards: emptied now, it would be emptied on the server too.
+      usePlayerStore.getState().pause();
+      await leaveReporting().catch(() => undefined);
       try {
         await authApi.logout();
       } catch {
