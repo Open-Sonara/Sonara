@@ -154,9 +154,18 @@ _TIME_STEPS = (1000, 2000, 5000, 10_000, 15_000, 30_000, _MINUTE, 2 * _MINUTE, 5
                30 * _MINUTE, _HOUR, 2 * _HOUR, 3 * _HOUR, 5 * _HOUR, 10 * _HOUR)  # fmt: skip
 
 
-def ticks(low: float, high: float, unit: str = "", most: int = 5) -> list[float]:
-    """Round numbers along an axis, from 0 (or below ``low``) to the first one at or above ``high``."""
-    low, high = min(low, 0.0), max(high, 0.0)
+def level(unit: str) -> bool:
+    """Whether 0 of it means nothing (tempo, loudness, years), so that a line of it needn't start there."""
+    return unit.lower() in ("bpm", "lufs", "db", "hz", "khz", "rating", "year", "date")
+
+
+def ticks(low: float, high: float, unit: str = "", most: int = 5, *, zero: bool = True) -> list[float]:
+    """Round numbers along an axis, from 0 (or below ``low``) to the first one at or above ``high``. ``zero`` off: only
+    around the values."""
+    if zero:
+        low, high = min(low, 0.0), max(high, 0.0)
+    elif high - low < abs(high) * 0.02:
+        low, high = low - max(1.0, abs(high) * 0.02), high + max(1.0, abs(high) * 0.02)
     if high <= low:
         high = low + (1000.0 if unit == "ms" else 1.0)
     step = next(_steps(low, high, unit, (high - low) / most))

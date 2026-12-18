@@ -25,6 +25,7 @@ from sonara.services.insights.render.values import (
     caption,
     change_text,
     format_value,
+    level,
     share,
     ticks,
     total,
@@ -241,10 +242,13 @@ class _Plot:
         return self.box.bottom - (value - self.low) / (self.high - self.low) * self.box.h
 
 
-def _plot(pen: _Pen, box: Box, unit: str, values: Sequence[float], *, below: float) -> _Plot:
-    """The vertical scale with its lines and numbers. ``below``: room for the names under it."""
+def _plot(
+    pen: _Pen, box: Box, unit: str, values: Sequence[float], *, below: float, zero: bool = True
+) -> _Plot:
+    """The vertical scale with its lines and numbers. ``below``: room for the names under it. ``zero``: it starts there."""
     u = pen.u
-    steps = ticks(min(values, default=0), max(values, default=0), unit, min(5, max(1, int(box.h / (36 * u)))))
+    most = min(5, max(1, int(box.h / (36 * u))))
+    steps = ticks(min(values, default=0), max(values, default=0), unit, most, zero=zero)
     names = [format_value(t, bare(unit), short=True) for t in steps]
     if word := caption(unit):  # once above the numbers, not beside each
         pen.text(box.x, box.y + 9 * u, word, 12, pen.theme.muted, width=box.w)
@@ -311,7 +315,7 @@ def _line(pen: _Pen, spec: ChartSpec, box: Box) -> None:
     box = _named(pen, spec, colors, "line", box)
     values = [v for s in spec.series for v in s.values if v is not None]
     values += [v for v in spec.previous if v is not None] + ([spec.target] if spec.target is not None else [])
-    plot = _plot(pen, box, spec.unit, values, below=24 * u)
+    plot = _plot(pen, box, spec.unit, values, below=24 * u, zero=spec.kind == "area" or not level(spec.unit))
     count = len(spec.labels)
     edge = 8 * u
     xs = [
@@ -953,7 +957,7 @@ def _calendar(pen: _Pen, spec: ChartSpec, box: Box) -> None:
 
 
 def _day_text(day: date) -> str:
-    return f"{_MONTHS[day.month - 1]} {day.day}, {day.year}"
+    return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
 
 
 _TABLE_ROWS = 60

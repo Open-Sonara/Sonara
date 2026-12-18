@@ -148,6 +148,9 @@ def test_marks_on_a_scale_are_round_and_reach_the_highest_value() -> None:
     assert v.ticks(0, 3, "plays") == [0, 1, 2, 3]  # no half plays
     assert v.ticks(0, 0) == [0, 1]
     assert v.ticks(0, 5 * 3_600_000, "ms")[1] % 3_600_000 == 0
+    assert v.ticks(108, 124, "bpm", zero=False) == [105, 110, 115, 120, 125]
+    assert v.ticks(120, 120, "bpm", zero=False)[0] < 120 < v.ticks(120, 120, "bpm", zero=False)[-1]
+    assert v.ticks(-14, -9, "lufs", zero=False)[-1] < 0
     for unit in ("", "ms", "bytes", "share", "percent", "plays"):
         for _ in range(300):
             low, high = sorted((rng.choice((0, 0, -1)) * 10 ** rng.uniform(-3, 9), 10 ** rng.uniform(-3, 13)))
@@ -389,6 +392,16 @@ def test_pictures_in_a_list() -> None:
     scene = chart(spec, pictures={"a": cover, "b": None}, fonts=bundled())
     assert sum(type(e).__name__ == "Picture" for e in scene.elements) == 1
     assert "К" in texts(scene)  # noqa: RUF001 - its first letter where there is no picture
+
+
+def test_only_lines_of_levels_start_above_zero() -> None:
+    def marks(kind: Any, unit: str) -> set[str]:
+        return set(texts(chart(make(kind, (118.0, 121.0, 108.0), unit=unit, ordered=True), fonts=bundled())))
+
+    assert "0" not in marks("line", "bpm")  # a tempo of 0 means nothing
+    assert "0" in marks("line", "plays") & marks("bars", "bpm") & marks(
+        "area", "bpm"
+    )  # lengths and areas start at 0
 
 
 def test_a_chart_in_words() -> None:
