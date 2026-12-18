@@ -334,11 +334,12 @@ class Playlist:
 
 
 def playlist(db: Session, guest: Guest, *, after: int = 0, limit: int = 50) -> Playlist:
-    """The Blend's playlist as it stands, ``limit`` rows at a time."""
-    entries = generate.current(db, guest.blend)
-    more = after + limit < len(entries)
+    """The Blend's playlist as it stands, ``limit`` tracks at a time. Pages count only what the guest may see: counted
+    over every row, a short or empty page with another after it would show where hidden tracks stand, and how many."""
+    shown = _show(db, guest, generate.current(db, guest.blend))
+    more = after + limit < len(shown)
     return Playlist(
-        _show(db, guest, entries[after : after + limit]),
+        shown[after : after + limit],
         {r.key: r.rating for r in rated(guest.row)},
         after + limit if more else None,
     )

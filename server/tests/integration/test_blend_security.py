@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from tests import blend_helpers as h
 from tests import blend_people_helpers as p
-from tests.blend_guests_helpers import Visitor, error, ok, party
+from tests.blend_guests_helpers import Visitor, error, link, ok, party
 from tests.helpers import complete_setup, login
 
 pytestmark = pytest.mark.integration
@@ -104,3 +104,22 @@ def test_the_faces_of_a_blend_dont_place_someone_anonymous_among_the_others(
     names = [f["name"] for f in ok(place["api"]["dan"].get(place["url"]))["people"]]
     assert names[0] == place["ana"].display_name and names[-1] == "Participant"
     assert names.count("Participant") == 1
+
+
+# --- a guest can't count what is hidden from them ------------------------------------------------------------------
+
+
+def test_pages_of_the_playlist_dont_show_where_hidden_tracks_are(app: Any, db: Session) -> None:
+    """Attacker: a guest. What the owner's restrictions hide is left out of the playlist, but pages were counted over every
+    track: a page of one that came back empty with a ``next`` said that a hidden track stood there, and how many."""
+    ana = h.make_user(db, "ana")
+    blend = party(db, ana)
+    visitor = Visitor(app)
+    ok(visitor.join(link(db, blend)), 201)
+    loud, two = h.song(db, "Loud", explicit=True), h.song(db, "Two")
+    h.snapshot(db, blend, [h.entry(loud), h.entry(two), h.entry(h.song(db, "Louder", explicit=True))])
+    ana.restrictions = {"hide_explicit": True}
+    db.commit()
+    first = ok(visitor.get("/me/tracks?limit=1"))
+    assert [t["title"] for t in first["items"]] == ["Two"] and first["next"] is None
+    assert ok(visitor.get("/me/tracks?limit=1&after=1")) == {"items": [], "next": None}
