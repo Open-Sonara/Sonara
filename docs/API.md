@@ -5468,7 +5468,7 @@ A **ListeningFigure** is one number that explains itself: `{ key, label, value, 
 | `artists` | `{ top: InsightsResult, stayed, new, returning, gone }`, the last three `{ total, items: [{ id, label, image, detail, plays, previous_plays }] }`. New: never played before the period. Returning: played before, not in the period it is compared with. `new` and `returning` are null when the history began in the period |
 | `tracks` | `{ top, different: { value, previous, change, percent }, new: { value, previous }, discovery_rate }` |
 | `albums` | `{ top }` |
-| `genres` | `{ top, shifts: { part_of: { value, previous }, items: [{ id, label, value, previous, change, plays, previous_plays }] } }`: the part of the plays each had, the largest change first, `change` in points. No items with fewer than 20 plays in either period |
+| `genres` | `{ top, shifts: { part_of: { value, previous }, items: [{ id, label, value, previous, change, plays, previous_plays }] } }`: the part of the plays each had, the largest change first, `change` in points. No items where it's known of fewer than 20 plays in either period (`part_of`) |
 | `versions` | the same, and `switched: [{ work, now, before }]`: songs another recording of which is played most now (from five plays of the song on) |
 | `sound` | `{ figures: [ListeningFigure] }`: the averages of `bpm`, `energy` and `danceability` (0 to 100), `loudness` (LUFS), `loudness_range` over all plays |
 | `sessions` | `{ totals: InsightsResult, by_length: InsightsResult }` of the dataset `sessions` |

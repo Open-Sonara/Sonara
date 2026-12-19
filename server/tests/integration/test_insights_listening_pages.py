@@ -32,6 +32,7 @@ from sonara.services.insights.listening import (
     albums,
     artists,
     asking,
+    comparing,
     heatmaps,
     overview,
     plays,
@@ -731,7 +732,10 @@ def sections(page: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {s["key"]: s for s in page["sections"]}
 
 
-def test_two_periods_beside_each_other(db: Session, ana: User, music: Library, months: None) -> None:
+def test_two_periods_beside_each_other(
+    db: Session, ana: User, music: Library, months: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(comparing, "MIN_PLAYS", 12)  # a genre is known of 12 plays in February
     found = {
         k: s["data"]
         for k, s in sections(
@@ -767,6 +771,26 @@ def test_two_periods_beside_each_other(db: Session, ana: User, music: Library, m
     assert (sat["value"], sat["previous"]) == (22, 22)
     assert found["library"]["growth"]["totals"]["tracks"]["value"] is None  # no day of it was counted
     assert found["albums"]["top"]["rows"][0]["keys"]["album"]["label"] == "Gamma album"
+
+
+def test_what_is_known_of_few_plays_or_not_at_all_is_not_compared(
+    db: Session, ana: User, music: Library, months: None
+) -> None:
+    page = comparisons.page(ctx(db, ana), CompareRequest(period=FEBRUARY, to=JANUARY, sections=["genres"]))
+    shifts = sections(page)["genres"]["data"]["shifts"]
+    assert shifts == {
+        "part_of": {"value": 12, "previous": 22},
+        "items": [],
+    }  # 12 plays say little about genres
+    november = between(date(2025, 11, 1), date(2025, 11, 30))  # before the first known play
+    page = comparisons.page(ctx(db, ana), CompareRequest(period=FEBRUARY, to=november, sections=["tracks"]))
+    different = sections(page)["tracks"]["data"]["different"]
+    assert (different["value"], different["previous"], different["change"], different["new"]) == (
+        3,
+        None,
+        None,
+        False,
+    )
 
 
 def test_up_to_four_periods(db: Session, ana: User, music: Library, months: None) -> None:

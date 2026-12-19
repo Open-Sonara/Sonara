@@ -271,9 +271,9 @@ export function DashboardGrid({
                       CELL,
                       dragging?.id === widget.id && "opacity-50",
                       sizing?.id === widget.id && "ring-2 ring-ring",
-                      mark && "before:pointer-events-none before:absolute before:z-20 before:rounded-full before:bg-foreground before:max-@lg:inset-x-0 before:max-@lg:h-1 @lg:before:inset-y-0 @lg:before:w-1",
-                      mark === "before" && "before:max-@lg:-top-2.5 @lg:before:-left-2.5",
-                      mark === "after" && "before:max-@lg:-bottom-2.5 @lg:before:-right-2.5",
+                      mark && "before:pointer-events-none before:absolute before:z-20 before:rounded-full before:bg-foreground @max-lg:before:inset-x-0 @max-lg:before:h-1 @lg:before:inset-y-0 @lg:before:w-1",
+                      mark === "before" && "@max-lg:before:-top-2.5 @lg:before:-left-2.5",
+                      mark === "after" && "@max-lg:before:-bottom-2.5 @lg:before:-right-2.5",
                     )}
                     style={cellSpan(widget, onTwo[i])}
                     aria-label={titleOf(widget)}

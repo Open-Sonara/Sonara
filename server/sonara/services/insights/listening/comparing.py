@@ -26,7 +26,7 @@ from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Label
 from sonara.services.insights.query.periods import Span
 from sonara.services.insights.query.schema import CompareRequest
-from sonara.services.insights.registry import Definition, define
+from sonara.services.insights.registry import MIN_PLAYS, Definition, define
 from sonara.services.timemachine import history
 
 __all__ = ["TOP"]
@@ -128,7 +128,10 @@ def _tracks(ctx: Context, request: CompareRequest, now: Span, then: Span) -> dic
     a, b = discoveries(page, now), discoveries(page, then)
     if not a.played and not b.played:
         return None
-    return {"top": top, "different": change(a.played, b.played, unit="count", enough=page.enough),
+    unknown = (
+        page.read.first_day is None or then.last < page.read.first_day
+    )  # nothing is known from then: not 0
+    return {"top": top, "different": change(a.played, None if unknown else b.played, unit="count", enough=page.enough),
             "new": {"value": a.new, "previous": b.new},
             "discovery_rate": change(a.rate, b.rate, unit="percent", enough=page.enough)}  # fmt: skip
 
@@ -166,7 +169,8 @@ def _versions(ctx: Context, request: CompareRequest, now: Span, then: Span) -> d
 
 
 def _shifts(page: Page, dimension: str, now: Span, then: Span) -> dict[str, Any]:
-    """The part of the plays each value had, in both periods, the largest change first. ``change`` is in points."""
+    """The part of the plays each value had, in both periods, the largest change first. ``change`` is in points. Only where
+    it's known of enough plays in both: three with a known version would make parts of 33%."""
     parts, wholes = [], []
     for span in (now, then):
         plays = _plays(page, span)
@@ -174,7 +178,7 @@ def _shifts(page: Page, dimension: str, now: Span, then: Span) -> dict[str, Any]
         wholes.append(sum(n for track, n in plays.items() if values[track]))
         parts.append(_by(page, dimension, plays))
     items = []
-    if page.enough and all(wholes):
+    if page.enough and min(wholes) >= MIN_PLAYS:
         for value in parts[0].keys() | parts[1].keys():
             a, b = percent(parts[0][value], wholes[0]), percent(parts[1][value], wholes[1])
             items.append({"id": value, "plays": parts[0][value], "previous_plays": parts[1][value],
