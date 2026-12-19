@@ -5719,7 +5719,7 @@ A report's `config`: `{ widgets: [widget], period?, compare?, filters? }`. Witho
 
 #### Files of a definition
 
-`GET /insights/dashboards/{id}/file` and `GET /insights/reports/{id}/file` → `{ file, filename, left_out }`; `POST /insights/dashboards/import` and `/insights/reports/import { file, name?, preview? }` → 201 `{ dashboard | report, review: { name, widgets, unmatched: [{ widget, title, field, kind, name, reason: missing | several | private }], problems: [{ widget, title, reason }] } }` (200 with `preview`). The file names artists, albums, genres, tracks and songs, and holds no id of a person, a device, a playlist or a storage location. A condition that can't be matched stays and matches nothing until it is chosen again, so nobody sees wider numbers than the widget says. An imported report doesn't run by itself until it is turned on.
+`GET /insights/dashboards/{id}/file` and `GET /insights/reports/{id}/file` → `{ file, filename, left_out }`; `POST /insights/dashboards/import` and `/insights/reports/import { file, name?, preview? }` → 201 `{ dashboard | report, review: { name, widgets, unmatched: [{ widget, title, field, kind, name, reason: missing | several | private }], problems: [{ widget, title, reason }] } }` (200 with `preview`). The file names artists, albums, genres, tracks and songs, and holds no id of a person, a device, a playlist or a storage location, nor what somebody called their devices and groups of devices. A condition that can't be matched stays and matches nothing until it is chosen again, so nobody sees wider numbers than the widget says. An imported report doesn't run by itself until it is turned on.
 
 #### Exports
 

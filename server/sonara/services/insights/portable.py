@@ -1,7 +1,8 @@
 """Dashboards and reports as files that make sense on another server (decisions §14.1).
 
 What names something in the library by id leaves with its name instead (``entities``) and is looked up by that name where
-it arrives. Ids of people, devices, playlists, collections, imports and storage locations never leave: their
+it arrives. Ids of people, devices, playlists, collections, imports and storage locations never leave, nor do the names
+somebody gave their devices and the groups of them: their
 condition stays, so nobody sees wider numbers than the widget says, but it stands for nothing until it is chosen again.
 
 ::
@@ -61,6 +62,14 @@ _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 _NOWHERE = uuid.UUID(
     "5f0c3f5e-58a1-4a06-9b3d-1a5a9a3f0058"
 )  # ids of things that weren't found are made from this
+
+
+def _stays(field: Any, value: Any) -> bool:
+    """Whether a condition's value is an id, or the person's own words for a device (``l:<name>``) or a group of them."""
+    if not isinstance(value, str):
+        return False
+    return (_UUID.search(value) is not None or field in ("device_group", "group")
+            or (field in ("client", "device") and value.startswith("l:")))  # fmt: skip
 
 
 class Entity(BaseModel):
@@ -202,7 +211,7 @@ def pack(ctx: Context, config: Mapping[str, Any]) -> Packed:
     for widget, leaf, fields in _trees(out.config):
         spec = fields.get(str(leaf.get("field")))
         values = leaf.get("value") if isinstance(leaf.get("value"), list) else [leaf.get("value")]
-        ids = [v for v in values or [] if isinstance(v, str) and _UUID.search(v)]
+        ids = [str(v) for v in values or [] if _stays(leaf.get("field"), v)]
         if not ids:
             continue
         kind = spec.entity if spec is not None else None
@@ -220,7 +229,7 @@ def pack(ctx: Context, config: Mapping[str, Any]) -> Packed:
     tokens: dict[str, str] = {}
 
     def token(value: Any, kind: str | None, widget: dict[str, Any] | None, leaf: dict[str, Any]) -> Any:
-        if not isinstance(value, str) or not _UUID.search(value):
+        if not _stays(leaf.get("field"), value):
             return value
         if value not in tokens:
             tokens[value] = f"@{len(tokens) + 1}"

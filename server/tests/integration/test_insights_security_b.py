@@ -4,6 +4,7 @@ everybody else waiting."""
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -237,3 +238,38 @@ def test_a_question_of_many_parts_has_the_time_of_one(
     assert answer.status_code == 422, answer.text
     assert answer.json()["error"]["details"]["reason"] == "timeout"
     assert time.monotonic() - started < 4
+
+
+# --- what leaves with a file ------------------------------------------------------------------------------------------------
+
+
+def test_a_file_for_others_doesnt_say_what_ones_devices_are_called(people: dict[str, Any]) -> None:
+    """The names of devices and of their groups are somebody's own words ("Mom's bedroom"). A file leaves them out like ids."""
+    api = people["api"]
+    parts = [
+        {"field": "device_group", "op": "eq", "value": "Bedroom of Mo"},
+        {"field": "client", "op": "in", "value": ["web", "l:Phone of Mo"]},
+        {"field": "label", "op": "eq", "value": "l:abel"},
+    ]
+    stat = {
+        "id": "a",
+        "type": "stat",
+        "query": {"dataset": "listening", "metrics": ["plays"], "filters": {"all": parts}},
+    }
+    made = api.post(
+        f"{API}/insights/dashboards",
+        json={"name": "N", "config": {"sections": [{"widgets": [stat]}], "period": {"preset": "last_30"}}},
+    )
+    assert made.status_code == 201, made.text
+    found = api.get(f"{API}/insights/dashboards/{made.json()['id']}/file").json()
+    assert "of Mo" not in json.dumps(found) and "l:abel" in json.dumps(found) and "web" in json.dumps(found)
+    assert [(left["field"], left["kind"]) for left in found["left_out"]] == [
+        ("device_group", None),
+        ("client", None),
+    ]
+    review = api.post(f"{API}/insights/dashboards/import", json={"file": found["file"], "preview": True})
+    assert review.status_code == 200, review.text
+    assert {(u["field"], u["reason"]) for u in review.json()["review"]["unmatched"]} == {
+        ("device_group", "private"),
+        ("client", "private"),
+    }
