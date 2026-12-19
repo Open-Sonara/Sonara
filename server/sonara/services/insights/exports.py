@@ -201,6 +201,10 @@ def _plan_query(ctx: Context, ask: Ask) -> _Plan:
     assert ask.query is not None
     with as_person(ctx.db, ctx.user):
         prepared = engine.prepare(ctx, ask.query)
+    if ask.module is not None and export_files.about_people(
+        prepared.dataset, (d.key for d in prepared.dimensions), prepared.filters
+    ):
+        raise Forbidden(export_files.NOT_FOR_MODULES)
     permissions = prepared.permissions
     kind = {"personal": "query", "library": "library"}.get(prepared.dataset.scope, "administrative")
     title = prepared.metrics[0].label

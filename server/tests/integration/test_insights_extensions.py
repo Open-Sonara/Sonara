@@ -29,8 +29,9 @@ from sonara.models import (
     User,
 )
 from sonara.schemas.insights import InsightsResult
-from sonara.services.insights import extension_data, extensions, jobs, preferences, tick
-from sonara.services.insights.query import ItemsRequest
+from sonara.services.insights import exports, extension_data, extensions, jobs, preferences, tick
+from sonara.services.insights.query import ItemsRequest, engine
+from tests import infrastructure_helpers as infra
 from tests import insights_helpers as h
 from tests.insights_automation_helpers import (
     MODULE_ID,
@@ -140,8 +141,6 @@ def test_numbers_of_a_module_are_asked_like_any_other(
     db: Session, ana: User, module: FakeInsightsModule, dispatched: Queue
 ) -> None:
     """Steps: 10, (unknown), 20, 0 on four days. A day the module said nothing about isn't 0."""
-    from sonara.services.insights.query import engine
-
     ben = h.make_user(db, "ben")
     install(
         db, extension("metric", "steps", label="Steps", first_days=10),
@@ -841,9 +840,51 @@ def test_a_module_writes_a_file_of_what_the_person_sees(
     for answer in ({}, {"text": "a", "base64": "YQ=="}, {"base64": "%%"}, {"text": ""}):
         with pytest.raises(extensions.ExtensionFailed):
             make(answer)
-    columns = [{"key": "user", "label": "Person", "kind": "dimension", "entity": "user"}]
-    with pytest.raises(Forbidden):
-        make({"text": "a"}, table={**result, "columns": columns})
+
+
+@pytest.mark.parametrize("names", [False, True])
+def test_a_module_writes_no_file_about_other_people(
+    db: Session, ana: User, module: FakeInsightsModule, dispatched: Queue, names: bool
+) -> None:
+    """Who received how much, on which of their devices, and what one of them received: not for a module, with names or
+    with Person 1 instead. What the server sent in all may go."""
+    boss = h.make_user(db, "boss", role="admin")
+    infra.sent(
+        db, infra.D, user=ana, device=h.make_device(db, ana, "Pocket", "mobile").id, exact=3 * infra.MB
+    )
+    install(db, extension("export", "sheet", file="csv", label="Spreadsheet"))
+    turn_on(db, boss, "sheet")
+    module.answers["sheet"] = {"text": "a,b"}
+    week = {
+        "dataset": "traffic",
+        "metrics": ["bytes"],
+        "period": {"from": infra.day(6).isoformat(), "to": infra.D.isoformat()},
+    }
+    about_ana = {"all": [{"not": {"field": "person", "op": "ne", "value": str(ana.id)}}]}
+
+    def ask(**more: Any) -> tuple[Any, exports.Ask]:
+        query = {**week, **more}
+        wanted = {"kind": "query", "format": "module", "query": query, "names": names,
+                  "module": {"module_id": MODULE_ID, "key": "sheet"}}  # fmt: skip
+        return engine.context(db, boss, now=h.NOW), exports.Ask.model_validate(wanted)
+
+    for more in ({"dimensions": ["person"]}, {"dimensions": ["day", "device"]},
+                 {"dimensions": ["day"], "filters": about_ana}):  # fmt: skip
+        with pytest.raises(Forbidden, match="other people"):
+            exports.create(*ask(**more))
+        ctx, asked = ask(**more)
+        assert asked.query is not None
+        answer = engine.answer(ctx, asked.query)
+        db.commit()
+        with pytest.raises(Forbidden, match="other people"):
+            extensions.make_file(db, boss, MODULE_ID, "sheet", answer, title="Week")
+    assert module.calls == []
+
+    row = exports.create(*ask(dimensions=["day"]))
+    db.commit()
+    assert h.run_jobs_inline(dispatched) == ["completed"]
+    db.refresh(row)
+    assert (row.status, len(module.calls)) == ("ready", 1)
 
 
 # --- cleaning up ------------------------------------------------------------------------------------------------------------

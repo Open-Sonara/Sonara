@@ -1135,16 +1135,21 @@ def make_file(
     db: Session, user: User, module_id: str, key: str, result: Mapping[str, Any], *, title: str
 ) -> ExportedFile:
     """Have a module write an answer of the query engine (``InsightsResult``) as a file. From jobs only, with everything
-    committed. Raises Forbidden (the person hasn't turned the format on, or the answer names people) and
+    committed. Raises Forbidden (the person hasn't turned the format on, or the answer is about other people) and
     ExtensionFailed."""
+    from sonara.services.insights import export_files
+    from sonara.services.insights.query import datasets
+
     _nothing_open(db)
     extension = find(db, module_id, key)
     if extension is None or extension.kind != "export" or extension.file is None:
         raise NotFound("There is no such format.")
-    if any(c.get("entity") in ("user", "person") for c in result.get("columns") or ()):
-        raise Forbidden(
-            "This names people, so it can't be given to a module. Choose one of Sonara's own formats."
-        )
+    asked = result["query"]
+    dataset = datasets.get(
+        asked["dataset"]
+    )  # one that isn't there any more can't say whom its numbers are about
+    if dataset is None or export_files.about_people(dataset, asked["dimensions"], asked.get("filters")):
+        raise Forbidden(export_files.NOT_FOR_MODULES)
     try:
         asker = _asker(db, extension, user.id)
     except ExtensionFailed:
