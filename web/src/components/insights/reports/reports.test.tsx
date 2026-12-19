@@ -107,7 +107,7 @@ describe("All reports", () => {
     expect(off).toHaveTextContent("Turned off. Otherwise: Every Monday at 07:00");
     const other = screen.getByTestId("report-received");
     expect(other).toHaveTextContent("From Ana");
-    await userEvent.click(within(other).getByRole("button", { name: "Don’t get “From Ana” any more" }));
+    await userEvent.click(within(other).getByRole("button", { name: "Don’t get it any more: “From Ana”" }));
     expect(reports.answer).toHaveBeenCalledWith("r9", false);
     await expectAccessible(screen.getByTestId("reports-page"));
   });

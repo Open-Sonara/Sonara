@@ -111,10 +111,10 @@ interface Context {
   focusNext: (id: string) => void;
 }
 
-/** The fields of a dataset, in their groups when they have some. */
 /** More than this many choices get a search. */
 export const MANY = 15;
 
+/** The fields of a dataset, in their groups when they have some. */
 function FieldSelect({ fields, value, onChange, label }: { fields: readonly FieldInfo[]; value: string; onChange: (key: string) => void; label: string }) {
   if (fields.length > MANY)
     return <SingleSelect label={label} nameWithValue placeholder="Choose" value={value} onChange={onChange} options={fields.map((f) => ({ value: f.key, label: f.label, group: f.group || undefined }))} emptyText="Nothing with this name." className="sm:w-48" />;
