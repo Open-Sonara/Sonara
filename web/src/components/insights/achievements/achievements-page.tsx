@@ -7,7 +7,6 @@
  */
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trophy } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Artwork } from "@/components/player/artwork";
@@ -27,7 +26,7 @@ import type { Achievement, Achievements } from "@/lib/insights/w2/types";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { type Behind, BehindSheet } from "../behind/behind-sheet";
 import { NoHistory } from "../parts";
-import { BackLink, LINK, OutOfDate, Part, TextLink } from "../w2/parts";
+import { BackLink, Named, OutOfDate, Part, TextLink } from "../w2/parts";
 import { useAddress } from "../w2/use-address";
 
 const ALL = "all";
@@ -212,18 +211,12 @@ function Row({ item, fresh, onOpen }: { item: Achievement; fresh: boolean; onOpe
       )}
       <div className="grid min-w-0 flex-1 gap-0.5">
         <p className="text-sm font-medium break-words">
-          <bdi>{item.title}</bdi>
+          <Named text={item.title} name={s?.label ?? null} href={href} />
           {fresh && <span className="ml-2 rounded-full border px-1.5 py-px text-xs font-normal text-muted-foreground">New</span>}
         </p>
-        {(item.detail || s) && (
+        {item.detail && (
           <p className="text-xs break-words text-muted-foreground">
-            {item.detail && <bdi>{item.detail}</bdi>}
-            {item.detail && s && href && " "}
-            {s && href && (
-              <Link href={href} className={LINK}>
-                <bdi>{s.label}</bdi>
-              </Link>
-            )}
+            <Named text={item.detail} name={s?.label ?? null} href={href} />
           </p>
         )}
         {item.basis === "history" && <p className="text-xs text-muted-foreground">Also rests on imported plays.</p>}

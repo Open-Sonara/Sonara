@@ -35,6 +35,21 @@ export function TextLink({ href, children, className, label }: { href: string; c
   );
 }
 
+/** A sentence whose name leads to its page. Without one, or when the sentence doesn't have the name, the sentence alone. */
+export function Named({ text, name, href }: { text: string; name: string | null; href: string | null }) {
+  const at = name && href ? text.indexOf(name) : -1;
+  if (at < 0) return <span dir="auto">{text}</span>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <TextLink href={href!}>
+        <bdi>{name}</bdi>
+      </TextLink>
+      {text.slice(at + name!.length)}
+    </>
+  );
+}
+
 /** Back to the page a list or a detail belongs to. */
 export function BackLink({ href, children }: { href: string; children: ReactNode }) {
   return (

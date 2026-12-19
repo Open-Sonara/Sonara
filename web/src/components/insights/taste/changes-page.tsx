@@ -24,7 +24,7 @@ import { monthLabel } from "@/lib/timemachine/lists";
 import { LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
 import { useInsightsView, type ViewDefaults } from "../use-view";
-import { BehindNumbers, Lead, Notes, Opens, PageBody, Pair, Part, Quiet, TextLink, useBehind } from "../w2/parts";
+import { BehindNumbers, Lead, Named, Notes, Opens, PageBody, Pair, Part, Quiet, TextLink, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { useAddress } from "../w2/use-address";
 import { TasteFrame } from "./frame";
@@ -157,21 +157,6 @@ function List({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** A name inside its sentence leads to its page. */
-function withLink(shift: Pick<Shift, "id" | "name" | "sentence">, href: string | null): ReactNode {
-  const at = shift.name && href ? shift.sentence.indexOf(shift.name) : -1;
-  if (at < 0) return <span dir="auto">{shift.sentence}</span>;
-  return (
-    <>
-      {shift.sentence.slice(0, at)}
-      <TextLink href={href!}>
-        <bdi>{shift.name}</bdi>
-      </TextLink>
-      {shift.sentence.slice(at + shift.name!.length)}
-    </>
-  );
-}
-
 function Shifts({ items, label, empty, artists = false }: { items: readonly Shift[]; label: string; empty: string; artists?: boolean }) {
   const behind = useBehind();
   const [all, setAll] = useState(false);
@@ -184,7 +169,7 @@ function Shifts({ items, label, empty, artists = false }: { items: readonly Shif
             key={s.id}
             direction={s.direction}
             isNew={s.then === 0}
-            sentence={withLink(s, artists ? oneHref("artist", s.id, behind.period) : null)}
+            sentence={<Named text={s.sentence} name={s.name} href={artists ? oneHref("artist", s.id, behind.period) : null} />}
             holds={s.holds}
             because={s.holds_because}
             months={s.months}
@@ -233,7 +218,7 @@ function Rediscovered({ data }: { data: TasteEvolution }) {
           <li key={r.id} className="flex min-w-0 items-start gap-3 border-b py-3 last:border-b-0">
             <RotateCcw className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
             <div className="grid min-w-0 flex-1 gap-0.5">
-              <p className="text-sm font-medium text-pretty break-words">{withLink(r, oneHref("artist", r.id, behind.period))}</p>
+              <p className="text-sm font-medium text-pretty break-words"><Named text={r.sentence} name={r.name} href={oneHref("artist", r.id, behind.period)} /></p>
               <p className="text-xs text-muted-foreground">
                 Back on {daysText(r.back_on, null)}. Before that: {plural(r.plays_before, "play")}, the last in {monthLabel(r.last_month)}.
               </p>
