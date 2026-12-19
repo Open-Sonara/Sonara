@@ -121,6 +121,15 @@ describe("What is behind a number", () => {
     expect(screen.getByRole("status")).toHaveFocus();
     await expectAccessible(screen.getByRole("dialog"));
   });
+  it("says that older plays were summarized, beside what is listed and instead of “nothing matches”", async () => {
+    api.items.mockResolvedValue({ items: [item("1")], total: 1, hidden: 0, summarized: true, next_offset: null });
+    const { unmount } = renderWithQueries(<BehindSheet behind={{ title: "FLAC", question: QUERY, drill: null }} onClose={vi.fn()} />);
+    expect(await screen.findByText("Older plays were summarized, so what was played then isn’t in this list.")).toBeInTheDocument();
+    unmount();
+    api.items.mockResolvedValue({ items: [], total: 0, hidden: 0, summarized: true, next_offset: null });
+    renderWithQueries(<BehindSheet behind={{ title: "FLAC", question: QUERY, drill: null }} onClose={vi.fn()} />);
+    expect(await screen.findByText("The plays of these days were summarized, and this isn’t known for them any more.")).toBeInTheDocument();
+  });
   it("splits another way what has no recordings", async () => {
     api.vocabulary.mockResolvedValue(insightsVocabulary({ datasets: [{ ...SONGS, has_items: false }] }));
     api.query.mockResolvedValue(insightsResult({ columns: [dimensionColumn("codec", "Codec"), metricColumn("tracks", "Tracks")] }));

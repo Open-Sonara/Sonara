@@ -345,5 +345,8 @@ describe("ResultChart", () => {
     const before = answer([["day", "time"]], [["plays", "count"]], [], { warnings: [{ code: "before_history", message: "The period starts before your first known play." }] });
     rerender(<ResultChart type="line" title="Plays" result={before} />);
     expect(container).toHaveTextContent("The period starts before your first known play.");
+    const message = "The plays from before 2025 were summarized, so this isn’t known for them.";
+    rerender(<ResultChart type="bar" title="Pauses" result={answer([["genre", "entity"]], [["pauses", "count"]], [], { warnings: [{ code: "summarized", message }] })} />);
+    expect(container).toHaveTextContent(message);
   });
 });
