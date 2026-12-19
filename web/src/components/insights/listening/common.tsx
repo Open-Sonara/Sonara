@@ -18,7 +18,7 @@ import { useInsightsQuery, useInsightsStatus } from "@/lib/insights/use-insights
 import { NOT_HERE } from "@/lib/insights/w1/offline";
 import type { PageAnswer } from "@/lib/insights/w1/use-page";
 import { addressOf } from "@/lib/insights/w1/words";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { type Behind, BehindSheet } from "../behind/behind-sheet";

@@ -17,7 +17,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { reportsApi } from "@/lib/insights/w4/api";
 import { spanText } from "@/lib/insights/w4/periods";
 import type { ReportProblem, ReportRunSummary } from "@/lib/insights/w4/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { refreshRuns, runActive, useRunChange, useRuns } from "@/lib/insights/w4/use-reports";
 import { formatDateTime } from "@/lib/utils/format";
 import { ExportDialog } from "../export-dialog";

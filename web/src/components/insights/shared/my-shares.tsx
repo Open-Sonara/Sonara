@@ -29,7 +29,7 @@ import { formatDate } from "@/lib/utils/format";
 import { EmbedDialog, EmbedLines } from "../cards/embed-dialog";
 import { Note } from "../parts";
 import { type Until, untilInstant, UntilField } from "../sharing/fields";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 
 function State({ state }: { state: LinkState }) {
   return <ToneBadge tone={state === "outdated" || state === "private" || state === "off" ? "warning" : "neutral"}>{STATES[state].label}</ToneBadge>;
@@ -99,7 +99,7 @@ function useStopping<T extends { id: string; state: LinkState }>(remove: (id: st
 
 function StopDialog<T extends { id: string; state: LinkState }>({ stopping, name, description }: { stopping: ReturnType<typeof useStopping<T>>; name: (item: T) => string; description: string }) {
   const { asked, setAsked, run } = stopping;
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   // While the dialog closes, it still says what it was about.
   const [last, setLast] = useState<T | null>(null);
   if (asked && asked !== last) setLast(asked);
@@ -160,7 +160,7 @@ function Shares() {
 }
 
 function ChangeLink({ link, maxDays, onClose }: { link: InsightsLink; maxDays: number; onClose: () => void }) {
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   const queryClient = useQueryClient();
   const [label, setLabel] = useState(link.label);
   const [until, setUntil] = useState<Until>({ choice: "day", day: link.expires_at?.slice(0, 10) ?? "" });
@@ -260,7 +260,7 @@ function Links() {
 }
 
 function Embeds() {
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   const heading = useRef<HTMLHeadingElement>(null);
   const [open, setOpen] = useState<{ embed: Embed; what: "lines" | "change" } | null>(null);
   const embeds = useQuery({ queryKey: sharingKeys.embeds, queryFn: embedsApi.list });

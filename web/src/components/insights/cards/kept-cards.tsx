@@ -22,7 +22,7 @@ import { FORMATS } from "@/lib/insights/w5/words";
 import { formatDate } from "@/lib/utils/format";
 import { ShareButton } from "../share-dialog";
 import { CardPictureView } from "../sharing/card-picture";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { DownloadMenu, Notes, useCardOptions } from "./card-maker";
 
 export const CARDS_HREF = "/insights/shared";
@@ -90,7 +90,7 @@ export function KeptCardView({ id, onGone }: { id: string; onGone: () => void })
   const kinds = useCardOptions().data?.kinds;
   const canMake = useInsightsStatus().data?.can_create === true;
   const [removing, setRemoving] = useState(false);
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = card.data?.id;
   useEffect(() => {

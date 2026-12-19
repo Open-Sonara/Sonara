@@ -17,7 +17,7 @@ import { retryInsights } from "@/lib/insights/api";
 import { insightsKeys } from "@/lib/insights/keys";
 import { reportsApi } from "@/lib/insights/w4/api";
 import type { ReportPerson, ReportRecipient, ReportRecipientList } from "@/lib/insights/w4/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 
 export const personName = (p: Pick<ReportPerson, "display_name" | "username">) => p.display_name || p.username;

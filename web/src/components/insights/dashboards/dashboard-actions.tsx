@@ -16,7 +16,7 @@ import { dashboardsApi } from "@/lib/insights/w4/api";
 import { NAME_MAX } from "@/lib/insights/w4/dashboard";
 import type { Dashboard, DashboardSummary, PortableFile } from "@/lib/insights/w4/types";
 import { forgetDashboard, keepDashboard } from "@/lib/insights/w4/use-dashboards";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { insightsKeys } from "@/lib/insights/keys";
 
 export type DashboardDoing = { what: "details" | "delete"; dashboard: DashboardSummary };

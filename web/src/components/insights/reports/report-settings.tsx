@@ -17,7 +17,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { reportsApi } from "@/lib/insights/w4/api";
 import { DAY_NAMES, MODE_NAMES, MONTH_NAMES, nextTimes, scheduleOf, scheduleProblems, scheduleText, timeText, WEEKDAYS } from "@/lib/insights/w4/schedule";
 import type { Report, ReportBody, ReportFormat, ReportSchedule, ScheduleMode, Weekday } from "@/lib/insights/w4/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { keepReport } from "@/lib/insights/w4/use-reports";
 import { timeZones } from "@/lib/rewind/rewind";
 

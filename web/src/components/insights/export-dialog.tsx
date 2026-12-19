@@ -30,7 +30,7 @@ import type { InsightsResult, Period } from "@/lib/insights/types";
 import { useDataset } from "@/lib/insights/use-insights";
 import { exportsApi } from "@/lib/insights/w4/api";
 import type { ExportAsk, ExportFile, ExportFormat, ModuleExportFormat } from "@/lib/insights/w4/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { formatCount } from "@/lib/stats/stats";
 import { formatBytes, formatDateTime } from "@/lib/utils/format";
 import { PeriodPicker } from "./toolbar";

@@ -25,7 +25,7 @@ import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
 import { unknownTraits } from "@/lib/insights/w2/taste";
 import type { Evidence, TasteProfile, Trait } from "@/lib/insights/w2/types";
 import { coverageText, daysText, plural, said, spanName, UNKNOWN } from "@/lib/insights/w2/words";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { formatDay, formatListening } from "@/lib/stats/stats";
 import { ExportButton } from "../export-dialog";
 import { useInsightsView, type ViewDefaults } from "../use-view";

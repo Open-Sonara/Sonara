@@ -26,7 +26,7 @@ import { nextTimes, scheduleText, timeText } from "@/lib/insights/w4/schedule";
 import type { Report, ReportReceived } from "@/lib/insights/w4/types";
 import { useDashboardView } from "@/lib/insights/w4/use-dashboard-view";
 import { usePresets } from "@/lib/insights/w4/use-dashboards";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { runActive, useReport, useReports, useStartReport } from "@/lib/insights/w4/use-reports";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { formatDateTime } from "@/lib/utils/format";

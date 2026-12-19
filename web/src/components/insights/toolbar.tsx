@@ -13,6 +13,7 @@ import { SelectField } from "@/components/ui/fields";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { allOf, nodeText, partsOf, usableFilter, withoutPart } from "@/lib/insights/filters";
 import { COMPARE_LABELS, comparable, isDay, isPreset, periodText, PRESET_GROUPS, PRESET_LABELS } from "@/lib/insights/period";
 import type { CompareTo, Period } from "@/lib/insights/types";
@@ -102,9 +103,10 @@ function MonthDialog({ period, first, today, onClose, onChange }: { period: Peri
   const at = (m: number) => `${year}-${String(m).padStart(2, "0")}`;
   const months = Array.from({ length: 12 }, (_, i) => i + 1).filter((m) => at(m) >= first.slice(0, 7) && at(m) <= today.slice(0, 7));
   const chosen = months.includes(Number(month)) ? Number(month) : months[months.length - 1];
+  const back = useOpener();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-sm" onCloseAutoFocus={back}>
         <form
           className="grid gap-4"
           onSubmit={(e) => {
@@ -140,13 +142,14 @@ function DatesDialog({ period, first, today, onClose, onChange }: { period: Peri
   const [from, setFrom] = useState("from" in period ? period.from : "");
   const [to, setTo] = useState("from" in period ? period.to : (today ?? ""));
   const [tried, setTried] = useState(false);
+  const back = useOpener();
   const problems = {
     from: isDay(from) ? null : "Choose the first day.",
     to: !isDay(to) ? "Choose the last day." : isDay(from) && to < from ? "The last day is before the first." : null,
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-sm" onCloseAutoFocus={back}>
         <form
           noValidate
           className="grid gap-4"

@@ -27,7 +27,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { followJob, insightsPlaylistsApi } from "@/lib/insights/w4/api";
 import { moving } from "@/lib/insights/w4/periods";
 import type { PlaylistKind, PlaylistMade, PlaylistSource } from "@/lib/insights/w4/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { invalidatePlaylist, usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { formatCount } from "@/lib/stats/stats";
 

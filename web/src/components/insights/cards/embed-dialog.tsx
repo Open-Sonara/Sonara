@@ -26,7 +26,7 @@ import { embedName, withOrigin } from "@/lib/insights/w5/words";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { CardPictureView, useObjectUrl } from "../sharing/card-picture";
 import { DelayField, FOREVER, type Until, untilInstant, UntilField } from "../sharing/fields";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { InNoNumber, Problems } from "../sharing/notes";
 import { useLinkPicture } from "../sharing/use-pictures";
 
@@ -82,7 +82,7 @@ const fieldError = (error: unknown, field: string): string | null => {
 /** Making one (`card` and `design`), or changing `embed`. */
 export function EmbedDialog({ card, design, name, embed, onClose }: { card: CardAsk; design: CardDesign; name: string; embed?: Embed; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   const [form, setForm] = useState<EmbedForm>(() => ({
     name: embed?.name ?? "",
     delay: embed?.options?.delay_days ?? 1,

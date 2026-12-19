@@ -14,7 +14,7 @@ import { listeningApi } from "@/lib/insights/w1/api";
 import { selectionOf } from "@/lib/insights/w1/history";
 import { forgetAnswers } from "@/lib/insights/w1/offline";
 import type { PlayedRecording } from "@/lib/insights/w1/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { dayText, plays, playTime } from "@/lib/insights/w1/words";
 
 export interface RemovePlayProps {

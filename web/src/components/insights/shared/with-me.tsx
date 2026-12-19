@@ -24,7 +24,7 @@ import { personLabel, SHARE_KINDS } from "@/lib/insights/w5/words";
 import { formatDay } from "@/lib/stats/stats";
 import { formatDate } from "@/lib/utils/format";
 import { CardPictureView } from "../sharing/card-picture";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { SharedPageView } from "../sharing/page-view";
 
 export const WITH_ME_HREF = "/insights/shared?view=with-me";
@@ -112,7 +112,7 @@ export function SetupDifferences({ used }: { used: Pick<SetupUsed, "unmatched" |
 const PAGES = { dashboard: "dashboards", report: "reports" } as const;
 
 function UseSetup({ id, setup, onClose }: { id: string; setup: SharedSetup; onClose: () => void }) {
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   const [name, setName] = useState(setup.name);
   const review = useQuery({ queryKey: [...sharingKeys.opened(id), "use"], queryFn: () => sharesApi.use(id, { preview: true }) });
   const use = useMutation({ mutationFn: () => sharesApi.use(id, { name: name.trim() || undefined }), onError: () => {} });

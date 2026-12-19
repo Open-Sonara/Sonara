@@ -33,7 +33,7 @@ import { Note } from "../parts";
 import { NewAddress } from "../share-dialog";
 import { Choice } from "../sharing/choice";
 import { DelayField, OutsidePeriodField, type Until, untilInstant, UntilField } from "../sharing/fields";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { ProfileStatistics } from "../sharing/link-page";
 import { InNoNumber, Problems } from "../sharing/notes";
 
@@ -105,7 +105,7 @@ function Preview({ config }: { config: ProfileConfig }) {
 
 /** A link to the profile. What it opens is the profile as it is at that time. */
 function LinkDialog({ onClose }: { onClose: () => void }) {
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   const queryClient = useQueryClient();
   const links = useQuery({ queryKey: sharingKeys.links, queryFn: () => linksApi.list() });
   const [label, setLabel] = useState("");

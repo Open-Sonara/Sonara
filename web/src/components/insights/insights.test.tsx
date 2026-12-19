@@ -226,6 +226,7 @@ describe("the period and the filter", () => {
     await userEvent.type(within(dialog).getByLabelText("First day"), "2026-12-01");
     await userEvent.click(within(dialog).getByRole("button", { name: "Show these days" }));
     expect(router.replace).toHaveBeenLastCalledWith("/insights?from=2026-12-01&to=2026-12-18", { scroll: false });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Period" })).toHaveFocus()); // the list's item is gone
   });
 
   it("adds a filter from the values a field has, and takes it out again", async () => {

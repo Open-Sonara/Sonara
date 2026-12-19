@@ -22,7 +22,7 @@ import { both, nodeText } from "@/lib/insights/filters";
 import type { DatasetInfo, FilterNode, InsightsItem, InsightsQuery, MetricInfo, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsItems, useInsightsQuery } from "@/lib/insights/use-insights";
 import { notHere } from "@/lib/insights/w1/offline";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { playTracks } from "@/lib/library/play";
 import { formatCount } from "@/lib/stats/stats";

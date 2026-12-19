@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { CardPictureView, useObjectUrl } from "./sharing/card-picture";
 import { Choice } from "./sharing/choice";
 import { DelayField, FOREVER, type Until, untilInstant, UntilField } from "./sharing/fields";
-import { useFocusBack } from "./sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { LinkPageBody, linkPageAbout, linkPageTitle } from "./sharing/link-page";
 import { InNoNumber, NotPart, Problems } from "./sharing/notes";
 import { SharedPageView } from "./sharing/page-view";
@@ -391,7 +391,7 @@ export interface ShareDialogProps {
 
 export function ShareDialog({ target, open, onOpenChange }: ShareDialogProps) {
   const [busy, setBusy] = useState(false);
-  const focus = useFocusBack();
+  const focus = useFocusReturn();
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl" data-testid="insights-share-dialog" {...focus}>

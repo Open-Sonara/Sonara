@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/api/errors";
 import { protectionText, runProtected } from "@/lib/vault/protected-action";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { WRAPS } from "./told";
 
 export interface DeletionDialogProps<T> {
@@ -35,7 +35,7 @@ export function DeletionDialog<T>({ title, description, children, confirmLabel, 
   const [busy, setBusy] = useState(false);
   const [protecting, setProtecting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const focus = useFocusBack(focusInstead);
+  const focus = useFocusReturn(focusInstead);
 
   const confirm = async () => {
     setBusy(true);

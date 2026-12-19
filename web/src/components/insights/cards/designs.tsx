@@ -19,11 +19,11 @@ import { sharingKeys } from "@/lib/insights/w5/keys";
 import { saveJson } from "@/lib/insights/w5/save-file";
 import type { CardDesign, CardDesignSummary } from "@/lib/insights/w5/types";
 import { fileName } from "@/lib/insights/w5/words";
-import { useFocusBack } from "../sharing/focus-back";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { DesignSwatch } from "./design-editor";
 
 function NameDialog({ title, description, start, action, pending, error, onSubmit, onClose, instead }: { title: string; description: string; start: string; action: string; pending: boolean; error: unknown; onSubmit: (name: string) => void; onClose: () => void; /** Where focus goes when what opened it is gone. */ instead?: () => HTMLElement | null }) {
-  const focus = useFocusBack(instead);
+  const focus = useFocusReturn(instead);
   const [name, setName] = useState(start);
   const [tried, setTried] = useState(false);
   return (

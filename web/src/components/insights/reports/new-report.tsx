@@ -24,7 +24,7 @@ import { asPage, reportOf } from "@/lib/insights/w4/report";
 import { scheduleText } from "@/lib/insights/w4/schedule";
 import type { Report, ReportTemplate, Widget } from "@/lib/insights/w4/types";
 import { useDashboards } from "@/lib/insights/w4/use-dashboards";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { keepReport, useReportTemplates } from "@/lib/insights/w4/use-reports";
 import { LeftOutList, someOf } from "../dashboards/dashboards-page";
 import { WidgetBuilder } from "../widgets/widget-builder";

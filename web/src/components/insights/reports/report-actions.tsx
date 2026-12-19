@@ -8,7 +8,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { reportsApi } from "@/lib/insights/w4/api";
 import type { Report, ReportSummary } from "@/lib/insights/w4/types";
-import { useOpener } from "@/lib/insights/w4/use-opener";
+import { useOpener } from "@/components/ui/use-focus-return";
 import { forgetReport, keepReport } from "@/lib/insights/w4/use-reports";
 import { NameForm, saveDefinition } from "../dashboards/dashboard-actions";
 import { useChangeReport } from "./report-settings";
