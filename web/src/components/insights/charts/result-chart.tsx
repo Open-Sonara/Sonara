@@ -35,7 +35,7 @@ export interface ResultChartProps extends Omit<ChartProps, "data"> {
 
 /** The numbers of a "stat" answer: one per measure, or the sum and course of one over time. */
 function Stats({ data, title, ...props }: { data: ChartData | null } & Omit<ResultChartProps, "type" | "result">) {
-  const { state, onSelect, bare, className, testId } = props;
+  const { state, onSelect, actions, bare, className, testId } = props;
   const time = data?.axis === "time";
   if (!data || time || data.series.length <= 1) {
     const s = data?.series[0];
@@ -56,6 +56,7 @@ function Stats({ data, title, ...props }: { data: ChartData | null } & Omit<Resu
         trend={time ? s?.points : undefined}
         state={state}
         onSelect={onSelect && s && p ? () => onSelect({ series: s, point: p, label: title, drill: p.drill ?? null }) : undefined}
+        actions={actions}
         bare={bare}
         className={className}
         testId={testId}
@@ -64,9 +65,15 @@ function Stats({ data, title, ...props }: { data: ChartData | null } & Omit<Resu
   }
   return (
     <div className="ins-chart grid content-start gap-3" data-testid={testId}>
+      {actions && (
+        <div className="flex min-w-0 items-start gap-2">
+          <p className="min-w-0 flex-1 text-sm font-semibold break-words">{title}</p>
+          <div className="ins-screen shrink-0">{actions}</div>
+        </div>
+      )}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
         {data.series.map((s) => (
-          <Stats key={s.key} {...props} testId={undefined} title={s.label} data={{ ...data, series: [s], notes: [] }} />
+          <Stats key={s.key} {...props} actions={undefined} testId={undefined} title={s.label} data={{ ...data, series: [s], notes: [] }} />
         ))}
       </div>
       {data.notes && data.notes.length > 0 && <p className="text-xs text-muted-foreground">{data.notes.join(" · ")}</p>}
@@ -87,7 +94,10 @@ export function ResultChart({ type, result, options, weekStarts, rangeUnit, href
     const Heading = given.headingLevel === null ? "p" : (`h${given.headingLevel ?? 3}` as "h3");
     return (
       <section className={`ins-chart grid min-w-0 content-start gap-3 ${given.bare ? "" : "rounded-2xl border bg-card p-4 md:p-5"} ${given.className ?? ""}`} data-state="refused" data-testid={given.testId}>
-        <Heading className="text-sm font-semibold break-words">{given.title}</Heading>
+        <div className="flex min-w-0 items-start gap-2">
+          <Heading className="min-w-0 flex-1 text-sm font-semibold break-words">{given.title}</Heading>
+          {given.actions && <div className="ins-screen shrink-0">{given.actions}</div>}
+        </div>
         <div className="flex items-start gap-2 rounded-lg border border-dashed px-4 py-3 text-sm">
           <CircleSlash className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
           <p>{made.reason}</p>

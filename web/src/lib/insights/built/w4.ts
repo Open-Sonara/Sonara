@@ -4,8 +4,8 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  dashboards: false,
-  reports: false,
+  dashboards: true,
+  reports: true,
   /** `/insights/exports`: linked from pages, not in the section list. */
-  exports: false,
+  exports: true,
 };

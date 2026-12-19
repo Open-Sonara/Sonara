@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { dimensionColumn, insightsJob, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology, metricColumn, row, span } from "@/lib/insights/fixtures";
+import { visibleInsightsPages } from "@/lib/insights/nav";
 import type { InsightsQuery } from "@/lib/insights/types";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { InsightsCenterShell } from "./center-shell";
@@ -17,7 +18,7 @@ let pathname = "/insights";
 let search = "";
 let guest: object | null = null;
 const { api, router, workspace } = vi.hoisted(() => ({
-  api: { status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
+  api: { filters: vi.fn(async () => ({ items: [] })), status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
   router: { push: vi.fn(), replace: vi.fn() },
   workspace: { workspace: vi.fn() },
 }));
@@ -83,7 +84,10 @@ describe("the center", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Insights" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Insights" });
     const names = within(nav).getAllByRole("link").map((l) => l.textContent);
-    expect(new Set(names)).toEqual(new Set(["Overview", "Settings"]));
+    // Which pages are on is their builders' business; pages for other permissions are never among them
+    expect(new Set(names)).toEqual(new Set(Object.values(visibleInsightsPages({ id: "me", permissions } as never)).flat().map((p) => p.label)));
+    expect(names).toEqual(expect.arrayContaining(["Overview", "Settings"]));
+    expect(names).not.toContain("Storage");
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("href", "/insights?period=year");
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("aria-current", "page");
     await screen.findByTestId("insights-overview");
@@ -290,10 +294,16 @@ describe("the period and the filter", () => {
     page();
     await screen.findByTestId("insights-total-plays");
     await userEvent.click(await screen.findByTestId("insights-add-filter"));
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Saturday" }));
-    await userEvent.click(screen.getByRole("button", { name: "Use this filter" }));
+    const dialog = await screen.findByRole("dialog", { name: "Filter" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Filter by something" }));
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "What" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Weekday" }));
+    await userEvent.click(within(dialog).getByTestId("filter-values"));
+    await userEvent.click(await screen.findByRole("option", { name: "Saturday" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use this filter" }));
     const [address] = router.replace.mock.calls.at(-1) as [string];
-    expect(JSON.parse(new URLSearchParams(address.split("?")[1]).get("filter") as string)).toEqual({ field: "weekday", op: "in", value: ["6"] });
+    expect(JSON.parse(new URLSearchParams(address.split("?")[1]).get("filter") as string)).toEqual({ field: "weekday", op: "eq", value: "6" });
   });
 
   it("uses what this page's data knows of it, and says what it doesn't", async () => {
