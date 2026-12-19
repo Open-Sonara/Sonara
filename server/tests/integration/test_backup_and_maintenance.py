@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import tarfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.config import get_settings
-from sonara.models import LibraryScan
+from sonara.models import InsightsReport, InsightsReportRecipient, LibraryScan, User
 from sonara.services import backup, maintenance
 from sonara.services.library import scanner
 from tests.audio import make_mp3
@@ -53,6 +54,21 @@ def test_backup_and_restore_round_trip(
     art.parent.mkdir(parents=True, exist_ok=True)
     art.write_bytes(b"artwork bytes")
 
+    # A report of Insights that runs by itself and goes to somebody else.
+    made = admin.post(
+        "/api/v1/users", json={"username": "ben", "password": "a long enough passphrase", "roles": ["user"]}
+    )
+    assert made.status_code == 201, made.text
+    owner = db.scalar(select(User.id).where(User.username == ADMIN["username"]))
+    sent = InsightsReport(
+        user_id=owner, name="Monthly", config={"widgets": []}, schedule={"frequency": "monthly"}
+    )
+    db.add(sent)
+    db.flush()
+    db.add(InsightsReportRecipient(report_id=sent.id, user_id=uuid.UUID(made.json()["id"]), status="active"))
+    db.commit()
+    report_id = sent.id
+
     path, manifest = backup.create(backup.Options(), path=tmp_path / "sonara-backup-test.tar.gz")
     assert manifest["format"] == "sonara-backup" and manifest["alembic_revision"]
     assert manifest["tables"]["playlists"]["rows"] == 1 and manifest["tables"]["tracks"]["rows"] == 1
@@ -74,8 +90,12 @@ def test_backup_and_restore_round_trip(
     backup.restore(path, log=lines.append)
     assert (
         lines[0].startswith("Creating the schema at revision ")
-        and lines[-1] == "Migrating to the current version"
+        and lines[-2] == "Migrating to the current version"
+        and lines[-1].startswith("Paused 1 report that goes to other people")
     )
+    # somebody may have been taken off its list since: it waits for its owner
+    waits = db.get_one(InsightsReport, report_id)
+    assert not waits.enabled and waits.last_error is not None and waits.last_error["code"] == "restored"
     # built beside the schema it replaced, then swapped: pg_trgm (the search indexes use it) moved into the new one
     assert (
         db.execute(

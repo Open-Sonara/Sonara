@@ -286,7 +286,7 @@ describe("ScrobblingPage", () => {
     api.get.mockResolvedValue(overview({ history_enabled: false }));
     api.shareWhileHistoryOff.mockResolvedValue(overview({ history_enabled: false, share_while_history_off: true }));
     renderPage();
-    const share = await screen.findByRole("switch", { name: "Send plays while my history is off" });
+    const share = await screen.findByRole("switch", { name: "Send plays to connected services while my history is off" });
     expect(share).not.toBeChecked();
     await user.click(share);
     expect(api.shareWhileHistoryOff.mock.calls[0][0]).toBe(true);

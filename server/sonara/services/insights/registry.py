@@ -427,7 +427,7 @@ EVENTS: dict[str, Event] = {
         Event("insights.export_ready", "Export ready", "A file you asked Insights for is ready.",
               {"export_id": T, "kind": T, "format": T}),
         Event("insights.completeness_dropped", "Library completeness dropped",
-              "A check of the library found fewer complete tracks than before.",
+              "The completeness score of the library fell by the points an administrator set.",
               {"check": T, "before": N, "after": N, "missing": N}, "system"),
     )
 }  # fmt: skip

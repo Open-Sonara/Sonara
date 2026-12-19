@@ -1127,5 +1127,25 @@ def restore(path: Path, *, log: Callable[[str], None] = logger.info) -> dict[str
     engine.dispose()
     log("Migrating to the current version")
     upgrade_to_head()
+    _ask_again(log)
     engine.dispose()
     return info.manifest
+
+
+def _ask_again(log: Callable[[str], None]) -> None:
+    """Reports of Insights that go to other people wait for their owner: somebody may have been taken off the list since the
+    backup. The database is restored either way."""
+    from sonara.db.session import session_scope
+    from sonara.services.insights import vault as insights_vault
+
+    try:
+        with session_scope() as db:
+            paused = insights_vault.after_recovery(db).get("reports_paused", 0)
+    except Exception:
+        logger.warning("could not pause the reports that go to other people", exc_info=True)
+        log("Couldn't pause the reports that go to other people: look at them under Insights, Reports.")
+        return
+    if paused:
+        log(
+            f"Paused {paused} {'report that goes' if paused == 1 else 'reports that go'} to other people, until their owners turn them on again"
+        )

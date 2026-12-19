@@ -156,7 +156,7 @@ class Threshold(Signal):
 
 @dataclass(frozen=True, kw_only=True)
 class CompletenessDropped(Signal):
-    """A check of the library found fewer complete tracks than the one before."""
+    """The library's completeness score fell by the points an administrator set."""
 
     check: str
     before: float

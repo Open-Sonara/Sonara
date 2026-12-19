@@ -8,7 +8,7 @@ export const SCOPES: { value: string; label: string; description: string }[] = [
   { value: "library:write", label: "Change the library", description: "Favorites, ratings and edits your account is allowed to make." },
   { value: "playlists:read", label: "Read playlists", description: "Your playlists, folders and smart playlists." },
   { value: "playlists:write", label: "Change playlists", description: "Create and edit playlists, folders and smart playlists." },
-  { value: "statistics:read", label: "Read statistics", description: "Statistics, Rewind and listening history." },
+  { value: "statistics:read", label: "Read statistics", description: "Your statistics: Insights, Rewind, Time Machine and your listening history." },
   { value: "downloads:read", label: "Read downloads", description: "Acquisition jobs and their progress." },
   { value: "downloads:write", label: "Request downloads", description: "Request and manage acquisition jobs (your role’s permissions still apply)." },
   { value: "imports:write", label: "Start imports", description: "Playlist imports, synchronized sources and link imports." },

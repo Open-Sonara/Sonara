@@ -113,7 +113,7 @@ function HistoryOff({ data }: { data: Scrobbling }) {
     >
       <SwitchRow
         className="py-0"
-        title="Send plays while my history is off"
+        title="Send plays to connected services while my history is off"
         description="The accounts above, and modules that may see your activity, still get your plays. Sonara keeps only what it needs to send them, and not to send them twice."
         control={(p) => (
           <Switch
