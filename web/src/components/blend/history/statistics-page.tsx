@@ -24,6 +24,7 @@ import type { BlendDetail } from "@/lib/blend/types";
 import { formatListening } from "@/lib/stats/stats";
 import { formatDateTime } from "@/lib/utils/format";
 import { Loading, QueryProblem, Section } from "../insights/states";
+import { GroupStatistics } from "./group-statistics";
 
 const n = (value: number) => value.toLocaleString("en-US");
 
@@ -127,6 +128,7 @@ function Statistics({ blend, data, stale }: { blend: BlendDetail; data: BlendSta
         </div>
       )}
       {(data.people.length > 0 || data.others) && <PeopleTable data={data} />}
+      {data.group && <GroupStatistics group={data.group} />}
       {data.modules && data.modules.length > 0 && <ModuleCards modules={data.modules} />}
       <p className="text-xs text-muted-foreground">{data.note}</p>
     </div>

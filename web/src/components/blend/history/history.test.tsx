@@ -5,9 +5,10 @@ import type { ReactElement } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { blendAccess, blendDetail, blendItem } from "@/lib/blend/fixtures";
-import { isoDay, type BlendEvolution, type BlendRecap, type BlendStatistics, type Influence, type PlaylistOnDay, type SnapshotView } from "@/lib/blend/history";
+import { isoDay, type BlendEvolution, type BlendGroup, type BlendRecap, type BlendStatistics, type Influence, type PlaylistOnDay, type SnapshotView } from "@/lib/blend/history";
 import type { BlendPlaylistHead } from "@/lib/blend/items";
 import type { BlendJob } from "@/lib/blend/types";
+import { expectAccessible } from "@/lib/insights/w4/testing";
 import { EvolutionPage } from "./evolution-page";
 import { InfluencePage } from "./influence-page";
 import { RecapView } from "./rewind";
@@ -320,6 +321,48 @@ describe("Statistics", () => {
     await user.click(screen.getByRole("combobox", { name: "Period" }));
     await user.click(await screen.findByRole("option", { name: "The last 30 days" }));
     await waitFor(() => expect(history.statistics).toHaveBeenCalledWith(expect.any(String), "30d"));
+  });
+
+  it("tells what the group does together without naming anybody, and says when too few people have a part", async () => {
+    const few = { people: 1, reason: "too_few_people" as const };
+    const group: BlendGroup = {
+      needs: 3,
+      genre_exploration: {
+        people: 3,
+        reason: null,
+        genres: 9,
+        known: 0.8,
+        months: [
+          { month: "2026-11", people: 2, genres: null, new_genres: null },
+          { month: "2026-12", people: 3, genres: 5, new_genres: null },
+          { month: "2027-01", people: 3, genres: 7, new_genres: 4 },
+        ],
+      },
+      recording_preferences: { people: 3, reason: null, kinds: [{ id: "remix", name: "Remix", plays: 48, share: 0.4 }], others: { plays: 12, share: 0.1 }, known: 1 },
+      playlist: { people: 3, reason: null, recordings: 40, played: 25, played_by_several: 9, average_share: 0.31 },
+      discoveries: { people: 3, reason: null, recordings: 11, found: 12, kept: 5, found_by_several: 2, success_rate: null, needs_found: 20 },
+      representation: few,
+      milestones: [{ kind: "plays", value: 1000, day: "2027-01-12", text: "1,000 plays together" }],
+    };
+    history.statistics.mockResolvedValue(statistics({ group }));
+    const { container } = render(<StatisticsPage blend={blendDetail({ created_at: "2026-12-01T00:00:00Z" })} />);
+    const together = await screen.findByTestId("statistics-group");
+    expect(within(together).getByTestId("group-genres")).toHaveTextContent("You played 9 genres from this Blend, 4 of them for the first time in it.");
+    expect(within(together).getByTestId("group-genres")).toHaveTextContent("Months in which fewer than 3 people played something are left out.");
+    expect(within(together).getByTestId("group-recordings")).toHaveTextContent("Remix40% of the plays");
+    expect(within(together).getByTestId("group-discoveries")).toHaveTextContent("It takes 20 first plays to say a share.");
+    expect(within(together).getByTestId("group-balance")).toHaveTextContent("One person has a part in this, and it takes 3.");
+    expect(within(together).getByTestId("group-milestones")).toHaveTextContent("1,000 plays together");
+    await expectAccessible(container);
+  });
+
+  it("says once when nothing can be said about the group", async () => {
+    const few = { people: 2, reason: "too_few_people" as const };
+    const group: BlendGroup = { needs: 3, genre_exploration: few, recording_preferences: few, playlist: few, discoveries: few, representation: few, milestones: [] };
+    history.statistics.mockResolvedValue(statistics({ group }));
+    render(<StatisticsPage blend={blendDetail({ created_at: "2026-12-01T00:00:00Z" })} />);
+    expect(await screen.findByTestId("group-too-few")).toHaveTextContent("Fewer than 3 people");
+    expect(screen.queryByTestId("group-genres")).toBeNull();
   });
 });
 
