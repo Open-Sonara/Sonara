@@ -229,7 +229,7 @@ def as_uuid(value: Any) -> uuid.UUID | None:
 
 class Entities:
     """Per-execution cache of resolved entities, seen by ``viewer``. ``shared``: for a workflow other people take part
-    in, which get no ``private`` ones."""
+    in (``engine.others_decide``), which get no ``private`` ones."""
 
     def __init__(self, db: Session, viewer: User | None, *, shared: bool = False) -> None:
         self.db = db

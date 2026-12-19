@@ -1013,9 +1013,29 @@ def _owner_dict(owner: User | None) -> dict[str, Any] | None:
     return {"id": str(owner.id), "name": owner.display_name, "username": owner.username}
 
 
+def others_decide(db: Session, workflow: FlowWorkflow, execution: FlowExecution | None = None) -> bool:
+    """Whether somebody besides its owner decides what a workflow of a person reads: it's shared, somebody else published the
+    version that runs (``flow.manage`` may change everybody's), or somebody else tests it. Then it gets nothing of the
+    owner's that is ``private``."""
+    if workflow.owner_id is None:
+        return False
+    if workflow.scope == "shared" or (
+        execution and execution.test and execution.started_by_id != workflow.owner_id
+    ):
+        return True
+    version = FlowWorkflowVersion.number == workflow.current_version
+    if execution is not None:
+        if execution.version_id is None:  # a draft the owner tests
+            return False
+        version = FlowWorkflowVersion.id == execution.version_id
+    by = db.scalar(select(FlowWorkflowVersion.created_by_id)
+                   .where(FlowWorkflowVersion.workflow_id == workflow.id, version))  # fmt: skip
+    return by != workflow.owner_id
+
+
 def build_eval_context(db: Session, workflow: FlowWorkflow, execution: FlowExecution, owner: User | None,
                        graph_raw: dict[str, Any], scope: str, now: datetime) -> EvalContext:  # fmt: skip
-    entities = Entities(db, owner, shared=workflow.scope == "shared")
+    entities = Entities(db, owner, shared=others_decide(db, workflow, execution))
     variables = {
         v.get("name"): v.get("value") for v in graph_raw.get("variables") or [] if isinstance(v, dict)
     }
@@ -1042,7 +1062,7 @@ def build_eval_context(db: Session, workflow: FlowWorkflow, execution: FlowExecu
 def trigger_context(db: Session, workflow: FlowWorkflow, owner: User | None, data: dict[str, Any],
                     now: datetime) -> EvalContext:  # fmt: skip
     """The scope a trigger's filter sees before any execution exists: ``trigger``, ``user``, ``now``, ``system``."""
-    entities = Entities(db, owner, shared=workflow.scope == "shared")
+    entities = Entities(db, owner, shared=others_decide(db, workflow))
     roots: dict[str, Any] = {"trigger": TriggerMapping(data, entities), "vars": {}, "nodes": {},
                              "execution": {"workflow": {"id": str(workflow.id), "name": workflow.name}},
                              "user": _owner_dict(owner), "now": now.isoformat()}  # fmt: skip

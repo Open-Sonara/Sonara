@@ -398,13 +398,16 @@ T, N, D, B = "text", "number", "date", "boolean"
 class Event:
     """An ``insights.*`` hook event: its label and description in Sonara Flow, its payload keys with their Flow types,
     and whether it is about a person (``user``: their own workflows and modules they share statistics with) or the
-    server (``system``). Payloads carry ids, counts, codes and days only (``events.clean`` refuses anything else)."""
+    server (``system``). ``listening``: it says something about what they listened to, so in Flow it only reaches a personal
+    workflow the person made (decisions IX9). Payloads carry ids, counts, codes and days only (``events.clean`` refuses
+    anything else)."""
 
     name: str
     label: str
     description: str
     payload: dict[str, str]
     audience: str = "user"
+    listening: bool = False
 
 
 EVENTS: dict[str, Event] = {
@@ -412,14 +415,14 @@ EVENTS: dict[str, Event] = {
     for e in (
         Event("insights.milestone_reached", "Achievement reached",
               "You reached one of your listening achievements (only with achievements on).",
-              {"key": T, "value": N, "achievement_id": T, "date": D}),
+              {"key": T, "value": N, "achievement_id": T, "date": D}, listening=True),
         Event("insights.streak_reached", "Listening streak",
-              "You listened on 7, 30, 100 or 365 days in a row.", {"days": N, "date": D}),
+              "You listened on 7, 30, 100 or 365 days in a row.", {"days": N, "date": D}, listening=True),
         Event("insights.favorite_artist_changed", "Favorite artist changed",
               "Another artist is your most played one of the last 90 days.",
-              {"artist_id": T, "previous_artist_id": T, "plays": N}),
+              {"artist_id": T, "previous_artist_id": T, "plays": N}, listening=True),
         Event("insights.genre_discovered", "New genre discovered",
-              "You played music of a genre for the first time.", {"genre_id": T, "track_id": T, "date": D}),
+              "You played music of a genre for the first time.", {"genre_id": T, "track_id": T, "date": D}, listening=True),
         Event("insights.report_ready", "Report ready", "One of your Insights reports is finished.",
               {"run_id": T, "report_id": T, "scope": T, "warnings": N}),
         Event("insights.report_failed", "Report failed", "One of your Insights reports couldn't be made.",
