@@ -317,6 +317,32 @@ def test_the_pages_through_the_api(client: TestClient, app: Any, db: Session) ->
     assert found["totals"]["new_tracks"]["value"] == 1
 
 
+def test_the_switches_of_recommendations_are_those_of_now_also_from_the_cache(
+    client: TestClient, app: Any, db: Session
+) -> None:
+    complete_setup(client)
+    h.make_user(db, "ana")
+    api = login(TestClient(app), "ana", h.PASSWORD)
+
+    def shown() -> dict[str, Any]:
+        recording: dict[str, Any] = api.get("/api/v1/insights/recommendations").json()["recording"]
+        return {k: recording[k] for k in ("on", "learning")}
+
+    assert shown() == {"on": True, "learning": False}
+    for changes in (
+        {"learn_from_outcomes": True},
+        {"record_outcomes": False},
+        {"learn_from_outcomes": False, "record_outcomes": True},
+    ):
+        before = shown()
+        assert api.put("/api/v1/insights/preferences", json=changes).status_code == 200
+        now = shown()
+        assert now == {
+            "on": changes.get("record_outcomes", before["on"]),
+            "learning": changes.get("learn_from_outcomes", before["learning"]),
+        }
+
+
 def test_a_year_old_album_is_dated_like_the_library_does(db: Session) -> None:
     ana = h.make_user(db, "ana")
     track = h.song(db, "Reissue", album="Reissue", year=1991)
