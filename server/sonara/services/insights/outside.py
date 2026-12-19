@@ -368,15 +368,31 @@ class OutsideContext(Context):
 
 @merges.on_merge
 def _hidden_artist_merged(db: Session, kind: str, source_id: uuid.UUID, target_id: uuid.UUID) -> None:
-    """A hidden artist that becomes part of another one stays hidden."""
+    """A hidden artist that becomes part of another one stays hidden. Where only one of the two was, what was frozen may
+    name the other, and doesn't always say by id whom it names: all of it closes."""
     if kind != "artist":
         return
-    column = PublicProfile.hidden_artist_ids
-    for row in db.scalars(select(PublicProfile).where(column.op("&&")(cast([source_id], ARRAY(Uuid()))))):
-        row.hidden_artist_ids = list(
-            dict.fromkeys(target_id if i == source_id else i for i in row.hidden_artist_ids)
-        )
-        row.updated_at = utcnow()
+    column, both = PublicProfile.hidden_artist_ids, {source_id, target_id}
+    for row in db.scalars(select(PublicProfile).where(column.op("&&")(cast(list(both), ARRAY(Uuid()))))):
+        hidden = set(row.hidden_artist_ids)
+        if source_id in hidden:
+            row.hidden_artist_ids = list(
+                dict.fromkeys(target_id if i == source_id else i for i in row.hidden_artist_ids)
+            )
+            row.updated_at = utcnow()
+        if not both <= hidden:
+            _close_frozen(db, row.user_id)
+
+
+def _close_frozen(db: Session, user_id: uuid.UUID) -> None:
+    """Forget what was hidden when things were frozen: :func:`still_fine` refuses them, and their owner is told to make them
+    again."""
+    links, shares, runs = InsightsLink, InsightsShare, InsightsReportRun
+    for model, column, path in ((links, links.snapshot, ("hiding",)), (shares, shares.data, ("hiding",)),
+                                (runs, runs.data, ("others", "hiding"))):  # fmt: skip
+        unknown = func.jsonb_set(column, cast(list(path), ARRAY(Text)), text("'null'::jsonb"))
+        db.execute(update(model).where(model.user_id == user_id, column[path].is_not(None))
+                   .values({column.key: unknown}))  # fmt: skip
 
 
 @merges.on_merge

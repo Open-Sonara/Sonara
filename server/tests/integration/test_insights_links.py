@@ -594,6 +594,24 @@ def test_frozen_follows_privacy(db: Session) -> None:
     assert not gone(db, frozen)  # nothing is hidden any more
 
 
+@pytest.mark.parametrize("into", ["the other one", "the hidden one"])
+def test_an_artist_that_becomes_a_hidden_one_closes_what_names_it(db: Session, into: str) -> None:
+    """The library had the hidden artist twice, and the link names the other one."""
+    from sonara.services.insights import merges
+
+    w = world(db)
+    allow(db)
+    _, named = make(db, w.ana)
+    assert "Alpha" in json.dumps(links.opened(db, named, now=NOW))
+    hidden, other = (t.artist_links[0].artist_id for t in (w.secret["own"], w.lib["Alpha 1"]))
+    source, target = (hidden, other) if into == "the other one" else (other, hidden)
+    _, twins = make(db, w.twin)
+    merges.merged(db, "artist", source, target)
+    db.commit()
+    assert now_playing.profile(db, w.ana.id).hidden_artist_ids == [target]
+    assert gone(db, named) and not gone(db, twins)
+
+
 def test_history_deleted(db: Session) -> None:
     """Links that counted deleted days are taken back; one about another time stays."""
     w = world(db)
