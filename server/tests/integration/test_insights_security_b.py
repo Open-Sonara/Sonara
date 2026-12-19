@@ -4,6 +4,7 @@ everybody else waiting."""
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -118,3 +119,49 @@ def test_names_of_apps_that_look_like_paths(people: dict[str, Any], db: Session)
     db.commit()
     assert _delete_some(api, devices="l:/mnt/radio") == 0
     assert _delete_some(api, clients="subsonic:My/App") == 1
+
+
+# --- one person and everybody else ------------------------------------------------------------------------------------------
+
+
+def test_one_person_cant_fill_the_queue(people: dict[str, Any], db: Session) -> None:
+    api = people["api"]
+
+    def ask(limit: int, who: ApiClient = api) -> Any:
+        question = {"dataset": "listening", "metrics": ["plays"], "dimensions": ["artist"], "limit": limit}
+        return who.post(f"{API}/insights/query?background=true", json=question)
+
+    first = [ask(n) for n in (1, 2, 3)]
+    assert [r.status_code for r in first] == [202, 202, 202]
+    refused = ask(4)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["details"] == {"limit": 3}
+    assert ask(2).json()["job"]["id"] == first[1].json()["job"]["id"]  # one of the three, asked again
+    assert ask(1, people["admin"]).status_code == 202
+    assert api.post(f"{API}/insights/jobs/{first[0].json()['job']['id']}/cancel").status_code == 200
+    assert ask(4).status_code == 202
+
+
+def test_taking_everything_along_again_and_again_is_stopped(people: dict[str, Any]) -> None:
+    answers = [people["api"].get(f"{API}/me/export").status_code for _ in range(11)]
+    assert answers == [200] * 10 + [429]
+
+
+def test_a_question_of_many_parts_has_the_time_of_one(
+    people: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each condition about the library is looked up by itself. Thirty slow ones must not each have the whole time."""
+    from sonara.services.discovery import rules
+
+    h.set_settings(db, query_timeout_s=1)
+    db.commit()
+    monkeypatch.setattr(rules, "compile_rules", lambda *_, **__: text("pg_sleep(0.3) IS NOT NULL"))
+    parts = [{"field": "bitrate", "op": "gte", "value": n} for n in range(30)]
+    started = time.monotonic()
+    answer = people["api"].post(
+        f"{API}/insights/query",
+        json={"dataset": "listening", "metrics": ["plays"], "filters": {"all": parts}},
+    )
+    assert answer.status_code == 422, answer.text
+    assert answer.json()["error"]["details"]["reason"] == "timeout"
+    assert time.monotonic() - started < 4

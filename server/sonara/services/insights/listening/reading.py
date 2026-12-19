@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import cached_property
 from typing import Any, cast
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakMethod
 
 from sqlalchemy import select
 
@@ -142,6 +142,7 @@ class Reading:
     def __init__(self, ctx: Context) -> None:
         self.db, self.sc, self.week_starts = ctx.db, ctx.history, ctx.week_starts
         self.user = ctx.user
+        self._limit_statements = WeakMethod(ctx.limit_statements)  # (it is kept only as long as its context)
         self.first_day = ctx.first_day
         self.columns = Columns(ctx.db)
         self._seen: dict[uuid.UUID, bool] = {}
@@ -397,6 +398,8 @@ class Reading:
         else:
             found = [one(op, scaled(value))]
         fits = rules.compile_rules(self.db, {"match": match, "rules": found}, self.user.id)
+        if (limit := self._limit_statements()) is not None:
+            limit()  # every condition is a statement of its own: together they have the time of one question
         return frozenset(self.db.scalars(select(Track.id).where(in_values(Track.id, list(among)), fits)))
 
     # --- conditions on the plays ---
