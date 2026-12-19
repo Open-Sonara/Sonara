@@ -124,7 +124,7 @@ function Builder({
       <div className="-mx-4 grid min-h-0 content-start gap-6 overflow-y-auto overscroll-contain px-4 lg:grid-cols-2 lg:content-stretch lg:overflow-hidden">
         <div className="grid min-w-0 content-start gap-5 lg:-mx-1 lg:overflow-y-auto lg:overscroll-contain lg:px-1 lg:pb-2">
           <Tabs value={b.source} onValueChange={(v) => toSource(v as Source)} className="gap-4">
-            <TabsList className="h-auto max-w-full flex-wrap justify-start" aria-label="Kind of widget">
+            <TabsList className="max-w-full flex-wrap justify-start gap-y-0.5 *:h-6.5 *:flex-none *:px-2 group-data-horizontal/tabs:h-auto" aria-label="Kind of widget">
               {sources.map((s) => (
                 <TabsTrigger key={s} value={s} className="min-h-7" data-testid={`builder-${s}`}>
                   {SOURCES[s]}

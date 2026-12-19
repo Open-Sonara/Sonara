@@ -189,10 +189,10 @@ function Latest({ report, canCreate, onStart, starting }: { report: Report; canC
 
 function Row({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="grid min-w-0 items-start gap-x-4 gap-y-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)_auto]">
+    <div className="grid min-w-0 items-start gap-x-4 gap-y-1 py-3 @md:grid-cols-[9rem_minmax(0,1fr)_auto]">
       <dt className="text-sm font-medium">{label}</dt>
       <dd className="grid min-w-0 gap-0.5 text-sm">{children}</dd>
-      {action && <dd className="-my-1 -ml-2.5 sm:ml-0">{action}</dd>}
+      {action && <dd className="-my-1 -ml-2.5 @md:ml-0">{action}</dd>}
     </div>
   );
 }
@@ -210,7 +210,7 @@ function Settings({ report, canCreate, onOpen }: { report: Report; canCreate: bo
       </Button>
     ) : undefined;
   return (
-    <section aria-label="When and for whom">
+    <section aria-label="When and for whom" className="@container min-w-0">
       <dl className="grid divide-y border-y">
         <Row label="When it’s made" action={change("schedule", "when it’s made")}>
           <p data-testid="report-schedule">{schedule === null ? "Only when you ask for it." : on ? `${scheduleText(schedule)}.` : `Turned off. Otherwise: ${scheduleText(schedule)}.`}</p>
