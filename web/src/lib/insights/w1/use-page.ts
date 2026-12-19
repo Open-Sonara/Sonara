@@ -9,6 +9,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { retryInsights, tooHeavy } from "../api";
 import type { CompareTo, FilterNode, Period } from "../types";
 import { listeningApi, listeningKeys, type PageAsk } from "./api";
+import { NOT_HERE, notHere } from "./offline";
 
 export interface PageAnswer<T> {
   data: T | undefined;
@@ -34,6 +35,8 @@ export function usePage<T>(key: readonly unknown[], load: ((signal: AbortSignal)
     retry: retryInsights,
     placeholderData: keep ? keepPreviousData : undefined,
   });
+  // Without a connection there's nothing to wait for, and the numbers of another period would stay as if they were this one's.
+  if (notHere(asked)) return { data: undefined, refreshing: false, error: NOT_HERE, heavy: false, retry: () => void asked.refetch() };
   return { data: asked.data, refreshing: asked.isPlaceholderData, error: asked.error, heavy: tooHeavy(asked.error) !== null, retry: () => void asked.refetch() };
 }
 
@@ -64,14 +67,16 @@ export function usePages<T extends { next_cursor: string | null }>(key: readonly
     retry: retryInsights,
     placeholderData: keepPreviousData,
   });
-  const pages = asked.data?.pages ?? [];
+  const lost = notHere(asked);
+  const pages = lost ? [] : (asked.data?.pages ?? []);
   return {
     data: pages[0],
     pages,
     refreshing: asked.isPlaceholderData,
-    error: pages.length ? null : asked.error,
+    error: lost ? NOT_HERE : pages.length ? null : asked.error,
     heavy: tooHeavy(asked.error) !== null,
     retry: () => void asked.refetch(),
-    more: asked.hasNextPage && !asked.isPlaceholderData ? { load: () => void asked.fetchNextPage(), loading: asked.isFetchingNextPage, error: asked.isFetchNextPageError ? asked.error : null } : null,
+    // Without a connection the next page waits for one: said as an error, with the button to ask again.
+    more: asked.hasNextPage && !asked.isPlaceholderData ? { load: () => void asked.fetchNextPage(), loading: asked.isFetchingNextPage, error: asked.isPaused ? NOT_HERE : asked.isFetchNextPageError ? asked.error : null } : null,
   };
 }

@@ -25,6 +25,7 @@ import { browserTimeZone } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { MethodologyProvider, useExplain } from "./methodology";
+import { AnswersFromWhen, NeedsConnection, useKeptAnswers } from "./offline/answers-from";
 import { InsightsAccessNeeded, InsightsOff, PageAccessNeeded, RecordingOff } from "./parts";
 
 function PageLink({ page, search, active }: { page: InsightsPage; search: string; active: boolean }) {
@@ -145,22 +146,27 @@ function Content({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const user = useCurrentUser();
   const page = activeInsightsPage(pathname);
+  const guest = useGuestDemo() !== null;
+  const kept = useKeptAnswers(guest ? null : user.id); // before the first question, so nothing is missed
   const status = useInsightsStatus(canUseInsights(user));
-  useFirstTimeZone(status.data, useGuestDemo() !== null);
+  useFirstTimeZone(status.data, guest);
   if (pathname.startsWith(INSIGHTS_SETTINGS)) return children; // it has the switch
   const off = insightsOff(status.error);
   if (off) return pathname === INSIGHTS_HOME ? <ToStatistics /> : <InsightsOff by={off} />;
+  if (status.isPending && status.fetchStatus === "paused" && kept) return <NeedsConnection />;
   if (status.isPending)
     return (
       <LoadingRegion label="Loading Insights">
         <ListSkeleton rows={4} />
       </LoadingRegion>
     );
-  if (status.isError) return <ErrorState error={status.error} title="Couldn’t load Insights" onRetry={() => void status.refetch()} />;
+  // With an answer from before, its page says from when it is.
+  if (status.isError && !status.data) return <ErrorState error={status.error} title="Couldn’t load Insights" onRetry={() => void status.refetch()} />;
   if (page?.permissions && !canOpenPage(user, page.key)) return <PageAccessNeeded permission={page.permissions[0]} />;
   return (
     <>
       {!status.data.recording && status.data.history.first_day !== null && page?.group !== "server" && <RecordingOff />}
+      <AnswersFromWhen />
       {children}
     </>
   );
