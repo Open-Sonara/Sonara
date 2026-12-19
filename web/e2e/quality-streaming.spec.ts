@@ -107,7 +107,7 @@ test.describe("Sonara Quality: streaming and storage", () => {
     await expect(summary).toContainText("real savings can differ");
     await expect(summary).toContainText("Originals are never deleted here");
     const items = page.getByTestId("optimization-item");
-    await expect(items).toHaveCount(7);
+    await expect(items).toHaveCount(12);
     // Suspected lossy sources never count as savings.
     await expect(page.locator('[data-kind="suspected_lossy_sources"]')).not.toContainText("(estimated)");
     await noSeriousViolations(page, '[data-testid="storage-optimization"]');
