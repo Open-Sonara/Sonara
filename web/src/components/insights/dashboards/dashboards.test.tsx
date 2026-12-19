@@ -150,10 +150,24 @@ describe("One dashboard", () => {
     expect(await within(screen.getByRole("article", { name: "Plays" })).findByRole("alert")).toHaveTextContent(/fit this question/);
   });
 
+  it("is shared as it's saved: not while it is changed, nor without widgets", async () => {
+    const view = await open();
+    expect(screen.getByTestId("insights-share")).toHaveAccessibleName("Share");
+    await userEvent.click(screen.getByTestId("dashboard-edit"));
+    expect(screen.queryByTestId("insights-share")).toBeNull();
+    view.unmount();
+    useDrafts.setState({ drafts: {} });
+    dashboards.get.mockResolvedValue(dashboard({ config: { sections: [] } }));
+    renderWithQueries(<MethodologyProvider><DashboardPage id="d1" /></MethodologyProvider>);
+    expect(await screen.findByText("No widgets yet")).toBeInTheDocument();
+    expect(screen.queryByTestId("insights-share")).toBeNull();
+  });
+
   it("offers nothing that changes it to people who may not", async () => {
     api.status.mockResolvedValue(insightsStatus({ can_create: false }));
     await open();
     expect(screen.queryByTestId("dashboard-edit")).toBeNull();
+    expect(screen.queryByTestId("insights-share")).toBeNull();
     await userEvent.click(screen.getByTestId("dashboard-menu"));
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Count everything again" })).toBeInTheDocument();

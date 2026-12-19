@@ -31,6 +31,7 @@ import { runActive, useReport, useReports, useStartReport } from "@/lib/insights
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { formatDateTime } from "@/lib/utils/format";
 import { Note } from "../parts";
+import { ShareSlot } from "../share-slot";
 import { personName, RecipientsDialog, useRecipients } from "./recipients";
 import { type ReportDoing, ReportDialogs, ReportMenuItems } from "./report-actions";
 import { ReportEditor } from "./report-editor";
@@ -104,6 +105,7 @@ function Shown({ report, stale }: { report: Report; stale: boolean }) {
                   <Play aria-hidden /> {start.isPending ? "Starting…" : "Make it now"}
                 </Button>
               )}
+              <ShareSlot target={{ kind: "report", name: report.name, runId: report.last_good_run?.id ?? null, reportId: id }} />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" aria-label="More about this report" data-testid="report-menu">

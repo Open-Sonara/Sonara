@@ -32,8 +32,9 @@ import { ExportDialog } from "../export-dialog";
 import { ExplainButton } from "../methodology";
 import { Note, PageAccessNeeded } from "../parts";
 import { PlaylistDialog, useCanMakePlaylists } from "../playlist-dialog";
+import { ShareSlot } from "../share-slot";
 import "../print.css";
-import { ProblemNote, runHref, RunMenu } from "./run-parts";
+import { ProblemNote, runHref, RunMenu, runTarget } from "./run-parts";
 
 /** `back`: the page above it. */
 export function RunPage({ id, back }: { id: string; back: { href: string; label: string } }) {
@@ -109,6 +110,7 @@ function Document({ run, back }: { run: ReportRun; back: { href: string; label: 
                 <Printer aria-hidden /> Print
               </Button>
             )}
+            {run.own && run.status === "ready" && sections.length > 0 && <ShareSlot target={runTarget(run)} />}
             <RunMenu run={run} mine={run.own} variant="outline" onGone={() => router.replace(back.href)} />
           </div>
         </div>

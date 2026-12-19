@@ -11,6 +11,12 @@ import { ReportPage } from "./report-page";
 import { ReportsPage } from "./reports-page";
 
 let search = "";
+const shown = vi.hoisted(() => ({ target: null as unknown }));
+// W5's dialog has its own tests: here only what it's asked to share
+vi.mock("../share-dialog", () => ({
+  ShareButton: ({ target }: { target: object }) => <button onClick={() => (shown.target = target)}>Share</button>,
+  ShareDialog: ({ target }: { target: object }) => <div role="dialog" aria-label="Share">{JSON.stringify(target)}</div>,
+}));
 const { api, reports, dashboards, router, toast, playlists, flow } = vi.hoisted(() => ({
   api: { status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), filters: vi.fn(), job: vi.fn() },
   reports: {
@@ -172,6 +178,20 @@ describe("One report", () => {
     expect(reports.start).toHaveBeenCalledWith("r1", { deliver: true, notify: false });
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/insights/reports/r1?run=run2"));
   });
+  it("is shared as it was last made, or as its setup when it never was; an earlier one from the list", async () => {
+    const view = page();
+    await userEvent.click(await screen.findByRole("button", { name: "Share" }));
+    expect(shown.target).toEqual({ kind: "report", name: "Weekly listening", runId: "run1", reportId: "r1" });
+    await userEvent.click((await screen.findAllByTestId("run-menu"))[0]);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+    expect(JSON.parse(screen.getByRole("dialog", { name: "Share" }).textContent!)).toEqual({ kind: "report", name: "Weekly listening", runId: "run1", reportId: "r1" });
+    view.unmount();
+    reports.get.mockResolvedValue(report({ last_good_run: null, last_run: null }));
+    reports.runs.mockResolvedValue({ items: [], next_cursor: null });
+    page();
+    await userEvent.click(await screen.findByRole("button", { name: "Share" }));
+    expect(shown.target).toMatchObject({ runId: null, reportId: "r1" });
+  });
   it("says what went wrong and what helps", async () => {
     reports.get.mockResolvedValue(report({ last_run: runSummary({ id: "bad", status: "failed" }), last_error: { code: "too_slow", message: "Counting it took too long.", advice: "Choose a shorter period.", at: "2026-12-14T07:00:00Z" } }));
     page();
@@ -312,6 +332,7 @@ describe("One that was made", () => {
     reports.run.mockResolvedValue(reportRun(theirs));
     const view = page();
     expect(await screen.findByTestId("run-from-other")).toHaveTextContent("These are numbers of Ana as others may see them");
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
     view.unmount();
     reports.run.mockResolvedValue(reportRun({ ...theirs, widgets: [] }));
     page();
@@ -340,6 +361,7 @@ describe("One that was made", () => {
     reports.run.mockResolvedValue(reportRun());
     reports.keepRun.mockResolvedValue(runSummary({ keep: true }));
     page();
+    expect(await screen.findByRole("button", { name: "Share" })).toBeInTheDocument();
     await userEvent.click(await screen.findByTestId("run-menu"));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Always keep this one" }));
     await waitFor(() => expect(reports.keepRun).toHaveBeenCalledWith("run1", true));
