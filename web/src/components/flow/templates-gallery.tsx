@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, KeyRound, LayoutTemplate, Puzzle, Search } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { DemoReason } from "@/components/demo/demo-reason";
@@ -143,7 +144,8 @@ function TemplateReview({ result, onClose }: { result: (FlowWorkflow & { review:
 }
 
 function Gallery() {
-  const [query, setQuery] = useState("");
+  // `?q=`: pages elsewhere lead to the templates about them
+  const [query, setQuery] = useState(useSearchParams().get("q") ?? "");
   const [created, setCreated] = useState<(FlowWorkflow & { review: FlowImportReview }) | null>(null);
   const queryClient = useQueryClient();
   const templates = useQuery({ queryKey: flowKeys.templates, queryFn: flowApi.templates, staleTime: 5 * 60_000 });

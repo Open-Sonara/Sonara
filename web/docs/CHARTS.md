@@ -61,7 +61,7 @@ If two would do, take the plainer one: bars are read more exactly than a donut, 
 | `bare` | Without the card around it |
 | `emptyText` | Instead of "Nothing in this period." |
 
-`Stat` takes its value directly (`label`, `value`, `unit`, `previous`, `previousLabel`, `missing`, `note`, `trend`, `good`, `state`, `onSelect`). `Sparkline` takes `points`, `unit` and, when it stands alone, a `label`.
+`Stat` takes its value directly (`label`, `value`, `unit`, `previous`, `previousLabel`, `missing`, `note`, `trend`, `good`, `state`, `onSelect`, `actions`). `Sparkline` takes `points`, `unit` and, when it stands alone, a `label`.
 
 Beyond those:
 

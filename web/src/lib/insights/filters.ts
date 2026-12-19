@@ -4,7 +4,7 @@
  * true one by one, so a tree is taken apart at its first `all`.
  * Not desktop-synced; no `next/*` imports.
  */
-import { formatBytes } from "@/lib/utils/format";
+import { formatBytes, formatDuration } from "@/lib/utils/format";
 import { formatCount, formatDay, formatListening, monthName } from "@/lib/stats/stats";
 import type { AddressReader } from "./period";
 import type { Condition, FieldInfo, FilterNode, FilterOp, FilterValue, Grain } from "./types";
@@ -133,6 +133,11 @@ const WORDS: Record<FilterOp, string> = {
 };
 const TIME_WORDS: Partial<Record<FilterOp, string>> = { gt: "is after", gte: "is from", lt: "is before", lte: "is until" };
 
+/** How a field is compared, in words ("is", "is after"). */
+export function opText(op: FilterOp, field: Pick<FieldInfo, "kind">): string {
+  return (field.kind === "time" && TIME_WORDS[op]) || WORDS[op];
+}
+
 /** A time as filters write it ("2026-03-02", "2026-03", "2026-Q1"), in words. */
 export function timeText(value: string, grain: Grain | null): string {
   if (grain === "day") return formatDay(value);
@@ -143,16 +148,23 @@ export function timeText(value: string, grain: Grain | null): string {
   return quarter ? `Q${quarter[2]} ${quarter[1]}` : value;
 }
 
-function valueText(value: string | number | boolean, field: FieldInfo, labels: Record<string, string>): string {
+/** What a thing is called whose name isn't there. */
+export const GONE = "something no longer in your library";
+/** Where `labels` holds the name of a value the vocabulary doesn't list (a codec, a device): codes of two fields may be the same. */
+export const valueName = (field: string, code: string) => `${field}:${code}`;
+
+function valueText(value: string | number | boolean, field: FieldInfo, labels: Readonly<Record<string, string>>, unknown: string): string {
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (typeof value === "number") {
-    if (field.unit === "ms") return formatListening(value);
+    // "4:30", not "4 min"; and 1990 is a year, not a count.
+    if (field.unit === "ms") return value < 3_600_000 && value % 60_000 ? formatDuration(value / 1000) : formatListening(value);
     if (field.unit === "bytes") return formatBytes(value);
-    return field.unit === "percent" ? `${value} %` : formatCount(value);
+    if (field.unit === "percent") return `${value} %`;
+    return !field.unit && field.maximum !== null && field.maximum <= 9999 ? String(value) : formatCount(value);
   }
   if (field.kind === "time") return timeText(value, field.grain);
-  if (field.kind === "entity") return labels[value] ?? "something no longer in your library";
-  return field.values.find((v) => v.id === value)?.label ?? (field.kind === "text" ? `“${value}”` : value);
+  if (field.kind === "entity") return labels[value] ?? unknown;
+  return field.values.find((v) => v.id === value)?.label ?? (field.kind === "text" ? `“${value}”` : (labels[valueName(field.key, value)] ?? value));
 }
 
 function join(words: string[], last: string): string {
@@ -161,17 +173,20 @@ function join(words: string[], last: string): string {
   return `${words.slice(0, -1).join(", ")} ${last} ${words[words.length - 1]}`;
 }
 
-/** A filter in words: "Weekday is Saturday or Sunday". `labels`: the names an answer gives (`result.labels`). */
-export function nodeText(node: FilterNode, fields: readonly FieldInfo[], labels: Record<string, string> = {}): string {
-  const text = (n: FilterNode) => (isCondition(n) || "not" in n ? nodeText(n, fields, labels) : `(${nodeText(n, fields, labels)})`);
-  if ("not" in node) return `not (${nodeText(node.not, fields, labels)})`;
+/**
+ * A filter in words: "Weekday is Saturday or Sunday". `labels`: the names an answer gives (`result.labels`). `unknown`: what
+ * stands for a name that isn't there ("…" while it's on its way).
+ */
+export function nodeText(node: FilterNode, fields: readonly FieldInfo[], labels: Readonly<Record<string, string>> = {}, unknown = GONE): string {
+  const text = (n: FilterNode) => (isCondition(n) || "not" in n ? nodeText(n, fields, labels, unknown) : `(${nodeText(n, fields, labels, unknown)})`);
+  if ("not" in node) return `not (${nodeText(node.not, fields, labels, unknown)})`;
   if ("all" in node) return node.all.map(text).join(" and ");
   if ("any" in node) return node.any.map(text).join(" or ");
   const field = fields.find((f) => f.key === node.field);
   if (!field) return node.field;
-  const word = (field.kind === "time" && TIME_WORDS[node.op]) || WORDS[node.op];
+  const word = opText(node.op, field);
   if (node.value === undefined) return `${field.label} ${word}`;
-  if (!Array.isArray(node.value)) return `${field.label} ${word} ${valueText(node.value, field, labels)}`;
-  const values = node.value.map((v) => valueText(v, field, labels));
+  if (!Array.isArray(node.value)) return `${field.label} ${word} ${valueText(node.value, field, labels, unknown)}`;
+  const values = node.value.map((v) => valueText(v, field, labels, unknown));
   return `${field.label} ${word} ${join(values, node.op === "between" ? "and" : "or")}`;
 }
