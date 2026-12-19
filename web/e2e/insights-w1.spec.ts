@@ -101,6 +101,13 @@ test.describe("Insights: listening", () => {
       await expect(p.getByRole("combobox", { name: "Heatmap" })).toContainText("Weekdays");
 
       // The sessions, the last one first, and what was played in it.
+      // The page's last parts are asked for when somebody comes near them.
+      await expect
+        .poll(async () => {
+          await p.evaluate(() => document.querySelector("#main")?.scrollTo(0, 1_000_000));
+          return p.getByTestId("insights-sessions").count();
+        })
+        .toBe(1);
       await p.getByTestId("insights-sessions").getByRole("link", { name: "All sessions" }).click();
       await expect(p.getByTestId("session-list").getByRole("listitem")).toHaveCount(3);
       await p.getByTestId("session-list").getByRole("listitem").first().getByRole("link").first().click();
@@ -110,8 +117,8 @@ test.describe("Insights: listening", () => {
       // The history: every play, found by its name, with what is known of it.
       await p.goto("/insights/history?period=last_7");
       await expect(p.getByTestId("history-list").getByTestId("play-row")).toHaveCount(24);
-      await expect(p.getByTestId("history-totals")).toContainText("24 starts");
-      await p.getByRole("searchbox").fill(tracks[1].title);
+      await expect(p.getByTestId("history-totals")).toContainText("24 plays");
+      await p.getByTestId("insights-shell").getByRole("searchbox").fill(tracks[1].title);
       await expect(p).toHaveURL(/[?&]q=/);
       await expect(p.getByTestId("history-totals")).toContainText(tracks[1].title);
       const row = p.getByTestId("history-list").getByTestId("play-row").first();
@@ -125,7 +132,7 @@ test.describe("Insights: listening", () => {
       await p.getByTestId("remove-play-confirm").click();
       await expect(p.getByTestId("remove-play")).toHaveCount(0);
       await p.goto("/insights/history?period=last_7");
-      await expect(p.getByTestId("history-totals")).toContainText("23 starts");
+      await expect(p.getByTestId("history-totals")).toContainText("23 plays");
     });
   });
 

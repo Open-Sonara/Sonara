@@ -230,8 +230,8 @@ function PreferencesForm({ saved }: { saved: InsightsPreferences }) {
         <Group title="Recommendations">
           <Toggle title="Remember what was recommended to me" description="Which recommendations you saw and played, so Discovery can say how they did." checked={draft.record_outcomes} onChange={(record_outcomes) => set({ record_outcomes })} />
           <Toggle
-            title="Learn from what I skip and play"
-            description="Later recommendations then lean towards the kinds you played."
+            title="Use this to improve recommendations"
+            description="Lists you never choose from get less room, and a skip weighs less. Off until you turn it on."
             checked={draft.learn_from_outcomes}
             onChange={(learn_from_outcomes) => set({ learn_from_outcomes })}
             disabled={!draft.record_outcomes}

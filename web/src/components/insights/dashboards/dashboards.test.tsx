@@ -202,7 +202,7 @@ describe("One dashboard", () => {
     expect(within(trend).getByTestId("from-module")).toHaveTextContent("From Insight");
     const off = screen.getByRole("article", { name: "Off" });
     expect(within(off).queryByTestId("from-module")).toBeNull();
-    expect(within(off).getByRole("link", { name: "What modules add to Insights" })).toHaveAttribute("href", "/insights/settings/modules");
+    expect(within(off).getByRole("link", { name: "What modules add, and what they get" })).toHaveAttribute("href", "/insights/settings/modules");
   });
 });
 

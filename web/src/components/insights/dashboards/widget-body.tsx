@@ -77,7 +77,7 @@ function Problem({ problem, onRetry, onCount, counting }: { problem: WidgetProbl
         {problem.code === "module_not_allowed" ? (
           <p>
             <Link href={MODULES_PAGE} className={LINK}>
-              What modules add to Insights
+              What modules add, and what they get
             </Link>
           </p>
         ) : (
