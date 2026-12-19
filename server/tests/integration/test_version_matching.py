@@ -108,6 +108,29 @@ def test_identifiers_link_recordings_and_text_alone_never_confirms(
     assert versions.prune_compositions(db) == 0
 
 
+@pytest.mark.parametrize("first", ["iswc", "work_id"])
+def test_a_song_takes_the_identifier_it_lacked(
+    client: TestClient, music_dir: Path, db: Session, first: str
+) -> None:
+    """Whichever file is read first: one knows only the ISWC, the other the MusicBrainz work as well."""
+    work = str(uuid.uuid4())
+    make_flac(music_dir / "a.flac", tags={"TITLE": "Wonderwall", "ARTIST": "Oasis", "MUSICBRAINZ_WORKID": work,
+                                          "ISWC": "T0700005261"})  # fmt: skip
+    make_flac(music_dir / "b.flac", tags={"TITLE": "Wonderwall (Acoustic)", "ARTIST": "Ryan Adams",
+                                          "ISWC": "T-070.000.526-1"})  # fmt: skip
+    _scan(client, music_dir, db)
+    later = _track(db, "Wonderwall" if first == "iswc" else "Wonderwall (Acoustic)")
+    later.versions_checked_at = later.created_at  # as if it were read already: the other one comes first
+    _detect(db)
+    _track(db, later.title).versions_checked_at = None
+    _detect(db)
+    (a,), (b,) = (_rels(db, _track(db, title).id) for title in ("Wonderwall", "Wonderwall (Acoustic)"))
+    assert a.composition_id == b.composition_id and a.status == b.status == "confirmed"
+    song = db.get(Composition, a.composition_id)
+    assert song is not None and (str(song.musicbrainz_work_id), song.iswc) == (work, "T-070.000.526-1")
+    assert song.original_track_id == a.track_id and versions.prune_compositions(db) == 0
+
+
 def test_musicbrainz_recording_links_and_mashup_titles(
     client: TestClient, music_dir: Path, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

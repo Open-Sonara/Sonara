@@ -344,6 +344,18 @@ def test_what_the_account_may_not_see_is_in_the_sums_and_not_named(db: Session, 
     assert [i["track_id"] for i in behind["items"]] == [str(music["Alpha 1"].id)]
 
 
+def test_how_many_artists_leaves_out_what_the_account_may_not_see(db: Session, music: Library) -> None:
+    eve = h.make_user(db, "eve", hide_explicit=True)
+    for month in (2, 3):
+        h.listen(db, eve, Listen(music["Delta 3"], at(month, 2)), Listen(music["Alpha 1"], at(month, 4)))
+    different = ["unique_artists", "unique_albums", "unique_genres"]
+    seen = {"unique_artists": 1, "unique_albums": 1, "unique_genres": 1}
+    before = {"from": "2026-02-01", "to": "2026-02-17"}
+    # What is known of all plays was looked up for March by the time February is counted
+    found = ask(db, eve, different, compare=before)
+    assert totals(found) == totals(found, "previous") == seen
+
+
 @pytest.mark.parametrize(
     ("metrics", "by", "more"),
     [

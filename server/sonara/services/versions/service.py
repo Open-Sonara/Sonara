@@ -939,10 +939,15 @@ def _work_link(db: Session, track: Track, types: dict[str, RecordingVersionType]
             if original and lead:
                 _composition_artist(db, target, lead, "original_artist")
                 _inherit_genres(db, target, track)
-    elif target.original_track_id is None and _looks_original(
-        set(active_types(db, [track.id]).get(track.id, [])), types
-    ):
-        target.original_track_id = track.id
+    else:
+        if target.origin in ("auto", "tags"):  # found by one of the two: this file may know the other
+            if work is not None and target.musicbrainz_work_id is None:  # (no composition has it)
+                target.musicbrainz_work_id = uuid.UUID(work)
+            target.iswc = target.iswc or iswc
+        if target.original_track_id is None and _looks_original(
+            set(active_types(db, [track.id]).get(track.id, [])), types
+        ):
+            target.original_track_id = track.id
     db.flush()
     evidence = {"musicbrainz_work_id": work} if work else {}
     if iswc:
@@ -1441,7 +1446,14 @@ def run_pending(*, max_tracks: int = 2000, budget_s: float = 540.0) -> dict[str,
             db.execute(update(Track).where(Track.id == track_id).values(title_key=detect.title_key(title) or "",
                                                                          updated_at=Track.updated_at))  # fmt: skip
         db.commit()
-        ids = list(db.scalars(select(Track.id).where(Track.versions_checked_at.is_(None)).limit(max_tracks)))
+        ids = list(
+            db.scalars(
+                select(Track.id)
+                .where(Track.versions_checked_at.is_(None))
+                .order_by(Track.id)
+                .limit(max_tracks)
+            )
+        )
         audio = _audio_budget(db, cfg, started + budget_s * 0.8)
     for track_id in ids:
         if time.monotonic() - started > budget_s:

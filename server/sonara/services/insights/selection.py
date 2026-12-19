@@ -542,14 +542,14 @@ def _unmatched_by(db: Session, user_id: uuid.UUID, artist_ids: list[uuid.UUID]) 
     rows = db.execute(
         select(ListeningEvent.external_recording_id, ListeningEvent.title_snapshot, ListeningEvent.artist_snapshot)
         .where(ListeningEvent.user_id == user_id, ListeningEvent.track_id.is_(None),
-               in_values(func.lower(ListeningEvent.artist_snapshot), names))
+               in_values(func.lower(ListeningEvent.artist_snapshot, type_=Text), names))
         .distinct()
     )  # fmt: skip
     found = {keys.recording_key(None, external, title, name) for external, title, name in rows}
     found.update(db.scalars(
         select(TimeMachineMonth.recording_key)
         .where(TimeMachineMonth.user_id == user_id, TimeMachineMonth.track_id.is_(None),
-               in_values(func.lower(TimeMachineMonth.artist), names))
+               in_values(func.lower(TimeMachineMonth.artist, type_=Text), names))
         .distinct()
     ))  # fmt: skip
     return found

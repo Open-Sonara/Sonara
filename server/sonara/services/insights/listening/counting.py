@@ -285,9 +285,10 @@ class Count:
             return out
         if self._visible is None:
             self._visible = self.read.visible(of.values())
-        values = self.read.values(FACETS[what], self._visible)
+        seen = self._visible
+        values = self.read.values(FACETS[what], seen)  # those of other tracks may be in it, too
         for ids, g in groups.items():
-            out[ids] = len({v for k in g.members if k in of for v in values.get(of[k], ())})
+            out[ids] = len({v for k in g.members if of.get(k) in seen for v in values.get(of[k], ())})
         return out
 
     def _played_tracks(self, n: Narrowed, groups: Groups) -> dict[str, uuid.UUID]:
