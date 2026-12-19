@@ -33,6 +33,7 @@ import { Note } from "../parts";
 import { NewAddress } from "../share-dialog";
 import { Choice } from "../sharing/choice";
 import { DelayField, OutsidePeriodField, type Until, untilInstant, UntilField } from "../sharing/fields";
+import { useFocusBack } from "../sharing/focus-back";
 import { ProfileStatistics } from "../sharing/link-page";
 import { InNoNumber, Problems } from "../sharing/notes";
 
@@ -104,6 +105,7 @@ function Preview({ config }: { config: ProfileConfig }) {
 
 /** A link to the profile. What it opens is the profile as it is at that time. */
 function LinkDialog({ onClose }: { onClose: () => void }) {
+  const focus = useFocusBack();
   const queryClient = useQueryClient();
   const links = useQuery({ queryKey: sharingKeys.links, queryFn: () => linksApi.list() });
   const [label, setLabel] = useState("");
@@ -116,7 +118,7 @@ function LinkDialog({ onClose }: { onClose: () => void }) {
   });
   return (
     <Dialog open onOpenChange={(open) => !open && !make.isPending && onClose()}>
-      <DialogContent className="sm:max-w-lg" data-testid="profile-link-dialog">
+      <DialogContent className="sm:max-w-lg" data-testid="profile-link-dialog" {...focus}>
         <DialogHeader>
           <DialogTitle>{make.data ? "A link to your profile" : "Make a link to your profile"}</DialogTitle>
           <DialogDescription>It opens your profile as it is then: what you change here changes there. While your profile is private, it opens nothing.</DialogDescription>
@@ -200,7 +202,8 @@ function Where({ profile, canMake }: { profile: InsightsProfile; canMake: boolea
 
 function Editor({ profile }: { profile: InsightsProfile }) {
   const queryClient = useQueryClient();
-  const canMake = useInsightsStatus().data?.can_create === true;
+  const allowed = useInsightsStatus().data?.can_create; // undefined: not known yet
+  const canMake = allowed === true;
   const saved = draftOf(profile);
   const [draft, setDraft] = useState<ProfileDraft>(saved);
   const set = (changes: Partial<ProfileConfig>) => setDraft((d) => ({ ...d, config: { ...d.config, ...changes } }));
@@ -220,7 +223,7 @@ function Editor({ profile }: { profile: InsightsProfile }) {
     <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="grid min-w-0 content-start gap-6">
         {!profile.available && profile.reason && <Problems problems={[profile.reason]} />}
-        {!canMake && <Note testId="profile-no-permission">You need the insights.use permission to change this page. An administrator can give it to your role.</Note>}
+        {allowed === false && <Note testId="profile-no-permission">You need the insights.use permission to change this page. An administrator can give it to your role.</Note>}
         <form
           noValidate
           className="grid min-w-0 gap-6"

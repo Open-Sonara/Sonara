@@ -28,7 +28,7 @@ const localDay = (time: number): string => {
 /** The instant a choice means (the end of the chosen day here, at most `maxDays` from now); undefined while there is none. */
 export function untilInstant(until: Until, maxDays = 365): string | null | undefined {
   if (until.choice === FOREVER) return null;
-  if (until.choice !== ON_A_DAY) return endOf(Number(until.choice));
+  if (until.choice !== ON_A_DAY) return endOf(Math.min(Number(until.choice), maxDays));
   if (!isDay(until.day) || until.day <= localDay(Date.now())) return undefined;
   const [day, last] = [new Date(`${until.day}T23:59:00`).toISOString(), endOf(maxDays)];
   return day < last ? day : last;
@@ -39,9 +39,11 @@ export function UntilField({ value, onChange, forever, maxDays = 365, label = "U
   const days = DURATIONS.filter((d) => d.days <= maxDays);
   const listed = days.some((d) => d.days === maxDays) || maxDays > 365 ? days : [...days, { value: String(maxDays), label: `${maxDays} days, the most here`, days: maxDays }];
   const options = [...(forever ? [{ value: FOREVER, label: "Until I stop it" }] : []), ...listed.map((d) => ({ value: d.value, label: `${d.label}, until ${formatDate(new Date(now + d.days * 86_400_000).toISOString())}` })), { value: ON_A_DAY, label: "A day I choose" }];
+  // This server may allow less than what a form starts with: then it's as long as it allows.
+  const choice = options.some((o) => o.value === value.choice) ? value.choice : String(maxDays);
   return (
     <div className="grid content-start gap-3">
-      <FormField label={label}>{(c) => <SelectField {...c} value={value.choice} onValueChange={(choice) => onChange({ ...value, choice })} options={options} />}</FormField>
+      <FormField label={label}>{(c) => <SelectField {...c} value={choice} onValueChange={(next) => onChange({ ...value, choice: next })} options={options} />}</FormField>
       {value.choice === ON_A_DAY && (
         <FormField label="Last day" error={value.day && untilInstant(value) === undefined ? "Choose a day from tomorrow on." : null}>
           {(c) => <Input {...c} type="date" value={value.day} min={localDay(now + 86_400_000)} max={localDay(now + maxDays * 86_400_000)} onChange={(e) => onChange({ ...value, day: e.target.value })} />}

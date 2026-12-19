@@ -19,14 +19,16 @@ import { sharingKeys } from "@/lib/insights/w5/keys";
 import { saveJson } from "@/lib/insights/w5/save-file";
 import type { CardDesign, CardDesignSummary } from "@/lib/insights/w5/types";
 import { fileName } from "@/lib/insights/w5/words";
+import { useFocusBack } from "../sharing/focus-back";
 import { DesignSwatch } from "./design-editor";
 
-function NameDialog({ title, description, start, action, pending, error, onSubmit, onClose }: { title: string; description: string; start: string; action: string; pending: boolean; error: unknown; onSubmit: (name: string) => void; onClose: () => void }) {
+function NameDialog({ title, description, start, action, pending, error, onSubmit, onClose, instead }: { title: string; description: string; start: string; action: string; pending: boolean; error: unknown; onSubmit: (name: string) => void; onClose: () => void; /** Where focus goes when what opened it is gone. */ instead?: () => HTMLElement | null }) {
+  const focus = useFocusBack(instead);
   const [name, setName] = useState(start);
   const [tried, setTried] = useState(false);
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-sm" {...focus}>
         <form
           noValidate
           className="grid gap-4"
@@ -62,7 +64,7 @@ function useDesignsChanged() {
   return () => void queryClient.invalidateQueries({ queryKey: sharingKeys.cardOptions });
 }
 
-export function SaveDesignDialog({ design, onClose, onSaved }: { design: CardDesign; onClose: () => void; onSaved: (design: CardDesignSummary) => void }) {
+export function SaveDesignDialog({ design, onClose, onSaved, instead }: { design: CardDesign; onClose: () => void; onSaved: (design: CardDesignSummary) => void; instead?: () => HTMLElement | null }) {
   const changed = useDesignsChanged();
   const save = useMutation({
     mutationFn: (name: string) => cardsApi.saveDesign(name, design),
@@ -74,7 +76,7 @@ export function SaveDesignDialog({ design, onClose, onSaved }: { design: CardDes
     },
     onError: () => {},
   });
-  return <NameDialog title="Save as my design" description="You can use it for every card, and give it to others as a file." start="" action="Save" pending={save.isPending} error={save.error} onSubmit={(name) => save.mutate(name)} onClose={onClose} />;
+  return <NameDialog title="Save as my design" description="You can use it for every card, and give it to others as a file." start="" action="Save" pending={save.isPending} error={save.error} onSubmit={(name) => save.mutate(name)} onClose={onClose} instead={instead} />;
 }
 
 /** "design.colors.text: A text needs…" without the place, which means nothing to a person. */

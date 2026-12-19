@@ -24,6 +24,7 @@ import { personLabel, SHARE_KINDS } from "@/lib/insights/w5/words";
 import { formatDay } from "@/lib/stats/stats";
 import { formatDate } from "@/lib/utils/format";
 import { CardPictureView } from "../sharing/card-picture";
+import { useFocusBack } from "../sharing/focus-back";
 import { SharedPageView } from "../sharing/page-view";
 
 export const WITH_ME_HREF = "/insights/shared?view=with-me";
@@ -111,6 +112,7 @@ export function SetupDifferences({ used }: { used: Pick<SetupUsed, "unmatched" |
 const PAGES = { dashboard: "dashboards", report: "reports" } as const;
 
 function UseSetup({ id, setup, onClose }: { id: string; setup: SharedSetup; onClose: () => void }) {
+  const focus = useFocusBack();
   const [name, setName] = useState(setup.name);
   const review = useQuery({ queryKey: [...sharingKeys.opened(id), "use"], queryFn: () => sharesApi.use(id, { preview: true }) });
   const use = useMutation({ mutationFn: () => sharesApi.use(id, { name: name.trim() || undefined }), onError: () => {} });
@@ -118,7 +120,7 @@ function UseSetup({ id, setup, onClose }: { id: string; setup: SharedSetup; onCl
   const page = insightsPageBuilt(PAGES[setup.kind]) && made?.id ? `/insights/${PAGES[setup.kind]}/${made.id}` : null;
   return (
     <Dialog open onOpenChange={(open) => !open && !use.isPending && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="use-setup">
+      <DialogContent className="sm:max-w-md" data-testid="use-setup" {...focus}>
         <DialogHeader>
           <DialogTitle>{made ? "Added" : `Use this ${setup.kind}`}</DialogTitle>
           <DialogDescription>
@@ -238,7 +240,7 @@ export function SharedWithMeView({ id }: { id: string }) {
                 Use it with my listening
               </Button>
             ) : (
-              <p className="text-sm text-muted-foreground">You need the insights.use permission to add it. An administrator can give it to your role.</p>
+              status && <p className="text-sm text-muted-foreground">You need the insights.use permission to add it. An administrator can give it to your role.</p>
             )}
           </div>
         )}

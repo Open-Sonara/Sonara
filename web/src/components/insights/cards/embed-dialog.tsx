@@ -22,10 +22,11 @@ import { embedsApi, linksApi } from "@/lib/insights/w5/api";
 import { busyDelay, retryBusy } from "@/lib/insights/w5/busy";
 import { sharingKeys } from "@/lib/insights/w5/keys";
 import type { CardAsk, CardDesign, Embed, EmbedCode, EmbedOptions } from "@/lib/insights/w5/types";
-import { withOrigin } from "@/lib/insights/w5/words";
+import { embedName, withOrigin } from "@/lib/insights/w5/words";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { CardPictureView, useObjectUrl } from "../sharing/card-picture";
 import { DelayField, FOREVER, type Until, untilInstant, UntilField } from "../sharing/fields";
+import { useFocusBack } from "../sharing/focus-back";
 import { InNoNumber, Problems } from "../sharing/notes";
 import { useLinkPicture } from "../sharing/use-pictures";
 
@@ -81,6 +82,7 @@ const fieldError = (error: unknown, field: string): string | null => {
 /** Making one (`card` and `design`), or changing `embed`. */
 export function EmbedDialog({ card, design, name, embed, onClose }: { card: CardAsk; design: CardDesign; name: string; embed?: Embed; onClose: () => void }) {
   const queryClient = useQueryClient();
+  const focus = useFocusBack();
   const [form, setForm] = useState<EmbedForm>(() => ({
     name: embed?.name ?? "",
     delay: embed?.options?.delay_days ?? 1,
@@ -116,17 +118,17 @@ export function EmbedDialog({ card, design, name, embed, onClose }: { card: Card
   const known = ["allowed_domains", "expires_at", "name"].map((f) => fieldError(save.error, f));
   return (
     <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl" data-testid="embed-dialog">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl" data-testid="embed-dialog" {...focus}>
         <DialogHeader>
           <DialogTitle className="break-words" dir="auto">
-            {embed ? `Change “${embed.name}”` : `Put “${name}” on a website`}
+            {embed ? `Change “${embedName(embed)}”` : `Put “${name}” on a website`}
           </DialogTitle>
           <DialogDescription>Everybody who opens that website sees this card, kept up to date. It shows nothing else, and you can take it away at any time.</DialogDescription>
         </DialogHeader>
         {made ? (
           <>
             <p role="status" className="text-sm font-medium">
-              It works now. You’ll find these lines again under Shared.
+              It works now. You’ll find these lines again under “What you share”.
             </p>
             <EmbedLines embed={made} />
             <DialogFooter>

@@ -22,6 +22,7 @@ import { FORMATS } from "@/lib/insights/w5/words";
 import { formatDate } from "@/lib/utils/format";
 import { ShareButton } from "../share-dialog";
 import { CardPictureView } from "../sharing/card-picture";
+import { useFocusBack } from "../sharing/focus-back";
 import { DownloadMenu, Notes, useCardOptions } from "./card-maker";
 
 export const CARDS_HREF = "/insights/shared";
@@ -89,6 +90,7 @@ export function KeptCardView({ id, onGone }: { id: string; onGone: () => void })
   const kinds = useCardOptions().data?.kinds;
   const canMake = useInsightsStatus().data?.can_create === true;
   const [removing, setRemoving] = useState(false);
+  const focus = useFocusBack();
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = card.data?.id;
   useEffect(() => {
@@ -149,7 +151,7 @@ export function KeptCardView({ id, onGone }: { id: string; onGone: () => void })
         )}
       </div>
       {outside && <p className="text-xs text-pretty text-muted-foreground">When you share it, the same days are counted again the way others may see them, so its numbers can be a little different.</p>}
-      <ConfirmDialog open={removing} onOpenChange={setRemoving} title="Delete this card?" description="What you shared of it stays shared until you stop it." confirmLabel="Delete" destructive onConfirm={() => remove.mutateAsync()} />
+      <ConfirmDialog {...focus} open={removing} onOpenChange={setRemoving} title="Delete this card?" description="What you shared of it stays shared until you stop it." confirmLabel="Delete" destructive onConfirm={() => remove.mutateAsync()} />
     </article>
   );
 }

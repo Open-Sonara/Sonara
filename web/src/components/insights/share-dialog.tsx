@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { CardPictureView, useObjectUrl } from "./sharing/card-picture";
 import { Choice } from "./sharing/choice";
 import { DelayField, FOREVER, type Until, untilInstant, UntilField } from "./sharing/fields";
+import { useFocusBack } from "./sharing/focus-back";
 import { LinkPageBody, linkPageAbout, linkPageTitle } from "./sharing/link-page";
 import { InNoNumber, NotPart, Problems } from "./sharing/notes";
 import { SharedPageView } from "./sharing/page-view";
@@ -283,6 +284,7 @@ function WithLink({ target, onDone, onBusy }: { target: ShareTarget; onDone: () 
   const ends = untilInstant(until, links.data?.max_days);
   const missing = ends === undefined ? "Choose the last day." : null;
   const make = useMutation({
+    gcTime: 0, // its address isn't kept in the page's memory afterwards
     mutationFn: () => linksApi.create({ ...ask, label: label.trim(), expires_at: ends, digest: preview.data?.digest }),
     onMutate: () => onBusy(true),
     onSettled: () => onBusy(false),
@@ -389,9 +391,10 @@ export interface ShareDialogProps {
 
 export function ShareDialog({ target, open, onOpenChange }: ShareDialogProps) {
   const [busy, setBusy] = useState(false);
+  const focus = useFocusBack();
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl" data-testid="insights-share-dialog">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl" data-testid="insights-share-dialog" {...focus}>
         {open && (
           <>
             <DialogHeader>

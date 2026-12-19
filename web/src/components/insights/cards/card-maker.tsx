@@ -7,7 +7,7 @@
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Bookmark, Code2, Download } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -214,6 +214,7 @@ function Maker({ options, start }: { options: CardOptions; start: CardAsk }) {
   const [design, setDesign] = useState<CardDesign>(usual.design);
   const [changing, setChanging] = useState(false);
   const [saving, setSaving] = useState(false);
+  const details = useRef<HTMLButtonElement>(null);
   const canMake = useInsightsStatus().data?.can_create === true;
   const info = options.kinds.find((k) => k.key === ask.kind);
   const wanted = { ask: askFor(ask, info), design };
@@ -249,7 +250,7 @@ function Maker({ options, start }: { options: CardOptions; start: CardAsk }) {
             </h3>
             <DesignPicker designs={options.designs} value={design} onChoose={(d) => setDesign(d.design)} />
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" aria-expanded={changing} onClick={() => setChanging((c) => !c)} data-testid="design-change">
+              <Button ref={details} variant="outline" size="sm" aria-expanded={changing} onClick={() => setChanging((c) => !c)} data-testid="design-change">
                 {changing ? "Hide the details" : "Change size, colors and layout"}
               </Button>
               {canMake && !saved && (
@@ -265,7 +266,7 @@ function Maker({ options, start }: { options: CardOptions; start: CardAsk }) {
           <Result ask={settled.ask} design={settled.design} info={info} preview={preview} isDrawing={isDrawing} />
         </section>
       </div>
-      {saving && <SaveDesignDialog design={drawn && changed.length > 0 ? drawn.design : design} onClose={() => setSaving(false)} onSaved={(d) => setDesign(d.design)} />}
+      {saving && <SaveDesignDialog design={drawn && changed.length > 0 ? drawn.design : design} onClose={() => setSaving(false)} onSaved={(d) => setDesign(d.design)} instead={() => details.current} />}
     </div>
   );
 }

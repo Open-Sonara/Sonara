@@ -29,6 +29,7 @@ import { formatDate } from "@/lib/utils/format";
 import { EmbedDialog, EmbedLines } from "../cards/embed-dialog";
 import { Note } from "../parts";
 import { type Until, untilInstant, UntilField } from "../sharing/fields";
+import { useFocusBack } from "../sharing/focus-back";
 
 function State({ state }: { state: LinkState }) {
   return <ToneBadge tone={state === "outdated" || state === "private" || state === "off" ? "warning" : "neutral"}>{STATES[state].label}</ToneBadge>;
@@ -98,11 +99,12 @@ function useStopping<T extends { id: string; state: LinkState }>(remove: (id: st
 
 function StopDialog<T extends { id: string; state: LinkState }>({ stopping, name, description }: { stopping: ReturnType<typeof useStopping<T>>; name: (item: T) => string; description: string }) {
   const { asked, setAsked, run } = stopping;
+  const focus = useFocusBack();
   // While the dialog closes, it still says what it was about.
   const [last, setLast] = useState<T | null>(null);
   if (asked && asked !== last) setLast(asked);
   const about = asked ?? last;
-  return <ConfirmDialog open={asked !== null} onOpenChange={(open) => !open && setAsked(null)} title={about ? `Stop sharing “${name(about)}”?` : ""} description={description} confirmLabel="Stop sharing" destructive onConfirm={() => run.mutateAsync(asked!)} />;
+  return <ConfirmDialog {...focus} open={asked !== null} onOpenChange={(open) => !open && setAsked(null)} title={about ? `Stop sharing “${name(about)}”?` : ""} description={description} confirmLabel="Stop sharing" destructive onConfirm={() => run.mutateAsync(asked!)} />;
 }
 
 function More({ query }: { query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown } }) {
@@ -158,6 +160,7 @@ function Shares() {
 }
 
 function ChangeLink({ link, maxDays, onClose }: { link: InsightsLink; maxDays: number; onClose: () => void }) {
+  const focus = useFocusBack();
   const queryClient = useQueryClient();
   const [label, setLabel] = useState(link.label);
   const [until, setUntil] = useState<Until>({ choice: "day", day: link.expires_at?.slice(0, 10) ?? "" });
@@ -174,7 +177,7 @@ function ChangeLink({ link, maxDays, onClose }: { link: InsightsLink; maxDays: n
   });
   return (
     <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" {...focus}>
         <form
           noValidate
           className="grid gap-4"
@@ -257,6 +260,7 @@ function Links() {
 }
 
 function Embeds() {
+  const focus = useFocusBack();
   const heading = useRef<HTMLHeadingElement>(null);
   const [open, setOpen] = useState<{ embed: Embed; what: "lines" | "change" } | null>(null);
   const embeds = useQuery({ queryKey: sharingKeys.embeds, queryFn: embedsApi.list });
@@ -305,7 +309,7 @@ function Embeds() {
       <StopDialog stopping={stopping} name={embedName} description="Pages that show it have an empty place from now on. It can’t be turned on again: you’d make a new one." />
       {open?.what === "lines" && (
         <Dialog open onOpenChange={(next) => !next && setOpen(null)}>
-          <DialogContent className="sm:max-w-lg">
+          <DialogContent className="sm:max-w-lg" {...focus}>
             <DialogHeader>
               <DialogTitle className="break-words" dir="auto">
                 Put “{embedName(open.embed)}” on a page

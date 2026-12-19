@@ -98,9 +98,9 @@ async function targetOf(kind: ToShare, id: string): Promise<ShareTarget> {
 
 /** Shares something another page linked here for. */
 function ShareFromAddress({ kind, id, onDone }: { kind: ToShare; id: string; onDone: () => void }) {
-  const canMake = useInsightsStatus().data?.can_create === true;
-  const target = useQuery({ queryKey: sharingKeys.toShare(kind, id), queryFn: () => targetOf(kind, id), enabled: canMake, retry: false });
-  if (!canMake) return <Note testId="share-no-permission">You need the insights.use permission to share something. An administrator can give it to your role.</Note>;
+  const allowed = useInsightsStatus().data?.can_create; // undefined: not known yet
+  const target = useQuery({ queryKey: sharingKeys.toShare(kind, id), queryFn: () => targetOf(kind, id), enabled: allowed === true, retry: false });
+  if (allowed === false) return <Note testId="share-no-permission">You need the insights.use permission to share something. An administrator can give it to your role.</Note>;
   if (target.isPending)
     return (
       <LoadingRegion label="Opening what you want to share">

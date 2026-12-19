@@ -49,7 +49,7 @@ export const VISIBILITIES: Record<Visibility, { label: string; detail: string }>
   public: { label: "Public", detail: "People with a link, and everybody who knows your handle: websites and apps can read it at your public address." },
 };
 
-/** "at once", "1 day later", "7 days later". */
+/** "with today", "without the last day", "without the last 7 days": a part of a line. */
 export function delayText(days: number): string {
   if (days === 0) return "with today";
   return days === 1 ? "without the last day" : `without the last ${days} days`;
