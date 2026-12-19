@@ -77,7 +77,7 @@ describe("the history", () => {
     expect(screen.getByTestId("history-totals")).toHaveTextContent("20 November to 19 December 2026. 170 starts, 141 of them long enough to count as plays, and 8 h 51 min of listening.");
     expect(screen.getByRole("heading", { name: "Saturday, 19 December 2026" })).toBeInTheDocument();
     expect(rows()).toHaveLength(4);
-    expect(rows()[0]).toHaveTextContent("00:56Glass 18.1TessellateLaptop");
+    expect(rows()[0]).toHaveTextContent("12:56 AMGlass 18.1TessellateLaptop");
     expect(listening.history.mock.calls[0].slice(0, 3)).toEqual([{ period: { preset: "last_30" }, filters: null }, "", null]);
     expect(screen.getByRole("link", { name: "What is known about your plays" })).toHaveAttribute("href", "/insights/settings/data");
     // deleting a selection isn't built yet
@@ -175,7 +175,7 @@ describe("removing a play", () => {
     await screen.findByTestId("history-list");
     const [play] = answer("history").items;
     const dialog = await ask();
-    expect(dialog).toHaveTextContent("Glass 18.1 by Tessellate, Saturday, 19 December 2026, 00:56. This can’t be undone.");
+    expect(dialog).toHaveTextContent("Glass 18.1 by Tessellate, Saturday, 19 December 2026, 12:56 AM. This can’t be undone.");
     expect(await within(dialog).findByText("1 listening session")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("Recovery points from before still have it.");
     const chosen = { recordings: [play.key], since: play.started_at, until: "2026-12-18T23:56:33.138Z" };

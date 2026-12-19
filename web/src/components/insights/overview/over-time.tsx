@@ -78,7 +78,7 @@ export function OverTime({ ask, step, onOpen }: { ask: PageAsk | null; step: Gra
       together={BOTH}
       bare
       onOpen={onOpen}
-      actions={<SelectField aria-label="What the chart shows" className="h-8 w-40" value={metric} onValueChange={setMetric} options={TIME_MEASURES.map((m) => ({ ...m }))} />}
+      actions={<SelectField aria-label="What the chart shows" className="h-8 w-40 max-w-full" value={metric} onValueChange={setMetric} options={TIME_MEASURES.map((m) => ({ ...m }))} />}
       testId="insights-over-time"
     />
   );

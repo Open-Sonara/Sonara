@@ -162,7 +162,7 @@ export function HistoryPage() {
         <InsightsToolbar view={view} labels={first?.labels} compare={false} />
         <div className="flex min-w-0 flex-wrap items-start gap-2" role="search" aria-label="Your history">
           <SearchField value={text} onChange={(q) => change({ q: q || null })} />
-          <div className="grid w-full grid-cols-2 gap-2 @md:flex @md:w-auto">
+          <div className="grid w-full gap-2 @2xs:grid-cols-2 @md:flex @md:w-auto">
             <Pick view={view} field="outcome" label="How it ended" all="However it ended" names={OUTCOMES} />
             <Pick view={view} field="origin" label="Where it was played" all="Played anywhere" names={{ sonara: "Played in Sonara", imported: "Imported" }} />
           </div>

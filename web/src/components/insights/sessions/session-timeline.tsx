@@ -9,8 +9,7 @@ import { useMemo } from "react";
 import { type ChartData, formatValue } from "@/lib/insights/chart";
 import type { SessionAnswer } from "@/lib/insights/w1/types";
 import { stripOf, stripTicks } from "@/lib/insights/w1/strip";
-import { heardText, OUTCOMES } from "@/lib/insights/w1/words";
-import { clockTime } from "@/lib/timemachine/sessions";
+import { heardText, OUTCOMES, timeOfDay } from "@/lib/insights/w1/words";
 import { ChartFrame } from "../charts";
 import { PatternDefs, usePatternId } from "../charts/patterns";
 import { type Mark, Plot, usePlotSize } from "../charts/plot";
@@ -42,7 +41,7 @@ export function SessionTimeline({ session, zone, onSelect }: { session: SessionA
       col: i,
       box: { ...boxes[i], y: top, h: bottom - top },
       tip: {
-        title: `${clockTime(p.play.started_at, zone)} ${p.play.title}`,
+        title: `${timeOfDay(p.play.started_at, zone)} ${p.play.title}`,
         rows: [
           { value: p.play.artist ?? "Unknown artist" },
           { label: "Energy", value: p.energy === null ? "Not analysed" : `${formatValue(p.energy * 100, "score", { noun: false })} of 100` },
@@ -52,7 +51,7 @@ export function SessionTimeline({ session, zone, onSelect }: { session: SessionA
       },
       choose: onSelect ? { series: { key: "plays", label: "Plays", points: [] }, point: { key: String(i), label: p.play.title, value: null }, label: p.play.title, drill: null } : undefined,
     }));
-    const times = stripTicks(start, made.length, Math.floor(room / (52 * size.scale))).map((t) => ({ x: x(t), text: clockTime(new Date(new Date(start).getTime() + t).toISOString(), zone) }));
+    const times = stripTicks(start, made.length, Math.floor(room / (64 * size.scale))).map((t) => ({ x: x(t), text: timeOfDay(new Date(new Date(start).getTime() + t).toISOString(), zone) }));
     return { strip: made.plays.map((p, i) => ({ ...p, box: boxes[i] })), marks: list, ticks: times, floor: bottom };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `energies` is made from the session
   }, [session, size.width, size.height, size.scale, zone, analysed, text]);
@@ -68,7 +67,7 @@ export function SessionTimeline({ session, zone, onSelect }: { session: SessionA
     pointLabel: "Song",
     additive: false,
     missingLabel: "Not analysed",
-    series: [{ key: "energy", label: "Energy", points: plays.map((p, i) => ({ key: String(i), label: clockTime(p.started_at, zone), longLabel: `${clockTime(p.started_at, zone)} ${p.title}`, value: energies[i] === null || energies[i] === undefined ? null : Math.round(energies[i]! * 1000) / 10 })) }],
+    series: [{ key: "energy", label: "Energy", points: plays.map((p, i) => ({ key: String(i), label: timeOfDay(p.started_at, zone), longLabel: `${timeOfDay(p.started_at, zone)} ${p.title}`, value: energies[i] === null || energies[i] === undefined ? null : Math.round(energies[i]! * 1000) / 10 })) }],
   };
   const known = energy.coverage;
   return (

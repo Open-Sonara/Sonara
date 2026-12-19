@@ -53,10 +53,10 @@ export function PlayRow({ play, zone, onPlay, actions, id, device }: PlayRowProp
   const said = [whole ? null : words.outcome, words.outcome ? heard?.replace(/^Heard /, "") : heard, play.client?.label === device ? null : play.client?.label, play.imported_from && `From ${play.imported_from.label}`].filter(Boolean);
   return (
     <li id={id} tabIndex={id ? -1 : undefined} className="grid min-w-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus:bg-accent/60" data-testid="play-row" data-outcome={play.outcome ?? undefined}>
-      <div className="flex min-w-0 items-center gap-3 px-2 py-1.5 max-sm:gap-2">
-        <span className={cn("w-11 shrink-0 text-xs text-muted-foreground tabular-nums", play.time_precision === "day" && "text-[0.7rem] leading-tight")}>{time}</span>
+      <div className="flex min-w-0 items-center gap-3 px-2 py-1.5 max-sm:gap-2 @max-2xs:flex-wrap @max-2xs:gap-y-0">
+        <span className={cn("w-14 shrink-0 text-xs @max-2xs:w-full text-muted-foreground tabular-nums", play.time_precision === "day" && "text-[0.7rem] leading-tight")}>{time}</span>
         <Artwork src={play.image} size={64} className="size-10 shrink-0 max-[22rem]:hidden" sizes="40px" />
-        <div className="grid min-w-0 flex-1 gap-x-4 @xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @xl:items-center">
+        <div className="grid min-w-0 flex-1 gap-x-4 @xl:grid-cols-[minmax(0,1fr)_fit-content(60%)] @xl:items-center">
           <div className="grid min-w-0">
             {play.track_id ? (
               <Link href={`/tracks/${play.track_id}`} className={`truncate text-left text-sm font-medium ${LINK}`} dir="auto" title={play.title}>
@@ -71,7 +71,7 @@ export function PlayRow({ play, zone, onPlay, actions, id, device }: PlayRowProp
               {[play.artist ?? "Unknown artist", play.track_id ? null : "Not in your library"].filter(Boolean).join(" · ")}
             </span>
           </div>
-          {said.length > 0 && <span className="text-xs text-pretty text-muted-foreground tabular-nums @xl:text-right">{said.join(" · ")}</span>}
+          {said.length > 0 && <span className="text-xs text-pretty wrap-anywhere text-muted-foreground tabular-nums @xl:text-right">{said.join(" · ")}</span>}
         </div>
         <div className="flex shrink-0 items-center">
           {onPlay && (

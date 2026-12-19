@@ -44,15 +44,21 @@ export function SplitChart({ ask, split, metric, onOpen }: { ask: PageAsk; split
   const unknown = result !== undefined && result.rows.length > 0 && rows.length === 0;
   const since = result?.coverage.find((c) => c.key === dimension)?.since;
   const coverage = result?.coverage.filter((c) => c.key === dimension || c.key === metric) ?? [];
+  // Nothing to draw: a line after the charts instead of an empty one between them.
+  if (unknown && !answer.refreshing)
+    return (
+      <p className="order-last col-span-full text-xs text-pretty text-muted-foreground" data-testid={`split-${dimension}`}>
+        <span className="font-medium text-foreground">{title}</span>: not known for the plays of this period.{since ? ` Recorded since ${formatDay(since)}.` : ""}
+      </p>
+    );
   return (
     <ResultChart
       type="bar"
-      result={result ? { ...result, rows, coverage: unknown ? [] : coverage, ...(unknown ? { other: null } : {}) } : null}
+      result={result ? { ...result, rows, coverage } : null}
       title={title}
       description={description}
       height={180}
       options={{ metric, warnings: false }}
-      emptyText={unknown ? `Not known for the plays of this period.${since ? ` Recorded since ${formatDay(since)}.` : ""}` : undefined}
       state={answer.state === "error" || answer.state === "too_heavy" ? { kind: "error", error: answer.error, onRetry: answer.retry } : !result || answer.refreshing ? { kind: "loading" } : undefined}
       onSelect={(s: ChartSelection) => {
         const drill = s.drill as FilterNode | null;

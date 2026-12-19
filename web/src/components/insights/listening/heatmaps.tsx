@@ -53,8 +53,8 @@ const busiestName = (answer: HeatmapAnswer, row: HeatmapAnswer["busiest"][number
     .filter(Boolean)
     .join(", ");
 
-/** `span`: the days the page is about. */
-export function Heatmaps({ ask: page, span, onOpen }: { ask: PageAsk | null; span: Pick<Span, "from" | "to" | "days">; onOpen: (behind: Behind) => void }) {
+/** `span`: the days the page is about. `said`: the codes of the notes the page says itself. */
+export function Heatmaps({ ask: page, span, said = [], onOpen }: { ask: PageAsk | null; span: Pick<Span, "from" | "to" | "days">; said?: readonly string[]; onOpen: (behind: Behind) => void }) {
   const status = useInsightsStatus().data;
   const [kind, setKind] = useAddressChoice("heatmap", HEAT_KINDS, "hour_weekday");
   const [metric, setMetric] = useAddressChoice("measure", MEASURES, "listened_ms");
@@ -122,7 +122,7 @@ export function Heatmaps({ ask: page, span, onOpen }: { ask: PageAsk | null; spa
           </ol>
         </div>
       )}
-      {data && chart && <SmallPrint notes={[...(chart.without ? [`${plays(chart.without)} without a time of day ${chart.without === 1 ? "isn’t" : "aren’t"} drawn: only the day is known.`] : []), ...(chart.uneven ? [chart.uneven] : []), ...warningTexts(data.warnings)]} />}
+      {data && chart && <SmallPrint notes={[...(chart.without ? [`${plays(chart.without)} without a time of day ${chart.without === 1 ? "isn’t" : "aren’t"} drawn: only the day is known.`] : []), ...(chart.uneven ? [chart.uneven] : []), ...warningTexts(data.warnings, said)]} />}
       <Habits ask={page} onOpen={(habit) => onOpen({ title: habit.name, question: { ...question, metrics: ["listened_ms"], period: page?.period }, drill: habitFilter(habit), from: MEASURE_NAMES.listened_ms, plays: insightsPageBuilt("history") ? historyHref({ ...question, period: page?.period }, habitFilter(habit)) : undefined })} />
     </Section>
   );

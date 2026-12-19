@@ -52,7 +52,7 @@ describe("sessions", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
     expect(screen.getByText(/more than 30 minutes, which you can change in Insights’ settings/)).toBeInTheDocument();
     expect(screen.getByText(/29 sessions, 19 min on average, the longest 43 min\. 141 plays and 8 h 50 min of music in them\./)).toBeInTheDocument();
-    const first = within(list).getByRole("link", { name: "Tuesday, 15 December 2026, 08:04 to 08:41" });
+    const first = within(list).getByRole("link", { name: "Tuesday, 15 December 2026, 8:04 AM to 8:41 AM" });
     expect(first).toHaveAttribute("href", `/insights/listening/sessions/${ids[0]}`);
     await expectAccessible(container);
   });
@@ -148,7 +148,7 @@ describe("one session", () => {
   it("tells what was recorded about a play, and what wasn't", async () => {
     renderPage(<SessionPage id={ids[0]} />);
     const [first] = within(await screen.findByTestId("session-plays")).getAllByTestId("play-row");
-    const details = within(first).getByRole("button", { name: "Details of Morning 16.1, 08:04" });
+    const details = within(first).getByRole("button", { name: "Details of Morning 16.1, 8:04 AM" });
     await userEvent.click(details);
     expect(details).toHaveAttribute("aria-expanded", "true");
     const list = within(first).getByTestId("play-details");

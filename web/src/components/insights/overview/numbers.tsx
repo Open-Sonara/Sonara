@@ -57,7 +57,7 @@ export function Lead({ figures, onAsk }: { figures: ListeningFigure[]; onAsk: (a
           {first.note && <span className="text-xs text-pretty">{first.note}</span>}
         </dd>
       </dl>
-      <dl className="grid grid-cols-3 gap-4">
+      <dl className="grid gap-4 @2xs:grid-cols-3">
         {others.map((f) => (
           <div key={f.key} className="grid min-w-0 content-start gap-0.5" data-testid={`insights-total-${f.key}`}>
             <dt className="flex items-center gap-0.5 text-xs text-muted-foreground">

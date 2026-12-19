@@ -75,7 +75,7 @@ describe("listening", () => {
     expect(devices).not.toHaveTextContent("Not known");
     // about listening time, which this chart doesn't show
     expect(devices).not.toHaveTextContent("10 of 48");
-    expect(await screen.findByTestId("split-context_type")).toHaveTextContent("Not known for the plays of this period. Recorded since Aug 22, 2026.");
+    expect(await screen.findByTestId("split-context_type")).toHaveTextContent("Played from: not known for the plays of this period. Recorded since Aug 22, 2026.");
   });
 
   it("keeps what the charts show in the address", async () => {

@@ -128,9 +128,9 @@ describe("a session in words", () => {
 
   it("says when, for how long and what it was played on", () => {
     expect(sessionName(session)).toBe("Session on Tuesday, 15 December 2026");
-    expect(sessionTimes(session, "Europe/Berlin")).toBe("08:04 to 08:41");
-    expect(sessionTimes({ ...session, started_at: "2026-12-15T22:50:00Z", ended_at: "2026-12-15T23:10:00Z" }, "Europe/Berlin")).toBe("23:50 to 00:10 the next day");
-    expect(sessionTimes({ ...session, approximate: true }, "Europe/Berlin")).toBe("About 08:04 to 08:41");
+    expect(sessionTimes(session, "Europe/Berlin")).toBe("8:04 AM to 8:41 AM");
+    expect(sessionTimes({ ...session, started_at: "2026-12-15T22:50:00Z", ended_at: "2026-12-15T23:10:00Z" }, "Europe/Berlin")).toBe("11:50 PM to 12:10 AM the next day");
+    expect(sessionTimes({ ...session, approximate: true }, "Europe/Berlin")).toBe("About 8:04 AM to 8:41 AM");
     expect(sessionLength(session)).toBe("37 min");
     expect(sessionLength({ ...session, approximate: true })).toBe("at least 37 min");
     expect(whereText(session)).toBe("Phone");

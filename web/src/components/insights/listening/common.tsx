@@ -181,7 +181,7 @@ export function Section({ title, description, actions, children, testId, classNa
           <h2 className="text-base font-semibold tracking-tight text-balance">{title}</h2>
           {description && <div className="max-w-prose text-xs text-pretty text-muted-foreground">{description}</div>}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2 *:max-w-full">{actions}</div>}
       </div>
       {children}
     </section>

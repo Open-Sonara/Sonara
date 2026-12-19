@@ -3,7 +3,7 @@
  * number, when a play or a session was, and what the codes of a play are called. Not desktop-synced; no `next/*` imports.
  */
 import { formatCount, formatDay, formatListening } from "@/lib/stats/stats";
-import { clockTime, localDayOf } from "@/lib/timemachine/sessions";
+import { localDayOf } from "@/lib/timemachine/sessions";
 import { changeOf, changeText, countUnit, formatValue, saysUnit } from "../chart";
 import type { DatasetInfo, FilterNode, Period, ResultValue, Unit } from "../types";
 import type { ListeningSession, Outcome, PlayedRecording } from "./types";
@@ -65,9 +65,19 @@ export function codeLabel(dataset: DatasetInfo | null | undefined, field: string
   return (values.length ? values : (dataset?.fields.find((f) => f.key === field)?.values ?? [])).find((v) => v.id === code)?.label ?? code;
 }
 
+/** "8:04 AM" as a clock in the zone shows it: written like the hours of the charts beside it ("8 AM – 9 AM"). */
+export function timeOfDay(iso: string, timeZone: string): string {
+  const written = (zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(iso)).replace("\u202f", " ");
+  try {
+    return written(timeZone);
+  } catch {
+    return written("UTC");
+  }
+}
+
 /** "14:05", or that only the day is known. */
 export function playTime(play: Pick<PlayedRecording, "started_at" | "time_precision">, timeZone: string): string {
-  return play.time_precision === "day" ? "Time not known" : clockTime(play.started_at, timeZone);
+  return play.time_precision === "day" ? "Time not known" : timeOfDay(play.started_at, timeZone);
 }
 
 /** "Heard 2:10 of 3:20". Null when the length of the play isn't known. */
@@ -81,9 +91,9 @@ export const OUTCOMES: Record<Outcome, string> = { completed: "Heard to the end"
 
 // --- a session ----------------------------------------------------------------------------------------------------------
 
-/** "14:05 to 16:40", with the day it ended on when that's another one. */
+/** "2:05 PM to 4:40 PM", with the day it ended on when that's another one. */
 export function sessionTimes(session: Pick<ListeningSession, "started_at" | "ended_at" | "day" | "approximate">, timeZone: string): string {
-  const [start, end] = [clockTime(session.started_at, timeZone), clockTime(session.ended_at, timeZone)];
+  const [start, end] = [timeOfDay(session.started_at, timeZone), timeOfDay(session.ended_at, timeZone)];
   const until = localDayOf(session.ended_at, timeZone) === session.day ? end : `${end} the next day`;
   return `${session.approximate ? "About " : ""}${start} to ${until}`;
 }

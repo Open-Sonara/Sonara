@@ -117,12 +117,12 @@ function Page({ data, ask, onAsk, onOpen, showAll, clearFilter }: { data: Overvi
         <MeasureOverTime ask={ask} step={step} metric={metric} label={NAMES[metric]} onOpen={onOpen} height={280} testId="insights-listening-time" />
       </Section>
 
-      <Heatmaps ask={ask} span={data.period} onOpen={onOpen} />
+      <Heatmaps ask={ask} span={data.period} said={data.warnings.map((w) => w.code)} onOpen={onOpen} />
 
       {ask && (
         <>
           <Section title="Completed, partly heard and skipped" description="A skip says nothing about whether you like a song, only that it ended early." testId="insights-ended">
-            <div className="grid min-w-0 gap-x-10 gap-y-6 @2xl:grid-cols-2">
+            <div className="grid min-w-0 items-start gap-x-10 gap-y-6 @2xl:grid-cols-2">
               <SplitChart ask={ask} split={OUTCOME_SPLIT} metric="starts" onOpen={onOpen} />
               {how && <Figures group={{ ...how, title: "In numbers" }} days={data.period.days} onAsk={onAsk} />}
             </div>
