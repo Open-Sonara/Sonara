@@ -361,7 +361,7 @@ What the library holds, how complete its metadata is, its audio quality and how 
 | The daily job | Time |
 |---|---:|
 | What the library holds | 2.8 s |
-| Metadata health (23 checks and the score) | 5.6 s |
+| Metadata health (22 checks, the list of tracks added lately and the score) | 5.6 s |
 | Audio quality | 3.8 s |
 | What anybody uses | 2.6 s |
 | All of it, as the worker runs it | 14.1 s |
@@ -373,8 +373,8 @@ What the library holds, how complete its metadata is, its audio quality and how 
 | Page: audio quality | 33 (34) |
 | Page: what anybody uses | 26 (31) |
 | Page: what you use (then kept for ten minutes) | 3 603 (4 408) |
-| Page: library, for somebody with restrictions (then kept for an hour) | 3 547 (4 155) |
-| Page: metadata health, for somebody with restrictions (then kept for an hour) | 5 209 (8 617) |
+| Counting the library for somebody with restrictions (a job) | 3 547 (4 155) |
+| Counting metadata health for somebody with restrictions (a job) | 5 209 (8 617) |
 | Artists that may be one | 254 (454) |
 | Albums that may be one | 494 (700) |
 | Question: tracks by genre | 432 (443) |
@@ -391,7 +391,7 @@ What the library holds, how complete its metadata is, its audio quality and how 
 
 The other 38 lists took 22 to 936 ms. Measured on 2026-12-18 on the machine above while other builds and tests used it, so the times are higher than on a quiet machine and vary: an earlier run of the same data took 2.0 s for "what you use" and 13.3 s for the job.
 
-**What's slow.** People with library restrictions get nothing that was stored, because it is about the whole library: theirs is counted while they wait. On a machine a few times slower, a library this large doesn't fit into the ten seconds a question may take (`insights.query_timeout_s`); the page then says so, and doesn't try again for a quarter of an hour.
+**What's slow.** People with library restrictions get nothing that was stored, because it is about the whole library. What they may see is counted while they wait up to 20,000 tracks; for more a job counts it once and the page says that it's being counted. What it found is shown to everybody with the same restrictions for up to a week, and counted again when somebody opens the page after the whole library was counted anew.
 
 Reproduce (from `server/`, with an empty database you can throw away):
 

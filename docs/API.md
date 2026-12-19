@@ -4791,7 +4791,7 @@ A step that starts a Time Machine job (a large soundtrack, forgotten favorites) 
 
 ---
 
-## Blends 🚧 (`library.stream`)
+## Blends (`library.stream`)
 
 Sonara Blend (Phase 42) makes shared playlists from the music taste of several people, with their consent. Routes are under `/blends`. Joining, looking, voting and leaving need `library.stream`; creating and running Blends (generating, inviting, changing settings, managing people) also needs **`blend.use`** (administrators, library managers and users; restricted accounts and demo guests don't have it). While Blend is off for the server every route answers **409 `blends_disabled`** except `DELETE /public/blends/me` (a guest can always leave); nothing is deleted (except [guests](#guests) whose time is over).
 
@@ -5343,7 +5343,7 @@ Modules are asked by background jobs only, within the extension's `timeout_ms` (
 
 ---
 
-## Insights 🚧 (`library.stream`)
+## Insights (`library.stream`)
 
 Sonara Insights (Phase 43) counts a person's listening, the library and the server. Routes are under `/insights`. Reading one's own numbers needs `library.stream`, like the Statistics page; dashboards, reports, exports and sharing also need **`insights.use`** (administrators, library managers and users; restricted accounts and demo guests don't have it); numbers about the server need the permission that guards them everywhere else (`storage.manage`, `flow.manage`, …). Nobody sees another person's listening, whatever their role.
 
