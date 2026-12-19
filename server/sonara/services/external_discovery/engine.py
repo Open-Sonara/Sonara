@@ -386,6 +386,7 @@ def taste(db: Session, user: User) -> Taste:
     from sonara.services.discovery import library_index
     from sonara.services.discovery import profile as profiles
     from sonara.services.insights.discovery import learning
+    from sonara.services.timemachine import sealing
 
     prefs = preferences(db, user)
     interests = prefs.interests or {}
@@ -451,8 +452,15 @@ def taste(db: Session, user: User) -> Taste:
         .where(*imported_history.mine(db, user, "recommendations"), ListeningEvent.counted.is_(True))
         .group_by(TrackArtist.artist_id)
         .having(func.min(ListeningEvent.started_at) >= since, func.count() >= 2)
-        .order_by(func.count().desc()).limit(5)
+        .order_by(func.count().desc()).limit(5 if not sealing.held(db, user.id) else 50)
     ).all()  # fmt: skip
+    if recent_rows and sealing.held(
+        db, user.id
+    ):  # whoever they played in a month that was summarized isn't new
+        old = sealing.months(db, user, imported="recommendations").subquery()
+        known = set(db.scalars(select(TrackArtist.artist_id).join(old, old.c.track_id == TrackArtist.track_id)
+                               .where(TrackArtist.artist_id.in_([a for a, _ in recent_rows]))))  # fmt: skip
+        recent_rows = [r for r in recent_rows if r[0] not in known][:5]
     ranked = sorted(profile.artist_affinity.items(), key=lambda kv: -kv[1])[:15]
     sounds = _sounds_like(index, profile, {a for a, _ in ranked[:5]} | set(hearted))
     wanted = (

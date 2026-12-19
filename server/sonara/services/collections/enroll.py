@@ -32,7 +32,7 @@ from datetime import timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import distinct, func, select, true
+from sqlalchemy import distinct, func, select, true, union_all
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import SonaraError
@@ -47,6 +47,7 @@ from sonara.models import (
     ListeningEvent,
     Playlist,
     PlaylistEntry,
+    TimeMachineMonth,
     TrackArtist,
     TrackGenre,
     User,
@@ -109,12 +110,17 @@ def _listening(db: Session, user: User) -> Any:
 
     if not automation.has_imported_listening(db, user.id):
         return UserTrackStatistics.__table__
-    event = ListeningEvent
-    return (select(event.track_id.label("track_id"),
-                   func.count().filter(event.counted.is_(True)).label("play_count"),
-                   func.coalesce(func.sum(event.played_ms), 0).label("total_listened_ms"))
-            .where(event.user_id == user.id, event.origin.is_(None), event.track_id.isnot(None))
-            .group_by(event.track_id).subquery("native_listening"))  # fmt: skip
+    event, month = ListeningEvent, TimeMachineMonth
+    single = (select(event.track_id.label("track_id"), func.count().filter(event.counted.is_(True)).label("play_count"),
+                     func.coalesce(func.sum(event.played_ms), 0).label("total_listened_ms"))
+              .where(event.user_id == user.id, event.origin.is_(None), event.track_id.isnot(None))
+              .group_by(event.track_id))  # fmt: skip
+    summed = select(month.track_id, month.plays, month.listened_ms).where(  # plays that are only left in sums
+        month.user_id == user.id, month.sealed, month.source_key == "native", month.track_id.isnot(None))  # fmt: skip
+    each = union_all(single, summed).subquery()
+    return (select(each.c.track_id, func.sum(each.c.play_count).label("play_count"),
+                   func.sum(each.c.total_listened_ms).label("total_listened_ms"))
+            .group_by(each.c.track_id).subquery("native_listening"))  # fmt: skip
 
 
 def _library(db: Session, user: User, rules: dict[str, Any]) -> dict[uuid.UUID, str]:

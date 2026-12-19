@@ -6,7 +6,7 @@ deletes the rest of it, so nothing comes back when the switch is turned on again
 leaves:
 
 * :func:`settle` after somebody changed their choices, left, was removed or became a viewer (signals);
-* :func:`history_deleted` when somebody deletes their listening history (``privacy._delete_history``, and Vault when it
+* :func:`history_deleted` when somebody deletes their listening history (``privacy.delete_history``, and Vault when it
   repeats that after a restore).
 
 Accounts that are only turned off keep theirs: they're left out while they are.

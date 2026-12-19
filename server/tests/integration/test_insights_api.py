@@ -27,7 +27,8 @@ API = "/api/v1"
 URL = f"{API}/insights"
 PLAYS = {"dataset": "history_days", "metrics": ["plays"]}
 # answered while Insights is off, too
-ALWAYS = {("GET", f"{URL}/preferences"), ("PUT", f"{URL}/preferences")}
+ALWAYS = {("GET", f"{URL}/preferences"), ("PUT", f"{URL}/preferences"),
+          ("GET", f"{URL}/data/deletion"), ("DELETE", f"{URL}/data")}  # fmt: skip
 
 
 @pytest.fixture

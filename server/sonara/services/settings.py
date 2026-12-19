@@ -1594,7 +1594,9 @@ class BlendSettings(_Group):
 class InsightsRetention(_Group):
     """How long detailed data is kept, in days (``None``: for good). ``play_details``: pauses, seeks, clock corrections
     and device names of plays; ``raw_plays``: single plays, whose months are summarized for good first; ``report_runs``,
-    ``exports``, ``offers`` (recommendations shown), ``sessions`` (stored listening sessions)."""
+    ``exports``, ``offers`` (recommendations shown), ``sessions`` (the sessions of summarized plays; those of single plays
+    are worked out from them), ``transfers`` (whose traffic it was and on which device; the server's totals per day
+    stay), ``metrics`` (the server's own measurements), ``acquisition`` (the steps of downloads)."""
 
     play_details: int | None = Field(default=None, ge=30, le=36500)
     raw_plays: int | None = Field(default=None, ge=400, le=36500)
@@ -1604,6 +1606,7 @@ class InsightsRetention(_Group):
     exports: int = Field(default=7, ge=1, le=90)
     metrics: int = Field(default=730, ge=30, le=36500)
     acquisition: int = Field(default=730, ge=30, le=36500)
+    transfers: int | None = Field(default=None, ge=30, le=36500)
 
 
 class InsightsSettings(_Group):

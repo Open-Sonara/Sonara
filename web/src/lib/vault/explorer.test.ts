@@ -80,6 +80,8 @@ describe("explorer logic", () => {
     expect(restoreType({ kind: "tracks" })).toBe("recording");
     expect(restoreType({ kind: "folders" })).toBe("playlist_folder");
     expect(restoreType({ kind: "blends", type: "duo" })).toBe("blend");
+    expect(restoreType({ kind: "dashboards" })).toBe("insights_dashboard");
+    expect(restoreType({ kind: "reports", type: "personal" })).toBe("insights_report");
     expect(restoreType({ kind: "profiles", type: "quality_profile" })).toBe("quality_profile");
     expect(restoreType({ kind: "profiles", type: "monitoring_profile" })).toBeNull();
     expect(restoreType({ kind: "media", type: "audio" })).toBe("audio_file");

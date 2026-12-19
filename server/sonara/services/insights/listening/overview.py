@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from sonara.services.insights import registry
 from sonara.services.insights.listening import asking, sittings
 from sonara.services.insights.listening.asking import Asked, Page, change, figure, grain_for, key_of
 from sonara.services.insights.listening.clients import client_labels
@@ -253,21 +254,33 @@ def _most_active(page: Page) -> dict[str, Any]:
 
 def _favorites(page: Page) -> list[dict[str, Any]]:
     out = []
+    known = page.knows_recordings(page.span)
+    earlier = page.earlier if page.earlier is not None and page.knows_recordings(page.earlier) else None
     for dimension, label in (("artist", "Favorite artist"), ("track", "Favorite track")):
-        about, plays = top(page, dimension)
-        before = top(page, dimension, span=page.earlier)[0] if page.earlier is not None else None
+        about, plays = top(page, dimension) if known else (None, None)
+        before = top(page, dimension, span=earlier)[0] if earlier is not None else None
         out.append(figure(
             f"favorite_{dimension}", label, "count", {"value": plays}, about=about, before=before, entity=dimension,
             question=page.behind(["plays", "listened_ms"], [dimension], limit=20),
+            note=None if known else registry.WARNINGS["summarized"],
         ))  # fmt: skip
     return out
 
 
 def _discovery(page: Page) -> dict[str, Any]:
+    if not page.knows_recordings(page.span):
+        return figure(
+            "discovery_rate",
+            "Discovery rate",
+            "percent",
+            {"value": None},
+            note=registry.WARNINGS["summarized"],
+        )
     now = discoveries(page, page.span)
     values: dict[str, Any] = {"value": now.rate}
     if page.earlier is not None:
-        values = change(now.rate, discoveries(page, page.earlier).rate, unit="percent", enough=page.enough)
+        then = discoveries(page, page.earlier).rate if page.knows_recordings(page.earlier) else None
+        values = change(now.rate, then, unit="percent", enough=page.enough)
     note = ALL_NEW if now.new is None and now.played else None
     if now.new is not None and now.played:
         note = f"{now.new:,} of {now.played:,} different tracks."

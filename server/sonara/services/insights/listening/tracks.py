@@ -241,9 +241,15 @@ def _first_completed(read: Reading, life: Life, recordings: Sequence[str]) -> Ev
     if not with_one:
         return None
     first = min(with_one)
-    only = history.Only(keys=recordings)
-    found = history.day_events(read.db, read.sc, first, history.month_end(first), only=only)
-    return next((e for e in found if e.counted and e.completed), None)
+    days = read.counts(
+        read.within(own, first, history.month_end(first)), [spread.time_axis("day")], ("completed",)
+    )
+    day = min(spread.day_of(number) for (number,), row in days.items() if row["completed"])
+    plays = lives.plays_of(read, day, recordings)
+    found = next((e for e in plays if e.completed), None)
+    if found is None and plays:  # summarized: one of that day's, and which one isn't known
+        found = replace(plays[0], time_precision="day")
+    return found
 
 
 def _repeated(life: Life) -> list[tuple[date, date, int]]:

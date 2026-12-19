@@ -266,11 +266,14 @@ def remove(db: Session, user: User) -> None:
 
 
 def _forget_traffic(db: Session, guests: list[User]) -> None:
-    """The server's traffic totals stay, without the person (Phase 43)."""
+    """The server's traffic totals stay, without the person; their files from Insights go (Phase 43)."""
+    from sonara.services.insights import privacy as insights_privacy
     from sonara.services.storage import metering
 
     if guests:
         metering.forget(db, [g.id for g in guests])
+    for guest in guests:
+        insights_privacy.account_deleted(db, guest.id, plays=False)
 
 
 def _leave_blends(db: Session, guests: list[User]) -> None:

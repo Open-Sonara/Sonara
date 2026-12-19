@@ -188,6 +188,8 @@ export interface InsightsItems {
   total: number | null;
   /** Not shown because of the account's library restrictions. */
   hidden: number;
+  /** Older plays were summarized without what the filter asks of them, so they aren't in it. */
+  summarized?: boolean;
   period: Span;
   next_offset: number | null;
 }

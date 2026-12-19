@@ -649,6 +649,9 @@ class ImportedPlayStatistic(UUIDPrimaryKey, Timestamps, Base):
     as_of: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     events_imported: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     job_id: Mapped[uuid.UUID | None] = _uuid_fk("migration_jobs.id", "SET NULL")
+    # Phase 43 (migration 0114): ``[plays, skipped, listened_ms]`` of plays on the day of ``as_of`` that came after it and
+    # are no longer kept one by one (their day alone doesn't say whether they came before or after)
+    sealed_after: Mapped[list[int] | None] = mapped_column(JSONB(none_as_null=True))
 
     __table_args__ = (
         CheckConstraint("play_count >= 0 AND skip_count >= 0", name="counts"),

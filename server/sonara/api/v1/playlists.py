@@ -4,20 +4,28 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
-from sonara.api.deps import DB, CurrentUser, no_demo, require
+from sonara.api.deps import DB, CurrentUser, Limiter, no_demo, require
 from sonara.api.v1._playlists import playlist_out, playlist_outs
 from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.core.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from sonara.core.ratelimit import Limit as Rate
 from sonara.core.timeutil import utcnow
 from sonara.models import Playlist, User
-from sonara.schemas.common import Items, Page, Schema, UTCDateTime
+from sonara.schemas.common import Items, Page, Schema
+from sonara.schemas.insights_data import (
+    GoneCount,
+    HistoryDeleteIn,
+    HistoryDeletionOut,
+    HistorySelectionIn,
+    StaysNote,
+)
 from sonara.schemas.playlists import (
     ActivityOut,
     AddTracksIn,
@@ -46,6 +54,10 @@ from sonara.schemas.playlists import (
 )
 from sonara.services import playback, restrictions
 from sonara.services import playlists as svc
+
+if TYPE_CHECKING:
+    from sonara.services.insights.privacy import Outcome
+    from sonara.services.insights.selection import Selection
 
 router = APIRouter(tags=["playlists"])
 Creator = Annotated[User, Depends(require("playlists.create"))]
@@ -486,13 +498,56 @@ def listening_history(
                 next_cursor=next_cursor)  # fmt: skip
 
 
-@router.delete("/me/history", status_code=status.HTTP_204_NO_CONTENT)
-def clear_history(db: DB, user: CurrentUser, since: UTCDateTime | None = None) -> Response:
-    """Delete all listening history, or only what was played since ``since``; statistics follow."""
-    from sonara.services import privacy
+def _selection(chosen: HistorySelectionIn) -> Selection:
+    from sonara.services.insights.selection import Selection
 
-    privacy.delete_history(db, user, since=since)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    kinds = ("tracks", "artists", "albums", "recordings", "devices", "clients", "sources", "sessions")
+    return Selection(since=chosen.since, until=chosen.until, first_day=chosen.first_day, last_day=chosen.last_day,
+                     **{kind: tuple(getattr(chosen, kind)) for kind in kinds})  # fmt: skip
+
+
+def _history_deletion(db: DB, found: Outcome, *, preview: bool) -> HistoryDeletionOut:
+    from sonara.services.vault import deletions
+
+    return HistoryDeletionOut(
+        preview=preview, events=found.events, plays=found.plays, listened_ms=found.listened_ms,
+        recordings=found.recordings, first_day=found.first_day, last_day=found.last_day, summarized=found.summarized,
+        imported_totals=found.imported_totals, also=[GoneCount(**a) for a in found.also],
+        stays=[StaysNote(**n) for n in found.notes], backups=deletions.backup_text(deletions.points_summary(db)),
+        downloaded_files=deletions.DOWNLOADED,
+    )  # fmt: skip
+
+
+@router.get("/me/history/preview", response_model=HistoryDeletionOut)
+def preview_history_deletion(
+    db: DB, user: CurrentUser, limiter: Limiter, chosen: Annotated[HistorySelectionIn, Query()]
+) -> HistoryDeletionOut:
+    """What ``DELETE /me/history`` with the same parameters would take now, what would be made again and what would
+    stay. Nothing is changed."""
+    from sonara.services.insights import privacy
+
+    limiter.consume(Rate(f"history-preview:{user.id}", 60, 60))
+    return _history_deletion(db, privacy.preview(db, user, _selection(chosen)), preview=True)
+
+
+@router.delete("/me/history", response_model=HistoryDeletionOut,
+               responses={204: {"description": "Deleted; without `confirm` there is no body"}})  # fmt: skip
+def clear_history(db: DB, user: CurrentUser, chosen: Annotated[HistoryDeleteIn, Query()]) -> HistoryDeletionOut | Response:  # fmt: skip
+    """Delete listening history: all of it, what was played since ``since``, or the chosen plays (Phase 43). Statistics,
+    rollups and everything made from these plays follow, and nothing brings them back. ``confirm`` is the ``events`` of the
+    preview (409 when more would go by now); without it only the whole history or the history since a moment can be
+    deleted."""
+    from sonara.services.insights import privacy
+
+    selection = _selection(chosen)
+    if chosen.confirm is None and not selection.plain:
+        raise ValidationFailed(
+            {"confirm": ["look at the preview first and send the number of plays it shows"]}
+        )
+    found = privacy.delete(db, user, selection, confirm=chosen.confirm)
+    if chosen.confirm is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return _history_deletion(db, found, preview=False)
 
 
 @router.delete("/me/watch-data")

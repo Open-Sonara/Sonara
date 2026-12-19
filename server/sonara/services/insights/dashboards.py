@@ -420,7 +420,11 @@ def duplicate(ctx: Context, dashboard_id: uuid.UUID, name: str | None = None) ->
 
 
 def delete(ctx: Context, dashboard_id: uuid.UUID) -> None:
+    """Delete a dashboard; it stays in the recycle bin for a while."""
+    from sonara.services.vault import recycle
+
     row = get(ctx.db, ctx.user, dashboard_id)
+    recycle.bin_delete(ctx.db, "insights_dashboard", row, actor_id=ctx.user_id)
     _told(ctx, row, deleted=True)
     ctx.db.delete(row)
     ctx.db.flush()

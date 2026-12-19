@@ -51,6 +51,7 @@ from sonara.models import (
     PrivateSession,
     PublicProfile,
     TimeMachineDirty,
+    TimeMachineMonth,
     TimeMachineState,
     Track,
     TrackArtist,
@@ -65,7 +66,7 @@ from sonara.services.timemachine.counting import LOCAL_DAY_SQL
 from sonara.services.timemachine.exclusions import ExclusionSet
 from sonara.services.timemachine.history import HistoryScope, LeftOut, SourceFilter
 
-__all__ = ["DATASETS", "LEFT_OUT", "MIN_PLAYS", "NOTHING", "OutsideContext", "digest", "hiding", "history_deleted", "left_out", "refuse", "scope_for",
+__all__ = ["DATASETS", "LEFT_OUT", "MIN_PLAYS", "NOTHING", "OutsideContext", "days_around", "digest", "frozen_from", "hiding", "history_deleted", "left_out", "refuse", "scope_for",
            "sentences", "state", "still_fine", "through", "why_not"]  # fmt: skip
 
 MIN_PLAYS = 20  # with fewer, a share or a ranking is a list of what was played
@@ -201,7 +202,11 @@ def _hidden_tracks(
         return frozenset()
     played = exists(select(ListeningEvent.id).where(ListeningEvent.user_id == user.id,
                                                     ListeningEvent.track_id == table.c.id))  # fmt: skip
-    return frozenset(db.scalars(select(table.c.id).where(or_(*conditions), played)))
+    month = TimeMachineMonth  # (and those of old plays that are only left as sums)
+    summed = exists(
+        select(month.user_id).where(month.user_id == user.id, month.track_id == table.c.id, month.sealed)
+    )
+    return frozenset(db.scalars(select(table.c.id).where(or_(*conditions), or_(played, summed))))
 
 
 def _sessions(db: Session, user_id: uuid.UUID) -> list[tuple[datetime, datetime]]:
@@ -232,9 +237,10 @@ WHERE user_id = :user_id AND day < :through AND unmatched > 0{src}""")  # noqa: 
 WHERE le.user_id = :user_id AND le.context_type = 'playlist' AND le.context_id = ANY(:playlists)""")  # noqa: S608
         out.update(db.scalars(started, {"user_id": sc.user_id, "tz": sc.tz, "playlists": list(playlists)}))
         # A track put into the queue from a playlist only says so in what started it, and there is no index for that: every
-        # month with such a play.
+        # month with such a play. Of old plays that are only left as sums, the playlist isn't known either.
         queued = text(f"""SELECT DISTINCT date_trunc('month', day)::date FROM listening_hours
-WHERE user_id = :user_id AND day < :through AND source_kind = 'playlist' AND context_type <> 'playlist'{src}""")  # noqa: S608
+WHERE user_id = :user_id AND day < :through AND (source_kind = 'playlist' AND context_type <> 'playlist'
+  OR sealed AND context_type = 'playlist'){src}""")  # noqa: S608
         out.update(db.scalars(queued, bound))
     return {m for m in out if m < sc.complete_through}
 
@@ -353,24 +359,22 @@ def digest(value: Any) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
-def history_deleted(
-    db: Session,
+def days_around(since: datetime | None, until: datetime | None) -> tuple[date | None, date | None]:
+    """The days a deletion touched, with a day of slack each side for the person's own time zone."""
+    first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
+    return first, until.astimezone(UTC).date() + timedelta(days=1) if until is not None else None
+
+
+def frozen_from(
     user_id: uuid.UUID,
     *,
     since: datetime | None = None,
     until: datetime | None = None,
     before: datetime | None = None,
-) -> int:
-    """The person deleted listening (all of it, or from ``since`` on, ``until`` some moment; in the deleting transaction):
-    what was frozen from that time goes. Links and shares are taken back, those who got a report no longer have it, kept cards
-    deleted, achievements reached then too and
-    the others worked out again. What is live counts what is left by itself. ``before``: only what was made by then (an old
-    deletion applied again after a restore). Returns how many frozen things it took."""
-    from sonara.services.insights import achievements
-
-    # (a day of slack each side for the person's own time zone)
-    first = since.astimezone(UTC).date() - timedelta(days=1) if since is not None else None
-    last = until.astimezone(UTC).date() + timedelta(days=1) if until is not None else None
+) -> dict[str, list[Any]]:
+    """What was frozen from listening of that time, as conditions on its table: ``links``, ``shares`` and ``cards`` of the
+    person, and ``runs`` that went to others."""
+    first, last = days_around(since, until)
 
     def when(model: Any, start: Any, end: Any) -> list[Any]:
         found = [model.user_id == user_id]
@@ -388,17 +392,40 @@ def history_deleted(
     def begin(column: Any) -> Any:  # what is compared with an earlier period rests on that one too
         return func.coalesce(day(column, "since"), day(column, "first"))
 
+    links, shares, others = InsightsLink, InsightsShare, InsightsReportRun.data["others"]
+    return {
+        "links": [*when(links, begin(links.snapshot), day(links.snapshot, "last")), links.snapshot.is_not(None)],
+        "shares": [*when(shares, begin(shares.data), day(shares.data, "last")), shares.kind != "setup",
+                   shares.revoked_at.is_(None)],
+        "runs": [*when(InsightsReportRun, begin(others), day(others, "last")),
+                 others["listening"].as_boolean().is_(True)],
+        "cards": when(InsightsCard, InsightsCard.first_day, InsightsCard.last_day),
+    }  # fmt: skip
+
+
+def history_deleted(
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    before: datetime | None = None,
+) -> int:
+    """The person deleted listening (all of it, or from ``since`` on, ``until`` some moment; in the deleting transaction):
+    what was frozen from that time goes. Links and shares are taken back, those who got a report no longer have it, kept cards
+    deleted, achievements reached then too and
+    the others worked out again. What is live counts what is left by itself. ``before``: only what was made by then (an old
+    deletion applied again after a restore). Returns how many frozen things it took."""
+    from sonara.services.insights import achievements
+
     now, links, shares, runs = utcnow(), InsightsLink, InsightsShare, InsightsReportRun
-    frozen = when(links, begin(links.snapshot), day(links.snapshot, "last"))
-    shown = when(shares, begin(shares.data), day(shares.data, "last"))
-    others = runs.data["others"]
-    sent = [*when(runs, begin(others), day(others, "last")), others["listening"].as_boolean().is_(True)]
+    frozen = frozen_from(user_id, since=since, until=until, before=before)
     done = [
-        db.execute(update(links).where(*frozen, links.snapshot.is_not(None)).values(snapshot=None, revoked_at=now)),
-        db.execute(update(shares).where(*shown, shares.kind != "setup", shares.revoked_at.is_(None))
-                   .values(data={}, revoked_at=now)),
-        db.execute(update(runs).where(*sent).values(data=runs.data.op("-")("others"))),
-        db.execute(delete(InsightsCard).where(*when(InsightsCard, InsightsCard.first_day, InsightsCard.last_day))),
-    ]  # fmt: skip
+        db.execute(update(links).where(*frozen["links"]).values(snapshot=None, revoked_at=now)),
+        db.execute(update(shares).where(*frozen["shares"]).values(data={}, revoked_at=now)),
+        db.execute(update(runs).where(*frozen["runs"]).values(data=runs.data.op("-")("others"))),
+        db.execute(delete(InsightsCard).where(*frozen["cards"])),
+    ]
+    first, last = days_around(since, until)
     achievements.history_deleted(db, user_id, since=first, until=last)
     return sum(int(getattr(r, "rowcount", 0) or 0) for r in done)

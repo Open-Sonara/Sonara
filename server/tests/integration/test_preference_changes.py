@@ -186,7 +186,9 @@ def test_a_restored_backup_does_not_bring_them_back(db: Session, me: User) -> No
             db, me, preference_changes.Change(kind, "track", song, occurred_at=now - timedelta(days=days))
         )
     db.commit()
-    deletions._apply_history(db, me.id, None, now - timedelta(days=1))  # deleted yesterday, restored today
+    deletions._apply_history(
+        db, {"user_id": str(me.id)}, now - timedelta(days=1), replaced=True
+    )  # deleted yesterday, restored today
     db.commit()
     assert [c[0] for c in changes(db)] == ["liked"]
 

@@ -22,6 +22,8 @@ export const BIN_ENTITY_TYPES = [
   "followed_artist",
   "source_subscription",
   "blend",
+  "insights_dashboard",
+  "insights_report",
 ] as const;
 export type BinEntityType = (typeof BIN_ENTITY_TYPES)[number];
 
@@ -61,6 +63,8 @@ const NOUNS: Record<string, string> = {
   followed_artist: "followed artist",
   source_subscription: "subscription",
   blend: "Blend",
+  insights_dashboard: "dashboard",
+  insights_report: "report",
   settings: "settings group",
   storage_rule: "storage rule",
   module_config: "module settings",

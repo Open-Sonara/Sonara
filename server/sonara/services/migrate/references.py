@@ -151,6 +151,7 @@ def _history(db: Session, *, user_id: uuid.UUID | None, limit: int) -> int:
     from sonara.models import Track
     from sonara.services import privacy
     from sonara.services.migrate import history
+    from sonara.services.timemachine import sealing
 
     filled = 0
     people = (select(ListeningEvent.user_id)
@@ -159,7 +160,8 @@ def _history(db: Session, *, user_id: uuid.UUID | None, limit: int) -> int:
               .where(ListeningEvent.track_id.is_(None)))  # fmt: skip
     if user_id is not None:
         people = people.where(ListeningEvent.user_id == user_id)
-    for person in list(db.scalars(people.distinct().limit(limit))):
+    found = set(db.scalars(people.distinct().limit(limit)))
+    for person in sorted(found | sealing.waiting(db, user_id)):  # Phase 43: also in months that are only sums
         filled += history.relink(db, person, limit=limit)
     touched: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
     query = select(ImportedPlayStatistic.external_recording_id).where(

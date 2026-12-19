@@ -24,15 +24,16 @@ import math
 import re
 import uuid
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import DateTime, and_, case, func, literal, or_, select, text
+from sqlalchemy import and_, case, func, literal, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
-from sonara.models import ListeningEvent, VaultDeletionRecord
+from sonara.models import ListeningEvent
 from sonara.services.insights import config
 from sonara.services.settings import InsightsSettings
 
@@ -557,20 +558,59 @@ def last_part(db: Session, event: ListeningEvent) -> ListeningEvent:
 # --- deleted history ----------------------------------------------------------------------------------------------
 
 
-def deleted_since(db: Session, user_id: uuid.UUID, started_at: datetime) -> bool:
+def deleted_since(db: Session, user_id: uuid.UUID, started_at: datetime, *, track_id: uuid.UUID,
+                  device_id: uuid.UUID | None = None, device_label: str | None = None,
+                  client: str | None = None) -> bool:  # fmt: skip
     """Whether the person deleted the history this play belongs to after it started. Its report arrives afterwards (a
     song playing while the history is deleted, a phone that was offline) and must not bring it back."""
-    since = VaultDeletionRecord.subject["since"].astext
-    return (
-        db.scalar(
-            select(VaultDeletionRecord.id)
-            .where(
-                VaultDeletionRecord.kind == "listening_history",
-                VaultDeletionRecord.created_at >= started_at,
-                VaultDeletionRecord.subject["user_id"].astext == str(user_id),
-                or_(since.is_(None), since.cast(DateTime(timezone=True)) <= started_at),
-            )
-            .limit(1)
-        )
-        is not None
-    )
+    from sonara.services.insights import selection
+
+    gone = selection.deleted(db, user_id, since=started_at)
+    if not gone:
+        return False
+    recording, device = f"t:{track_id}", selection.device_key(user_id, device_id, device_label, client)
+    return any(c.covers(started_at, recording=recording, device=device, client=client, source="native")
+               for c in gone)  # fmt: skip
+
+
+def parts_deleted(db: Session, user_id: uuid.UUID, links: Iterable[tuple[str, str | None, str | None]],
+                  cfg: InsightsSettings) -> list[ListeningEvent]:  # fmt: skip
+    """Parts of plays were deleted: ``links`` names each, the part it went on from and the part that went on from it.
+    What is left on both sides goes together again or stands alone, and is judged by what is still there. Returns the
+    events that changed."""
+    before = {event_id: continues for event_id, continues, _ in links}
+    after = {event_id: continued_by for event_id, _, continued_by in links}
+
+    def left(event_id: str | None, way: dict[str, str | None]) -> str | None:
+        for _ in range(MAX_PARTS):
+            if event_id is None or event_id not in way:
+                break
+            event_id = way[event_id]
+        return event_id
+
+    sides = {(left(event_id, before), left(event_id, after)) for event_id in before}
+    changed: dict[uuid.UUID, ListeningEvent] = {}
+    for first_id, following_id in sorted(sides, key=str):
+        first = own_event(db, user_id, first_id) if first_id else None
+        following = own_event(db, user_id, following_id) if following_id else None
+        if following is not None:
+            following.detail = {
+                k: v for k, v in detail_of(following).items() if k not in ("before", "continues")
+            }
+            following.counted = following.completed = following.skipped = False
+        if first is not None:
+            first.continued_by = None
+        db.flush()
+        if first is not None and following is not None and _may_continue(first, following):
+            link(db, first, following, cfg)
+        elif first is not None:
+            judge(db, first, cfg)
+        db.flush()
+        if following is not None:
+            judge(db, following, cfg)
+            carry_forward(db, following, cfg)
+        for event in (first, following):
+            if event is not None:
+                changed[event.id] = event
+    db.flush()
+    return list(changed.values())

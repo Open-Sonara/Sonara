@@ -501,6 +501,8 @@ function DeletionRecords() {
 
 const PRIVACY_KIND: Record<string, string> = {
   listening_history: "Listening history",
+  listening_selection: "Chosen plays",
+  insights_data: "Insights data",
   watch_data: "Watch data",
   timemachine_data: "Time Machine data",
   blend_membership: "Your part of a Blend",
@@ -539,6 +541,11 @@ function Privacy() {
             <Fact term="Deleting your listening history">
               <span className="font-normal text-pretty">{privacy.data.history_deletion}</span>
             </Fact>
+            {privacy.data.insights_deletion && (
+              <Fact term="Deleting your Insights data">
+                <span className="font-normal text-pretty">{privacy.data.insights_deletion}</span>
+              </Fact>
+            )}
             <Fact term="Deleting your Watch data">
               <span className="font-normal text-pretty">{privacy.data.watch_deletion}</span>
             </Fact>
@@ -556,6 +563,7 @@ function Privacy() {
               <span className="font-normal text-pretty">{privacy.data.account_deletion}</span>
             </Fact>
           </dl>
+          {privacy.data.downloaded_files && <p className="text-sm text-muted-foreground text-pretty">{privacy.data.downloaded_files}</p>}
           {privacy.data.reapplied && <p className="text-sm text-muted-foreground">Restores apply these deletions again, so what you deleted never comes back from a backup.</p>}
         </div>
       )}

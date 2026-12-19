@@ -211,12 +211,14 @@ class HistoryTotals(Schema):
 
 
 class HistoryOut(ListeningPage):
-    """``items``: newest first. ``totals``: on the first page, unless words were asked for. ``tracks``: the library's tracks among
-    them by id, ready to be played."""
+    """``items``: newest first. ``totals``: on the first page, unless words were asked for or nothing is known. ``tracks``: the
+    library's tracks among them by id, ready to be played. ``kept_since``: the older plays of the period were summarized, so
+    the list begins on this day; the totals count them, where the filter can be asked of them."""
 
     items: list[PlayOut]
     totals: HistoryTotals | None
     next_cursor: str | None
+    kept_since: str | None
     tracks: dict[str, TrackOut]
     request: Request
 
@@ -229,7 +231,7 @@ class SessionOut(Schema):
     """One session. ``length_ms``: from the first note to the last, pauses included; ``listened_ms``: the music. ``starts``: plays
     and skips. ``artists`` and ``genres``: the three played most, of ``different_…``. ``approximate``: the length of some
     plays isn't known, so it was longer than it says; ``truncated``: it was cut after two days. ``tracks``: different ones
-    that were started."""
+    that were started. ``summarized``: its single plays aren't kept, so it can't be opened and ``different_…`` is null."""
 
     id: str
     day: str
@@ -250,8 +252,9 @@ class SessionOut(Schema):
     gap_min: int
     artists: list[ListeningPlayed]
     genres: list[ListeningPlayed]
-    different_artists: int
-    different_genres: int
+    different_artists: int | None
+    different_genres: int | None
+    summarized: bool
 
 
 class SessionTotals(Schema):
@@ -478,7 +481,7 @@ class AlbumRun(Schema):
 
 class AlbumInOrder(Schema):
     """Times at least ``least`` tracks were played one after another in the album's order; ``full``: the whole album, the last time
-    on ``last_full``. ``untimed_plays``: plays only known to the day, which can't tell."""
+    on ``last_full``. ``untimed_plays``: plays only known to the day, and summarized ones, which can't tell."""
 
     runs: int
     least: int

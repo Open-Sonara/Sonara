@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -117,8 +118,15 @@ def history_page(
         rows = [events[ident] for _, ident in shown if ident in events]
         if n.hidden:
             page.warn("hidden", count=n.hidden)
+        since = read.sc.sealed_before  # older plays aren't kept one by one
+        if since is not None and n.since is None and (
+            n.nothing or n.first >= since or not history.summarized_until(read.db, read.sc, n.first)
+        ):  # fmt: skip
+            since = None
+        if n.since is not None:
+            page.warn("summarized")
         totals = None
-        if before is None and not words:
+        if before is None and not words and not (n.nothing and n.since is not None):
             whole = {} if n.nothing else read.counts(n, [], ("plays", "events", "listened_ms")).get((), {})
             totals = {"starts": whole.get("events", 0), "plays": whole.get("plays", 0),
                       "listened_ms": whole.get("listened_ms", 0)}  # fmt: skip
@@ -126,7 +134,7 @@ def history_page(
         return {
             "items": told(ctx, read, rows), "totals": totals,
             "next_cursor": encode_cursor([utc_iso(shown[-1][0]), str(shown[-1][1])]) if more else None,
-            "request": page.request(),
+            "kept_since": since.isoformat() if since is not None else None, "request": page.request(),
         }  # fmt: skip
 
     return asking.answer(ctx, "history", asked, build, keep=False)
@@ -171,5 +179,5 @@ def _newest(read: Reading, n: Narrowed, words: list[str], before: Place | None, 
             read.played(n.first, n.last) if n.chosen is None else n.chosen.tracks
         )
     called = spread.all_of(n.where, *(spread.called(word) for word in words))
-    others = Narrowed(n.first, n.last, called, n.chosen, n.hidden, n.when)
+    others = replace(n, where=called)
     return sorted([*newest(read.limited(n, tracks)), *newest(others)], reverse=True)[:limit]

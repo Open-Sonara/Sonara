@@ -91,6 +91,7 @@ _ADVICE = {
     "validation_error": "Something in the report doesn't work any more. Open it, look at the widgets with a message, and save it.",
     "insights_disabled": "Turn Insights on again, then make it again.",
     "cancelled": "Make it again when you want it.",
+    "restored": "Look over the report and who gets it, then turn it on again.",
     "internal_error": "Sonara tried several times. Make it again later; if it goes on, an administrator finds the details in "
                       "Sonara's log.",
 }  # fmt: skip
@@ -373,6 +374,8 @@ def update_report(ctx: Context, report_id: uuid.UUID, *, version: int, **changes
         row.keep_runs = _keep(changes["keep_runs"])
     enabled = row.enabled if changes.get("enabled") is None else bool(changes["enabled"])
     moved = times != row.schedule or enabled != row.enabled
+    if enabled and not row.enabled and (row.last_error or {}).get("code") == "restored":
+        row.last_error = None  # they looked over it (services/insights/vault.py)
     row.schedule, row.enabled = times, enabled
     row.version += 1
     db.flush()
@@ -392,11 +395,13 @@ def duplicate(ctx: Context, report_id: uuid.UUID, name: str | None = None) -> In
 
 
 def delete(ctx: Context, report_id: uuid.UUID) -> None:
-    """Delete a report and its runs, except for those that are kept."""
+    """Delete a report and its runs, except for those that are kept. The report stays in the recycle bin for a while."""
     from sonara.services.insights import report_runs
+    from sonara.services.vault import recycle
 
     db = ctx.db
     row = get(db, ctx.user, report_id)
+    recycle.bin_delete(db, "insights_report", row, actor_id=ctx.user_id)
     report_schedule.remove(db, row.id)
     report_runs.forget(db, row)
     db.delete(row)

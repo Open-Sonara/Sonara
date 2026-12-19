@@ -1,11 +1,14 @@
-"""A listener's own data: a complete export, and deleting listening history (all or recent)."""
+"""A listener's own data: a complete export, and deleting listening history (all or recent).
+
+The export is one JSON document, written section by section. Its ``readme`` says what each section is and what isn't in the file;
+``services/insights/held.py`` has the list of every table with a person in it, and writes the sections that are plain rows."""
 
 from __future__ import annotations
 
 import json
 import uuid
 from collections.abc import Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, delete, select, text
@@ -26,6 +29,8 @@ from sonara.models import (
     PlaylistFolder,
     RecommendationHide,
     SmartPlaylist,
+    TimeMachineMonth,
+    TimeMachineState,
     Track,
     TrackEq,
     User,
@@ -84,6 +89,8 @@ def _list(name: str, items: Iterable[dict[str, Any]]) -> Iterator[str]:
 
 def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     """Yield the user's data as one JSON document, section by section, without holding it all in memory."""
+    from sonara.services.insights import held
+
     user = db.get(User, user_id)
     assert user is not None
     prefs = user.preferences
@@ -91,9 +98,11 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
         "exported_at": utcnow().isoformat(),
+        "readme": held.readme(),
         "account": {"username": user.username, "display_name": user.display_name, "email": user.email,
                     "created_at": _iso(user.created_at), "roles": user.role_codes,
-                    "history_enabled": user.history_enabled},
+                    "history_enabled": user.history_enabled, "last_login_at": _iso(user.last_login_at),
+                    "restrictions": user.restrictions or {}},
         "preferences": {
             "theme": prefs.theme, "accent_color": prefs.accent_color, "streaming_quality": prefs.streaming_quality,
             "custom_bitrate_kbps": prefs.custom_bitrate_kbps, "custom_codec": prefs.custom_codec,
@@ -238,6 +247,9 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
     yield ', "blends": ' + json.dumps(blend_privacy.export(db, user_id), ensure_ascii=False, default=str)
     db.expunge_all()
 
+    yield from held.stream(db, user_id)  # Phase 43: everything that is only rows
+    db.expunge_all()
+
     yield ', "track_statistics": ['
     first = True
     last_track: uuid.UUID | None = None
@@ -316,90 +328,13 @@ def export(db: Session, user_id: uuid.UUID) -> Iterator[str]:
 
 
 def delete_history(db: Session, user: User, *, since: datetime | None = None) -> int:
-    """Delete all listening history, or only events that started at or after ``since``.
+    """Delete all listening history, or only what started at or after ``since``; returns how many plays went. What goes
+    with it, what stays and how it is kept from coming back: ``services/insights/privacy.py``, which also deletes selected
+    plays."""
+    from sonara.services.insights import privacy as insights_privacy
+    from sonara.services.insights.selection import Selection
 
-    Per-track statistics are rebuilt from what remains, so play counts, skips and "last played" stay
-    consistent with the history. Deleting everything also deletes imported play counts (``imported_play_statistics``);
-    deleting recent history keeps them (they're totals as of a date, not plays in a period). Video plays go the same
-    way (``video_plays``; since a date: the videos watched since then). The stored Rewind reports it was counted in go
-    too and are made again from what is left when they're opened (``rewind.report.history_deleted``). Time Machine's
-    rollups and what it derived go (``timemachine.privacy.history_deleted``);
-    memories and life chapters stay. Recorded as a Sonara Vault operation (``privacy.delete``).
-    """
-    from sonara.services.vault import protection
-
-    operation = protection.guard(
-        db,
-        "privacy.delete",
-        actor_id=user.id,
-        origin=protection.current_origin(),
-        entities=[("user", str(user.id))],
-        summary="Deleting listening history" + (" since a date" if since is not None else ""),
-    )
-    deleted = _delete_history(db, user, since=since)
-    protection.finish(db, operation.id, status="completed")
-    return deleted
-
-
-def _delete_history(db: Session, user: User, *, since: datetime | None) -> int:
-    from sonara.services.blend import privacy as blend_privacy
-    from sonara.services.discovery.smart import mark_dirty
-    from sonara.services.rewind import report as rewind_report
-    from sonara.services.vault import deletions
-
-    if since is not None and since.tzinfo is None:
-        since = since.replace(tzinfo=UTC)
-    # Phase 40: recorded, so restoring an older backup doesn't bring the history back
-    deletions.history_deleted(db, user, since=since, actor_id=user.id)
-    from sonara.services.timemachine import aggregates as timemachine_aggregates
-    from sonara.services.timemachine import privacy as timemachine_privacy
-
-    # Phase 41: Time Machine's rollups go with the history (all of them, or the months from ``since`` on), and so
-    # does what it derived from it (milestones, forgotten favorites, comparisons, proposed listening eras)
-    timemachine_aggregates.forget(db, user.id, since=since)
-    timemachine_privacy.history_deleted(db, user.id, since=since)
-    private_sessions.history_deleted(
-        db, user.id, since=since
-    )  # Phase 42: when they listened privately goes too
-    preference_changes.history_deleted(db, user.id, since=since)  # Phase 43: when likes and ratings changed
-    from sonara.services.insights.discovery import offers
-
-    offers.history_deleted(db, user.id, since=since)  # Phase 43: what Sonara recommended to them
-    scrobble.history_deleted(db, user.id, since=since)  # Phase 43: what waits to be sent goes too
-    from sonara.services.videos import plays as video_plays
-
-    video_plays.forget(db, user.id, since=since)  # Phase 43: and the videos they watched
-    rewind_report.history_deleted(db, user.id, since=since)  # Phase 43: the Rewinds it was counted in
-    from sonara.services.insights import outside as insights_outside
-
-    insights_outside.history_deleted(db, user.id, since=since)  # Phase 43: cards, links and shares made of it
-    if since is None:
-        from sonara.models import ImportedPlayStatistic
-
-        result = db.execute(delete(ListeningEvent).where(ListeningEvent.user_id == user.id))
-        db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user.id))
-        # imported play counts are listening history too ("delete all" leaves nothing to count)
-        db.execute(delete(ImportedPlayStatistic).where(ImportedPlayStatistic.user_id == user.id))
-        mark_dirty(db, owner_id=user.id)
-        blend_privacy.history_deleted(db, user.id)  # Phase 42: and what Blends made of it
-        return int(getattr(result, "rowcount", 0) or 0)
-    affected = set(
-        db.scalars(
-            select(ListeningEvent.track_id).where(
-                ListeningEvent.user_id == user.id,
-                ListeningEvent.started_at >= since,
-                ListeningEvent.track_id.isnot(None),
-            )
-        )
-    )
-    result = db.execute(
-        delete(ListeningEvent).where(ListeningEvent.user_id == user.id, ListeningEvent.started_at >= since)
-    )
-    if affected:
-        rebuild_track_statistics(db, user.id, [t for t in affected if t is not None])
-    mark_dirty(db, owner_id=user.id)
-    blend_privacy.history_deleted(db, user.id, since=since)  # Phase 42: and what Blends made of it
-    return int(getattr(result, "rowcount", 0) or 0)
+    return insights_privacy.delete(db, user, Selection(since=since)).events
 
 
 def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dict[str, int]:
@@ -420,7 +355,7 @@ def delete_watch_data(db: Session, user: User, *, scope: str = "history") -> dic
 # after s.as_of)), the same for skips and listening time, last played = the latest of all (decisions §10: never a sum
 # of sources; "150 plays stay 150 plays"). complete/partial counts come from events only. imported_* keep the share
 # imported history adds, so milestones and live counters can use native plays only.
-_REBUILD = text("""
+_REBUILD_SQL = """
 WITH ids AS (SELECT DISTINCT unnest(CAST(:ids AS uuid[])) AS track_id),
 ev AS (
     SELECT e.track_id,
@@ -436,6 +371,7 @@ ev AS (
     WHERE e.user_id = :user_id
     GROUP BY e.track_id
 ),
+/*sealed*/
 agg AS (
     SELECT a.track_id,
            max(a.play_count + after.plays) AS plays,
@@ -470,12 +406,66 @@ INSERT INTO user_track_statistics (user_id, track_id, play_count, complete_count
 SELECT :user_id, track_id, play_count, complete_count, partial_count, skip_count, total_listened_ms, last_played_at,
        play_count - native_plays, total_listened_ms - native_ms
 FROM combined
-""")
+"""
+_REBUILD = text(_REBUILD_SQL.replace("/*sealed*/", ""))
+# For people with summarized plays (Phase 43, ``timemachine/sealing.py``): what those months counted per recording and day
+# is added to the events. Plays after an imported total was read (``as_of``): by their day, and on that day itself by
+# ``sealed_after``, counted when the month was summarized.
+_REBUILD_SEALED = text(
+    _REBUILD_SQL.replace("ev AS (", "events AS (")
+    .replace(
+        "/*sealed*/",
+        """sealed AS (
+    SELECT m.track_id, m.source_key = 'native' AS native, m.month + (d.key::int - 1) AS day,
+           coalesce((d.value->'t'->>0)::bigint, 0) AS plays, coalesce((d.value->'t'->>1)::bigint, 0) AS complete,
+           coalesce((d.value->'t'->>2)::bigint, 0) AS partial, coalesce((d.value->'t'->>3)::bigint, 0) AS skips,
+           coalesce((d.value->>'listened_ms')::bigint, 0) AS ms, m.last_at
+    FROM timemachine_months m JOIN ids ON ids.track_id = m.track_id
+    CROSS JOIN LATERAL jsonb_each(m.by_day) d
+    WHERE m.user_id = :user_id AND m.sealed
+),
+ev AS (
+    SELECT track_id, sum(plays) AS plays, sum(complete) AS complete, sum(partial) AS partial, sum(skips) AS skips,
+           sum(ms) AS ms, max(last_played) AS last_played, sum(native_plays) AS native_plays,
+           sum(native_ms) AS native_ms
+    FROM (
+        SELECT * FROM events
+        UNION ALL
+        SELECT track_id, sum(plays), sum(complete), sum(partial), sum(skips), sum(ms), max(last_at),
+               coalesce(sum(plays) FILTER (WHERE native), 0), coalesce(sum(ms) FILTER (WHERE native), 0)
+        FROM sealed GROUP BY track_id
+    ) both_kinds
+    GROUP BY track_id
+),""",
+    )
+    .replace(
+        """max(a.play_count + after.plays) AS plays,
+           max(a.skip_count + after.skips) AS skips,
+           max(coalesce(a.listened_ms, 0) + after.ms) AS ms,""",
+        """max(a.play_count + after.plays + summed.plays) AS plays,
+           max(a.skip_count + after.skips + summed.skips) AS skips,
+           max(coalesce(a.listened_ms, 0) + after.ms + summed.ms) AS ms,""",
+    )
+    .replace(
+        """    ) after
+""",
+        """    ) after
+    CROSS JOIN LATERAL (
+        SELECT coalesce(sum(s.plays), 0) + coalesce((a.sealed_after->>0)::bigint, 0) AS plays,
+               coalesce(sum(s.skips), 0) + coalesce((a.sealed_after->>1)::bigint, 0) AS skips,
+               coalesce(sum(s.ms), 0) + coalesce((a.sealed_after->>2)::bigint, 0) AS ms
+        FROM sealed s
+        WHERE s.track_id = a.track_id AND s.day > CASE WHEN a.sealed_after IS NULL THEN (a.as_of AT TIME ZONE :tz)::date
+          ELSE (date_trunc('month', a.as_of AT TIME ZONE :tz) + interval '1 month - 1 day')::date END
+    ) summed
+""",
+    )
+)
 REBUILD_CHUNK = 1000
 
 
 def _user_track_ids(db: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
-    """Every track a person has statistics, events or imported play counts for."""
+    """Every track a person has statistics, events, summarized plays or imported play counts for."""
     from sonara.models import ImportedPlayStatistic
 
     ids: set[uuid.UUID] = set(
@@ -487,7 +477,10 @@ def _user_track_ids(db: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
     ids.update(db.scalars(select(ImportedPlayStatistic.track_id).where(ImportedPlayStatistic.user_id == user_id,
                                                                        ImportedPlayStatistic.track_id.isnot(None))
                           .distinct()))  # fmt: skip
-    return sorted(ids)
+    ids.update(db.scalars(select(TimeMachineMonth.track_id).where(
+        TimeMachineMonth.user_id == user_id, TimeMachineMonth.sealed, TimeMachineMonth.track_id.isnot(None)
+    ).distinct()))  # fmt: skip
+    return sorted(i for i in ids if i is not None)
 
 
 def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: Iterable[uuid.UUID] | None = None, *,
@@ -500,11 +493,14 @@ def rebuild_track_statistics(db: Session, user_id: uuid.UUID, track_ids: Iterabl
     ids = (
         _user_track_ids(db, user_id) if track_ids is None else sorted({t for t in track_ids if t is not None})
     )
+    tz = db.scalar(select(TimeMachineState.tz).where(TimeMachineState.user_id == user_id,
+                                                     TimeMachineState.sealed_before.isnot(None)))  # fmt: skip
     for start in range(0, len(ids), REBUILD_CHUNK):
         chunk = ids[start : start + REBUILD_CHUNK]
         db.execute(delete(UserTrackStatistics).where(UserTrackStatistics.user_id == user_id,
                                                      in_values(UserTrackStatistics.track_id, chunk)))  # fmt: skip
-        db.execute(_REBUILD, {"user_id": user_id, "ids": chunk})
+        params = {"user_id": user_id, "ids": chunk}
+        db.execute(*((_REBUILD, params) if tz is None else (_REBUILD_SEALED, {**params, "tz": tz})))
         if commit:
             db.commit()
     return len(ids)
