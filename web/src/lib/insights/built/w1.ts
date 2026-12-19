@@ -11,7 +11,7 @@ export const BUILT = {
   listening: true,
   history: true,
   /** `/insights/compare`: linked from pages, not in the section list. */
-  compare: false,
+  compare: true,
 };
 
 /**

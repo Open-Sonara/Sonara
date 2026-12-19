@@ -46,6 +46,9 @@ export function listed(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** A period's name within a sentence: "this month", "summer 2026"; months keep their capital. */
+export const within = (label: string) => label.replace(/^(This|Last|The|Today|Yesterday|All|Year|Week|Quarter|Spring|Summer|Autumn|Winter)\b/, (word) => word.toLowerCase());
+
 // --- a play -------------------------------------------------------------------------------------------------------------
 
 /** Songs in minutes and seconds: "3:05". */

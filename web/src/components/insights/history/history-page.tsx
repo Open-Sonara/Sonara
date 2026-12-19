@@ -22,7 +22,7 @@ import { listeningApi, listeningKeys } from "@/lib/insights/w1/api";
 import { MOST_WORDS, pickedOf, wordsOf, withPicked } from "@/lib/insights/w1/history";
 import type { HistoryAnswer, PlayedRecording } from "@/lib/insights/w1/types";
 import { askOf, usePages } from "@/lib/insights/w1/use-page";
-import { dayText, OUTCOMES, plays } from "@/lib/insights/w1/words";
+import { dayText, OUTCOMES, plays, within } from "@/lib/insights/w1/words";
 import { DATA_QUALITY } from "@/lib/insights/w3/data";
 import { daysText } from "@/lib/insights/w4/periods";
 import { playTracks } from "@/lib/library/play";
@@ -173,7 +173,7 @@ export function HistoryPage() {
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="grid min-w-0 gap-0.5">
           <h2 ref={heading} tabIndex={-1} className="rounded-sm text-lg font-semibold tracking-tight text-balance outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="insights-period-name">
-            {first ? `What you played, ${first.period.label.toLowerCase()}` : "What you played"}
+            {first ? `What you played, ${within(first.period.label)}` : "What you played"}
           </h2>
           <p className="text-xs text-pretty text-muted-foreground" data-testid="history-totals">
             {first ? `${daysText(first.period.from, first.period.to)}. ${first.totals ? historyText(first.totals) : text ? `Plays with “${text}” in the title, the artist or the album.` : ""}` : " "}

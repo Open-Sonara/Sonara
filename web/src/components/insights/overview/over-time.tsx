@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import { SelectField } from "@/components/ui/fields";
 import { type ChartSelection, type ChartType, unitOf } from "@/lib/insights/chart";
 import { insightsPageBuilt } from "@/lib/insights/nav";
-import type { FilterNode, Grain } from "@/lib/insights/types";
+import type { CompareTo, FilterNode, Grain, Period } from "@/lib/insights/types";
 import { useInsightsQuery, useInsightsStatus } from "@/lib/insights/use-insights";
 import type { PageAsk } from "@/lib/insights/w1/api";
 import type { Behind } from "../behind/behind-sheet";
@@ -20,7 +20,8 @@ export const TIME_MEASURES = [
 export const PER_STEP: Record<Grain, string> = { day: "per day", week: "per week", month: "per month", quarter: "per quarter", year: "per year" };
 
 interface MeasureOverTimeProps {
-  ask: PageAsk | null;
+  /** Compared with the period before, or with any other. */
+  ask: (Omit<PageAsk, "compare"> & { compare?: CompareTo | Period | null }) | null;
   step: Grain | null;
   metric: string;
   label: string;

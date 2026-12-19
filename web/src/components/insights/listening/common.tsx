@@ -172,7 +172,7 @@ export function historyHref(question: Pick<InsightsQuery, "period" | "filters">,
 /** A heading with its quiet line and what stands beside it, as the Statistics page has them. */
 export function Section({ title, description, actions, children, testId, className }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; testId?: string; className?: string }) {
   return (
-    <section className={cn("grid min-w-0 grid-cols-1 content-start gap-3", className)} aria-label={title} data-testid={testId}>
+    <section className={cn("grid min-w-0 grid-cols-1 content-start gap-3 print:break-inside-avoid", className)} aria-label={title} data-testid={testId}>
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="grid min-w-0 gap-0.5">
           <h2 className="text-base font-semibold tracking-tight text-balance">{title}</h2>

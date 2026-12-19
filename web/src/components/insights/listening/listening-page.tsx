@@ -19,6 +19,7 @@ import { grouped } from "@/lib/insights/w1/overview";
 import { GRAIN_NAMES, stepOf, stepsFor } from "@/lib/insights/w1/steps";
 import type { OverviewAnswer } from "@/lib/insights/w1/types";
 import { askOf, useOverview } from "@/lib/insights/w1/use-page";
+import { within } from "@/lib/insights/w1/words";
 import type { Behind } from "../behind/behind-sheet";
 import { NoHistory } from "../parts";
 import { Figures } from "../overview/numbers";
@@ -60,7 +61,7 @@ export function ListeningPage() {
         <InsightsToolbar view={view} labels={overview.data?.labels} />
         <div className="grid min-w-0 gap-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-balance" data-testid="insights-period-name">
-            {overview.data ? `Listening, ${overview.data.period.label.toLowerCase()}` : "Listening"}
+            {overview.data ? `Listening, ${within(overview.data.period.label)}` : "Listening"}
           </h2>
           <p className="text-xs text-pretty text-muted-foreground">{overview.data ? comparedText(overview.data.period, overview.data.comparison) : " "}</p>
         </div>

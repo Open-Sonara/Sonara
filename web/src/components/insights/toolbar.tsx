@@ -27,7 +27,8 @@ const YEARS_SHOWN = 30;
 const DATES = "dates";
 const MONTH = "month";
 
-export function PeriodPicker({ period, onChange, className }: { period: Period; onChange: (period: Period) => void; className?: string }) {
+/** `label`: what it is called where a page has several of them. */
+export function PeriodPicker({ period, onChange, className, label = "Period" }: { period: Period; onChange: (period: Period) => void; className?: string; label?: string }) {
   const status = useInsightsStatus().data;
   const [choosing, setChoosing] = useState(false);
   const [choosingMonth, setChoosingMonth] = useState(false);
@@ -45,7 +46,7 @@ export function PeriodPicker({ period, onChange, className }: { period: Period; 
   return (
     <>
       <Select value={value} onValueChange={pick}>
-        <SelectTrigger className={cn("h-9 w-full sm:w-52", className)} aria-label="Period" data-testid="insights-period">
+        <SelectTrigger className={cn("h-9 w-full sm:w-52", className)} aria-label={label} data-testid="insights-period">
           <SelectValue>{periodText(period)}</SelectValue>
         </SelectTrigger>
         <SelectContent className="max-h-80">
@@ -81,7 +82,7 @@ export function PeriodPicker({ period, onChange, className }: { period: Period; 
         </SelectContent>
       </Select>
       {"from" in period && (
-        <Button variant="outline" size="icon-lg" aria-label="Change the dates" onClick={() => setChoosing(true)}>
+        <Button variant="outline" size="icon-lg" aria-label={label === "Period" ? "Change the dates" : `Change the dates of “${label}”`} onClick={() => setChoosing(true)}>
           <CalendarDays aria-hidden />
         </Button>
       )}
