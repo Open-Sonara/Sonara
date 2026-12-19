@@ -192,7 +192,9 @@ describe("One dashboard", () => {
     const trend = await screen.findByRole("article", { name: "Trend" });
     expect(await within(trend).findByText("Up since May")).toBeInTheDocument();
     expect(within(trend).getByTestId("from-module")).toHaveTextContent("From Insight");
-    expect(within(screen.getByRole("article", { name: "Off" })).getByRole("link", { name: "What modules add to Insights" })).toHaveAttribute("href", "/insights/settings/modules");
+    const off = screen.getByRole("article", { name: "Off" });
+    expect(within(off).queryByTestId("from-module")).toBeNull();
+    expect(within(off).getByRole("link", { name: "What modules add to Insights" })).toHaveAttribute("href", "/insights/settings/modules");
   });
 });
 

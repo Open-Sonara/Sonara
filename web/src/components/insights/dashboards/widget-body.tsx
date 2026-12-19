@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import type { ChartSelection, ChartType } from "@/lib/insights/chart";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
-import { nothingKnown } from "@/lib/insights/w4/widget-answers";
+import { fromModules, nothingKnown } from "@/lib/insights/w4/widget-answers";
 import type { ModuleBlock, ModuleContent, WidgetAnswer, WidgetOptions, WidgetProblem, WidgetSize, WidgetType } from "@/lib/insights/w4/types";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
@@ -123,14 +123,14 @@ export function ModuleParts({ content, level, className }: { content: ModuleCont
   );
 }
 
-/** "From Insight": whose work a widget, a measure or a report is. */
-export function FromModule({ name, className }: { name: string | null | undefined; className?: string }) {
+/** "From Insight": whose work a widget, a measure or a report is. `labels`: only what it divides by is the module's. */
+export function FromModule({ name, labels = false, className }: { name: string | null | undefined; labels?: boolean; className?: string }) {
   if (!name) return null;
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground", className)} data-testid="from-module">
       <Puzzle className="size-3.5 shrink-0" aria-hidden />
       <span className="min-w-0 truncate" dir="auto">
-        From {name}
+        {labels ? "Labels from" : "From"} {name}
       </span>
     </span>
   );
@@ -223,7 +223,7 @@ export function WidgetBody({
         </>
       );
     const gone = (answer?.reasons.length ?? 0) > 0;
-    return (
+    const chart = (
       <ResultChart
         bare
         type={gone ? "table" : widget.type}
@@ -237,6 +237,18 @@ export function WidgetBody({
         weekStarts={weekStarts}
         onSelect={result && onSelect ? onSelect : undefined}
       />
+    );
+    const theirs = result ? fromModules(result) : [];
+    if (theirs.length === 0) return chart;
+    return (
+      <>
+        {chart}
+        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+          {theirs.map((m) => (
+            <FromModule key={`${m.name}:${m.labels}`} {...m} />
+          ))}
+        </div>
+      </>
     );
   };
 

@@ -7,6 +7,7 @@
 import { formatDay } from "@/lib/stats/stats";
 import type { CompareTo, FilterNode, InsightsResult, Period } from "../types";
 import { dashboardsApi } from "./api";
+import { externalOf } from "./building";
 import type { DashboardAsk, DashboardConfig, DashboardData, Widget, WidgetAnswer } from "./types";
 
 /** What all widgets of a page share. */
@@ -127,4 +128,11 @@ export function nothingKnown(result: InsightsResult): string | null {
     if (!covered && result.rows.length > 0 && result.rows.every((r) => r.keys[column.key]?.id === null)) return `${column.label} isn’t known for anything here.`;
   }
   return null;
+}
+
+/** The modules an answer rests on. `labels`: only the groups are theirs, what's counted is Sonara's. */
+export function fromModules(result: InsightsResult): { name: string; labels: boolean }[] {
+  const names = (kind: "metric" | "dimension") => [...new Set(result.columns.flatMap((c) => (c.kind === kind ? (externalOf(c) ?? []) : [])))];
+  const counted = names("metric");
+  return [...counted.map((name) => ({ name, labels: false })), ...names("dimension").filter((n) => !counted.includes(n)).map((name) => ({ name, labels: true }))];
 }

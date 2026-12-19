@@ -3,7 +3,7 @@ import { dimensionColumn, insightsResult, insightsVocabulary, metricColumn, row,
 import { addSection, addWidget, askKey, copyWidget, datasetsOf, freshId, moveSection, moveWidget, pageFields, placeOf, questionTitle, removeSection, removeWidget, resizeWidget, sameConfig, sizeOf, stepWidget, widgetsOf, widgetTitle } from "./dashboard";
 import { SONGS } from "./fixtures";
 import type { DashboardConfig, DashboardData, Widget, WidgetAnswer } from "./types";
-import { AT_ONCE, type WidgetAsk, type WidgetCalls, nothingKnown, widgetFetcher } from "./widget-answers";
+import { AT_ONCE, type WidgetAsk, type WidgetCalls, fromModules, nothingKnown, widgetFetcher } from "./widget-answers";
 
 const w = (id: string, over: Partial<Widget> = {}): Widget => ({ id, type: "bar", title: "", query: { dataset: "songs", metrics: ["tracks"], dimensions: ["artist"] }, ...over });
 const PAGE: DashboardConfig = { sections: [{ title: "", widgets: [w("a"), w("b")] }, { title: "More", widgets: [w("c")] }] };
@@ -116,5 +116,13 @@ describe("what isn't known", () => {
     expect(nothingKnown(insightsResult({ columns: [genre], rows: rows("rock", null), coverage: [] }))).toBeNull();
     expect(nothingKnown(insightsResult({ columns: [genre], rows: [], coverage: cover(0, 0) }))).toBeNull();
     expect(nothingKnown(insightsResult({ columns: [metricColumn("plays", "Plays")], rows: [], coverage: [{ key: "plays", known: 0, total: 5, of: "plays", since: null }] }))).toBeNull();
+  });
+
+  it("says whose a number is, and when only the groups are a module's", () => {
+    const of = <T extends object>(column: T, external: string) => ({ ...column, external });
+    const plays = metricColumn("plays", "Plays"), steps = of(metricColumn("steps", "Steps"), "Walks"), tempo = of(dimensionColumn("tempo", "Tempo"), "Walks"), key = of(dimensionColumn("key", "Key"), "Keys");
+    expect(fromModules(insightsResult({ columns: [dimensionColumn("genre", "Genre"), plays], rows: [] }))).toEqual([]);
+    expect(fromModules(insightsResult({ columns: [tempo, plays], rows: [] }))).toEqual([{ name: "Walks", labels: true }]);
+    expect(fromModules(insightsResult({ columns: [tempo, key, plays, steps], rows: [] }))).toEqual([{ name: "Walks", labels: false }, { name: "Keys", labels: true }]);
   });
 });
