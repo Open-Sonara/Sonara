@@ -1,7 +1,7 @@
 "use client";
 
 /** Sonara Insights (Phase 43, 58.38): the queries of reports, their runs and who gets them. */
-import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/api/errors";
 import { insightsApi, retryInsights } from "../api";
@@ -26,8 +26,8 @@ export function useReports(enabled = true) {
   });
 }
 
-export function useReport(id: string) {
-  return useQuery({
+export function reportOptions(id: string) {
+  return queryOptions({
     queryKey: insightsKeys.report(id),
     queryFn: async () => {
       const found = await reportsApi.get(id);
@@ -39,6 +39,8 @@ export function useReport(id: string) {
     refetchInterval: (query) => (query.state.data?.last_run && runActive(query.state.data.last_run) ? 3000 : false),
   });
 }
+
+export const useReport = (id: string) => useQuery(reportOptions(id));
 
 /** A report as an answer gave it: shown at once, and the list asked again. */
 export function keepReport(client: QueryClient, report: Report) {

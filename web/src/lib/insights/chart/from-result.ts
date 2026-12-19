@@ -121,6 +121,9 @@ function onRanges(points: ChartPoint[]): ChartPoint[] {
   return all.map(({ p, range }) => ({ ...p, from: range.from, to: range.to + touch }));
 }
 
+/** What a rate, an average or a highest value says where there is none: shares need enough to take them of. */
+const nothingOf = (m: ResultColumn): string => (m.unit === "percent" ? "Not enough data" : "No value");
+
 /** Everything the types below are made from: the answer's rows as points, with what is known about each. */
 function reader(result: InsightsResult, options: FromResultOptions, dimensions: ResultColumn[], metrics: ResultColumn[], metric: ResultColumn) {
   const unitFor = (m: ResultColumn) => countUnit(m.unit, m.key, m.currency ?? result.currency);
@@ -148,7 +151,7 @@ function reader(result: InsightsResult, options: FromResultOptions, dimensions: 
       value,
       ...(previous !== undefined ? { previous } : {}),
       // A rate without anything to take it of isn't a gap in the recording.
-      ...(value === null && !addsUp(m) ? { missing: "No value" } : {}),
+      ...(value === null && !addsUp(m) ? { missing: nothingOf(m) } : {}),
       ...(isEstimated(m) && value !== null ? { estimated: true } : {}),
       ...(named?.image ? { image: named.image } : {}),
       ...(named?.detail ? { detail: named.detail } : {}),
@@ -161,7 +164,7 @@ function reader(result: InsightsResult, options: FromResultOptions, dimensions: 
   const pointAt = (column: ResultColumn, row: Row, m: ResultColumn): ChartPoint => pointOf(keyText(column, row.keys[column.key], row.rest), row, m, row.keys[column.key]);
   const filled = (text: KeyText, recorded: boolean): ChartPoint => {
     const zero = recorded && (options.absent ?? (adds ? "zero" : "missing")) === "zero";
-    return { ...text, value: zero ? 0 : null, ...(adds ? {} : { missing: "No value" }), drill: null };
+    return { ...text, value: zero ? 0 : null, ...(adds ? {} : { missing: nothingOf(metric) }), drill: null };
   };
 
   /** What has no date has no place on a time axis: how much that is. */
@@ -189,7 +192,7 @@ function reader(result: InsightsResult, options: FromResultOptions, dimensions: 
       additive: adds,
       ...(than ? { previousLabel: than } : {}),
       ...(result.comparison?.enough_data === false ? { percentages: false } : {}),
-      ...(adds ? {} : { missingLabel: "No value" }),
+      ...(adds ? {} : { missingLabel: nothingOf(metric) }),
       notes: [...dateless, ...notesOf(result, [...dimensions, ...metrics], options.metric === undefined ? undefined : metric, column, options.warnings !== false)],
     };
   };

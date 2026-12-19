@@ -209,6 +209,13 @@ export function FlowSettingsPage() {
                     onChange={(x) => set({ daily_acquisitions: x })}
                     error={e.daily_acquisitions}
                   />
+                  <Limit
+                    label="From Insights per day"
+                    hint="Reports, files, playlists and cards a workflow may make from Insights each day."
+                    value={v.daily_insights}
+                    onChange={(x) => set({ daily_insights: x })}
+                    error={e.daily_insights}
+                  />
                 </div>
               </SettingsSection>
 

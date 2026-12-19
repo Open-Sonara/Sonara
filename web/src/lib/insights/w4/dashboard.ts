@@ -162,11 +162,20 @@ export function questionTitle(query: Pick<InsightsQuery, "dataset" | "metrics" |
   return by.length ? `${title} by ${by.join(" and ")}` : title;
 }
 
+/** How a text begins, without its marks. */
+function beginning(text: string): string {
+  const line = text.split("\n").map((l) => l.replace(/^\s*(#{1,6}|[-*]|\d+[.)])\s+/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`|\*(?=\S)|(?<=\S)\*/g, "").trim()).find(Boolean) ?? "";
+  const letters = [...line];
+  return letters.length > 60 ? `${letters.slice(0, 59).join("").trimEnd()}…` : line;
+}
+
+/** What a widget is called where it isn't seen (lists, names of buttons). A text without a title: how it begins. */
 export function widgetTitle(widget: Widget, known: { presets?: readonly WidgetPreset[]; datasets?: readonly DatasetInfo[]; titles?: Readonly<Record<string, string>> }): string {
   if (widget.title.trim()) return widget.title.trim();
   if (widget.preset) return known.presets?.find((p) => p.key === widget.preset)?.title ?? known.titles?.[widget.id] ?? "Widget";
   if (widget.query) return questionTitle(widget.query, known.datasets ?? []);
-  return known.titles?.[widget.id] ?? (widget.type === "text" ? "Text" : "From a module");
+  if (widget.type === "text") return beginning(widget.options?.text ?? "") || "Text";
+  return known.titles?.[widget.id] ?? "From a module";
 }
 
 export const sizeText = ({ w, h }: WidgetSize) => `${w} ${w === 1 ? "column" : "columns"} wide, ${h} ${h === 1 ? "row" : "rows"} high`;

@@ -4,7 +4,7 @@
  * Sonara Insights (Phase 43, 58.35): one widget of a dashboard. It asks for its own numbers, so it loads, fails and is
  * counted again by itself. While the dashboard is edited it also has a strip to move, size, change and remove it.
  */
-import { ArrowLeft, ArrowRight, Copy, Download, EllipsisVertical, GripVertical, ListMusic, MoveDiagonal2, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Copy, Download, EllipsisVertical, GripVertical, ListMusic, ListPlus, MoveDiagonal2, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ import { COMPARE_LABELS, periodText } from "@/lib/insights/period";
 import type { FilterNode } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { MAX_COLUMNS, MAX_ROWS, sizeOf, sizeText } from "@/lib/insights/w4/dashboard";
+import { listsTracks } from "@/lib/insights/w4/report";
 import type { Widget, WidgetAnswer, WidgetSize } from "@/lib/insights/w4/types";
 import { refreshWidgets, useWidget } from "@/lib/insights/w4/use-dashboards";
 import type { WidgetAsk } from "@/lib/insights/w4/widget-answers";
@@ -35,7 +36,8 @@ import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 import type { Behind } from "../behind/behind-sheet";
 import { ExportDialog } from "../export-dialog";
-import { ExplainButton } from "../methodology";
+import { ExplainButton, explainedBy } from "../methodology";
+import { PlaylistDialog, useCanMakePlaylists } from "../playlist-dialog";
 import { WidgetBody } from "./widget-body";
 
 export interface WidgetEditing {
@@ -61,7 +63,7 @@ export interface WidgetEditing {
 function termOf(answer: WidgetAnswer | undefined, metric: string | null | undefined): { term: string | null; label: string } {
   const metrics = answer?.result?.columns.filter((c) => c.kind === "metric") ?? [];
   const column = metrics.find((c) => c.key === metric) ?? metrics[0];
-  return { term: column?.definition ?? null, label: column?.label ?? "" };
+  return { term: answer?.result && column ? explainedBy(String(answer.result.query.dataset), column) : null, label: column?.label ?? "" };
 }
 
 /** What is different from the rest of the page. */
@@ -90,10 +92,13 @@ export function WidgetCard({
   const client = useQueryClient();
   const state = useWidget(ask);
   const canCreate = useInsightsStatus().data?.can_create ?? false;
-  const [exporting, setExporting] = useState(false);
+  const [open, setOpen] = useState<"export" | "playlist" | null>(null);
+  const makes = useCanMakePlaylists().any;
   const { answer } = state;
-  const shown = { type: widget.type, title: widget.type === "module" && !widget.title ? (answer?.module?.label ?? title) : title, size: sizeOf(widget), options: widget.options ?? {} };
+  // A text says itself what it's about: only a title somebody gave it stands above it
+  const shown = { type: widget.type, title: widget.type === "text" ? widget.title.trim() : widget.type === "module" && !widget.title ? (answer?.module?.label ?? title) : title, size: sizeOf(widget), options: widget.options ?? {} };
   const question = answer?.result && answer.query ? answer.query : null;
+  const tracks = makes && question?.dimensions?.length === 1 && listsTracks(answer?.result ?? null);
   const { term, label } = termOf(answer, widget.options?.metric);
   const select = (selection: ChartSelection) => {
     if (!question) return;
@@ -116,11 +121,16 @@ export function WidgetCard({
               <ListMusic aria-hidden /> What is behind this
             </DropdownMenuItem>
           )}
+          {tracks && (
+            <DropdownMenuItem onSelect={() => setOpen("playlist")}>
+              <ListPlus aria-hidden /> Make a playlist
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onSelect={() => void refreshWidgets(client, [widget], frame)}>
             <RefreshCw aria-hidden /> Count again
           </DropdownMenuItem>
           {question && canCreate && (
-            <DropdownMenuItem onSelect={() => setExporting(true)}>
+            <DropdownMenuItem onSelect={() => setOpen("export")}>
               <Download aria-hidden /> Save as a file
             </DropdownMenuItem>
           )}
@@ -136,7 +146,7 @@ export function WidgetCard({
   );
   return (
     <>
-      {editing && <EditStrip widget={widget} title={shown.title} {...editing} />}
+      {editing && <EditStrip widget={widget} title={shown.title || title} {...editing} />}
       <WidgetBody
         widget={shown}
         answer={answer}
@@ -151,8 +161,9 @@ export function WidgetCard({
         onSelect={editing ? undefined : select}
         extra={ownWays(widget)}
       />
-      {exporting && question && answer?.result && (
-        <ExportDialog ask={{ kind: "query", query: question }} result={answer.result} chart={shown.type === "text" || shown.type === "module" ? undefined : { type: shown.type, metric: widget.options?.metric ?? undefined }} name={shown.title} onClose={() => setExporting(false)} />
+      {open === "playlist" && question && answer?.result && <PlaylistDialog source={{ query: question }} name={`${shown.title}, ${answer.result.period.label}`} onClose={() => setOpen(null)} />}
+      {open === "export" && question && answer?.result && (
+        <ExportDialog ask={{ kind: "query", query: question }} result={answer.result} chart={shown.type === "text" || shown.type === "module" ? undefined : { type: shown.type, metric: widget.options?.metric ?? undefined }} name={shown.title} onClose={() => setOpen(null)} />
       )}
     </>
   );

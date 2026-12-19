@@ -202,6 +202,7 @@ def test_all_widgets_in_one_go_each_with_its_own_error(db: Session) -> None:
         assert plays(found["a"]) == 5  # 3 red and 2 blue in March, not the 40 of January
         assert h.rows(found["b"]["result"], "plays") == {"red": 3, "blue": 2}
         assert found["t"]["state"] == "ready" and found["t"]["result"] is None
+        assert found["t"]["title"] == "" != found["b"]["title"]  # only its own title stands above a text
         assert {k: found[k]["error"]["code"] for k in "spx"} == {
             "s": "forbidden", "p": "validation_error", "x": "validation_error"}  # fmt: skip
         assert answer["period"]["from"] == "2026-02-17" and answer["period"]["to"] == "2026-03-18"
