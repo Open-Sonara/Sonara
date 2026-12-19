@@ -4,7 +4,8 @@
  * Sonara Insights (Phase 43), W1: one listening session (58.8): when it was, its songs in time with their energy, what was
  * played more than once, how songs ended, and every play in order, to play again or to keep as a playlist.
  */
-import { Headphones, ListPlus, Play } from "lucide-react";
+import { Headphones, ListPlus, Play, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useId, useState } from "react";
 import { SaveDialog } from "@/components/timemachine/shared/item-actions";
@@ -19,6 +20,7 @@ import { listeningApi, listeningKeys } from "@/lib/insights/w1/api";
 import type { ListeningSession, SessionAnswer, SessionParts, Split } from "@/lib/insights/w1/types";
 import { usePage } from "@/lib/insights/w1/use-page";
 import { plays, sessionLength, sessionName, sessionTimes, SUMMARIZED_SESSION, UNKNOWN, whereText } from "@/lib/insights/w1/words";
+import { deletePlaysHref } from "@/lib/insights/w5/deleting";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { playTracks } from "@/lib/library/play";
 import { formatCount, formatListening } from "@/lib/stats/stats";
@@ -101,7 +103,22 @@ function Actions({ data }: { data: SessionAnswer }) {
   const songs = data.track_ids.flatMap((id): ApiTrack[] => (data.tracks[id] ? [data.tracks[id]] : []));
   const left = data.plays.filter((p) => !p.track_id || !data.tracks[p.track_id]).length;
   const name = sessionName(data.session);
-  if (songs.length === 0) return <p className="text-sm text-muted-foreground">None of these songs are in your library, so the session can’t be played again.</p>;
+  // It opens the place where plays are chosen for deleting, with this session chosen: what would go is shown there first.
+  const remove = (
+    <Button asChild variant="ghost">
+      <Link href={deletePlaysHref({ sessions: [data.session.id] })} data-testid="session-delete">
+        <Trash2 aria-hidden /> Delete this session…
+      </Link>
+    </Button>
+  );
+  if (songs.length === 0) {
+    return (
+      <div className="grid justify-items-start gap-2">
+        <p className="text-sm text-muted-foreground">None of these songs are in your library, so the session can’t be played again.</p>
+        {remove}
+      </div>
+    );
+  }
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap gap-2">
@@ -113,6 +130,7 @@ function Actions({ data }: { data: SessionAnswer }) {
             <ListPlus aria-hidden /> Save as playlist
           </Button>
         )}
+        {remove}
       </div>
       <p className="text-xs text-muted-foreground">
         In the order you played it{left > 0 ? `, without ${left === 1 ? "one song that isn’t" : `${formatCount(left)} that aren’t`} in your library` : ""}. Playing it again makes new plays; this session stays as it is.

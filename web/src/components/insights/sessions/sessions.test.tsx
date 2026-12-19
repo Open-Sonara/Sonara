@@ -153,6 +153,17 @@ describe("one session", () => {
     expect(screen.queryByTestId("session-play")).toBeNull();
   });
 
+  it("leads to deleting its plays, also when none of its songs are in the library", async () => {
+    const data = answer("session");
+    const { rerender } = renderPage(<SessionPage id={ids[0]} />);
+    const href = `/settings/privacy?session=${data.session.id}#choose-plays`;
+    expect(await screen.findByRole("link", { name: "Delete this session…" })).toHaveAttribute("href", href);
+    listening.session.mockResolvedValue({ ...data, tracks: {}, track_ids: [] });
+    rerender(<SessionPage id={ids[1]} />);
+    await screen.findByText(/None of these songs are in your library/);
+    expect(screen.getByRole("link", { name: "Delete this session…" })).toHaveAttribute("href", href);
+  });
+
   it("doesn't invent an energy nobody measured", async () => {
     const data = answer("session");
     for (const p of data.energy.points) p.energy = null;

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { login, waitForLibrary } from "./helpers";
+import { findAlbum, login, waitForLibrary } from "./helpers";
 
 /** Phase 43: Insights can tell where music was started from, and which recommendations were on the screen. */
 
@@ -47,18 +47,22 @@ test.describe("where music comes from", () => {
     await page.goto("/");
     const links = page.getByTestId("mix-card").getByRole("link");
     await expect(links.first()).toBeVisible();
-    // One with a track to go on to: "Next" ends the first one. In a small library some mixes have a single track.
+    // One with a song whose file can be played (the one-track fixture album holds a stub), and another one to end it with.
+    const album = await findAlbum(page.request, 2);
     let id: string | null = null;
+    let playable = -1;
     for (const href of await links.evaluateAll((found) => found.map((a) => a.getAttribute("href") ?? ""))) {
       const one = decodeURIComponent(href.split("/mixes/")[1]);
-      const mix = (await (await page.request.get(`/api/v1/mixes/${encodeURIComponent(one)}?tz_offset=0`)).json()) as { tracks: unknown[] };
-      if (mix.tracks.length < 2) continue;
+      const mix = (await (await page.request.get(`/api/v1/mixes/${encodeURIComponent(one)}?tz_offset=0`)).json()) as { tracks: { album: { id: string } | null }[] };
+      playable = mix.tracks.findIndex((track) => track.album?.id === album?.id);
+      if (playable < 0 || mix.tracks.length < 2) continue;
       id = one;
       await page.locator(`[data-testid="mix-card"] a[href="${href}"]`).first().click();
       break;
     }
-    test.skip(!id, "Needs a mix with at least two tracks.");
-    const row = page.getByRole("list", { name: "Mix tracks" }).getByTestId("track-row").first();
+    test.skip(!id, "Needs a mix with at least two tracks, one of them with a file that can be played.");
+    const rows = page.getByRole("list", { name: "Mix tracks" }).getByTestId("track-row");
+    const row = rows.nth(playable);
     const title = ((await row.getAttribute("aria-label")) ?? "").split(" by ")[0];
     await row.getByRole("button", { name: `More actions for ${title}` }).click();
     await page.getByRole("menuitem", { name: "Add to queue" }).click();
@@ -68,10 +72,10 @@ test.describe("where music comes from", () => {
 
     const report = page.waitForRequest(isFinal, { timeout: 60_000 });
     await row.dblclick();
-    const next = page.getByTestId("player-bar").getByRole("button", { name: "Next", exact: true });
-    await expect(next).toBeEnabled();
-    await page.waitForTimeout(1_500);
-    await next.click();
+    await expect
+      .poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLAudioElement>('[data-testid="audio-deck"]')].some((a) => !a.paused && a.currentTime > 0.5)), { timeout: 20_000 })
+      .toBe(true);
+    await rows.nth(playable === 0 ? 1 : 0).dblclick();
     expect((await report).postDataJSON()).toMatchObject({ source_kind: "mix", source_ref: id });
   });
 

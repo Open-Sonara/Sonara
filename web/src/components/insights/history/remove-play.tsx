@@ -27,6 +27,9 @@ export interface RemovePlayProps {
   onClosed?: (event: Event) => void;
 }
 
+/** More or less would go by now than was confirmed; another refusal (Sonara Vault's protection) has its own words. */
+const isChanged = (error: unknown): boolean => isApiError(error) && error.status === 409 && error.details?.reason === "changed";
+
 export function RemovePlay({ play, zone, onClose, onRemoved, onClosed }: RemovePlayProps) {
   const back = useOpener();
   const chosen = selectionOf(play);
@@ -40,10 +43,10 @@ export function RemovePlay({ play, zone, onClose, onRemoved, onClosed }: RemoveP
       onRemoved(play);
     },
     onError: (error) => {
-      if (isApiError(error) && error.status === 409) void preview.refetch();
+      if (isChanged(error)) void preview.refetch();
     },
   });
-  const changed = isApiError(remove.error) && remove.error.status === 409;
+  const changed = isChanged(remove.error);
   const { data } = preview;
   const gone = data !== undefined && data.events === 0;
   const day = play.time_precision === "day";

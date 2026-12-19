@@ -208,7 +208,7 @@ describe("removing a play", () => {
   });
 
   it("asks again when more would go by now, and says when one day has several", async () => {
-    listening.removePlays.mockRejectedValueOnce(refusal(409, "conflict"));
+    listening.removePlays.mockRejectedValueOnce(refusal(409, "conflict", { reason: "changed" }));
     renderPage(<HistoryPage />);
     await screen.findByTestId("history-list");
     const dialog = await ask();
@@ -218,6 +218,16 @@ describe("removing a play", () => {
     expect(await within(dialog).findByText(/Your history has 2 plays of this recording at that moment\. All of them go\./)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove 2 plays" }));
     expect(listening.removePlays).toHaveBeenLastCalledWith(expect.anything(), 2);
+  });
+
+  it("tells Sonara Vault's refusal in its own words", async () => {
+    listening.removePlays.mockRejectedValueOnce(refusal(409, "protection_blocked"));
+    renderPage(<HistoryPage />);
+    await screen.findByTestId("history-list");
+    const dialog = await ask();
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Remove the play" }));
+    expect(await within(dialog).findByRole("alert")).not.toHaveTextContent("Your history has changed since");
+    expect(listening.previewRemoval).toHaveBeenCalledTimes(1);
   });
 });
 
