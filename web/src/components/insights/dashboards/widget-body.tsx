@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import type { ChartSelection, ChartType } from "@/lib/insights/chart";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
+import { nothingKnown } from "@/lib/insights/w4/widget-answers";
 import type { ModuleBlock, ModuleContent, WidgetAnswer, WidgetOptions, WidgetProblem, WidgetSize, WidgetType } from "@/lib/insights/w4/types";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
@@ -211,6 +212,16 @@ export function WidgetBody({
     }
     const result = answer?.result ?? null;
     const state: ChartState | undefined = error && result ? { kind: "stale", since: result.computed_at, onRetry } : loading || refreshing || !result ? { kind: "loading" } : undefined;
+    const unknown = result && !state && nothingKnown(result);
+    if (unknown)
+      return (
+        <>
+          {head}
+          <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-pretty text-muted-foreground" data-testid="widget-unknown">
+            {unknown}
+          </p>
+        </>
+      );
     const gone = (answer?.reasons.length ?? 0) > 0;
     return (
       <ResultChart

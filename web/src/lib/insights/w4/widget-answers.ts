@@ -4,8 +4,9 @@
  * few widgets at a time so the first ones don't wait for the last.
  * Not desktop-synced; no `next/*` imports.
  */
+import { formatDay } from "@/lib/stats/stats";
+import type { CompareTo, FilterNode, InsightsResult, Period } from "../types";
 import { dashboardsApi } from "./api";
-import type { CompareTo, FilterNode, Period } from "../types";
 import type { DashboardAsk, DashboardConfig, DashboardData, Widget, WidgetAnswer } from "./types";
 
 /** What all widgets of a page share. */
@@ -110,3 +111,20 @@ export function widgetFetcher(calls: WidgetCalls = { data: (id, ask) => dashboar
 }
 
 export const fetchWidget = widgetFetcher();
+
+/**
+ * When nothing is known of what a widget divides by: the sentence to show instead of a chart with the one mark "Not known"
+ * (or of an empty one). null: something is known, or there is nothing at all.
+ */
+export function nothingKnown(result: InsightsResult): string | null {
+  for (const column of result.columns) {
+    if (column.kind !== "dimension" || column.type === "time") continue;
+    const covered = result.coverage.find((c) => c.key === column.key);
+    if (covered && covered.known === 0 && covered.total > 0) {
+      const all = covered.total === 1 ? `the 1 ${covered.of.replace(/s$/, "")}` : `any of the ${covered.total.toLocaleString()} ${covered.of}`;
+      return `${column.label} isn’t known for ${all}.${covered.since ? ` Recorded since ${formatDay(covered.since)}.` : ""}`;
+    }
+    if (!covered && result.rows.length > 0 && result.rows.every((r) => r.keys[column.key]?.id === null)) return `${column.label} isn’t known for anything here.`;
+  }
+  return null;
+}

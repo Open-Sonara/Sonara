@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { insightsVocabulary, span } from "../fixtures";
+import { dimensionColumn, insightsResult, insightsVocabulary, metricColumn, row, span } from "../fixtures";
 import { addSection, addWidget, askKey, copyWidget, datasetsOf, freshId, moveSection, moveWidget, pageFields, placeOf, questionTitle, removeSection, removeWidget, resizeWidget, sameConfig, sizeOf, stepWidget, widgetsOf, widgetTitle } from "./dashboard";
 import { SONGS } from "./fixtures";
 import type { DashboardConfig, DashboardData, Widget, WidgetAnswer } from "./types";
-import { AT_ONCE, type WidgetAsk, type WidgetCalls, widgetFetcher } from "./widget-answers";
+import { AT_ONCE, type WidgetAsk, type WidgetCalls, nothingKnown, widgetFetcher } from "./widget-answers";
 
 const w = (id: string, over: Partial<Widget> = {}): Widget => ({ id, type: "bar", title: "", query: { dataset: "songs", metrics: ["tracks"], dimensions: ["artist"] }, ...over });
 const PAGE: DashboardConfig = { sections: [{ title: "", widgets: [w("a"), w("b")] }, { title: "More", widgets: [w("c")] }] };
@@ -99,5 +99,22 @@ describe("fetching widgets", () => {
     const fetch = widgetFetcher(c as unknown as WidgetCalls);
     const results = await Promise.allSettled(["a", "bad", "b"].map((id) => fetch(ask(id, { saved: false }))));
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+  });
+});
+
+describe("what isn't known", () => {
+  const genre = dimensionColumn("genre", "Genre");
+  const rows = (...ids: (string | null)[]) => ids.map((id) => row({ genre: [id, id ?? "Not known"] }, { plays: 4 }));
+  const cover = (known: number, total: number, since: string | null = null) => [{ key: "genre", known, total, of: "plays", since }];
+  it("is said when nothing of it is known", () => {
+    expect(nothingKnown(insightsResult({ columns: [genre, metricColumn("plays", "Plays")], rows: rows(null), coverage: cover(0, 1320) }))).toBe(`Genre isn’t known for any of the ${(1320).toLocaleString()} plays.`);
+    expect(nothingKnown(insightsResult({ columns: [genre], rows: [], coverage: cover(0, 1) }))).toBe("Genre isn’t known for the 1 play.");
+    expect(nothingKnown(insightsResult({ columns: [genre], rows: rows(null), coverage: [] }))).toBe("Genre isn’t known for anything here.");
+  });
+  it("isn't when something is, or there is nothing at all", () => {
+    expect(nothingKnown(insightsResult({ columns: [genre], rows: rows("rock", null), coverage: cover(1, 3) }))).toBeNull();
+    expect(nothingKnown(insightsResult({ columns: [genre], rows: rows("rock", null), coverage: [] }))).toBeNull();
+    expect(nothingKnown(insightsResult({ columns: [genre], rows: [], coverage: cover(0, 0) }))).toBeNull();
+    expect(nothingKnown(insightsResult({ columns: [metricColumn("plays", "Plays")], rows: [], coverage: [{ key: "plays", known: 0, total: 5, of: "plays", since: null }] }))).toBeNull();
   });
 });
