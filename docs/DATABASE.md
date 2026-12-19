@@ -1644,7 +1644,7 @@ Dashboards, reports, exports, shares and achievements over everything Sonara cou
 - **`system_settings`** row `insights` (the settings group), created on first save; `scheduled_tasks` row `insights.tick` (every 15 minutes).
 - The permission `insights.use` (administrators, library managers and users) and the notification category `insights` are new values in existing columns.
 
-In a restored database, report runs that were queued or running when the backup was made are marked failed, links and shares are revoked, public pages are `private`, and scheduled reports that go to other people (or whose owner may no longer make them) are paused.
+In a restored database, report runs that were queued or running when the backup was made are marked failed, links and shares are revoked (Time Machine's shares too), what others read of finished reports is dropped, public pages are `private`, `statistics` and `history` of `public_profiles` are off, and scheduled reports that go to other people (or whose owner may no longer make them) are paused.
 
 The downgrade drops the tables and columns and deletes the `insights` notifications, settings, preferences, scheduled tasks, recycle bin entries, deletion records, widget tokens other than now playing, and the permission. Columns of 0102 stay.
 

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import DateTime, delete, literal, or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -125,20 +125,13 @@ def _enqueue(db: Session, user: User, play: Play) -> None:
         return
     if track.explicit:
         accounts = [a for a in accounts if a.include_explicit]
-    if accounts and _private(db, user.id, play.started_at):
+    if accounts and private_sessions.covers(db, user.id, play.started_at):
         accounts = [a for a in accounts if a.include_private]
     if not play.final:
         _announce(db, accounts, track, play, now)
         return
     for account in accounts:
         _queue_play(db, account, track, play, now)
-
-
-def _private(db: Session, user_id: uuid.UUID, started_at: datetime) -> bool:
-    """Whether the play started in a private session."""
-    return not db.scalar(
-        select(private_sessions.exclude(literal(started_at, DateTime(timezone=True)), literal(user_id)))
-    )
 
 
 def _announce(db: Session, accounts: list[ScrobbleAccount], track: Track, play: Play, now: datetime) -> None:
@@ -255,7 +248,7 @@ def _loved(db: Session, user: User, track_id: uuid.UUID, liked: bool) -> None:
     now = utcnow()
     if track.explicit:
         accounts = [a for a in accounts if a.include_explicit]
-    if accounts and _private(db, user.id, now):
+    if accounts and private_sessions.covers(db, user.id, now):
         accounts = [a for a in accounts if a.include_private]
     for account in accounts:
         payload = {**names(track, account.service), "loved": liked}

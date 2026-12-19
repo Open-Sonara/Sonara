@@ -147,7 +147,8 @@ export function FlowShareDialog({ workflow, onClose }: { workflow: { id: UUID; n
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span>
             A shared workflow always acts with {ownerName ? `${ownerName}’s` : "its owner’s"} permissions, whoever starts or edits it. Someone else who runs it by hand must
-            also hold the permissions its steps need, and changes they publish are recorded under their name.
+            also hold the permissions its steps need, and changes they publish are recorded under their name. Who may change it can also have it read what{" "}
+            {ownerName ?? "its owner"} listened to, rated and liked.
           </span>
         </p>
         {detail.isPending ? (

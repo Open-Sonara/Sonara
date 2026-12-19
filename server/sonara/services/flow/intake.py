@@ -14,16 +14,19 @@ automation policy first (:func:`_migration_gate`): imported data never starts wo
 
 ``match_event()`` runs on the ``flow`` queue: for each enabled workflow with a trigger on that event type it
 applies, in order: ownership (personal and shared workflows get ``user`` events about their owner and ``system``
-events their owner's permissions allow, like event webhooks), the recursion rules (``chain_events``, depth,
+events their owner's permissions allow, like event webhooks; what somebody played in a private session, and Insights'
+events about their listening, only reach workflows of their own that nobody else takes part in), the recursion rules (``chain_events``, depth,
 ancestry), the trigger's filter, then dedup, rate limits and cooldowns (in ``engine.create_execution``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -31,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
 from sonara.models import FlowEvent, FlowTrigger, FlowWorkflow, User
+from sonara.services import private_sessions
 from sonara.services.flow.context import MigrationContext, current_migration, current_origin
 from sonara.worker import dispatch
 
@@ -182,6 +186,17 @@ def trigger_data(event: FlowEvent) -> dict[str, Any]:
     return data
 
 
+def _was_private(db: Session, event: FlowEvent) -> bool:
+    """Whether an event is about a play of somebody's private session: those are theirs alone, so neither the server's
+    workflows nor one that others take part in hear of it."""
+    if event.user_id is None or not event.event_type.startswith("playback."):
+        return False
+    at = event.created_at or utcnow()
+    with contextlib.suppress(KeyError, TypeError, ValueError):
+        at = datetime.fromisoformat(event.payload["started_at"])
+    return private_sessions.covers(db, event.user_id, at if at.tzinfo else at.replace(tzinfo=UTC))
+
+
 def match_event(event_row_id: uuid.UUID) -> int:
     """Match one intake event to workflows (the ``flow.match`` task). Returns the executions started."""
     from sonara.db.session import session_scope
@@ -210,7 +225,7 @@ def match_event(event_row_id: uuid.UUID) -> int:
         label_type = get(f"trigger.{event.event_type}")
         label = label_type.label if label_type else event.event_type
         data = trigger_data(event)
-        private = is_private(event.event_type)
+        private = is_private(event.event_type) or _was_private(db, event)
         selected = _selected(event)
         for trigger, workflow in rows:
             if selected is not None and str(workflow.id) not in selected:

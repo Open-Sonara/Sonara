@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -15,7 +15,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
-from sonara.models import FlowStep, FlowTrigger, InsightsReportRun, User, UserTrackStatistics
+from sonara.models import FlowStep, FlowTrigger, InsightsReportRun, PrivateSession, User
 from sonara.services import hooks
 from sonara.services.insights import report_runs, reports
 from sonara.services.insights.query import engine
@@ -186,36 +186,32 @@ def test_a_system_workflow_from_before_gets_no_events_about_listening(
     assert "heard" not in last_said(db)
 
 
-@pytest.mark.xfail(
-    strict=True, reason="Phase 29: a workflow acts with its owner's rights for whoever changes or tests it, and the track's "
-    "fields (play_count, last_played, rating…) are the owner's. Keeping them from others would also take them from shared "
-    "workflows; a decision of the maintainer")  # fmt: skip
-def test_who_manages_flow_cant_ask_how_often_somebody_played_a_track(
+def test_private_plays_stay_out_of_the_servers_workflows(
     admin: ApiClient, ana: tuple[ApiClient, User], db: Session, dispatched: Queue
 ) -> None:
+    """A system workflow hears what everybody plays, but not in a private session, which says that nothing is shared. One's own
+    workflow does. The play counts by when it started, whenever it's told."""
     api, me = ana
-    track = h.song(db, "Alpha", artist="One")
-    db.add(UserTrackStatistics(user_id=me.id, track_id=track.id, play_count=7))
+    quiet, after = utcnow() - timedelta(hours=3), utcnow() - timedelta(hours=1)
+    db.add(PrivateSession(user_id=me.id, started_at=quiet, ends_at=after))
     db.commit()
-    wf = create(api, says("trigger.manual", "hello"))["id"]
-    found = answer_of(
-        admin, wf, dispatched, "trigger.manual", "played {{trigger.track.play_count}}", track_id=str(track.id)
+    create(
+        admin, says("trigger.playback.completed", "{{trigger.track.title}} for the server"), scope="system"
     )
-    assert "played" in found and "played 7" not in found
+    own = create(api, says("trigger.playback.completed", "{{trigger.track.title}} for me"))["id"]
 
+    def played(title: str, started: datetime) -> str:
+        payload = {"track_id": str(h.song(db, title, artist="One").id), "started_at": started.isoformat()}
+        hooks.emit(db, "playback.completed", payload, user_id=me.id)
+        db.commit()
+        drain(dispatched)
+        return last_said(db)
 
-@pytest.mark.xfail(
-    strict=True, reason="Phase 29: a system workflow's listening fields are the sums of everybody. With two people that is the "
-    "other one's listening; Insights itself asks for three (MIN_PEOPLE). A decision of the maintainer")  # fmt: skip
-def test_a_system_workflow_doesnt_tell_what_the_only_other_person_played(
-    admin: ApiClient, ana: tuple[ApiClient, User], db: Session, dispatched: Queue
-) -> None:
-    _, me = ana
-    track = h.song(db, "Alpha", artist="One")
-    db.add(UserTrackStatistics(user_id=me.id, track_id=track.id, play_count=7))
-    db.commit()
-    wf = create(admin, says("trigger.manual", "hello"), scope="system")["id"]
-    found = answer_of(
-        admin, wf, dispatched, "trigger.manual", "played {{trigger.track.play_count}}", track_id=str(track.id)
+    said = played("Hush", quiet + timedelta(minutes=5))
+    assert "Hush for me" in said and "Hush for the server" not in said
+    said = played("Loud", after + timedelta(minutes=5))
+    assert "Loud for me" in said and "Loud for the server" in said
+    republish(
+        admin, own, says("trigger.playback.completed", "{{trigger.track.title}} for whoever changed it")
     )
-    assert "played" in found and "played 7" not in found
+    assert "Secret for" not in played("Secret", quiet + timedelta(minutes=9))

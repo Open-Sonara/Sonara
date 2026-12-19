@@ -5,6 +5,7 @@ apart (the Blend warning ``private_plays_unknown``).
 
 * :func:`changed` — the only writer (``now_playing.update_profile``): a session starts, lasts longer or shorter, or ends.
 * :func:`exclude` — SQL for a query over listening events: only plays that didn't start in a private session.
+* :func:`covers` — whether one moment of a person is in a private session.
 * :func:`plays` — what was played privately, per day, source and recording: what to subtract from counts that already
   hold it (Time Machine's rollups).
 
@@ -19,14 +20,23 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, delete, exists, select, update
+from sqlalchemy import ColumnElement, DateTime, and_, delete, exists, literal, select, update
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import ListeningEvent, PrivateSession
 from sonara.services.timemachine import counting, history, keys, sealing
 
-__all__ = ["PrivatePlays", "any_between", "changed", "exclude", "export", "history_deleted", "plays"]
+__all__ = [
+    "PrivatePlays",
+    "any_between",
+    "changed",
+    "covers",
+    "exclude",
+    "export",
+    "history_deleted",
+    "plays",
+]
 
 
 def changed(
@@ -72,6 +82,11 @@ def exclude(
             PrivateSession.ends_at > started_at,
         )
     )
+
+
+def covers(db: Session, user_id: uuid.UUID, at: datetime) -> bool:
+    """Whether this moment of the person is in one of their private sessions."""
+    return not db.scalar(select(exclude(literal(at, DateTime(timezone=True)), literal(user_id))))
 
 
 def any_between(db: Session, user_id: uuid.UUID, first: date | None = None, last: date | None = None) -> bool:

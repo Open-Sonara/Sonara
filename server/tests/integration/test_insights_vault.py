@@ -28,6 +28,7 @@ from sonara.models import (
     InsightsShare,
     Role,
     ScheduledTask,
+    TimeMachineShare,
     User,
     VaultRecycleBin,
     VaultSnapshot,
@@ -448,6 +449,8 @@ def test_every_way_to_restore_closes_what_others_saw(db: Session, tmp_path: Path
     links.revoke(db, ana, taken.id)
     share = a_share(db, ana, ben)
     db.add(InsightsProfile(user_id=ana.id, visibility="public", config={"sections": ["top_artists"]}))
+    db.add(TimeMachineShare(user_id=ana.id, subject_kind="memory", recipient_user_id=ben.id, title="An evening",
+                            redactions={}, snapshot={"plays": 3}))  # fmt: skip
     handle = now_playing.profile(db, ana.id)
     handle.handle, handle.statistics, handle.history, handle.now_playing = "ana", True, True, True
     db.add(InsightsReportRun(user_id=ana.id, title="Month", status="ready", calculation_version=1,
@@ -466,6 +469,7 @@ def test_every_way_to_restore_closes_what_others_saw(db: Session, tmp_path: Path
                     r.id: r for r in conn.execute(text("SELECT id, revoked_at, snapshot FROM insights_links"))
                 }
                 shares = conn.execute(text("SELECT id, revoked_at, data FROM insights_shares")).all()
+                older = conn.execute(text("SELECT revoked_at, snapshot FROM timemachine_shares")).one()
                 page = conn.execute(text("SELECT visibility, config FROM insights_profiles")).one()
                 run = conn.scalar(text("SELECT data FROM insights_report_runs"))
                 old = conn.execute(text("SELECT handle, statistics, history, now_playing FROM public_profiles "
@@ -475,6 +479,7 @@ def test_every_way_to_restore_closes_what_others_saw(db: Session, tmp_path: Path
     assert found[link.id].revoked_at is not None and found[link.id].snapshot is None
     assert found[taken.id].revoked_at == at
     assert [(s.id, s.revoked_at is not None, s.data) for s in shares] == [(share.id, True, {})]
+    assert older.revoked_at is not None and older.snapshot == {}  # Time Machine's shares too
     # what they chose to show is kept: nobody sees it until they turn it on
     assert tuple(page) == ("private", {"sections": ["top_artists"]})
     assert tuple(old) == ("ana", False, False, True)  # what plays now isn't about what was

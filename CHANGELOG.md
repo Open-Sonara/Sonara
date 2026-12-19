@@ -93,6 +93,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - **Deleting an account** takes the person out of the traffic records; the server's totals stay. The update does the same for accounts deleted before.
 - **Admin overview:** tracks, albums, artists and size are counted as on the library page, without files in the recycle bin or replaced ones. The size of a library folder no longer includes files that are missing or were replaced, so it can go down once.
 - **Public statistics** (`GET /public/users/{handle}/statistics`) also have `insights`: what you chose for your public profile.
+- **Download my data** can be made ten times an hour.
 - **The storage report** of Sonara Flow also gives the estimated and projected cost and the allowance, as outputs later steps can use.
 - **Languages and the numbers of the review page** are counted by the database, which is much faster in large libraries.
 - **CI:** the server tests run in four parts at once instead of three.
@@ -104,6 +105,9 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - **Parts of a compilation** weren't counted in traffic and allowances when they were streamed on their own.
 - **Public pages:** the totals of your public statistics counted hidden artists, explicit tracks and plays of private sessions, and "recently played" and the last song on a Now Playing widget could be from a private session once it was over. Both left out hidden artists only as main or featured artists, not on their albums or where they are credited. The statistics changed every minute, so asking again and again told when something was played; now they change once an hour.
 - **A hidden artist** was visible to others again after being merged with another one.
+- **Private sessions:** the server's workflows in Sonara Flow also got what somebody played in one. Now only workflows of their own do, as long as nobody else takes part in them.
+- **Restoring a backup** opened shares of Time Machine again that somebody had ended after the backup was made.
+- **Odd input:** values nobody can mean (huge numbers, broken characters) in smart playlist rules and reports of plays caused an unexpected error. They're refused with a reason now.
 - **Rewind:** a week or a period of your own in which the clocks go forward was compared with one day too few. Plays known only to the day counted as listening at midnight and could land in the wrong month. "Your Faded Favorites" could hold songs you had just played.
 - **Recommendations for people with library restrictions** could for a few minutes be worked out from the tracks somebody else may see, when both see the same number of tracks, and were worked out again each time two such people took turns.
 - **Versions:** a suggested link you had refused could come back as a link to another song of the same title, and which of two equally good candidates was suggested changed from time to time.
