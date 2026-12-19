@@ -81,6 +81,9 @@ export function partsOf(widgets: readonly Widget[], known: { presets?: readonly 
   });
 }
 
+/** What a step uses when no widget is chosen. */
+export const withoutPart = (type: string): string => (type === PLAYLIST ? "The first list of tracks" : "Everything in it");
+
 /** The parts a step can use: a playlist is only made of lists of tracks. */
 export const partsFor = (type: string, parts: readonly NumberPart[]): readonly NumberPart[] => (type === PLAYLIST ? parts.filter((p) => p.tracks) : parts);
 

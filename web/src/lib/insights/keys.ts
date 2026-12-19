@@ -30,6 +30,7 @@ export const insightsKeys = {
   reports: ["insights", "reports"] as const,
   report: (id: string) => ["insights", "reports", id] as const,
   exports: ["insights", "exports"] as const,
+  extensions: ["insights", "extensions"] as const,
   /** W5: shares, links and the public page. */
   sharing: ["insights", "sharing"] as const,
 };

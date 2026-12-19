@@ -1,7 +1,7 @@
 /** Made-up data for W4's tests: a dataset with a field of every kind. Only tests import it. */
 import { insightsResult, metricColumn, span } from "../fixtures";
 import type { DatasetInfo, FieldInfo, FilterOp } from "../types";
-import type { Dashboard, ExportFile, Report, ReportRecipient, ReportRun, ReportRunSummary, WidgetAnswer, WidgetPreset } from "./types";
+import type { Dashboard, ExportFile, InsightsExtension, Report, ReportRecipient, ReportRun, ReportRunSummary, WidgetAnswer, WidgetPreset } from "./types";
 
 const CHOICE: FilterOp[] = ["eq", "ne", "in", "not_in", "empty", "not_empty"];
 const NUMBER: FilterOp[] = ["eq", "ne", "gt", "gte", "lt", "lte", "between", "empty", "not_empty"];
@@ -180,5 +180,34 @@ export const exportFile = (over: Partial<ExportFile> = {}): ExportFile => ({
   created_at: "2026-12-18T10:00:00Z",
   finished_at: "2026-12-18T10:00:01Z",
   expires_at: "2026-12-25T10:00:00Z",
+  ...over,
+});
+
+/** A number of yours from a module, not turned on. */
+export const extension = (over: Partial<InsightsExtension> = {}): InsightsExtension => ({
+  id: `module:org.example.module:${over.key ?? "steps"}`,
+  module_id: "org.example.module",
+  module_name: "Example Module",
+  key: "steps",
+  kind: "metric",
+  kind_label: "A number",
+  label: "Steps while listening",
+  description: "Counts steps.",
+  personal: true,
+  inputs: [
+    { id: "days", label: "Days", description: "How long you listened on each day." },
+    { id: "artists", label: "Artists", description: "Your most played artists." },
+  ],
+  fields: {},
+  allowed: false,
+  chosen_inputs: [],
+  settings: {},
+  available: true,
+  problem: null,
+  unit: "count",
+  file: null,
+  can_refresh: true,
+  computed_at: null,
+  warning: null,
   ...over,
 });

@@ -24,7 +24,7 @@ const JOB_RESULTS: Record<string, readonly Key[]> = {
   playlist: [["playlists"]],
   cleanup: [...COUNTED, insightsKeys.exports, insightsKeys.reports],
   validate: [insightsKeys.server],
-  extension: [insightsKeys.dashboards],
+  extension: [insightsKeys.dashboards, insightsKeys.extensions],
 };
 
 /** The query keys an event makes stale. */

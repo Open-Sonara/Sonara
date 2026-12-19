@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { SingleSelect, type SelectOption } from "@/components/smart/single-select";
 import { Button } from "@/components/ui/button";
 import type { FlowGraph } from "@/lib/flow/types";
-import { partsFor, readBy } from "@/lib/insights/w4/flow";
+import { partsFor, readBy, withoutPart } from "@/lib/insights/w4/flow";
 import { useCardDesigns, useNumberParts } from "@/lib/insights/w4/use-flow";
 import { EntityPicker, type EntityLists } from "./entity-picker";
 
@@ -64,7 +64,7 @@ export function NumberPartPicker({
         value={value || null}
         onChange={(next) => onChange(next)}
         options={options}
-        placeholder={part === "widget" ? (required ? "Choose a widget" : "Everything in it") : "Choose a number"}
+        placeholder={part === "widget" ? (required ? "Choose a widget" : withoutPart(step.type)) : "Choose a number"}
         label={label}
         nameWithValue
         loading={loading}

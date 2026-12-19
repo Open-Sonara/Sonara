@@ -16,6 +16,7 @@ vi.mock("@/lib/insights/api", async (original) => {
   const actual = await original<typeof import("@/lib/insights/api")>();
   return { ...actual, insightsApi: { ...actual.insightsApi, ...api } };
 });
+vi.mock("@/lib/insights/w4/api", () => ({ extensionsApi: { list: async () => ({ items: [] }) } })); // its own tests: ../extensions
 vi.mock("@/lib/insights/settings", async (original) => ({ ...(await original<typeof import("@/lib/insights/settings")>()), serverSettingsApi: server }));
 
 function open() {
