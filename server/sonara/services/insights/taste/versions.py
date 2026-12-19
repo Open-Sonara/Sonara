@@ -64,11 +64,11 @@ def _build(page: Page, weight: Weight) -> dict[str, Any]:
     ctx, span = page.ctx, page.span
     reader = Reader(ctx)
     now, then = compared(page, reader)
+    grain, steps = reader.steps(span)
+    over = reader.over(grain, steps)
     parts = now.parts(("version_types", "works"))
     page.cover("version_types", parts["version_types"].known_plays, now.plays)
     page.cover("works", parts["works"].known_plays, now.plays)
-    grain, steps = reader.steps(span)
-    over = [(s, reader.between(s.first, s.last)) for s in steps]
     return {
         "weight": weight,
         "types": _types(reader, now, then, weight),
@@ -196,9 +196,9 @@ def _version(
 def _by_work(now: Listening) -> dict[str, list[uuid.UUID]]:
     """The played recordings of each work, most played first."""
     out: dict[str, list[uuid.UUID]] = defaultdict(list)
+    of = now.values("works")
     for track_id, row in now.rows.items():
-        works = now.facts[track_id].works if track_id in now.facts else ()
-        if row.plays and len(works) == 1:
+        if row.plays and len(works := of[row.key]) == 1:
             out[works[0]].append(track_id)
     for found in out.values():
         found.sort(key=lambda t: (-now.rows[t].plays, -now.rows[t].listened_ms, str(t)))
@@ -212,6 +212,7 @@ def _works(ctx: Context, reader: Reader, now: Listening) -> dict[str, Any]:
     chosen = sorted(several, key=lambda w: (-sum(now.rows[t].plays for t in several[w]), w))[:TOP]
     titles = reader.catalog.labels("works", chosen)
     names = refs.describe(ctx, "track", [str(t) for w in chosen for t in several[w][:5]])
+    types = now.values("version_types")
     items = []
     for work in chosen:
         found = several[work]
@@ -220,7 +221,7 @@ def _works(ctx: Context, reader: Reader, now: Listening) -> dict[str, Any]:
         items.append({
             "work_id": work, "title": titles.get(work), "plays": sum(now.rows[t].plays for t in found),
             "listened_ms": sum(now.rows[t].listened_ms for t in found), "recordings": len(found),
-            "versions": [_version(ctx, now, names, t, now.facts[t].version_types) for t in found[:5]],
+            "versions": [_version(ctx, now, names, t, types[now.rows[t].key]) for t in found[:5]],
             # (two with as many plays: neither is played most)
             "most_played": str(found[0]) if clear else None,
             "sentence": say("most_played_version", name=titles.get(work) or "this song") if clear else None,
@@ -231,8 +232,9 @@ def _works(ctx: Context, reader: Reader, now: Listening) -> dict[str, Any]:
 
 def _over_originals(ctx: Context, reader: Reader, now: Listening) -> list[dict[str, Any]]:
     covers = {}
+    types = now.values("version_types")
     for work, found in _by_work(now).items():
-        best = next((t for t in found if "cover" in now.facts[t].version_types), None)
+        best = next((t for t in found if "cover" in types[now.rows[t].key]), None)
         if best is not None and now.rows[best].plays >= MIN_WORK_PLAYS:
             covers[work] = best
     if not covers:
@@ -243,14 +245,14 @@ def _over_originals(ctx: Context, reader: Reader, now: Listening) -> list[dict[s
         link.kind == "recording_of", link.status == "confirmed", in_values(link.composition_id, [uuid.UUID(w) for w in covers]))):  # fmt: skip
         here[str(work_id)].append(track_id)
     seen = history.visible_tracks(ctx.db, ctx.history, [t for found in here.values() for t in found])
-    facts = reader.catalog.facts(seen)
+    of = reader.known.columns.of("version_types", seen)
 
     def played(track_id: uuid.UUID) -> int:
         return now.rows[track_id].plays if track_id in now.rows else 0
 
     chosen = []
     for work, cover in covers.items():
-        originals = [t for t in here[work] if t in facts and facts[t].version_types and set(facts[t].version_types) <= ORIGINAL_TYPES]  # fmt: skip
+        originals = [t for t in here[work] if t in of and of[t] and set(of[t]) <= ORIGINAL_TYPES]  # fmt: skip
         if originals:
             original = max(originals, key=lambda t: (played(t), str(t)))
             if played(cover) > played(original):
@@ -262,8 +264,8 @@ def _over_originals(ctx: Context, reader: Reader, now: Listening) -> list[dict[s
     out = []
     for work, cover, original in chosen:
         name = names.get(str(cover))
-        out.append({"work_id": work, "title": titles.get(work), "cover": _version(ctx, now, names, cover, facts[cover].version_types),
-                    "original": _version(ctx, now, names, original, facts[original].version_types),
+        out.append({"work_id": work, "title": titles.get(work), "cover": _version(ctx, now, names, cover, of[cover]),
+                    "original": _version(ctx, now, names, original, of[original]),
                     "sentence": say("cover_over_original", artist=(name.detail if name else None) or "another artist",
                                     cover=played(cover), original=played(original))})  # fmt: skip
     return out
@@ -289,10 +291,11 @@ def _missing(ctx: Context, now: Listening) -> dict[str, Any]:
         in_values(m.track_id, played), m.status.in_(missing.OPEN))).all() if played else []  # fmt: skip
     ranked = sorted(found, key=lambda r: (-now.rows[r.track_id].plays, str(r.track_id)))
     names = refs.describe(ctx, "track", [str(r.track_id) for r in ranked[:TOP]])
+    types = now.values("version_types")
     actions = [a for a in ("wishlist", "find_source", "acquire") if ctx.has(missing.required_permission(a))]
     return {
         "total": len(ranked),
-        "items": [{**_version(ctx, now, names, r.track_id, now.facts[r.track_id].version_types if r.track_id in now.facts else ()),
+        "items": [{**_version(ctx, now, names, r.track_id, types[now.rows[r.track_id].key]),
                    "original_title": r.original_title, "original_artist": r.original_artist, "status": r.status}
                   for r in ranked[:TOP]],
         "actions": actions, "drill": _missing_drill([str(r.track_id) for r in ranked]),

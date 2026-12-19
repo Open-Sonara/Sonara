@@ -20,6 +20,7 @@ from sonara.services.insights.listening.asking import Asked, Page, change, figur
 from sonara.services.insights.listening.clients import client_labels
 from sonara.services.insights.listening.facets import FACETS
 from sonara.services.insights.listening.measures import percent
+from sonara.services.insights.listening.reading import DAY
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Label, Plan
 from sonara.services.insights.query.periods import Span, bucket_label
@@ -102,6 +103,9 @@ def overview(ctx: Context, asked: Asked) -> dict[str, Any]:
 
 
 def _build(page: Page) -> Mapping[str, Any]:
+    for span in (page.span, page.earlier):
+        if span is not None:  # what is asked of whole days after this is added up from them
+            page.read.days(page.plays(span=span), read=True)
     figures = [
         *_counted(page),
         *_sessions(page),
@@ -190,7 +194,7 @@ def _days(page: Page) -> list[dict[str, Any]]:
         return out + [figure(key, label, "days", {"value": None}, note=NOT_FILTERED) for key, label in labels]
     if read.first_day is None:
         return out + [figure(key, label, "days", {"value": None}) for key, label in labels]
-    runs = history.streaks(read.db, read.sc, read.first_day)
+    runs = read.streaks()
     for (key, label), length, first, last in (
         (labels[0], runs.current, runs.current_start, runs.current_end),
         (labels[1], runs.longest, runs.longest_start, runs.longest_end),
@@ -227,7 +231,9 @@ def _most_active(page: Page) -> dict[str, Any]:
 
     def found(span: Span) -> tuple[dict[str, Any] | None, int | None]:
         n = page.plays(span=span)
-        rows = {} if n.nothing else read.counts(n, [spread.time_axis("day")], ("listened_ms", "plays"))
+        rows = read.days(n, read=True)
+        if rows is None:
+            rows = read.counts(n, [DAY], ("listened_ms", "plays"))
         days = {spread.day_of(day): history.Counts(listened_ms=c["listened_ms"], plays=c["plays"])
                 for (day,), c in rows.items()}  # fmt: skip
         best = history.busiest(days)

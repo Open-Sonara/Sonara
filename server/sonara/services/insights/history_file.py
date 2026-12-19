@@ -18,6 +18,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import batched
+from operator import itemgetter
 from typing import Any
 
 from sqlalchemy import select, text
@@ -52,6 +53,7 @@ FIELDS = (
     "source", "offline", "continued_in", "hidden",
 )  # fmt: skip
 FORMATS = ("csv", "json", "jsonl")
+_IN_ORDER = itemgetter(*FIELDS)
 BATCH = 1000
 MAX_TRACKS = 20_000  # names kept while writing
 _ORIGINS = ("sonara_bundle", ADAPTER)  # sources whose event ids say where a play was recorded
@@ -118,14 +120,19 @@ class Writer:
     def month(self, first: date, last: date) -> Iterator[str]:
         """The plays of these days as text. Nothing may be committed while it is read."""
         for batch in batched(history.day_events(self.db, self.sc, first, last), BATCH):
-            for play in self._plays(batch):
-                if self.fmt == "csv":
+            plays = list(self._plays(batch))
+            if self.fmt == "csv":
+                for play in plays:
                     play["artists"] = ARTIST_SEPARATOR.join(play["artists"] or ())
-                    yield csv_line(play[name] for name in FIELDS)
-                else:
-                    line = next(iter(json_lines([play])))
-                    yield line if self.fmt == "jsonl" else f"{',' if self.rows else ''}\n{line.rstrip()}"
-                self.rows += 1
+                lines = [csv_line(_IN_ORDER(play)) for play in plays]
+            elif self.fmt == "jsonl":
+                lines = list(json_lines(plays))
+            else:
+                lines = [f",\n{line.rstrip()}" for line in json_lines(plays)]
+                if lines and not self.rows:
+                    lines[0] = lines[0][1:]
+            self.rows += len(plays)
+            yield "".join(lines)
 
     # --- plays ---
 

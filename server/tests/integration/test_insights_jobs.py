@@ -326,6 +326,38 @@ def test_only_so_many_at_once(db: Session, ana: User, dispatched: Dispatched, ha
     assert h.run_jobs_inline(dispatched) == ["completed"]
 
 
+def test_a_long_job_makes_way_for_those_that_wait(
+    db: Session, ana: User, dispatched: Dispatched, handle: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one slot, what others asked for comes first once the long one had its turn, and then it goes on."""
+    h.set_settings(db, max_concurrent_jobs=1)
+    ben = h.make_user(db, "ben")
+    monkeypatch.setattr(jobs, "TURN_S", -1.0)
+    ran: list[str] = []
+    others: list[uuid.UUID] = []
+
+    def long(ctx: jobs.JobContext) -> dict[str, Any]:
+        for part in range(int(ctx.progress.get("done", 0)), 3):
+            ran.append(f"part {part}")
+            if part == 0:  # somebody's report finds the only slot taken
+                others.append(_job(db, "report", user_id=ben.id).id)
+                assert jobs.run(others[0]) == "waiting"
+            ctx.checkpoint(done=part + 1)
+            ctx.give_way()
+        return {}
+
+    handle("export", long)
+    handle("report", lambda ctx: ran.append("report") or {})
+    job = _job(db, user_id=ana.id)
+    assert jobs.run(job.id) == "waiting"
+    assert _again(db, job).waiting_for == "slot" and job.failures == 0 and job.progress == {"done": 1}
+    assert db.get_one(InsightsJob, others[0], populate_existing=True).status == "queued"  # its turn now
+    assert jobs.run(others[0]) == "completed"
+    assert _again(db, job).status == "queued"  # and then the long one's again
+    assert jobs.run(job.id) == "completed"  # nobody waits: to the end in one go
+    assert ran == ["part 0", "report", "part 1", "part 2"]
+
+
 def test_starting_over_after_history_was_deleted(
     db: Session, ana: User, dispatched: Dispatched, handle: Any
 ) -> None:

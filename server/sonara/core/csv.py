@@ -10,7 +10,6 @@ an apostrophe before such text, which spreadsheets show as text. Numbers are pas
 from __future__ import annotations
 
 import csv
-import io
 import json
 import math
 import re
@@ -42,6 +41,8 @@ CHUNK = 64 * 1024
 
 def _runs(text: str) -> bool:
     """Whether a spreadsheet could take the text for a formula."""
+    if text[:1].isalnum():  # (nearly every cell)
+        return False
     if text.startswith(_STARTS):
         return True
     for c in text:
@@ -77,11 +78,17 @@ def plain_cell(text: str) -> str:
     return text[1:] if text.startswith("'") and _runs(text[1:]) else text
 
 
+class _Line:
+    """Somewhere to write to that hands the line back: ``writerow`` returns what ``write`` does."""
+
+    def write(self, line: str) -> str:
+        return line
+
+
 def csv_line(values: Iterable[Any]) -> str:
     """One protected CSV line."""
-    buffer = io.StringIO()
-    csv.writer(buffer, lineterminator="\r\n").writerow([safe_cell(v) for v in values])
-    return buffer.getvalue()
+    line: Any = csv.writer(_Line(), lineterminator="\r\n").writerow([safe_cell(v) for v in values])
+    return str(line)
 
 
 def csv_lines(columns: Sequence[str], rows: Iterable[Mapping[str, Any] | Sequence[Any]]) -> Iterator[str]:
@@ -114,14 +121,20 @@ def _known(value: Any) -> Any:
     return value
 
 
+# made once: ``json.dumps`` makes a new one for every row
+_ENCODERS = {sort_keys: json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=_default, allow_nan=False,
+                                         sort_keys=sort_keys) for sort_keys in (False, True)}  # fmt: skip
+
+
 def _dumps(value: Any, *, sort_keys: bool = False) -> str:
-    options: dict[str, Any] = {"ensure_ascii": False, "separators": (",", ":"), "default": _default, "allow_nan": False,
-                               "sort_keys": sort_keys}  # fmt: skip
+    encoder = _ENCODERS[sort_keys]
     try:
-        text = json.dumps(value, **options)
+        text = encoder.encode(value)
     except ValueError:  # NaN or infinity: not known
-        text = json.dumps(_known(value), **options)
-    return text.translate(_LINE_ENDS)
+        text = encoder.encode(_known(value))
+    if "\u2028" in text or "\u2029" in text or "\x85" in text:
+        return text.translate(_LINE_ENDS)
+    return text
 
 
 def json_lines(rows: Iterable[Any]) -> Iterator[str]:

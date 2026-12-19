@@ -335,6 +335,10 @@ def answers(db: Session, sc: history.HistoryScope, only: Only | None = None) -> 
             found = history.hours(db, sc, *span, by=by, only=only)
             assert [g.by for g in found] == sorted(g.by for g in found)
             out[by, span] = {g.by: g.counts() for g in found}
+        fewer = history.hours(db, sc, *span, by=("day", "hour"), only=only, names=("plays", "listened_ms"))
+        assert [(g.by, g.plays, g.listened_ms) for g in fewer] == [
+            (by, c["plays"], c["listened_ms"]) for by, c in sorted(out[("day", "hour"), span].items())
+        ]
         rows = history.recordings(db, sc, *span, played_only=False, only=only)
         out["recordings", span] = {r.key: (r.plays, r.events, r.listened_ms, r.unknown_duration, r.skipped, r.completed,
                                            r.known_outcome, r.known_plays, r.covered_ms, r.equivalent_milli, r.first_at,
@@ -343,6 +347,9 @@ def answers(db: Session, sc: history.HistoryScope, only: Only | None = None) -> 
         out["played on", span] = {k: history.days_in([m]) for k, m in masks.items()}
         total = history.totals(db, sc, *span, only=only)
         streaks = history.streaks(db, sc, *span, only=only)
+        assert history.played_on(db, sc, *span, only=only) == {
+            day for (day, _), c in out["days", span].items() if c["plays"]
+        }
         out["totals", span] = (total.counts(), total.recordings, total.unmatched_recordings, total.active_days,
                                history.count_days(masks.values()), streaks.longest, streaks.longest_start)  # fmt: skip
         assert history.recording_count(db, sc, *span, only=only) == total.recordings

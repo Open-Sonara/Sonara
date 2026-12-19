@@ -18,7 +18,7 @@ they're ``VisibleRows.unmatched_plays``, to be shown beside it.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from statistics import fmean
 from typing import TYPE_CHECKING, Literal
@@ -32,7 +32,18 @@ from sonara.services.library.text import search_key
 if TYPE_CHECKING:
     from sonara.services.timemachine.history import RecordingRow
 
-__all__ = ["Breakdown", "Mean", "Value", "Weight", "breakdowns", "histogram", "means"]
+__all__ = [
+    "Amounts",
+    "Breakdown",
+    "Mean",
+    "Value",
+    "Weight",
+    "average",
+    "breakdown_of",
+    "breakdowns",
+    "histogram",
+    "means",
+]
 
 Weight = Literal["plays", "time"]
 _NO_FACTS = FullFacts(uuid.UUID(int=0))
@@ -146,6 +157,40 @@ def breakdowns(rows: Mapping[uuid.UUID, RecordingRow], facts: Mapping[uuid.UUID,
     return out
 
 
+type Amounts[K] = Mapping[K, tuple[int, int]]  # plays and listening time of each recording
+
+
+def breakdown_of[K](
+    dimension: str, amounts: Amounts[K], values: Mapping[K, Collection[str]],
+    suggested: Mapping[K, Collection[str]] | None = None,
+) -> Breakdown:  # fmt: skip
+    """The same for one dimension and nothing but plays and time: what graphs of many steps need of thousands of
+    recordings. ``values``: what is known of each (``columns.Columns``), without repeats."""
+    out = Breakdown(dimension)
+    found = out.values
+    plays = listened = known_plays = known_ms = 0
+    for key, (count, ms) in amounts.items():
+        plays += count
+        listened += ms
+        if not (known := values.get(key)):
+            continue
+        known_plays += count
+        known_ms += ms
+        for name in known:
+            if (value := found.get(name)) is None:
+                value = found[name] = Value()
+            value.plays += count
+            value.listened_ms += ms
+            value.recordings += count > 0
+    out.plays, out.listened_ms, out.known_plays, out.known_ms = plays, listened, known_plays, known_ms
+    for key, unsure in (suggested or {}).items():
+        if key in amounts:
+            for name in unsure:
+                found[name].suggested_plays += amounts[key][0]
+                found[name].suggested_ms += amounts[key][1]
+    return out
+
+
 def histogram(rows: Mapping[uuid.UUID, RecordingRow], facts: Mapping[uuid.UUID, FullFacts],
               feature: str) -> tuple[Breakdown, list[Bucket]]:  # fmt: skip
     """Listening over the steps of one number (``buckets.HISTOGRAMS``), and the steps to draw, empty ones included."""
@@ -170,12 +215,15 @@ def means(rows: Mapping[uuid.UUID, RecordingRow], facts: Mapping[uuid.UUID, Full
           weight: Weight = "plays") -> dict[str, Mean]:  # fmt: skip
     """The averages of ``catalog.FULL_FEATURES`` over the listening (estimates)."""
     amounts = {t: r.plays if weight == "plays" else r.listened_ms for t, r in rows.items()}
-    whole = sum(amounts.values())
-    out = {}
-    for feature in FULL_FEATURES:
-        known = [(facts[t].sound[feature], n) for t, n in amounts.items()
-                 if n > 0 and t in facts and feature in facts[t].sound]  # fmt: skip
-        values, weights = [v for v, _ in known], [n for _, n in known]
-        out[feature] = Mean(round(fmean(values, weights=weights), 4) if known else None,
-                            round(sum(weights) / whole, 4) if whole else None)  # fmt: skip
-    return out
+    return {
+        feature: average(amounts, {t: f.sound[feature] for t, f in facts.items() if feature in f.sound})
+        for feature in FULL_FEATURES
+    }
+
+
+def average[K](weights: Mapping[K, int], numbers: Mapping[K, float]) -> Mean:
+    """The average of one number (``numbers``: where it is known) over the listening."""
+    known = [(numbers[k], n) for k, n in weights.items() if n > 0 and k in numbers]
+    whole = sum(weights.values())
+    return Mean(round(fmean((v for v, _ in known), weights=[n for _, n in known]), 4) if known else None,
+                round(sum(n for _, n in known) / whole, 4) if whole else None)  # fmt: skip

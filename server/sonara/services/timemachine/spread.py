@@ -33,6 +33,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from sonara.core.sql import uuid_array
 from sonara.services.timemachine import counting, history, keys
 from sonara.services.timemachine.history import ROW_COUNTS, HistoryScope
 
@@ -45,6 +46,7 @@ __all__ = [
     "all_of",
     "any_of",
     "between_days",
+    "by_recording",
     "called",
     "column_axis",
     "column_in",
@@ -399,7 +401,7 @@ def _parts(db: Session, sc: HistoryScope, first: date, last: date, source: Sourc
         only = ""
         if tracks is not None:
             only += " AND e.track_id = ANY(CAST(:only_tracks AS uuid[]))"
-            params["only_tracks"] = list(tracks)
+            params["only_tracks"] = uuid_array(tracks)
         if sc.exclusions.recording_keys:
             only += " AND NOT (e.recording_key = ANY(:ex_keys))"
             params["ex_keys"] = sorted(sc.exclusions.recording_keys)
@@ -448,7 +450,7 @@ def _summed(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], s
         only += " AND m.track_id IS NOT NULL"
     if tracks is not None:
         only += " AND m.track_id = ANY(CAST(:only_tracks AS uuid[]))"
-        params["only_tracks"] = list(tracks)
+        params["only_tracks"] = uuid_array(tracks)
     if sc.exclusions.recording_keys:
         only += " AND NOT (m.recording_key = ANY(:ex_keys))"
         params["ex_keys"] = sorted(sc.exclusions.recording_keys)
@@ -472,8 +474,11 @@ def _plays(sc: HistoryScope, first: date, last: date, where: Condition | None,
            tracks: Sequence[uuid.UUID] | None) -> _Part:  # fmt: skip
     filters, params = history.raw_filters(sc)
     if tracks is not None:
-        filters += " AND le.track_id = ANY(CAST(:only_tracks AS uuid[]))"
-        params["only_tracks"] = list(tracks)
+        chosen = "le.track_id = ANY(CAST(:only_tracks AS uuid[]))"
+        # for that many PostgreSQL would go through the plays of all their years in the index of the tracks; IS TRUE keeps it to
+        # the plays of these days
+        filters += f" AND ({chosen}) IS TRUE" if len(tracks) > MANY_TRACKS else f" AND {chosen}"
+        params["only_tracks"] = uuid_array(tracks)
     condition, more = where.sql("plays") if where is not None else ("true", {})
     lo, hi = history.event_bounds(first, last)
     sql = f"""FROM (SELECT {counting.EVENT_SQL}, le.context_id AS context_id,
@@ -484,6 +489,7 @@ WHERE e.day BETWEEN :first AND :last AND {condition}"""  # noqa: S608 - fixed SQ
                                 **params, **more})  # fmt: skip
 
 
+MANY_TRACKS = 1000
 _PLAY_COLUMNS = ("e.track_id", "e.ext_id", "e.title_s", "e.artist_s")
 
 
@@ -506,9 +512,14 @@ class _Grouped:
                 name = f"x{len(self.params) // 2}"
                 column, kind = ("track_id", "uuid") if axis.by == "recording" else (axis.by, "text")
                 self.columns[-1] = axis.sql.replace("{x}", name)
-                self.joins += (f" LEFT JOIN unnest(CAST(:{name}k AS {kind}[]), CAST(:{name}v AS int[])) AS {name}(k, v) "
-                               f"ON {name}.k = e.{column}")  # fmt: skip
-                self.params.update({f"{name}k": axis.values[0], f"{name}v": axis.values[1]})
+                found, value = f"CAST(:{name}k AS {kind}[])", f"CAST(:{name}v AS int[])"
+                if part.source != "plays":
+                    # PostgreSQL knows nothing of what is in a list. It takes one of thousands for so many like values that it
+                    # would rather look up every counted row than the list; of a list from a SELECT it expects a few
+                    found, value = f"(SELECT {found})", f"(SELECT {value})"
+                self.joins += f" LEFT JOIN unnest({found}, {value}) AS {name}(k, v) ON {name}.k = e.{column}"
+                looked_up = uuid_array(axis.values[0]) if kind == "uuid" else axis.values[0]
+                self.params.update({f"{name}k": looked_up, f"{name}v": axis.values[1]})
         self._names: dict[tuple[str | None, str | None], str] = {}
 
     @property
@@ -550,9 +561,19 @@ def _run(db: Session, sql: Any, params: dict[str, Any]) -> Any:
     return db.execute(sql, params)
 
 
-def _read(db: Session, part: _Part, grouped: _Grouped, select: str, tail: str) -> Any:
+def _read(db: Session, part: _Part, grouped: _Grouped, select: str, tail: str) -> Sequence[Any]:
+    """The rows, all at once: fetched one by one, a hundred thousand take longer to arrive than to count."""
     sql = part.sql.replace("{joins}", grouped.joins, 1)
-    return _run(db, text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params})
+    rows: Sequence[Any] = _run(
+        db, text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params}
+    ).all()
+    return rows
+
+
+def _counters(part: _Part, names: tuple[str, ...]) -> str:
+    if part.source == "plays":
+        return counting.counts_sql(names)
+    return ", ".join(f"sum(e.{name})::bigint" for name in names)  # (the sum of a bigint is a numeric)
 
 
 # --- counting --------------------------------------------------------------------------------------------------------------
@@ -574,9 +595,7 @@ def counts(
     out: dict[Key, dict[str, int]] = {}
     for part in _parts(db, sc, first, last, _source(sc, axes, where, tracks), where, tracks):
         grouped = _Grouped(axes, part)
-        sums = (counting.counts_sql(names) if part.source == "plays"
-                else ", ".join(f"sum(e.{name})" for name in names))  # fmt: skip
-        select = ", ".join([*grouped.columns, sums])
+        select = ", ".join([*grouped.columns, _counters(part, names)])
         for row in _read(db, part, grouped, select, grouped.group_by):
             found = [int(v or 0) for v in row[grouped.width :]]
             if not found[0]:
@@ -589,6 +608,28 @@ def counts(
                 for name, value in zip(names, found, strict=True):
                     have[name] += value
     return out
+
+
+def by_recording(
+    db: Session, sc: HistoryScope, first: date, last: date, axis: Axis, names: Sequence[str]
+) -> dict[Any, dict[str, tuple[int, ...]]]:
+    """:func:`counts` of every recording in each group of one axis, without more around the numbers than needed (a lifetime
+    by quarters has hundreds of thousands): ``{value: {recording key: the counters, in the order of names}}``."""
+    asked, axes = tuple(names), [axis, RECORDING]
+    out: dict[Any, dict[str, tuple[int, ...]]] = defaultdict(dict)
+    for part in _parts(db, sc, first, last, _source(sc, axes, None, None), None, None):
+        grouped = _Grouped(axes, part)
+        width = grouped.width
+        for row in _read(
+            db, part, grouped, ", ".join([*grouped.columns, _counters(part, asked)]), grouped.group_by
+        ):
+            value, key = grouped.key(row)
+            found = tuple(row[width:])
+            group = out[value]
+            if (have := group.get(key)) is not None:
+                found = tuple(a + b for a, b in zip(have, found, strict=True))
+            group[key] = found
+    return dict(out)
 
 
 def _played(part: _Part) -> str:

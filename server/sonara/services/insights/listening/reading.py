@@ -43,6 +43,9 @@ from sonara.services.timemachine.spread import Axis, Condition
 __all__ = ["ALL", "DAILY", "NONE", "Chosen", "Narrowed", "Others", "Reading", "bucket_days", "of"]
 
 Node = dict[str, Any]
+DAY = spread.time_axis("day")
+# What is read of every day at once (Reading.days)
+OF_A_DAY = ("events", "plays", "listened_ms", "day_precision")
 DAILY = ("weekday", "day_of_month", "month_of_year")  # besides the calendar: what a day is, whatever the hour
 
 
@@ -145,7 +148,8 @@ class Reading:
         self._limit_statements = WeakMethod(ctx.limit_statements)  # (it is kept only as long as its context)
         self.first_day = ctx.first_day
         self.columns = Columns(ctx.db)
-        self._seen: dict[uuid.UUID, bool] = {}
+        self._looked_at: set[uuid.UUID] = set()  # whether they may be seen; ``_unseen``: those that mayn't
+        self._unseen: set[uuid.UUID] = set()
         self._tracks: dict[str, uuid.UUID | None] = {}
         self._played: dict[tuple[date, date], frozenset[uuid.UUID]] = {}
         self._narrowed: dict[tuple[Any, ...], Narrowed] = {}
@@ -157,6 +161,7 @@ class Reading:
         self._titles: dict[str, Label] = {}
         self._kept: list[Narrowed] = []
         self._days: dict[tuple[Any, ...], dict[tuple[str, ...], tuple[int, int]]] = {}
+        self._each_day: dict[tuple[date, date], dict[tuple[Any, ...], dict[str, int]]] = {}
 
     # --- what there is ---
 
@@ -177,12 +182,12 @@ class Reading:
 
     def visible(self, tracks: Iterable[uuid.UUID]) -> frozenset[uuid.UUID]:
         """Those that are in the library and that the person may see."""
-        tracks = list(tracks)
-        missing = [t for t in tracks if t not in self._seen]
+        tracks = frozenset(tracks)  # (whole sets: the hash of every id is worked out once)
+        missing = tracks - self._looked_at
         if missing:
-            found = history.visible_tracks(self.db, self.sc, missing)
-            self._seen.update((t, t in found) for t in missing)
-        return frozenset(t for t in tracks if self._seen[t])
+            self._unseen |= missing - history.visible_tracks(self.db, self.sc, list(missing))
+            self._looked_at |= missing
+        return tracks - self._unseen
 
     def values(self, facet: Facet, tracks: Collection[uuid.UUID]) -> Mapping[uuid.UUID, tuple[str, ...]]:
         """What the library says about each of these recordings in a dimension (empty: not known). Others may be in it, too."""
@@ -513,9 +518,39 @@ class Reading:
     ) -> dict[tuple[Any, ...], dict[str, int]]:
         if n.nothing:
             return {}
-        return spread.counts(
-            self.db, self.sc, n.first, n.last, list(axes), names=tuple(names), **self.asked(n)
-        )
+        axes, names = list(axes), tuple(names)
+        if (days := self.days(n)) and set(names) <= set(OF_A_DAY) and axes in ([], [DAY]):
+            if axes:
+                return days
+            return {(): {name: sum(day[name] for day in days.values()) for name in OF_A_DAY}}
+        return spread.counts(self.db, self.sc, n.first, n.last, axes, names=names, **self.asked(n))
+
+    def days(self, n: Narrowed, *, read: bool = False) -> dict[tuple[Any, ...], dict[str, int]] | None:
+        """:data:`OF_A_DAY` of every day, when ``n`` is about all plays of its days and they were read before. ``read``: read
+        them now. A page that needs the days reads them first, and what it asks about all of them is added up from that."""
+        if n.where is not None or n.chosen is not None or n.nothing:
+            return None
+        if read and (n.first, n.last) not in self._each_day:
+            self._each_day[(n.first, n.last)] = spread.counts(self.db, self.sc, n.first, n.last, [DAY],
+                                                              names=OF_A_DAY)  # fmt: skip
+        return self._each_day.get((n.first, n.last))
+
+    def streaks(self) -> history.Streaks:
+        """The streaks of all their listening. Days that were read already (:meth:`days`) aren't read again."""
+        today, at = self.sc.today, self.first_day
+        if at is None:
+            return history.Streaks()
+        played: set[date] = set()
+        for (first, last), found in sorted(self._each_day.items(), key=lambda i: i[0]):
+            played |= {spread.day_of(day) for (day,), counts in found.items() if counts["plays"] > 0}
+            played |= history.played_on(self.db, self.sc, at, first - timedelta(days=1))
+            at = max(at, last + timedelta(days=1))
+        played |= history.played_on(self.db, self.sc, at, today)
+        return history.streaks_of((d for d in played if self.first_day <= d <= today), today)  # type: ignore[operator]
+
+    def active_days(self, n: Narrowed) -> int:
+        """On how many days there was a play, as far as the days were read before (else 0)."""
+        return sum(day["plays"] > 0 for day in (self.days(n) or {}).values())
 
     def not_kept(self, n: Narrowed, axes: Iterable[Axis] = ()) -> bool:
         """Whether a part of these plays was summarized without what is asked of them (``spread.not_kept``)."""

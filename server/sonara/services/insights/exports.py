@@ -601,6 +601,8 @@ def _write_history(
                 percent = 99 * ((last - span.first).days + 1) / ((span.last - span.first).days + 1)
                 job.checkpoint(percent=round(percent, 1), bytes=file.tell(), rows=writer.rows, through=last.isoformat(),
                                since=span.first.isoformat())  # fmt: skip
+                if last < span.last:
+                    job.give_way()  # other people's reports and files don't wait for all of it
         file.write(writer.tail().encode())
     notes = []
     if (summarized := history.summarized_until(ctx.db, scope, span.first)) is not None and parts:

@@ -256,19 +256,23 @@ def test_new_subgenres_and_interests_that_came_back(db: Session) -> None:
 
 
 def test_a_page_has_the_time_of_one_question(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every stretch of it is read fast enough, but there are many: all of them together have the time limit."""
-    from sonara.services.timemachine import history
+    """Every read of it is fast enough, but there are several: all of them together have the time limit."""
+    from sonara.services.timemachine import history, spread
 
     ana = h.make_user(db, "ana")
     for month in range(1, 13):
         _play(db, ana, h.song(db, f"Song {month}", genres=["Rock"]), date(2025, month, 10), 2)
-    year, read = Period(spec="year:2025"), history.recordings
+    year = Period(spec="year:2025")
 
-    def slow(db: Session, *args: Any, **options: Any) -> Any:
-        db.execute(select(func.pg_sleep(0.2)))
-        return read(db, *args, **options)
+    def slowly(read: Any) -> Any:
+        def slow(db: Session, *args: Any, **options: Any) -> Any:
+            db.execute(select(func.pg_sleep(0.7)))
+            return read(db, *args, **options)
 
-    monkeypatch.setattr(history, "recordings", slow)
+        return slow
+
+    monkeypatch.setattr(history, "recordings", slowly(history.recordings))  # the year
+    monkeypatch.setattr(spread, "by_recording", slowly(spread.by_recording))  # the steps of its graph
     ctx = _ctx(db, ana)
     ctx.timeout_s = 1
     with pytest.raises(QueryTooHeavy) as late:

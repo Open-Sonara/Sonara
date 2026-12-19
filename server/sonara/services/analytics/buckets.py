@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cache
 
 __all__ = ["HISTOGRAMS", "Bucket", "Histogram", "bucket_of", "buckets_between"]
 
@@ -43,6 +44,7 @@ class Bucket:
     label: str
 
 
+@cache  # a few dozen steps a feature, named for every recording of a library
 def _bucket(h: Histogram, index: int) -> Bucket:
     low = round(h.low + index * h.step, 6)
     high = round(low + h.step, 6)

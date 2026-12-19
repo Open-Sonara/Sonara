@@ -18,12 +18,14 @@ from celery.signals import (
     task_failure,
     task_postrun,
     task_prerun,
+    worker_init,
     worker_process_init,
     worker_ready,
     worker_shutdown,
 )
 from kombu import Queue
 
+from sonara.core import garbage
 from sonara.core.config import get_settings
 from sonara.core.logging import configure_logging
 from sonara.core.redis import get_redis
@@ -138,6 +140,12 @@ def _start_heartbeat(sender: Any = None, **_: Any) -> None:
     )
     thread.start()
     logger.info("worker ready", extra={"hostname": hostname})
+
+
+@worker_init.connect
+def _settle(**_: Any) -> None:
+    """Before the pool processes are made from this one, so that they begin with what it has loaded."""
+    garbage.settle()
 
 
 @worker_process_init.connect

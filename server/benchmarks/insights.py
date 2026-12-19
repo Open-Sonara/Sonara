@@ -17,7 +17,12 @@ Measured in this process and against the database only (two warm-up runs, then t
 * ``--part reader``: a year, the lifetime's overview numbers, streaks, hours by weekday, by device, a year's sessions;
 * ``--part pages``: what the statistics page and Rewind ask for. It uses nothing newer than 1.14, so it also runs in a
   checkout of an older version, for comparing (copy this folder there);
-* ``--part listening``: the pages of Insights about listening, each counted anew (nothing is kept between two runs).
+* ``--part listening``: the pages of Insights about listening, each counted anew (nothing is kept between two runs);
+* ``--part export`` (only when asked for): the job that writes the whole history to a file, once per format. It needs half
+  a gigabyte in ``SONARA_DATA_DIR`` for 1,000,000 plays and removes the file again.
+
+Counting and exporting tell Redis after every month how far they are, and wait two seconds each time when there is none.
+``--fake-redis`` has one in memory (``fakeredis`` from the development dependencies).
 """
 
 from __future__ import annotations
@@ -268,6 +273,40 @@ WHERE t.id = :t LIMIT 1"""), {"t": most_played}).one()  # fmt: skip
     ]  # fmt: skip
 
 
+def exporting() -> list[tuple[str, str]]:
+    """A whole history as a file, as the worker makes it."""
+    from sqlalchemy import select
+
+    from sonara.db.session import session_scope
+    from sonara.models import InsightsJob, User
+    from sonara.services.insights import exports, jobs
+    from sonara.services.insights import query as engine
+
+    rows = []
+    jobs.load_modules()
+    for fmt, label in (("jsonl", "JSON Lines"), ("csv", "CSV"), ("json", "JSON")):
+        with session_scope() as db:
+            user = db.scalar(select(User).where(User.username == "tmbench"))
+            assert user is not None
+            export = exports.create(engine.context(db, user), exports.Ask(kind="history", format=fmt)).id
+            db.flush()
+            job = db.scalar(select(InsightsJob.id).where(InsightsJob.job_key == f"export:{export}"))
+            assert job is not None
+        t0 = time.perf_counter()
+        while jobs.run(job) in ("queued", "waiting"):  # it made way for another job and goes on
+            pass
+        took = time.perf_counter() - t0
+        with session_scope() as db:
+            row = db.get_one(exports.InsightsExport, export)
+            rows.append(
+                (f"The whole history, {label}", f"{took:.1f} s, {(row.size_bytes or 0) / 1e6:.0f} MB")
+            )
+            (exports.folder(export) / str(row.filename)).unlink()
+            db.delete(row)
+            db.delete(db.get_one(InsightsJob, job))
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--events", type=int, default=1_000_000)
@@ -276,8 +315,19 @@ def main() -> int:
     parser.add_argument(
         "--summarized", action="store_true", help="plays of old months are only there as sums"
     )
-    parser.add_argument("--part", choices=("counting", "reader", "pages", "listening"), action="append")
+    parser.add_argument(
+        "--part", choices=("counting", "reader", "pages", "listening", "export"), action="append"
+    )
+    parser.add_argument("--fake-redis", action="store_true", help="a Redis in memory")
     args = parser.parse_args()
+    if args.fake_redis:
+        import fakeredis
+        import redis
+
+        server = fakeredis.FakeServer()
+        redis.Redis.from_url = classmethod(  # type: ignore[method-assign]
+            lambda cls, url, **kw: fakeredis.FakeRedis(server=server, decode_responses=True)
+        )
     parts = args.part or ["counting", "reader", "pages", "listening"]
 
     from sqlalchemy import func, select
@@ -288,6 +338,10 @@ def main() -> int:
     from sonara.services import events as realtime
     from sonara.worker import dispatch
 
+    try:
+        from sonara.core.garbage import settle  # what the server does when it has started
+    except ImportError:  # a checkout from before 1.15
+        settle = _nothing
     realtime.publish = dispatch.sender = _nothing  # Redis isn't part of what's measured
     upgrade_to_head()
     rows: list[tuple[str, str]] = []
@@ -313,10 +367,15 @@ def main() -> int:
         if "counting" in parts:
             rows += counting(db, user)
         for part, reads in (("reader", reader_reads), ("pages", page_reads), ("listening", listening_reads)):
-            for name, fn in reads(db, user) if part in parts else []:
+            asked = reads(db, user) if part in parts else []
+            settle()
+            for name, fn in asked:
                 median, slowest = timed(fn, runs=5)
                 rows.append((name, f"{median:.0f} ms ({slowest:.0f})"))
                 db.rollback()
+    if "export" in parts:
+        settle()
+        rows += exporting()
     print(f"\n{n:,} events over 12 years\n")
     print("| Measured | Time |")
     print("|---|---:|")

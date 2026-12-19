@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from operator import attrgetter
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -74,6 +75,9 @@ define(
 )  # fmt: skip
 
 
+_flags = attrgetter(*outcomes.FLAGS)
+
+
 @dataclass
 class Sum:
     counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(OFFER_OUTCOMES, 0))
@@ -84,8 +88,9 @@ class Sum:
         if isinstance(fact, Outcome):
             self.counts["offered"] += 1
             self.counts["shown"] += int(bool(fact.shown))
-            for name in outcomes.FLAGS:
-                self.counts[name] += int(getattr(fact, name))
+            for name, happened in zip(outcomes.FLAGS, _flags(fact), strict=True):
+                if happened:
+                    self.counts[name] += 1
             self.listed += int(fact.shown is not None)
             self.chosen_shown += int(bool(fact.shown) and fact.selected)
             return

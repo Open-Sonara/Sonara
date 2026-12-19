@@ -120,6 +120,22 @@ class Catalog:
             self._load(missing[start : start + self.CHUNK])
         return {t: self._facts[t] for t in wanted if t in self._facts}
 
+    def releases(self, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, TrackFacts]:
+        """Nothing but when these tracks came out (``year`` and ``release_date``), for callers that need no more."""
+        from sonara.services.metadata.eras import era_year
+
+        wanted = list(dict.fromkeys(track_ids))
+        found = {t: self._facts[t] for t in wanted if t in self._facts}
+        missing = [t for t in wanted if t not in found]
+        for start in range(0, len(missing), self.CHUNK):
+            stmt = (select(Track.id, era_year(Album), Album.release_date).select_from(Track)
+                    .outerjoin(Album, Album.id == Track.album_id)
+                    .where(in_values(Track.id, missing[start : start + self.CHUNK])))  # fmt: skip
+            for track_id, year, released in self.db.execute(stmt).all():
+                found[track_id] = TrackFacts(track_id, year=int(year) if year else None,
+                                             release_date=_full_date(released, year))  # fmt: skip
+        return found
+
     def _load(self, ids: list[uuid.UUID]) -> None:
         from sonara.services.metadata import categories
         from sonara.services.metadata.eras import era_year
@@ -162,14 +178,11 @@ class Catalog:
                 if any(v is not None for v in values):
                     features[audio_file_id] = tuple(values)
         for track_id, album_id, year, release_date, album_type, mb_group, group_id, file_id in base:
-            full = (
-                release_date if release_date is not None and year and int(year) == release_date.year else None
-            )
             typed = album_type if album_type and (album_type != "album" or mb_group or group_id) else None
             self._facts[track_id] = TrackFacts(
                 track_id=track_id, artists=tuple(sorted(artists.get(track_id, ()), key=str)), album_id=album_id,
                 genres=tuple(sorted(genres.get(track_id, ()), key=str)), year=int(year) if year else None,
-                release_date=full, version_types=tuple(version_types.get(track_id, ())), release_type=typed,
+                release_date=_full_date(release_date, year), version_types=tuple(version_types.get(track_id, ())), release_type=typed,
                 languages=tuple(sorted(languages.get(track_id, ()))),
                 moods=tuple(sorted(moods.get(track_id, ()), key=str)),
                 features=features.get(file_id) if file_id is not None else None,
@@ -182,6 +195,11 @@ class Catalog:
             for key, label in _load_labels(self.db, dimension, wanted).items():
                 self._labels[(dimension, key)] = label
         return {k: self._labels.get((dimension, k)) for k in keys}
+
+
+def _full_date(release_date: date | None, year: Any) -> date | None:
+    """The album's date, unless it is a reissue's."""
+    return release_date if release_date is not None and year and int(year) == release_date.year else None
 
 
 def _uuids(keys: Sequence[str]) -> list[uuid.UUID]:

@@ -49,7 +49,6 @@ _TOGETHER: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(("albums", "labels", "release_types"), ("albums", "labels", "release_types")),
     **dict.fromkeys(("producers", "remixers"), ("producers", "remixers")),
     **dict.fromkeys(("composers", "songwriters"), ("composers", "songwriters")),
-    **dict.fromkeys(("keys", *FULL_FEATURES), ("keys", *FULL_FEATURES)),
 }
 
 
@@ -61,6 +60,7 @@ class Columns:
         self.catalog = catalog or FullCatalog(db)
         self._read: dict[str, dict[uuid.UUID, tuple[str, ...]]] = defaultdict(dict)
         self._suggested: dict[str, set[uuid.UUID]] = defaultdict(set)
+        self._suggested_types: dict[uuid.UUID, frozenset[str]] = {}
         self._numbers: dict[uuid.UUID, tuple[float | None, ...]] = {}
 
     def of(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, tuple[str, ...]]:
@@ -75,7 +75,10 @@ class Columns:
         if dimension not in COLUMNS:
             raise ValueError(f"unknown dimension {dimension!r}")
         have = self._read[dimension]
-        missing = list(dict.fromkeys(t for t in track_ids if t not in have))
+        if isinstance(track_ids, set | frozenset | dict):  # (the hashes of the ids are there already)
+            missing = list(set(track_ids).difference(have))
+        else:
+            missing = list(dict.fromkeys(t for t in track_ids if t not in have))
         for start in range(0, len(missing), Catalog.CHUNK):
             part = missing[start : start + Catalog.CHUNK]
             together = _TOGETHER.get(dimension, (dimension,))
@@ -87,7 +90,7 @@ class Columns:
 
     def sound(self, track_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, tuple[float | None, ...]]:
         """What was measured of each analyzed recording, in the order of ``FULL_FEATURES`` (others may be in it, too)."""
-        self.read(FULL_FEATURES[0], track_ids)
+        self.read("keys", track_ids)
         return self._numbers
 
     def suggested(self, dimension: str, track_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
@@ -98,6 +101,11 @@ class Columns:
             return set()
         self.read(dimension, wanted)
         return wanted & self._suggested[dimension]
+
+    def suggested_types(self, track_ids: Iterable[uuid.UUID]) -> Mapping[uuid.UUID, frozenset[str]]:
+        """The version types nobody confirmed, of the recordings that have some (others may be in it, too)."""
+        self.read("version_types", track_ids)
+        return self._suggested_types
 
     def labels(self, dimension: str, keys: Iterable[str]) -> dict[str, str | None]:
         return self.catalog.labels(dimension, keys)
@@ -192,20 +200,29 @@ def _moods(c: Columns, ids: list[uuid.UUID]) -> Found:
 
 
 def _sound(c: Columns, ids: list[uuid.UUID]) -> Found:
+    """The keys, and what was measured (``Columns.sound``): from the same rows."""
     t, f = Track.__table__, AudioFeatures.__table__
-    out: dict[str, dict[uuid.UUID, tuple[str, ...]]] = {name: {} for name in ("keys", *FULL_FEATURES)}
+    found: dict[uuid.UUID, tuple[str, ...]] = {}
     for track_id, camelot, *numbers in c.db.execute(
         select(t.c.id, f.c.camelot, f.c.bpm, f.c.energy, f.c.danceability, f.c.loudness_lufs, f.c.loudness_range_lu)
         .join(f, (f.c.audio_file_id == t.c.primary_audio_file_id) & (f.c.status == "ok"))
         .where(in_values(t.c.id, ids))
-    ):  # fmt: skip
+    ).all():  # fmt: skip
         c._numbers[track_id] = tuple(None if n is None else float(n) for n in numbers)
         if camelot:
-            out["keys"][track_id] = (camelot,)
-        for name, value in zip(FULL_FEATURES, numbers, strict=True):
-            if (step := buckets.bucket_of(name, value)) is not None:
-                out[name][track_id] = (step.key,)
-    return dict(out)
+            found[track_id] = (camelot,)
+    return {"keys": found}
+
+
+def _steps(feature: str) -> Callable[[Columns, list[uuid.UUID]], Found]:
+    n = FULL_FEATURES.index(feature)
+
+    def load(c: Columns, ids: list[uuid.UUID]) -> Found:
+        numbers = c.sound(ids)
+        steps = {t: buckets.bucket_of(feature, numbers[t][n]) for t in ids if t in numbers}
+        return {feature: {t: (step.key,) for t, step in steps.items() if step is not None}}
+
+    return load
 
 
 def _versions(c: Columns, ids: list[uuid.UUID]) -> Found:
@@ -216,16 +233,17 @@ def _versions(c: Columns, ids: list[uuid.UUID]) -> Found:
         )
     )  # fmt: skip
     types: dict[uuid.UUID, list[str]] = defaultdict(list)
-    confirmed: set[uuid.UUID] = set()
+    suggested: dict[uuid.UUID, set[str]] = defaultdict(set)
     for track_id, slug, status in c.db.execute(
         select(v.track_id, v.version_slug, v.status)
         .where(in_values(v.track_id, ids), v.status != "rejected")
         .order_by(v.status, v.version_slug)
     ):
         types[track_id].append(slug)
-        if status != "suggested":
-            confirmed.add(track_id)
-    c._suggested["version_types"].update(set(types) - confirmed)
+        if status == "suggested":
+            suggested[track_id].add(slug)
+    c._suggested["version_types"].update(t for t, found in suggested.items() if len(found) == len(types[t]))
+    c._suggested_types.update((t, frozenset(found)) for t, found in suggested.items())
     return {"version_types": {t: tuple(types.get(t) or ((NO_VERSION,) if t in checked else ())) for t in ids}}
 
 
@@ -265,7 +283,8 @@ _LOADERS: dict[str, Callable[[Columns, list[uuid.UUID]], Found]] = {
     **dict.fromkeys(("years", "decades"), _years),
     "languages": _languages,
     **dict.fromkeys(("moods", "activities"), _moods),
-    **dict.fromkeys(("keys", *FULL_FEATURES), _sound),
+    "keys": _sound,
+    **{feature: _steps(feature) for feature in FULL_FEATURES},
     "version_types": _versions,
     "works": _works,
     **dict.fromkeys(("producers", "remixers"), _credits),

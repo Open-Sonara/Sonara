@@ -21,13 +21,14 @@ from __future__ import annotations
 import uuid
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
@@ -131,32 +132,42 @@ def window_of(first: date, last: date, tz: str) -> tuple[datetime, datetime]:
 
 
 def read(
-    db: Session, sc: HistoryScope, first: date, last: date, *, offers: Sequence[RecommendationOffer] | None = None
+    db: Session, sc: HistoryScope, first: date, last: date, *, offers: Sequence[RecommendationOffer] | None = None,
+    tracks: Collection[uuid.UUID] | None = None,
 ) -> Found:  # fmt: skip
     """What was in a list between these local days, and what became of it from ``first`` on. ``offers``: exactly these
-    (the clean-up reads old ones), whatever happened to them. Call it inside ``scope.as_person``."""
+    (the clean-up reads old ones), whatever happened to them. ``tracks``: nothing but the offers of these library tracks
+    (a play only ever belongs to an offer of its own recording). Call it inside ``scope.as_person``."""
     lo, hi = window_of(first, last, sc.tz)
     model = RecommendationOffer
     if offers is None:
         # those of the next month too: a play belongs to the latest offer before it
         # (their columns only: objects of the ORM take three times as long, and there can be tens of thousands)
-        rows: Sequence[Any] = db.execute(select(*(getattr(model, name) for name in _COLUMNS)).where(
-            model.user_id == sc.user_id, model.last_at >= lo, model.first_at < hi + WINDOW + EARLY)).all()  # fmt: skip
+        stmt = select(*(getattr(model, name) for name in _COLUMNS)).where(
+            model.user_id == sc.user_id, model.last_at >= lo, model.first_at < hi + WINDOW + EARLY)  # fmt: skip
+        if tracks is not None:  # (a recording from outside can have become one of them)
+            stmt = stmt.where(or_(in_values(model.recording_key, [f"t:{t}" for t in tracks]),
+                                  model.recording_key.startswith("x:")))  # fmt: skip
+        rows: Sequence[Any] = db.execute(stmt).all()
         since: datetime | None = lo
     else:
         rows, since = offers, None
     if not rows:
         return Found()
     zone = ZoneInfo(sc.tz)
+    # (a list is offered whole and a recording in many lists: what is worked out for one is the same for the next)
+    day = cache(lambda at: at.astimezone(zone).date())
+    track_of = cache(keys.track_id)
     made = [
         Outcome(
             r.recording_key, r.surface, r.algorithm, r.algorithm_version, tuple(r.providers), r.month,
-            r.first_at.astimezone(zone).date(), r.last_at.astimezone(zone).date(), r.first_at, r.last_at, r.shown_at,
-            keys.track_id(r.recording_key),
+            day(r.first_at), day(r.last_at), r.first_at, r.last_at, r.shown_at, track_of(r.recording_key),
         )
         for r in rows
     ]  # fmt: skip
     _outside(db, made)
+    if tracks is not None:
+        made = [o for o in made if o.track_id in tracks]
     kept, hidden = _visible(db, sc, made)
     _arrived(db, kept, since)
     _plays(db, sc, kept, since)
@@ -175,14 +186,14 @@ def read(
 
 def _outside(db: Session, made: list[Outcome]) -> None:
     """Recordings from outside: their names, and the library track they have become."""
-    wanted = {i for o in made if (i := keys.external_id(o.key)) is not None}
-    if not wanted:
+    named = {key: i for key in {o.key for o in made} if (i := keys.external_id(key)) is not None}
+    if not named:
         return
     found = {r.id: r for r in db.execute(select(
         ExternalRecording.id, ExternalRecording.title, ExternalRecording.artists, ExternalRecording.local_track_id,
-    ).where(in_values(ExternalRecording.id, list(wanted))))}  # fmt: skip
+    ).where(in_values(ExternalRecording.id, list(named.values()))))}  # fmt: skip
     for o in made:
-        outside = keys.external_id(o.key)
+        outside = named.get(o.key)
         row = found.get(outside) if outside is not None else None
         if row is not None:
             o.title, o.artist, o.track_id = (
@@ -220,14 +231,13 @@ def _plays(db: Session, sc: HistoryScope, offers: list[Outcome], since: datetime
     hi = max(o.last_at for o in offers) + 2 * WINDOW + timedelta(days=1)  # and whether it was played again
     radar = _radar_lists(db, sc.user_id) if any(o.surface == "watch" for o in offers) else set()
     plays: dict[uuid.UUID, list[_Play]] = defaultdict(list)
-    for row in db.execute(
+    algorithm_of = cache(algorithms.algorithm_of)
+    for track_id, at, day, kind, ref, play, done, skip in db.execute(
         _PLAYS, {"user_id": sc.user_id, "tz": sc.tz, "lo": lo, "hi": hi, "tracks": list(by_track)}
-    ):
-        kind, ref = row.source_kind, row.source_ref
+    ).all():
         if kind == "playlist" and ref in radar:
             kind, ref = "watch", "radar"
-        plays[row.track_id].append(_Play(row.started_at, row.day, kind, algorithms.algorithm_of(kind, ref), row.play,
-                                         row.done, row.skip))  # fmt: skip
+        plays[track_id].append(_Play(at, day, kind, algorithm_of(kind, ref), play, done, skip))
     started: dict[int, list[tuple[uuid.UUID, _Play]]] = defaultdict(list)
     _by_list(by_track, plays, started)
     _by_artist(db, offers, plays, started)
@@ -235,7 +245,8 @@ def _plays(db: Session, sc: HistoryScope, offers: list[Outcome], since: datetime
     chosen = [o for o in offers if started.get(id(o))]
     if chosen:
         wanted = {f"t:{t}" for o in chosen for t, p in started[id(o)] if p.play}
-        first_days = history.first_days(db, sc, sorted(wanted))
+        # (one played before all of these can't have been listened to for the first time in them)
+        first_days = history.first_days(db, sc, sorted(wanted), since=(lo - timedelta(days=1)).date())
     for o in chosen:
         _judge(o, started[id(o)], plays, first_days)
 
@@ -330,6 +341,8 @@ def _said(db: Session, sc: HistoryScope, offers: list[Outcome], since: datetime 
         ids = [i for i in (o.track_id, keys.external_id(o.key)) if i is not None]
         if o.key.startswith("a:"):
             ids.append(uuid.UUID(o.key[2:]))
+        if not any(i in by_entity for i in ids):
+            continue
         said = [
             (at, kind)
             for i in ids

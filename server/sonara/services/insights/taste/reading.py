@@ -1,39 +1,86 @@
 """What the taste pages read: the recordings of some days once, with what the catalog says about them, and everything else
-worked out from that. Call it inside ``scope.as_person`` (``_pages.answer`` does)."""
+worked out from that. Call it inside ``scope.as_person`` (``_pages.answer`` does).
+
+A page asks about thousands of recordings in up to two dozen steps of a graph, so all steps come from one read
+(:meth:`Reader.over`), and of the catalog only the dimensions a page shows (:class:`Known`)."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from sonara.services.analytics.breakdown import Breakdown, Weight, breakdowns
-from sonara.services.analytics.catalog import FullCatalog, FullFacts
+from sqlalchemy.orm import Session
+
+from sonara.services.analytics.breakdown import Amounts, Breakdown, Mean, Weight, average, breakdown_of
+from sonara.services.analytics.catalog import FULL_FEATURES
+from sonara.services.analytics.columns import Columns
 from sonara.services.insights import registry
 from sonara.services.insights.discovery._pages import Page
 from sonara.services.insights.query import periods
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.periods import Span
-from sonara.services.timemachine import history
+from sonara.services.timemachine import history, keys
+from sonara.services.timemachine import spread as reads
 from sonara.services.timemachine.history import RecordingRow
 
-__all__ = ["Listening", "Reader", "Step", "compared", "percentile", "spread", "steps_out"]
+__all__ = ["Known", "Listening", "Reader", "Step", "compared", "percentile", "spread", "steps_out"]
 
 MAX_STEPS = 24
 GRAPH_MONTHS = 12  # a graph goes back at least this far
 
 
+class Known:
+    """What the catalog says about the recordings a page has read, one dimension at a time, by recording key."""
+
+    def __init__(self, db: Session) -> None:
+        self.columns = Columns(db)
+        self.tracks: dict[str, uuid.UUID] = {}
+        self._values: dict[str, dict[str, tuple[str, ...]]] = {}
+        self._numbers: dict[str, dict[str, float]] = {}
+
+    def add(self, tracks: Mapping[str, uuid.UUID]) -> None:
+        if tracks.keys() - self.tracks.keys():
+            self.tracks |= tracks
+            self._values, self._numbers = {}, {}  # (the columns still have what was read)
+
+    def values(self, dimension: str) -> Mapping[str, tuple[str, ...]]:
+        if dimension not in self._values:
+            found = self.columns.read(dimension, self.tracks.values())
+            self._values[dimension] = {key: found[t] for key, t in self.tracks.items()}
+        return self._values[dimension]
+
+    def numbers(self, feature: str) -> Mapping[str, float]:
+        """What was measured (``catalog.FULL_FEATURES``), where it is known. A tempo of 0 is no tempo."""
+        if feature not in self._numbers:
+            found, n = self.columns.sound(self.tracks.values()), FULL_FEATURES.index(feature)
+            self._numbers[feature] = {
+                key: value
+                for key, t in self.tracks.items()
+                if t in found and (value := found[t][n]) is not None and not (feature == "bpm" and value <= 0)
+            }
+        return self._numbers[feature]
+
+    def suggested_types(self) -> Mapping[str, frozenset[str]]:
+        found = self.columns.suggested_types(self.tracks.values())
+        return {key: found[t] for key, t in self.tracks.items() if t in found}
+
+
 @dataclass
 class Listening:
-    """One period: ``rows`` are the library recordings the person may see. ``plays`` and ``listened_ms`` are all they may
-    see, ``unmatched_plays`` the part of it the library doesn't have (nothing is known about that music)."""
+    """One period: ``rows`` are the library recordings the person may see (a step of a graph has only their ``amounts``).
+    ``plays`` and ``listened_ms`` are all they may see, ``unmatched_plays`` the part of it the library doesn't have (nothing
+    is known about that music). ``played``: the recordings with a play that may be told of."""
 
     first: date
     last: date
     rows: dict[uuid.UUID, RecordingRow] = field(default_factory=dict)
-    facts: Mapping[uuid.UUID, FullFacts] = field(default_factory=dict)
+    amounts: Amounts[str] = field(default_factory=dict)
+    known: Known | None = None
+    played: Sequence[str] = ()
+    different: int = 0  # recordings with a play, also those the person may not see (not counted for steps)
     plays: int = 0
     listened_ms: int = 0
     recordings: int = 0
@@ -48,18 +95,40 @@ class Listening:
 
     def parts(self, dimensions: Iterable[str]) -> dict[str, Breakdown]:
         """The listening spread over each dimension. Recordings outside the library count as not known."""
-        wanted = list(dimensions)
-        fresh = breakdowns(self.rows, self.facts, [d for d in wanted if d not in self._parts])
-        for part in fresh.values():
-            part.plays += self.unmatched_plays
-            part.listened_ms += self.unmatched_ms
-        self._parts |= fresh
-        return {d: self._parts[d] for d in wanted}
+        out = {}
+        for dimension in dimensions:
+            if (part := self._parts.get(dimension)) is None:
+                part = breakdown_of(dimension, self.amounts, self.values(dimension),
+                                    self.known.suggested_types() if self.known and self.rows and dimension == "version_types"
+                                    else None)  # fmt: skip
+                part.plays += self.unmatched_plays
+                part.listened_ms += self.unmatched_ms
+                self._parts[dimension] = part
+            out[dimension] = part
+        return out
+
+    def values(self, dimension: str) -> Mapping[str, tuple[str, ...]]:
+        """By recording key, of these recordings and others."""
+        return self.known.values(dimension) if self.known is not None else {}
+
+    def numbers(self, feature: str) -> Mapping[str, float]:
+        return self.known.numbers(feature) if self.known is not None else {}
+
+    def mean(self, feature: str, weight: Weight = "plays") -> Mean:
+        """The average of a number of the sound over the listening of the library's recordings."""
+        at = 0 if weight == "plays" else 1
+        return average({key: amount[at] for key, amount in self.amounts.items()}, self.numbers(feature))
 
     def narrowed(self, keep: Iterable[uuid.UUID]) -> Listening:
         rows = {t: self.rows[t] for t in keep}
-        return Listening(self.first, self.last, rows, self.facts, sum(r.plays for r in rows.values()),
-                         sum(r.listened_ms for r in rows.values()), sum(1 for r in rows.values() if r.plays))  # fmt: skip
+        return Listening(
+            self.first, self.last, rows, _amounts(rows.values()), self.known, plays=sum(r.plays for r in rows.values()),
+            listened_ms=sum(r.listened_ms for r in rows.values()), recordings=sum(1 for r in rows.values() if r.plays),
+        )  # fmt: skip
+
+
+def _amounts(rows: Iterable[RecordingRow]) -> dict[str, tuple[int, int]]:
+    return {r.key: (r.plays, r.listened_ms) for r in rows}
 
 
 @dataclass(frozen=True)
@@ -77,8 +146,11 @@ class Reader:
 
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
-        self.catalog = FullCatalog(ctx.db)
+        self.known = Known(ctx.db)
+        self.catalog = self.known.columns.catalog
         self._read: dict[tuple[date, date], Listening] = {}
+        self._steps: dict[tuple[date, date], Listening] = {}
+        self._silent: set[str] = set()  # recordings of steps that mayn't be told of
 
     def between(self, first: date, last: date) -> Listening:
         if (found := self._read.get((first, last))) is not None:
@@ -87,15 +159,56 @@ class Reader:
         self.ctx.limit_statements()  # a page reads many stretches, and has the time of one question for all of them
         rows = history.recordings(db, sc, first, last, played_only=False, brief=True)
         split = history.visible_rows(db, sc, rows)
-        facts = self.catalog.facts(split.tracks)
+        self.known.add({r.key: t for t, r in split.tracks.items()})
         outside = [r for r in rows if r.track_id is None]
         out = Listening(
-            first, last, split.tracks, facts, recordings=sum(1 for r in (*split.tracks.values(), *outside) if r.plays),
+            first, last, split.tracks, _amounts(split.tracks.values()), self.known,
+            played=[r.key for r in rows if r.plays and (r.track_id is None or r.track_id in split.tracks
+                                                        or not sc.restrictions.active)],
+            different=sum(1 for r in rows if r.plays),
+            recordings=sum(1 for r in (*split.tracks.values(), *outside) if r.plays),
             unmatched_plays=split.unmatched_plays, unmatched_ms=sum(r.listened_ms for r in outside), hidden=split.hidden,
         )  # fmt: skip
         out.plays = sum(r.plays for r in split.tracks.values()) + out.unmatched_plays
         out.listened_ms = sum(r.listened_ms for r in split.tracks.values()) + out.unmatched_ms
         self._read[(first, last)] = out
+        return out
+
+    def over(self, grain: periods.Grain, steps: Sequence[Step]) -> list[tuple[Step, Listening]]:
+        """Each step of a graph (one after the other, of one grain) with its listening."""
+        missing = [s for s in steps if (s.first, s.last) not in self._steps]
+        if missing:
+            db, sc = self.ctx.db, self.ctx.history
+            self.ctx.limit_statements()
+            found = reads.by_recording(db, sc, missing[0].first, missing[-1].last, reads.time_axis(grain),
+                                       ("plays", "listened_ms"))  # fmt: skip
+            self._look_up({key for amounts in found.values() for key in amounts} - self.known.tracks.keys())
+            for s in missing:
+                began = periods.bucket_span(grain, s.id)[0]
+                amounts = found.get(began.year if grain == "year" else (began - history.EPOCH).days, {})
+                self._steps[(s.first, s.last)] = self._step(s, amounts)
+        return [(s, self._steps[(s.first, s.last)]) for s in steps]
+
+    def _look_up(self, wanted: Iterable[str]) -> None:
+        """Which of these recordings the library has and the person may see."""
+        there = {key: t for key in wanted if (t := keys.track_id(key)) is not None}
+        seen = history.visible_tracks(self.ctx.db, self.ctx.history, list(there.values()))
+        self.known.add({key: t for key, t in there.items() if t in seen})
+        if self.ctx.history.restrictions.active:
+            self._silent |= {key for key, t in there.items() if t not in seen}
+
+    def _step(self, step: Step, found: Mapping[str, tuple[int, ...]]) -> Listening:
+        tracks = self.known.tracks
+        amounts = {key: (plays, ms) for key, (plays, ms) in found.items() if key in tracks}
+        outside = [amount for key, amount in found.items() if not key.startswith("t:")]
+        out = Listening(
+            step.first, step.last, amounts=amounts, known=self.known,
+            played=[key for key, (plays, _) in found.items() if plays and key not in self._silent],
+            recordings=sum(1 for plays, _ in (*amounts.values(), *outside) if plays),
+            unmatched_plays=sum(plays for plays, _ in outside), unmatched_ms=sum(ms for _, ms in outside),
+        )  # fmt: skip
+        out.plays = sum(plays for plays, _ in amounts.values()) + out.unmatched_plays
+        out.listened_ms = sum(ms for _, ms in amounts.values()) + out.unmatched_ms
         return out
 
     def steps(self, span: Span, since: date | None = None) -> tuple[periods.Grain, list[Step]]:
@@ -121,19 +234,12 @@ class Reader:
             )
         return grain, out
 
-    def last_months(self, span: Span) -> list[Step]:
-        """The last three months of a period, the parts of it that are in the period."""
+    def last_months(self, first: date, last: date, count: int = 3) -> list[Step]:
+        """The last months of these days, the parts of them that are in it."""
         found = []
-        for bucket in list(periods.buckets("month", span.first, span.last))[-3:]:
-            first, last = periods.bucket_span("month", bucket)
-            found.append(
-                Step(
-                    bucket,
-                    periods.bucket_label("month", bucket),
-                    max(first, span.first),
-                    min(last, span.last),
-                )
-            )
+        for bucket in list(periods.buckets("month", first, last))[-count:]:
+            a, b = periods.bucket_span("month", bucket)
+            found.append(Step(bucket, periods.bucket_label("month", bucket), max(a, first), min(b, last)))
         return found
 
 
