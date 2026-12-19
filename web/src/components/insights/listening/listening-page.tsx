@@ -123,7 +123,7 @@ function Page({ data, ask, onAsk, onOpen, showAll, clearFilter }: { data: Overvi
         <>
           <Section title="Completed, partly heard and skipped" description="A skip says nothing about whether you like a song, only that it ended early." testId="insights-ended">
             <div className="grid min-w-0 items-start gap-x-10 gap-y-6 @2xl:grid-cols-2">
-              <SplitChart ask={ask} split={OUTCOME_SPLIT} metric="starts" onOpen={onOpen} />
+              <SplitChart ask={ask} split={OUTCOME_SPLIT} metric="starts" figures={data.figures} onOpen={onOpen} />
               {how && <Figures group={{ ...how, title: "In numbers" }} days={data.period.days} onAsk={onAsk} />}
             </div>
           </Section>

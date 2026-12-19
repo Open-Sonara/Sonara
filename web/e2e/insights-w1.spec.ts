@@ -118,6 +118,14 @@ test.describe("Insights: listening", () => {
       await expect(row).toContainText(tracks[1].title);
       await row.getByRole("button", { name: /^Details of/ }).click();
       await expect(row.getByTestId("play-details")).toBeVisible();
+
+      // One play goes, after what goes with it was said.
+      await row.getByTestId("play-remove").click();
+      await expect(p.getByTestId("remove-play-preview")).toBeVisible();
+      await p.getByTestId("remove-play-confirm").click();
+      await expect(p.getByTestId("remove-play")).toHaveCount(0);
+      await p.goto("/insights/history?period=last_7");
+      await expect(p.getByTestId("history-totals")).toContainText("23 starts");
     });
   });
 

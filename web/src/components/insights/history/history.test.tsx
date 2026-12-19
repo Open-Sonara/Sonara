@@ -9,22 +9,15 @@ import { expectAccessible, refusal, renderPage } from "@/lib/insights/w1/testing
 import { byDay, HistoryPage, historyText } from "./history-page";
 
 let search = "";
-const { api, listening, router, playTracks, built } = vi.hoisted(() => ({
+const { api, listening, router, playTracks } = vi.hoisted(() => ({
   api: { status: vi.fn(), vocabulary: vi.fn(), filters: vi.fn(async () => ({ items: [] })) },
   listening: { history: vi.fn(), previewRemoval: vi.fn(), removePlays: vi.fn() },
   router: { push: vi.fn(), replace: vi.fn() },
   playTracks: vi.fn(),
-  built: { remove: true },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/insights/history", useSearchParams: () => new URLSearchParams(search) }));
 vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: ["library.stream", "playlists.create"] }), useAuth: () => ({ user: { id: "me", permissions: ["library.stream", "playlists.create"] } }) }));
 vi.mock("@/lib/library/play", async (original) => ({ ...(await original<object>()), playTracks }));
-vi.mock("@/lib/insights/built/w1", async (original) => ({
-  ...(await original<object>()),
-  get REMOVE_PLAYS() {
-    return built.remove;
-  },
-}));
 vi.mock("@/lib/insights/api", async (original) => {
   const actual = await original<typeof import("@/lib/insights/api")>();
   return { ...actual, insightsApi: { ...actual.insightsApi, ...api } };
@@ -50,15 +43,18 @@ const deletion = (more: Partial<HistoryDeletion> = {}): HistoryDeletion => ({
   events: 1,
   plays: 1,
   listened_ms: 222_000,
-  also: [{ code: "sessions", count: 1, text: "1 listening session" }],
+  also: [
+    { code: "sessions", count: 1, text: "1 listening session" },
+    { code: "quizzes", count: 0, text: "0 Rewind quizzes" },
+  ],
   stays: [{ code: "likes", count: null, text: "Your likes and playlists stay." }],
   backups: "Recovery points from before still have it.",
+  downloaded_files: "Files that were downloaded before can’t be taken back.",
   ...more,
 });
 
 beforeEach(() => {
   search = "";
-  built.remove = true;
   for (const fn of [...Object.values(api), ...Object.values(listening), ...Object.values(router), playTracks]) fn.mockReset();
   api.filters.mockResolvedValue({ items: [] });
   api.status.mockResolvedValue(insightsStatus({ timezone: "Europe/Berlin", can_create: true }));
@@ -83,6 +79,17 @@ describe("the history", () => {
     // deleting a selection isn't built yet
     expect(screen.queryByRole("link", { name: "Delete part of your history" })).toBeNull();
     await expectAccessible(container);
+  });
+
+  it("says from which day on single plays are kept", async () => {
+    listening.history.mockResolvedValue({ ...answer("history"), kept_since: "2026-11-01" });
+    const { unmount } = renderPage(<HistoryPage />);
+    expect(await screen.findByText("The list begins on 1 November 2026: of older plays only sums are kept. The numbers above count them.")).toBeInTheDocument();
+    unmount();
+    listening.history.mockResolvedValue({ ...answer("history"), items: [], next_cursor: null, kept_since: "2026-11-01" });
+    renderPage(<HistoryPage />);
+    expect(await screen.findByText("Only sums are kept of these days")).toBeInTheDocument();
+    expect(screen.getByText("Single plays are kept from 1 November 2026 on. What you played before still counts in every number.")).toBeInTheDocument();
   });
 
   it("plays on from a song", async () => {
@@ -178,6 +185,8 @@ describe("removing a play", () => {
     expect(dialog).toHaveTextContent("Glass 18.1 by Tessellate, Saturday, 19 December 2026, 12:56 AM. This can’t be undone.");
     expect(await within(dialog).findByText("1 listening session")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("Recovery points from before still have it.");
+    expect(dialog).toHaveTextContent("Files that were downloaded before can’t be taken back.");
+    expect(dialog).not.toHaveTextContent("quizzes"); // nothing of it goes
     const chosen = { recordings: [play.key], since: play.started_at, until: "2026-12-18T23:56:33.138Z" };
     expect(listening.previewRemoval.mock.calls[0][0]).toEqual(chosen);
     listening.history.mockResolvedValue({ ...answer("history"), items: answer("history").items.slice(1) });
@@ -209,15 +218,6 @@ describe("removing a play", () => {
     expect(await within(dialog).findByText(/Your history has 2 plays of this recording at that moment\. All of them go\./)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove 2 plays" }));
     expect(listening.removePlays).toHaveBeenLastCalledWith(expect.anything(), 2);
-  });
-
-  it("isn't offered while the server can't do it", async () => {
-    built.remove = false;
-    renderPage(<HistoryPage />);
-    await screen.findByTestId("history-list");
-    await userEvent.click(within(rows()[0]).getByRole("button", { name: /^Details of/ }));
-    expect(within(rows()[0]).getByTestId("play-details")).toBeInTheDocument();
-    expect(screen.queryByTestId("play-remove")).toBeNull();
   });
 });
 

@@ -113,6 +113,8 @@ export interface HistoryAnswer extends ListeningPage {
   /** Only with the first page, and not for a text. */
   totals: { starts: number; plays: number; listened_ms: number } | null;
   next_cursor: string | null;
+  /** Older plays of the period were summarized: the list begins on this day, the totals count them. */
+  kept_since: string | null;
   /** The tracks of these plays that are in the library, to play. */
   tracks: Record<string, ApiTrack>;
   request: ItemsRequest | null;
@@ -141,6 +143,8 @@ export interface HistoryDeletion {
   stays: { code: string; count: number | null; text: string }[];
   /** What recovery points still hold. */
   backups: string;
+  /** Files that were downloaded or sent before can't be reached. */
+  downloaded_files: string;
 }
 
 export interface SessionName extends ResultKey {
@@ -168,8 +172,11 @@ export interface ListeningSession {
   gap_min: number;
   artists: SessionName[];
   genres: SessionName[];
-  different_artists: number;
-  different_genres: number;
+  /** Null where the session is only kept as sums. */
+  different_artists: number | null;
+  different_genres: number | null;
+  /** Its single plays aren't kept: it can't be opened. */
+  summarized: boolean;
 }
 
 export type SessionOrder = "newest" | "longest" | "most_music" | "most_plays";

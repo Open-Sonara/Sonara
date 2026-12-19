@@ -27,17 +27,21 @@ export function SessionList({ sessions, zone, search = "", choosing, label = "Se
           <li key={s.id} className="flex min-w-0 items-start gap-3 px-3 py-3 md:px-4">
             {choosing && (
               <span className="grid size-6 shrink-0 place-items-center">
-                <Checkbox checked={chosen} disabled={!chosen && choosing.full} onCheckedChange={() => choosing.toggle(s)} aria-label={`Compare the session of ${name}`} />
+                {!s.summarized && <Checkbox checked={chosen} disabled={!chosen && choosing.full} onCheckedChange={() => choosing.toggle(s)} aria-label={`Compare the session of ${name}`} />}
               </span>
             )}
             <div className="grid min-w-0 flex-1 gap-0.5">
               <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4">
-                <Link href={`/insights/listening/sessions/${s.id}${search}`} className={`min-h-6 min-w-0 text-sm font-medium ${LINK}`}>
-                  {name}
-                </Link>
+                {s.summarized ? (
+                  <span className="min-h-6 min-w-0 text-sm font-medium">{name}</span>
+                ) : (
+                  <Link href={`/insights/listening/sessions/${s.id}${search}`} className={`min-h-6 min-w-0 text-sm font-medium ${LINK}`}>
+                    {name}
+                  </Link>
+                )}
                 <span className="text-sm tabular-nums">{sessionLength(s)}</span>
               </div>
-              <p className="text-xs text-muted-foreground tabular-nums">{[plays(s.plays), s.listened_ms > 0 ? `${formatListening(s.listened_ms)} of music` : null, whereText(s)].filter(Boolean).join(" · ")}</p>
+              <p className="text-xs text-muted-foreground tabular-nums">{[plays(s.plays), s.listened_ms > 0 ? `${formatListening(s.listened_ms)} of music` : null, whereText(s), s.summarized && "only sums kept"].filter(Boolean).join(" · ")}</p>
               {s.artists.length > 0 && (
                 <p className="text-left text-xs break-words text-muted-foreground" dir="auto">
                   {someNames(s.artists, s.different_artists)}

@@ -14,11 +14,5 @@ export const BUILT = {
   compare: true,
 };
 
-/**
- * Removing single plays from the history page. It needs `GET /me/history/preview` and the selection of `DELETE /me/history`
- * (decisions §17): on once the server has them.
- */
-export const REMOVE_PLAYS: boolean = false;
-
 /** True once the overview shows everything the Statistics page does. `/stats` then goes to `/insights`. */
 export const OVERVIEW = true;

@@ -14,7 +14,6 @@ import { SelectField } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/states";
 import { insightsKeys } from "@/lib/insights/keys";
-import { REMOVE_PLAYS } from "@/lib/insights/built/w1";
 import { insightsPageBuilt, INSIGHTS_SETTINGS } from "@/lib/insights/nav";
 import { periodText } from "@/lib/insights/period";
 import { useDataset, useInsightsStatus } from "@/lib/insights/use-insights";
@@ -190,7 +189,18 @@ export function HistoryPage() {
 
       <Answered answer={answer} title="your history" rows={10}>
         {(data) =>
-          items.length === 0 ? (
+          items.length === 0 && data.kept_since && !text && !view.filter ? (
+            <EmptyState
+              icon={History}
+              title="Only sums are kept of these days"
+              description={`Single plays are kept from ${dayText(data.kept_since, { weekday: false })} on. What you played before still counts in every number.`}
+              action={
+                <Button variant="outline" onClick={() => view.setPeriod({ preset: "last_30" })}>
+                  Show the last 30 days
+                </Button>
+              }
+            />
+          ) : items.length === 0 ? (
             <EmptyState
               icon={History}
               title={text || view.filter ? "Nothing like this in your history" : "No listening in this period"}
@@ -223,11 +233,9 @@ export function HistoryPage() {
                           zone={zone}
                           onPlay={play.track_id && tracks[play.track_id] ? () => playFrom(d.from + i) : undefined}
                           actions={
-                            REMOVE_PLAYS && (
-                              <Button variant="outline" size="sm" onClick={() => setRemoving(play)} data-testid="play-remove">
-                                <Trash2 aria-hidden /> Remove this play
-                              </Button>
-                            )
+                            <Button variant="outline" size="sm" onClick={() => setRemoving(play)} data-testid="play-remove">
+                              <Trash2 aria-hidden /> Remove this play
+                            </Button>
                           }
                         />
                       ))}
@@ -236,7 +244,7 @@ export function HistoryPage() {
                 ))}
               </div>
               <MoreRows more={answer.more} shown={items.length} noun="plays" />
-              <SmallPrint notes={["“Not recorded” in a play’s details: Sonara didn’t keep this yet when it was played, or the service it was imported from doesn’t say.", ...warningTexts(data.warnings)]} />
+              <SmallPrint notes={[...(data.kept_since ? [`The list begins on ${dayText(data.kept_since, { weekday: false })}: of older plays only sums are kept.${data.totals ? " The numbers above count them." : ""}`] : []), "“Not recorded” in a play’s details: Sonara didn’t keep this yet when it was played, or the service it was imported from doesn’t say.", ...warningTexts(data.warnings)]} />
             </>
           )
         }

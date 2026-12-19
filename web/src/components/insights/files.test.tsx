@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { dimensionColumn, insightsResult, insightsStatus, insightsVocabulary, metricColumn } from "@/lib/insights/fixtures";
 import { exportFile, SONGS } from "@/lib/insights/w4/fixtures";
 import { expectAccessible, refusal, renderWithQueries } from "@/lib/insights/w4/testing";
-import { BehindSheet } from "./behind/behind-sheet";
+import { BehindSheet, itemValues } from "./behind/behind-sheet";
 import { ExportDialog } from "./export-dialog";
 import { ImportDialog } from "./import-dialog";
 
@@ -120,6 +120,12 @@ describe("What is behind a number", () => {
     expect(await screen.findByText("Song 51")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveFocus();
     await expectAccessible(screen.getByRole("dialog"));
+  });
+  it("says beside a recording what there is, one or many", () => {
+    const metric = (key: string, label: string, unit = "count") => ({ ...SONGS.metrics[0], key, label, unit });
+    const metrics = [metric("plays", "Plays"), metric("listened_ms", "Listening time", "ms"), metric("completed", "Completed plays"), metric("skips", "Skips"), metric("starts", "Starts")];
+    expect(itemValues({ values: { plays: 1, listened_ms: 240_000, completed: 1, skips: 0, starts: 1 } }, metrics)).toBe("1 play, 4 min, 1 completed play");
+    expect(itemValues({ values: { plays: 2, listened_ms: 240_000, completed: 2, skips: 1, starts: 3 } }, metrics)).toBe("2 plays, 4 min, 2 completed plays, 1 skip, 3 starts");
   });
   it("splits another way what has no recordings", async () => {
     api.vocabulary.mockResolvedValue(insightsVocabulary({ datasets: [{ ...SONGS, has_items: false }] }));

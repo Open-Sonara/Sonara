@@ -78,6 +78,17 @@ describe("listening", () => {
     expect(await screen.findByTestId("split-context_type")).toHaveTextContent("Played from: not known for the plays of this period. Recorded since Aug 22, 2026.");
   });
 
+  it("counts how summarized plays ended from the page's own numbers", async () => {
+    api.query.mockImplementation(async (query: InsightsQuery) => ({ ...counted(query), ...(query.dimensions?.[0] === "outcome" ? { rows: [], warnings: [{ code: "summarized", message: "The older plays of this period were summarized." }] } : {}) }));
+    page();
+    const ended = await screen.findByTestId("split-outcome");
+    const figure = (key: string) => answer("overview").figures.find((f) => f.key === key)?.value;
+    await within(ended).findByText(`${figure("completed")} starts`);
+    expect(ended).toHaveTextContent(`${figure("partial")} starts`);
+    expect(ended).toHaveTextContent(`${figure("skips")} starts`);
+    expect(ended).not.toHaveTextContent(/not known/i);
+  });
+
   it("keeps what the charts show in the address", async () => {
     search = "period=last_30&over=plays&steps=week&heatmap=weekday&measure=plays";
     page();

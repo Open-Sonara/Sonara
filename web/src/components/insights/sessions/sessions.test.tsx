@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/errors";
 import { HISTORY_DAYS, insightsStatus, insightsVocabulary } from "@/lib/insights/fixtures";
 import { answer, answering } from "@/lib/insights/w1/fixtures";
 import { expectAccessible, refusal, renderPage } from "@/lib/insights/w1/testing";
@@ -55,6 +56,22 @@ describe("sessions", () => {
     const first = within(list).getByRole("link", { name: "Tuesday, 15 December 2026, 8:04 AM to 8:41 AM" });
     expect(first).toHaveAttribute("href", `/insights/listening/sessions/${ids[0]}`);
     await expectAccessible(container);
+  });
+
+  it("doesn't open or compare a session whose single plays aren't kept", async () => {
+    const [first, ...others] = answer("sessions").items;
+    listening.sessions.mockResolvedValue({ ...answer("sessions"), items: [{ ...first, summarized: true, artists: [], genres: [], different_artists: null, different_genres: null }, ...others] });
+    const { unmount } = renderPage(<SessionsPage />);
+    const [row] = within(await screen.findByTestId("session-list")).getAllByRole("listitem");
+    expect(row).toHaveTextContent("Tuesday, 15 December 2026, 8:04 AM to 8:41 AM");
+    expect(row).toHaveTextContent("only sums kept");
+    expect(screen.getByText(/^“Only sums kept”: the single plays of these sessions aren’t kept any more/)).toBeInTheDocument();
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    unmount();
+    listening.session.mockRejectedValue(new ApiError({ status: 404, code: "not_found", message: "Not found.", details: { reason: "summarized" } }));
+    renderPage(<SessionPage id={ids[0]} />);
+    expect(await screen.findByText("This session can’t be opened any more")).toBeInTheDocument();
   });
 
   it("puts two to four side by side", async () => {

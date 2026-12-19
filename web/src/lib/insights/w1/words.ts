@@ -128,10 +128,13 @@ export const sessionName = (session: Pick<ListeningSession, "day">) => `Session 
 export const sessionLength = (session: Pick<ListeningSession, "length_ms" | "approximate">) => `${session.approximate ? "at least " : ""}${formatListening(session.length_ms)}`;
 
 /** "Alpha, Beta, Gamma and 3 more". */
-export function someNames(names: readonly { label: string }[], different: number): string {
-  const rest = different - names.length;
+export function someNames(names: readonly { label: string }[], different: number | null): string {
+  const rest = (different ?? 0) - names.length;
   return rest > 0 ? `${names.map((n) => n.label).join(", ")} and ${formatCount(rest)} more` : listed(names.map((n) => n.label));
 }
+
+/** Why a session can't be opened or compared. */
+export const SUMMARIZED_SESSION = "Its single plays aren’t kept any more, only how many there were and how long it went on.";
 
 /** What a play looked like: "Phone", "iTunes import". */
 export function whereText(of: { client: { label: string } | null; imported_from: { label: string } | null }): string | null {

@@ -175,13 +175,17 @@ describe("where there isn't enough", () => {
       const listening = few.sections.find((s) => s.key === "listening")!.data as InsightsResult;
       listening.comparison!.enough_data = false;
       for (const value of Object.values(listening.totals!)) value!.percent = null;
-      (few.sections.find((s) => s.key === "genres")!.data as { shifts: { items: unknown[] } }).shifts.items = [];
+      const shifts = (key: string) => (few.sections.find((s) => s.key === key)!.data as { shifts: { part_of: unknown; items: unknown[] } }).shifts;
+      shifts("genres").items = [];
+      // enough plays, but only three of them say which version it was
+      Object.assign(shifts("versions"), { part_of: { value: 3, previous: 3 }, items: [{ id: "live", label: "Live performance", value: 66.7, previous: 100, change: -33.3, plays: 2, previous_plays: 3 }] });
       return few;
     });
     page();
     expect(await screen.findByText(/There are no percentages where a period has fewer than 20 plays/)).toBeInTheDocument();
     expect(within(screen.getByRole("row", { name: /Listening time/ })).queryByText(/%/)).not.toBeInTheDocument();
     expect(await screen.findByTestId("compare-genres")).toHaveTextContent("Too few plays to compare parts of them: each period needs 20 with a known genre.");
+    expect(screen.getByTestId("compare-versions")).toHaveTextContent("Too few plays to compare parts of them: each period needs 20 with a known kind of version.");
   });
 
   it("doesn't call a period before the history empty", async () => {

@@ -47,6 +47,7 @@ export function RemovePlay({ play, zone, onClose, onRemoved, onClosed }: RemoveP
   const { data } = preview;
   const gone = data !== undefined && data.events === 0;
   const day = play.time_precision === "day";
+  const also = data?.also.filter((a) => a.count !== 0) ?? [];
   return (
     <AlertDialog open onOpenChange={(open) => !open && !remove.isPending && onClose()}>
       <AlertDialogContent
@@ -74,25 +75,31 @@ export function RemovePlay({ play, zone, onClose, onRemoved, onClosed }: RemoveP
         ) : (
           <div className="grid gap-3 text-sm" data-testid="remove-play-preview">
             {data.events > 1 && <p>Your history has {data.events} plays of this recording {day ? "on that day" : "at that moment"}. All of them go.</p>}
-            {data.also.length > 0 && (
+            {also.length > 0 && (
               <div className="grid gap-1">
                 <p className="text-xs text-muted-foreground">Also goes, or is made again without it</p>
                 <ul className="grid gap-0.5">
-                  {data.also.map((a) => (
+                  {also.map((a) => (
                     <li key={a.code}>{a.text}</li>
                   ))}
                 </ul>
               </div>
             )}
-            {(data.stays.length > 0 || data.backups) && (
+            {data.stays.length > 0 && (
               <div className="grid gap-1">
                 <p className="text-xs text-muted-foreground">Stays</p>
                 <ul className="grid gap-0.5 text-pretty">
                   {data.stays.map((s) => (
                     <li key={s.code}>{s.text}</li>
                   ))}
-                  {data.backups && <li>{data.backups}</li>}
                 </ul>
+              </div>
+            )}
+            {(data.backups || data.downloaded_files) && (
+              <div className="grid gap-1">
+                <p className="text-xs text-muted-foreground">Copies</p>
+                {data.backups && <p className="text-pretty">{data.backups}</p>}
+                {data.downloaded_files && <p className="text-pretty">{data.downloaded_files}</p>}
               </div>
             )}
           </div>

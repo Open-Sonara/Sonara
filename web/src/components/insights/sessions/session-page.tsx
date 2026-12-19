@@ -18,7 +18,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { listeningApi, listeningKeys } from "@/lib/insights/w1/api";
 import type { ListeningSession, SessionAnswer, SessionParts, Split } from "@/lib/insights/w1/types";
 import { usePage } from "@/lib/insights/w1/use-page";
-import { plays, sessionLength, sessionName, sessionTimes, whereText } from "@/lib/insights/w1/words";
+import { plays, sessionLength, sessionName, sessionTimes, SUMMARIZED_SESSION, UNKNOWN, whereText } from "@/lib/insights/w1/words";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { playTracks } from "@/lib/library/play";
 import { formatCount, formatListening } from "@/lib/stats/stats";
@@ -139,12 +139,16 @@ export function SessionPage({ id }: { id: UUID }) {
   const search = keepPeriod(useSearchParams());
   const zone = useInsightsStatus().data?.timezone ?? "UTC";
   const answer = usePage(listeningKeys.session(id), (signal) => listeningApi.session(id, signal), { keep: false });
-  const gone = isApiError(answer.error) && answer.error.status === 404;
+  const gone = isApiError(answer.error) && answer.error.status === 404 ? answer.error : null;
   return (
     <div className="@container grid min-w-0 grid-cols-1 gap-6" data-testid="session-page">
       <BackLink href={`/insights/listening/sessions${search}`}>All sessions</BackLink>
       {gone ? (
-        <EmptyState icon={Headphones} title="This session isn’t there any more" description="Sessions are put together again when plays are added or removed, or when you change the break between them." />
+        gone.details?.reason === "summarized" ? (
+          <EmptyState icon={Headphones} title="This session can’t be opened any more" description={SUMMARIZED_SESSION} />
+        ) : (
+          <EmptyState icon={Headphones} title="This session isn’t there any more" description="Sessions are put together again when plays are added or removed, or when you change the break between them." />
+        )
       ) : (
         <Answered answer={answer} title="this session" rows={8}>
           {(data) => <Page data={data} zone={zone} />}
@@ -182,7 +186,7 @@ function Page({ data, zone }: { data: SessionAnswer; zone: string }) {
           <Fact label="Music heard">{s.listened_ms > 0 ? formatListening(s.listened_ms) : "Not known"}</Fact>
           <Fact label="Plays">{playsText(s)}</Fact>
           <Fact label="Different songs">{formatCount(s.tracks)}</Fact>
-          <Fact label="Artists">{formatCount(s.different_artists)}</Fact>
+          <Fact label="Artists">{s.different_artists === null ? UNKNOWN : formatCount(s.different_artists)}</Fact>
           <Fact label="Completion rate">{s.completion_rate === null ? "Not known" : `${Math.round(s.completion_rate)}%`}</Fact>
         </dl>
         <Actions data={data} />

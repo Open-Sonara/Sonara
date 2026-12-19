@@ -13,7 +13,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { listeningApi, listeningKeys, MOST_COMPARED } from "@/lib/insights/w1/api";
 import type { SessionComparison, SessionParts, SharedNames } from "@/lib/insights/w1/types";
 import { usePage } from "@/lib/insights/w1/use-page";
-import { dayText, sessionLength, sessionTimes, whereText } from "@/lib/insights/w1/words";
+import { dayText, sessionLength, sessionTimes, SUMMARIZED_SESSION, UNKNOWN, whereText } from "@/lib/insights/w1/words";
 import { formatCount, formatListening } from "@/lib/stats/stats";
 import { Answered, BackLink, LINK, Named, Section } from "../listening/common";
 import { energyText, outcomesText, playsText, SplitList } from "./session-page";
@@ -27,7 +27,7 @@ export function CompareSessionsPage() {
   const ids = [...new Set(params.getAll("ids").flatMap((v) => v.split(",")).filter((id) => ID.test(id)))].slice(0, MOST_COMPARED);
   const enough = ids.length >= 2;
   const answer = usePage(listeningKeys.sessionComparison(ids), enough ? (signal) => listeningApi.compareSessions(ids, signal) : null, { keep: false });
-  const gone = isApiError(answer.error) && answer.error.status === 404;
+  const gone = isApiError(answer.error) && answer.error.status === 404 ? answer.error : null;
   return (
     <div className="@container grid min-w-0 grid-cols-1 gap-6" data-testid="sessions-compare">
       <BackLink href={`/insights/listening/sessions${search}`}>All sessions</BackLink>
@@ -35,8 +35,8 @@ export function CompareSessionsPage() {
       {!enough || gone ? (
         <EmptyState
           icon={Headphones}
-          title={gone ? "One of these sessions isn’t there any more" : "Choose the sessions to compare"}
-          description={gone ? "Sessions are put together again when plays are added or removed, or when you change the break between them." : `Two to ${MOST_COMPARED} sessions can be put side by side.`}
+          title={gone?.details?.reason === "summarized" ? "One of these sessions can’t be opened any more" : gone ? "One of these sessions isn’t there any more" : "Choose the sessions to compare"}
+          description={gone?.details?.reason === "summarized" ? SUMMARIZED_SESSION : gone ? "Sessions are put together again when plays are added or removed, or when you change the break between them." : `Two to ${MOST_COMPARED} sessions can be put side by side.`}
           action={
             <Button asChild variant="outline">
               <Link href={`/insights/listening/sessions${search}`}>Choose sessions</Link>
@@ -61,7 +61,7 @@ const ROWS: readonly { label: string; of: (item: SessionParts, zone: string) => 
   { label: "Music heard", of: ({ session }) => (session.listened_ms > 0 ? formatListening(session.listened_ms) : "Not known") },
   { label: "Plays", of: ({ session }) => playsText(session) },
   { label: "Different songs", of: ({ session }) => formatCount(session.tracks) },
-  { label: "Artists", of: ({ session }) => formatCount(session.different_artists) },
+  { label: "Artists", of: ({ session }) => (session.different_artists === null ? UNKNOWN : formatCount(session.different_artists)) },
   { label: "Completion rate", of: ({ session }) => rate(session.completion_rate) },
   { label: "How songs ended", of: (item) => outcomesText(item) },
   { label: "Energy", of: (item) => energyText(item) },

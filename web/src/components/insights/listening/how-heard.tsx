@@ -9,9 +9,11 @@ import { useState } from "react";
 import { SelectField } from "@/components/ui/fields";
 import type { ChartSelection } from "@/lib/insights/chart";
 import { insightsPageBuilt } from "@/lib/insights/nav";
-import type { FilterNode } from "@/lib/insights/types";
+import type { FilterNode, ResultRow } from "@/lib/insights/types";
 import { useInsightsQuery } from "@/lib/insights/use-insights";
 import type { PageAsk } from "@/lib/insights/w1/api";
+import type { ListeningFigure } from "@/lib/insights/w1/types";
+import { OUTCOMES } from "@/lib/insights/w1/words";
 import { formatDay } from "@/lib/stats/stats";
 import type { Behind } from "../behind/behind-sheet";
 import { ResultChart } from "../charts";
@@ -33,17 +35,30 @@ const SPLITS: readonly Split[] = [
   { dimension: "origin", title: "Where it was played", description: "Played in Sonara, or in another service and imported." },
 ];
 
-/** One split of the plays, as bars. `metric`: what is counted. */
-export function SplitChart({ ask, split, metric, onOpen }: { ask: PageAsk; split: Split; metric: string; onOpen: (behind: Behind) => void }) {
+/** How the songs that were started ended, from the page's own numbers: summarized plays only have these. */
+function endedRows(figures: readonly ListeningFigure[]): ResultRow[] {
+  return (["completed", "partial", "skipped"] as const)
+    .flatMap((id) => {
+      const figure = figures.find((f) => f.key === (id === "skipped" ? "skips" : id));
+      if (!figure?.value) return [];
+      const { value, previous, change, percent } = figure;
+      return [{ keys: { outcome: { id, label: OUTCOMES[id], image: null, detail: null } }, values: { starts: { value, previous, change, percent, new: figure.new } }, drill: { field: "outcome", op: "eq" as const, value: id }, rank: null, rank_change: null }];
+    })
+    .sort((a, b) => Number(b.values.starts.value) - Number(a.values.starts.value));
+}
+
+/** One split of the plays, as bars. `metric`: what is counted. `figures`: for how songs ended, the page's numbers. */
+export function SplitChart({ ask, split, metric, figures, onOpen }: { ask: PageAsk; split: Split; metric: string; figures?: readonly ListeningFigure[]; onOpen: (behind: Behind) => void }) {
   const { dimension, title, description } = split;
   const question = { dataset: "listening", metrics: [metric], dimensions: [dimension], period: ask.period, compare: ask.compare, filters: ask.filters, limit: 8, other: true };
   const answer = useInsightsQuery(question);
   const result = answer.result;
   // What isn't known is said in words, for how many plays it is. As a bar it would often be many times as long as the others.
-  const rows = result?.rows.filter((r) => r.keys[dimension]?.id != null) ?? [];
+  const sums = figures && result?.warnings.some((w) => w.code === "summarized" || w.code === "comparison_summarized") ? endedRows(figures) : null;
+  const rows = sums ?? result?.rows.filter((r) => r.keys[dimension]?.id != null) ?? [];
   const unknown = result !== undefined && result.rows.length > 0 && rows.length === 0;
   const since = result?.coverage.find((c) => c.key === dimension)?.since;
-  const coverage = result?.coverage.filter((c) => c.key === dimension || c.key === metric) ?? [];
+  const coverage = sums ? [] : (result?.coverage.filter((c) => c.key === dimension || c.key === metric) ?? []);
   // Nothing to draw: a line after the charts instead of an empty one between them.
   if (unknown && !answer.refreshing)
     return (
@@ -54,7 +69,7 @@ export function SplitChart({ ask, split, metric, onOpen }: { ask: PageAsk; split
   return (
     <ResultChart
       type="bar"
-      result={result ? { ...result, rows, coverage } : null}
+      result={result ? { ...result, rows, coverage, ...(sums ? { basis: "measured" as const } : {}) } : null}
       title={title}
       description={description}
       height={180}

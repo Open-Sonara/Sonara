@@ -17,7 +17,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
-import { formatValue } from "@/lib/insights/chart";
+import { countUnit, formatValue } from "@/lib/insights/chart";
 import { both, nodeText } from "@/lib/insights/filters";
 import type { DatasetInfo, FilterNode, InsightsItem, InsightsQuery, MetricInfo, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsItems, useInsightsQuery } from "@/lib/insights/use-insights";
@@ -32,6 +32,8 @@ import { NotHere } from "../offline/answers-from";
 import { PlaylistButton } from "../playlist-dialog";
 
 const PAGE = 50;
+/** Where older plays don't say any more what is asked of them. */
+const SUMMARIZED = "Only newer plays are in this: of older ones only sums are kept, which don’t say this.";
 /** The most tracks one request gives by id. */
 const PLAYED = 200;
 
@@ -89,13 +91,17 @@ function Loading() {
   );
 }
 
-/** What the list says beside each recording, for the measures the data knows: "15 plays, 39 min". */
-function itemValues(item: InsightsItem, metrics: readonly MetricInfo[]): string {
+/** What the list says beside each recording, for the measures the data knows: "15 plays, 39 min, 1 skip". Nothing of a kind isn't said. */
+export function itemValues(item: Pick<InsightsItem, "values">, metrics: readonly MetricInfo[]): string {
   return Object.entries(item.values)
     .flatMap(([key, value]) => {
       const metric = metrics.find((m) => m.key === key);
       if (!metric || typeof value !== "number") return [];
-      return metric.unit === "count" ? `${formatCount(value)} ${metric.label.toLocaleLowerCase()}` : formatValue(value, metric.unit);
+      if (metric.unit !== "count") return formatValue(value, metric.unit);
+      if (value === 0 || (key === "starts" && value === item.values.plays)) return [];
+      const unit = countUnit(metric.unit, key);
+      const label = metric.label.toLocaleLowerCase();
+      return unit === metric.unit ? `${formatCount(value)} ${value === 1 ? label.replace(/s$/, "") : label}` : formatValue(value, unit);
     })
     .join(", ");
 }
@@ -108,9 +114,9 @@ function Recordings({ dataset, filters, period, name, plays }: { dataset: Datase
   if (notHere(found)) return <NotHere />;
   if (found.isPending) return <Loading />;
   if (found.isError) return <ErrorState error={found.error} title="Couldn’t load the recordings" onRetry={() => void found.refetch()} />;
-  const { items, total, hidden, next_offset: next } = found.data;
+  const { items, total, hidden, summarized, next_offset: next } = found.data;
   if (items.length === 0 && offset === 0)
-    return <EmptyState title="No recordings behind this" description={hidden > 0 ? `${formatCount(hidden)} can’t be shown to your account.` : "Nothing in these days matches."} />;
+    return <EmptyState title="No recordings behind this" description={summarized ? SUMMARIZED : hidden > 0 ? `${formatCount(hidden)} can’t be shown to your account.` : "Nothing in these days matches."} />;
   const play = async (from?: InsightsItem) => {
     const ids = items.slice(from ? items.indexOf(from) : 0).flatMap((i) => i.track_id ?? []);
     try {
@@ -142,6 +148,7 @@ function Recordings({ dataset, filters, period, name, plays }: { dataset: Datase
         {items.length === 0 ? "Nothing more." : `${formatCount(offset + 1)} to ${formatCount(offset + items.length)}${total !== null ? ` of ${formatCount(total)} recordings` : ""}`}
         {hidden > 0 && ` (${formatCount(hidden)} more can’t be shown to your account)`}
       </p>
+      {summarized && <p className="text-xs text-pretty text-muted-foreground">{SUMMARIZED}</p>}
       <ul className={cn("grid gap-0.5", found.isPlaceholderData && "opacity-60")} data-testid="behind-recordings">
         {items.map((item) => {
           const title = item.title ?? "Unknown title";

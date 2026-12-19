@@ -115,6 +115,7 @@ export function SessionsPage() {
                 notes={[
                   ...(first.missing_days > 0 ? ["Some older sessions are still being put together. They appear here as soon as they’re ready."] : []),
                   ...(items.some((s) => s.approximate) ? ["“At least” and “About”: some plays don’t say how long they were or only their minute is known."] : []),
+                  ...(items.some((s) => s.summarized) ? ["“Only sums kept”: the single plays of these sessions aren’t kept any more, so they can’t be opened or compared."] : []),
                   ...warningTexts(first.warnings),
                 ]}
               />

@@ -230,6 +230,9 @@ interface ShiftsProps {
   testId: string;
 }
 
+/** From how many plays on parts of them are compared. */
+const ENOUGH_PLAYS = 20;
+
 /** The part of the plays each genre or version had in two of the periods; the largest change first. */
 function Shifts({ title, section, entity, noun, spans, against, picker, testId }: ShiftsProps) {
   const [all, setAll] = useState(false);
@@ -243,7 +246,9 @@ function Shifts({ title, section, entity, noun, spans, against, picker, testId }
       </Section>
     );
   }
-  const { part_of: of, items } = data.shifts;
+  const { part_of: of } = data.shifts;
+  // The server asks for 20 plays in each period, not for 20 of which this is known: a part of three plays says nothing.
+  const items = Math.min(of.value, of.previous) < ENOUGH_PLAYS ? [] : data.shifts.items;
   return (
     <Section
       title={title}

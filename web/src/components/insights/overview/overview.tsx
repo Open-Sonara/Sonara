@@ -90,6 +90,11 @@ export function InsightsOverview() {
                     <Link href={`/insights/compare${keepPeriod(params)}`}>Compare periods</Link>
                   </Button>
                 )}
+                {insightsPageBuilt("achievements") && (
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/insights/achievements">Achievements</Link>
+                  </Button>
+                )}
                 {status && <RewindLink zone={status.timezone} today={status.today} />}
               </div>
             </div>
