@@ -194,6 +194,8 @@ def create(
     moment = now or utcnow()
     if expires_at is not None and not moment < expires_at <= moment + LONGEST:
         raise ValidationFailed({"expires_at": ["Choose a day within the next year."]})
+    # nobody passes the limit twice, and deleting history waits until this is there to be deleted
+    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
     made = _make(db, user, wanted, now)
     if made.reason is not None:
         raise Conflict(made.reason, details={"reason": "empty"})

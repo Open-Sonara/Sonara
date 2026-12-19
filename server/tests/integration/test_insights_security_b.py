@@ -4,6 +4,7 @@ everybody else waiting."""
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -16,8 +17,14 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
+from sonara.db.session import session_scope
 from sonara.models import (
+    InsightsCard,
+    InsightsExport,
+    InsightsLink,
+    InsightsShare,
     ListeningEvent,
+    User,
     VaultDeletionRecord,
 )
 from tests import insights_helpers as h
@@ -119,6 +126,71 @@ def test_names_of_apps_that_look_like_paths(people: dict[str, Any], db: Session)
     db.commit()
     assert _delete_some(api, devices="l:/mnt/radio") == 0
     assert _delete_some(api, clients="subsonic:My/App") == 1
+
+
+@pytest.mark.parametrize("what", ["share", "link", "card", "file"])
+def test_what_is_being_made_while_history_is_deleted(
+    people: dict[str, Any], db: Session, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """Somebody shares what they played, and deletes it in another window while the numbers are being put together. The
+    deletion waits for it, and takes it along."""
+    from sonara.services.insights import cards, exports, links, privacy, shares
+    from sonara.services.insights.card_content import CardAsk
+    from sonara.services.insights.query import engine
+    from sonara.services.insights.selection import Selection
+
+    h.set_settings(db, public_sharing=True)
+    ana, friend = people["ana"], h.make_user(db, "ben")
+    h.days(db, ana, {utcnow().date() - timedelta(days=n): 5 for n in range(3, 8)}, track=people["track"])
+    db.commit()
+    ask = CardAsk.model_validate({"kind": "top_tracks", "period": {"preset": "last_30"}})
+    counted, deleted = threading.Event(), threading.Event()
+    failed: list[BaseException] = []
+
+    def waits(module: Any, name: str) -> None:
+        real = getattr(module, name)
+
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            found = real(*args, **kwargs)
+            counted.set()
+            deleted.wait(1.5)  # (it can't be deleted before this is over)
+            return found
+
+        monkeypatch.setattr(module, name, wrapper)
+
+    def make() -> None:
+        try:
+            with session_scope() as s:
+                person = s.get_one(User, ana.id)
+                if what == "share":
+                    shares.create(s, person, shares.Wanted("card", card=ask), user_ids=[friend.id])
+                elif what == "link":
+                    links.create(s, person, links.Wanted("card", card=ask))
+                elif what == "card":
+                    cards.keep(s, person, ask, cards.design_of(s, person, "plain"))
+                else:
+                    file = exports.Ask.model_validate({"kind": "query", "format": "csv", "query": {
+                        "dataset": "listening", "metrics": ["plays"], "dimensions": ["track"]}})  # fmt: skip
+                    exports.create(engine.context(s, person), file, at_once=True, actor_id=person.id)
+        except BaseException as exc:
+            failed.append(exc)
+
+    waits(*((exports, "_write") if what == "file" else (cards, "content")))
+    thread = threading.Thread(target=make)
+    thread.start()
+    assert counted.wait(30), failed
+    privacy.delete(db, db.get_one(User, ana.id), Selection())
+    db.commit()
+    deleted.set()
+    thread.join(30)
+    assert not failed, failed
+    db.expire_all()
+    for model in (InsightsCard, InsightsExport):
+        assert db.scalars(select(model).where(model.user_id == ana.id)).all() == []
+    for shown in db.scalars(select(InsightsShare).where(InsightsShare.user_id == ana.id)):
+        assert shown.revoked_at is not None and shown.data == {}
+    for link in db.scalars(select(InsightsLink).where(InsightsLink.user_id == ana.id)):
+        assert link.revoked_at is not None and link.snapshot is None
 
 
 # --- one person and everybody else ------------------------------------------------------------------------------------------
