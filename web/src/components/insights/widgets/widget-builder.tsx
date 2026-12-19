@@ -200,7 +200,7 @@ function Builder({
               <EmptyState title={problem ? "This can’t be asked" : b.source === "text" ? "Nothing written yet" : "Nothing chosen yet"} description={problem ? "Change what it asks." : undefined} className="border-0" />
             ) : (
               <WidgetBody
-                widget={{ type: widget.type, title, size: sizeOf(widget), options: widget.options ?? {} }}
+                widget={{ type: widget.type, title: widget.type === "text" ? b.title.trim() : title, size: sizeOf(widget), options: widget.options ?? {} }}
                 answer={widget.type === "text" ? undefined : state.answer}
                 loading={state.loading}
                 refreshing={state.refreshing}

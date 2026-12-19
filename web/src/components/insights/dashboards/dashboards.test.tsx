@@ -61,6 +61,14 @@ describe("One dashboard", () => {
     await expectAccessible();
   });
 
+  it("puts nothing above a text without a title, and names it by how it begins", async () => {
+    dashboards.get.mockResolvedValue(dashboard({ config: { sections: [{ title: "", widgets: [{ id: "a", type: "stat", title: "Good", preset: "plays" }, { id: "t", type: "text", title: "", options: { text: "## At a glance" } }] }] } }));
+    await open();
+    expect(within(screen.getByRole("article", { name: "At a glance" })).getAllByRole("heading").map((h) => h.textContent)).toEqual(["At a glance"]);
+    await userEvent.click(screen.getByTestId("dashboard-edit"));
+    expect(screen.getByRole("button", { name: "Move “At a glance”" })).toBeInTheDocument();
+  });
+
   it("keeps the page when one widget fails, and asks only for that one again", async () => {
     dashboards.get.mockResolvedValue(dashboard({ config: { sections: [{ title: "", widgets: [{ id: "a", type: "stat", title: "Good", preset: "plays" }, { id: "c", type: "stat", title: "Bad", preset: "tracks" }] }] } }));
     dashboards.data.mockImplementation(async (_: string, ask: DashboardAsk) => ({ ...data(ask.widgets ?? []), widgets: (ask.widgets ?? []).map((id) => (id === "c" && !ask.fresh && dashboards.data.mock.calls.length === 1 ? answerOf(id, { state: "failed", result: null, query: null, error: { code: "internal", message: "Something went wrong." } }) : answerOf(id))) }));

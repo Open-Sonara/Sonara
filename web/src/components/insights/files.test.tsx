@@ -98,6 +98,9 @@ describe("Importing", () => {
     await userEvent.upload(screen.getByTestId("insights-import-file"), file("[1, 2"));
     expect(await screen.findByRole("alert")).toHaveTextContent("This isn’t a file saved by Sonara Insights.");
     expect(send).not.toHaveBeenCalled();
+    send.mockRejectedValue(refusal(422, "validation_error", { fields: { file: ["is a dashboard, not a report"] } }));
+    await userEvent.upload(screen.getByTestId("insights-import-file"), file('{"format":1}'));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This file is a dashboard, not a report."));
   });
 });
 

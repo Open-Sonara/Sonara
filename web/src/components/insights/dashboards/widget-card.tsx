@@ -95,7 +95,8 @@ export function WidgetCard({
   const [open, setOpen] = useState<"export" | "playlist" | null>(null);
   const makes = useCanMakePlaylists().any;
   const { answer } = state;
-  const shown = { type: widget.type, title: widget.type === "module" && !widget.title ? (answer?.module?.label ?? title) : title, size: sizeOf(widget), options: widget.options ?? {} };
+  // A text says itself what it's about: only a title somebody gave it stands above it
+  const shown = { type: widget.type, title: widget.type === "text" ? widget.title.trim() : widget.type === "module" && !widget.title ? (answer?.module?.label ?? title) : title, size: sizeOf(widget), options: widget.options ?? {} };
   const question = answer?.result && answer.query ? answer.query : null;
   const tracks = makes && question?.dimensions?.length === 1 && listsTracks(answer?.result ?? null);
   const { term, label } = termOf(answer, widget.options?.metric);
@@ -145,7 +146,7 @@ export function WidgetCard({
   );
   return (
     <>
-      {editing && <EditStrip widget={widget} title={shown.title} {...editing} />}
+      {editing && <EditStrip widget={widget} title={shown.title || title} {...editing} />}
       <WidgetBody
         widget={shown}
         answer={answer}

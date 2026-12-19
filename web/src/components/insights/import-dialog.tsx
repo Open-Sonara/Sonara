@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { errorMessage } from "@/lib/api/errors";
+import { errorMessage, isApiError } from "@/lib/api/errors";
 import { NAME_MAX } from "@/lib/insights/w4/dashboard";
 import type { PortableReview } from "@/lib/insights/w4/types";
 
@@ -25,6 +25,13 @@ const WHY: Record<PortableReview["unmatched"][number]["reason"], string> = {
 };
 
 class NotAFile extends Error {}
+
+/** The server's word about the file itself ("was made by a newer version of Sonara") as a sentence. */
+function refusal(error: unknown): string {
+  if (error instanceof NotAFile) return error.message;
+  const about = isApiError(error) ? error.fields.file?.[0] : undefined;
+  return about ? `This file ${about.replace(/\.$/, "")}.` : errorMessage(error, "Couldn’t import this.");
+}
 
 async function read(file: File): Promise<Record<string, unknown>> {
   if (file.size > MOST_BYTES) throw new NotAFile("This file is too large to be a dashboard or a report.");
@@ -130,7 +137,7 @@ export function ImportDialog({ what, send, onMade, onClose }: { what: "dashboard
           )}
           {error && (
             <p role="alert" className="text-sm text-destructive">
-              {error instanceof NotAFile ? error.message : errorMessage(error, "Couldn’t import this.")}
+              {refusal(error)}
             </p>
           )}
           <DialogFooter>

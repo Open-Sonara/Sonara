@@ -52,7 +52,10 @@ describe("what things are called", () => {
     expect(questionTitle({ dataset: "songs", metrics: ["tracks", "duration_ms"], dimensions: ["artist", "day"] }, [SONGS])).toBe("Tracks and Length by artist and day");
     expect(questionTitle({ dataset: "gone", metrics: ["x"] }, [SONGS])).toBe("Widget");
     expect(widgetTitle(w("a", { title: " Mine " }), {})).toBe("Mine");
-    expect(widgetTitle({ id: "t", type: "text", title: "", options: { text: "x" } }, {})).toBe("Text");
+    expect(widgetTitle({ id: "t", type: "text", title: "", options: { text: " \n" } }, { titles: { t: "Text" } })).toBe("Text");
+    expect(widgetTitle({ id: "t", type: "text", title: "", options: { text: "\n## At a **glance**\nMore" } }, { titles: { t: "Text" } })).toBe("At a glance");
+    expect(widgetTitle({ id: "t", type: "text", title: "", options: { text: "- [A list](https://example.org) of 2 * 3" } }, {})).toBe("A list of 2 * 3");
+    expect([...widgetTitle({ id: "t", type: "text", title: "", options: { text: "😀".repeat(80) } }, {})]).toHaveLength(60);
     expect(widgetTitle(w("a", { query: null, preset: "p" }), { titles: { a: "Top artists" } })).toBe("Top artists");
   });
 });
