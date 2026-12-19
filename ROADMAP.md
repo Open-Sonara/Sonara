@@ -310,8 +310,17 @@ Playlists made from the music taste of several people on one server, in the Blen
 - Statistics, what people found through each other, how a Blend changes, Blend Rewind, the playlist on any day and reconstructions with their coverage, and challenges that are optional and give playback back.
 - Guests without an account, covers drawn or designed, notifications with digests, Flow conditions and actions with five templates, `blend:extend` extensions and `blend.*` events for modules, the Vault, the export and deleting what a Blend made of someone.
 
+## Phase 43 — Sonara Insights (§58)
+What a person listens to, what the library holds and how the server does, in the Insights center (`/insights`), which takes the place of Statistics: listening, taste and discoveries, the library and its quality, storage, traffic and costs, with dashboards, reports and files of one's own, cards and sharing, and scrobbling. Everyone, administrators included, sees only their own listening. Released in 1.15.0.
+- One way to count for Statistics, Rewind, Time Machine and Insights, plays that say on which device, from where and how much was heard, and an explanation behind every number: what it rests on, for how many plays it's known, and what isn't known is never 0.
+- Listening over time, heatmaps, sessions, the whole history, rankings in 19 lists, pages for one artist, album or track, taste in plain sentences, discoveries, what became of recommendations, achievements, and up to four periods side by side.
+- The library with a completeness score and 22 checks, audio quality, storage with projections, bandwidth, costs kept apart by how they're known, acquisition, automation, devices and the server, each behind the permission that guards it elsewhere.
+- Dashboards with 92 ready-made widgets or one's own questions, reports on a schedule, files in six formats and modules' own, filters, and playlists that keep themselves up to date.
+- Statistics cards, sharing with people on the server, links without an account, a public profile and cards on other websites, all without private sessions and hidden music and off until someone turns them on; scrobbling to ListenBrainz, compatible servers and Last.fm.
+- Deleting chosen plays so that they stay deleted, limits for how long things are kept, weekly checks of the counts, Flow triggers and steps with six templates, `insights:extend` extensions and `insights.*` events for modules, and the Vault.
+
 ## Demo mode
 `SONARA_DEMO_MODE` runs a public demo with temporary guest accounts that can't bring content in, take files out or change what other people see.
 
 ## After 1.0
-ListenBrainz/Last.fm scrobbling, Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30; it shows what’s playing in the person’s Discord status, also for the web player, since a web page can’t reach the Discord app itself).
+Home Assistant, Chromecast/AirPlay, mobile apps (the desktop app is Phase 30; it shows what’s playing in the person’s Discord status, also for the web player, since a web page can’t reach the Discord app itself).
