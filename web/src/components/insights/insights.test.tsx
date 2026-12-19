@@ -9,6 +9,7 @@ import { visibleInsightsPages } from "@/lib/insights/nav";
 import type { InsightsQuery } from "@/lib/insights/types";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { InsightsCenterShell } from "./center-shell";
+import { DefinitionList, explainedBy } from "./methodology";
 import { InsightsOverview } from "./overview";
 import { changeText } from "./parts";
 import { StatsOrInsights } from "./stats-redirect";
@@ -174,6 +175,33 @@ describe("the center", () => {
     expect(within(drawer).queryByRole("heading", { name: "Library" })).toBeNull(); // no definitions in it
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "How “Plays” is calculated" })).toHaveFocus());
+  });
+
+  it("explains the numbers without a definition too, and finds them by their words", async () => {
+    const storage = { ...insightsVocabulary().datasets[0], key: "storage", label: "Storage", metrics: [{ key: "bytes", label: "Stored", unit: "bytes", additive: true, basis: "measured" as const, definition: null, description: "Everything Sonara stores." }] };
+    api.vocabulary.mockResolvedValue(insightsVocabulary({ datasets: [...insightsVocabulary().datasets, storage] }));
+    api.methodology.mockResolvedValue(methodology({ bases: [{ id: "estimated", label: "Estimated", description: "Worked out from something related." }] }));
+    page();
+    await userEvent.click(await screen.findByTestId("insights-how"));
+    const drawer = await screen.findByTestId("insights-methodology");
+    expect(drawer).toHaveFocus(); // not the search field
+    expect(await within(drawer).findByText("Worked out from something related.")).toBeInTheDocument();
+    const own = within(drawer).getByTestId("own-measures").querySelector("details")!;
+    expect(own).not.toHaveAttribute("open");
+    await userEvent.type(within(drawer).getByRole("searchbox", { name: "Find a word or a number" }), "sonara STORES");
+    expect(within(drawer).getByTestId("definition-storage.bytes")).toHaveTextContent("Everything Sonara stores.");
+    expect(within(drawer).getByTestId("own-measures").querySelector("details")).toHaveAttribute("open");
+    expect(within(drawer).queryByTestId("definition-plays")).toBeNull();
+    await userEvent.type(within(drawer).getByRole("searchbox"), " zzz");
+    expect(within(drawer).getByRole("status")).toHaveTextContent("Nothing here has these words.");
+  });
+
+  it("opens at a number that only its own data explains", async () => {
+    const storage = { ...insightsVocabulary().datasets[0], key: "storage", label: "Storage", metrics: [{ key: "completed", label: "Completed", unit: "count", additive: true, basis: "measured" as const, definition: null, description: "Files that arrived." }] };
+    const { rerender } = render(<DefinitionList data={methodology()} datasets={[storage]} term={explainedBy("storage", storage.metrics[0])} />);
+    expect(screen.getByTestId("definition-storage.completed")).toHaveFocus();
+    rerender(<DefinitionList data={methodology()} datasets={[storage]} term={explainedBy("storage", { key: "plays", definition: "plays" })} />);
+    expect(screen.getByTestId("definition-plays")).toHaveFocus();
   });
 });
 

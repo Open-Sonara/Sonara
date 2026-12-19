@@ -121,7 +121,7 @@ export const SERVER_GROUPS: readonly ServerGroup[] = [
     title: "Sharing",
     description: "What can be seen without an account.",
     settings: [
-      { type: "switch", key: "public_sharing", label: "Links anyone can open", hint: "People may make links to single statistics they choose, and a public page. Off: links that exist stop working.", needs: ["shared"] },
+      { type: "switch", key: "public_sharing", label: "Links anyone can open", hint: "People may show statistics they choose to anyone: with links, on a public page and as cards on other websites. Off: all of these stop working.", needs: ["shared"] },
       { type: "number", key: "link_max_days", label: "Links work for at most", hint: "Then they stop on their own.", min: 1, max: 3650, unit: "days", needs: ["shared"] },
     ],
   },

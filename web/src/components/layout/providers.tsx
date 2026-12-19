@@ -35,14 +35,15 @@ function createQueryClient() {
 }
 
 /**
- * The page for guests of a Blend (Phase 42), who have no account: no sign-in, no maintenance screen, no service worker,
- * no player. It's only reached and left by loading a page, so the player never goes away under anyone.
+ * The pages for people without an account: guests of a Blend (Phase 42) and what somebody shares from Insights (Phase 43). No
+ * sign-in, no maintenance screen, no service worker, no player. They're only reached and left by loading a page, so the
+ * player never goes away under anyone.
  */
-const GUEST_PAGE = "/blend-guest";
+const GUEST_PAGES: readonly (string | null)[] = ["/blend-guest", "/shared"];
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(createQueryClient);
-  const guest = usePathname() === GUEST_PAGE;
+  const guest = GUEST_PAGES.includes(usePathname());
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>

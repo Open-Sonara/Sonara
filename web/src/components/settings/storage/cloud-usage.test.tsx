@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
 }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
+// Its own tests are in components/insights
+vi.mock("@/components/insights/insights-link", () => ({ InsightsLink: () => null }));
 vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/settings/storage/usage" }));
 vi.mock("@/lib/storage/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/storage/api")>()), storageApi: api }));

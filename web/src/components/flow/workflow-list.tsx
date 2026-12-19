@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { DemoReason } from "@/components/demo/demo-reason";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -194,6 +195,7 @@ export function FlowWorkflowsPage() {
     <FlowShell
       title="Flow"
       description="Workflows that act for you when something happens in Sonara, on a schedule, or when you start them."
+      actions={<InsightsLink page="automation" size="default" />}
       testId="flow-page"
     >
       <WorkflowList />

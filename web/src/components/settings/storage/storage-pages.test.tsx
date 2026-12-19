@@ -32,6 +32,8 @@ const probe = vi.hoisted(() => vi.fn());
 const settings = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
+// Its own tests are in components/insights
+vi.mock("@/components/insights/insights-link", () => ({ InsightsLink: () => null }));
 vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("./direct-check", () => ({ probeAudio: probe }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/settings/storage" }));

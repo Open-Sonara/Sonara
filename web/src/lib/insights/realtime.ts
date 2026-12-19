@@ -23,7 +23,7 @@ const JOB_RESULTS: Record<string, readonly Key[]> = {
   snapshot: [insightsKeys.library],
   playlist: [["playlists"]],
   cleanup: [...COUNTED, insightsKeys.exports, insightsKeys.reports],
-  validate: [insightsKeys.server],
+  validate: [insightsKeys.data],
   extension: [insightsKeys.dashboards, insightsKeys.extensions],
 };
 

@@ -2,7 +2,7 @@
 
 /**
  * Settings → Integrations → Scrobbling (Phase 43): your accounts at ListenBrainz, a compatible server or Last.fm, what
- * they get, what wasn't sent, and for administrators what this server allows. Works with Sonara Insights and Sonara's
+ * they get, what wasn't sent, how plays come from there, and for administrators what this server allows. Works with Sonara Insights and Sonara's
  * own history off.
  */
 
@@ -33,6 +33,7 @@ import {
   type Scrobbling,
 } from "@/lib/scrobbling/scrobbling";
 import { AccountCard } from "./account-card";
+import { ComingBack } from "./coming-back";
 import { ConnectList, TokenDialog, useConnectLastfm } from "./connect";
 import { ScrobblingServer } from "./server-settings";
 
@@ -127,7 +128,7 @@ function HistoryOff({ data }: { data: Scrobbling }) {
   );
 }
 
-function Content({ isAdmin }: { isAdmin: boolean }) {
+function Content({ isAdmin, canImport }: { isAdmin: boolean; canImport: boolean }) {
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ address: string | null } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -196,6 +197,7 @@ function Content({ isAdmin }: { isAdmin: boolean }) {
           )}
         </>
       )}
+      {canImport && <ComingBack />}
       {isAdmin && <ScrobblingServer />}
       {dialog && <TokenDialog address={dialog.address} onClose={() => setDialog(null)} onCloseAutoFocus={(event) => focusInstead(event, opener.current, list.current)} />}
     </>
@@ -228,7 +230,7 @@ export function ScrobblingPage() {
           description="Scrobbling sends what you play. Ask an administrator for the “Stream music” permission."
         />
       ) : (
-        <Content isAdmin={hasPermission(user, "system.manage")} />
+        <Content isAdmin={hasPermission(user, "system.manage")} canImport={hasPermission(user, "migration.use")} />
       )}
     </div>
   );

@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Sonara Insights (Phase 43): the center's settings (`/insights/settings`), the foundation's first version. Your preferences
- * (`GET/PUT /insights/preferences`) and, for administrators, the server's `insights` settings group. Both work while Insights
- * is off, so it can be turned on here. What belongs to a page that isn't built is left out (`lib/insights/settings.ts`).
+ * Sonara Insights (Phase 43): the center's settings (`/insights/settings`). Your preferences (`GET/PUT
+ * /insights/preferences`) and, for administrators, the server's `insights` settings group. Both work while Insights is off,
+ * so it can be turned on here. What belongs to a page that isn't built is left out (`lib/insights/settings.ts`).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -43,6 +43,12 @@ import { Note } from "../parts";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+const SHARING_LINKS = [
+  { href: "/insights/shared?view=sharing", label: "What you share" },
+  { href: "/insights/shared?view=profile", label: "Your public profile" },
+  { href: "/insights/shared", label: "Cards" },
+];
+
 function Group({ title, description, children, testId }: { title: string; description?: ReactNode; children: ReactNode; testId?: string }) {
   const id = useId();
   return (
@@ -60,6 +66,42 @@ function Group({ title, description, children, testId }: { title: string; descri
 
 function Toggle({ title, description, checked, onChange, testId, disabled }: { title: string; description: ReactNode; checked: boolean; onChange: (v: boolean) => void; testId?: string; disabled?: boolean }) {
   return <SwitchRow className="py-1" title={title} description={description} disabled={disabled} control={(props) => <Switch {...props} checked={checked} onCheckedChange={onChange} disabled={disabled} data-testid={testId} />} />;
+}
+
+/** What turning Insights off stops, and what it leaves alone: it is only the pages that count, never what is counted. */
+function OffMeans({ everyone }: { everyone?: boolean }) {
+  const [my, me] = everyone ? ["people’s", "anybody"] : ["your", "you"];
+  const parts = [
+    {
+      title: "Stops while it’s off",
+      items: [
+        "Insights’ pages. Statistics is in their place.",
+        ...(insightsPageBuilt("shared") ? [`What ${me === "you" ? "you share" : "anybody shares"} from here: shares, links, public profiles and cards on websites open nothing.`] : []),
+        ...(insightsPageBuilt("reports") ? ["Reports, exports and playlists that keep themselves up to date. They go on when it’s on again."] : []),
+      ],
+    },
+    {
+      title: "Goes on",
+      items: [`Recording ${my} plays. Whether they’re recorded is a setting in Privacy.`, "Scrobbling, Statistics, Rewind, Time Machine and Blend.", "Nothing is deleted, so everything is there when it’s on again."],
+    },
+  ];
+  return (
+    <details className="text-sm">
+      <summary className="w-fit cursor-pointer rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">What turning it off does and doesn’t do</summary>
+      <div className="grid gap-4 pt-3 sm:grid-cols-2">
+        {parts.map((p) => (
+          <div key={p.title} className="grid content-start gap-1">
+            <p className="font-medium">{p.title}</p>
+            <ul className="grid list-disc gap-1 pl-4 text-pretty text-muted-foreground">
+              {p.items.map((i) => (
+                <li key={i}>{i}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
 }
 
 function SaveRow({ dirty, pending, label, onUndo, testId }: { dirty: boolean; pending: boolean; label: string; onUndo: () => void; testId: string }) {
@@ -129,11 +171,12 @@ function PreferencesForm({ saved }: { saved: InsightsPreferences }) {
       <Group title="Insights">
         <Toggle
           title="Use Insights"
-          description="Off: the pages are hidden for you and the Statistics page takes their place. Your plays are still recorded; that is a setting in Privacy."
+          description="Off: the pages are hidden for you and the Statistics page takes their place."
           checked={draft.enabled}
           onChange={(enabled) => set({ enabled })}
           testId="insights-pref-enabled"
         />
+        <OffMeans />
         <FormField label="Pages open with" className="max-w-xs">
           {(c) => <SelectField {...c} value={draft.default_period} onValueChange={(default_period) => set({ default_period })} options={draft.default_periods.map((p) => ({ value: p.id, label: p.label }))} />}
         </FormField>
@@ -206,7 +249,7 @@ function PreferencesForm({ saved }: { saved: InsightsPreferences }) {
           )}
           <Toggle
             title="Quiet hours"
-            description="Notifications by email, push or chat wait until they end, in your time zone. In Sonara they arrive as usual."
+            description="Your webhooks and modules get Insights’ notifications only when they end, in your time zone. In Sonara they’re there at once."
             checked={quiet.enabled}
             onChange={(enabled) => set({ quiet_hours: { ...quiet, enabled } })}
           />
@@ -220,6 +263,20 @@ function PreferencesForm({ saved }: { saved: InsightsPreferences }) {
               </FormField>
             </div>
           )}
+        </Group>
+      )}
+
+      {insightsPageBuilt("shared") && (
+        <Group title="Sharing" description="Nothing of yours is shared until you share it.">
+          <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {SHARING_LINKS.map((l) => (
+              <li key={l.href}>
+                <Link href={l.href} className={LINK}>
+                  {l.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </Group>
       )}
 
@@ -354,11 +411,12 @@ function ServerForm({ saved, groups }: { saved: InsightsServerSettings; groups: 
       <Group title="Insights on this server">
         <Toggle
           title="Insights is on"
-          description="Off: the pages are gone for everyone and the Statistics page is in their place. Plays are still recorded; Rewind, Time Machine and Blend work as before."
+          description="Off: the pages are gone for everyone and the Statistics page is in their place."
           checked={draft.enabled}
           onChange={(enabled) => set({ enabled })}
           testId="insights-server-enabled"
         />
+        <OffMeans everyone />
       </Group>
       {groups.map((g) => {
         const switches = g.settings.filter((s) => s.type === "switch");
