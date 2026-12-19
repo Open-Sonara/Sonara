@@ -2,8 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { AnalyticsData } from "@/components/insights/privacy/analytics-data";
+import { ChoosePlays } from "@/components/insights/privacy/choose-plays";
+import { KeptHowLong } from "@/components/insights/privacy/kept";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SelectField } from "@/components/ui/fields";
@@ -14,8 +18,10 @@ import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { INSIGHTS_SETTINGS } from "@/lib/insights/nav";
 import { forgetWaitingPlays } from "@/lib/player/play-reporting";
 import { ImportedHistorySection } from "./imported-history";
+import { useHashScroll } from "./service-keys";
 import { HistoryImportSection, PublicProfileSection } from "./public-profile";
 import { PageIntro, SettingsSection } from "./settings-section";
 import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
@@ -58,6 +64,13 @@ function HistoryCollection() {
           <Switch {...p} checked={toggle.isPending ? toggle.variables : user.history_enabled} disabled={toggle.isPending} onCheckedChange={(v) => toggle.mutate(v)} />
         )}
       />
+      <p className="text-sm text-pretty text-muted-foreground">
+        What is recorded with a play, such as the name of the device, is in{" "}
+        <Link href={`${INSIGHTS_SETTINGS}#privacy`} className="rounded-sm font-medium text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Insights’ settings
+        </Link>
+        .
+      </p>
     </SettingsSection>
   );
 }
@@ -147,17 +160,26 @@ function ModuleSharing() {
 }
 
 function DownloadData() {
+  const [started, setStarted] = useState(false);
   return (
     <SettingsSection
       title="Download my data"
-      description="A JSON file with everything Sonara keeps about you: your account and preferences, playlists and folders, favorites, ratings, hidden items, devices, play counts, videos you watched, how much you streamed and downloaded, and your complete listening history. Passwords, sign-in tokens and other people’s data are never included."
+      description="One JSON file with everything Sonara keeps about you, and a readme in it that explains each part: your account and settings, your complete listening history, playlists, favorites and ratings, devices, downloads, and what Insights, Rewind, Time Machine, Blend, Watch, Flow and the other parts of Sonara keep about you. Passwords, sign-in tokens, keys, the addresses of your links and what other people made are never in it."
     >
-      <div>
-        <Button asChild variant="outline">
-          <a href={historyApi.exportUrl} download data-testid="download-my-data">
-            <Download aria-hidden /> Download my data
-          </a>
-        </Button>
+      <div className="grid gap-2">
+        <div>
+          <Button asChild variant="outline">
+            <a href={historyApi.exportUrl} download onClick={() => setStarted(true)} data-testid="download-my-data">
+              <Download aria-hidden /> Download my data
+            </a>
+          </Button>
+        </div>
+        {/* The browser saves it and says how far it is; this page doesn't know. */}
+        <p role="status" className="text-sm text-pretty text-muted-foreground">
+          {started
+            ? "Your browser was asked to download the file, and shows how far it is. You can go on using Sonara meanwhile."
+            : "It’s put together while it downloads. With many years of listening that can take a minute and a few hundred megabytes."}
+        </p>
       </div>
     </SettingsSection>
   );
@@ -166,16 +188,20 @@ function DownloadData() {
 export function PrivacySettingsPage() {
   const user = useCurrentUser();
   const canStream = hasPermission(user, "library.stream");
+  useHashScroll(true);
   return (
     <div className="grid min-w-0 gap-6">
       <PageIntro title="Privacy" description="What Sonara records about your listening, and how to remove it or take it with you." />
       {canStream && <HistoryCollection />}
       {canStream && <DeleteHistory />}
+      {canStream && <ChoosePlays />}
       {canStream && hasPermission(user, "migration.use") && <HistoryImportSection />}
       {canStream && <ImportedHistorySection />}
+      {canStream && <KeptHowLong />}
       <PublicProfileSection />
       <ModuleSharing />
       {canStream && <TimeMachineDataSection />}
+      {canStream && <AnalyticsData />}
       <DownloadData />
     </div>
   );

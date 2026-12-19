@@ -14,13 +14,16 @@ function openerOf(element: Element | null): HTMLElement | null {
   return by instanceof HTMLElement && by !== document.body ? by : null;
 }
 
-/** For a `DialogContent` or a `ConfirmDialog`: `{...useFocusBack()}`. `instead`: where it goes when the opener is gone. */
+/** For a `DialogContent` or a `ConfirmDialog`: `{...useFocusBack()}`. `instead`: where it goes when the opener is gone or off. */
 export function useFocusBack(instead?: () => HTMLElement | null | undefined) {
   const opener = useRef<HTMLElement | null>(null);
   return {
     onOpenAutoFocus: () => {
       opener.current = openerOf(document.activeElement);
     },
-    onCloseAutoFocus: (event: Event) => focusInstead(event, opener.current, instead?.()),
+    onCloseAutoFocus: (event: Event) => {
+      const off = opener.current?.matches(":disabled"); // such as “Save”, once there is nothing to save
+      focusInstead(event, off ? instead?.() : opener.current, instead?.());
+    },
   };
 }

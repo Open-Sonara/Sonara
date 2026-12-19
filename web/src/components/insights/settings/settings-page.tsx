@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
+import { useHashScroll } from "@/components/settings/service-keys";
 import { insightsKeys } from "@/lib/insights/keys";
 import { insightsPageBuilt } from "@/lib/insights/nav";
 import {
@@ -38,8 +39,11 @@ import {
 import type { InsightsPreferences } from "@/lib/insights/types";
 import { useInsightsPreferences, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
 import { DATA_QUALITY } from "@/lib/insights/w3/data";
+import { type RetentionKey, shortened, takenBy } from "@/lib/insights/w5/deleting";
+import { useInsightsOn } from "@/lib/insights/w5/use-choices";
 import { ModulesSection } from "../extensions/extensions-page";
 import { Note } from "../parts";
+import { LimitsEffect, ShorterLimits, useLimitsPreview } from "../privacy/limits";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -50,10 +54,11 @@ const SHARING_LINKS = [
   { href: "/insights/shared", label: "Cards" },
 ];
 
-function Group({ title, description, children, testId }: { title: string; description?: ReactNode; children: ReactNode; testId?: string }) {
+/** `anchor`: what links to this group (`/insights/settings#retention`). */
+function Group({ title, description, children, testId, anchor }: { title: string; description?: ReactNode; children: ReactNode; testId?: string; anchor?: string }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="grid min-w-0 gap-3 rounded-2xl border border-border/70 bg-muted/20 p-4 sm:p-5" data-testid={testId}>
+    <section id={anchor} aria-labelledby={id} className="grid scroll-mt-20 min-w-0 gap-3 rounded-2xl border border-border/70 bg-muted/20 p-4 sm:p-5" data-testid={testId}>
       <div className="grid gap-0.5">
         <h3 id={id} className="text-base font-semibold tracking-tight">
           {title}
@@ -283,9 +288,10 @@ function PreferencesForm({ saved }: { saved: InsightsPreferences }) {
 
       <Group
         title="Privacy"
+        anchor="privacy"
         description={
           <>
-            Whether plays are recorded at all is in{" "}
+            Whether plays are recorded at all, how long they’re kept and deleting them is in{" "}
             <Link href="/settings/privacy" className={LINK}>
               Privacy
             </Link>
@@ -376,9 +382,14 @@ function ServerForm({ saved, groups }: { saved: InsightsServerSettings; groups: 
   const [draft, setDraft] = useDraft(saved);
   const [tried, setTried] = useState(false);
   const [refused, setRefused] = useState<Record<string, string>>({});
+  const [asking, setAsking] = useState<RetentionKey[] | null>(null);
   const problems = serverProblems(draft, groups);
   const errors = { ...(tried ? problems : {}), ...refused };
   const dirty = !same(draft, saved);
+  const unknown = useInsightsPreferences().isError;
+  const on = useInsightsOn() || unknown; // then the count says itself what's wrong
+  const limitsValid = !Object.keys(problems).some((field) => field.startsWith("retention."));
+  const limits = useLimitsPreview(draft.retention, on && limitsValid && insightsPageBuilt("retention"));
   const set = (changes: Partial<InsightsServerSettings>) => {
     setDraft({ ...draft, ...changes });
     setRefused({});
@@ -406,7 +417,11 @@ function ServerForm({ saved, groups }: { saved: InsightsServerSettings; groups: 
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
-        if (Object.keys(problems).length === 0) save.mutate();
+        if (Object.keys(problems).length > 0) return;
+        const shorter = shortened(saved.retention, draft.retention);
+        const harmless = limits.data && !limits.waiting && !takenBy(limits.data, draft.retention).some((item) => shorter.includes(item.key));
+        if (shorter.length > 0 && !harmless) setAsking(shorter);
+        else save.mutate();
       }}
     >
       <Group title="Insights on this server">
@@ -423,7 +438,7 @@ function ServerForm({ saved, groups }: { saved: InsightsServerSettings; groups: 
         const switches = g.settings.filter((s) => s.type === "switch");
         const rest = g.settings.filter((s) => s.type !== "switch");
         return (
-          <Group key={g.id} title={g.title} description={g.description} testId={`insights-server-group-${g.id}`}>
+          <Group key={g.id} title={g.title} description={g.description} testId={`insights-server-group-${g.id}`} anchor={g.id}>
             {switches.map((s) => (
               <ServerField key={s.key} setting={s} draft={draft} errors={errors} set={set} />
             ))}
@@ -434,23 +449,29 @@ function ServerForm({ saved, groups }: { saved: InsightsServerSettings; groups: 
                 ))}
               </div>
             )}
+            {g.id === "retention" && <LimitsEffect draft={draft.retention} saved={saved.retention} on={on} valid={limitsValid} preview={limits} />}
           </Group>
         );
       })}
       <SaveRow dirty={dirty} pending={save.isPending} label="Save server settings" onUndo={() => setDraft(saved)} testId="insights-server-save" />
+      {asking && <ShorterLimits keys={asking} draft={draft.retention} on={on} preview={limits} save={() => save.mutateAsync()} onClose={() => setAsking(null)} />}
     </form>
   );
 }
 
 function ServerSettings() {
   const query = useQuery({ queryKey: serverSettingsKey, queryFn: serverSettingsApi.get });
-  if (query.isPending) return <ListSkeleton rows={4} />;
+  const mine = useInsightsPreferences(); // whether Insights can count what a limit would take
+  if (query.isPending || mine.isPending) return <ListSkeleton rows={4} />;
   if (query.isError) return <ErrorState error={query.error} title="Couldn’t load the server settings" onRetry={() => void query.refetch()} />;
   return <ServerForm saved={query.data} groups={offeredGroups(insightsPageBuilt)} />;
 }
 
 export function InsightsSettingsPage() {
   const admin = hasPermission(useCurrentUser(), "system.manage");
+  const mine = useInsightsPreferences().isPending;
+  const server = useQuery({ queryKey: serverSettingsKey, queryFn: serverSettingsApi.get, enabled: admin }).isPending;
+  useHashScroll(!mine && !(admin && server)); // what an address points to is there once everything above it is
   return (
     <div className="grid min-w-0 gap-5" data-testid="insights-settings">
       <h2 className="text-lg font-semibold tracking-tight">Your preferences</h2>

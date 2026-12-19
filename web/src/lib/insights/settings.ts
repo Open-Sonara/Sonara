@@ -159,7 +159,7 @@ export const SERVER_GROUPS: readonly ServerGroup[] = [
   {
     id: "retention",
     title: "How long data is kept",
-    description: "What is older is deleted once a day. Sums per day and month stay, so totals don’t change.",
+    description: "For everyone on this server. What is older goes once a day, and stays gone if you keep things longer later. Totals don’t change: they’re kept as sums.",
     settings: [
       { type: "keep", key: "play_details", label: "Details of plays", hint: "Pauses, jumps and device names.", min: 30, max: 36500, forever: true, needs: ["retention"] },
       { type: "keep", key: "raw_plays", label: "Single plays", hint: "Their months are summed up first, so totals stay. Lists of plays, and which song was played at what hour, end there.", min: 400, max: 36500, forever: true, needs: ["retention"] },
@@ -167,9 +167,9 @@ export const SERVER_GROUPS: readonly ServerGroup[] = [
       { type: "keep", key: "transfers", label: "Traffic per person", hint: "Whose traffic it was, and on which device. The server’s totals per day stay.", min: 30, max: 36500, forever: true, needs: ["retention"] },
       { type: "keep", key: "report_runs", label: "Finished reports", hint: "The report itself stays; its older editions go.", min: 7, max: 36500, forever: true, needs: ["retention"] },
       { type: "keep", key: "exports", label: "Exported files", hint: "They can be made again.", min: 1, max: 90, forever: false, needs: ["retention"] },
-      { type: "keep", key: "offers", label: "Recommendations shown", hint: "Sums per month stay.", min: 30, max: 3650, forever: false, needs: ["retention"] },
+      { type: "keep", key: "offers", label: "Recommendations shown", hint: "Sums per day stay.", min: 30, max: 3650, forever: false, needs: ["retention"] },
       { type: "keep", key: "metrics", label: "Server measurements", hint: "Data sent, storage used, jobs.", min: 30, max: 36500, forever: false, needs: ["retention"] },
-      { type: "keep", key: "acquisition", label: "Finished downloads and imports", hint: "For the statistics about them.", min: 30, max: 36500, forever: false, needs: ["retention"] },
+      { type: "keep", key: "acquisition", label: "Steps of downloads", hint: "Of finished downloads and imports, for the statistics about them.", min: 30, max: 36500, forever: false, needs: ["retention"] },
     ],
   },
 ];
