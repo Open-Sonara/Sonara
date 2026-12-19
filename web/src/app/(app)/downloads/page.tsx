@@ -7,6 +7,7 @@ import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { AddDownloadDialog } from "@/components/downloads/add-download-dialog";
 import { DownloadRow } from "@/components/downloads/download-row";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { Button } from "@/components/ui/button";
@@ -46,8 +47,9 @@ function DownloadManager() {
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   useEffect(() => {
-    // /downloads?filter=approval (linked from the admin overview) opens on the approvals.
-    if (new URLSearchParams(window.location.search).get("filter") === "approval") queueMicrotask(() => setFilter("approval"));
+    // /downloads?filter=approval (linked from the admin overview) opens on the approvals; Insights links to the others.
+    const asked = FILTERS.find((f) => f.value === new URLSearchParams(window.location.search).get("filter"));
+    if (asked) queueMicrotask(() => setFilter(asked.value));
   }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -130,9 +132,12 @@ function DownloadManager() {
         title="Downloads"
         description="Music acquired from sources an administrator has authorized, added to your managed library."
         actions={
-          <Button onClick={() => setAdding(true)}>
-            <Plus aria-hidden /> Add download
-          </Button>
+          <>
+            <InsightsLink page="acquisition" size="default" />
+            <Button onClick={() => setAdding(true)}>
+              <Plus aria-hidden /> Add download
+            </Button>
+          </>
         }
       />
 

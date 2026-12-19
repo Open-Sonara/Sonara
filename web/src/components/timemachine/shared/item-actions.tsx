@@ -18,6 +18,7 @@ import type { MenuKit } from "@/components/library/menu-kit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
+import { useFocusReturn } from "@/components/ui/use-focus-return";
 import { Input } from "@/components/ui/input";
 import { playlistsApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
@@ -75,6 +76,7 @@ export function SaveDialog({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const focus = useFocusReturn();
   const [name, setName] = useState(initialName.slice(0, PLAYLIST_NAME_MAX));
   const [error, setError] = useState<string | null>(null);
   const mutation = useMutation({
@@ -92,7 +94,7 @@ export function SaveDialog({
   const description = note ?? `${tracks === 1 ? "1 track" : `${tracks.toLocaleString("en-US")} tracks`}, in this order.${leftOut > 0 ? ` ${leftOut === 1 ? "1 recording that can’t be played now is" : `${leftOut.toLocaleString("en-US")} recordings that can’t be played now are`} left out.` : ""}`;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" {...focus}>
         <form
           noValidate
           className="grid gap-4"
@@ -109,7 +111,7 @@ export function SaveDialog({
             <DialogDescription data-testid={`${testIdPrefix}-save-description`}>{description}</DialogDescription>
           </DialogHeader>
           <FormField label="Name" error={error}>
-            {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={PLAYLIST_NAME_MAX + 20} />}
+            {(control) => <Input {...control} value={name} onChange={(e) => setName(e.target.value)} maxLength={PLAYLIST_NAME_MAX + 20} />}
           </FormField>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

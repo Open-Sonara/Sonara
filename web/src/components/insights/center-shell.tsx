@@ -50,6 +50,15 @@ export function InsightsNav() {
   const { yours, server } = visibleInsightsPages(user);
   const active = activeInsightsPage(pathname)?.key;
   const all = [...yours, ...server];
+  const chips = useRef<HTMLUListElement>(null);
+  // On a phone the chips scroll; the page somebody is on is always among the ones they see.
+  useEffect(() => {
+    const list = chips.current;
+    const on = list?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!list || !on) return;
+    const [row, chip] = [list.getBoundingClientRect(), on.getBoundingClientRect()];
+    list.scrollLeft += chip.left - row.left - (row.width - chip.width) / 2;
+  }, [active]);
   if (all.length < 2) return null;
   const links = (pages: InsightsPage[]) =>
     pages.map((p) => (
@@ -59,7 +68,7 @@ export function InsightsNav() {
     ));
   return (
     <nav aria-label="Insights" className="min-w-0">
-      <ul className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:hidden">{links(all)}</ul>
+      <ul ref={chips} className="scrollbar-thin -mx-4 flex gap-1 overflow-x-auto px-4 pb-2 md:hidden">{links(all)}</ul>
       <div className="hidden gap-5 md:grid">
         <ul className="grid gap-0.5">{links(yours)}</ul>
         {server.length > 0 && (
@@ -145,13 +154,21 @@ function Content({ children }: { children: ReactNode }) {
   );
 }
 
+/** What the numbers of a page are about: not every page is about one's own listening. */
+function aboutPage(page: InsightsPage | null): string {
+  if (page?.group === "server") return "What this server stores, sends and does, counted by Sonara itself.";
+  if (page?.key === "library" || page?.key === "quality") return "What is in the library, and what you do with it.";
+  return "What you listen to and when, counted from your own history.";
+}
+
 export function InsightsCenterShell({ children }: { children: ReactNode }) {
   const user = useCurrentUser();
+  const page = activeInsightsPage(usePathname());
   if (!canUseInsights(user)) return <InsightsAccessNeeded />;
   return (
     <MethodologyProvider>
       <div className="grid min-w-0 gap-4 pt-4 md:pt-6" data-testid="insights-shell">
-        <PageHeader title="Insights" description="What you listen to and when, counted from your own history." className="pb-0" actions={<ExplainLink />} />
+        <PageHeader title="Insights" description={aboutPage(page)} className="pb-0" actions={<ExplainLink />} />
         <div className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-10">
           <InsightsNav />
           <div className="grid min-w-0 content-start gap-6">

@@ -5,6 +5,7 @@ import { BarChart3, FileDown } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
 import { toast } from "sonner";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SelectField } from "@/components/ui/fields";
@@ -284,7 +285,7 @@ export function UsagePage() {
   const days = report?.days ?? (period === "day" ? 1 : period === "week" ? 7 : 30);
   return (
     <div className="grid min-w-0 gap-6">
-      <PageIntro title="Cloud Usage" description="What Sonara stored, transferred and requested, by provider, user and device, counted by Sonara itself; estimated costs against your budget; and how each location’s limits can be enforced." />
+      <PageIntro title="Cloud Usage" description="What Sonara stored, transferred and requested, by provider, user and device, counted by Sonara itself; estimated costs against your budget; and how each location’s limits can be enforced." actions={<InsightsLink page="costs" />} />
       <StorageNotice tone="info" title="Every cost here is estimated" testId="usage-estimated-note">
         Estimated costs use your prices; Sonara can’t see your bill. Providers round, bundle and discount in ways Sonara doesn’t know about. Each figure says whether it was counted exactly, estimated (direct streaming links, costs, savings) or entered from a bill.
       </StorageNotice>
