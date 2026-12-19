@@ -30,12 +30,12 @@ import { AllowDialog, ContentDialog, TurnOffDialog } from "./extension-dialogs";
 const LINK = "rounded-sm font-medium text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** Where one finds it once it can be used. */
-function whereItIs({ kind, personal }: InsightsExtension): string | null {
+function whereItIs({ kind, personal, computed_at: answered }: InsightsExtension): string | null {
   switch (kind) {
     case "metric":
       return `In a widget: “A question” about “${personal ? "Numbers from modules" : "Numbers about the server from modules"}”.`;
     case "dimension":
-      return "In a widget: “A question” about “Listening by labels from modules” or “Library by labels from modules”.";
+      return answered ? "In a widget: “A question” about “Listening by labels from modules” or “Library by labels from modules”." : "No labels yet. Sonara asks the module about the library’s tracks in the background.";
     case "widget":
     case "report":
       return "In dashboards and reports: “Add a widget”, “From a module”.";
@@ -210,7 +210,7 @@ function Row({ extension: e }: { extension: InsightsExtension }) {
           )}
         </div>
       </div>
-      <ul className="grid gap-1 text-sm text-pretty text-muted-foreground">
+      <ul className="grid gap-1 text-sm text-pretty text-muted-foreground empty:hidden">
         {mine && <li>{has(e)}</li>}
         {!e.personal && <li>{e.kind === "dimension" ? "About the library’s tracks, not about you." : "About this server, not about you."}</li>}
         {where && <li>{where}</li>}
