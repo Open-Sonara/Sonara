@@ -272,8 +272,9 @@ SECTIONS: dict[str, str] = {
     "preference_changes": "When you liked, rated, hid something or changed a playlist.",
     "recommendations": "What Sonara recommended to you, where, and whether it was on a screen.",
     "recommendation_days": "What became of older recommendations, as sums per day.",
-    "summarized_listening": "Months whose single plays were summarized: per song and month, per day, per hour, and the sessions. "
-                            "Empty when nothing was.",
+    "summarized_listening": "Months whose single plays were summarized: per song and month (by_day: what it counted on each day of the month; "
+                            "t in it: plays, heard to the end, ended before, skipped), per day, per hour, and the sessions. A count "
+                            "that isn't there is 0. Empty when nothing was summarized.",
     "imported_play_counts": "Play counts from other apps that came without single plays.",
     "insights": "What you made in Insights: dashboards, reports with their results, saved filters, cards and how they look, shares and "
                 "links (never their addresses), your public page, achievements, files and what the checks of your data found.",
@@ -367,7 +368,8 @@ def rows(db: Session, user_id: uuid.UUID, held: Held, *, limited: bool = False) 
             out = {
                 name: _without_secrets(value) if name in stored else _plain(value)
                 for name, value in row.items()
-                if value is not None
+                # sums of a long history are many: a count that isn't there is 0 (the readme says so)
+                if value is not None and (held.only != "sealed" or value != 0 or name == "hour")
             }
             if songs and row["track_id"] in tracks:
                 track = tracks[row["track_id"]]
@@ -406,8 +408,8 @@ def stream(db: Session, user_id: uuid.UUID) -> Iterator[str]:
 def readme() -> dict[str, Any]:
     """The entry that explains the file, in the file itself."""
     return {
-        "about": "Everything this Sonara server keeps about you, in one JSON document. Times are UTC, durations milliseconds (names "
-                 "ending in _ms) and ids Sonara's own. Songs are named, so the file makes sense without the server.",
+        "about": "Everything this Sonara server keeps about you, in one JSON document. Times say how far they are from "
+                 "UTC, durations are milliseconds (names ending in _ms) and ids Sonara's own. Songs are named, so the file makes sense without the server.",
         "sections": SECTIONS,
         "not_in_here": list(LEFT_OUT),
         "keep_it_safe": "The file is as private as the account. Sonara can't take it back after you downloaded it, also when you delete "

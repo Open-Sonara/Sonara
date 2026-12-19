@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, literal, select
+from sqlalchemy import insert, literal, select, text
 from sqlalchemy.orm import Session
 
 from sonara.models import RecommendationHide, Track, User, UserTrackStatistics
@@ -284,6 +284,8 @@ def test_many_tracks(db: Session) -> None:
             ),
         )
     )
+    # as autovacuum does soon after: planned without it, one of the questions takes minutes at times
+    db.execute(text("ANALYZE tracks, track_artists, user_track_statistics"))
     db.commit()
     with lib.questions(db) as asked:
         found = _own(db, ana)

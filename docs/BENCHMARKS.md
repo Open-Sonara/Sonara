@@ -237,6 +237,19 @@ The targets were 400 ms for an overview, 500 ms for a ranking and 1 s for a heat
 
 Plays recorded from 1.15 on also say on which device and from what they were played, in which quality, over which network and which parts were heard. With all native plays saying so (`--described`, three devices), counting everything took 25.4 s, the overview numbers of a lifetime 255 ms (403), by device 63 ms (64), and the statistics overview of all time 765 ms (903). The summaries of those 1 000 000 plays take 273 MB with their indexes (months 181, hours 58, sessions 32, days 2), the plays themselves 685 MB.
 
+**Summarized plays.** With a limit for single plays, old months are added up for good. One person's 200 000 events (18 December 2026, other test runs on the same machine): summarizing the 131 months older than 400 days took 59.5 s, half a second a month, each in a transaction of its own. `--summarized` then reads from sums what it read from plays before, and takes as long:
+
+| Measured, 200 000 events | From plays | 131 of 143 months summarized |
+|---|---:|---:|
+| Overview numbers of a lifetime | 203 ms (519) | 224 ms (393) |
+| Overview, all time | 844 ms (1032) | 691 ms (862) |
+| Ranking, artists, all time | 178 ms (451) | 268 ms (470) |
+| Hours and weekdays, all time, one genre | 162 ms (476) | 262 ms (522) |
+| One artist, all time | 576 ms (619) | 452 ms (691) |
+| Last year beside three other years, nine sections | 1920 ms (2211) | 2148 ms (2453) |
+
+It doesn't save space: the sums are there anyway, and what each song counted on each day is added to them (488 MB at the end of this run, right after the writing, beside 138 MB of plays before). The limit is for servers that shouldn't keep single plays.
+
 Reproduce (from `server/`, with an empty database you can throw away; a run with `--part pages` also works in a checkout of an older version, with this folder copied there):
 
 ```bash
