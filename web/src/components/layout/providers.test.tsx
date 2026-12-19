@@ -19,8 +19,8 @@ describe("the providers around every page", () => {
     for (const id of PARTS) expect(screen.getByTestId(id)).toBeInTheDocument();
   });
 
-  it("leaves all of them out on the page for guests of a Blend", () => {
-    pathname = "/blend-guest";
+  it.each(["/blend-guest", "/shared"])("leaves all of them out on %s, for people without an account", (path) => {
+    pathname = path;
     render(<Providers>page</Providers>);
     expect(screen.getByText("page")).toBeInTheDocument();
     for (const id of PARTS) expect(screen.queryByTestId(id)).toBeNull();

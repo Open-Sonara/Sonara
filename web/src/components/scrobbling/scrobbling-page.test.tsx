@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
   settings: vi.fn(),
   saveSettings: vi.fn(),
 }));
+const migration = vi.hoisted(() => ({ sources: vi.fn() }));
 
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
@@ -38,6 +39,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: auth.permissions }) }));
 vi.mock("@/lib/auth/use-demo", () => ({ useGuestDemo: () => (auth.demo ? { guest: true } : null) }));
 vi.mock("sonner", () => ({ toast: toasts }));
+vi.mock("@/lib/migration/api", async (original) => ({ ...(await original<typeof import("@/lib/migration/api")>()), migrationApi: migration }));
 vi.mock("@/lib/scrobbling/scrobbling", async (original) => ({ ...(await original<typeof import("@/lib/scrobbling/scrobbling")>()), scrobblingApi: api }));
 
 function account(over: Partial<ScrobbleAccount> = {}): ScrobbleAccount {
@@ -99,6 +101,7 @@ beforeEach(() => {
   nav.query = "";
   api.get.mockResolvedValue(overview());
   api.settings.mockResolvedValue(SERVER);
+  migration.sources.mockResolvedValue({ items: [] });
 });
 
 describe("ScrobblingPage", () => {
@@ -109,6 +112,30 @@ describe("ScrobblingPage", () => {
     // the server's settings are for administrators, who alone may read them
     expect(screen.queryByTestId("scrobbling-server")).toBeNull();
     expect(api.settings).not.toHaveBeenCalled();
+  });
+
+  it("says how plays come from these services, to people who may use Migration", async () => {
+    auth.permissions = ["library.stream", "migration.use"];
+    migration.sources.mockResolvedValue({
+      items: [
+        { id: "s1", adapter: "listenbrainz", name: "ana at ListenBrainz", state: "active", last_error: null },
+        { id: "s2", adapter: "lastfm", name: "Old account", state: "disconnected", last_error: null },
+        { id: "s3", adapter: "navidrome", name: "Navidrome", state: "active", last_error: null },
+      ],
+    });
+    renderPage();
+    const list = await screen.findByRole("list", { name: "Services Sonara reads plays from" });
+    expect(within(list).getAllByRole("link")).toHaveLength(1);
+    expect(within(list).getByRole("link", { name: /ana at ListenBrainz/ })).toHaveAttribute("href", "/migration/sources/s1");
+    expect(screen.getByRole("link", { name: "Connect a source" })).toHaveAttribute("href", "/migration/new");
+    expect(within(screen.getByTestId("scrobble-incoming")).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/settings/privacy#history-import");
+  });
+
+  it("doesn't offer what somebody without Migration can't open", async () => {
+    renderPage();
+    await screen.findByText("No account connected. Nothing you play is sent anywhere.");
+    expect(screen.queryByTestId("scrobble-incoming")).toBeNull();
+    expect(migration.sources).not.toHaveBeenCalled();
   });
 
   it("connects ListenBrainz with a token, and shows the service's answer at the field", async () => {

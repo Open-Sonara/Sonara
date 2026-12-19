@@ -255,6 +255,7 @@ def charts(
         db, user, include_imported=include_imported, delay_days=delay_days, now=page.as_of
     )
     blocks: dict[str, dict[str, Any]] = {}
+    times: dict[str, str] = {}
     until = time.monotonic() + BUDGET_S
     for widget in page.widgets:
         if widget.type == "text":
@@ -272,7 +273,12 @@ def charts(
             continue
         made = _chart(asked, ctx, widget, page.frame)
         if made is not None:
-            blocks[widget.id] = {"title": widgets.title_of(widget), "text": None, "chart": made}
+            chart, times[widget.id] = made
+            blocks[widget.id] = {"title": widgets.title_of(widget), "text": None, "chart": chart}
+    # The report's time is all of them together. When they are about different days, each chart says its own.
+    if len(set(times.values())) > 1:
+        for key, words in times.items():
+            blocks[key]["chart"]["subtitle"] = blocks[key]["chart"]["subtitle"] or words
     sections = []
     for section in page.sections:
         shown = [blocks[i] for i in section["widgets"] if i in blocks]
@@ -313,7 +319,8 @@ def _refused(ctx: outside.OutsideContext, query: InsightsQuery) -> str | None:
     return None
 
 
-def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> dict[str, Any] | None:
+def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> tuple[dict[str, Any], str] | None:
+    """The chart, and the days it is about in words."""
     from sonara.services.insights.render import results
 
     answer = widget_answers.answer(ctx, widget, frame)
@@ -332,4 +339,5 @@ def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> dict[str
             asked.leave(widget, "not_drawn")
             return None
     asked.counts(result)
-    return spec.model_copy(update={"pictures": ()}).model_dump(mode="json")
+    days = [date.fromisoformat(result["period"][k]) for k in ("from", "to")]
+    return spec.model_copy(update={"pictures": ()}).model_dump(mode="json"), period_text(days[0], days[1])

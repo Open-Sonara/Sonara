@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { ThemeMode } from "@/lib/api/types";
 import { setAppearance } from "@/lib/theme/apply";
 import { DEFAULT_ACCENT, isHexColor } from "@/lib/theme/color";
-import { ACCENT_STORAGE_KEY, THEME_STORAGE_KEY } from "@/lib/theme/theme-script";
+import { ACCENT_STORAGE_KEY, DEVICE_THEME_PAGE, THEME_STORAGE_KEY } from "@/lib/theme/theme-script";
 import { safeStorage } from "@/lib/utils/safe-storage";
 
 type ResolvedTheme = "dark" | "light";
@@ -23,7 +23,8 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readStoredTheme(): ThemeMode {
   const stored = safeStorage.getItem(THEME_STORAGE_KEY);
-  return stored === "light" || stored === "system" || stored === "dark" ? stored : "dark";
+  if (stored === "light" || stored === "system" || stored === "dark") return stored;
+  return window.location.pathname === DEVICE_THEME_PAGE ? "system" : "dark";
 }
 
 function readStoredAccent(): string | null {
