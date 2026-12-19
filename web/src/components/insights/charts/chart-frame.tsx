@@ -202,7 +202,7 @@ export function ChartFrame({ type, data, title, description, state, summary, leg
       data-testid={testId}
     >
       <div className="flex min-w-0 flex-wrap items-start gap-2">
-        <div className="grid min-w-0 flex-1 basis-28 gap-0.5">
+        <div className="grid min-w-0 flex-[1_1_9rem] gap-0.5">
           <Heading id={ids.title} className="text-sm font-semibold break-words">
             {title}
           </Heading>

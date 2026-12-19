@@ -351,7 +351,7 @@ def test_what_anybody_plays_is_rounded_numbers_without_lists(
     lib.played(db, home.users["kid"], {"k": (home.library["Alpha 1"], 1, utcnow())})
     monkeypatch.setattr(utilization, "FEWEST", 10)  # the library has 12 tracks
     server = _ok(home.admin.get(f"{LIBRARY}/utilization/server"))
-    assert server["enough"] and server["people"] == 3 and "5 %" in server["rounding"]
+    assert server["enough"] and server["people"] == 3 and "5%" in server["rounding"]
     figures = _figures(server)
     assert figures["played"]["value"] == 5 and figures["never_played"]["value"] == 7  # exactly 4 and 8
     assert figures["played"]["basis"] == "estimated"

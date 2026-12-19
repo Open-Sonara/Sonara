@@ -192,9 +192,9 @@ _CLOCK = "Plays with a time of day; some imports only have the day."
 define(
     Definition("starts", "Starts", "count", "Every time a track began to play, however short."),
     Definition("plays", "Plays", "count",
-               "Starts that were heard for at least {play_min_seconds} seconds or {play_min_percent} % of the track, "
+               "Starts that were heard for at least {play_min_seconds} seconds or {play_min_percent}% of the track, "
                "whichever is less. The server's administrator can change both; a change counts for new plays only."),
-    Definition("completed", "Completed plays", "count", "Plays that were heard to at least {complete_percent} % of the track.",
+    Definition("completed", "Completed plays", "count", "Plays that were heard to at least {complete_percent}% of the track.",
                _OUTCOME),
     Definition("partial", "Partly heard", "count", "Plays with a known end that weren't completed.", _OUTCOME),
     Definition("skips", "Skips", "count",

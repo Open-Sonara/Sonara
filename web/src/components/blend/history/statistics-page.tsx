@@ -24,6 +24,7 @@ import type { BlendDetail } from "@/lib/blend/types";
 import { formatListening } from "@/lib/stats/stats";
 import { formatDateTime } from "@/lib/utils/format";
 import { Loading, QueryProblem, Section } from "../insights/states";
+import { GroupStatistics } from "./group-statistics";
 
 const n = (value: number) => value.toLocaleString("en-US");
 
@@ -127,6 +128,7 @@ function Statistics({ blend, data, stale }: { blend: BlendDetail; data: BlendSta
         </div>
       )}
       {(data.people.length > 0 || data.others) && <PeopleTable data={data} />}
+      {data.group && <GroupStatistics group={data.group} />}
       {data.modules && data.modules.length > 0 && <ModuleCards modules={data.modules} />}
       <p className="text-xs text-muted-foreground">{data.note}</p>
     </div>
@@ -154,7 +156,7 @@ function PeopleTable({ data }: { data: BlendStatistics }) {
   const known = (v: number | null | undefined, text: (x: number) => string) => (v === null || v === undefined ? <span className="text-muted-foreground">Not shared</span> : text(v));
   return (
     <Section id="statistics-people" title="Each person" description="Only people who show their numbers are named. The others are added up." testId="statistics-people">
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" role="region" aria-label="Each person’s numbers" tabIndex={0}>
         <table className="w-full min-w-[36rem] text-sm">
           <caption className="sr-only">Each person’s numbers</caption>
           <thead>

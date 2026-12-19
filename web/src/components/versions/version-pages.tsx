@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { YourListeningLink } from "@/components/insights/w2/your-listening-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { TrackList } from "@/components/library/track-list";
 import { GenrePicker } from "@/components/metadata/genre-picker";
@@ -104,6 +105,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
             <Button variant="outline" onClick={() => openMetadata({ kind: "identifiers", trackId: t.id, title: t.title })}>
               <Fingerprint aria-hidden /> Identifiers
             </Button>
+            <YourListeningLink kind="track" id={t.id} />
             {canImport && !t.segment && (
               <Button variant="outline" disabled={split.isPending} onClick={() => split.mutate(t.id)}>
                 <Scissors aria-hidden /> Split into tracks…
