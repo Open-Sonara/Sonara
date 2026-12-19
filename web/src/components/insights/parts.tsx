@@ -192,6 +192,9 @@ export function AnswerNotes({ result, except = [] }: { result: InsightsResult; e
   );
 }
 
+/** Beside a list of recordings that is shorter than its number (`InsightsItems.summarized`). */
+export const OLDER_SUMMARIZED = "Older plays were summarized, so what was played then isn’t in this list.";
+
 /**
  * What became of a number since the earlier period: "12 % more", "3 fewer", "New". Nothing while the question doesn't
  * compare. `write` puts the difference into words (a percentage needs enough plays in both periods).

@@ -76,8 +76,8 @@ describe("the history", () => {
     expect(rows()[0]).toHaveTextContent("12:56 AMGlass 18.1TessellateLaptop");
     expect(listening.history.mock.calls[0].slice(0, 3)).toEqual([{ period: { preset: "last_30" }, filters: null }, "", null]);
     expect(screen.getByRole("link", { name: "What is known about your plays" })).toHaveAttribute("href", "/insights/settings/data");
-    // deleting a selection isn't built yet
-    expect(screen.queryByRole("link", { name: "Delete part of your history" })).toBeNull();
+    const { from, to } = answer("history").period;
+    expect(screen.getByRole("link", { name: "Delete part of your history" })).toHaveAttribute("href", `/settings/privacy?from=${from}&to=${to}#choose-plays`); // the days of this page
     await expectAccessible(container);
   });
 

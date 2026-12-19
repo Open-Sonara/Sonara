@@ -117,6 +117,7 @@ describe("the filter dialog", () => {
     expect(screen.getByRole("option", { name: "MP3" })).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Leave out opus" }));
+    expect(document.body).not.toHaveFocus(); // the button that was used is gone
     expect(screen.getByTestId("filter-sentence")).toHaveTextContent("Codec is MP3.");
     await userEvent.click(screen.getByTestId("filter-apply"));
     expect(apply).toHaveBeenCalledWith({ field: "codec", op: "eq", value: "mp3" });

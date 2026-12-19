@@ -106,8 +106,9 @@ export function ResultChart({ type, result, options, weekStarts, rangeUnit, href
     );
   }
   const data = made?.ok ? made.data : null;
-  const before = result?.rows.length === 0 ? result.warnings?.find((w) => w.code === "before_history")?.message : undefined;
-  const props = { ...given, state: given.state ?? stateOf(result, data), emptyText: given.emptyText ?? before };
+  // Why there is nothing, where the answer knows: it was before their first play, or the plays are only kept as sums.
+  const nothing = result?.warnings?.find((w) => (w.code === "before_history" && result.rows.length === 0) || w.code === "summarized")?.message;
+  const props = { ...given, state: given.state ?? stateOf(result, data), emptyText: given.emptyText ?? nothing };
   switch (type) {
     case "stat":
       return <Stats {...props} data={data} />;

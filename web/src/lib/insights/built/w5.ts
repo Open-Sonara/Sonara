@@ -10,5 +10,5 @@ export const BUILT = {
   /** `/insights/shared`: your shares and links, linked from pages, not in the section list. */
   shared: true,
   /** How long data is kept, deleting and exporting it (a part of the settings). */
-  retention: false,
+  retention: true,
 };

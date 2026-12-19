@@ -29,11 +29,10 @@ import { formatCount } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { ResultChart } from "../charts";
 import { NotHere } from "../offline/answers-from";
+import { OLDER_SUMMARIZED } from "../parts";
 import { PlaylistButton } from "../playlist-dialog";
 
 const PAGE = 50;
-/** Where older plays don't say any more what is asked of them. */
-const SUMMARIZED = "Only newer plays are in this: of older ones only sums are kept, which don’t say this.";
 /** The most tracks one request gives by id. */
 const PLAYED = 200;
 
@@ -116,7 +115,7 @@ function Recordings({ dataset, filters, period, name, plays }: { dataset: Datase
   if (found.isError) return <ErrorState error={found.error} title="Couldn’t load the recordings" onRetry={() => void found.refetch()} />;
   const { items, total, hidden, summarized, next_offset: next } = found.data;
   if (items.length === 0 && offset === 0)
-    return <EmptyState title="No recordings behind this" description={summarized ? SUMMARIZED : hidden > 0 ? `${formatCount(hidden)} can’t be shown to your account.` : "Nothing in these days matches."} />;
+    return <EmptyState title="No recordings behind this" description={hidden > 0 ? `${formatCount(hidden)} can’t be shown to your account.` : summarized ? "The plays of these days were summarized, and this isn’t known for them any more." : "Nothing in these days matches."} />;
   const play = async (from?: InsightsItem) => {
     const ids = items.slice(from ? items.indexOf(from) : 0).flatMap((i) => i.track_id ?? []);
     try {
@@ -148,7 +147,7 @@ function Recordings({ dataset, filters, period, name, plays }: { dataset: Datase
         {items.length === 0 ? "Nothing more." : `${formatCount(offset + 1)} to ${formatCount(offset + items.length)}${total !== null ? ` of ${formatCount(total)} recordings` : ""}`}
         {hidden > 0 && ` (${formatCount(hidden)} more can’t be shown to your account)`}
       </p>
-      {summarized && <p className="text-xs text-pretty text-muted-foreground">{SUMMARIZED}</p>}
+      {summarized && <p className="text-xs text-pretty text-muted-foreground">{OLDER_SUMMARIZED}</p>}
       <ul className={cn("grid gap-0.5", found.isPlaceholderData && "opacity-60")} data-testid="behind-recordings">
         {items.map((item) => {
           const title = item.title ?? "Unknown title";

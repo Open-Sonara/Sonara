@@ -7,7 +7,8 @@ import { deleteUserAccount, findAlbum, login, unique } from "./helpers";
  * Phase 43 (Sonara Insights), cards and sharing: a card is made, downloaded, kept and deleted; a link opens for somebody
  * without an account on a page of its own, whose address loses the token at once and never sends it, and opens nothing once
  * it's stopped; what is shared with a person here is there for them until it's taken back; the public profile is looked at
- * before it's saved, and a private one closes its links; the explanations can be searched. Every test makes people of its own
+ * before it's saved, and a private one closes its links; the explanations can be searched; plays are chosen and deleted, with
+ * a new look at what goes when more came in meanwhile, and the analytics without the history. Every test makes people of its own
  * and deletes them at the end, and everything they made with them. Links are turned on for the server while a test needs
  * them, then put back.
  */
@@ -340,6 +341,53 @@ test.describe("Insights: cards and sharing", () => {
         await fits(p);
       }),
     );
+  });
+
+  test("chosen plays are deleted after a look at what goes, and the analytics without the history", async ({ page, browser, baseURL }) => {
+    test.setTimeout(300_000); // deleting an account may wait for a backup
+    await login(page);
+    await withPeople(page, browser, baseURL, [{ name: "Robin", listened: true }], async ([robin]) => {
+      const me = robin.page;
+      const history = async () => ((await (await me.request.get("/api/v1/me/history/preview")).json()) as { events: number }).events;
+      const top = (await (await me.request.get("/api/v1/me/history?limit=100")).json()) as { items: { track: { id: string; title: string; duration_ms: number } | null }[] };
+      const counts = new Map<string, number>();
+      for (const { track } of top.items) if (track) counts.set(track.id, (counts.get(track.id) ?? 0) + 1);
+      const song = top.items.find(({ track }) => track && counts.get(track.id) === 8)!.track!;
+
+      await me.setViewportSize({ width: 360, height: 800 });
+      await me.goto(`/settings/privacy?track=${song.id}#choose-plays`);
+      const choose = me.getByRole("region", { name: "Choose plays to delete" });
+      await expect(choose.getByRole("list", { name: "Songs: chosen" })).toContainText(song.title);
+      await expect(choose.getByTestId("deletion-preview")).toContainText("8 plays would go");
+      await expect(choose.getByTestId("what-stays")).toBeVisible();
+      await fits(me);
+      await axe(me);
+
+      // One more came in since the number was shown: nothing goes before the new number was seen.
+      const event = { client_event_id: randomUUID(), track_id: song.id, started_at: new Date(Date.now() - 2 * DAY).toISOString(), played_ms: song.duration_ms, final: true };
+      await choose.getByTestId("delete-chosen").click();
+      await expect(me.getByRole("alertdialog", { name: "Delete 8 plays?" })).toContainText("This can’t be undone.");
+      expect((await me.request.post("/api/v1/playback/events/batch", { data: { events: [event] }, headers: await headersFor(me) })).ok()).toBeTruthy();
+      await me.getByRole("button", { name: "Delete 8 plays" }).click();
+      const again = me.getByRole("alertdialog", { name: "Delete 9 plays?" });
+      await expect(again.getByRole("alert")).toContainText("There are more plays now than you were shown.");
+      expect(await history()).toBe(25);
+      await axe(me, "[role=alertdialog]");
+      await again.getByRole("button", { name: "Delete 9 plays" }).click();
+      await expect(choose.getByTestId("deletion-outcome")).toContainText("9 plays deleted.");
+      await expect(choose.getByTestId("deletion-outcome")).toBeFocused();
+      expect(await history()).toBe(16);
+
+      // What was counted from the plays goes, the plays stay.
+      await me.getByTestId("delete-analytics").click();
+      const analytics = me.getByRole("alertdialog", { name: "Delete all your analytics?" });
+      await expect(analytics.getByTestId("what-stays")).toBeVisible();
+      await axe(me, "[role=alertdialog]");
+      await analytics.getByRole("button", { name: "Delete all my analytics" }).click();
+      await expect(analytics).toBeHidden();
+      await expect(me.getByTestId("delete-analytics")).toBeFocused();
+      expect(await history()).toBe(16);
+    });
   });
 
   test("the explanations can be searched, and scrobbling says how plays come back from other services", async ({ page }) => {

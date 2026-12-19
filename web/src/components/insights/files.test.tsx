@@ -121,6 +121,15 @@ describe("What is behind a number", () => {
     expect(screen.getByRole("status")).toHaveFocus();
     await expectAccessible(screen.getByRole("dialog"));
   });
+  it("says that older plays were summarized, beside what is listed and instead of “nothing matches”", async () => {
+    api.items.mockResolvedValue({ items: [item("1")], total: 1, hidden: 0, summarized: true, next_offset: null });
+    const { unmount } = renderWithQueries(<BehindSheet behind={{ title: "FLAC", question: QUERY, drill: null }} onClose={vi.fn()} />);
+    expect(await screen.findByText("Older plays were summarized, so what was played then isn’t in this list.")).toBeInTheDocument();
+    unmount();
+    api.items.mockResolvedValue({ items: [], total: 0, hidden: 0, summarized: true, next_offset: null });
+    renderWithQueries(<BehindSheet behind={{ title: "FLAC", question: QUERY, drill: null }} onClose={vi.fn()} />);
+    expect(await screen.findByText("The plays of these days were summarized, and this isn’t known for them any more.")).toBeInTheDocument();
+  });
   it("says beside a recording what there is, one or many", () => {
     const metric = (key: string, label: string, unit = "count") => ({ ...SONGS.metrics[0], key, label, unit });
     const metrics = [metric("plays", "Plays"), metric("listened_ms", "Listening time", "ms"), metric("completed", "Completed plays"), metric("skips", "Skips"), metric("starts", "Starts")];

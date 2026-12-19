@@ -20,7 +20,7 @@ import { useInsightsQuery } from "@/lib/insights/use-insights";
 import { type DetailsHome, type DetailSet, detailSet, type DetailSetId, metricsFor, splitsOf, thingOf, TIME, timeStep } from "@/lib/insights/w3/details";
 import { filterSource } from "@/lib/insights/w3/hooks";
 import { formatCount } from "@/lib/stats/stats";
-import { AnswerBody, AnswerNotes, Note } from "../parts";
+import { AnswerBody, AnswerNotes, Note, OLDER_SUMMARIZED } from "../parts";
 import { FilterChips, InsightsToolbar } from "../toolbar";
 import { useInsightsView } from "../use-view";
 import { BackLink, Chart, KeyNumbers, numbersOf, Part, Quiet, TextLink } from "./parts";
@@ -190,7 +190,12 @@ function Behind({ set, filter, view, labels }: { set: DetailSet & { id: DetailSe
   return (
     <Part title="Tracks" testId="details-tracks">
       <TrackPages<InsightsItems> source={source} label={named.length === 1 ? named[0] : set.label} contextId={`details:${set.id}`} empty="There are none.">
-        {({ more }) => more.hidden > 0 && <Note>{formatCount(more.hidden)} more aren’t shown, because your account may not see them.</Note>}
+        {({ more }) => (
+          <>
+            {more.hidden > 0 && <Note>{formatCount(more.hidden)} more aren’t shown, because your account may not see them.</Note>}
+            {more.summarized && <Note>{OLDER_SUMMARIZED}</Note>}
+          </>
+        )}
       </TrackPages>
     </Part>
   );
