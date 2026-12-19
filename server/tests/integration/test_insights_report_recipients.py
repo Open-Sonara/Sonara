@@ -279,6 +279,33 @@ def test_periods_with_a_name_are_days_for_others(db: Session, ben: User, dispatc
         assert hidden not in shown
 
 
+@pytest.mark.parametrize(
+    ("schedule", "says"),
+    [
+        ({"mode": "monthly", "time": "06:00", "day_of_month": 1}, "Every month"),
+        ({"mode": "weekly", "time": "23:30", "days": ["mon"]}, "Every week"),
+        ({"mode": "weekly", "time": "23:30", "days": ["mon", "thu"]}, "Several times a week"),
+        ({"mode": "cron", "cron": "15 4 * * *"}, "On a schedule"),
+        (None, None),
+    ],
+)
+def test_others_read_how_often_it_comes_and_no_hour(
+    db: Session, ben: User, schedule: dict[str, Any] | None, says: str | None
+) -> None:
+    owner = h.make_user(db, "ana")
+    ctx = context(db, owner, now=NOW)
+    if schedule is not None:
+        schedule = {**schedule, "timezone": "Asia/Kathmandu"}
+    row = reports.create(
+        ctx, name="Mine", config={"widgets": [stat()], "period": {"preset": "last_month"}}, schedule=schedule
+    )
+    reports.add_recipient(ctx, row.id, ben.id)
+    db.flush()
+    assert [r["schedule_text"] for r in reports.received(db, ben)] == [says]
+    if schedule is not None:
+        assert "Asia/Kathmandu" in reports.summary(db, row)["schedule_text"]
+
+
 def test_an_owner_who_stops_closes_it(db: Session, ben: User, dispatched: Dispatched) -> None:
     """Like a share: nobody reads a report whose owner turned Insights off or whose account is."""
     w = world(db)

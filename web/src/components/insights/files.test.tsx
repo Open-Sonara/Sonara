@@ -69,6 +69,16 @@ describe("Saving as a file", () => {
     await userEvent.click(screen.getByTestId("export-make"));
     await waitFor(() => expect(exportsApi.create).toHaveBeenCalledWith(expect.objectContaining({ names: true })));
   });
+  it("offers no module's format for an answer about other people", async () => {
+    exportsApi.formats.mockResolvedValue({ items: [{ module_id: "org.example.sheets", module_name: "Sheets", key: "ods", label: "Spreadsheet", description: null, file: null, media_type: null, allowed: true }] });
+    const about = (entity: string) => insightsResult({ columns: [dimensionColumn("who", "Who", { entity })] });
+    const { unmount } = renderWithQueries(<ExportDialog ask={{ kind: "query", query: QUERY }} result={about("listener_device")} name="Devices" onClose={vi.fn()} />);
+    expect(await screen.findByRole("radio", { name: "Spreadsheet" })).toBeDisabled();
+    expect(screen.getByText(/so a module doesn’t get it/)).toBeInTheDocument();
+    unmount();
+    renderWithQueries(<ExportDialog ask={{ kind: "query", query: QUERY }} result={about("artist")} name="Artists" onClose={vi.fn()} />);
+    expect(await screen.findByRole("radio", { name: "Spreadsheet" })).toBeEnabled();
+  });
   it("says why not, and stays", async () => {
     exportsApi.create.mockRejectedValue(refusal(409, "conflict", { limit: 3 }, "Three files are being made already."));
     renderWithQueries(<ExportDialog ask={{ kind: "history" }} name="History" onClose={vi.fn()} />);

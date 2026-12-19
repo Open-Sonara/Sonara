@@ -510,7 +510,7 @@ def received(db: Session, user: User) -> list[dict[str, Any]]:
             run = None
         found.append({"id": report.id, "name": report.name, "description": report.description, "owner": owner,
                       "scope": report.scope, "status": entry.status, "added_at": entry.added_at,
-                      "schedule_text": report_schedule.describe(db, report) if report.enabled else None,
+                      "schedule_text": report_schedule.how_often(report) if report.enabled else None,
                       "last_run": run_summary(run, user.id)})  # fmt: skip
     return found
 

@@ -120,6 +120,20 @@ def describe(db: Session, report: InsightsReport) -> str | None:
     return flow_schedule.describe(config) if config is not None else None
 
 
+_OFTEN = {"daily": "Every day", "weekly": "Every week", "monthly": "Every month", "quarterly": "Every quarter",
+          "yearly": "Every year"}  # fmt: skip
+
+
+def how_often(report: InsightsReport) -> str | None:
+    """What others read of the schedule: never the hour and the time zone, which say where the owner lives."""
+    if report.schedule is None:
+        return None
+    mode = str(report.schedule.get("mode"))
+    if mode == "weekly" and len(report.schedule.get("days") or ()) > 1:
+        return "Several times a week"
+    return _OFTEN.get(mode, "On a schedule")
+
+
 def next_at(db: Session, report: InsightsReport, after: datetime) -> datetime | None:
     """When it runs next (None: not by itself)."""
     config = effective(db, report.user_id, report.schedule)

@@ -57,8 +57,8 @@ export function formatsFor(ask: Ask, chart: boolean): Exclude<ExportFormat, "mod
   return ["csv", ...(one && chart ? (["png", "svg"] as const) : []), "pdf", "json", "jsonl"];
 }
 
-/** Whether an answer is about other people of this server. */
-const aboutPeople = (result: InsightsResult | undefined) => Boolean(result?.columns.some((c) => c.entity === "account"));
+/** Whether an answer is about other people of this server: by person, or by whose device. */
+const aboutPeople = (result: InsightsResult | undefined) => Boolean(result?.columns.some((c) => c.entity === "account" || c.entity === "listener_device"));
 
 export function isWorking(file: Pick<ExportFile, "status">): boolean {
   return file.status === "queued" || file.status === "running";
@@ -147,7 +147,7 @@ export function ExportDialog({
                   <Choice key={f} id={`${id}-${f}`} value={f} label={FORMAT_LABELS[f]} text={ask.kind === "history" ? PLAYS[f as keyof typeof PLAYS] : WHAT[f]} />
                 ))}
                 {offered.map((m) => (
-                  <Choice key={moduleKey(m)} id={`${id}-${moduleKey(m)}`} value={moduleKey(m)} label={m.label} text={m.allowed ? `${m.description ?? ""} Made by ${m.module_name}, which gets this table.`.trim() : `Turn it on under “What modules add” first (${m.module_name}).`} disabled={!m.allowed} />
+                  <Choice key={moduleKey(m)} id={`${id}-${moduleKey(m)}`} value={moduleKey(m)} label={m.label} text={people ? "This is about other people on this server, so a module doesn’t get it." : m.allowed ? `${m.description ?? ""} Made by ${m.module_name}, which gets this table.`.trim() : `Turn it on under “What modules add” first (${m.module_name}).`} disabled={!m.allowed || people} />
                 ))}
               </RadioGroup>
             </fieldset>
