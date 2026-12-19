@@ -115,6 +115,11 @@ def why_not(db: Session, user: User) -> str | None:
     return None
 
 
+def takes_part(db: Session, user: User) -> bool:
+    """Whether the person uses Insights now. What others of this server got from them can be read only as long."""
+    return user.is_active and user.has_permission(registry.USE) and preferences.get(db, user).enabled
+
+
 def refuse(reason: str) -> NoReturn:
     """Say why nothing can be made public (:func:`why_not`), to the person themselves."""
     raise Forbidden(NOTHING[reason], details={"reason": f"public_{reason}"})

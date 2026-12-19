@@ -105,15 +105,17 @@ def numbers_of(run: InsightsReportRun, viewer: User | None) -> dict[str, dict[st
 def run_values(db: Session, run_id: uuid.UUID, viewer: User | None) -> dict[str, Any] | None:
     """The ``report`` entity (its keys: ``services/flow/entities.py``)."""
     from sonara.core.timeutil import utc_iso
+    from sonara.services.insights import reports
 
     run = _readable(db, run_id, viewer)
     if run is None:
         return None
     numbers = numbers_of(run, viewer) if run.status == "ready" else {}
-    period = run.period or {}
+    reader_id = viewer.id if viewer is not None else None
+    period, warnings = reports.period_of(run, reader_id), reports.warnings_of(run, reader_id)
     return {
         **numbers, "widgets": numbers, "id": str(run.id), "report_id": str(run.report_id) if run.report_id else None,
-        "title": run.title, "scope": run.scope, "status": run.status, "warnings": len(run.warnings or []),
+        "title": run.title, "scope": run.scope, "status": run.status, "warnings": len(warnings),
         "from": period.get("from"), "to": period.get("to"), "currency": currency(numbers), "url": link(run),
         "finished_at": utc_iso(run.finished_at) if run.finished_at is not None else None,
     }  # fmt: skip

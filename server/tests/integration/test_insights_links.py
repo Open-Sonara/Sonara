@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import AuditLog, InsightsLink, Role, User
+from sonara.models import AuditLog, InsightsLink, Role, TimeMachineChapter, TimeMachineEra, User
 from sonara.services import now_playing
 from sonara.services.insights import (
     card_content,
@@ -476,6 +476,26 @@ def test_report_groupings(db: Session) -> None:
     assert left == {"w1": "grouping", "w2": "diary", "w3": "too_short", "w4": "not_enough"}
     assert len(made["page"]["report"]["sections"][0]["blocks"]) == 1
     assert all(x["message"] == shared_pages.LEFT_OUT[x["code"]] for x in made["left_out"])
+
+
+def test_periods_with_a_name_are_days_for_others(db: Session) -> None:
+    """Eras are named after what somebody listened to, chapters by the person themselves."""
+    w = world(db)
+    allow(db)
+    era = TimeMachineEra(
+        user_id=w.ana.id, start_day=date(2026, 1, 1), end_day=date(2026, 1, 31), title="Secret era"
+    )
+    chapter = TimeMachineChapter(user_id=w.ana.id, title="Divorce", start_day=date(2026, 2, 1), end_day=date(2026, 2, 28))  # fmt: skip
+    db.add_all([era, chapter])
+    db.commit()
+    for period, compare in ((chapter, era), (era, chapter)):
+        specs = [{"spec": f"{'era' if x is era else 'chapter'}:{x.id}"} for x in (period, compare)]
+        board = a_board(db, w.ana, {"type": "bar", **plays("month"), "period": specs[0], "compare": specs[1]})
+        made = links.preview(db, w.ana, Wanted("report", dashboard_id=board), now=NOW)["page"]
+        (block,) = made["report"]["sections"][0]["blocks"]
+        assert block["chart"]["compared"] == ("January 2026" if compare is era else "February 2026")
+        shown = json.dumps(made, default=str)
+        assert "Secret" not in shown and "Divorce" not in shown
 
 
 def test_what_is_personal_is_no_grouping() -> None:

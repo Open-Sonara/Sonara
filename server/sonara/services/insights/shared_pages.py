@@ -111,7 +111,7 @@ class Page:
 class Asked:
     """``answers``: what can be shown, per widget. ``left_out``: ``[{"widget", "title", "code", "message"}]``.
     ``first``, ``last``: the days all of it counts. ``since``: the first day it rests on, with the earlier periods it compares
-    with."""
+    with. ``period``: the page's own, as others may know it ("all time" starts at the first play they may know of)."""
 
     answers: list[dict[str, Any]] = field(default_factory=list)
     left_out: list[dict[str, str]] = field(default_factory=list)
@@ -119,6 +119,7 @@ class Asked:
     first: str | None = None
     last: str | None = None
     since: str | None = None
+    period: dict[str, Any] = field(default_factory=dict)
 
     def leave(self, widget: Widget, code: str, message: str | None = None) -> None:
         self.left_out.append({"widget": widget.id, "title": widgets.title_of(widget), "code": code,
@@ -184,6 +185,7 @@ def for_people(db: Session, user: User, page: Page, *, background: bool = False)
     )
     plain = engine.context(db, user, now=page.as_of, background=background)
     until = math.inf if background else time.monotonic() + BUDGET_S
+    asked.period = _period(door, page.frame)
     for widget in page.widgets:
         if widget.type == "text":
             asked.answers.append(widget_answers.answer(plain, widget, page.frame))
@@ -207,7 +209,7 @@ def for_people(db: Session, user: User, page: Page, *, background: bool = False)
             continue
         _in_time(until)
         ctx: Context = door if ds is not None and ds.key in outside.DATASETS else plain
-        answer = widget_answers.answer(ctx, widget, page.frame)
+        answer = _only_days(widget_answers.answer(ctx, widget, page.frame))
         if answer["state"] != "ready" or answer["result"] is None:
             asked.leave(widget, "failed", (answer["error"] or {}).get("message"))
             continue
@@ -226,6 +228,36 @@ def _said(result: Mapping[str, Any], known: Mapping[str, str]) -> dict[str, Any]
     """An answer with its warnings as others read them."""
     said = [{**w, "message": known[w["code"]]} for w in result["warnings"] if w["code"] in known]
     return {**result, "warnings": said}
+
+
+def _period(door: Context, frame: Frame) -> dict[str, Any]:
+    """The page's period as others may know it; empty when it isn't there any more (a deleted chapter)."""
+    try:
+        with scope.as_person(door.db, door.user):
+            span = engine.span_for(door, None, frame.period)
+    except SonaraError:
+        return {}
+    named = {"label": period_text(span.first, span.last)} if frame.period.spec is not None else {}
+    return {**span.out(), **named}
+
+
+def _only_days(answer: dict[str, Any]) -> dict[str, Any]:
+    """An answer whose periods are only their days. An era is named after what somebody listened to (which may be hidden), a
+    chapter by the person themselves, and both are known by an id of theirs."""
+    result = answer["result"]
+    if result is None:
+        return answer
+    earlier = result.get("comparison")
+    for key, found in (("period", result["period"]), ("compare", earlier["period"] if earlier else None)):
+        asked = answer["query"].get(key)
+        if found is None or not isinstance(asked, Mapping) or "spec" not in asked:
+            continue
+        days = {key: {"from": found["from"], "to": found["to"]}}
+        said = {**found, "label": period_text(*(date.fromisoformat(found[k]) for k in ("from", "to")))}
+        named = {"period": said} if key == "period" else {"comparison": {**earlier, "period": said}}
+        result = {**result, **named, "query": {**result["query"], **days}}
+        answer = {**answer, "query": {**answer["query"], **days}}
+    return {**answer, "result": result}
 
 
 def _question(asked: Asked, widget: Widget, frame: Frame) -> InsightsQuery | None:
@@ -323,7 +355,7 @@ def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> tuple[di
     """The chart, and the days it is about in words."""
     from sonara.services.insights.render import results
 
-    answer = widget_answers.answer(ctx, widget, frame)
+    answer = _only_days(widget_answers.answer(ctx, widget, frame))
     result = answer["result"]
     if answer["state"] != "ready" or result is None:
         asked.leave(widget, "failed", (answer["error"] or {}).get("message"))

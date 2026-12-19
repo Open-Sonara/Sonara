@@ -276,7 +276,7 @@ def _kept(ctx: Context, run: InsightsReportRun, widget_id: str | None, limit: in
     found = _listed(answer["result"])
     del found.rows[limit:]
     title = str(answer.get("title") or "") or run.title
-    found.name = f"{title}, {run.period['label']}"
+    found.name = ", ".join(filter(None, (title, reports.period_of(run, ctx.user_id).get("label"))))
     return found
 
 

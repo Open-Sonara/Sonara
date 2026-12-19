@@ -38,7 +38,6 @@ from sonara.services.insights import (
     dashboards,
     frozen,
     outside,
-    preferences,
     registry,
     reports,
     scope,
@@ -316,7 +315,7 @@ def state_of(db: Session, owner: User, row: InsightsShare, *, now: datetime | No
         return "revoked"
     if row.expires_at is not None and row.expires_at <= (now or utcnow()):
         return "expired"
-    if not (owner.is_active and owner.has_permission(registry.USE) and preferences.get(db, owner).enabled):
+    if not outside.takes_part(db, owner):
         return "off"
     if row.kind != "setup" and not outside.still_fine(
         db, owner, (row.data or {}).get("hiding"), explicit=row.kind == "card"

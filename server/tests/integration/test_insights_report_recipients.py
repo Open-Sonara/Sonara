@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import date
 from typing import Any
 
 import pytest
@@ -13,9 +14,25 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, NotFound
-from sonara.models import InsightsReport, InsightsReportRun, Notification, User
+from sonara.models import (
+    InsightsReport,
+    InsightsReportRun,
+    Notification,
+    TimeMachineChapter,
+    TimeMachineEra,
+    User,
+)
 from sonara.services import now_playing
-from sonara.services.insights import exports, flow, frozen, outside, playlists, report_runs, reports
+from sonara.services.insights import (
+    exports,
+    flow,
+    frozen,
+    outside,
+    playlists,
+    preferences,
+    report_runs,
+    reports,
+)
 from sonara.services.insights.query import context
 from tests import insights_helpers as h
 from tests.insights_sharing_helpers import NOW, World, at, world
@@ -210,3 +227,77 @@ def test_a_report_for_nobody_else_is_counted_once(db: Session, dispatched: Dispa
     run = again(db, w.ana, row, dispatched)
     assert "others" not in (run.data or {}) and read(db, w.ana, run)["for_others"] is None
     assert frozen.numbers(report_runs.answers_of(run, None)).keys() == {"a"}
+
+
+def test_what_the_owner_is_told_about_the_run_is_for_the_owner(
+    db: Session, ben: User, dispatched: Dispatched
+) -> None:
+    """The days of "all time" start at the first play others may know of, and what went wrong with a part they don't get
+    (or that listening was deleted) is said to nobody else."""
+    w = world(db)
+    h.listen(db, w.ana, h.Listen(w.secret["own"], at(1, 1, 7)))  # before everything others may know of
+    h.forget_rollups(db, w.ana)
+    h.rebuild_now(db, w.ana, now=NOW)
+    with h.facts(h.Fact(NOW.date())):
+        taste = {"id": "m", "type": "stat", "title": "My taste", "query": {"dataset": "test_facts", "metrics": ["plays"]}}  # fmt: skip
+        early = {**stat(), "period": {"from": "2026-01-01", "to": "2026-01-31"}}
+        run = send(db, w.ana, ben, dispatched, early, BY_MONTH, taste, period={"preset": "lifetime"})
+        report_runs.history_deleted(db, w.ana.id, first=NOW.date(), last=NOW.date())
+    db.commit()
+    db.expire_all()
+    run = db.get_one(InsightsReportRun, run.id)
+    own, theirs = read(db, w.ana, run), read(db, ben, run)
+    assert own["period"]["from"] == "2026-01-01" and own["warnings"]
+    (received,), (listed,) = reports.received(db, ben), report_runs.listing(db, ben)
+    for shown in (theirs, received["last_run"], reports.run_summary(listed, ben.id)):
+        assert shown is not None and shown["period"]["from"] == "2026-01-02"
+        assert shown["period"] == theirs["widgets"][1]["result"]["period"] and shown["warnings"] == []
+    said = flow.run_values(db, run.id, ben)
+    assert said is not None and (said["from"], said["warnings"]) == ("2026-01-02", 0)
+    assert "My taste" not in json.dumps([theirs, received], default=str)
+
+
+def test_periods_with_a_name_are_days_for_others(db: Session, ben: User, dispatched: Dispatched) -> None:
+    """Eras are named after what somebody listened to, chapters by the person themselves."""
+    w = world(db)
+    era = TimeMachineEra(
+        user_id=w.ana.id, start_day=date(2026, 2, 1), end_day=date(2026, 3, 10), title="Secret era"
+    )
+    chapter = TimeMachineChapter(user_id=w.ana.id, title="Divorce", start_day=date(2026, 1, 10), end_day=date(2026, 1, 31))  # fmt: skip
+    db.add_all([era, chapter])
+    db.commit()
+    named = {"period": {"spec": f"era:{era.id}"}, "compare": {"spec": f"chapter:{chapter.id}"}}
+    run = send(db, w.ana, ben, dispatched, stat(), {**BY_MONTH, **named}, **named)
+    own, theirs = read(db, w.ana, run), read(db, ben, run)
+    assert own["period"]["label"] == "Secret era"
+    result = theirs["widgets"][0]["result"]
+    assert (result["period"]["from"], result["period"]["to"]) == ("2026-02-01", "2026-03-10")
+    assert result["period"]["label"] == theirs["period"]["label"] == "1 February to 10 March 2026"
+    assert result["comparison"]["period"]["label"] == "10 to 31 January 2026"
+    shown = json.dumps([theirs, reports.received(db, ben)], default=str)
+    for hidden in ("Secret", "Divorce", str(era.id), str(chapter.id)):
+        assert hidden not in shown
+
+
+def test_an_owner_who_stops_closes_it(db: Session, ben: User, dispatched: Dispatched) -> None:
+    """Like a share: nobody reads a report whose owner turned Insights off or whose account is."""
+    w = world(db)
+    run = send(db, w.ana, ben, dispatched, stat())
+    assert number(read(db, ben, run)) == {"a": 66}
+
+    def closed() -> bool:
+        db.commit()
+        db.expire_all()
+        assert report_runs.listing(db, ben) == []
+        assert all(r["last_run"] is None for r in reports.received(db, ben))
+        with pytest.raises(NotFound):
+            report_runs.open_run(db, ben, run.id)
+        return True
+
+    preferences.update(db, w.ana, {"enabled": False})
+    assert closed()
+    preferences.update(db, w.ana, {"enabled": True})
+    db.commit()
+    assert number(read(db, ben, run)) == {"a": 66}
+    w.ana.is_active = False
+    assert closed()

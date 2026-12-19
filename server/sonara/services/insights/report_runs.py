@@ -331,7 +331,8 @@ def _for_others(
         ds = datasets.get((answer["query"] or {}).get("dataset") or "")
         listening = listening or (ds is not None and (ds.scope == "personal" or ds.listening))
     return {"answers": json.loads(json.dumps(asked.answers, default=str)), "left_out": asked.left_out, "hiding": hiding,
-            "listening": listening, "first": asked.first, "last": asked.last, "since": asked.since}  # fmt: skip
+            "listening": listening, "period": asked.period, "first": asked.first, "last": asked.last,
+            "since": asked.since}  # fmt: skip
 
 
 def answers_of(run: InsightsReportRun, reader_id: uuid.UUID | None) -> list[dict[str, Any]]:
@@ -343,9 +344,10 @@ def answers_of(run: InsightsReportRun, reader_id: uuid.UUID | None) -> list[dict
 
 
 def open_to_others(db: Session, run: InsightsReportRun) -> bool:
-    """Whether what others read of a run leaves out everything its owner hides today."""
+    """Whether others may read a run: its owner still takes part, and what they read leaves out everything the owner hides
+    today."""
     others, owner = (run.data or {}).get("others"), db.get(User, run.user_id)
-    if not others or owner is None:
+    if not others or owner is None or not outside.takes_part(db, owner):
         return False
     return not others["listening"] or outside.still_fine(db, owner, others["hiding"], explicit=False)
 
@@ -371,7 +373,9 @@ def _ready(db: Session, owner: User, run: InsightsReportRun, failures: Sequence[
     if report is not None and any(a["result"] is not None for a in theirs):
         for person in _getting(db, report):
             if reports.can_open(person, run.permissions):
-                signals.send(db, "report_finished", person, **tell, recipient=True, notify=True)
+                signals.send(
+                    db, "report_finished", person, **{**tell, "warnings": 0}, recipient=True, notify=True
+                )
     _let_go(db, run, report)
 
 
@@ -643,7 +647,7 @@ def out(db: Session, reader: User, run: InsightsReportRun) -> dict[str, Any]:
     if not own:
         there = {a["id"] for a in answers}
         sections = [{**s, "widgets": [w for w in s["widgets"] if w in there]} for s in sections]
-    return {**reports.run_summary(run), "own": own, "owner": owner, "as_of": data.get("as_of"),  # type: ignore[dict-item]
+    return {**reports.run_summary(run, reader.id), "own": own, "owner": owner, "as_of": data.get("as_of"),  # type: ignore[dict-item]
             "for_others": None if others is None else {
                 "open": open_to_others(db, run), "left_out": others["left_out"],
                 "hidden": outside.sentences(db, owner, include_imported=True, explicit=False)
