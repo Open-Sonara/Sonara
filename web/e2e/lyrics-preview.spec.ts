@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login } from "./helpers";
+import { closeSidePanel, findAlbum, login } from "./helpers";
 
 /**
  * Phase 32a: changing a track's lyrics. The candidates come from `page.route` (the stack has no LRCLIB to ask): the
@@ -159,6 +159,7 @@ test.describe("changing lyrics", () => {
     } finally {
       if (edited) await page.request.delete(`/api/v1/tracks/${edited}/lyrics`, { headers });
       await page.request.put("/api/v1/settings/lyrics", { data: original, headers });
+      await closeSidePanel(page);
     }
   });
 });

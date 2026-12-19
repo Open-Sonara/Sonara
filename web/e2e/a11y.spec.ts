@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { findAlbum, login, removeModule, unique } from "./helpers";
+import { closeSidePanel, findAlbum, login, removeModule, unique } from "./helpers";
 
 /**
  * Automated accessibility checks (axe-core, WCAG 2.0–2.2 A/AA rules) on the main pages, dialogs and
@@ -369,6 +369,7 @@ for (const theme of ["dark", "light"] as const) {
           await page.keyboard.press("Escape");
         } finally {
           await page.request.put("/api/v1/me/preferences", { data: prefs, headers });
+          await closeSidePanel(page);
           await page.request.delete(`/api/v1/playlists/${playlist.id}`, { headers });
           if (compositionId) await page.request.delete(`/api/v1/compositions/${compositionId}`, { headers });
           if (moduleId) await removeModule(page.request, moduleId, headers);

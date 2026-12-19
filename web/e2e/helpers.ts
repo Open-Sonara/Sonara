@@ -33,6 +33,16 @@ export async function signOut(page: Page) {
 }
 
 /**
+ * Closes the side panel in the layout the server keeps: the next test opens Sonara as it left it, and on a tablet an
+ * open panel lies over the whole page.
+ */
+export async function closeSidePanel(page: Page) {
+  const token = (await page.context().cookies()).find((c) => c.name === "sonara_csrf")?.value ?? "";
+  const response = await page.request.patch("/api/v1/me/workspace/layout", { data: { right: { open: false } }, headers: { "X-CSRF-Token": token } });
+  expect(response.ok(), "PATCH /api/v1/me/workspace/layout should succeed").toBeTruthy();
+}
+
+/**
  * Waits until the library has at least `minTracks` tracks (the wizard's
  * library folder is scanned in the background). Returns the count reached.
  */

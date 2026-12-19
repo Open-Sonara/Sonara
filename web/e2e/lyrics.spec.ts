@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login } from "./helpers";
+import { closeSidePanel, findAlbum, login } from "./helpers";
 
 interface TrackSummary {
   id: string;
@@ -125,6 +125,7 @@ test.describe("lyrics", () => {
     } finally {
       if (edited) await page.request.delete(`/api/v1/tracks/${edited}/lyrics`, { headers });
       await page.request.put("/api/v1/settings/lyrics", { data: original, headers });
+      await closeSidePanel(page);
     }
   });
 });
