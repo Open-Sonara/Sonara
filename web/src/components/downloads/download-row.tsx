@@ -87,7 +87,7 @@ export function DownloadRow({
     if (!job.result_track_id) return;
     try {
       const track = await tracksApi.get(job.result_track_id);
-      if (mode === "play") playTracks([track], 0, { context: { type: "library", id: null } });
+      if (mode === "play") playTracks([track], 0, { context: { type: "library", id: null }, source: { kind: "library" } });
       else if (track.album) router.push(`/albums/${track.album.id}`);
     } catch (error) {
       toast.error(errorMessage(error, "That track isn’t available."));

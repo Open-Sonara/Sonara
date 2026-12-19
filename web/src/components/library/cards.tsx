@@ -13,6 +13,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import type { Album, Artist } from "@/lib/api/types";
 import { playTracks } from "@/lib/library/play";
 import { cn } from "@/lib/utils";
+import { usePlaySource } from "./play-source-scope";
 import { toast } from "sonner";
 
 export const CARD_GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5";
@@ -20,10 +21,11 @@ export const CARD_GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:gri
 /** Fetches an album (cached) and plays it from the top. */
 export function usePlayAlbum() {
   const queryClient = useQueryClient();
+  const playSource = usePlaySource();
   return async (albumId: string, options: { shuffle?: boolean } = {}) => {
     try {
       const album = await queryClient.fetchQuery({ queryKey: queryKeys.album(albumId), queryFn: () => albumsApi.get(albumId), staleTime: 60_000 });
-      playTracks(album.tracks, 0, { context: { type: "album", id: albumId }, shuffle: options.shuffle });
+      playTracks(album.tracks, 0, { context: { type: "album", id: albumId }, shuffle: options.shuffle, source: playSource() });
     } catch (error) {
       toast.error(errorMessage(error, "Couldn’t load that album."));
     }

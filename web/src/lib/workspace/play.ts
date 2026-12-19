@@ -6,6 +6,7 @@ import { errorMessage } from "@/lib/api/errors";
 import type { ApiTrack, LibraryEntry } from "@/lib/api/types";
 import { blendsApi } from "@/lib/blend/api";
 import { playTracks } from "@/lib/library/play";
+import type { PlaySource } from "@/lib/player/types";
 
 const LIMIT = 500;
 
@@ -29,6 +30,12 @@ async function tracksFor(entry: LibraryEntry): Promise<ApiTrack[]> {
   }
 }
 
+/** The sidebar is on every page, so the page doesn't say what is played from it. */
+function sourceOf(entry: LibraryEntry): PlaySource {
+  if (entry.kind === "playlist" || entry.kind === "smart_playlist") return { kind: "playlist", ref: entry.id ?? undefined };
+  return { kind: entry.kind === "blend" ? "blend" : "library" };
+}
+
 /** Plays (or shuffles) a library entry with the normal player. */
 export async function playEntry(entry: LibraryEntry, shuffle = false): Promise<void> {
   try {
@@ -38,7 +45,7 @@ export async function playEntry(entry: LibraryEntry, shuffle = false): Promise<v
       return;
     }
     const type = entry.kind === "liked" ? "liked" : entry.kind === "smart_playlist" ? "playlist" : entry.kind;
-    playTracks(tracks, 0, { context: { type: type as never, id: entry.id }, shuffle });
+    playTracks(tracks, 0, { context: { type: type as never, id: entry.id }, shuffle, source: sourceOf(entry) });
   } catch (error) {
     toast.error(errorMessage(error, `Couldn’t play “${entry.title}”.`));
   }

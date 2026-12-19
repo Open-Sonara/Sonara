@@ -102,7 +102,8 @@ class ModuleFormat(widgets.Strict):
 
 class Ask(widgets.Strict):
     """What file somebody wants. ``kind`` decides what else it takes: ``history`` a ``period`` (default: everything), ``query``
-    a ``query``, ``report`` a ``run_id`` or a ``dashboard_id`` (``widget``: only this one), ``comparison`` a ``compare``."""
+    a ``query``, ``report`` a ``run_id`` or a ``dashboard_id`` (``widget``: only this one), ``comparison`` a ``compare``, ``taste`` a ``period`` (default: the last
+    year, as on its page)."""
 
     kind: Literal["history", "query", "report", "comparison", "taste"]
     format: Literal["csv", "json", "jsonl", "png", "svg", "pdf", "module"]
@@ -153,7 +154,7 @@ class _Plan:
 _NEEDS: dict[str, tuple[str, ...]] = {"query": ("query",), "comparison": ("compare",)}
 _TAKES: dict[str, set[str]] = {
     "history": {"period"}, "query": {"query", "chart", "module"}, "report": {"run_id", "dashboard_id", "widget", "chart"},
-    "comparison": {"compare"}, "taste": set(),
+    "comparison": {"compare"}, "taste": {"period"},
 }  # fmt: skip
 _PARTS = ("period", "query", "run_id", "dashboard_id", "widget", "compare", "chart", "module")
 
@@ -256,6 +257,9 @@ def _plan_taste(ctx: Context, ask: Ask) -> _Plan:
     jobs.load_modules()
     if "taste" not in _contents:
         raise Conflict("There is no taste profile on this server yet.")
+    if ask.period is not None:
+        with as_person(ctx.db, ctx.user):
+            engine.span_for(ctx, None, ask.period)  # says what is wrong with it
     return _Plan("taste", "Taste profile", [])
 
 
@@ -399,23 +403,32 @@ def _compared(found: dict[str, Any], title: str) -> Page:
     says is in JSON files only."""
     sections = []
     for item in found["sections"]:
-        name, status = item["title"], item["status"]
-        if status == "ready":
-            parts = [Part(title=called, result=answer) for called, answer in _answers_in(item["data"], name)]
-            if (rest := _without_answers(item["data"])) is not None:
-                parts.append(Part(title=name, type="text", data=rest))
-        else:
-            parts = [
-                Part(title=name, type="text", error=item.get("message") or _STATUS.get(status, NOT_MADE))
-            ]
-        sections.append((name, parts))
+        parts = _said(item, item["title"])
+        for other, said in zip(found["more"], item["more"], strict=True):
+            parts += _said(said, f"{item['title']}, against {export_files.days_of(other['period'])}")
+        sections.append((item["title"], parts))
     more = {
         "to": found["to"],
+        "more": found["more"],
         "same_part": found["same_part"],
         "calculation_version": found["calculation_version"],
     }
-    return Page(title, "comparison", sections, period=found["period"], lines=[f"Compared with {export_files.days_of(found['to'])}"],
-                as_of=found["computed_at"], data=more)  # fmt: skip
+    against = [found["to"], *(other["period"] for other in found["more"])]
+    return Page(title, "comparison", sections, period=found["period"],
+                lines=[f"Compared with {export_files.days_of(period)}" for period in against], as_of=found["computed_at"],
+                data=more)  # fmt: skip
+
+
+def _said(item: dict[str, Any], name: str) -> list[Part]:
+    """What a section said about one pair of periods."""
+    if item["status"] != "ready":
+        return [
+            Part(title=name, type="text", error=item.get("message") or _STATUS.get(item["status"], NOT_MADE))
+        ]
+    parts = [Part(title=called, result=answer) for called, answer in _answers_in(item["data"], name)]
+    if (rest := _without_answers(item["data"])) is not None:
+        parts.append(Part(title=name, type="text", data=rest))
+    return parts
 
 
 def _is_answer(value: Any) -> bool:

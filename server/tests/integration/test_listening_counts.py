@@ -28,6 +28,7 @@ from tests.listening_worlds import (
     NOW,
     Counted,
     World,
+    added_up,
     answers,
     expected,
     listed,
@@ -164,6 +165,9 @@ def test_sessions_are_the_same_stored_in_sql_and_in_python(db: Session, seed: in
         sc = history.statistics_scope(db, w.user, ensure=False, now=NOW)
         found = history.sessions(db, sc, FIRST - timedelta(days=5), LAST, gap_min=gap, max_live_days=2000)
         assert found.complete
+        if gap is None:  # added up without reading each: the same
+            added = sessions.totals(db, sc, FIRST - timedelta(days=5), LAST, max_live_days=2000)
+            assert added == added_up(found)
         return listed(found)
 
     for gap in (5, 30, 45):
@@ -254,6 +258,12 @@ def test_average_and_longest_session_and_what_isnt_split_yet(db: Session) -> Non
     assert not other.complete and other.missing == [(first, date(2025, 11, 30))]
     assert all(r.day >= date(2025, 12, 1) for r in other.rows)
     assert history.sessions(db, sc, last, first).rows == []
+    assert sessions.totals(db, sc, first, last) == added_up(found)
+    assert sessions.totals(db, sc, last, first) == sessions.SessionTotals()
+    set_prefs(db, w.user, session_gap_min=60)  # not split anew yet
+    sc = history.statistics_scope(db, w.user, ensure=False, now=NOW)
+    short = sessions.totals(db, sc, first, last, max_live_days=31)
+    assert short == added_up(other) and short.missing == [(first, date(2025, 11, 30))]
     # only the leading recordings of a lifetime are read for the first few: the same ones, in the same order
     for order in ("plays", "listened"):
         for named, started in ((True, False), (False, False), (False, True)):

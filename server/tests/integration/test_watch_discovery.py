@@ -25,6 +25,7 @@ from sonara.models import (
     Playlist,
     PlaylistEntry,
     RecommendationHide,
+    RecommendationOffer,
     RecordingRelationship,
     ReleaseEdition,
     ReleaseGroup,
@@ -250,6 +251,11 @@ def test_radar_lists_new_owned_music_and_keeps_the_rest_beside_it(db: Session, c
     assert set(entries) == {new_a.id, new_a2.id, new_b.id} and entries[0] == new_a.id  # newest first
     assert old_a.id not in entries and new_c.id not in entries
     assert _entries(db, radar_view["playlist_id"]) == entries
+    offered = db.scalars(select(RecommendationOffer)).all()  # Phase 43: remembered for Insights
+    assert {o.recording_key for o in offered if o.algorithm == "release_radar"} == {f"t:{i}" for i in entries}
+    assert {(o.surface, tuple(o.sets)) for o in offered if o.algorithm == "release_radar"} == {
+        ("watch", ("radar",))
+    }
     first = radar_view["entries"][0]
     assert {"code": "follows_artist", "text": "You follow Followed."} in first["reasons"]
     assert first["release_date"] == "2026-12-07" and first["date_precision"] == "day"

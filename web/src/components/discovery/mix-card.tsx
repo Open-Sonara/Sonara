@@ -9,6 +9,7 @@ import { recommendationsApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import type { MixSummary } from "@/lib/api/types";
 import { mosaicUrls, tzOffsetMinutes } from "@/lib/discovery/discovery";
+import { useShown } from "@/lib/insights/use-shown";
 import { playTracks } from "@/lib/library/play";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 export function MixCard({ mix, className }: { mix: MixSummary; className?: string }) {
   const [busy, setBusy] = useState(false);
   const covers = mosaicUrls(mix.artwork_urls);
+  const shown = useShown("mix", mix.id, mix);
   const play = async () => {
     setBusy(true);
     try {
@@ -28,7 +30,7 @@ export function MixCard({ mix, className }: { mix: MixSummary; className?: strin
     }
   };
   return (
-    <article className={cn("group relative grid min-w-0 content-start gap-2", className)} data-testid="mix-card">
+    <article ref={shown} className={cn("group relative grid min-w-0 content-start gap-2", className)} data-testid="mix-card">
       <div className="relative">
         {covers.length > 0 ? (
           <Mosaic urls={covers} className="aspect-square w-full" rounded="rounded-lg" />

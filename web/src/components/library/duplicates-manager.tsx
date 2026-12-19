@@ -73,7 +73,7 @@ function PreviewButton({ track, label }: { track: ApiTrack; label: string }) {
         e.preventDefault();
         e.stopPropagation();
         if (current) togglePlay();
-        else playTracks([track], 0, { context: { type: "library", id: null } });
+        else playTracks([track], 0, { context: { type: "library", id: null }, source: { kind: "library" } });
       }}
       data-testid="duplicate-preview"
     >

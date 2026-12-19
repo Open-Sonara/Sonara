@@ -4,7 +4,7 @@
 * ``smart_playlists.question``: the Insights question a playlist is filled from, where no rules say the same.
 
 Revision ID: 0111
-Revises: 0106
+Revises: 0107
 Create Date: 2027-01-01 00:00:00.000000+00:00
 """
 
@@ -17,7 +17,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0111"
-down_revision: str | None = "0106"
+down_revision: str | None = "0107"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

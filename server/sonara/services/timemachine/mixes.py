@@ -655,7 +655,9 @@ def _default_name(db: Session, sc: HistoryScope, cfg: MixConfig, resolved: Seque
     names = {"most_played": "Most played", "most_listened": "Listened to most", "historical_favorites": "Favorites",
              "first_discoveries": "First discoveries", "forgotten_favorites": "Forgotten favorites",
              "representative": "The sound", "chronological": "As it happened", "deep_cuts": "Deep cuts",
-             "artist_journey": "Artist journey", "custom": "Soundtrack", "on_this_day": "On this day"}  # fmt: skip
+             "artist_journey": "Artist journey", "custom": "Soundtrack", "on_this_day": "On this day",
+             "top_artists": "Your artists", "forgotten_albums": "Forgotten albums",
+             "past_genres": "Genres you used to play"}  # fmt: skip
     base = names[cfg.strategy]
     if cfg.strategy == "on_this_day":
         day = cfg.day or sc.today

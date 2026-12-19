@@ -25,6 +25,7 @@ import { LONG_PRESS_MS, MenuSheet, sheetKit, useLongPress, usePhone } from "./me
 import { TrackMenuItems } from "./track-menu";
 import { AvailabilityBadge } from "@/components/storage/availability-badge";
 import { availabilityMark } from "@/lib/storage/availability";
+import { PlaySourceScope, usePlaySource } from "./play-source-scope";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "./track-selection";
 
 export function ArtistLinks({ artists, className }: { artists: { id: string; name: string }[]; className?: string }) {
@@ -353,23 +354,26 @@ export function TrackList({
   const order = useMemo(() => tracks.map((t) => t.id), [tracks]);
   const selection = useTrackSelection(order);
   const enabled = selectable && canEdit;
+  const playSource = usePlaySource();
   return (
-    <div className="grid min-w-0 gap-2">
-      {enabled && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
-      <div role="list" aria-label={label} className={cn("grid min-w-0 gap-0.5", className)}>
-        {tracks.map((track, index) => (
-          <TrackRow
-            key={`${track.id}-${index}`}
-            track={track}
-            number={numbering === "track" ? (track.track_number ?? index + 1) : index + 1}
-            onPlay={() => playTracks(tracks, index, { context })}
-            showAlbum={showAlbum}
-            showArtwork={showArtwork}
-            selected={enabled && selection.isSelected(track.id)}
-            leading={enabled ? <SelectCheckbox selection={selection} id={track.id} label={track.title} /> : undefined}
-          />
-        ))}
+    <PlaySourceScope context={context}>
+      <div className="grid min-w-0 gap-2">
+        {enabled && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
+        <div role="list" aria-label={label} className={cn("grid min-w-0 gap-0.5", className)}>
+          {tracks.map((track, index) => (
+            <TrackRow
+              key={`${track.id}-${index}`}
+              track={track}
+              number={numbering === "track" ? (track.track_number ?? index + 1) : index + 1}
+              onPlay={() => playTracks(tracks, index, { context, source: playSource(context) })}
+              showAlbum={showAlbum}
+              showArtwork={showArtwork}
+              selected={enabled && selection.isSelected(track.id)}
+              leading={enabled ? <SelectCheckbox selection={selection} id={track.id} label={track.title} /> : undefined}
+            />
+          ))}
+        </div>
       </div>
-    </div>
+    </PlaySourceScope>
   );
 }

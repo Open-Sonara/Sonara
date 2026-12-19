@@ -109,6 +109,9 @@ def remove(db: Session, module_id: str) -> dict[str, int]:
                .values(providers=func.array_remove(DiscoveryCandidate.providers, pid)))  # fmt: skip
     db.execute(update(UserDiscoveryPreferences).where(UserDiscoveryPreferences.providers.contains([pid]))
                .values(providers=func.array_remove(UserDiscoveryPreferences.providers, pid)))  # fmt: skip
+    from sonara.services.insights.discovery import offers
+
+    offers.module_removed(db, pid)  # Phase 43: what Insights remembers of them
     counts["followed_artists"] = _rowcount(db.execute(update(FollowedArtist).where(FollowedArtist.provider == pid)
                                                       .values(provider=None, external_id=None)))  # fmt: skip
     # Phase 35 (Sonara Collections): its catalog references, and recording matches it suggested that nobody reviewed
