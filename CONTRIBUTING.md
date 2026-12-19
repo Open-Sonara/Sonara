@@ -56,7 +56,7 @@ npm test
 
 The test database is **dropped and recreated** by the test suite — never point `SONARA_TEST_DATABASE_URL` at real data.
 
-CI runs the server tests in three parts at once; `SONARA_TEST_PART=1/3` (or `2/3`, `3/3`) runs one of them, every third test file in path order.
+CI runs the server tests in four parts at once; `SONARA_TEST_PART=1/4` (up to `4/4`) runs one of them, every fourth test file in path order.
 
 ### A library to test with
 

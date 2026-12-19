@@ -36,13 +36,13 @@ jobs:
   server:
     name: Server (${{ matrix.part == 1 && 'lint, types, ' || '' }}tests, part ${{ matrix.part }})
     runs-on: *runner
-    # The tests run in three parts, each on its own machine (SONARA_TEST_PART, tests/conftest.py): as one pytest
+    # The tests run in four parts, each on its own machine (SONARA_TEST_PART, tests/conftest.py): as one pytest
     # session they ran for over 80 minutes, and GitHub's runner was lost twice before they ended. Part 1 also runs
     # lint and types.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: server
@@ -78,7 +78,7 @@ jobs:
         shell: bash
         env:
           SONARA_TEST_DATABASE_URL: postgresql+psycopg://sonara:sonara@localhost:${{ job.services.postgres.ports['5432'] }}/sonara_test
-          SONARA_TEST_PART: ${{ matrix.part }}/3
+          SONARA_TEST_PART: ${{ matrix.part }}/4
         run: >-
           uv run pytest -v -o faulthandler_timeout=900 --cov=sonara --cov-report=term --cov-report=xml
           --junitxml=pytest-results.xml 2>&1 | tee pytest.log
