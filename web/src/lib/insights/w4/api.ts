@@ -100,6 +100,11 @@ export const exportsApi = {
   },
 };
 
+/** The designs of statistics cards, for the step of Sonara Flow that makes one (the cards themselves are W5's). */
+export const cardDesignsApi = {
+  list: () => api.get<{ items: { ref: string; name: string; description: string | null; own: boolean; is_default: boolean }[] }>("/insights/cards/designs"),
+};
+
 export const insightsPlaylistsApi = {
   make: (ask: PlaylistAsk) => api.post<PlaylistMade>("/insights/playlists", ask),
 };

@@ -162,7 +162,7 @@ function NodeConfig({ node, index, catalog, graph, workflow, readOnly, problems,
   const title = nodeTitle(node, nt);
   const nodeProblems = problems.get(node.id);
   const variables = variablesFor(node.id);
-  const env = { catalog, variables, graphVariables: graph.variables, lists, labels, onLabel, config: node.config, readOnly };
+  const env = { catalog, variables, graphVariables: graph.variables, lists, labels, onLabel, config: node.config, readOnly, step: { type: node.type, graph } };
   const result = results[node.id];
   const testStep = test?.get(node.id);
   const isAction = nt?.category === "action" || node.type.startsWith("module.");

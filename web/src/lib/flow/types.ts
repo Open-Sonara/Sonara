@@ -150,7 +150,10 @@ export type FlowFieldType =
   | "vault_destination"
   | "vault_recovery_point"
   /** Sonara Blend (Phase 42): a Blend the person is in. */
-  | "blend";
+  | "blend"
+  /** Sonara Insights (Phase 43): one of the person's own reports or dashboards. */
+  | "insights_report"
+  | "insights_dashboard";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {
@@ -277,6 +280,8 @@ export interface FlowOptions {
   timeout_minutes?: number | null;
   max_actions?: number | null;
   daily_acquisitions?: number | null;
+  /** Phase 43: reports, files, playlists and cards from Insights a day. */
+  daily_insights?: number | null;
   concurrency?: number;
   retry?: { attempts: number; backoff_s: number };
   /** When an action fails and its `error` output isn't connected: end the run (default), or let other branches finish. */
@@ -520,6 +525,8 @@ export interface FlowSettings {
   chain_events: boolean;
   max_loop_items: number;
   daily_acquisitions: number;
+  /** Phase 43: reports, files, playlists and cards from Insights a day, for each workflow. */
+  daily_insights: number;
   history_days: number;
 }
 

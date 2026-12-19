@@ -7,7 +7,7 @@ import { type CatalogIndex, isTriggerNode, nodeTitle, reaches, upstreamOf } from
 
 export type VariableType = FlowValueType | "any";
 
-export type VariableGroup = "Trigger" | "Earlier steps" | "Variables" | "Loop" | "Execution" | "Owner" | "System";
+export type VariableGroup = "Trigger" | "Earlier steps" | "Numbers of reports" | "Variables" | "Loop" | "Execution" | "Owner" | "System";
 
 export interface VariableSuggestion {
   path: string;

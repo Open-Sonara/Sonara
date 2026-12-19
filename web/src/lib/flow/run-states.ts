@@ -108,6 +108,9 @@ const REASONS: Record<string, string> = {
   "limit_reached:minutes": "Ran longer than its time limit",
   "limit_reached:max_minutes": "Ran longer than its time limit",
   "limit_reached:daily_acquisitions": "Reached the workflow’s daily acquisition limit",
+  "limit_reached:daily_insights": "Reached the workflow’s daily limit for Insights",
+  insights_disabled: "Insights is turned off, for this server or for the workflow’s owner",
+  personal_data: "System workflows only use what is wholly about the server, not what somebody listened to",
 };
 
 /** A readable reason for a stored reason code; unknown codes are shown as they are, made readable. */
