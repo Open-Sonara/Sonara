@@ -156,7 +156,7 @@ function PeopleTable({ data }: { data: BlendStatistics }) {
   const known = (v: number | null | undefined, text: (x: number) => string) => (v === null || v === undefined ? <span className="text-muted-foreground">Not shared</span> : text(v));
   return (
     <Section id="statistics-people" title="Each person" description="Only people who show their numbers are named. The others are added up." testId="statistics-people">
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" role="region" aria-label="Each person’s numbers" tabIndex={0}>
         <table className="w-full min-w-[36rem] text-sm">
           <caption className="sr-only">Each person’s numbers</caption>
           <thead>

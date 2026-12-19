@@ -65,6 +65,7 @@ export function Activity({ result, steps, about }: { result: InsightsResult; ste
       options={{ metric: measure }}
       title={`${MEASURE_LABELS[measure]} by ${STEPS[steps] ?? "step"}`}
       height={220}
+      headingLevel={3}
       onSelect={open}
       actions={<Segmented label="Measure" value={measure} options={MEASURES.map((m) => ({ value: m, label: m === "plays" ? "Plays" : "Time" }))} onChange={(next) => address.set({ show: next === "plays" ? null : next })} />}
     />
