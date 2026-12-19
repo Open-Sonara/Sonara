@@ -55,6 +55,7 @@ __all__ = [
     "Dataset",
     "Dimension",
     "Field",
+    "Gap",
     "Item",
     "Items",
     "Label",
@@ -265,6 +266,24 @@ class Plan:
 
 
 @dataclass(frozen=True)
+class Gap:
+    """What a plan asks isn't kept of the plays before ``day`` (they were summarized). ``counted``: nothing of them is in
+    the answer, because a condition is about it. ``metrics``: these can't be told of a time that begins before ``day``.
+    Neither: they are in the row of what isn't known."""
+
+    day: date
+    counted: bool = False
+    metrics: frozenset[str] = frozenset()
+
+    def nothing(self, metric: str, first: date, *, rows: bool) -> bool:
+        """Whether ``metric`` isn't known for a time from ``first`` on that nothing was found for, instead of being 0.
+        ``rows``: it's about one row, not about everything."""
+        if first >= self.day:
+            return False
+        return self.counted or metric in self.metrics or (rows and not self.metrics)
+
+
+@dataclass(frozen=True)
 class Item:
     """A recording behind a row. ``track_id``: the library track to play (None: not in the library any more, or never)."""
 
@@ -278,9 +297,12 @@ class Item:
 
 @dataclass(frozen=True)
 class Items:
+    """``summarized``: a part of the plays was summarized without what the filter asks of them, so they aren't in it."""
+
     items: Sequence[Item]
     total: int | None = None
     hidden: int = 0
+    summarized: bool = False
 
 
 class Dataset:
@@ -349,6 +371,10 @@ class Dataset:
     def first_day(self, ctx: Context) -> date | None:
         """The first day there is data for ("all time" starts there)."""
         return ctx.first_day if self.listening else None
+
+    def gap(self, ctx: Context, plan: Plan) -> Gap | None:
+        """What older plays don't say any more of what the plan asks (:class:`Gap`)."""
+        return None
 
     def run(self, ctx: Context, plan: Plan) -> Table:
         raise NotImplementedError(f"{self.key} doesn't count anything")

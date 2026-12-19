@@ -159,10 +159,11 @@ def imported_follow(db: Session, user_id: uuid.UUID, follow: Any) -> Any:
 def has_imported_listening(db: Session, user_id: uuid.UUID) -> bool:
     """Whether the person has imported listening (history rows with an origin, or imported play counts): their
     statistics then mix in imported plays, and automatic enrollment counts native listening only."""
-    from sonara.models import ImportedPlayStatistic, ListeningEvent
+    from sonara.models import ImportedPlayStatistic, ListeningEvent, TimeMachineDay
 
     return bool(db.scalar(select(or_(
         exists().where(ListeningEvent.user_id == user_id, ListeningEvent.origin.isnot(None)),
+        exists().where(TimeMachineDay.user_id == user_id, TimeMachineDay.sealed, TimeMachineDay.source_key != "native"),
         exists().where(ImportedPlayStatistic.user_id == user_id)))))  # fmt: skip
 
 

@@ -12,12 +12,12 @@ of outside playlists, restored versions of a playlist, copies of one.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import and_, delete, false, func, insert, or_, select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.ids import uuid7
@@ -93,17 +93,26 @@ def migration_undone(db: Session, kind: str, *, user_id: uuid.UUID | None = None
     db.execute(stmt)
 
 
-def history_deleted(
-    db: Session, user_id: uuid.UUID, *, since: datetime | None, before: datetime | None = None
-) -> int:
-    """The person deleted their listening history (from ``since``, or all of it). ``before``: a deletion applied again
-    after a restore spares what happened after it."""
-    stmt = delete(PreferenceChange).where(PreferenceChange.user_id == user_id)
+def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None, until: datetime | None = None,
+                    before: datetime | None = None, about: dict[str, Collection[uuid.UUID]] | None = None,
+                    dry_run: bool = False) -> int:  # fmt: skip
+    """The person deleted their listening history (from ``since`` and up to ``until``, or all of it). ``about``: only
+    what it says about some tracks, artists and albums (entity type to ids). ``before``: a deletion applied again after a
+    restore spares what happened after it. ``dry_run`` only counts."""
+    where = [PreferenceChange.user_id == user_id]
     if since is not None:
-        stmt = stmt.where(PreferenceChange.occurred_at >= since)
+        where.append(PreferenceChange.occurred_at >= since)
+    if until is not None:
+        where.append(PreferenceChange.occurred_at < until)
     if before is not None:
-        stmt = stmt.where(PreferenceChange.occurred_at <= before)
-    return int(getattr(db.execute(stmt), "rowcount", 0) or 0)
+        where.append(PreferenceChange.occurred_at <= before)
+    if about is not None:
+        named = [and_(PreferenceChange.entity_type == kind, in_values(PreferenceChange.entity_id, list(ids)))
+                 for kind, ids in about.items() if ids]  # fmt: skip
+        where.append(or_(false(), *named))
+    if dry_run:
+        return db.scalar(select(func.count()).select_from(PreferenceChange).where(*where)) or 0
+    return int(getattr(db.execute(delete(PreferenceChange).where(*where)), "rowcount", 0) or 0)
 
 
 def export(db: Session, user_id: uuid.UUID, *, batch: int = 2000) -> Iterator[list[dict[str, Any]]]:

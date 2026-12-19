@@ -169,7 +169,8 @@ def _rows(ctx: Context, read: Reading, found: Sequence[SessionRow]) -> list[dict
         {**_summary(r, clients, imports),
          **{f"{kind}s": [{**_key(i, names[kind][i]), "plays": plays} for i, plays in _most(of[r.id]) if i in names[kind]]
             for kind, of in leading.items()},
-         "different_artists": len(leading["artist"][r.id]), "different_genres": len(leading["genre"][r.id])}
+         "different_artists": len(leading["artist"][r.id]) if not r.summarized else None,
+         "different_genres": len(leading["genre"][r.id]) if not r.summarized else None}
         for r in found
     ]  # fmt: skip
 
@@ -191,7 +192,7 @@ def _summary(r: SessionRow, clients: Mapping[str, Label], imports: Mapping[str, 
         "client": _key(r.client_key, client) if client is not None else None,
         "imported_from": None if r.source_key == keys.NATIVE
         else {"id": r.source_key, "label": source.label if source is not None else "Removed import"},
-        "approximate": r.approximate, "truncated": r.truncated, "gap_min": r.gap_min,
+        "approximate": r.approximate, "truncated": r.truncated, "gap_min": r.gap_min, "summarized": r.summarized,
     }  # fmt: skip
 
 

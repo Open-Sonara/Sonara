@@ -8,7 +8,8 @@ Usage (from ``server/``, against an EMPTY database you don't need; it is migrate
 The library and the person are those of ``benchmarks.timemachine`` (5,000 tracks, 12 years, Europe/Berlin, imported and
 unmatched plays among them). With ``--described`` the native plays also say what plays from 1.15 on say: one of three
 devices, what they were started from, quality, network, time at the clock and the parts heard, so ``listening_hours``
-has realistic rows. A database that already has the benchmark's person is used as it is.
+has realistic rows. A database that already has the benchmark's person is used as it is. ``--summarized`` first adds up the
+plays of every month older than 400 days for good, as with the shortest limit for single plays there is.
 
 Measured in this process and against the database only (two warm-up runs, then the median and slowest of 5):
 
@@ -58,6 +59,39 @@ def describe(user_id: Any) -> None:
         db.execute(text(DESCRIBE), {"user_id": user_id})
     with get_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as raw:
         raw.execute(text("VACUUM ANALYZE listening_events"))
+
+
+def genres() -> None:
+    """Every track in one genre: the library of ``benchmarks.timemachine`` has none."""
+    from sqlalchemy import text
+
+    from sonara.db.session import session_scope
+
+    with session_scope() as db:
+        db.execute(
+            text("""INSERT INTO track_genres (track_id, genre_id, source)
+SELECT t.id, g.ids[1 + abs(hashtext(t.id::text)) % cardinality(g.ids)], 'embedded' FROM tracks t,
+  (SELECT array_agg(id ORDER BY name) AS ids FROM genres WHERE parent_id IS NULL) g""")
+        )
+
+
+def summarize(user_id: Any) -> str:
+    from sonara.core.timeutil import utcnow
+    from sonara.db.session import session_scope
+    from sonara.models import User
+    from sonara.services.timemachine import sealing
+
+    t0, months = time.perf_counter(), 0
+    while True:
+        with session_scope() as db:
+            user = db.get_one(User, user_id)
+            month = sealing.first_open_month(db, user_id, sealing.border(utcnow().date(), 400))
+            if month is None:
+                break
+            if (said := sealing.seal(db, user, month)).status != "sealed":
+                raise SystemExit(f"{month}: {said}")
+            months += 1
+    return f"{time.perf_counter() - t0:.1f} s ({months} months)"
 
 
 def counting(db: Any, user: Any) -> list[tuple[str, str]]:
@@ -194,8 +228,11 @@ WHERE t.id = :t LIMIT 1"""), {"t": most_played}).one()  # fmt: skip
         ]
         return page(compare.page, CompareRequest(period=Period(preset="last_year"), sections=keys, **more))
 
-    evenings = session_pages.session_list(query.context(db, user), asked("lifetime", earlier=False, dataset=SESSIONS),
-                                          order="longest", limit=4)["items"]  # fmt: skip
+    evenings: list[dict[str, Any]] = []
+    for preset in ("lifetime", "last_30"):  # summarized sessions are listed and can't be opened
+        evenings = evenings or [s for s in session_pages.session_list(
+            query.context(db, user), asked(preset, earlier=False, dataset=SESSIONS), order="longest", limit=4
+        )["items"] if not s["summarized"]]  # fmt: skip
     found = [uuid.UUID(s["id"]) for s in evenings]
     ranked = [(f"Ranking, {kind}, last year", page(rankings.ranking, asked("last_year"), kind))
               for kind in ("tracks", "artists", "albums", "genres", "playlists", "producers", "versions")]  # fmt: skip
@@ -236,6 +273,9 @@ def main() -> int:
     parser.add_argument("--events", type=int, default=1_000_000)
     parser.add_argument("--seed", type=int, default=41)
     parser.add_argument("--described", action="store_true", help="native plays say what 1.15's do")
+    parser.add_argument(
+        "--summarized", action="store_true", help="plays of old months are only there as sums"
+    )
     parser.add_argument("--part", choices=("counting", "reader", "pages", "listening"), action="append")
     args = parser.parse_args()
     parts = args.part or ["counting", "reader", "pages", "listening"]
@@ -246,8 +286,9 @@ def main() -> int:
     from sonara.db.session import session_scope
     from sonara.models import ListeningEvent, User
     from sonara.services import events as realtime
+    from sonara.worker import dispatch
 
-    realtime.publish = _nothing  # Redis isn't part of what's measured
+    realtime.publish = dispatch.sender = _nothing  # Redis isn't part of what's measured
     upgrade_to_head()
     rows: list[tuple[str, str]] = []
     with session_scope() as db:
@@ -257,7 +298,14 @@ def main() -> int:
         user_id = seed(args.events, random.Random(args.seed))  # noqa: S311 - reproducible test data, not security
         if args.described:
             describe(user_id)
+        genres()
         rows.append(("Seeding (not part of Sonara)", f"{time.perf_counter() - t0:.1f} s"))
+    if args.summarized:
+        from sonara.services.timemachine import aggregates
+
+        with session_scope() as db:
+            aggregates.rebuild_now(db, db.get_one(User, user_id))
+        rows.append(("Summarizing every month older than 400 days", summarize(user_id)))
     with session_scope() as db:
         user = db.get(User, user_id)
         assert user is not None

@@ -61,10 +61,12 @@ def _views(user_id: uuid.UUID, devices: list[Device]) -> list[DeviceView]:
 
 def remove(db: Session, device: Device) -> None:
     """Delete a device. Its plays keep its name (``device_label``): the months it played in are counted again under
-    it, since the rollups tell devices apart (Phase 43)."""
-    from sonara.services.timemachine import aggregates
+    it, since the rollups tell devices apart (Phase 43); summarized plays follow."""
+    from sonara.services.timemachine import aggregates, sealing
 
     aggregates.invalidate_device(db, device.id, device.user_id)
+    label = f"l:{device.name[:120]}" if device.name else ""
+    sealing.client_renamed(db, device.user_id, f"d:{device.id}", label)
     db.delete(device)
 
 

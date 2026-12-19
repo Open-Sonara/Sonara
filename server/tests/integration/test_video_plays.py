@@ -137,7 +137,7 @@ def test_video_plays_go_with_the_history(
     db.add_all([VideoPlay(video_id=video.id, user_id=uuid.UUID(sam_id), plays=4, last_at=at - timedelta(hours=3)),
                 VideoPlay(video_id=other.id, user_id=uuid.UUID(sam_id), plays=1, last_at=at + timedelta(hours=3))])  # fmt: skip
     db.commit()
-    deletions._apply_history(db, uuid.UUID(sam_id), None, at)
+    deletions._apply_history(db, {"user_id": sam_id}, at, replaced=True)
     db.commit()
     assert _all(db) == [(me, 1), (uuid.UUID(sam_id), 1)]
 

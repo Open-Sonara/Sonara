@@ -19,7 +19,7 @@ from sonara.services.insights.listening.facets import DIMENSIONS, FACETS, FIELDS
 from sonara.services.insights.listening.measures import LIBRARY, METRICS, MORE, label
 from sonara.services.insights.query import filters
 from sonara.services.insights.query.context import Context
-from sonara.services.insights.query.datasets import Dataset, Item, Items, Plan, Table, register
+from sonara.services.insights.query.datasets import Dataset, Gap, Item, Items, Plan, Table, register
 from sonara.services.timemachine import spread
 from sonara.services.timemachine.spread import Axis
 
@@ -78,13 +78,18 @@ class Listening(Dataset):
     def version(self, ctx: Context) -> str:
         return library_version(ctx)
 
+    def gap(self, ctx: Context, plan: Plan) -> Gap | None:
+        return Count(ctx, plan).gap if ctx.history.sealed_before is not None else None
+
     def run(self, ctx: Context, plan: Plan) -> Table:
         return Count(ctx, plan).table()
 
     def items(self, ctx: Context, plan: Plan) -> Items:
         """The recordings played, most plays first. Asked how plays ended ("what I skip"), those with the most such starts."""
         read = readings.of(ctx)
-        n = read.narrow(plan.span.first, plan.span.last, plan.filters, library=True)
+        n = read.told(
+            read.narrow(plan.span.first, plan.span.last, plan.filters, library=True), [spread.RECORDING]
+        )
         rows = read.recordings(n, ("plays", "events", "listened_ms", "completed", "skipped"))
         by = "events" if "outcome" in filters.used_fields(plan.filters) else "plays"
         played = sorted((-c[by], -c["listened_ms"], key) for key, c in rows.items() if c[by] > 0)
@@ -98,7 +103,7 @@ class Listening(Dataset):
                       "skips": c["skipped"], "starts": c["events"]}  # fmt: skip
             out.append(Item(key, str(track) if track is not None else None, name.label if name else None,
                             name.detail if name else None, values=values))  # fmt: skip
-        return Items(out, len(played), n.hidden)
+        return Items(out, len(played), n.hidden, summarized=n.since is not None)
 
 
 def _needs(name: str) -> frozenset[str]:

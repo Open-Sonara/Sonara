@@ -800,12 +800,16 @@ def _repoint(db: Session, source: MigrationSource, mapping: MigrationSourceMappi
     moved["listening_events"] = len(events)
     users |= {row.user_id for row in events}
     from sonara.services.timemachine import aggregates as timemachine_aggregates
+    from sonara.services.timemachine import sealing
 
     played: dict[uuid.UUID, list[Any]] = {}
     for row in events:
         played.setdefault(row.user_id, []).append(row.started_at)
     for person, instants in played.items():  # Phase 41: Time Machine rebuilds these months
         timemachine_aggregates.invalidate_at(db, person, instants)
+    for was in (f"t:{old_track}" if track_ok else None, f"x:{old_reference}" if ref_ok else None):
+        if was is not None:  # Phase 43: this source's plays that are only left in sums
+            users |= sealing.renamed(db, was, f"t:{new_track}", source_key=str(source.id))
     stats = db.execute(update(ImportedPlayStatistic).where(
         ImportedPlayStatistic.source_id == source.id,
         old(ImportedPlayStatistic.track_id, ImportedPlayStatistic.external_recording_id)).values(track_id=new_track)

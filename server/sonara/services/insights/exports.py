@@ -58,10 +58,11 @@ from sonara.services.insights import (
 )
 from sonara.services.insights import config as settings
 from sonara.services.insights.export_files import MEDIA_TYPES, Made, Page, Part
-from sonara.services.insights.query import datasets, engine
+from sonara.services.insights.query import datasets, engine, periods
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.schema import CompareRequest, InsightsQuery, Period
 from sonara.services.insights.scope import as_person, restriction_signature
+from sonara.services.timemachine import history
 
 __all__ = ["KINDS", "Ask", "Chart", "ModuleFormat", "active", "content", "create", "delete", "download", "folder", "formats",
            "get", "listing", "of_run", "out"]  # fmt: skip
@@ -516,6 +517,12 @@ def folder(export_id: uuid.UUID) -> Path:
     return safe_join(get_settings().data_dir, f"exports/insights/{export_id}")
 
 
+def clear_files(export_ids: Iterable[uuid.UUID]) -> None:
+    """Delete the files of exports whose rows are gone."""
+    for export_id in export_ids:
+        _clear(export_id)
+
+
 def _clear(export_id: uuid.UUID) -> None:
     shutil.rmtree(folder(export_id), ignore_errors=True)
 
@@ -591,11 +598,17 @@ def _write_history(
                 job.checkpoint(percent=round(percent, 1), bytes=file.tell(), rows=writer.rows, through=last.isoformat(),
                                since=span.first.isoformat())  # fmt: skip
         file.write(writer.tail().encode())
+    notes = []
+    if (summarized := history.summarized_until(ctx.db, scope, span.first)) is not None and parts:
+        through = periods.bucket_label("day", min(summarized, span.last).isoformat())
+        notes.append(
+            f"Plays up to {through} were summarized, so they aren't in this file one by one. “Download my data” has their sums."
+        )
     if scope.sources.everything:
-        return []
+        return notes
     if not imported_history.get(ctx.db, ctx.user).includes("statistics"):
-        return ["Imported plays aren't in this file: you keep them out of Statistics and Insights."]
-    return ["The imports you keep out of Statistics and Insights aren't in this file."]
+        return [*notes, "Imported plays aren't in this file: you keep them out of Statistics and Insights."]
+    return [*notes, "The imports you keep out of Statistics and Insights aren't in this file."]
 
 
 def _by_module(

@@ -12,6 +12,11 @@ exclusions, so the numbers are the same as everywhere else.
 * Axes and conditions say what they ``need``, and :func:`source_for` picks the cheapest place that has it: the days, the hours, the
   recordings by month, or the plays themselves. Months that aren't counted yet always come from the plays.
 
+Plays that aren't kept one by one any more (``sealing.py``) are in sealed rows of the same tables, and count here as they do in
+``history.py``: by day and by hour as they were, and for each recording by day (:func:`_summed`). What else a play said about itself
+isn't known together with its recording: such plays are in the group None, and no condition on it finds them. :func:`not_kept`
+says when a question is about that, so an answer can tell that it isn't about all plays.
+
 Every function returns ``{(a value per axis): …}``; None is "not known". Nothing here knows names, permissions or restrictions:
 callers leave out what somebody may not see.
 """
@@ -21,7 +26,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
@@ -55,6 +60,7 @@ __all__ = [
     "names_of",
     "negated",
     "newest",
+    "not_kept",
     "origin_axis",
     "outcome_axis",
     "outcome_in",
@@ -70,7 +76,8 @@ __all__ = [
 ]
 
 COUNTS = ROW_COUNTS  # what can be added up here (the counters the recordings' months have)
-Source = Literal["days", "hours", "months", "plays"]
+# ``sums``: what each recording added up to on each day, of plays that aren't kept one by one
+Source = Literal["days", "hours", "months", "plays", "sums"]
 ListKind = Literal["playlist", "collection"]
 Key = tuple[Any, ...]
 
@@ -96,6 +103,8 @@ _HAS: tuple[tuple[Source, frozenset[str]], ...] = (
     ("hours", frozenset({"day", "month", "hour", *_COLUMNS})),
     ("months", frozenset({"month", "recording", "source_key"})),
 )
+SUMMED = frozenset({"day", "month", "recording", "source_key"})  # what the sums know of a play
+_BY_KEY = ("months", "sums")  # have the recording's key as a column
 _ORDINAL = date(1970, 1, 1).toordinal()
 
 
@@ -126,14 +135,14 @@ Pieces = tuple[str | Bound, ...]
 @dataclass(frozen=True)
 class Condition:
     """What a row ``e`` must be: SQL with its values in between, and what it ``needs`` (see the module). ``months``: how it's
-    said of the recordings' months, where that differs."""
+    said of the recordings' months (and of their sums), where that differs."""
 
     pieces: Pieces
     needs: frozenset[str] = frozenset()
     months: Pieces | None = None
 
     def sql(self, source: Source) -> tuple[str, dict[str, Any]]:
-        pieces = self.months if source == "months" and self.months is not None else self.pieces
+        pieces = self.months if source in _BY_KEY and self.months is not None else self.pieces
         out: list[str] = []
         params: dict[str, Any] = {}
         for piece in pieces:
@@ -339,21 +348,42 @@ def _source(sc: HistoryScope, axes: Iterable[Axis], where: Condition | None, tra
     )
 
 
+def not_kept(db: Session, sc: HistoryScope, first: date, last: date, axes: Iterable[Axis], where: Condition | None,
+             tracks: Sequence[uuid.UUID] | None = None) -> bool:  # fmt: skip
+    """Whether the question is about something that isn't kept of a part of the plays in ``first``…``last``, because their months
+    were summarized: those are in the group "not known", or (with a condition on it) aren't counted."""
+    if sc.sealed_before is None or first >= sc.sealed_before:
+        return False
+    axes = list(axes)
+    source = _source(sc, axes, where, tracks)
+    needs = frozenset().union(*(a.needs for a in axes), where.needs if where is not None else ())
+    if needs <= SUMMED or (source == "hours" and not history._apart(sc)):
+        return False
+    bounds = history._sealed_bounds(db, sc)
+    return bounds is not None and first <= bounds[1] and last >= bounds[0]
+
+
 @dataclass(frozen=True)
 class _Part:
-    """One stretch of the answer: a FROM with its WHERE, over rows ``e``."""
+    """One stretch of the answer: a FROM with its WHERE, over rows ``e``. ``beside``: plays that aren't kept one by one, of the
+    same days as the part with single plays."""
 
     source: Source
     sql: str
     params: dict[str, Any]
+    beside: bool = False
 
 
 def _parts(db: Session, sc: HistoryScope, first: date, last: date, source: Source, where: Condition | None,
            tracks: Sequence[uuid.UUID] | None) -> list[_Part]:  # fmt: skip
-    """The counted months or days and the rest of a period. ``tracks``: nothing but these can match (the plays are then found
-    by recording)."""
+    """The counted months or days (the first part, where there are any), and the rest of a period. ``tracks``: nothing but these
+    can match (the plays are then found by recording)."""
     if last < first:
         return []
+    if sc.left_out is not None and sc.sealed_before is not None and first < sc.sealed_before:
+        # What other people see leaves out whole days of summarized months: not from the rollups
+        edge = min(last, sc.sealed_before - timedelta(days=1))
+        sc = replace(sc, dirty=sc.dirty | frozenset(history.months_between(first, edge)))
     plan = (history._Plan(raw=[(first, last)]) if source == "plays"
             else history._plan(sc, first, last, grain="month" if source == "months" else "day"))  # fmt: skip
     out = []
@@ -383,7 +413,59 @@ def _parts(db: Session, sc: HistoryScope, first: date, last: date, source: Sourc
             names = [n for key in left_out for n in called.get(key, ())]
             where = all_of(where, negated(recording_in((), others=left_out, names=names)))
         out += [_plays(sc, a, b, where, tracks) for a, b in plan.raw]
+        summed = _summed(db, sc, plan.raw, source, where, tracks)
+        if summed is not None:
+            out.append(summed)
     return out
+
+
+def _rolled(parts: Sequence[_Part]) -> _Part | None:
+    """The counted months or days: no other part has plays of the same days."""
+    return next((p for p in parts if p.source not in ("plays", "sums") and not p.beside), None)
+
+
+def _summed(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], source: Source, where: Condition | None,
+            tracks: Sequence[uuid.UUID] | None) -> _Part | None:  # fmt: skip
+    """The plays of days that are read play by play, as far as they aren't kept one by one (``history._sealed_grouped``)."""
+    if sc.sealed_before is None:
+        return None
+    edge = sc.sealed_before - timedelta(days=1)
+    spans = [(a, min(b, edge)) for a, b in spans if a <= edge]
+    if spans and sc.left_out is not None:
+        spans = history._without(spans, history._sealed_unknown(db, sc, edge))
+    if not spans:
+        return None
+    days, bound = history._spans_sql(sc, spans)
+    if source in ("days", "hours") and not history._apart(sc):
+        table = "timemachine_days" if source == "days" else "listening_hours"
+        src, params = sc.sources.rollup_sql("e.source_key")
+        sql, more = where.sql(source) if where is not None else ("true", {})
+        return _Part(source, f"FROM {table} e{{joins}} WHERE e.user_id = :user_id AND e.sealed{days}{src} AND {sql}",
+                     {"user_id": sc.user_id, **bound, **params, **more}, beside=True)  # fmt: skip
+    src, params = sc.sources.rollup_sql("m.source_key")
+    only = src
+    if sc.left_out is not None:
+        only += " AND m.track_id IS NOT NULL"
+    if tracks is not None:
+        only += " AND m.track_id = ANY(CAST(:only_tracks AS uuid[]))"
+        params["only_tracks"] = list(tracks)
+    if sc.exclusions.recording_keys:
+        only += " AND NOT (m.recording_key = ANY(:ex_keys))"
+        params["ex_keys"] = sorted(sc.exclusions.recording_keys)
+    inside, months = history._months_sql(m for a, b in spans for m in history.months_between(a, b))
+    sql, more = where.sql("sums") if where is not None else ("true", {})
+    return _Part("sums", f"FROM {_SUMS.format(where=inside + only)} e{{joins}} WHERE true{days} AND {sql}",
+                 {"user_id": sc.user_id, **params, **bound, **months, **more}, beside=True)  # fmt: skip
+
+
+# A recording's day as a row ``e``, with the names a play has. NULL: not known any more
+_SUMS = (f"""(SELECT m.user_id, m.source_key, m.recording_key, m.track_id, m.external_recording_id AS ext_id,
+    m.title AS title_s, m.artist AS artist_s, m.album AS album_s, m.month + (d.key::int - 1) AS day, {history.NO_HOUR} AS hour,
+    {", ".join(f"''::text AS {name}" for name in counting.DIMENSIONS)}, NULL::uuid AS context_id, NULL::boolean AS play,
+    NULL::boolean AS known, NULL::boolean AS done, NULL::boolean AS skip, NULL::boolean AS went_on,
+    {", ".join(f"coalesce((d.value->>'{name}')::bigint, 0) AS {name}" for name in history.COUNT_NAMES)}
+  FROM timemachine_months m CROSS JOIN LATERAL jsonb_each(m.by_day) d
+  WHERE m.user_id = :user_id AND m.sealed{{where}})""")  # noqa: S608 - fixed SQL  # fmt: skip
 
 
 def _plays(sc: HistoryScope, first: date, last: date, where: Condition | None,
@@ -416,7 +498,7 @@ class _Grouped:
         for axis in axes:
             if axis is not RECORDING:
                 self.columns.append(axis.sql)
-            elif part.source == "months":
+            elif part.source in _BY_KEY:
                 self.columns.append("e.recording_key")
             else:
                 self.columns += _PLAY_COLUMNS
@@ -438,7 +520,7 @@ class _Grouped:
         return f" GROUP BY {', '.join(str(n + 1) for n in range(self.width))}" if self.columns else ""
 
     def key(self, row: Sequence[Any]) -> Key:
-        if self.source == "months" or RECORDING not in self.axes:
+        if self.source in _BY_KEY or RECORDING not in self.axes:
             return tuple(row[: self.width])
         out: list[Any] = []
         at = 0
@@ -528,16 +610,18 @@ def different(
     of a :func:`lookup_axis`."""
     parts = _parts(db, sc, first, last, _source(sc, [*axes, what], where, tracks), where, tracks)
     out: dict[Key, int] = defaultdict(int)
-    if len(parts) <= 1 or any(a.calendar for a in axes):  # what one part has, no other has
+    if len(parts) <= 1 or (
+        any(a.calendar for a in axes) and not any(p.beside for p in parts)
+    ):  # no other part has the same
         for part in parts:
             for key, count in _different_in(db, part, axes, what).items():
                 out[key] += count
         return dict(out)
     found: set[Key] = set()
+    rolled = _rolled(parts)
     for part in parts:
-        if part.source == "plays":
+        if part is not rolled:
             found |= _pairs_in(db, part, axes, what)
-    rolled = next((p for p in parts if p.source != "plays"), None)
     if rolled is None:
         for pair in found:
             out[pair[:-1]] += 1
@@ -566,7 +650,7 @@ def _different_in(db: Session, part: _Part, axes: Sequence[Axis], what: Axis) ->
     grouped, both = _Grouped(axes, part), _Grouped([*axes, what], part)
     counted = both.columns[-1]
     if what is RECORDING:
-        counted = "e.recording_key" if part.source == "months" else "e.track_id"
+        counted = "e.recording_key" if part.source in _BY_KEY else "e.track_id"
     out: dict[Key, int] = defaultdict(int)
     select = ", ".join([*grouped.columns, f"count(DISTINCT {counted})"])
     for row in _read(db, part, both, select, _played(part) + grouped.group_by):
@@ -624,18 +708,24 @@ def days_played(
 ) -> dict[Key, int]:
     """On how many different days each group was played."""
     source = _source(sc, axes, where, tracks)
-    if source == "months":  # the months have the days of each recording, as bits
-        out: dict[Key, int] = defaultdict(int)
-        for part in _parts(db, sc, first, last, source, where, tracks):
-            for key, days in (
-                _masked(db, part, axes) if part.source == "months" else _days_in(db, part, axes)
-            ).items():
-                out[key] += days
-        return dict(out)
-    out = defaultdict(int)
-    for part in _parts(db, sc, first, last, _source(sc, axes, where, tracks, "day"), where, tracks):
-        for key, days in _days_in(db, part, axes).items():  # (a day is in one part)
+    if source != "months":  # (the months have the days of each recording, as bits)
+        source = _source(sc, axes, where, tracks, "day")
+    parts = _parts(db, sc, first, last, source, where, tracks)
+    rolled = _rolled(parts)
+    out: dict[Key, int] = defaultdict(int)
+    several = any(p.beside for p in parts)  # then only the counted months have days that no other part has
+    found: set[Key] = set()
+    for part in parts:
+        if several and part is not rolled:
+            grouped = _Grouped([*axes, _DAYS], part)
+            rows = _read(db, part, grouped, "DISTINCT " + ", ".join(grouped.columns), _played(part))
+            found |= {grouped.key(row) for row in rows}
+            continue
+        counted = _masked(db, part, axes) if part.source == "months" else _days_in(db, part, axes)
+        for key, days in counted.items():
             out[key] += days
+    for key, days in _count(found).items():
+        out[key] += days
     return dict(out)
 
 
@@ -764,9 +854,12 @@ def newest(
     before: tuple[datetime, uuid.UUID] | None = None,
     limit: int = 50,
 ) -> list[tuple[datetime, uuid.UUID]]:
-    """The latest plays and starts of a period, newest first: ``(when it started, its id)``. ``before``: go on after this one."""
+    """The latest plays and starts of a period, newest first: ``(when it started, its id)``. ``before``: go on after this one.
+    Those that aren't kept one by one can't be listed: there are none before ``sc.sealed_before``, or few."""
     out: list[tuple[datetime, uuid.UUID]] = []
     for part in _parts(db, sc, first, last, "plays", where, tracks):
+        if part.source != "plays":
+            continue
         older = " AND (e.started_at, e.id) < (:before_at, :before_id)" if before is not None else ""
         sql = part.sql.replace("{joins}", "", 1)
         stmt = text(
@@ -796,7 +889,7 @@ def first_with(db: Session, sc: HistoryScope, column: str) -> date | None:
                           {"u": sc.user_id, "until": sc.complete_through, **params})  # fmt: skip
         start = min(d for d in (found, *sc.dirty, sc.complete_through) if d is not None)
     counted = {"wall_events": "e.wall_ms", "covered_events": "e.covered_ms"}
-    where = (Condition((f"({counted[column]} IS NOT NULL)",), frozenset({"play"})) if counter
+    where = (Condition((f"({counted[column]} IS NOT NULL)",), frozenset({"play"}), (f"(e.{column} > 0)",)) if counter
              else negated(column_in(column, [""])))  # fmt: skip
     source, end, width = _source(sc, (), where, None), sc.today + timedelta(days=1), 31
     while start <= end:  # nearly always in the first stretch
@@ -851,6 +944,9 @@ def events_in(db: Session, sc: HistoryScope, first: date, last: date) -> int:
         total = int(db.scalar(text("SELECT sum(events) FROM timemachine_days WHERE user_id = :u AND day BETWEEN :a AND :b"),
                               {"u": sc.user_id, "a": first, "b": last}) or 0)  # fmt: skip
         after = max(first, sc.complete_through)
+    elif sc.sealed_before is not None and first < sc.sealed_before:  # (beside the plays that came since)
+        total = int(db.scalar(text("SELECT sum(events) FROM timemachine_days WHERE user_id = :u AND day BETWEEN :a AND :b "
+                                   "AND sealed"), {"u": sc.user_id, "a": first, "b": last}) or 0)  # fmt: skip
     if after <= last:
         lo, hi = history.event_bounds(after, last)
         total += int(db.scalar(text("SELECT count(*) FROM listening_events WHERE user_id = :u AND started_at >= :lo "

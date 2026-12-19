@@ -25,6 +25,8 @@ from sonara.models import (
     DownloadJob,
     ListeningEvent,
     PrivateSession,
+    TimeMachineMonth,
+    TimeMachineState,
     Track,
     TrackArtist,
     User,
@@ -43,7 +45,7 @@ from sonara.services.insights.library.checks import (
     Reader,
 )
 from sonara.services.insights.registry import Definition
-from sonara.services.timemachine import counting
+from sonara.services.timemachine import counting, sealing
 
 __all__ = ["CONVERSION_DAYS", "FEWEST", "MIN_PEOPLE", "SUGGESTIONS", "elsewhere", "everybody", "own"]
 
@@ -181,7 +183,7 @@ def _downloads(reader: Reader, *, anybody: Any = None) -> dict[str, Any]:
     """Downloads somebody asked for that arrived, and how soon they were played. First plays are those in Sonara: an
     imported history would let a track have been played before it came. ``anybody``: the ids of the people counted, and
     their plays instead of one person's."""
-    db, job, event = reader.db, DownloadJob, ListeningEvent
+    db, job, event, month = reader.db, DownloadJob, ListeningEvent, TimeMachineMonth
     asked = [job.state == "completed", job.media == "audio", job.finished_at.is_not(None)]
     if anybody is None:
         asked.append(job.requested_by_id == reader.person.id)
@@ -202,8 +204,17 @@ def _downloads(reader: Reader, *, anybody: Any = None) -> dict[str, Any]:
                event.origin.is_(None), *listeners)
         .scalar_subquery()
     )  # fmt: skip
+    summed = (  # plays that are only left in sums: the first one of each month is known
+        select(func.min(month.first_at))
+        .where(month.track_id == got.c.track_id, month.first_at >= got.c.at, month.sealed, month.source_key == "native",
+               *([month.user_id == reader.person.id] if anybody is None else
+                 [month.user_id.in_(anybody.people), private_sessions.exclude(month.first_at, month.user_id)]))
+        .scalar_subquery()
+    )  # fmt: skip
     each = select(
-        got.c.at, first.label("first"), exists().where(plays.c.track_id == got.c.track_id).label("played")
+        got.c.at,
+        func.least(first, summed).label("first"),
+        exists().where(plays.c.track_id == got.c.track_id).label("played"),
     ).subquery()
     wait = func.extract("epoch", each.c.first - each.c.at)
     columns = [func.count(), func.count().filter(or_(each.c.played, each.c.first.is_not(None))),
@@ -251,7 +262,22 @@ class _Anybody:
             select(event.track_id, func.count().cast(Integer).label("plays"), func.max(event.started_at).label("at"))
             .where(*counts).group_by(event.track_id)
         )  # fmt: skip
-        both = (union_all(kept, counted) if single else kept).subquery()
+        parts = [kept, counted] if single else [kept]
+        state = TimeMachineState
+        old = list(
+            db.scalars(
+                select(state.user_id).where(state.user_id.in_(single), state.sealed_before.is_not(None))
+            )
+        )
+        if old:
+            summed = sealing.anybodys(old, native)
+            parts.append(summed)
+            self.people += [
+                i
+                for i in old
+                if i not in heard and db.execute(sealing.anybodys([i], native).limit(1)).first()
+            ]
+        both = union_all(*parts).subquery()
         self.plays = (
             select(both.c.track_id, func.sum(both.c.plays).label("plays"), func.max(both.c.at).label("last_at"))
             .group_by(both.c.track_id).subquery("anybodys_plays")

@@ -6,7 +6,8 @@ inside the database dump's ``REPEATABLE READ`` transaction, so they describe the
   ``explicit``, the primary audio file's ``library_root_id``, SHA-256, size and codec, ``deleted_at``), ``playlist``
   (``owner_id``, name, kind, ``folder_id``, entries as ``[track id | null, title, artist]``), ``playlist_folder``,
   ``user`` (id, username, kind, active — never an email or a password hash), ``collection``, ``flow_workflow``,
-  ``blend`` (name, type and status, not who is in it), ``quality_profile``, ``collection_profile`` (each with ``owner_id``), ``settings`` (scrubbed values), and a final
+  ``blend`` (name, type and status, not who is in it), ``insights_dashboard``, ``insights_report`` (name, whose, when it
+  was made), ``quality_profile``, ``collection_profile`` (each with ``owner_id``), ``settings`` (scrubbed values), and a final
   ``counts`` line. Ids keep their column names so a restore's Explorer can apply restrictions without the database.
   Streamed (``yield_per``), bounded memory.
 * Configuration (``<work>/config.json``, a ``config`` object): settings groups scrubbed with the migration bundle's
@@ -125,6 +126,9 @@ _QUERIES: tuple[tuple[str, str], ...] = (
     ("quality_profile", "SELECT id, owner_id, name, scope FROM quality_profiles ORDER BY id"),
     ("blend", "SELECT b.id, m.user_id AS owner_id, b.name, b.type AS kind, b.status FROM blends b LEFT JOIN "
               "blend_members m ON m.blend_id = b.id AND m.role = 'owner' AND m.status = 'active' ORDER BY b.id"),
+    ("insights_dashboard", "SELECT id, user_id AS owner_id, name, created_at FROM insights_dashboards ORDER BY id"),
+    ("insights_report", "SELECT id, user_id AS owner_id, name, scope, enabled, created_at FROM insights_reports "
+                        "ORDER BY id"),
     ("collection_profile", "SELECT id, owner_id, name, scope FROM collection_profiles ORDER BY id"),
 )  # fmt: skip
 

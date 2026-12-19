@@ -396,6 +396,24 @@ def revoke_subject(db: Session, user_id: uuid.UUID, kind: str, subject_id: uuid.
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def history_deleted(db: Session, user_id: uuid.UUID, *, since: datetime | None = None, before: datetime | None = None,
+                    dry_run: bool = False) -> int:  # fmt: skip
+    """The person deleted listening history (``since``: from then on): what they shared since then may tell of it, so
+    those shares end and their snapshots go. Memories are their own words and stay. ``before``: only shares made by then
+    (an old deletion applied again). Returns how many (``dry_run``: would end)."""
+    mine = [TimeMachineShare.user_id == user_id, TimeMachineShare.revoked_at.is_(None),
+            TimeMachineShare.subject_kind != "memory"]  # fmt: skip
+    if since is not None:
+        mine.append(TimeMachineShare.created_at >= since)
+    if before is not None:
+        mine.append(TimeMachineShare.created_at <= before)
+    if dry_run:
+        return db.scalar(select(func.count()).select_from(TimeMachineShare).where(*mine)) or 0
+    ended = db.execute(update(TimeMachineShare).where(*mine).values(revoked_at=utcnow(), snapshot={})
+                       .execution_options(synchronize_session=False))  # fmt: skip
+    return int(getattr(ended, "rowcount", 0) or 0)
+
+
 def _names(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     if not ids:
         return {}

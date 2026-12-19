@@ -110,6 +110,9 @@ export function privacy(over: Partial<PrivacyExplanation> = {}): PrivacyExplanat
   return {
     user_id: BIN_IDS.me, points: points({ count: 2, expires_by: "2027-01-10T00:00:00Z" }), deletions: [],
     history_deletion: "Deleting your listening history removes it from Sonara now; 2 recovery points still hold it until 10 January 2027.",
+    selection_deletion: "Deleting the listening you choose removes it from Sonara now; 2 recovery points still hold it until 10 January 2027.",
+    insights_deletion: "Deleting what Insights keeps about you removes it from Sonara now; 2 recovery points still hold it until 10 January 2027.",
+    downloaded_files: "Files that were downloaded, sent by email or saved by a module before can’t be taken back.",
     watch_deletion: "Deleting Watch data removes it now; 2 recovery points still hold it until 10 January 2027.",
     timemachine_deletion: "Deleting your Time Machine data removes it now; 2 recovery points still hold it until 10 January 2027.",
     blend_deletion: "What you shared, voted and wrote in a Blend you leave is deleted; 2 recovery points still hold it until 10 January 2027.",

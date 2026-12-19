@@ -121,6 +121,16 @@ SPECS: dict[str, Spec] = {
         "AND status = 'active'",
         copyable=False,
     ),
+    "insights_dashboard": Spec(
+        "insights_dashboard",
+        "insights_dashboards",
+        "insights_dashboard",
+        "personal",
+        owner_column="user_id",
+    ),
+    "insights_report": Spec(
+        "insights_report", "insights_reports", "insights_report", "personal", owner_column="user_id"
+    ),
     "settings": Spec("settings", "", "settings", "config"),
     "audio_file": Spec("audio_file", "audio_files", "audio_file", "media", "relative_path"),
 }
@@ -630,6 +640,15 @@ def apply_entity(db: Session, stage: Connection, spec: Spec, plan: Plan, action:
         blend_vault.before_collection_restore(
             db, snap, live=there and action != "copy", copy=action == "copy"
         )
+    if spec.type in (
+        "insights_dashboard",
+        "insights_report",
+    ):  # Phase 43: who gets one isn't a backup's to say
+        from sonara.services.insights import vault as insights_vault
+
+        return insights_vault.apply(
+            db, live, snap, exists_here=plan.status == "exists", action=action, restore_id=restore_id
+        )
     with_dependencies(db, stage, live, spec, snap, None)
     target_id = plan.id
     result: dict[str, Any] = {}
@@ -747,6 +766,10 @@ def undo_snapshot(db: Session, spec: Spec, snapshot_row: Any) -> dict[str, Any]:
         from sonara.services.blend import vault as blend_vault
 
         return blend_vault.undo(db, snapshot_row)
+    if spec.type in ("insights_dashboard", "insights_report"):
+        from sonara.services.insights import vault as insights_vault
+
+        return insights_vault.undo(db, snapshot_row)
     snap = rowgraph.load(snapshot_row)
     entity_id = str(snapshot_row.entity_id)
     _delete_root(db, spec, entity_id)

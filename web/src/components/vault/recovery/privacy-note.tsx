@@ -14,7 +14,7 @@ import { recycleApi, recycleKeys, type PrivacyExplanation } from "@/lib/vault/re
 import { cn } from "@/lib/utils";
 import { useVaultAccess } from "./shared";
 
-export type PrivacyKind = keyof Pick<PrivacyExplanation, "history_deletion" | "watch_deletion" | "account_deletion" | "timemachine_deletion" | "blend_deletion">;
+export type PrivacyKind = keyof Pick<PrivacyExplanation, "history_deletion" | "watch_deletion" | "account_deletion" | "timemachine_deletion" | "blend_deletion" | "selection_deletion" | "insights_deletion">;
 
 export function PrivacyNote({ kind, userId, className }: { kind: PrivacyKind; /** Someone else's account (`vault.manage`). */ userId?: UUID | null; className?: string }) {
   const access = useVaultAccess();

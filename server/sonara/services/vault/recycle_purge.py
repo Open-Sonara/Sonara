@@ -37,6 +37,7 @@ from sonara.models import (
     AudioFile,
     ListeningEvent,
     PlaylistEntry,
+    TimeMachineMonth,
     Track,
     TrackArtist,
     User,
@@ -46,6 +47,7 @@ from sonara.models import (
     VaultProtectedAsset,
     VaultRecycleBin,
 )
+from sonara.services.timemachine import sealing
 from sonara.services.vault import config, deletions, events, jobs, maintenance, protection, recycle
 from sonara.services.vault.recycle import GROUP_TYPES, LIBRARY_TYPES, OPEN_STATES, TRASH_DIR
 from sonara.services.vault.recycle_entities import ENTITIES
@@ -119,6 +121,8 @@ def _shared(db: Session, track_ids: list[uuid.UUID]) -> dict[str, Any]:
             CollectionRequirement.satisfied_track_id.in_(track_ids)))) or 0  # fmt: skip
     plays = db.scalar(select(func.count()).select_from(ListeningEvent)
                       .where(ListeningEvent.track_id.in_(track_ids))) or 0  # fmt: skip
+    # and those that are only left in sums
+    plays += db.scalar(select(func.sum(TimeMachineMonth.events)).where(*sealing.of_tracks(track_ids))) or 0
     return {"playlist_slots": int(slots[0] or 0), "playlists": int(slots[1] or 0), "favorites": int(favorites),
             "collection_requirements": int(requirements), "plays": int(plays),
             "compilation_parts": _parts(db, track_ids)}  # fmt: skip
@@ -249,6 +253,7 @@ def fill_snapshots(db: Session, track_ids: list[uuid.UUID]) -> None:
     name (VG10, VG21, TI13), and Time Machine's rollups of the months holding their plays are marked for a rebuild
     (the plays are keyed by name from now on). Set-based, for any number of tracks; call it **before** the delete."""
     from sonara.services.timemachine import aggregates as timemachine_aggregates
+    from sonara.services.timemachine import sealing
 
     ids = list(dict.fromkeys(track_ids))
     if not ids:
@@ -267,6 +272,9 @@ UPDATE playlist_entries p SET title_snapshot = coalesce(p.title_snapshot, n.titl
   artist_snapshot = coalesce(p.artist_snapshot, n.artist)
 FROM names n WHERE p.track_id = n.id AND (p.title_snapshot IS NULL OR p.artist_snapshot IS NULL)"""),
                    {"ids": chunk})  # fmt: skip
+        # Phase 43: plays that are only left in sums keep the recording by name as well
+        names = db.execute(text(_FILL_NAMES + " SELECT id, title, artist, album FROM names"), {"ids": chunk})  # noqa: S608
+        sealing.detached(db, {row.id: (row.title, row.artist, row.album) for row in names})
         for table in _BLEND_ROWS:
             db.execute(text(_FILL_NAMES + """
 UPDATE {table} b SET title = coalesce(b.title, n.title), artist = coalesce(b.artist, n.artist),

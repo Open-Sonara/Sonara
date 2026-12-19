@@ -206,7 +206,7 @@ export function serverSettings(over: Partial<InsightsServerSettings> = {}): Insi
     aggregation_interval_min: 60,
     digest_frequency: "off",
     completeness_drop_points: 5,
-    retention: { play_details: null, raw_plays: null, report_runs: null, sessions: null, offers: 180, exports: 7, metrics: 730, acquisition: 730 },
+    retention: { play_details: null, raw_plays: null, report_runs: null, sessions: null, offers: 180, exports: 7, metrics: 730, acquisition: 730, transfers: null },
     ...over,
   };
 }

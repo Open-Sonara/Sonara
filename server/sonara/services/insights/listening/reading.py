@@ -19,7 +19,7 @@ import json
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import cached_property
 from typing import Any, cast
@@ -92,7 +92,8 @@ class Chosen:
 @dataclass(frozen=True, eq=False)
 class Narrowed:
     """Which plays are meant: those of the local days ``first``…``last`` that fit ``where``, of ``chosen`` (None: any
-    recording). ``hidden``: how many recordings that would be meant the person may not see."""
+    recording). ``hidden``: how many recordings that would be meant the person may not see. ``since``: older plays don't say
+    any more what ``where`` asks of them (``spread.not_kept``), so it's only about those from this day on."""
 
     first: date
     last: date
@@ -100,6 +101,7 @@ class Narrowed:
     chosen: Chosen | None = None
     hidden: int = 0
     when: Node | None = None  # the conditions that only say which days: for how many days there were
+    since: date | None = None
 
     @property
     def nothing(self) -> bool:
@@ -278,17 +280,25 @@ class Reading:
             if len(seen) < len(played):
                 chosen, hidden = Chosen(seen, ALL), len(played) - len(seen)
         conditions = [self._condition(part, first, last) for part in rest]
-        return Narrowed(first, last, spread.all_of(*conditions), chosen, hidden, filters.both(*when))
+        return self.told(
+            Narrowed(first, last, spread.all_of(*conditions), chosen, hidden, filters.both(*when))
+        )
+
+    def told(self, n: Narrowed, axes: Iterable[Axis] = ()) -> Narrowed:
+        """``n`` without the older plays, if those were summarized and don't say any more what its conditions ask together with
+        ``axes`` (the app and the artist of a play, say). Counting them as if they didn't fit would be a wrong number."""
+        edge = self.sc.sealed_before
+        if edge is None or n.since is not None or n.where is None or n.where.needs <= spread.SUMMED:
+            return n
+        return replace(n, first=max(n.first, edge), since=edge) if self.not_kept(n, axes) else n
 
     def limited(self, n: Narrowed, tracks: Iterable[uuid.UUID], others: Iterable[str] = ()) -> Narrowed:
         """``n`` for some of its recordings only."""
-        return Narrowed(
-            n.first, n.last, n.where, Chosen(frozenset(tracks), Others(frozenset(others))), n.hidden, n.when
-        )
+        return replace(n, chosen=Chosen(frozenset(tracks), Others(frozenset(others))))
 
     def within(self, n: Narrowed, first: date, last: date) -> Narrowed:
         """``n`` for some of its days only."""
-        return Narrowed(max(n.first, first), min(n.last, last), n.where, n.chosen, n.hidden, n.when)
+        return replace(n, first=max(n.first, first), last=min(n.last, last))
 
     def _candidates(self, music: Iterable[Node], first: date, last: date) -> frozenset[uuid.UUID]:
         """Recordings among which everything that can fit is: the tracks of the artist, album or track asked for, else
@@ -502,8 +512,16 @@ class Reading:
             self.db, self.sc, n.first, n.last, list(axes), names=tuple(names), **self.asked(n)
         )
 
+    def not_kept(self, n: Narrowed, axes: Iterable[Axis] = ()) -> bool:
+        """Whether a part of these plays was summarized without what is asked of them (``spread.not_kept``)."""
+        if n.nothing or self.sc.sealed_before is None:
+            return False
+        return spread.not_kept(self.db, self.sc, n.first, n.last, axes, **self.asked(n))
+
     def recordings(self, n: Narrowed, names: Iterable[str]) -> dict[str, dict[str, int]]:
-        """Every recording with a play or a start, by its key, with its counters (read once, also for a part of it)."""
+        """Every recording with a play or a start, by its key, with its counters (read once, also for a part of it). About the
+        plays whose recording is known together with what the conditions ask (:meth:`told`)."""
+        n = self.told(n, [spread.RECORDING])
         if n.nothing:
             return {}
         wanted = frozenset(("plays", "listened_ms", *names))
@@ -525,6 +543,7 @@ class Reading:
 
     def has_recordings(self, n: Narrowed, names: Iterable[str]) -> bool:
         """Whether :meth:`recordings` has them already."""
+        n = self.told(n, [spread.RECORDING])
         where = id(n.where) if n.where is not None else None
         for chosen in {None, id(n.chosen) if n.chosen is not None else None}:
             have = self._rows.get((n.first, n.last, where, chosen))

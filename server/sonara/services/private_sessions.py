@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import ListeningEvent, PrivateSession
-from sonara.services.timemachine import counting, history, keys
+from sonara.services.timemachine import counting, history, keys, sealing
 
 __all__ = ["PrivatePlays", "any_between", "changed", "exclude", "export", "history_deleted", "plays"]
 
@@ -107,7 +107,8 @@ def plays(
 ) -> list[PrivatePlays]:
     """The plays of the person's private sessions from ``first`` to ``last`` (local days in ``tz``, both included; None:
     no limit), one row per day, source and recording, the oldest day first. Subtract them from anything counted without
-    :func:`exclude`."""
+    :func:`exclude`. Of plays that are only left in sums (Phase 43), all of a day with a private session: which of them
+    were private isn't known any more."""
     e = ListeningEvent
     query = select(
         e.started_at, e.time_precision, e.origin, e.migration_source_id, e.track_id, e.external_recording_id,
@@ -133,6 +134,15 @@ def plays(
         entry.skipped += row.skipped
         entry.completed += row.completed
         entry.listened_ms += row.played_ms or 0
+    for day, source, key, events, counted, skipped, completed, ms in sealing.private_plays(
+        db, user_id, tz, first, last
+    ):
+        entry = found.setdefault((day, source, key), PrivatePlays(day, source, key))
+        entry.events += events
+        entry.plays += counted
+        entry.skipped += skipped
+        entry.completed += completed
+        entry.listened_ms += ms
     return sorted(found.values(), key=lambda p: (p.day, p.source, p.key))
 
 
@@ -145,12 +155,21 @@ def export(db: Session, user_id: uuid.UUID) -> list[dict[str, str | None]]:
 
 
 def history_deleted(
-    db: Session, user_id: uuid.UUID, *, since: datetime | None = None, now: datetime | None = None
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    now: datetime | None = None,
 ) -> None:
-    """The person's listening history was deleted (``since`` None: all of it): the windows that only covered deleted
-    plays go. A session that is still on goes on, or what is played next would not be private anymore."""
+    """The person's listening history was deleted (``since`` None: all of it; ``until``: up to then): the windows that
+    only covered deleted plays go. A session that is still on goes on, or what is played next would not be private
+    anymore."""
     now = now or utcnow()
     after = [] if since is None else [PrivateSession.started_at >= since]
+    if until is not None and until < now:
+        db.execute(delete(PrivateSession).where(PrivateSession.user_id == user_id, PrivateSession.ends_at <= until, *after))  # fmt: skip
+        return
     db.execute(
         delete(PrivateSession).where(PrivateSession.user_id == user_id, PrivateSession.ends_at <= now, *after)
     )

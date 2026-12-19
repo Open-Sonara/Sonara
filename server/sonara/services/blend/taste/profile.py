@@ -44,6 +44,7 @@ from sonara.models import (
     PrivateSession,
     PublicProfile,
     RecommendationHide,
+    TimeMachineMonth,
     User,
     UserDiscoveryPreferences,
     UserRating,
@@ -311,6 +312,13 @@ def tracks_changed(db: Session, track_ids: Iterable[uuid.UUID]) -> None:
             or_(
                 select(ListeningEvent.id)
                 .where(ListeningEvent.user_id == p.user_id, in_values(ListeningEvent.track_id, ids))
+                .exists(),
+                select(TimeMachineMonth.user_id)  # plays that are only left in sums
+                .where(
+                    TimeMachineMonth.user_id == p.user_id,
+                    TimeMachineMonth.sealed,
+                    in_values(TimeMachineMonth.track_id, ids),
+                )
                 .exists(),
                 select(Favorite.user_id)
                 .where(

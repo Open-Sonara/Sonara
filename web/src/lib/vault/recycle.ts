@@ -49,6 +49,8 @@ export type RestoreMode = (typeof RESTORE_MODES)[number];
 export const DELETION_KINDS = [
   "user",
   "listening_history",
+  "listening_selection",
+  "insights_data",
   "watch_data",
   "timemachine_data",
   "blend_membership",
@@ -62,6 +64,8 @@ export type DeletionKind = (typeof DELETION_KINDS)[number];
 export const DELETION_KIND_LABELS: Record<DeletionKind, string> = {
   user: "Account deleted",
   listening_history: "Listening history deleted",
+  listening_selection: "Chosen plays deleted",
+  insights_data: "Insights data deleted",
   watch_data: "Watch data deleted",
   timemachine_data: "Time Machine data deleted",
   blend_membership: "Someone left a Blend",
@@ -265,6 +269,11 @@ export interface PrivacyExplanation {
   points: PointsSummary;
   deletions: PrivacyDeletion[];
   history_deletion: string;
+  /** Phase 43: deleting chosen plays, and what Insights keeps about them (`DELETE /insights/data`). */
+  selection_deletion: string;
+  insights_deletion: string;
+  /** What no deletion reaches: files that were downloaded or sent. */
+  downloaded_files: string;
   watch_deletion: string;
   /** Phase 41: deleting all Time Machine data (`DELETE /timemachine/data`). */
   timemachine_deletion: string;
@@ -462,6 +471,10 @@ export function subjectText(record: Pick<DeletionRecord, "kind" | "subject">): s
       return [`Account ${short(str("user_id"))}`, str("since") ? `plays since ${str("since")!.slice(0, 10)}` : "all plays", str("before") ? `before ${str("before")!.slice(0, 10)}` : null].filter(Boolean).join(", ");
     case "watch_data":
       return [`Account ${short(str("user_id"))}`, str("scope") === "history" ? "monitoring history" : str("scope") === "all" ? "all Watch data" : str("scope")].filter(Boolean).join(", ");
+    case "listening_selection": // which plays is the person's own business
+      return `Account ${short(str("user_id"))}, chosen plays`;
+    case "insights_data":
+      return [`Account ${short(str("user_id"))}`, s.dashboards === true ? "dashboards and reports too" : null].filter(Boolean).join(", ");
     case "timemachine_data":
       return `Account ${short(str("user_id"))}`;
     case "blend_membership":

@@ -519,7 +519,8 @@ def record_event(
         raise NotFound("Track not found.")
     created = event is None
     if event is None:
-        if plays.deleted_since(db, user.id, started_at):
+        if plays.deleted_since(db, user.id, started_at, track_id=track.id, device_id=report.device_id,
+                               device_label=device_label, client=report.client):  # fmt: skip
             return EventOutcome(False, False, False, False, reason="deleted")
         event = _new_event(db, user, track, client_event_id=client_event_id, started_at=started_at,
                            context_type=context_type, context_id=context_id, device_label=device_label,

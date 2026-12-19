@@ -54,6 +54,7 @@ from sonara.models import (
 )
 from sonara.models.watch import LIFECYCLES_UPCOMING
 from sonara.services import imported_history
+from sonara.services.timemachine import sealing
 from sonara.services.watch import clock
 from sonara.services.watch import history as watch_history
 
@@ -293,6 +294,13 @@ def _playback_cards(db: Session, user_id: uuid.UUID, low: datetime, high: dateti
                             .where(*imported_history.mine(db, user_id), in_values(Track.album_id, set(albums)),
                                    ListeningEvent.started_at < high)
                             .group_by(Track.album_id)).all())  # fmt: skip
+    user = db.get(User, user_id)
+    for row in sealing.recordings(db, user, tracks=tracks) if user is not None else []:
+        album_id = (
+            tracks.get(row.track_id) if row.track_id is not None else None
+        )  # (plays that are only left in sums)
+        if album_id is not None and row.first_at is not None and row.first_at < high:
+            first[album_id] = min(first.get(album_id) or row.first_at, row.first_at)
     waits: list[tuple[int, ReleaseGroup]] = []
     for album_id, played in first.items():
         group = groups.get(albums[album_id]) if album_id in albums else None
