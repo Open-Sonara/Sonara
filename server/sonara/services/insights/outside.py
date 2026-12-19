@@ -43,6 +43,8 @@ from sonara.core.sql import in_values
 from sonara.core.timeutil import utc_iso, utcnow
 from sonara.models import (
     Album,
+    Artist,
+    Composition,
     InsightsCard,
     InsightsLink,
     InsightsReportRun,
@@ -179,11 +181,9 @@ def sentences(db: Session, user: User, *, include_imported: bool, explicit: bool
     return [LEFT_OUT[k] for k in left_out(db, user, include_imported=include_imported, explicit=explicit)]
 
 
-def _hidden_tracks(
-    db: Session, user: User, now: Mapping[str, Any], *, explicit: bool
-) -> frozenset[uuid.UUID]:
-    """The recordings the person played that nobody else sees. Core statements: the session's restrictions mustn't keep a
-    recording out of this set."""
+def _is_hidden(db: Session, user: User, now: Mapping[str, Any], *, explicit: bool) -> list[Any]:
+    """The conditions any of which hides a recording from everybody else. Core statements: the session's restrictions mustn't
+    keep a recording from being hidden."""
     table = Track.__table__
     conditions: list[Any] = []
     if explicit and now["explicit"]:
@@ -203,6 +203,42 @@ def _hidden_tracks(
     rules = restrictions.of(user)
     if rules.active:
         conditions.append(~func.coalesce(restrictions.track_clause(rules, table), False))
+    return conditions
+
+
+def names_hidden(db: Session, user: User, named: Iterable[tuple[str, str]]) -> bool:
+    """Whether something of this (``(kind, id)``: tracks, albums, artists, works) can't be named to others of this server today:
+    who made it is hidden, or the person themselves may not see it. Explicit tracks are their reader's own setting."""
+    now = hiding(db, user)
+    ids: dict[str, list[uuid.UUID]] = {}
+    for kind, ident in named:
+        ids.setdefault(kind, []).append(uuid.UUID(ident))
+    artists = [uuid.UUID(i) for i in now["artists"]]
+    if set(artists) & set(ids.get("artist", ())):
+        return True
+    tracks, conditions = Track.__table__, _is_hidden(db, user, now, explicit=False) if "track" in ids else []
+    asked = (
+        [select(tracks.c.id).where(in_values(tracks.c.id, ids["track"]), or_(*conditions))]
+        if conditions
+        else []
+    )
+    if artists:
+        albums, works, people = Album.__table__, Composition.__table__, Artist.__table__
+        if "album" in ids:
+            asked.append(select(albums.c.id).where(in_values(albums.c.id, ids["album"]),
+                                                   in_values(albums.c.album_artist_id, artists)))  # fmt: skip
+        if "work" in ids:  # it says its artist by name
+            said = func.lower(people.c.name) == func.lower(works.c.original_artist_name)
+            asked.append(select(works.c.id).where(in_values(works.c.id, ids["work"]),
+                                                  exists(select(people.c.id).where(in_values(people.c.id, artists), said))))  # fmt: skip
+    return any(db.scalar(stmt.limit(1)) is not None for stmt in asked)
+
+
+def _hidden_tracks(
+    db: Session, user: User, now: Mapping[str, Any], *, explicit: bool
+) -> frozenset[uuid.UUID]:
+    """The recordings the person played that nobody else sees."""
+    table, conditions = Track.__table__, _is_hidden(db, user, now, explicit=explicit)
     if not conditions:
         return frozenset()
     played = exists(select(ListeningEvent.id).where(ListeningEvent.user_id == user.id,

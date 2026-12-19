@@ -38,6 +38,7 @@ from sonara.services.insights import (
     dashboards,
     frozen,
     outside,
+    portable,
     registry,
     reports,
     scope,
@@ -55,7 +56,7 @@ MAX_BYTES = 1_500_000
 LONGEST = timedelta(days=366)
 NOT_FOUND = "This isn't shared with you any more."
 STAYS = "This names something only you have, like a playlist or a device. Others choose their own there."
-NAMES_HIDDEN = "A filter in it names an artist or a playlist you hide. Take it out first."
+NAMES_HIDDEN = "A filter in it names an artist or a playlist you hide, or a song or an album of theirs. Take it out first."
 
 Kind = Literal["report", "dashboard", "setup", "card"]
 
@@ -131,16 +132,19 @@ def _setup(db: Session, user: User, wanted: Wanted) -> _Made:
     else:
         raise ValidationFailed({"dashboard_id": ["Choose a dashboard or a report."]})
     asks, hidden = json.dumps(config.dump(), default=str), outside.hiding(db, user)
-    named = any(
-        i in asks for i in (*hidden["artists"], *hidden["playlists"])
-    )  # its filter would tell the name
+    names = portable.pack(ctx, config.dump()).named
+    # its filter would tell the name
+    named = any(i in asks for i in (*hidden["artists"], *hidden["playlists"])) or outside.names_hidden(
+        db, user, names.values()
+    )
     plain = json.loads(json.dumps(file, default=str))
     stays = [{"widget": str(x.get("widget") or ""), "title": str(x.get("title") or ""), "code": "stays", "message": STAYS}
              for x in left]  # fmt: skip
     needed = sorted(needs.permissions) if needs.administrative else []
     return _Made(
-        wanted.title or str(plain["name"]), {"file": plain}, needed, stays, NAMES_HIDDEN if named else None
-    )
+        wanted.title or str(plain["name"]), {"file": plain, "names": {k: list(v) for k, v in names.items()}}, needed, stays,
+        NAMES_HIDDEN if named else None,
+    )  # fmt: skip
 
 
 def _card(db: Session, user: User, wanted: Wanted, now: datetime | None) -> _Made:
@@ -317,9 +321,11 @@ def state_of(db: Session, owner: User, row: InsightsShare, *, now: datetime | No
         return "expired"
     if not outside.takes_part(db, owner):
         return "off"
-    if row.kind != "setup" and not outside.still_fine(
-        db, owner, (row.data or {}).get("hiding"), explicit=row.kind == "card"
-    ):
+    data = row.data or {}
+    if row.kind == "setup":  # it has no numbers, but names
+        names = [(kind, ident) for kind, ident in (data.get("names") or {}).values()]
+        return "outdated" if names and outside.names_hidden(db, owner, names) else "active"
+    if not outside.still_fine(db, owner, data.get("hiding"), explicit=row.kind == "card"):
         return "outdated"
     return "active"
 
@@ -424,7 +430,7 @@ def _content(
 ) -> dict[str, Any]:
     """``{"page" | "setup" | "card"}``. ``reader`` None: what is stored, for the preview."""
     if kind == "setup":
-        file = data["file"]
+        file = _file(db, reader, data)
         return {"setup": {"kind": file["kind"], "name": file["name"], "description": file.get("description") or "",
                           "file": file}}  # fmt: skip
     if kind == "card":
@@ -439,6 +445,22 @@ def _content(
     answers = frozen.for_reader(db, seen, owner.id if reader is not None else uuid.UUID(int=0), stored)
     return {"page": {"sections": data["sections"], "widgets": answers, "as_of": data["as_of"], "first": data["first"],
                      "last": data["last"]}}  # fmt: skip
+
+
+def _file(db: Session, reader: User | None, data: Mapping[str, Any]) -> dict[str, Any]:
+    """A setup without the names of what the reader's account may not see: these conditions stay, like one about a playlist
+    of the owner's."""
+    file: dict[str, Any] = data["file"]
+    if reader is None or not data.get("names"):
+        return file
+    wanted: dict[str, set[str]] = {}
+    for kind, ident in data["names"].values():
+        wanted.setdefault(kind, set()).add(ident)
+    with scope.as_person(db, reader):
+        ctx = engine.context(db, reader)
+        seen = {(k, i) for k, ids in wanted.items() for i in refs.describe(ctx, k, sorted(ids))}
+    unseen = {t: portable.unnamed(kind) for t, (kind, i) in data["names"].items() if (kind, i) not in seen}
+    return {**file, "entities": {**file["entities"], **unseen}}
 
 
 def _readable(db: Session, reader: User | None, built: Built) -> Built:
@@ -494,7 +516,7 @@ def use_setup(db: Session, reader: User, share_id: uuid.UUID, *, name: str | Non
         raise ValidationFailed({"share_id": ["There is nothing to use here: this shows numbers."]})
     if not reader.has_permission(registry.USE):
         raise Forbidden("You don't have permission to make dashboards and reports.", details={"missing": [registry.USE]})  # fmt: skip
-    file = row.data["file"]
+    file = _file(db, reader, row.data)
     ctx = engine.context(db, reader)
     if file["kind"] == "dashboard":
         return dashboards.import_file(ctx, file, name=name, preview=look, origin={"from": "share"})

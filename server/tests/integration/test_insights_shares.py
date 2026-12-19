@@ -241,6 +241,41 @@ def test_a_setup_that_names_what_is_hidden(db: Session, everything_counts: Any) 
         share(db, w.ana, Wanted("setup", dashboard_id=it), w.twin)
 
 
+@pytest.mark.parametrize("what", ["own", "featured", "album", "record"])
+def test_a_setup_names_no_music_that_is_hidden(db: Session, ben: User, what: str) -> None:
+    """A filter for one song names its artists, too; also when they are hidden after it was shared."""
+    w = world(db, hiding=False)
+    album = w.secret["album"].album_id
+    field, ident = ("album", album) if what == "record" else ("track", w.secret[what].id)
+    tree = {"field": field, "op": "eq", "value": str(ident)}
+    it = board(db, w.ana, {"type": "stat", **plays(dataset="listening", filters=tree)})
+    fine = board(db, w.ana, {"type": "stat", **plays(dataset="listening", filters={**tree, "field": "track", "value": str(w.lib["Alpha 1"].id)})})  # fmt: skip
+    asked, other = Wanted("setup", dashboard_id=it), Wanted("setup", dashboard_id=fine)
+    rows = [share(db, w.ana, x, ben) for x in (asked, other)]
+    assert all(sees(db, ben, row) is not None for row in rows)
+    hide(db, w)
+    assert sees(db, ben, rows[0]) is None and shares.state_of(db, w.ana, rows[0], now=NOW) == "outdated"
+    assert sees(db, ben, rows[1]) is not None
+    assert shares.preview(db, w.ana, asked, now=NOW)["problems"] == [shares.NAMES_HIDDEN]
+    assert shares.preview(db, w.ana, other, now=NOW)["problems"] == []
+
+
+def test_a_setup_for_a_restricted_account(db: Session, ben: User) -> None:
+    """What its reader may not see has no name there either."""
+    w = world(db)
+    tree = {"field": "track", "op": "in", "value": [str(w.lib[t].id) for t in ("Alpha 1", "Beta 1")]}
+    it = board(db, w.ana, {"type": "stat", **plays(dataset="listening", filters=tree)})
+    row = share(db, w.ana, Wanted("setup", dashboard_id=it), ben)
+    ben.restrictions = {"hide_explicit": True, "library_root_ids": []}
+    track = w.lib["Beta 1"]
+    track.explicit = True
+    db.commit()
+    said = json.dumps(sees(db, ben, row))
+    assert "Alpha 1" in said and "Beta" not in said
+    _, review = shares.use_setup(db, ben, row.id, look=True)
+    assert "Beta" not in json.dumps(review) and [u["reason"] for u in review["unmatched"]] == ["private"]
+
+
 # --- who sees it ---------------------------------------------------------------------------------------------------
 
 

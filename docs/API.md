@@ -5819,13 +5819,13 @@ Previews and pictures (also `links/picture`): 60 a minute per person.
   |---|---|---|
   | `report` | `run_id` | `page: { sections: [{ title, widgets: [id] }], widgets: [as in a report's run], as_of, first, last }` |
   | `dashboard` | `dashboard_id` (as it is now) or `run_id` (one that was kept) | `page` |
-  | `setup` | `dashboard_id` or `report_id` | `setup: { kind: dashboard \| report, name, description, file }`: to use with one's own listening. No numbers, nothing only the owner has |
+  | `setup` | `dashboard_id` or `report_id` | `setup: { kind: dashboard \| report, name, description, file }`: to use with one's own listening. No numbers, nothing only the owner has. It can't be shared while a filter names an artist or a playlist the owner hides, or music of such an artist, and closes when they hide it later |
   | `card` | `card`, `design` | `card: { content, pictures, design, name }` |
 
   `left_out` codes: `module`, `personal` (rests on more than plays: recommendations, ratings, taste), `own` (names the owner's devices, playlists or imports), `failed`, and for a setup `stays` (its filter names something only the owner has).
 - `POST /insights/shares { …, title?, user_ids (1 to 20) | role, expires_at? (within a year), digest? }` → 201 **`ShareOut`** = `{ id, kind, title, state: active | outdated | expired | revoked | off, role, people: [{ id, username, display_name }], permissions, created_at, expires_at, revoked_at }`. With the preview's `digest`: 409 `details.reason: changed` when it would be something else by now. 403 `details: { reason: "permissions", missing, people }` when it has numbers about the server that not everybody chosen may see. 409 `empty`, `limit` (200) or `too_large`. Nobody is notified.
 - `GET /insights/shares?cursor=&limit=` → `{ items: [ShareOut], roles: [{ code, name }], next_cursor }`; people come from `GET /people`. `DELETE /insights/shares/{id}` → the share, `revoked`, with its content deleted; a second time takes it off the list (`null`).
-- `GET /insights/shared-with-me` → `{ items: [{ id, kind, title, owner, created_at, expires_at }], next_cursor }`. `GET /insights/shared-with-me/{id}` → the same and `content`. What the reader's account may not see has no name ("Not visible to you") and no picture; filters and links into the owner's numbers aren't there. 404 when it isn't (any more) for them. `GET …/{id}/card.png|svg`: a shared card, drawn for this reader.
+- `GET /insights/shared-with-me` → `{ items: [{ id, kind, title, owner, created_at, expires_at }], next_cursor }`. `GET /insights/shared-with-me/{id}` → the same and `content`. What the reader's account may not see has no name ("Not visible to you"; in the file of a setup `name: null`) and no picture; filters and links into the owner's numbers aren't there. 404 when it isn't (any more) for them. `GET …/{id}/card.png|svg`: a shared card, drawn for this reader.
 - `POST /insights/shared-with-me/{id}/use { name?, preview? }` → `{ kind, id | null, name, widgets, unmatched, problems }`: makes a shared setup one's own (`insights.use`); `preview` only says what would be different.
 
 #### Links without an account
