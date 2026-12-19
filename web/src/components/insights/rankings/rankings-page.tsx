@@ -19,6 +19,7 @@ import { retryInsights } from "@/lib/insights/api";
 import { rankChangeText } from "@/lib/insights/chart";
 import { both } from "@/lib/insights/filters";
 import type { InsightsQuery, ItemsRequest } from "@/lib/insights/types";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedApi, playedKeys, type RankingAsk } from "@/lib/insights/w2/api";
 import { comparedHref, inLibrary, libraryHref, type One, oneHref, search } from "@/lib/insights/w2/links";
@@ -34,6 +35,7 @@ import { InsightsToolbar } from "../toolbar";
 import { useInsightsView, type ViewDefaults } from "../use-view";
 import { BehindNumbers, Lead, Notes, PageBody, Pager, PlayButton, useBehind } from "../w2/parts";
 import { pageOf, useAddress } from "../w2/use-address";
+import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { type Players, usePlayFromHere } from "../w2/use-play";
 
 const ROWS = 50;
@@ -57,6 +59,8 @@ const DIMENSIONS: Record<string, string> = {
   languages: "language",
   moods: "mood",
 };
+/** Lists that can become a picture to share. */
+const CARDS: Record<string, string> = { tracks: "top_tracks", artists: "top_artists" };
 const ORDERS = ["plays", "listened_ms", "active_days", "completion_rate", "replay_rate", "recent_plays", "rating", "consistency", "skips"] as const;
 const ORDER_LABELS: Record<(typeof ORDERS)[number], string> = {
   plays: "Plays",
@@ -94,7 +98,16 @@ export function RankingsPage({ page }: { page: RankingsPageKey }) {
   const definition = query.data?.orders.find((o) => o.id === order)?.definition;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-6" data-testid={`insights-${page}`}>
-      <PageIntro title={title} description={description} actions={<Elsewhere page={page} period={search(period)} />} />
+      <PageIntro
+        title={title}
+        description={description}
+        actions={
+          <>
+            <Elsewhere page={page} period={search(period)} />
+            <SoundtrackMenu period={period} />
+          </>
+        }
+      />
       <div className="grid gap-3">
         <InsightsToolbar view={view} labels={query.data?.answer.labels} />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -154,6 +167,11 @@ function RankingBody({ ranking, number, view, pageHref }: { ranking: Ranking; nu
           )}
           {known && <PlaylistButton size="sm" source={source} name={name} count={kind === "tracks" ? answer.total_rows : null} />}
           <ExportButton size="sm" canCreate={create} ask={{ kind: "query", query: answer.query as unknown as InsightsQuery }} result={answer} chart={{ type: "bar", metric: order }} name={name} />
+          {CARDS[kind] && create && insightsPageBuilt("shared") && (
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/insights/shared${search(view.period, null, { make: CARDS[kind] })}`}>Make a card</Link>
+            </Button>
+          )}
         </div>
       </div>
       <RankedTable ranking={ranking} rows={rows} players={players} ids={ids} view={view} />
