@@ -71,6 +71,32 @@ describe("the filter dialog", () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it("finds a field by its name where there are many", async () => {
+    const more = Array.from({ length: 20 }, (_, i) => ({ ...SONGS.fields[0], key: `f${i}`, label: `Field ${i}` }));
+    renderWithQueries(<FilterDialog dataset={{ ...SONGS, fields: [...SONGS.fields, ...more] }} value={null} onApply={apply} onClose={close} />);
+    await userEvent.click(screen.getByTestId("filter-add"));
+    const what = screen.getByRole("button", { name: "What: Artist" });
+    expect(what).toHaveFocus();
+    await userEvent.click(what);
+    await userEvent.type(screen.getByRole("textbox", { name: "Search: What" }), "release");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("option", { name: "Release year" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Release year" }), "1990");
+    await userEvent.click(screen.getByTestId("filter-apply"));
+    expect(apply).toHaveBeenCalledWith({ field: "year", op: "gte", value: 1990 });
+  });
+
+  it("lists many fields under their headings, each heading once", async () => {
+    const [field] = SONGS.fields;
+    const many = Array.from({ length: 18 }, (_, i) => ({ ...field, key: `f${i}`, label: `Field ${i}`, group: i % 2 ? "Credits" : "When" }));
+    renderWithQueries(<FilterDialog dataset={{ ...SONGS, fields: many }} value={null} onApply={apply} onClose={close} />);
+    await userEvent.click(screen.getByTestId("filter-add"));
+    await userEvent.click(screen.getByRole("button", { name: "What: Field 0" }));
+    expect(screen.getAllByText("When")).toHaveLength(1);
+    expect(screen.getAllByText("Credits")).toHaveLength(1);
+    expect(screen.getAllByRole("option").map((o) => o.textContent).slice(0, 10)).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 1].map((n) => `Field ${n}`));
+  });
+
   it("says what is missing at the condition, and stays", async () => {
     open();
     await userEvent.click(screen.getByTestId("filter-add"));
@@ -83,7 +109,7 @@ describe("the filter dialog", () => {
   it("takes values from the data, with the arrow keys", async () => {
     open({ field: "codec", op: "in", value: ["opus"] });
     const picker = screen.getByTestId("filter-values");
-    expect(picker).toHaveAccessibleName("Codec: opus");
+    expect(picker).toHaveAccessibleName("Codec: opus. Choose more");
     await userEvent.click(picker);
     await screen.findByRole("option", { name: "MP3" });
     expect(api.query).toHaveBeenCalledWith(expect.objectContaining({ dataset: "songs", metrics: ["tracks"], dimensions: ["codec"], period: { preset: "lifetime" } }));

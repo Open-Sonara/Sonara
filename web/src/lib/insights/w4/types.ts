@@ -385,6 +385,11 @@ export interface ReportRecipient {
   added_at: ISODateTime;
 }
 
+export interface ReportRecipientList {
+  items: ReportRecipient[];
+  limit: number;
+}
+
 // --- exports ----------------------------------------------------------------------------------------------------------
 
 export type ExportKind = "history" | "query" | "report" | "comparison" | "taste";

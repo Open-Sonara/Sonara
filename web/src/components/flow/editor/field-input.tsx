@@ -11,11 +11,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { describeCron, isValidTimeZone, nextRuns, parseCron } from "@/lib/flow/editor/cron";
 import { SECRET_SET, hasExpression } from "@/lib/flow/editor/fields";
 import type { VariableSuggestion } from "@/lib/flow/editor/variables";
-import type { FlowCatalog, FlowCondition, FlowField, FlowVariable } from "@/lib/flow/types";
+import type { FlowCatalog, FlowCondition, FlowField, FlowGraph, FlowVariable } from "@/lib/flow/types";
+import { CARD_STEP, isPartField } from "@/lib/insights/w4/flow";
 import { cn } from "@/lib/utils";
 import { ConditionBuilder } from "./condition-builder";
 import { ENTITY_FIELD_TYPES, EntityPicker, PeoplePicker, type EntityLists } from "./entity-picker";
 import { DurationInput, NumberField } from "./basic-inputs";
+import { CardDesignPicker, NumberPartPicker } from "./insights-fields";
 import { TemplateInput } from "./template-input";
 import { useNowMinute } from "./use-now";
 
@@ -29,6 +31,8 @@ export interface FieldEnv {
   /** The node's whole config (the cron preview reads its sibling `timezone`). */
   config: Record<string, unknown>;
   readOnly: boolean;
+  /** The kind of step and the whole workflow: some texts are chosen from what another step makes (parts of a report). */
+  step?: { type: string; graph: FlowGraph };
 }
 
 export interface ControlProps {
@@ -251,6 +255,8 @@ export function FieldInput({ field, value, onChange, env, control }: { field: Fl
   switch (field.type) {
     case "text":
     case "template":
+      if (env.step && isPartField(env.step.type, field.key)) return toggle(<NumberPartPicker part={field.key as "widget" | "metric"} step={env.step} config={env.config} value={typeof value === "string" ? value : ""} onChange={onChange} label={field.label} lists={env.lists} invalid={control["aria-invalid"]} required={field.required} />);
+      if (env.step?.type === CARD_STEP && field.key === "design") return toggle(<CardDesignPicker value={typeof value === "string" ? value : ""} onChange={onChange} label={field.label} invalid={control["aria-invalid"]} />);
       return field.expressions || field.type === "template" ? (
         <TemplateInput {...templateProps} value={typeof value === "string" ? value : ""} onChange={onChange} />
       ) : (

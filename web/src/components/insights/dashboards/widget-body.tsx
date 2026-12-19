@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
 import type { ChartSelection, ChartType } from "@/lib/insights/chart";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
+import { fromModules, nothingKnown } from "@/lib/insights/w4/widget-answers";
 import type { ModuleBlock, ModuleContent, WidgetAnswer, WidgetOptions, WidgetProblem, WidgetSize, WidgetType } from "@/lib/insights/w4/types";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
@@ -122,14 +123,14 @@ export function ModuleParts({ content, level, className }: { content: ModuleCont
   );
 }
 
-/** "From Insight": whose work a widget, a measure or a report is. */
-export function FromModule({ name, className }: { name: string | null | undefined; className?: string }) {
+/** "From Insight": whose work a widget, a measure or a report is. `labels`: only what it divides by is the module's. */
+export function FromModule({ name, labels = false, className }: { name: string | null | undefined; labels?: boolean; className?: string }) {
   if (!name) return null;
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground", className)} data-testid="from-module">
       <Puzzle className="size-3.5 shrink-0" aria-hidden />
       <span className="min-w-0 truncate" dir="auto">
-        From {name}
+        {labels ? "Labels from" : "From"} {name}
       </span>
     </span>
   );
@@ -211,21 +212,43 @@ export function WidgetBody({
     }
     const result = answer?.result ?? null;
     const state: ChartState | undefined = error && result ? { kind: "stale", since: result.computed_at, onRetry } : loading || refreshing || !result ? { kind: "loading" } : undefined;
+    const unknown = result && !state && nothingKnown(result);
+    if (unknown)
+      return (
+        <>
+          {head}
+          <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-pretty text-muted-foreground" data-testid="widget-unknown">
+            {unknown}
+          </p>
+        </>
+      );
     const gone = (answer?.reasons.length ?? 0) > 0;
-    return (
+    const chart = (
       <ResultChart
         bare
         type={gone ? "table" : widget.type}
         result={result}
         title={title}
         state={state}
-        height={heightOf(widget.size)}
+        height={result && !state && result.rows.length === 0 ? 160 : heightOf(widget.size)}
         headingLevel={level}
         actions={actions}
         options={{ metric: options.metric ?? undefined }}
         weekStarts={weekStarts}
         onSelect={result && onSelect ? onSelect : undefined}
       />
+    );
+    const theirs = result ? fromModules(result) : [];
+    if (theirs.length === 0) return chart;
+    return (
+      <>
+        {chart}
+        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+          {theirs.map((m) => (
+            <FromModule key={`${m.name}:${m.labels}`} {...m} />
+          ))}
+        </div>
+      </>
     );
   };
 

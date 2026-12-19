@@ -149,7 +149,7 @@ function Row({ file, onGone }: { file: ExportFile; onGone: () => void }) {
         {working && file.percent !== null && <Progress value={file.percent} className="mt-1 max-w-64" aria-label={`How much of “${file.title}” is made`} />}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {file.status === "ready" && <DownloadLink file={file} size="sm" variant="outline" aria-label={`Save “${file.title}” (${FORMATS[file.format]})`} />}
+        {file.status === "ready" && <DownloadLink file={file} size="sm" variant="outline" aria-label={`Save it: “${file.title}” (${FORMATS[file.format]})`} />}
         <Button variant="ghost" size="icon-sm" onClick={() => (matters ? setAsking(true) : remove.mutate())} disabled={remove.isPending} aria-label={working ? `Stop making “${file.title}”` : `Delete “${file.title}” (${FORMATS[file.format]})`}>
           <Trash2 aria-hidden />
         </Button>

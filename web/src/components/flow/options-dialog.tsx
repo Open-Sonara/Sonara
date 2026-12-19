@@ -129,6 +129,9 @@ function OptionsForm({ workflow, settings, onClose }: { workflow: FlowWorkflow; 
               <NumberInput {...c} value={draft.daily_acquisitions} onValueChange={(v) => set({ daily_acquisitions: orDefault(v) })} placeholder={settings ? String(settings.daily_acquisitions) : "Default"} />
             )}
           </FormField>
+          <FormField label="From Insights per day" optional error={errors.daily_insights} hint={`${defaultHint(settings?.daily_insights)} Counts reports, files, playlists and cards.`}>
+            {(c) => <NumberInput {...c} value={draft.daily_insights} onValueChange={(v) => set({ daily_insights: orDefault(v) })} placeholder={settings ? String(settings.daily_insights) : "Default"} />}
+          </FormField>
         </div>
       </fieldset>
 

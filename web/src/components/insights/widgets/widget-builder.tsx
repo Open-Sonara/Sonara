@@ -5,7 +5,6 @@
  * a question of one's own (what, split by what, filtered, in which order, how many), a text, or what a module offers. The
  * preview beside it asks with the person's own data, and says which ways of drawing fit and why the others don't.
  */
-import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -17,16 +16,14 @@ import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/component
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api/errors";
-import { retryInsights } from "@/lib/insights/api";
 import type { ChartType } from "@/lib/insights/chart";
-import { insightsKeys } from "@/lib/insights/keys";
 import type { InsightsVocabulary } from "@/lib/insights/types";
 import { useInsightsVocabulary } from "@/lib/insights/use-insights";
-import { extensionsApi } from "@/lib/insights/w4/api";
 import { bestType, type Building, buildingOf, ONE_NUMBER, type Source, startQuestion, type TypeChoice, typesFor, widgetOf } from "@/lib/insights/w4/building";
 import { MAX_COLUMNS, MAX_ROWS, NAME_MAX, NOTE_MAX, sizeOf, TEXT_MAX, widgetTitle } from "@/lib/insights/w4/dashboard";
 import { sentence } from "@/lib/insights/w4/filter-tree";
 import type { InsightsExtension, Widget, WidgetPreset } from "@/lib/insights/w4/types";
+import { useExtensions } from "@/lib/insights/w4/use-extensions";
 import { usePresets, useWidget } from "@/lib/insights/w4/use-dashboards";
 import type { PageFrame } from "@/lib/insights/w4/widget-answers";
 import { cn } from "@/lib/utils";
@@ -37,17 +34,6 @@ const SOURCES: Record<Source, string> = { ready: "Ready-made", question: "A ques
 /** What a new question is about until something else is chosen. */
 const FIRST = ["listening", "history_days", "usage", "library"];
 const NOTHING: Widget = { id: "new", type: "text", title: "" };
-
-export function useModuleWidgets(enabled = true) {
-  return useQuery({
-    queryKey: [...insightsKeys.vocabulary, "extensions"],
-    queryFn: extensionsApi.list,
-    staleTime: 60_000,
-    retry: retryInsights,
-    select: (d) => d.items.filter((e) => e.kind === "widget" || e.kind === "report"),
-    enabled,
-  });
-}
 
 export function WidgetBuilder({ widget, frame, what = "dashboard", onDone, onClose }: { widget?: Widget; frame: PageFrame; what?: "dashboard" | "report"; onDone: (widget: Widget) => void; onClose: () => void }) {
   const vocabulary = useInsightsVocabulary();
@@ -100,7 +86,7 @@ function Builder({
 }) {
   const { datasets } = vocabulary;
   const [b, setB] = useState<Building>(() => buildingOf(given));
-  const modules = useModuleWidgets().data ?? [];
+  const modules = useExtensions().data?.items.filter((e) => e.kind === "widget" || e.kind === "report") ?? [];
   const set = (change: Partial<Building>) => setB((now) => ({ ...now, ...change }));
   const preset = presets.find((p) => p.key === b.preset);
   const dataset = datasets.find((d) => d.key === (b.source === "ready" ? preset?.query.dataset : b.question?.dataset)) ?? null;
@@ -138,7 +124,7 @@ function Builder({
       <div className="-mx-4 grid min-h-0 content-start gap-6 overflow-y-auto overscroll-contain px-4 lg:grid-cols-2 lg:content-stretch lg:overflow-hidden">
         <div className="grid min-w-0 content-start gap-5 lg:-mx-1 lg:overflow-y-auto lg:overscroll-contain lg:px-1 lg:pb-2">
           <Tabs value={b.source} onValueChange={(v) => toSource(v as Source)} className="gap-4">
-            <TabsList className="h-auto max-w-full flex-wrap justify-start" aria-label="Kind of widget">
+            <TabsList className="max-w-full flex-wrap justify-start gap-y-0.5 *:h-6.5 *:flex-none *:px-2 group-data-horizontal/tabs:h-auto" aria-label="Kind of widget">
               {sources.map((s) => (
                 <TabsTrigger key={s} value={s} className="min-h-7" data-testid={`builder-${s}`}>
                   {SOURCES[s]}
@@ -214,7 +200,7 @@ function Builder({
               <EmptyState title={problem ? "This can’t be asked" : b.source === "text" ? "Nothing written yet" : "Nothing chosen yet"} description={problem ? "Change what it asks." : undefined} className="border-0" />
             ) : (
               <WidgetBody
-                widget={{ type: widget.type, title, size: sizeOf(widget), options: widget.options ?? {} }}
+                widget={{ type: widget.type, title: widget.type === "text" ? b.title.trim() : title, size: sizeOf(widget), options: widget.options ?? {} }}
                 answer={widget.type === "text" ? undefined : state.answer}
                 loading={state.loading}
                 refreshing={state.refreshing}

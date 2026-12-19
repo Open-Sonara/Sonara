@@ -17,6 +17,7 @@ export interface OptionsDraft {
   timeout_minutes: number | null;
   max_actions: number | null;
   daily_acquisitions: number | null;
+  daily_insights: number | null;
   concurrency: number;
   retry_attempts: number;
   retry_backoff_s: number;
@@ -33,6 +34,7 @@ export function optionsToDraft(options: FlowOptions | null | undefined): Options
     timeout_minutes: o.timeout_minutes ?? null,
     max_actions: o.max_actions ?? null,
     daily_acquisitions: o.daily_acquisitions ?? null,
+    daily_insights: o.daily_insights ?? null,
     concurrency: o.concurrency ?? 1,
     retry_attempts: o.retry?.attempts ?? DEFAULT_RETRY.attempts,
     retry_backoff_s: o.retry?.backoff_s ?? DEFAULT_RETRY.backoff_s,
@@ -48,6 +50,7 @@ export function draftToOptions(draft: OptionsDraft): FlowOptions {
     timeout_minutes: draft.timeout_minutes,
     max_actions: draft.max_actions,
     daily_acquisitions: draft.daily_acquisitions,
+    daily_insights: draft.daily_insights,
     concurrency: draft.concurrency,
     retry: { attempts: draft.retry_attempts, backoff_s: draft.retry_backoff_s },
     on_failure: draft.on_failure,
@@ -74,6 +77,7 @@ export function validateOptionsDraft(draft: OptionsDraft, limits?: Partial<FlowS
   put("timeout_minutes", wholeNumber(draft.timeout_minutes, { min: 1, max: limits?.max_minutes, optional: true }));
   put("max_actions", wholeNumber(draft.max_actions, { min: 1, max: limits?.max_actions, optional: true }));
   put("daily_acquisitions", wholeNumber(draft.daily_acquisitions, { min: 0, optional: true }));
+  put("daily_insights", wholeNumber(draft.daily_insights, { min: 0, max: 1000, optional: true }));
   put("concurrency", wholeNumber(draft.concurrency, { min: 1, max: limits?.max_concurrent }));
   put("retry_attempts", wholeNumber(draft.retry_attempts, { min: 0, max: RETRY_MAX_ATTEMPTS }));
   put("retry_backoff_s", wholeNumber(draft.retry_backoff_s, { min: 1, max: RETRY_MAX_BACKOFF_S }));
@@ -91,6 +95,7 @@ export function validateFlowSettings(value: FlowSettings): FieldErrors {
     ["max_runs_per_hour", 1],
     ["max_loop_items", 1],
     ["daily_acquisitions", 0],
+    ["daily_insights", 0],
     ["history_days", 1],
   ];
   for (const [key, min] of rules) {

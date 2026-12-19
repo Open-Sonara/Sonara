@@ -31,6 +31,8 @@ export const ENTITY_FIELD_TYPES: ReadonlySet<FlowFieldType> = new Set([
   "vault_destination",
   "vault_recovery_point",
   "blend",
+  "insights_report",
+  "insights_dashboard",
 ]);
 
 /** Comparisons whose value is one item, so a picker fits (`is`, `is not`, a list that `contains` it). */

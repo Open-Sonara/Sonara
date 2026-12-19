@@ -19,7 +19,7 @@ from __future__ import annotations
 import calendar
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -110,7 +110,7 @@ def _music(key: str, label: str, column: str, *, kind: str = "choice", overlaps:
 _CREDIT = "From credits, confirmed songs and, for composers, the files' tags."
 _SOUND = "Estimated from the sound."
 
-_ALL: tuple[Facet, ...] = (
+_LISTED: tuple[Facet, ...] = (
     # when
     Facet(Dimension("day", "Day", "time", grain="day"), "time", "day"),
     Facet(Dimension("week", "Week", "time", grain="week"), "time", "week"),
@@ -182,6 +182,19 @@ _ALL: tuple[Facet, ...] = (
     Facet(Dimension("origin", "Where it was played", "choice", values=ORIGINS), "said", "origin"),
 )  # fmt: skip
 
+# the headings a filter's fields stand under, in this order (the website lists them so)
+WHEN, MUSIC, CREDITS, SOUND, HOW, YOURS, FILE = (
+    "When", "The music", "Credits", "The sound", "How it was played", "In your library", "The file")  # fmt: skip
+_HEADINGS = {
+    WHEN: ("day", "week", "month", "quarter", "year", "hour", "weekday", "day_of_month", "month_of_year"),
+    CREDITS: ("producer", "remixer", "composer", "songwriter"),
+    SOUND: ("mood", "activity", "key", "bpm", "energy", "danceability", "loudness"),
+    HOW: ("playlist", "collection", "context_type", "source_kind", "client", "device", "device_group", "network", "quality",
+          "outcome", "import_source", "origin"),
+}  # fmt: skip
+_HEADING = {key: heading for heading, found in _HEADINGS.items() for key in found}
+
+_ALL = tuple(replace(f, dimension=replace(f.dimension, group=_HEADING.get(f.key, MUSIC))) for f in _LISTED)
 FACETS: dict[str, Facet] = {f.key: f for f in _ALL}
 DIMENSIONS: tuple[Dimension, ...] = tuple(f.dimension for f in _ALL)
 
@@ -222,7 +235,7 @@ def _short(limit: int) -> Callable[[Any], str]:
 
 def _with_check(key: str, check: Callable[[Any], str]) -> Field:
     made = FACETS[key].dimension.as_field()
-    return Field(made.key, made.label, made.kind, entity=made.entity, subject=made.subject, check=check)
+    return replace(made, check=check)
 
 
 @dataclass(frozen=True)
@@ -238,31 +251,29 @@ _CODECS = ("flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "wma",
 _QUALITY = "quality.use"
 
 
-def _about(
-    key: str, label: str, kind: str, rule: str, *, scale: float = 1, **more: Any
-) -> tuple[Field, Rule]:
-    return Field(key, label, kind, subject="music", group="About the track", **more), Rule(rule, scale)  # type: ignore[arg-type]
+def _about(group: str, key: str, label: str, kind: str, rule: str, *, scale: float = 1, **more: Any) -> tuple[Field, Rule]:  # fmt: skip
+    return Field(key, label, kind, subject="music", group=group, **more), Rule(rule, scale)  # type: ignore[arg-type]
 
 
 _RULED: tuple[tuple[Field, Rule], ...] = (
-    _about("title", "Title", "text", "title", ops=("eq", "ne", "contains", "not_contains")),
-    _about("duration_ms", "Length", "number", "duration", scale=1000, unit="ms", minimum=0, maximum=36_000_000),
-    _about("released", "Release year (from, to)", "number", "year", minimum=1000, maximum=2100),
-    _about("exact_bpm", "Tempo in BPM", "number", "bpm", unit="bpm", minimum=0, maximum=400),
-    _about("exact_energy", "Energy from 0 to 1", "number", "energy", minimum=0, maximum=1),
-    _about("exact_danceability", "Danceability from 0 to 1", "number", "danceability", minimum=0, maximum=1),
-    _about("exact_loudness", "Loudness in LUFS", "number", "loudness", unit="lufs", minimum=-100, maximum=10),
-    _about("liked", "Liked", "bool", "favorite"),
-    _about("my_rating", "Your rating", "number", "rating", unit="rating", minimum=1, maximum=5),
-    _about("artist_followed", "Artist you follow", "bool", "artist_followed"),
-    _about("explicit", "Explicit", "bool", "explicit", ops=("eq", "empty", "not_empty")),
-    _about("tag", "Tag", "entity", "tag", entity="tag"),
-    _about("in_collection", "In a collection", "entity", "collection", entity="collection"),
-    _about("format", "File format", "choice", "format", values=tuple((c, c.upper()) for c in _CODECS), ops=("eq", "ne", "in", "not_in")),
-    _about("lossless", "Lossless file", "bool", "lossless"),
-    _about("bitrate", "Bitrate", "number", "bitrate", unit="kbps", minimum=0, maximum=100_000),
-    _about("original_missing", "Original isn't in the library", "bool", "original_missing"),
-    _about("temporary_fallback", "Waiting for a better file", "bool", "temporary_fallback", permission=_QUALITY),
+    _about(MUSIC, "title", "Title", "text", "title", ops=("eq", "ne", "contains", "not_contains")),
+    _about(MUSIC, "duration_ms", "Length", "number", "duration", scale=1000, unit="ms", minimum=0, maximum=36_000_000),
+    _about(MUSIC, "released", "Release year (from, to)", "number", "year", minimum=1000, maximum=2100),
+    _about(SOUND, "exact_bpm", "Tempo in BPM", "number", "bpm", unit="bpm", minimum=0, maximum=400),
+    _about(SOUND, "exact_energy", "Energy from 0 to 1", "number", "energy", minimum=0, maximum=1),
+    _about(SOUND, "exact_danceability", "Danceability from 0 to 1", "number", "danceability", minimum=0, maximum=1),
+    _about(SOUND, "exact_loudness", "Loudness in LUFS", "number", "loudness", unit="lufs", minimum=-100, maximum=10),
+    _about(YOURS, "liked", "Liked", "bool", "favorite"),
+    _about(YOURS, "my_rating", "Your rating", "number", "rating", unit="rating", minimum=1, maximum=5),
+    _about(YOURS, "artist_followed", "Artist you follow", "bool", "artist_followed"),
+    _about(MUSIC, "explicit", "Explicit", "bool", "explicit", ops=("eq", "empty", "not_empty")),
+    _about(YOURS, "tag", "Tag", "entity", "tag", entity="tag"),
+    _about(YOURS, "in_collection", "In a collection", "entity", "collection", entity="collection"),
+    _about(FILE, "format", "File format", "choice", "format", values=tuple((c, c.upper()) for c in _CODECS), ops=("eq", "ne", "in", "not_in")),
+    _about(FILE, "lossless", "Lossless file", "bool", "lossless"),
+    _about(FILE, "bitrate", "Bitrate", "number", "bitrate", unit="kbps", minimum=0, maximum=100_000),
+    _about(YOURS, "original_missing", "Original isn't in the library", "bool", "original_missing"),
+    _about(FILE, "temporary_fallback", "Waiting for a better file", "bool", "temporary_fallback", permission=_QUALITY),
 )  # fmt: skip
 
 RULES: dict[str, Rule] = {f.key: rule for f, rule in _RULED}

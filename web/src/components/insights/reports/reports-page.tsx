@@ -233,7 +233,7 @@ function FromOther({ report: r }: { report: ReportReceived }) {
           </p>
         )}
       </div>
-      <Button variant="outline" size="sm" onClick={() => answer.mutate({ id: r.id, name: r.name, accept: declined })} disabled={answer.isPending} aria-label={declined ? `Get “${r.name}” again` : `Don’t get “${r.name}” any more`}>
+      <Button variant="outline" size="sm" onClick={() => answer.mutate({ id: r.id, name: r.name, accept: declined })} disabled={answer.isPending} aria-label={declined ? `Get it again: “${r.name}”` : `Don’t get it any more: “${r.name}”`}>
         {declined ? "Get it again" : "Don’t get it any more"}
       </Button>
     </li>

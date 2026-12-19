@@ -13,6 +13,7 @@ const settings: FlowSettings = {
   chain_events: false,
   max_loop_items: 500,
   daily_acquisitions: 25,
+  daily_insights: 25,
   history_days: 30,
 };
 
@@ -26,6 +27,7 @@ describe("workflow options", () => {
       timeout_minutes: null,
       max_actions: null,
       daily_acquisitions: null,
+      daily_insights: null,
       concurrency: 1,
       retry_attempts: 0,
       retry_backoff_s: 30,
@@ -38,6 +40,7 @@ describe("workflow options", () => {
       timeout_minutes: null,
       max_actions: null,
       daily_acquisitions: null,
+      daily_insights: null,
       concurrency: 1,
       retry: { attempts: 0, backoff_s: 30 },
       on_failure: "stop",
@@ -45,14 +48,14 @@ describe("workflow options", () => {
   });
 
   it("round-trips chosen values", () => {
-    const options = { cooldown_s: 120, max_runs_per_hour: 10, chain_events: true, timeout_minutes: 5, max_actions: 50, daily_acquisitions: 3, concurrency: 2, retry: { attempts: 3, backoff_s: 60 }, on_failure: "continue" as const };
+    const options = { cooldown_s: 120, max_runs_per_hour: 10, chain_events: true, timeout_minutes: 5, max_actions: 50, daily_acquisitions: 3, daily_insights: 2, concurrency: 2, retry: { attempts: 3, backoff_s: 60 }, on_failure: "continue" as const };
     expect(draftToOptions(optionsToDraft(options))).toEqual(options);
     expect(optionsToDraft({ chain_events: false }).chain_events).toBe("block");
   });
 
   it("checks values against the documented rules and the server's ceilings", () => {
     expect(validateOptionsDraft(optionsToDraft({}), settings)).toEqual({});
-    const bad = { ...optionsToDraft({}), cooldown_s: Number.NaN, max_actions: 500, timeout_minutes: 61, concurrency: 5, retry_attempts: 6, retry_backoff_s: 0, max_runs_per_hour: 1.5, daily_acquisitions: -1 };
+    const bad = { ...optionsToDraft({}), cooldown_s: Number.NaN, max_actions: 500, timeout_minutes: 61, concurrency: 5, retry_attempts: 6, retry_backoff_s: 0, max_runs_per_hour: 1.5, daily_acquisitions: -1, daily_insights: 1001 };
     expect(validateOptionsDraft(bad, settings)).toEqual({
       cooldown_s: "Enter a number.",
       max_actions: "Use at most 200.",
@@ -62,6 +65,7 @@ describe("workflow options", () => {
       retry_backoff_s: "Use at least 1.",
       max_runs_per_hour: "Use a whole number.",
       daily_acquisitions: "Use 0 or more.",
+      daily_insights: "Use at most 1,000.",
     });
   });
 

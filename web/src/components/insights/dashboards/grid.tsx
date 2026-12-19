@@ -320,7 +320,7 @@ export function DashboardGrid({
                   variant="outline"
                   className={cn("h-auto min-h-20 flex-col gap-1 rounded-2xl border-dashed whitespace-normal @lg:[grid-column:1/-1]", dragging?.drop && dragging.drop.mark === null && dragging.drop.place.section === s && "border-foreground bg-muted")}
                   onClick={() => editing.onAdd(s)}
-                  aria-label={total > 1 ? `Add a widget to “${sectionName(s)}”` : "Add a widget"}
+                  aria-label={total > 1 ? `${onlyEmpty ? "Nothing here yet. " : ""}Add a widget to “${sectionName(s)}”` : undefined}
                   data-add={s}
                   data-testid="dashboard-add"
                 >
