@@ -33,7 +33,7 @@ from sonara.models import (
     VaultSnapshot,
     VaultStagingDatabase,
 )
-from sonara.services import backup
+from sonara.services import backup, now_playing
 from sonara.services.insights import dashboards, links, privacy, report_schedule, reports
 from sonara.services.insights import vault as insights_vault
 from sonara.services.insights.query import Context, context
@@ -448,6 +448,10 @@ def test_every_way_to_restore_closes_what_others_saw(db: Session, tmp_path: Path
     links.revoke(db, ana, taken.id)
     share = a_share(db, ana, ben)
     db.add(InsightsProfile(user_id=ana.id, visibility="public", config={"sections": ["top_artists"]}))
+    handle = now_playing.profile(db, ana.id)
+    handle.handle, handle.statistics, handle.history, handle.now_playing = "ana", True, True, True
+    db.add(InsightsReportRun(user_id=ana.id, title="Month", status="ready", calculation_version=1,
+                             data={"answers": [{"id": "w"}], "others": {"answers": [{"id": "w"}], "listening": True}}))  # fmt: skip
     db.commit()
     db.refresh(taken)
     at = taken.revoked_at
@@ -463,6 +467,9 @@ def test_every_way_to_restore_closes_what_others_saw(db: Session, tmp_path: Path
                 }
                 shares = conn.execute(text("SELECT id, revoked_at, data FROM insights_shares")).all()
                 page = conn.execute(text("SELECT visibility, config FROM insights_profiles")).one()
+                run = conn.scalar(text("SELECT data FROM insights_report_runs"))
+                old = conn.execute(text("SELECT handle, statistics, history, now_playing FROM public_profiles "
+                                        "WHERE handle = 'ana'")).one()  # fmt: skip
         finally:
             engine.dispose()
     assert found[link.id].revoked_at is not None and found[link.id].snapshot is None
@@ -470,6 +477,9 @@ def test_every_way_to_restore_closes_what_others_saw(db: Session, tmp_path: Path
     assert [(s.id, s.revoked_at is not None, s.data) for s in shares] == [(share.id, True, {})]
     # what they chose to show is kept: nobody sees it until they turn it on
     assert tuple(page) == ("private", {"sections": ["top_artists"]})
+    assert tuple(old) == ("ana", False, False, True)  # what plays now isn't about what was
+    # its owner keeps the run; who was taken off the report's list since can't open it
+    assert run == {"answers": [{"id": "w"}]}
 
 
 def test_reports_wait_after_a_restore(db: Session, people: dict[str, User]) -> None:

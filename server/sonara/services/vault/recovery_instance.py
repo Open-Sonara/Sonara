@@ -564,7 +564,8 @@ class InstanceRestore:
                 "widget tokens, calendar feeds and Flow webhook tokens were revoked: create new ones."  # fmt: skip
             recovery_mode.update_checklist(db, "credentials", {
                 "status": "done", "message": "Everyone signs in again; unused invitations were revoked. Links to statistics "
-                "and shares of them have ended, and statistics on public pages are private." + kept,
+                "and shares of them have ended, others can't open earlier reports any more, and statistics and played songs "
+                "on public pages are private." + kept,
                 "counts": counts, "kept": self.options.keep_credentials})  # fmt: skip
         self.out("Credentials: " + ", ".join(f"{v} {k}" for k, v in counts.items()) + " revoked.")
         self.checkpoint.mark("credentials", {"counts": counts})

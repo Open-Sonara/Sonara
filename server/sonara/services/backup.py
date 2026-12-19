@@ -127,12 +127,15 @@ TRANSIENT_TABLES: dict[str, str] = {
 # Rows whose state was only true on the server that made the backup, set right after they are loaded (on every way to
 # restore). A scrobbling account's sign-in is checked again before anything is sent, and plays from before the restore
 # are never sent: a report of one can still come in, and the first server sent it already. What people showed others of their
-# statistics is closed, as somebody may have taken it back since: links without an account, shares with people here, public pages.
+# statistics is closed, as somebody may have taken it back since: links without an account, shares with people here, public pages (also
+# the thirty days and the played songs at a handle), and the runs of reports that others read (a report's list may be shorter by now).
 AFTER_RESTORE: dict[str, dict[str, str]] = {
     "scrobble_accounts": {"checked_at": "NULL", "plays_from": "now()", "retry_at": "NULL", "failures": "0"},
     "insights_links": {"revoked_at": "coalesce(revoked_at, now())", "snapshot": "NULL"},
     "insights_shares": {"revoked_at": "coalesce(revoked_at, now())", "data": "'{}'::jsonb"},
     "insights_profiles": {"visibility": "'private'"},
+    "insights_report_runs": {"data": "data - 'others'"},
+    "public_profiles": {"statistics": "false", "history": "false"},
 }
 
 
