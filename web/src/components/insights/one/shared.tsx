@@ -107,7 +107,7 @@ export function lifeFacts({ first, last, peak, streak, named, choosePeriod }: { 
             label: "Most plays in a quarter",
             term: "peak",
             value: (
-              <button type="button" onClick={() => choosePeriod(peak.period)} className="min-h-6 cursor-pointer rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button type="button" onClick={() => choosePeriod(peak.period)} className="min-h-6 cursor-pointer rounded-sm text-right font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 {peak.label}
               </button>
             ),

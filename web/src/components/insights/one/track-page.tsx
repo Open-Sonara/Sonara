@@ -132,7 +132,7 @@ function Body({ data, view }: { data: TrackData; view: ReturnType<typeof useInsi
       )}
       {data.timeline.length > 0 && <Story data={data} />}
       {data.versions.length > 1 && <Versions data={data} period={view.period} players={players} />}
-      <Notes warnings={data.warnings} />
+      {data.plays_ever > 0 && <Notes warnings={data.warnings} />}
     </>
   );
 }
@@ -276,9 +276,8 @@ function Versions({ data, period, players }: { data: TrackData; period: Period; 
           note: v.this ? "This track" : undefined,
           value: (
             <Ends>
-              <span>{playsAndTime(v.plays, v.listened_ms)}</span>
-              {total >= 20 && <span>{shareText((v.plays / total) * 100)} of them</span>}
-              {v.last_day === null && <span>Never played</span>}
+              <span>{v.last_day === null ? "Never played" : playsAndTime(v.plays, v.listened_ms)}</span>
+              {total >= 20 && v.plays > 0 && <span>{shareText((v.plays / total) * 100)} of them</span>}
             </Ends>
           ),
           onPlay: v.track_id ? () => void players.tracks([v.track_id!]) : undefined,

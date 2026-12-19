@@ -126,7 +126,7 @@ function Body({ data, view, id }: { data: AlbumData; view: ReturnType<typeof use
           <MusicList label="Other editions" rows={data.editions.map((e) => albumRow(e, view.period))} />
         </Part>
       )}
-      <Notes warnings={data.warnings} />
+      {heard.state !== "untouched" && <Notes warnings={data.warnings} />}
     </>
   );
 }

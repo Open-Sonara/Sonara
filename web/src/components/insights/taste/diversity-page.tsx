@@ -21,7 +21,7 @@ import { plural, said, shareText, UNKNOWN } from "@/lib/insights/w2/words";
 import { BarChart, LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, comparedNumber, type Fact, Facts, KeyNumbers, Lead, Notes, Opens, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
+import { BehindNumbers, comparedNumber, type Fact, Facts, KeyNumbers, Lead, NoPlays, Notes, Opens, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { useAddress } from "../w2/use-address";
 import { TasteFrame, WeightChoice, weightOf } from "./frame";
@@ -60,13 +60,9 @@ function Body({ data }: { data: TasteDiversity }) {
     { id: "artists", name: "Artists", values: over.effective_artists },
     { id: "genres", name: "Genres", values: over.effective_genres },
   ];
-  if (!played)
-    return (
-      <>
-        <Lead testId="diversity-lead">You played nothing in these days.</Lead>
-        <Notes warnings={data.warnings} />
-      </>
-    );
+  if (!played) return <NoPlays period={data.period} />;
+  // With a handful of plays every section would say the same: once is enough.
+  const thin = !data.dimensions.some((d) => d.enough_data) && !fresh.enough_data && !time.enough_data && rep.replay_rate.value === null;
   const all: Drill = { dataset: "listening", filters: null };
   return (
     <>
@@ -82,91 +78,97 @@ function Body({ data }: { data: TasteDiversity }) {
           comparedNumber("subgenres", "Styles", "count", known("subgenres", u.subgenres)),
         ]}
       />
-      <Pair>
-        {data.dimensions.map((d) => {
-          const { one, title } = DIMENSIONS[d.id];
-          if (!d.enough_data) return <Part key={d.id} title={title}><Quiet>It takes 20 plays whose {one} is known to say how they are spread.</Quiet></Part>; // prettier-ignore
-          return (
-            <BarChart
-              key={d.id}
-              title={`${title} you played most`}
-              description={
-                d.top_share.value !== null && (
-                  <>
-                    {`The first ten make up ${shareText(d.top_share.value)} of your ${data.weight === "time" ? "listening time" : "plays"}${d.top_share.previous !== null ? `, ${shareText(d.top_share.previous)} before` : ""}. `}
-                    <ExplainButton term="top_share" label="Share of the first ten" />
-                  </>
-                )
-              }
-              data={barsData(
-                d.top.map((t) => ({ id: t.id, name: t.name, value: t.share, drill: t.drill })),
-                { unit: "percent", valueLabel: data.weight === "time" ? "Share of your listening time" : "Share of your plays", pointLabel: title.slice(0, -1) },
-              )}
-              orientation="horizontal"
-              onSelect={(s) => s.drill && behind.drill(s.point.label, s.drill as Drill, title)}
-              testId={`diversity-${d.id}`}
+      {thin ? (
+        <Quiet>It takes 20 plays to say how they are spread, how much came back and what was new.</Quiet>
+      ) : (
+        <>
+          <Pair>
+            {data.dimensions.map((d) => {
+              const { one, title } = DIMENSIONS[d.id];
+              if (!d.enough_data) return <Part key={d.id} title={title}><Quiet>It takes 20 plays whose {one} is known to say how they are spread.</Quiet></Part>; // prettier-ignore
+              return (
+                <BarChart
+                  key={d.id}
+                  title={`${title} you played most`}
+                  description={
+                    d.top_share.value !== null && (
+                      <>
+                        {`The first ten make up ${shareText(d.top_share.value)} of your ${data.weight === "time" ? "listening time" : "plays"}${d.top_share.previous !== null ? `, ${shareText(d.top_share.previous)} before` : ""}. `}
+                        <ExplainButton term="top_share" label="Share of the first ten" />
+                      </>
+                    )
+                  }
+                  data={barsData(
+                    d.top.map((t) => ({ id: t.id, name: t.name, value: t.share, drill: t.drill })),
+                    { unit: "percent", valueLabel: data.weight === "time" ? "Share of your listening time" : "Share of your plays", pointLabel: title.slice(0, -1) },
+                  )}
+                  orientation="horizontal"
+                  onSelect={(s) => s.drill && behind.drill(s.point.label, s.drill as Drill, title)}
+                  testId={`diversity-${d.id}`}
+                />
+              );
+            })}
+          </Pair>
+          {drawable(lines) && (
+            <LineChart
+              data={linesData({ grain: over.grain, steps: over.steps, lines, unit: "ratio", valueLabel: "Played equally often", seriesLabel: "What" })}
+              title="How varied it was over time"
+              description={`As varied as so many artists or genres played equally often, per ${over.grain}.`}
+              height={260}
+              weekStarts={week}
+              actions={<ExplainButton term="effective_number" label="As varied as … played equally often" />}
+              testId="diversity-over-time"
             />
-          );
-        })}
-      </Pair>
-      {drawable(lines) && (
-        <LineChart
-          data={linesData({ grain: over.grain, steps: over.steps, lines, unit: "ratio", valueLabel: "Played equally often", seriesLabel: "What" })}
-          title="How varied it was over time"
-          description={`As varied as so many artists or genres played equally often, per ${over.grain}.`}
-          height={260}
-          weekStarts={week}
-          actions={<ExplainButton term="effective_number" label="As varied as … played equally often" />}
-          testId="diversity-over-time"
-        />
-      )}
-      <Pair>
-        <Part title="Songs that come back" testId="diversity-repetition">
-          <Facts
-            label="Songs that come back"
-            items={[
-              { key: "replay_rate", label: "Plays of songs already played", term: "replay_rate", value: withBefore(rep.replay_rate, "percent") },
-              { key: "plays_per_track", label: "Plays per song", value: withBefore(rep.plays_per_track, "ratio") },
-              { key: "played_once", label: "Songs played once", value: plural(rep.played_once.tracks, "song"), note: rep.played_once.share === null ? undefined : `${shareText(rep.played_once.share)} of the songs you played.` },
-            ]}
-          />
-        </Part>
-        <Part title="New to you" testId="diversity-new">
-          {fresh.enough_data ? (
-            <Facts
-              label="New to you"
-              items={[
-                {
-                  key: "new_tracks",
-                  label: "Songs",
-                  term: "new_to_you",
-                  value: (
-                    <Opens label={`${fresh.new_tracks} new songs: show them`} onOpen={fresh.new_tracks > 0 ? () => behind.drill("Songs that were new to you", fresh.drill) : null}>
-                      {fresh.new_tracks}
-                    </Opens>
-                  ),
-                  note: newNote(data),
-                },
-                { key: "new_artists", label: "Artists", value: fresh.new_artists, note: fresh.new_artists_share === null ? undefined : `${shareText(fresh.new_artists_share)} of your plays are of them.` },
-                { key: "days_with_new", label: "Days with something new", value: plural(fresh.days_with_new, "day") },
-              ]}
-            />
-          ) : (
-            <Quiet>To say what was new, Sonara has to know what you played before these days, and 20 plays in them.</Quiet>
           )}
-        </Part>
-      </Pair>
-      <Part title="How your time is spread over songs" term="spread" testId="diversity-spread">
-        {time.enough_data ? (
-          <Facts
-            label="How your time is spread over songs"
-            items={time.parts.map((p): Fact => ({ key: String(p.songs), label: p.songs === 50 ? "The half you played longest" : `The ${p.songs}% you played longest`, value: p.share === null ? UNKNOWN : `${shareText(p.share)} of your time`, note: `${p.count ?? 0} of ${plural(time.songs, "song")}.` }))}
-          />
-        ) : (
-          <Quiet>It takes 20 different songs to say this.</Quiet>
-        )}
-      </Part>
-      <Score data={data} />
+          <Pair>
+            <Part title="Songs that come back" testId="diversity-repetition">
+              <Facts
+                label="Songs that come back"
+                items={[
+                  { key: "replay_rate", label: "Plays of songs already played", term: "replay_rate", value: withBefore(rep.replay_rate, "percent") },
+                  { key: "plays_per_track", label: "Plays per song", value: withBefore(rep.plays_per_track, "ratio") },
+                  { key: "played_once", label: "Songs played once", value: plural(rep.played_once.tracks, "song"), note: rep.played_once.share === null ? undefined : `${shareText(rep.played_once.share)} of the songs you played.` },
+                ]}
+              />
+            </Part>
+            <Part title="New to you" testId="diversity-new">
+              {fresh.enough_data ? (
+                <Facts
+                  label="New to you"
+                  items={[
+                    {
+                      key: "new_tracks",
+                      label: "Songs",
+                      term: "new_to_you",
+                      value: (
+                        <Opens label={`${fresh.new_tracks} new songs: show them`} onOpen={fresh.new_tracks > 0 ? () => behind.drill("Songs that were new to you", fresh.drill) : null}>
+                          {fresh.new_tracks}
+                        </Opens>
+                      ),
+                      note: newNote(data),
+                    },
+                    { key: "new_artists", label: "Artists", value: fresh.new_artists, note: fresh.new_artists_share === null ? undefined : `${shareText(fresh.new_artists_share)} of your plays are of them.` },
+                    { key: "days_with_new", label: "Days with something new", value: plural(fresh.days_with_new, "day") },
+                  ]}
+                />
+              ) : (
+                <Quiet>To say what was new, Sonara has to know what you played before these days, and 20 plays in them.</Quiet>
+              )}
+            </Part>
+          </Pair>
+          <Part title="How your time is spread over songs" term="spread" testId="diversity-spread">
+            {time.enough_data ? (
+              <Facts
+                label="How your time is spread over songs"
+                items={time.parts.map((p): Fact => ({ key: String(p.songs), label: p.songs === 50 ? "The half you played longest" : `The ${p.songs}% you played longest`, value: p.share === null ? UNKNOWN : `${shareText(p.share)} of your time`, note: `${p.count ?? 0} of ${plural(time.songs, "song")}.` }))}
+              />
+            ) : (
+              <Quiet>It takes 20 different songs to say this.</Quiet>
+            )}
+          </Part>
+          <Score data={data} />
+        </>
+      )}
       <Notes warnings={data.warnings} coverage={namedCoverage(data.coverage)}>
         {data.note}
       </Notes>

@@ -91,6 +91,7 @@ function leadOf(data: Compared): string {
   const level = played.filter((i) => playsOf(i) === most);
   if (most === 0) return `You played none of them ${days || "yet"}.`;
   if (level.length > 1) return `You played ${listed(level.map((i) => inText(i.artist.label)))} equally often${days ? ` ${days}` : ""}: ${plural(most, "play")} each.`;
+  if (playsOf(played[1]) === 0) return `Of them, you only played ${inText(played[0].artist.label)}${days ? ` ${days}` : ""}: ${plural(most, "play")}.`;
   return `You played ${inText(played[0].artist.label)} most${days ? ` ${days}` : ""}: ${plural(most, "play")}, then ${inText(played[1].artist.label)} with ${plural(playsOf(played[1]), "play")}.`;
 }
 
@@ -128,6 +129,10 @@ function Body({ data, view }: { data: Compared; view: ReturnType<typeof useInsig
     { key: "heard", label: "Tracks here you played", cells: items.map((i) => `${i.library.tracks_played} of ${i.library.tracks}`) },
     { key: "albums", label: "Albums heard in full", cells: items.map((i) => `${i.library.albums_heard} of ${i.library.albums}`) },
   ];
+  // Nobody reads a column of "Not known": what nobody of them has is left out.
+  const now = items.some((i) => playsOf(i) > 0);
+  const before = items.some((i) => i.first_listen !== null || i.library.tracks_played > 0);
+  if (!now && !before) return <EmptyState title="You played none of them yet" description="Their numbers are beside each other here once you have played two of them." />;
   const activity = chartOf(data);
   const anything = activity.series.some((s) => s.points.some((p) => p.value));
   return (
@@ -135,7 +140,7 @@ function Body({ data, view }: { data: Compared; view: ReturnType<typeof useInsig
       <Lead testId="compare-lead">{leadOf(data)}</Lead>
       {anything && <LineChart data={activity} title={`Plays by ${data.steps}`} height={280} headingLevel={3} weekStarts={week} />}
       <Part title="Beside each other">
-        <div className="min-w-0 overflow-x-auto rounded-2xl border bg-card" tabIndex={0} role="region" aria-label="Numbers of these artists">
+        <div className="@container min-w-0 overflow-x-auto rounded-2xl border bg-card" tabIndex={0} role="region" aria-label="Numbers of these artists">
           <table className="w-full text-left text-sm" data-testid="artists-table">
             <thead>
               <tr className="border-b align-bottom">
@@ -154,7 +159,7 @@ function Body({ data, view }: { data: Compared; view: ReturnType<typeof useInsig
                 ))}
               </tr>
             </thead>
-            <NumberRows rows={rows} heading={spanName(data.period)} columns={items.length} />
+            {now && <NumberRows rows={rows} heading={spanName(data.period)} columns={items.length} />}
             <NumberRows rows={ever} heading="Over all the years" columns={items.length} />
           </table>
         </div>
@@ -175,7 +180,7 @@ function NumberRows({ rows, heading, columns }: { rows: readonly { key: string; 
       </tr>
       {rows.map((r) => (
         <tr key={r.key} data-testid={`compare-${r.key}`}>
-          <th scope="row" className="sticky left-0 min-w-32 bg-card px-4 py-2 leading-6 font-normal sm:whitespace-nowrap">
+          <th scope="row" className="sticky left-0 min-w-32 bg-card px-4 py-2 leading-6 font-normal @2xl:whitespace-nowrap">
             <Explained label={r.label} term={r.term} />
           </th>
           {r.cells.map((c, i) => (

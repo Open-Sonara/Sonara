@@ -15,8 +15,8 @@ import { EmptyState } from "@/components/ui/states";
 import { retryInsights } from "@/lib/insights/api";
 import { playedApi, playedKeys } from "@/lib/insights/w2/api";
 import type { UnfinishedAlbums as Albums } from "@/lib/insights/w2/types";
+import { placeText } from "@/lib/insights/w2/rankings";
 import { heardText, plural, shareText } from "@/lib/insights/w2/words";
-import { formatCount } from "@/lib/stats/stats";
 import { ExplainButton } from "../methodology";
 import { BackLink, Lead, MusicList, Notes, PageBody, Pager } from "../w2/parts";
 import { pageOf, useAddress } from "../w2/use-address";
@@ -82,7 +82,7 @@ function Body({ data, page, href }: { data: Albums; page: number; href: (page: n
       </Lead>
       <div className="grid gap-3">
         <p ref={top} tabIndex={-1} className="scroll-mt-24 text-sm text-muted-foreground outline-none" role="status">
-          {data.items.length === 0 ? "Nothing more." : `${formatCount(offset + 1)} to ${formatCount(offset + data.items.length)} of ${formatCount(data.total)}`}
+          {placeText(offset, data.items.length, data.total)}
         </p>
         <MusicList
           label="Unfinished albums"

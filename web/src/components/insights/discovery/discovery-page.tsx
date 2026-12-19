@@ -5,10 +5,8 @@
  * from, what came out lately against what was only new to them, and what they went back to.
  */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Compass } from "lucide-react";
 import type { ReactNode } from "react";
 import { Segmented } from "@/components/settings/storage/storage-parts";
-import { EmptyState } from "@/components/ui/states";
 import { retryInsights } from "@/lib/insights/api";
 import type { ChartData, TimeBucket } from "@/lib/insights/chart";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
@@ -20,7 +18,7 @@ import { formatCount, formatDay } from "@/lib/stats/stats";
 import { BarChart } from "../charts";
 import { PlaylistButton } from "../playlist-dialog";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, comparedNumber, Ends, type Fact, Facts, KeyNumbers, Lead, MusicList, Notes, Opens, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
+import { BehindNumbers, comparedNumber, Ends, type Fact, Facts, KeyNumbers, Lead, MusicList, NoPlays, Notes, Opens, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { useAddress } from "../w2/use-address";
 import { usePlayFromHere } from "../w2/use-play";
@@ -72,7 +70,7 @@ function Body({ data }: { data: Discovery }) {
   const behind = useBehind();
   const { totals: t } = data;
   const open = (title: string, drill: Drill) => () => behind.drill(title, drill);
-  if (t.recordings === 0) return <EmptyState icon={Compass} title="Nothing played in these days" description="Choose other days to see what was new to you then." />;
+  if (t.recordings === 0) return <NoPlays period={data.period}>Choose other days to see what was new to you then.</NoPlays>;
   return (
     <>
       <Lead testId="discovery-lead">{leadOf(data)}</Lead>

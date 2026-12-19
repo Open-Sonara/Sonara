@@ -18,6 +18,7 @@ import { retryInsights } from "@/lib/insights/api";
 import { playedApi, playedKeys } from "@/lib/insights/w2/api";
 import { oneHref } from "@/lib/insights/w2/links";
 import type { UnplayedFavorite, UnplayedFavorites as Favorites } from "@/lib/insights/w2/types";
+import { placeText } from "@/lib/insights/w2/rankings";
 import { agoText, plural } from "@/lib/insights/w2/words";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { formatCount, formatDay } from "@/lib/stats/stats";
@@ -96,7 +97,7 @@ function Body({ data, page, href }: { data: Favorites; page: number; href: (page
       <div className="grid gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p ref={top} tabIndex={-1} className="scroll-mt-24 text-sm text-muted-foreground outline-none" role="status">
-            {data.items.length === 0 ? "Nothing more." : `${formatCount(offset + 1)} to ${formatCount(offset + data.items.length)} of ${formatCount(data.total)}`}
+            {placeText(offset, data.items.length, data.total)}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={players.busy !== null} onClick={() => void players.tracks(data.track_ids)}>

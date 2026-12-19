@@ -22,14 +22,14 @@ import { isDay } from "@/lib/insights/period";
 import type { Period } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
+import { unknownTraits } from "@/lib/insights/w2/taste";
 import type { Evidence, TasteProfile, Trait } from "@/lib/insights/w2/types";
 import { coverageText, daysText, plural, said, spanName, UNKNOWN } from "@/lib/insights/w2/words";
 import { useOpener } from "@/lib/insights/w4/use-opener";
 import { formatDay, formatListening } from "@/lib/stats/stats";
 import { ExportButton } from "../export-dialog";
-import { ExplainButton } from "../methodology";
 import { useInsightsView, type ViewDefaults } from "../use-view";
-import { BehindNumbers, Lead, Notes, Opens, PageBody, Part, useBehind } from "../w2/parts";
+import { BehindNumbers, Explained, Lead, NoPlays, Notes, Opens, PageBody, Part, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { NotSaid, TasteFrame } from "./frame";
 
@@ -71,33 +71,38 @@ export function TasteProfilePage() {
 
 function Body({ data }: { data: TasteProfile }) {
   const known = data.traits.filter((t) => t.enough_data);
-  const unknown = data.traits.filter((t) => !t.enough_data);
+  const unknown = unknownTraits(data.traits);
+  if (data.plays === 0)
+    return (
+      <>
+        {data.since ? <Lead testId="taste-lead">You played nothing in these days.</Lead> : <NoPlays period={data.period} />}
+        <StartOver data={data} />
+      </>
+    );
   return (
     <>
       <div className="grid gap-2">
         <Lead testId="taste-lead">
-          {data.plays === 0
-            ? "You played nothing in these days."
-            : `${plural(data.plays, "play")} of ${plural(data.recordings, "recording")} between ${formatDay(data.from_day)} and ${formatDay(data.period.end)}, ${formatListening(data.listened_ms)} in all.`}
+          {`${plural(data.plays, "play")} of ${plural(data.recordings, "recording")} between ${formatDay(data.from_day)} and ${formatDay(data.period.end)}, ${formatListening(data.listened_ms)} in all.`}
         </Lead>
         <p className="text-sm text-muted-foreground" data-testid="taste-note">
           {data.note}
         </p>
       </div>
       {known.length > 0 && (
-        <ul className="grid min-w-0 rounded-2xl border bg-card px-4 md:px-5" aria-label="What you play is like" data-testid="taste-traits">
+        <ul className="@container grid min-w-0 rounded-2xl border bg-card px-4 md:px-5" aria-label="What you play is like" data-testid="taste-traits">
           {known.map((t) => (
             <TraitRow key={t.key} trait={t} />
           ))}
         </ul>
       )}
-      {unknown.length > 0 && data.plays > 0 && (
+      {unknown.length > 0 && (
         <Part title="Not enough to say yet" testId="taste-unknown">
           <dl className="grid gap-2 text-sm">
-            {unknown.map((t) => (
-              <div key={t.key}>
-                <dt className="inline font-medium">{t.label}: </dt>
-                <dd className="inline text-muted-foreground">{said(t.sentence).replace(/^Not enough data: /, "")}</dd>
+            {unknown.map((u) => (
+              <div key={u.reason}>
+                <dt className="inline font-medium">{u.labels}: </dt>
+                <dd className="inline text-muted-foreground">{u.reason}</dd>
               </div>
             ))}
           </dl>
@@ -116,17 +121,16 @@ function TraitRow({ trait }: { trait: Trait }) {
   const value = trait.value === null ? UNKNOWN : formatValue(trait.value, trait.unit);
   const notes = [trait.basis === "estimated" && "Estimated from the sound of the files.", c.known < c.total && `${coverageText(c)}.`].filter(Boolean).join(" ");
   return (
-    <li className="grid min-w-0 gap-x-6 gap-y-1 grid-cols-[1fr_auto] border-b py-4 last:border-b-0 md:grid-cols-[11rem_1fr_auto]" data-testid={`trait-${trait.key}`}>
-      <h3 className="flex min-h-6 items-center gap-0.5 self-start text-sm text-muted-foreground">
-        <span className="min-w-0 break-words">{trait.label}</span>
-        <ExplainButton term={trait.definition} label={trait.label} />
+    <li className="grid min-w-0 gap-x-6 gap-y-1 grid-cols-[minmax(0,1fr)_auto] border-b py-4 last:border-b-0 @xl:grid-cols-[11rem_minmax(0,1fr)_auto]" data-testid={`trait-${trait.key}`}>
+      <h3 className="min-w-0 self-start text-sm leading-6 break-words text-muted-foreground">
+        <Explained label={trait.label} term={trait.definition} />
       </h3>
-      <p className="self-start text-right text-lg leading-6 font-semibold tabular-nums md:col-start-3 md:row-start-1">
+      <p className="self-start text-right text-lg leading-6 font-semibold tabular-nums @xl:col-start-3 @xl:row-start-1">
         <Opens label={`${trait.label}, ${value}: show what is behind it`} onOpen={trait.drill ? () => behind.drill(trait.label, trait.drill!) : null}>
           {value}
         </Opens>
       </p>
-      <div className="col-span-2 grid min-w-0 gap-1.5 md:col-span-1 md:col-start-2 md:row-start-1">
+      <div className="col-span-2 grid min-w-0 gap-1.5 @xl:col-span-1 @xl:col-start-2 @xl:row-start-1">
         <p className="font-medium text-pretty break-words">{said(trait.sentence)}</p>
         {trait.evidence.length > 0 && (
           <ul className="flex flex-wrap gap-x-4 text-sm leading-6 text-muted-foreground" aria-label={`What “${trait.label}” rests on`}>

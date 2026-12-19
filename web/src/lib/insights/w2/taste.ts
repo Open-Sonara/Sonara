@@ -5,7 +5,8 @@
  */
 import { formatValue } from "../chart";
 import type { Coverage } from "../types";
-import type { Holds, JudgedMonth, Shift, SoundAsk, TasteEvolution } from "./types";
+import type { Holds, JudgedMonth, Shift, SoundAsk, TasteEvolution, Trait } from "./types";
+import { listed, said } from "./words";
 
 export type TasteViewKey = "profile" | "changes" | "diversity" | "sound" | "versions";
 
@@ -16,6 +17,17 @@ export const TASTE_VIEWS: readonly { key: TasteViewKey; label: string; href: str
   { key: "sound", label: "Sound", href: "/insights/taste/sound" },
   { key: "versions", label: "Versions", href: "/insights/taste/versions" },
 ];
+
+/** What can't be said yet, with the reason the server gives; traits with the same reason stand together. */
+export function unknownTraits(traits: readonly Trait[]): { labels: string; reason: string }[] {
+  const reasons = new Map<string, string[]>();
+  for (const t of traits) {
+    if (t.enough_data) continue;
+    const reason = said(t.sentence).replace(/^Not enough data: /, "");
+    reasons.set(reason, [...(reasons.get(reason) ?? []), t.label]);
+  }
+  return [...reasons].map(([reason, labels]) => ({ labels: listed(labels.map((l, i) => (i ? l[0].toLowerCase() + l.slice(1) : l))), reason }));
+}
 
 export const HOLDS: Record<Holds, string> = { lasting: "Lasting", recent: "May be temporary" };
 

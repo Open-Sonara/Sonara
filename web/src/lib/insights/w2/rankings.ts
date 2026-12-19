@@ -175,6 +175,7 @@ export function leadText(ranking: Ranking, rows: readonly RankedRow[], first: bo
 /** "1 to 50 of 212". */
 export function placeText(offset: number, shown: number, total: number | null): string {
   if (shown === 0) return "Nothing more.";
+  if (offset === 0 && shown === total) return total === 1 ? "" : `All ${total.toLocaleString("en-US")}`;
   const range = `${(offset + 1).toLocaleString("en-US")} to ${(offset + shown).toLocaleString("en-US")}`;
   return total === null ? range : `${range} of ${total.toLocaleString("en-US")}`;
 }

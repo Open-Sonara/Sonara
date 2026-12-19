@@ -21,10 +21,9 @@ import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
 import type { Recommendations, RecommendationsGroup } from "@/lib/insights/w2/types";
 import { inDays, plural, shareText } from "@/lib/insights/w2/words";
 import { formatCount, formatDay } from "@/lib/stats/stats";
-import { ExplainButton } from "../methodology";
 import { Note, SettingsLink } from "../parts";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, comparedNumber, Facts, type KeyNumber, KeyNumbers, Lead, Notes, Opens, PageBody, Part, Quiet, useBehind } from "../w2/parts";
+import { BehindNumbers, comparedNumber, Facts, type KeyNumber, KeyNumbers, Lead, Notes, Opens, PageBody, Part, useBehind } from "../w2/parts";
 import { useAddress } from "../w2/use-address";
 import { DiscoveryFrame } from "./frame";
 

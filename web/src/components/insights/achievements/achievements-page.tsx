@@ -139,18 +139,18 @@ function Body({ first, items, family, choose, more, loading, onMore }: { first: 
       ) : total === 0 ? (
         <EmptyState icon={Trophy} title="Nothing here yet" description="When your listening reaches one of the things below, it’s here with its day." />
       ) : (
-        <div className="grid min-w-0 gap-6">
+        <div className="grid min-w-0 grid-cols-1 gap-6">
           {reached.length > 1 && (
             <SelectField
               aria-label="Which achievements"
-              className="h-9 sm:w-72"
+              className="h-9 max-w-full sm:w-72"
               value={family && reached.some((f) => f.key === family) ? family : ALL}
               onValueChange={choose}
               options={[{ value: ALL, label: `All (${formatCount(total)})` }, ...reached.map((f) => ({ value: f.key, label: `${f.label} (${formatCount(f.count)})` }))]}
             />
           )}
           {years.map((year) => (
-            <section key={year} aria-labelledby={`achievements-${year}`} className="grid min-w-0 gap-3">
+            <section key={year} aria-labelledby={`achievements-${year}`} className="grid min-w-0 grid-cols-1 gap-3">
               <h3 id={`achievements-${year}`} className="text-base font-semibold tracking-tight">
                 {year}
               </h3>

@@ -12,9 +12,10 @@ import { createContext, type ReactNode, useContext, useId, useMemo, useState } f
 import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ErrorState, LoadingRegion } from "@/components/ui/states";
+import { EmptyState, ErrorState, LoadingRegion } from "@/components/ui/states";
 import { countUnit, formatValue } from "@/lib/insights/chart";
-import type { Coverage, FilterNode, InsightsQuery, InsightsResult, Period, ResultWarning } from "@/lib/insights/types";
+import { periodParts } from "@/lib/insights/period";
+import type { Coverage, FilterNode, InsightsQuery, InsightsResult, Period, ResultWarning, Span } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import type { Compared, Drill, Figure } from "@/lib/insights/w2/types";
 import { coverageText, numberOf, said, UNKNOWN } from "@/lib/insights/w2/words";
@@ -23,6 +24,7 @@ import { formatDateTime } from "@/lib/utils/format";
 import { type Behind, BehindSheet } from "../behind/behind-sheet";
 import { ResultChart, type ResultChartProps, Stat, type StatProps } from "../charts";
 import { ExplainButton } from "../methodology";
+import { useAddress } from "./use-address";
 
 export const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -168,6 +170,24 @@ export function Part({ title, term, description, actions, children, testId }: { 
   );
 }
 
+/** Nothing was played in the days of a page: what to do about it, not only a statement. */
+export function NoPlays({ period, children = "Choose other days to see what you played then." }: { period: Pick<Span, "kind">; children?: string }) {
+  const address = useAddress();
+  return (
+    <EmptyState
+      title="Nothing played in these days"
+      description={children}
+      action={
+        period.kind === "lifetime" ? null : (
+          <Button variant="outline" onClick={() => address.set(periodParts({ preset: "lifetime" }))}>
+            Show all time
+          </Button>
+        )
+      }
+    />
+  );
+}
+
 /** One sentence instead of numbers: there is nothing, and why. */
 export function Quiet({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
@@ -188,7 +208,11 @@ export function Lead({ children, testId }: { children: ReactNode; testId?: strin
 
 /** Two things beside each other where there is room for both. */
 export function Pair({ children }: { children: ReactNode }) {
-  return <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-8 xl:grid-cols-2">{children}</div>;
+  return (
+    <div className="@container min-w-0">
+      <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-8 @2xl:grid-cols-2">{children}</div>
+    </div>
+  );
 }
 
 /** What the numbers of a page rest on: warnings, and how much is known. Said once, at the end of what it is about. */
@@ -434,7 +458,7 @@ export function MusicList({ rows, label, round = false, rank, busy, pictures = t
           {rank !== undefined && <span className="w-5 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{rank + i}</span>}
           {pictures && <Artwork src={r.image} size={64} className="size-10" rounded={round ? "rounded-full" : "rounded-md"} sizes="40px" />}
           <div className="flex min-w-0 flex-1 flex-col gap-px @md:flex-row @md:items-center @md:gap-3">
-            <div className="grid min-w-0 gap-px @md:flex-1">
+            <div className="grid min-w-0 grid-cols-1 gap-px @md:flex-1">
               {r.href ? (
                 <Link href={r.href} dir="auto" title={r.title} className="line-clamp-2 min-w-0 justify-self-start rounded-sm text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                   {r.title}
@@ -444,7 +468,7 @@ export function MusicList({ rows, label, round = false, rank, busy, pictures = t
                   {r.title}
                 </span>
               )}
-              {r.detail && <span className="line-clamp-2 min-w-0 text-xs break-words text-muted-foreground">{r.detail}</span>}
+              {r.detail && <span className="line-clamp-3 min-w-0 text-xs break-words text-muted-foreground">{r.detail}</span>}
               {r.note && <span className="text-xs text-pretty text-muted-foreground">{r.note}</span>}
             </div>
             {r.value && <span className="text-xs text-muted-foreground tabular-nums @md:max-w-[45%] @md:shrink-0 @md:text-right">{r.value}</span>}

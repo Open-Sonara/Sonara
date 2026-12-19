@@ -302,11 +302,11 @@ function RankedTable({ ranking, rows, players, ids, view }: { ranking: Ranking; 
                         )}
                         {row.moved !== undefined && <Moved by={row.moved} />}
                         {measures.map((m, i) => (
-                          <span key={m} className={cn("tabular-nums", UNDER[i])}>
+                          <span key={m} className={cn("whitespace-nowrap tabular-nums", UNDER[i])}>
                             {underText(answer, m, row.values[m])}
                           </span>
                         ))}
-                        {share && row.share !== null && <span className="tabular-nums @xl:hidden">{shareText(row.share)} of all</span>}
+                        {share && row.share !== null && <span className="whitespace-nowrap tabular-nums @xl:hidden">{shareText(row.share)} of all</span>}
                       </span>
                     </div>
                   </div>
@@ -319,7 +319,7 @@ function RankedTable({ ranking, rows, players, ids, view }: { ranking: Ranking; 
                 ))}
                 {share && <td className="py-2 pl-4 text-right align-middle whitespace-nowrap text-muted-foreground tabular-nums @max-xl:hidden">{row.share === null ? "" : shareText(row.share)}</td>}
                 <td className="py-2 pl-2 align-middle">
-                  <div className="flex items-center justify-end">
+                  <div className="flex items-center justify-end @max-3xs:flex-col">
                     {playable && (
                       <PlayButton label={kind === "tracks" ? `Play ${row.label}` : `Play what you played of ${row.label}`} busy={players.busy === row.key} onPlay={() => void (kind === "tracks" && row.id ? players.tracks(ids, inLibrary(row.id)!) : players.behind(row.key, request(row)))} />
                     )}

@@ -129,7 +129,7 @@ function Body({ data, view, id }: { data: ArtistData; view: ReturnType<typeof us
           <Facts items={more.map(numberFact)} testId="artist-more" />
         </Part>
       )}
-      <Notes warnings={data.warnings} />
+      {data.plays_ever > 0 && <Notes warnings={data.warnings} />}
     </>
   );
 }
@@ -177,7 +177,7 @@ function FromLibrary({ data, period }: { data: ArtistData; period: Period }) {
       title="Of what the library has"
       description={
         <>
-          You played {l.tracks_played} of their {plural(l.tracks, "track")} here and heard {l.tracks_heard} to the end.{states.length > 0 && ` ${listed(states)}.`} This is what your library has, not everything they made.
+          {l.tracks_played === 0 ? `${plural(l.tracks, "track")} by them ${l.tracks === 1 ? "is" : "are"} here, and you haven’t played any yet.` : `You played ${l.tracks_played} of their ${plural(l.tracks, "track")} here and heard ${l.tracks_heard} to the end.${states.length > 0 ? ` ${listed(states)}.` : ""}`} This is what your library has, not everything they made.
         </>
       }
       testId="artist-library"

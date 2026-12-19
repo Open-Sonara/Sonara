@@ -27,7 +27,7 @@ import { BarChart, Histogram, LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
 import { PlaylistButton } from "../playlist-dialog";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, Ends, Lead, MusicList, Notes, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
+import { BehindNumbers, Ends, Lead, MusicList, NoPlays, Notes, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { type Address, useAddress } from "../w2/use-address";
 import { usePlayFromHere } from "../w2/use-play";
@@ -79,11 +79,13 @@ function Body({ data, address, sound }: { data: TasteSound; address: Address; so
   const openDrill = (from: string) => (s: { label: string; drill: unknown }) => {
     if (s.drill) behind.drill(s.label, s.drill as Drill, from);
   };
+  if (!played) return <NoPlays period={data.period} />;
   return (
     <>
-      <Lead testId="sound-lead">
-        {!played ? "You played nothing in these days." : tempo?.enough_data ? middleText(tempo, data.weight) : anything ? "The tempo of too few of these plays is known to say something about it." : "The sound of too few of these plays is known. Sonara listens to the files of the library in the background; imported plays without a file never count here."}
-      </Lead>
+      <div className="grid gap-2">
+        <Lead testId="sound-lead">{tempo?.enough_data ? middleText(tempo, data.weight) : `The ${anything ? "tempo" : "sound"} of too few of these plays is known to say something about it.`}</Lead>
+        {!anything && <p className="max-w-3xl text-sm text-pretty text-muted-foreground">It takes 20 plays. Sonara listens to the files of the library in the background; imported plays without a file never count here.</p>}
+      </div>
       {anything && feature && (
         <div className="grid min-w-0 gap-4">
           <div className="flex flex-wrap items-center gap-2">

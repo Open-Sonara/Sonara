@@ -22,7 +22,7 @@ import { barsData, drawable, linesData } from "@/lib/insights/w2/graphs";
 import { libraryHref, oneHref } from "@/lib/insights/w2/links";
 import { namedCoverage } from "@/lib/insights/w2/taste";
 import type { Drill, PlayedVersion, TasteVersions } from "@/lib/insights/w2/types";
-import { plural, said, shareText } from "@/lib/insights/w2/words";
+import { plural, said, shareText, spanName } from "@/lib/insights/w2/words";
 import { formatListening } from "@/lib/stats/stats";
 import { BarChart, LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
@@ -87,7 +87,7 @@ function Body({ data }: { data: TasteVersions }) {
               }
               data={barsData(
                 data.types.map((t) => ({ id: t.id, name: t.name, value: t.share.value, previous: data.comparison ? t.share.previous : undefined, detail: `${plural(t.plays, "play")} of ${plural(t.recordings, "recording")}`, drill: t.drill })),
-                { unit: "percent", valueLabel: data.weight === "time" ? "Share of your listening time" : "Share of your plays", pointLabel: "Kind", previousLabel: data.comparison?.period.label },
+                { unit: "percent", valueLabel: data.weight === "time" ? "Share of your listening time" : "Share of your plays", pointLabel: "Kind", previousLabel: data.comparison ? spanName(data.comparison.period) : undefined },
               )}
               orientation="horizontal"
               onSelect={(s) => s.drill && behind.drill(s.point.label, s.drill as Drill, "Kinds of recordings")}
@@ -197,45 +197,47 @@ function Works({ data }: { data: TasteVersions }) {
       description={total > items.length ? `The ${items.length} you play most, of ${total}.` : undefined} term="work_versions"
       testId="versions-works"
     >
-      <ul className="grid min-w-0 gap-4 xl:grid-cols-2" aria-label="Songs you play in several recordings">
-        {items.map((w) => {
-          const library = libraryHref("work", w.work_id);
-          return (
-            <li key={w.work_id} className="grid min-w-0 content-start gap-2 rounded-2xl border bg-card p-4">
-              <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4">
-                <h4 className="min-w-0 text-sm font-semibold break-words" dir="auto">
-                  {library ? <TextLink href={library}>{w.title ?? "Unknown song"}</TextLink> : (w.title ?? "Unknown song")}
-                </h4>
-                <span className="text-sm text-muted-foreground tabular-nums">
-                  <Opens label={`${plural(w.plays, "play")} of ${w.title ?? "this song"}: show them`} onOpen={() => behind.drill(w.title ?? "This song", w.drill, "Versions")}>
-                    {plural(w.plays, "play")}
-                  </Opens>
-                  , {formatListening(w.listened_ms)}
-                </span>
-              </div>
-              <ul className="grid gap-2" aria-label={`Recordings of ${w.title ?? "this song"}`}>
-                {w.versions.map((v) => (
-                  <li key={v.track_id} className="flex min-w-0 items-baseline justify-between gap-4 text-sm">
-                    <span className="min-w-0 break-words">
-                      <TextLink href={oneHref("track", v.track_id, behind.period)}>
-                        <bdi>{v.title ?? "Unknown recording"}</bdi>
-                      </TextLink>
-                      <span className="block text-xs text-muted-foreground">{joined(versionRow(v, v.track_id === w.most_played, names))}</span>
-                    </span>
-                    <span className="shrink-0 text-muted-foreground tabular-nums">{plural(v.plays, "play")}</span>
-                  </li>
-                ))}
-              </ul>
-              {w.recordings > w.versions.length && <p className="text-xs text-muted-foreground">And {plural(w.recordings - w.versions.length, "more recording")}.</p>}
-              <div>
-                <Button variant="outline" size="xs" disabled={players.busy !== null} aria-label={`Play the recordings of ${w.title ?? "this song"}`} onClick={() => void players.tracks(w.versions.map((v) => v.track_id))}>
-                  Play them
-                </Button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <div className="@container min-w-0">
+        <ul className="grid min-w-0 gap-4 @2xl:grid-cols-2" aria-label="Songs you play in several recordings">
+          {items.map((w) => {
+            const library = libraryHref("work", w.work_id);
+            return (
+              <li key={w.work_id} className="grid min-w-0 content-start gap-2 rounded-2xl border bg-card p-4">
+                <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4">
+                  <h4 className="min-w-0 text-sm font-semibold break-words" dir="auto">
+                    {library ? <TextLink href={library}>{w.title ?? "Unknown song"}</TextLink> : (w.title ?? "Unknown song")}
+                  </h4>
+                  <span className="text-sm text-muted-foreground tabular-nums">
+                    <Opens label={`${plural(w.plays, "play")} of ${w.title ?? "this song"}: show them`} onOpen={() => behind.drill(w.title ?? "This song", w.drill, "Versions")}>
+                      {plural(w.plays, "play")}
+                    </Opens>
+                    , {formatListening(w.listened_ms)}
+                  </span>
+                </div>
+                <ul className="grid gap-2" aria-label={`Recordings of ${w.title ?? "this song"}`}>
+                  {w.versions.map((v) => (
+                    <li key={v.track_id} className="flex min-w-0 items-baseline justify-between gap-4 text-sm">
+                      <span className="min-w-0 break-words">
+                        <TextLink href={oneHref("track", v.track_id, behind.period)}>
+                          <bdi>{v.title ?? "Unknown recording"}</bdi>
+                        </TextLink>
+                        <span className="block text-xs text-muted-foreground">{joined(versionRow(v, v.track_id === w.most_played, names))}</span>
+                      </span>
+                      <span className="shrink-0 text-muted-foreground tabular-nums">{plural(v.plays, "play")}</span>
+                    </li>
+                  ))}
+                </ul>
+                {w.recordings > w.versions.length && <p className="text-xs text-muted-foreground">And {plural(w.recordings - w.versions.length, "more recording")}.</p>}
+                <div>
+                  <Button variant="outline" size="xs" disabled={players.busy !== null} aria-label={`Play the recordings of ${w.title ?? "this song"}`} onClick={() => void players.tracks(w.versions.map((v) => v.track_id))}>
+                    Play them
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </Part>
   );
 }
