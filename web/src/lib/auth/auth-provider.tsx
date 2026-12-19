@@ -30,6 +30,12 @@ function clearUserQueries(queryClient: QueryClient) {
   });
 }
 
+/** Phase 43: what Insights kept of a person's numbers for reading without a connection goes with their session. */
+async function forgetInsights(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  await import("@/lib/insights/w1/offline").then((m) => m.forgetAnswers({ signedOut: true })).catch(() => undefined);
+}
+
 export function useMeQuery() {
   return useQuery({
     queryKey: queryKeys.me,
@@ -112,6 +118,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, [queryClient, router]);
 
+  // Nobody is signed in (any more), however that came about.
+  const signedOut = me.data === null;
+  useEffect(() => {
+    if (signedOut) void forgetInsights();
+  }, [signedOut]);
+
   // Server-side preferences are the source of truth for theme and accent.
   const prefs = me.data?.preferences;
   useEffect(() => {
@@ -171,6 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       usePlayerStore.getState().reset();
       // Offline music and the device's record of who it belongs to go with the session.
       if (typeof indexedDB !== "undefined") await import("@/lib/offline/offline").then((m) => m.clearOffline()).catch(() => undefined);
+      await forgetInsights();
       await queryClient.cancelQueries();
       // The app's gate reacts to the signed-out user by sending this page to the sign-in page; it goes where the
       // sign-out asked instead (the demo's "ended" note), whichever navigation runs first.

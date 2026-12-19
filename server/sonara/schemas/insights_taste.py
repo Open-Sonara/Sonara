@@ -786,6 +786,15 @@ class DiscoveryTrack(Schema):
     new_music: bool | None
 
 
+class DiscoveryArtist(Schema):
+    """An artist played for the first time, on ``day``."""
+
+    id: str
+    name: str
+    image: str | None
+    day: str
+
+
 class DiscoveryOut(TastePage):
     totals: DiscoveryTotals
     released: DiscoveryReleased
@@ -795,6 +804,7 @@ class DiscoveryOut(TastePage):
     after: DiscoveryAfter
     time_to_first_play: DiscoveryWaits
     newest: list[DiscoveryTrack]
+    newest_artists: list[DiscoveryArtist]
 
 
 # --- recommendations (58.15) ---------------------------------------------------------------------------------------------------

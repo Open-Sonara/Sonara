@@ -69,10 +69,10 @@ test.describe("Sonara Insights", () => {
 
       // The numbers are exactly these plays, and nothing is said to be a change where there was nothing before.
       await p.goto("/insights?period=last_7&compare=previous");
-      await expect(p.getByTestId("insights-total-plays").locator("dd")).toContainText("3");
+      await expect(p.getByTestId("insights-total-plays").locator("dd").first()).toHaveText("3");
       await expect(p.getByTestId("insights-compared")).toBeVisible();
       await expect(p.getByTestId("insights-total-plays")).not.toContainText("%");
-      await expect(p.getByTestId("insights-steps").getByRole("table")).toBeVisible();
+      await expect(p.getByTestId("insights-over-time")).toBeVisible();
 
       // The period is in the address, so reloading keeps it and the comparison with it.
       await p.getByTestId("insights-period").click();
@@ -80,11 +80,11 @@ test.describe("Sonara Insights", () => {
       await expect(p).toHaveURL(/compare=previous.*period=last_90|period=last_90.*compare=previous/);
       await p.reload();
       await expect(p.getByTestId("insights-period")).toContainText("Last 90 days");
-      await expect(p.getByTestId("insights-total-plays").locator("dd")).toContainText("3");
+      await expect(p.getByTestId("insights-total-plays").locator("dd").first()).toHaveText("3");
       await axe(p, "[data-testid=insights-shell]");
 
       // A number's button opens the definitions at its own one, and gives the focus back.
-      const explain = p.getByTestId("insights-total-plays").getByRole("button");
+      const explain = p.getByTestId("insights-total-plays").getByRole("button", { name: /is calculated$/ });
       await explain.click();
       await expect(p.getByTestId("insights-methodology")).toBeVisible();
       await expect(p.getByTestId("insights-methodology").locator("[tabindex='-1'][data-testid^=definition-]")).toBeInViewport();
@@ -109,6 +109,8 @@ test.describe("Sonara Insights", () => {
       await p.goto("/insights?period=last_7");
       await expect(p).toHaveURL(/\/stats\?/);
       await expect(p.getByRole("heading", { level: 1, name: "Listening statistics" })).toBeVisible();
+      await expect(p.getByTestId("stats-overview")).toBeVisible();
+      await axe(p, "#main");
       await p.getByTestId("user-menu-trigger").click();
       await expect(p.getByRole("menuitem", { name: "Statistics" })).toBeVisible();
       await p.keyboard.press("Escape");
@@ -117,7 +119,7 @@ test.describe("Sonara Insights", () => {
       await p.getByTestId("insights-pref-save").click();
       await expect.poll(async () => (await p.request.get("/api/v1/insights/status")).status()).toBe(200);
       await p.goto("/insights?period=last_7");
-      await expect(p.getByTestId("insights-total-plays").locator("dd")).toContainText("3");
+      await expect(p.getByTestId("insights-total-plays").locator("dd").first()).toHaveText("3");
     } finally {
       await context.close();
       await deleteUserAccount(page.request, listener, adminHeaders);

@@ -10,6 +10,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { insightsApi, insightsOff, retryInsights, tooHeavy } from "./api";
 import { countInBackground } from "./background";
 import { insightsKeys } from "./keys";
+import { NOT_HERE, notHere } from "./w1/offline";
 import type { CompareRequest, DatasetInfo, InsightsPreferenceChanges, InsightsQuery, InsightsResult, ItemsRequest } from "./types";
 
 /** Where the person stands (`GET /insights/status`): their first play, time zone, default period. */
@@ -86,15 +87,19 @@ export function useInsightsQuery<const M extends string, const D extends string 
     onSuccess: (result, question) => queryClient.setQueryData(insightsKeys.query(question), result),
     onError: (error) => toast.error(errorMessage(error, "Couldn’t count this in the background.")),
   });
+  // Without a connection, and never asked before: there's nothing to wait for, nor an answer to another question to show.
+  const lost = query !== null && notHere(asked);
   const heavy = tooHeavy(asked.error);
+  // Newer numbers couldn't be had: the ones from before stay, and the center says from when they are.
+  const older = asked.data !== undefined && !heavy && !insightsOff(asked.error);
   const counting = job.isPending && JSON.stringify(job.variables) === JSON.stringify(query);
   const state: AnswerState =
-    query === null ? "idle" : asked.isSuccess ? "ready" : counting ? "counting" : asked.isPending ? "loading" : heavy ? "too_heavy" : insightsOff(asked.error) ? "off" : "error";
+    query === null ? "idle" : lost ? "error" : asked.isSuccess || older ? "ready" : counting ? "counting" : asked.isPending ? "loading" : heavy ? "too_heavy" : insightsOff(asked.error) ? "off" : "error";
   return {
     state,
-    result: asked.data,
-    refreshing: asked.isPlaceholderData,
-    error: asked.error,
+    result: lost ? undefined : asked.data,
+    refreshing: asked.isPlaceholderData && !lost,
+    error: lost ? NOT_HERE : asked.error,
     canQueue: heavy?.canQueue ?? false,
     countInBackground: () => {
       if (query && !job.isPending) job.mutate(query);

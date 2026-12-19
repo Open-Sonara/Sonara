@@ -66,15 +66,15 @@ test.describe("listening statistics, Rewind and personal data", () => {
         }
       }
 
-      // Statistics for the last 7 days.
+      // Statistics for the last 7 days: Insights' overview has its place since Phase 43, and an old address keeps its period.
       await p.goto("/stats?period=7d");
-      await expect(p.getByTestId("stat-plays")).toContainText("6");
+      await expect(p).toHaveURL(/\/insights\?period=last_7$/);
+      await expect(p.getByTestId("insights-total-plays").locator("dd").first()).toHaveText("6");
       const topTracks = p.getByTestId("top-tracks").getByTestId("track-row");
       await expect(topTracks).toHaveCount(3);
       const order = await topTracks.evaluateAll((rows) => rows.map((r) => (r.getAttribute("aria-label") ?? "").split(" by ")[0]));
       expect(order).toEqual(tracks.map((t) => t.title));
-      await expect(p.getByTestId("chart-hour")).toBeVisible();
-      await expect(p.getByTestId("chart-day")).toBeVisible();
+      await expect(p.getByTestId("insights-over-time")).toBeVisible();
 
       // Rewind (which replaced Wrapped) for this year tells the story, and the share card downloads as a PNG without the host.
       const year = new Date().getFullYear();
@@ -110,7 +110,7 @@ test.describe("listening statistics, Rewind and personal data", () => {
       await p.getByRole("alertdialog").getByRole("button", { name: "Delete history" }).click();
       await expect(p.getByText("Plays from the last 24 hours deleted")).toBeVisible();
       await p.goto("/stats?period=7d");
-      await expect(p.getByText("No listening in this period")).toBeVisible();
+      await expect(p.getByText("Nothing played yet")).toBeVisible();
     } finally {
       await context.close();
       await deleteUserAccount(page.request, listener.id, adminHeaders);

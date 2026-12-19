@@ -18,16 +18,20 @@ import { COMPARE_LABELS, comparable, isDay, isPreset, periodText, PRESET_GROUPS,
 import type { CompareTo, Period } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
+import { monthName } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { FilterDialog } from "./filters/filter-dialog";
 import type { InsightsView } from "./use-view";
 
 const YEARS_SHOWN = 30;
 const DATES = "dates";
+const MONTH = "month";
 
-export function PeriodPicker({ period, onChange, className }: { period: Period; onChange: (period: Period) => void; className?: string }) {
+/** `label`: what it is called where a page has several of them. */
+export function PeriodPicker({ period, onChange, className, label = "Period" }: { period: Period; onChange: (period: Period) => void; className?: string; label?: string }) {
   const status = useInsightsStatus().data;
   const [choosing, setChoosing] = useState(false);
+  const [choosingMonth, setChoosingMonth] = useState(false);
   const today = status?.today;
   const first = status?.history.first_day;
   const thisYear = Number(today?.slice(0, 4) ?? 0);
@@ -36,12 +40,13 @@ export function PeriodPicker({ period, onChange, className }: { period: Period; 
   const listed = isPreset(value) || years.includes(value) || value === DATES;
   const pick = (next: string) => {
     if (next === DATES) setChoosing(true);
+    else if (next === MONTH) setChoosingMonth(true);
     else onChange(isPreset(next) ? { preset: next } : { spec: next });
   };
   return (
     <>
       <Select value={value} onValueChange={pick}>
-        <SelectTrigger className={cn("h-9 w-full sm:w-52", className)} aria-label="Period" data-testid="insights-period">
+        <SelectTrigger className={cn("h-9 w-full sm:w-52", className)} aria-label={label} data-testid="insights-period">
           <SelectValue>{periodText(period)}</SelectValue>
         </SelectTrigger>
         <SelectContent className="max-h-80">
@@ -67,6 +72,7 @@ export function PeriodPicker({ period, onChange, className }: { period: Period; 
           )}
           <SelectGroup>
             <SelectLabel>Your own</SelectLabel>
+            {years.length > 0 && <SelectItem value={MONTH}>Choose a month…</SelectItem>}
             {/* The dates in the address are this item's value; choosing it again has to open the dialog too. */}
             <SelectItem value={DATES} disabled={"from" in period}>
               {"from" in period ? periodText(period) : "Choose dates…"}
@@ -76,12 +82,57 @@ export function PeriodPicker({ period, onChange, className }: { period: Period; 
         </SelectContent>
       </Select>
       {"from" in period && (
-        <Button variant="outline" size="icon-lg" aria-label="Change the dates" onClick={() => setChoosing(true)}>
+        <Button variant="outline" size="icon-lg" aria-label={label === "Period" ? "Change the dates" : `Change the dates of “${label}”`} onClick={() => setChoosing(true)}>
           <CalendarDays aria-hidden />
         </Button>
       )}
+      {choosingMonth && first && today && <MonthDialog period={period} first={first} today={today} onClose={() => setChoosingMonth(false)} onChange={onChange} />}
       {choosing && <DatesDialog period={period} first={first ?? null} today={today ?? null} onClose={() => setChoosing(false)} onChange={onChange} />}
     </>
+  );
+}
+
+/** Any month since the first play: the list of periods has only whole years, or it would be endless. */
+function MonthDialog({ period, first, today, onClose, onChange }: { period: Period; first: string; today: string; onClose: () => void; onChange: (period: Period) => void }) {
+  const shown = /^(?:month:(\d{4})-(\d{2})|year:(\d{4}))$/.exec("spec" in period ? period.spec : "");
+  const [year, setYear] = useState(shown?.[1] ?? shown?.[3] ?? today.slice(0, 4));
+  const [month, setMonth] = useState(String(Number(shown?.[2] ?? today.slice(5, 7))));
+  const newest = Number(today.slice(0, 4));
+  const years = Array.from({ length: Math.max(1, newest - Number(first.slice(0, 4)) + 1) }, (_, i) => String(newest - i));
+  const at = (m: number) => `${year}-${String(m).padStart(2, "0")}`;
+  const months = Array.from({ length: 12 }, (_, i) => i + 1).filter((m) => at(m) >= first.slice(0, 7) && at(m) <= today.slice(0, 7));
+  const chosen = months.includes(Number(month)) ? Number(month) : months[months.length - 1];
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-sm">
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (chosen) onChange({ spec: `month:${at(chosen)}` });
+            onClose();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Choose a month</DialogTitle>
+            <DialogDescription>Your history begins in {periodText({ spec: `month:${first.slice(0, 7)}` })}.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label="Year">{(c) => <SelectField {...c} value={year} onValueChange={setYear} options={years.map((y) => ({ value: y, label: y }))} />}</FormField>
+            <FormField label="Month">
+              {(c) => <SelectField {...c} value={String(chosen ?? "")} onValueChange={setMonth} options={months.map((m) => ({ value: String(m), label: monthName(m) }))} />}
+            </FormField>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit">Show this month</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -147,7 +198,7 @@ export function ComparePicker({ period, compare, onChange, className }: { period
         { value: "previous", label: COMPARE_LABELS.previous },
         { value: "year_before", label: COMPARE_LABELS.year_before },
       ]}
-      className={cn("h-9 sm:w-48", className)}
+      className={cn("h-9 sm:w-54", className)}
     />
   );
 }

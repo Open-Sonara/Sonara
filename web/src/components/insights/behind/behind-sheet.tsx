@@ -17,19 +17,23 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
 import { tracksApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
-import { formatValue } from "@/lib/insights/chart";
+import { countUnit, formatValue } from "@/lib/insights/chart";
 import { both, nodeText } from "@/lib/insights/filters";
 import type { DatasetInfo, FilterNode, InsightsItem, InsightsQuery, MetricInfo, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsItems, useInsightsQuery } from "@/lib/insights/use-insights";
+import { notHere } from "@/lib/insights/w1/offline";
 import { useOpener } from "@/lib/insights/w4/use-opener";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { playTracks } from "@/lib/library/play";
 import { formatCount } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { ResultChart } from "../charts";
+import { NotHere } from "../offline/answers-from";
 import { PlaylistButton } from "../playlist-dialog";
 
 const PAGE = 50;
+/** Where older plays don't say any more what is asked of them. */
+const SUMMARIZED = "Only newer plays are in this: of older ones only sums are kept, which don’t say this.";
 /** The most tracks one request gives by id. */
 const PLAYED = 200;
 
@@ -42,6 +46,8 @@ export interface Behind {
   drill: FilterNode | null;
   /** What it was chosen in: "Space by format". */
   from?: string;
+  /** Where the plays themselves are listed (the history). */
+  plays?: string;
 }
 
 export function BehindSheet({ behind, onClose }: { behind: Behind; onClose: () => void }) {
@@ -67,7 +73,7 @@ export function BehindSheet({ behind, onClose }: { behind: Behind; onClose: () =
           ) : dataset === null ? (
             <EmptyState title="This data isn’t there any more" description="It may have come from a module that was removed, or your permissions changed." />
           ) : dataset.has_items ? (
-            <Recordings dataset={dataset} filters={filters} period={behind.question.period} name={behind.title} />
+            <Recordings dataset={dataset} filters={filters} period={behind.question.period} name={behind.title} plays={behind.plays} />
           ) : (
             <Split dataset={dataset} question={behind.question} filters={filters} />
           )}
@@ -85,27 +91,32 @@ function Loading() {
   );
 }
 
-/** What the list says beside each recording, for the measures the data knows: "15 plays, 39 min". */
-function itemValues(item: InsightsItem, metrics: readonly MetricInfo[]): string {
+/** What the list says beside each recording, for the measures the data knows: "15 plays, 39 min, 1 skip". Nothing of a kind isn't said. */
+export function itemValues(item: Pick<InsightsItem, "values">, metrics: readonly MetricInfo[]): string {
   return Object.entries(item.values)
     .flatMap(([key, value]) => {
       const metric = metrics.find((m) => m.key === key);
       if (!metric || typeof value !== "number") return [];
-      return metric.unit === "count" ? `${formatCount(value)} ${metric.label.toLocaleLowerCase()}` : formatValue(value, metric.unit);
+      if (metric.unit !== "count") return formatValue(value, metric.unit);
+      if (value === 0 || (key === "starts" && value === item.values.plays)) return [];
+      const unit = countUnit(metric.unit, key);
+      const label = metric.label.toLocaleLowerCase();
+      return unit === metric.unit ? `${formatCount(value)} ${value === 1 ? label.replace(/s$/, "") : label}` : formatValue(value, unit);
     })
     .join(", ");
 }
 
-function Recordings({ dataset, filters, period, name }: { dataset: DatasetInfo; filters: FilterNode | null; period?: Period; name: string }) {
+function Recordings({ dataset, filters, period, name, plays }: { dataset: DatasetInfo; filters: FilterNode | null; period?: Period; name: string; plays?: string }) {
   const [offset, setOffset] = useState(0);
   const top = useRef<HTMLParagraphElement>(null);
   const source = { dataset: dataset.key, ...(filters ? { filters } : {}), ...(period && !dataset.timeless ? { period } : {}) };
   const found = useInsightsItems({ ...source, limit: PAGE, offset });
+  if (notHere(found)) return <NotHere />;
   if (found.isPending) return <Loading />;
   if (found.isError) return <ErrorState error={found.error} title="Couldn’t load the recordings" onRetry={() => void found.refetch()} />;
-  const { items, total, hidden, next_offset: next } = found.data;
+  const { items, total, hidden, summarized, next_offset: next } = found.data;
   if (items.length === 0 && offset === 0)
-    return <EmptyState title="No recordings behind this" description={hidden > 0 ? `${formatCount(hidden)} can’t be shown to your account.` : "Nothing in these days matches."} />;
+    return <EmptyState title="No recordings behind this" description={summarized ? SUMMARIZED : hidden > 0 ? `${formatCount(hidden)} can’t be shown to your account.` : "Nothing in these days matches."} />;
   const play = async (from?: InsightsItem) => {
     const ids = items.slice(from ? items.indexOf(from) : 0).flatMap((i) => i.track_id ?? []);
     try {
@@ -127,11 +138,17 @@ function Recordings({ dataset, filters, period, name }: { dataset: DatasetInfo; 
           <Play aria-hidden /> Play
         </Button>
         <PlaylistButton size="sm" source={{ items: source }} name={name} count={total} />
+        {plays && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={plays}>See the plays</Link>
+          </Button>
+        )}
       </div>
       <p ref={top} tabIndex={-1} className="text-sm text-muted-foreground outline-none" role="status">
         {items.length === 0 ? "Nothing more." : `${formatCount(offset + 1)} to ${formatCount(offset + items.length)}${total !== null ? ` of ${formatCount(total)} recordings` : ""}`}
         {hidden > 0 && ` (${formatCount(hidden)} more can’t be shown to your account)`}
       </p>
+      {summarized && <p className="text-xs text-pretty text-muted-foreground">{SUMMARIZED}</p>}
       <ul className={cn("grid gap-0.5", found.isPlaceholderData && "opacity-60")} data-testid="behind-recordings">
         {items.map((item) => {
           const title = item.title ?? "Unknown title";

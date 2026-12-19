@@ -17,6 +17,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { playTracks } from "@/lib/library/play";
 import { importedTitle } from "@/lib/migration/history";
+import { forgetAnswers } from "@/lib/insights/w1/offline";
 import { forgetWaitingPlays } from "@/lib/player/play-reporting";
 import { formatDate, formatRelativeTime } from "@/lib/utils/format";
 import { PrivacyNote } from "@/components/vault/recovery/privacy-note";
@@ -112,6 +113,7 @@ export default function RecentlyPlayedPage() {
           try {
             await historyApi.clear();
             await forgetWaitingPlays();
+            await forgetAnswers();
             await queryClient.invalidateQueries({ queryKey: queryKeys.history });
             void queryClient.invalidateQueries({ queryKey: queryKeys.statsAll });
             toast.success("Listening history cleared");
