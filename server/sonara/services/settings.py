@@ -736,7 +736,7 @@ class StorageBackgroundSettings(_Group):
 
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except (ZoneInfoNotFoundError, ValueError, OSError):
             raise ValueError("unknown time zone") from None
         return value
 
@@ -1484,7 +1484,7 @@ class QualitySettings(_Group):
 
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except (ZoneInfoNotFoundError, ValueError, OSError):
             raise ValueError("unknown time zone") from None
         return value
 
@@ -1705,7 +1705,7 @@ class VaultSettings(_Group):
 
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except (ZoneInfoNotFoundError, ValueError, OSError):
             raise ValueError("unknown time zone") from None
         return value
 

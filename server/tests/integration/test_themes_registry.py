@@ -304,3 +304,21 @@ def test_official_releases_must_be_signed(admin: ApiClient, reg: Registry) -> No
     monkey = get_settings()
     state = registry.parse(reg.files[REGISTRY], kind="registry", verified=False)
     assert state["themes"][0]["official"] is False and monkey.registry_url == REGISTRY
+
+
+def test_a_long_report_fits_through_the_registry(admin: ApiClient, reg: Registry) -> None:
+    """A template is its own manifest: a dashboard or a report of Insights can be longer than any module's."""
+    widgets = [{"id": f"t{n}", "type": "text", "options": {"text": "A" * 3900}} for n in range(18)]
+    content = {"format": "sonara-insights", "format_version": 1, "kind": "report", "name": "Long",
+               "config": {"widgets": widgets}}  # fmt: skip
+    template = {"id": "community.someone.long", "type": "template", "kind": "insights_report", "name": "Long",
+                "version": "1.0.0", "content": content}  # fmt: skip
+    assert len(json.dumps(template)) > registry.MAX_MANIFEST_BYTES
+    reg.add({"type": "template", "kind": "insights_report", "id": template["id"], "name": "Long",
+             "releases": [reg.release("long.json", template)]}, official=False)  # fmt: skip
+    big = theme("community.someone.big", description="B" * registry.MAX_MANIFEST_BYTES)
+    reg.add({"type": "theme", "id": big["id"], "name": "Big", "releases": [reg.release("big.json", big)]}, official=False)  # fmt: skip
+    reg.publish()
+    r = admin.get(f"/api/v1/registry/templates/{template['id']}")
+    assert r.status_code == 200, r.text
+    assert admin.get(f"/api/v1/registry/themes/{big['id']}").status_code >= 400

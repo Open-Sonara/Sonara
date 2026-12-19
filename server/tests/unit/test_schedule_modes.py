@@ -86,3 +86,19 @@ def test_flows_editor_offers_both() -> None:
     assert {"quarterly", "yearly"} <= {o.value for o in fields["mode"].options}
     assert [o.value for o in fields["month_of_quarter"].options] == ["1", "2", "3"]
     assert len(fields["month"].options) == 12
+
+
+@pytest.mark.parametrize("name", ["A" * 5000, "America", "../../etc/passwd", "a\0b", "Mars/Olympus"])
+def test_a_time_zone_that_is_none_is_said_and_never_an_error(name: str) -> None:
+    """A very long name, a folder of the time zone files or one outside them: the operating system refuses those."""
+    from sonara.core.errors import ValidationFailed
+    from sonara.services import statistics
+    from sonara.services.insights import report_schedule
+
+    assert [key for key, _ in schedule.problems({"mode": "daily", "time": "08:00", "timezone": name})] == [
+        "timezone"
+    ]
+    with pytest.raises(ValidationFailed):
+        report_schedule.validate({"mode": "daily", "time": "08:00", "timezone": name})
+    with pytest.raises(ValidationFailed):
+        statistics.zone(name)

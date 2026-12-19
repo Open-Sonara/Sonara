@@ -738,7 +738,7 @@ def window_end(now: datetime, start: str | None, end: str | None, timezone: str)
         return now + timedelta(days=1)
     try:
         zone = ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         zone = ZoneInfo("UTC")
     local = now.astimezone(zone)
     (sh, sm), (eh, em) = _clock(start), _clock(end)

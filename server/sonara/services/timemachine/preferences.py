@@ -184,7 +184,7 @@ def zone_name(db: Session, user: User | uuid.UUID) -> str:
         return "UTC"
     try:
         ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return "UTC"
     return name
 

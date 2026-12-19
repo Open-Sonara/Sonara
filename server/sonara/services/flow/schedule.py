@@ -30,7 +30,7 @@ _TIME = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
 def _zone(name: Any) -> ZoneInfo | None:
     try:
         return ZoneInfo(str(name or "UTC"))
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
 
 

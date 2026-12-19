@@ -57,6 +57,8 @@ TYPES = {"module": "modules", "theme": "themes", "template": "templates"}
 CACHE_KEY = "modules:registry"
 CACHE_S = 6 * 3600
 MAX_INDEX_BYTES = 2_000_000
+# a release's manifest; a template is its own manifest, and a report of Insights may be 512 KB
+MAX_MANIFEST_BYTES, MAX_TEMPLATE_BYTES = 64_000, 600_000
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 HTTPS = r"^https://\S{4,500}$"
 
@@ -505,7 +507,8 @@ def download_release(item_id: str, version: str | None, directory: Kind | None,
         if release is None:
             raise Conflict("No release of this module runs on this server.")
     # Release manifests come from the directory, not from the administrator: public https addresses only.
-    raw = _download(release["manifest_url"], max_bytes=64_000, allow_private=False)
+    most = MAX_TEMPLATE_BYTES if kind_of_item == "templates" else MAX_MANIFEST_BYTES
+    raw = _download(release["manifest_url"], max_bytes=most, allow_private=False)
     digest = hashlib.sha256(raw).hexdigest()
     if digest != release["manifest_sha256"]:
         raise Conflict(
