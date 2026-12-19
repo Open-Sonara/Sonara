@@ -6,7 +6,7 @@ import { insightsPreferences, serverSettings } from "@/lib/insights/fixtures";
 import type { AnalyticsDeletion, HistoryDeletion, Retention, RetentionFound, RetentionKey, RetentionPreview } from "@/lib/insights/w5/deleting";
 import type { InsightsJob } from "@/lib/insights/types";
 import { InsightsSettingsPage } from "../settings/settings-page";
-import { type Call, serve, show, violations } from "../sharing/test-server";
+import { type Call, keptOffline, serve, show, violations } from "../sharing/test-server";
 import { AnalyticsData } from "./analytics-data";
 import { ChoosePlays } from "./choose-plays";
 import { KeptHowLong } from "./kept";
@@ -86,6 +86,7 @@ describe("choosing plays to delete", () => {
     const { made, now } = serve(plays({ "DELETE /me/history": deletion({ preview: false }) }));
     const { client } = show(<ChoosePlays />);
     const stale = vi.spyOn(client, "invalidateQueries");
+    const offline = await keptOffline(client);
     await openChooser();
     fireEvent.change(screen.getByTestId("choose-from"), { target: { value: "2026-03-01" } });
     await userEvent.click(screen.getByTestId("choose-devices"));
@@ -113,8 +114,10 @@ describe("choosing plays to delete", () => {
     expect(dialog).toHaveTextContent("Devices:Old laptop");
     expect(await violations()).toEqual([]);
     now({ "GET /me/history/preview": deletion({ events: 0 }) });
+    expect(offline()).toBe(true);
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete 3 plays" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(offline()).toBe(false); // it had the deleted plays in it
     expect(asked(made("DELETE", "/me/history"))).toEqual({ first_day: ["2026-03-01"], devices: ["l:Old laptop"], confirm: ["3"] });
     expect(screen.getByTestId("deletion-outcome")).toHaveTextContent("3 plays deleted.");
     expect(screen.getByTestId("deletion-outcome")).toHaveFocus(); // the button that asked is gone
@@ -218,7 +221,8 @@ describe("deleting all analytics", () => {
   it("says what goes and stays, with or without what somebody built, and that achievements come back", async () => {
     const answer = (call: Call) => (call.query.get("dashboards") === "true" ? analytics({ dashboards: true, also: [{ code: "dashboards", count: 3, text: "3 dashboards, reports, saved filters and card designs" }] }) : analytics());
     const { made } = serve({ "GET /insights/preferences": insightsPreferences({ achievements: true }), "GET /insights/data/deletion": answer, "DELETE /insights/data": answer });
-    show(<AnalyticsData />);
+    const { client } = show(<AnalyticsData />);
+    const offline = await keptOffline(client);
     await userEvent.click(screen.getByTestId("delete-analytics"));
     const dialog = screen.getByRole("alertdialog", { name: "Delete all your analytics?" });
     expect(await within(dialog).findByText("2 achievements")).toBeInTheDocument();
@@ -228,8 +232,10 @@ describe("deleting all analytics", () => {
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Also what I built/ }));
     expect(await within(dialog).findByText("3 dashboards, reports, saved filters and card designs")).toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Delete all my analytics" })).toBeEnabled());
+    expect(offline()).toBe(true);
     await userEvent.click(within(dialog).getByRole("button", { name: "Delete all my analytics" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(offline()).toBe(false);
     expect(made("DELETE", "/insights/data").map((c) => c.query.get("dashboards"))).toEqual(["true"]);
     expect(screen.getByTestId("delete-analytics")).toHaveFocus();
   });

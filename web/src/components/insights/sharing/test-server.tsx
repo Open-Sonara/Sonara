@@ -6,9 +6,11 @@ import { createRequire } from "node:module";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { insightsStatus } from "@/lib/insights/fixtures";
+import { insightsKeys } from "@/lib/insights/keys";
+import { keepAnswers, MemoryAnswerStore } from "@/lib/insights/w1/offline";
 
 export interface Call {
   method: string;
@@ -47,6 +49,18 @@ export function serve(routes: Routes = {}) {
 export function show(element: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, refetchOnWindowFocus: false } } });
   return { client, ...render(<QueryClientProvider client={client}>{element}</QueryClientProvider>) };
+}
+
+/** This browser kept a number for reading without a connection. The answer: whether it's still there. */
+export async function keptOffline(client: QueryClient): Promise<() => boolean> {
+  const store = new MemoryAnswerStore();
+  const key = [...insightsKeys.numbers, "from before"];
+  const id = JSON.stringify(key);
+  await store.put([{ id, owner: "me", key, at: 1, data: { plays: 3 } }], 80);
+  const keeping = keepAnswers(client, "me", store);
+  onTestFinished(() => keeping.stop());
+  await keeping.ready;
+  return () => store.answers.has(id);
 }
 
 /** jsdom has no addresses for files in memory. */

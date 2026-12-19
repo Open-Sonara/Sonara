@@ -14,7 +14,7 @@ import { SelectField } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/states";
 import { insightsKeys } from "@/lib/insights/keys";
-import { insightsPageBuilt, INSIGHTS_SETTINGS } from "@/lib/insights/nav";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 import { periodText } from "@/lib/insights/period";
 import { useDataset, useInsightsStatus } from "@/lib/insights/use-insights";
 import { listeningApi, listeningKeys } from "@/lib/insights/w1/api";
@@ -24,6 +24,7 @@ import { askOf, usePages } from "@/lib/insights/w1/use-page";
 import { dayText, OUTCOMES, plays, within } from "@/lib/insights/w1/words";
 import { DATA_QUALITY } from "@/lib/insights/w3/data";
 import { daysText } from "@/lib/insights/w4/periods";
+import { deletePlaysHref } from "@/lib/insights/w5/deleting";
 import { playTracks } from "@/lib/library/play";
 import { formatCount, formatListening } from "@/lib/stats/stats";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
@@ -155,6 +156,8 @@ export function HistoryPage() {
 
   const first = answer.data;
   const days = byDay(items);
+  // “All time” chooses nothing: part of it is meant.
+  const shown = first && ask && !("preset" in ask.period && ask.period.preset === "lifetime") ? { first_day: first.period.from, last_day: first.period.to } : {};
   return (
     <div className="@container grid min-w-0 grid-cols-1 gap-6" data-testid="insights-history">
       <div className="grid min-w-0 gap-3">
@@ -255,7 +258,7 @@ export function HistoryPage() {
           What is known about your plays
         </Link>
         {insightsPageBuilt("retention") && (
-          <Link href={INSIGHTS_SETTINGS} className={TEXT_LINK}>
+          <Link href={deletePlaysHref(shown)} className={TEXT_LINK}>
             Delete part of your history
           </Link>
         )}

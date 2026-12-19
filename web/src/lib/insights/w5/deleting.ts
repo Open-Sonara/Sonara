@@ -22,6 +22,7 @@ import { insightsKeys } from "../keys";
 import { isDay } from "../period";
 import type { InsightsRetention } from "../settings";
 import type { InsightsJob } from "../types";
+import { forgetAnswers } from "../w1/offline";
 
 // --- what is chosen -----------------------------------------------------------------------------------------------------
 
@@ -274,8 +275,9 @@ export const deletingApi = {
   applyRetention: () => api.post<{ job: InsightsJob }>("/insights/retention/run"),
 };
 
-/** Everything shown that was made from plays, after some of them were deleted. */
+/** Everything shown that was made from plays, after some of them were deleted, and what this browser kept for reading offline. */
 export function playsDeleted(queryClient: QueryClient): void {
+  void forgetAnswers();
   for (const queryKey of [queryKeys.history, queryKeys.statsAll, queryKeys.rewindAll, insightsKeys.all, timeMachineKeys.all, blendKeys.all, importedHistoryKeys.overview])
     void queryClient.invalidateQueries({ queryKey });
 }

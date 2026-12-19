@@ -19,6 +19,7 @@ import { retryInsights } from "@/lib/insights/api";
 import { insightsKeys } from "@/lib/insights/keys";
 import { INSIGHTS_SETTINGS, insightsPageBuilt } from "@/lib/insights/nav";
 import { useInsightsPreferences } from "@/lib/insights/use-insights";
+import { forgetAnswers } from "@/lib/insights/w1/offline";
 import { deletingApi, deletingKeys } from "@/lib/insights/w5/deleting";
 import { cn } from "@/lib/utils";
 import { DeletionDialog } from "./deletion-dialog";
@@ -50,6 +51,7 @@ function DeleteAnalytics({ onClose }: { onClose: () => void }) {
       waiting={!found || preview.isPlaceholderData || preview.isFetching}
       send={(options) => deletingApi.removeAnalytics(dashboards, options)}
       onDone={() => {
+        void forgetAnswers(); // what this browser kept for reading offline
         void queryClient.invalidateQueries({ queryKey: insightsKeys.all });
         toast.success("Your analytics are deleted", { description: "Your listening history stays." });
       }}

@@ -1,11 +1,12 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { show, violations } from "@/components/insights/sharing/test-server";
+import { keptOffline, serve, show, stubSelect, violations } from "@/components/insights/sharing/test-server";
 import { PrivacySettingsPage } from "./privacy-settings";
 
 let permissions: string[] = [];
 const { section } = vi.hoisted(() => ({ section: (name: string) => () => <section aria-label={name} /> }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/settings/privacy", useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("@/lib/auth/auth-provider", () => {
   const me = () => ({ id: "me", history_enabled: true, permissions });
@@ -39,6 +40,25 @@ describe("the privacy page", () => {
     expect(screen.getByText(/It’s put together while it downloads\./)).toHaveAttribute("role", "status");
     await userEvent.click(screen.getByRole("link", { name: "Download my data" }));
     await waitFor(() => expect(screen.getByText(/Your browser was asked to download the file/)).toHaveAttribute("role", "status"));
+  });
+
+  it.each([
+    { what: "since a moment", option: null, since: true },
+    { what: "everything", option: "All of it", since: false },
+  ])("deleting plays $what also takes what this browser kept for reading without a connection", async ({ option, since }) => {
+    stubSelect();
+    const { made } = serve({ "DELETE /me/history": () => undefined });
+    const { client } = show(<PrivacySettingsPage />);
+    const offline = await keptOffline(client);
+    if (option) {
+      await userEvent.click(screen.getByRole("combobox", { name: "Delete plays from" }));
+      await userEvent.click(await screen.findByRole("option", { name: option }));
+    }
+    await userEvent.click(screen.getByTestId("delete-history"));
+    expect(offline()).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Delete history" }));
+    await waitFor(() => expect(offline()).toBe(false));
+    expect(made("DELETE", "/me/history").map((c) => c.query.has("since"))).toEqual([since]);
   });
 
   it("leaves out everything about listening for accounts that can't listen", () => {
