@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { useGenres } from "@/components/metadata/genre-picker";
 import { searchApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
+import type { SearchResults } from "@/lib/api/types";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 import { insightsApi, retryInsights } from "../api";
 import { valueName } from "../filters";
@@ -42,6 +43,13 @@ const withoutMarks = (text: string) => text.normalize("NFD").replace(/\p{Diacrit
 
 export function matchesText(text: string, query: string): boolean {
   return withoutMarks(text).includes(withoutMarks(query.trim()));
+}
+
+/** The artists, albums or tracks a search of the library found. */
+export function optionsFound(entity: string, found: SearchResults | undefined): ValueOption[] {
+  if (entity === "artist") return (found?.artists ?? []).map((a) => ({ id: a.id, label: a.name }));
+  if (entity === "album") return (found?.albums ?? []).map((a) => ({ id: a.id, label: a.title, detail: a.artist?.name }));
+  return (found?.tracks ?? []).map((t) => ({ id: t.id, label: t.title, detail: t.artists.map((a) => a.name).join(", ") }));
 }
 
 /** The dataset by one of its fields: the values it has, the largest first. Some measures aren't known by every field. */
@@ -88,14 +96,7 @@ export function useFieldValues(space: DatasetInfo, field: FieldInfo, query: stri
   if (entity === "genre")
     return { options: (genres.data?.items ?? []).map((g) => ({ id: g.id, label: g.name })).sort((a, b) => a.label.localeCompare(b.label)), loading: genres.isPending, failed: genres.isError, searches: false, cut: false };
   if (searches && query.trim()) {
-    const found = searched.data;
-    const options: ValueOption[] =
-      entity === "artist"
-        ? (found?.artists ?? []).map((a) => ({ id: a.id, label: a.name }))
-        : entity === "album"
-          ? (found?.albums ?? []).map((a) => ({ id: a.id, label: a.title, detail: a.artist?.name }))
-          : (found?.tracks ?? []).map((t) => ({ id: t.id, label: t.title, detail: t.artists.map((a) => a.name).join(", ") }));
-    return { options, loading: searched.isPending || q !== query.trim(), failed: searched.isError, searches, cut: false };
+    return { options: optionsFound(entity, searched.data), loading: searched.isPending || q !== query.trim(), failed: searched.isError, searches, cut: false };
   }
   return { options: data.data?.options ?? [], loading: data.isLoading, failed: data.isError, searches, cut: !searches && (data.data?.cut ?? false) };
 }
