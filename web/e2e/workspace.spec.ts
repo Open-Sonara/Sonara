@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findAlbum, login, unique } from "./helpers";
+import { closeSidePanel, findAlbum, login, unique } from "./helpers";
 
 /**
  * Phase 17: the workspace. Everything is created through the API or the UI and removed afterwards; layouts and
@@ -420,6 +420,39 @@ test.describe("workspace", () => {
     await expect(page.getByTestId("right-panel").getByTestId("panel-history")).toBeVisible();
     await page.getByTestId("right-panel").getByRole("button", { name: "Close panel" }).click();
     await expect.poll(async () => ((await workspace(page)).layout.right as { open: boolean }).open).toBe(false);
+  });
+
+  test("tablets: a side panel left open on a big screen doesn't cover the page", async ({ page }) => {
+    const savedOpen = async () => ((await workspace(page)).layout.right as { open?: boolean } | undefined)?.open ?? false;
+    const beside = page.getByTestId("right-panel");
+    const sheet = page.getByRole("dialog", { name: "Side panel" });
+    const queue = page.getByTestId("player-bar").getByRole("button", { name: "Queue" });
+    await page.goto("/");
+    if (!(await savedOpen())) await queue.click();
+    await expect(beside).toBeVisible();
+    await expect.poll(savedOpen).toBe(true);
+    try {
+      // The tablet is turned (or the window gets narrow), and the page is opened again there.
+      await page.setViewportSize({ width: 820, height: 1180 });
+      await expect(beside).toHaveCount(0);
+      await expect(sheet).toHaveCount(0);
+      const layout = page.waitForResponse((r) => r.url().endsWith("/api/v1/me/workspace") && r.ok());
+      await page.reload();
+      await layout;
+      await expect(queue).toBeVisible();
+      await expect(sheet).toHaveCount(0);
+      // Asked for, it's there; closing it leaves the big screen's as it was.
+      await queue.click();
+      await expect(sheet).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+      await page.waitForTimeout(600); // longer than a change waits to be saved
+      expect(await savedOpen()).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(beside).toBeVisible();
+    } finally {
+      await closeSidePanel(page);
+    }
   });
 
   test("phones: tabs from the layout, Your Library in its own view, and menus as bottom sheets", async ({ page }) => {

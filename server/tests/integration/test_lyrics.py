@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import codecs
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from mutagen.id3 import ID3, SYLT, USLT
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from sonara.core.timeutil import utcnow
@@ -41,12 +41,16 @@ class FakeLrclib:
         self.user_agents: set[str] = set()
         self.down = False
         self.lyricsfile: str | None = None  # served (with hasWordSync) for Northern Lights when set
+        self.meanwhile: Callable[[], None] | None = None  # done once, while a lookup waits for the answer
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert request.url.host == "lrclib.net"
         params = dict(request.url.params)
         self.calls.append((request.url.path, params))
         self.user_agents.add(request.headers.get("User-Agent", ""))
+        if self.meanwhile is not None:
+            todo, self.meanwhile = self.meanwhile, None
+            todo()
         if self.down:
             return httpx.Response(503)
         title, artist = params.get("track_name", ""), params.get("artist_name", "")
@@ -206,6 +210,78 @@ def test_lrclib_prefetch(lib: ApiClient, db: Session, fake_lrclib: FakeLrclib) -
     assert failed["status"] == "error" and "busy" in failed["error"] and failed["lookup"] == "later"
     db.expire_all()
     assert {t.title: t.lyrics_status for t in db.scalars(select(Track))}["Nothing Here"] == "unknown"
+
+
+def test_a_track_deleted_while_it_is_looked_up(lib: ApiClient, db: Session, fake_lrclib: FakeLrclib) -> None:
+    by = ids(db)
+
+    def gone(title: str) -> Callable[[], None]:
+        def run() -> None:
+            db.execute(delete(Track).where(Track.id == by[title].id))
+            db.commit()
+
+        return run
+
+    # Without stored lyrics, with stored lyrics (its file's), and when LRCLIB can't be reached.
+    for title, down in (("Northern Lights", False), ("Harbor Song", False), ("Quiet Room", True)):
+        fake_lrclib.down, fake_lrclib.meanwhile = down, gone(title)
+        answer = lib.post(f"/api/v1/tracks/{by[title].id}/lyrics/fetch")
+        assert (title, answer.status_code) == (title, 404)
+        assert answer.json()["error"]["message"] == "Track not found."
+    # The lookups in the background go on with the next track.
+    fake_lrclib.down, fake_lrclib.meanwhile = False, gone("Nothing Here")
+    assert lyrics.run_pending() == {}
+    assert db.scalar(select(TrackLyrics).where(TrackLyrics.track_id == by["Nothing Here"].id)) is None
+
+
+def test_lyrics_that_change_while_they_are_looked_up(
+    lib: ApiClient, db: Session, fake_lrclib: FakeLrclib
+) -> None:
+    by = ids(db)
+    north, harbor = by["Northern Lights"].id, by["Harbor Song"].id
+
+    def edit(track_id: Any) -> Callable[[], None]:
+        def run() -> None:
+            track = db.get_one(Track, track_id, populate_existing=True)
+            lyrics.save_user(
+                db, track, lrc="[00:01.00]My own line", plain=None, instrumental=False, language="en"
+            )
+            db.commit()
+
+        return run
+
+    # What somebody enters meanwhile stays, whether or not the track had lyrics before.
+    for track_id in (north, harbor):
+        fake_lrclib.meanwhile = edit(track_id)
+        answer = lib.post(f"/api/v1/tracks/{track_id}/lyrics/fetch")
+        assert answer.status_code == 200, answer.text
+        body = answer.json()
+        assert (body["source"], body["locked"], body["lrc"]) == ("user", True, "[00:01.00]My own line")
+    db.expire_all()
+    assert {db.get_one(Track, t).lyrics_status for t in (north, harbor)} == {"synced"}
+
+    # Two lookups at the same time: both are answered, with the same lyrics.
+    assert lib.delete(f"/api/v1/tracks/{north}/lyrics").status_code == 200
+    second: list[int] = []
+    fake_lrclib.meanwhile = lambda: second.append(
+        lib.post(f"/api/v1/tracks/{north}/lyrics/fetch").status_code
+    )
+    first = lib.post(f"/api/v1/tracks/{north}/lyrics/fetch")
+    assert (first.status_code, second) == (200, [200])
+    assert (first.json()["source"], first.json()["lrc"]) == ("lrclib", NORTH_LRC)
+
+    # Lyrics that were removed meanwhile don't get in the way of what was found.
+    row = db.get_one(TrackLyrics, north, populate_existing=True)
+    row.next_retry_at = utcnow() - timedelta(minutes=1)
+    db.commit()
+
+    def forget() -> None:
+        db.execute(delete(TrackLyrics).where(TrackLyrics.track_id == north))
+        db.commit()
+
+    fake_lrclib.meanwhile = forget
+    again = lib.post(f"/api/v1/tracks/{north}/lyrics/fetch")
+    assert (again.status_code, again.json()["lrc"]) == (200, NORTH_LRC)
 
 
 def test_edit_offset_reset_and_permissions(

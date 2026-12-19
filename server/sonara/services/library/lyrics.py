@@ -41,8 +41,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
-from sonara.core.errors import PathNotAllowed, ValidationFailed
+from sonara.core.errors import NotFound, PathNotAllowed, ValidationFailed
 from sonara.core.paths import safe_join
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
@@ -551,15 +552,29 @@ def find(ref: matching.TrackRef) -> lrclib.Record | None:
 
 
 def _row(db: Session, track: Track) -> TrackLyrics:
-    row = db.get(TrackLyrics, track.id)
+    """The track's lyrics to write to, as they are now, kept from other changes until this transaction ends.
+
+    What was read before a lookup is seconds old by the time the answer is there: somebody may have entered lyrics,
+    another lookup may have stored its own, or the track may be gone (``NotFound``).
+    """
+    db.flush()
+    held = db.execute(
+        select(Track.lyrics_status).where(Track.id == track.id).with_for_update(key_share=True)
+    ).one_or_none()
+    if held is None:
+        raise NotFound("Track not found.")
+    set_committed_value(track, "lyrics_status", held.lyrics_status)
+    row = db.get(TrackLyrics, track.id, populate_existing=True)
     if row is None:
+        removed = db.identity_map.get(Session.identity_key(TrackLyrics, track.id))
+        if removed is not None:  # read earlier and deleted since: not something to update
+            db.expunge(removed)
         row = TrackLyrics(track_id=track.id, status="none")
         db.add(row)
     return row
 
 
-def _failed(db: Session, track: Track, message: str, now: datetime) -> None:
-    row = _row(db, track)
+def _failed(track: Track, row: TrackLyrics, message: str, now: datetime) -> None:
     if row.status != "found":
         row.status = "error"
     row.error = message[:500]
@@ -817,7 +832,8 @@ def fetch(db: Session, track: Track) -> str:
     provider order.
 
     Returns found | none | instrumental | error | unavailable | skipped. Better lyrics are never replaced, a locked
-    (hand-edited or chosen) entry is left alone, and a failure only counts when nothing was found.
+    (hand-edited or chosen) entry is left alone, also one locked during the lookup, and a failure only counts when
+    nothing was found. ``NotFound`` when the track was deleted during the lookup.
     """
     from sonara.providers.metadata import lrcred
     from sonara.services.metadata.enrichment import track_ref
@@ -866,11 +882,13 @@ def fetch(db: Session, track: Track) -> str:
             plain = retimed.plain or next((f.plain for f in candidates if f.plain), None)
             candidates.append(Found(retimed.source, retimed.synced, plain, retimed.provider_id))
     found = best_found()
+    row = _row(db, track)
+    if row.locked:
+        return "skipped"
     if found is None and not instrumental and failures:
         kind, message = next((f for f in failures if f[0] == "unavailable"), failures[0])
-        _failed(db, track, message, now)
+        _failed(track, row, message, now)
         return kind
-    row = _row(db, track)
     row.fetched_at = now
     if found is not None:
         outcome = "found"
@@ -962,6 +980,9 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 270) -> dict[str, in
                 try:
                     outcome = fetch(db, track)
                     db.commit()
+                except NotFound:  # deleted during the lookup
+                    db.rollback()
+                    continue
                 except Exception:
                     logger.exception("lyrics lookup failed", extra={"track_id": str(track_id)})
                     db.rollback()
@@ -969,8 +990,9 @@ def run_pending(*, max_tracks: int = 300, budget_s: float = 270) -> dict[str, in
                     with session_factory() as fresh:
                         fresh_track = fresh.get(Track, track_id)
                         if fresh_track is not None:
-                            _failed(fresh, fresh_track, "unexpected error", utcnow())
-                            fresh.commit()
+                            with contextlib.suppress(NotFound):
+                                _failed(fresh_track, _row(fresh, fresh_track), "unexpected error", utcnow())
+                                fresh.commit()
                 counts[outcome] = counts.get(outcome, 0) + 1
                 if outcome == "unavailable":
                     break  # LRCLIB is down or limiting us: try again next run

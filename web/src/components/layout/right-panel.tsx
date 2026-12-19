@@ -20,7 +20,7 @@ import { playTracks } from "@/lib/library/play";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { useLayout } from "@/lib/workspace/use-workspace";
-import { clamp, RIGHT_WIDTH } from "@/lib/workspace/workspace";
+import { clamp, PANEL_BESIDE, RIGHT_WIDTH } from "@/lib/workspace/workspace";
 import { usePlayerStore } from "@/stores/player-store";
 import { useUiStore, type RightPanelTab } from "@/stores/ui-store";
 import { ThemeAreaBackground } from "./theme-bridge";
@@ -193,12 +193,32 @@ function PanelBody() {
   );
 }
 
+/** The panel over the page, where there is no room beside it: only when it's asked for there. */
+function PanelSheet() {
+  const open = useUiStore((s) => s.rightPanelOpen);
+  const close = useUiStore((s) => s.closeRightPanel);
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  // Still open from beside the page, as when the window gets narrow: WorkspaceSync closes it, and it isn't shown until then.
+  const [left, setLeft] = useState(open);
+  if (left && !open) setLeft(false);
+  return (
+    <Sheet open={open && !left && !isPhone} onOpenChange={(next) => !next && close()}>
+      <SheetContent side="right" className="w-full gap-3 p-4 sm:max-w-sm">
+        <SheetHeader className="p-0">
+          <SheetTitle>Side panel</SheetTitle>
+          <SheetDescription className="sr-only">Now playing, queue, lyrics and more about the playing track</SheetDescription>
+        </SheetHeader>
+        <PanelBody />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
 /** The optional right panel: inline and resizable on wide screens, a sheet on medium ones; phones use the full-screen player. */
 export function RightPanel() {
   const open = useUiStore((s) => s.rightPanelOpen);
   const close = useUiStore((s) => s.closeRightPanel);
-  const isWide = useMediaQuery("(min-width: 1024px)");
-  const isPhone = useMediaQuery("(max-width: 767px)");
+  const isWide = useMediaQuery(PANEL_BESIDE);
   const { layout, update } = useLayout();
   const [width, setWidth] = useState<number | null>(null);
   const drag = useRef<{ x: number; w: number } | null>(null);
@@ -251,15 +271,5 @@ export function RightPanel() {
     );
   }
 
-  return (
-    <Sheet open={open && !isPhone} onOpenChange={(next) => !next && close()}>
-      <SheetContent side="right" className="w-full gap-3 p-4 sm:max-w-sm">
-        <SheetHeader className="p-0">
-          <SheetTitle>Side panel</SheetTitle>
-          <SheetDescription className="sr-only">Now playing, queue, lyrics and more about the playing track</SheetDescription>
-        </SheetHeader>
-        <PanelBody />
-      </SheetContent>
-    </Sheet>
-  );
+  return <PanelSheet />;
 }

@@ -4,6 +4,12 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+- **Lyrics you enter are no longer overwritten by a lookup:** when somebody saved or chose lyrics for a song while Sonara was still looking that song up, the lookup's result replaced them. Lyrics entered meanwhile now stay.
+- **Looking up lyrics no longer fails with a server error** when the track is deleted meanwhile (the answer is now "Track not found.") or when two people look the same song up at the same time (both get the lyrics).
+- **The side panel no longer covers the page on tablets:** a panel left open on a big screen opened over the whole page at every load on screens between 768 and 1023 pixels wide. It now stays closed there until you ask for it, and when a tablet is turned or a window gets narrower. Opening or closing it on a small screen no longer opens or closes it on your big ones.
+- **The side panel follows your other devices:** after you opened, closed or switched the panel on another device, a page that was already open could put its own state back instead of taking over the change.
+
 ## [1.15.0] - 2026-12-19
 
 ### Added

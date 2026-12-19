@@ -330,6 +330,8 @@ export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination"> &
 
 export const LEFT_WIDTH = { min: 72, max: 720 } as const;
 export const RIGHT_WIDTH = { min: 260, max: 640 } as const;
+/** Screens with room for the side panel beside the page. On smaller ones it's a sheet over the page (phones have none). */
+export const PANEL_BESIDE = "(min-width: 1024px)";
 
 /** Default widths per mode, used when switching modes. */
 export const MODE_WIDTHS: Record<WorkspaceLayout["left"]["mode"], number> = { collapsed: 72, compact: 240, standard: 300, expanded: 440 };

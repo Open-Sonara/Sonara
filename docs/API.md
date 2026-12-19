@@ -861,7 +861,7 @@ Lyrics are stored in the database, so they keep working offline. Sources, best f
 
 Endpoints:
 - `GET /tracks/{id}/lyrics` (`library.view`) → `Lyrics`. Never contacts LRCLIB.
-- `POST /tracks/{id}/lyrics/fetch?force=` (`library.view`) → `Lyrics`. Looks the track up now when `lookup` is `available`; otherwise it returns what is stored. `force=true` (`metadata.edit`) ignores the retry schedule but never replaces hand-edited lyrics. Returns `503` when LRCLIB and lrc.red are both turned off.
+- `POST /tracks/{id}/lyrics/fetch?force=` (`library.view`) → `Lyrics`. Looks the track up now when `lookup` is `available`; otherwise it returns what is stored. `force=true` (`metadata.edit`) ignores the retry schedule but never replaces hand-edited lyrics, including ones saved while the lookup was running. Returns `404` when the track was deleted during the lookup, and `503` when LRCLIB and lrc.red are both turned off.
 - `PUT /tracks/{id}/lyrics` (`metadata.edit`) body `{ lrc?, plain?, instrumental?, language? }` → `Lyrics`. Saves a hand edit and locks it. `lrc` must have an LRC timestamp on most lines and may carry word timings; plain text is derived from it when `plain` is omitted. `instrumental: true` (with no text) marks the track as having no lyrics. Each field is limited to 100,000 characters. Audited as `lyrics.update`.
 - `DELETE /tracks/{id}/lyrics` (`metadata.edit`) → `Lyrics`. Forgets the stored lyrics, including a hand edit, then reads the file's tags and sidecar again; LRCLIB fills the gap later. Audited as `lyrics.reset`.
 - `PUT /tracks/{id}/lyrics/offset` (`metadata.edit`) body `{ offset_ms }` (−60000…60000) → `Lyrics`. Applies to synced lyrics only, for everyone. The offset resets when the timings change.
