@@ -30,6 +30,8 @@ export function unknownTraits(traits: readonly Trait[]): { labels: string; reaso
 }
 
 export const HOLDS: Record<Holds, string> = { lasting: "Lasting", recent: "May be temporary" };
+/** The server's reason after that word, which its sentence begins with again ("That may be temporary: it takes…"). */
+export const becauseText = (because: string | null): string | null => because?.replace(/^That may be temporary: (.)/, (_, c: string) => c.toUpperCase()) ?? null;
 
 /** "January 2026: 0%, February 2026: 40%", what a change was judged by; months with too few plays say so. */
 export function monthsText(months: readonly JudgedMonth[], unit: string): string {

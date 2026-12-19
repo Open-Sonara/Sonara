@@ -506,6 +506,8 @@ describe("taste", () => {
     expect(taste.evolution).toHaveBeenCalledWith(expect.objectContaining({ period: { preset: "last_90" } }));
     expect(screen.getByTestId("changes-less")).toHaveTextContent("It doesn’t say that you like them less.");
     expect(screen.getAllByText("Lasting.").length).toBeGreaterThan(0);
+    const recent = screen.getAllByText("May be temporary.")[0].parentElement!;
+    expect(recent).toHaveTextContent(/^May be temporary\. It takes two of the last three months with 20 plays each to call it lasting\./);
   });
   it("says when there is too little to compare", async () => {
     taste.evolution.mockResolvedValue(copy<TasteEvolution>("evolutionFew"));

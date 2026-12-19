@@ -17,7 +17,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
 import { drawable, linesData } from "@/lib/insights/w2/graphs";
 import { oneHref, timeMachineHref } from "@/lib/insights/w2/links";
-import { HOLDS, monthsText, musicShifts, namedCoverage, shiftCounts } from "@/lib/insights/w2/taste";
+import { becauseText, HOLDS, monthsText, musicShifts, namedCoverage, shiftCounts } from "@/lib/insights/w2/taste";
 import type { Holds, JudgedMonth, Line, Shift, TasteEvolution } from "@/lib/insights/w2/types";
 import { daysText, plural, said, spanName } from "@/lib/insights/w2/words";
 import { monthLabel } from "@/lib/timemachine/lists";
@@ -131,7 +131,7 @@ function ShiftRow({ direction, sentence, about, holds, because, months, unit, va
         <p className="text-sm font-medium text-pretty break-words">{sentence}</p>
         {holds && (
           <p className="text-xs text-pretty text-muted-foreground">
-            <span className="font-medium text-foreground">{HOLDS[holds]}.</span> {because}
+            <span className="font-medium text-foreground">{HOLDS[holds]}.</span> {becauseText(because)}
             {months.length > 0 && <span className="block tabular-nums">{monthsText(months, unit)}</span>}
           </p>
         )}
