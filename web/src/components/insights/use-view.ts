@@ -7,7 +7,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { filterText, parseFilter, usableFilter } from "@/lib/insights/filters";
-import { comparable, DEFAULT_PERIOD, parseCompare, parsePeriod, periodParts } from "@/lib/insights/period";
+import { comparable, comparesWithNothing, DEFAULT_PERIOD, parseCompare, parsePeriod, periodParts } from "@/lib/insights/period";
 import type { CompareTo, DatasetInfo, FilterNode, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsStatus } from "@/lib/insights/use-insights";
 
@@ -27,7 +27,8 @@ export interface InsightsView {
   setFilter: (filter: FilterNode | null) => boolean;
 }
 
-export function useInsightsView(datasetKey: string): InsightsView {
+/** `compares`: the page compares with the period before unless somebody turns it off (`?compare=none`). */
+export function useInsightsView(datasetKey: string, { compares = false }: { compares?: boolean } = {}): InsightsView {
   const params = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -40,10 +41,10 @@ export function useInsightsView(datasetKey: string): InsightsView {
     const period: Period = parsePeriod(address) ?? (preferred ? { preset: preferred } : DEFAULT_PERIOD);
     const filter = parseFilter(address);
     const { filter: usable, left } = usableFilter(filter, dataset?.fields ?? []);
-    const compare = comparable(period) ? parseCompare(address) : null;
+    const compare = comparable(period) ? (parseCompare(address) ?? (compares && !comparesWithNothing(address) ? "previous" : null)) : null;
     const known = (preferred !== undefined || parsePeriod(address) !== null) && (filter === null || dataset !== undefined);
     return { period, compare, filter, unused: dataset ? left : [], ask: known ? { dataset: datasetKey, period, compare, filters: usable } : null };
-  }, [text, preferred, dataset, datasetKey]);
+  }, [text, preferred, dataset, datasetKey, compares]);
 
   const change = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(text);
@@ -58,7 +59,7 @@ export function useInsightsView(datasetKey: string): InsightsView {
     ...read,
     dataset,
     setPeriod: (period) => change(periodParts(period)),
-    setCompare: (compare) => change({ compare }),
+    setCompare: (compare) => change({ compare: compare ?? (compares ? "none" : null) }),
     setFilter: (filter) => {
       const value = filterText(filter);
       if (filter && value === null) return false;

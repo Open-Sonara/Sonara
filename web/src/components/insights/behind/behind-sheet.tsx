@@ -42,6 +42,8 @@ export interface Behind {
   drill: FilterNode | null;
   /** What it was chosen in: "Space by format". */
   from?: string;
+  /** Where the plays themselves are listed (the history). */
+  plays?: string;
 }
 
 export function BehindSheet({ behind, onClose }: { behind: Behind; onClose: () => void }) {
@@ -67,7 +69,7 @@ export function BehindSheet({ behind, onClose }: { behind: Behind; onClose: () =
           ) : dataset === null ? (
             <EmptyState title="This data isn’t there any more" description="It may have come from a module that was removed, or your permissions changed." />
           ) : dataset.has_items ? (
-            <Recordings dataset={dataset} filters={filters} period={behind.question.period} name={behind.title} />
+            <Recordings dataset={dataset} filters={filters} period={behind.question.period} name={behind.title} plays={behind.plays} />
           ) : (
             <Split dataset={dataset} question={behind.question} filters={filters} />
           )}
@@ -96,7 +98,7 @@ function itemValues(item: InsightsItem, metrics: readonly MetricInfo[]): string 
     .join(", ");
 }
 
-function Recordings({ dataset, filters, period, name }: { dataset: DatasetInfo; filters: FilterNode | null; period?: Period; name: string }) {
+function Recordings({ dataset, filters, period, name, plays }: { dataset: DatasetInfo; filters: FilterNode | null; period?: Period; name: string; plays?: string }) {
   const [offset, setOffset] = useState(0);
   const top = useRef<HTMLParagraphElement>(null);
   const source = { dataset: dataset.key, ...(filters ? { filters } : {}), ...(period && !dataset.timeless ? { period } : {}) };
@@ -127,6 +129,11 @@ function Recordings({ dataset, filters, period, name }: { dataset: DatasetInfo; 
           <Play aria-hidden /> Play
         </Button>
         <PlaylistButton size="sm" source={{ items: source }} name={name} count={total} />
+        {plays && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={plays}>See the plays</Link>
+          </Button>
+        )}
       </div>
       <p ref={top} tabIndex={-1} className="text-sm text-muted-foreground outline-none" role="status">
         {items.length === 0 ? "Nothing more." : `${formatCount(offset + 1)} to ${formatCount(offset + items.length)}${total !== null ? ` of ${formatCount(total)} recordings` : ""}`}

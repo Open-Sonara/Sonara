@@ -4,12 +4,12 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
-import { dimensionColumn, insightsJob, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology, metricColumn, row, span } from "@/lib/insights/fixtures";
+import { HISTORY_DAYS, insightsJob, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology } from "@/lib/insights/fixtures";
 import { visibleInsightsPages } from "@/lib/insights/nav";
-import type { InsightsQuery } from "@/lib/insights/types";
+import { answering } from "@/lib/insights/w1/fixtures";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { InsightsCenterShell } from "./center-shell";
-import { InsightsOverview } from "./overview";
+import { InsightsOverview } from "./overview/overview";
 import { changeText } from "./parts";
 import { StatsOrInsights } from "./stats-redirect";
 
@@ -17,7 +17,8 @@ let permissions = ["library.stream"];
 let pathname = "/insights";
 let search = "";
 let guest: object | null = null;
-const { api, router, workspace } = vi.hoisted(() => ({
+const { api, listening, router, workspace } = vi.hoisted(() => ({
+  listening: { overview: vi.fn(), ranking: vi.fn(), heatmap: vi.fn(), history: vi.fn(), newArtists: vi.fn(), diversity: vi.fn(), songVersions: vi.fn() },
   api: { filters: vi.fn(async () => ({ items: [] })), status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
   router: { push: vi.fn(), replace: vi.fn() },
   workspace: { workspace: vi.fn() },
@@ -31,9 +32,14 @@ vi.mock("@/lib/insights/api", async (original) => {
   const actual = await original<typeof import("@/lib/insights/api")>();
   return { ...actual, insightsApi: { ...actual.insightsApi, ...api } };
 });
+vi.mock("@/lib/insights/w1/api", async (original) => {
+  const actual = await original<typeof import("@/lib/insights/w1/api")>();
+  return { ...actual, listeningApi: { ...actual.listeningApi, ...listening } };
+});
+vi.mock("@/components/modules/slots", () => ({ ModuleSlot: () => null }));
 vi.mock("@/lib/api/endpoints", async (original) => {
   const actual = await original<typeof import("@/lib/api/endpoints")>();
-  return { ...actual, workspaceApi: { ...actual.workspaceApi, ...workspace } };
+  return { ...actual, workspaceApi: { ...actual.workspaceApi, ...workspace }, tracksApi: { ...actual.tracksApi, byIds: async () => ({ items: [] }) }, rewindApi: { ...actual.rewindApi, periods: async () => ({ years: [], months: [] }) } };
 });
 
 function wrap(node: ReactNode) {
@@ -48,18 +54,6 @@ const page = () =>
   );
 
 const refusal = (status: number, code: string, details: Record<string, unknown> = {}) => new ApiError({ status, code, message: "No.", details });
-const COLUMNS = [metricColumn("listened_ms", "Listening time", { unit: "ms" }), metricColumn("plays", "Plays"), metricColumn("active_days", "Active days", { unit: "days" }), metricColumn("average_per_active_day", "Average per active day", { unit: "ms" })];
-const HOUR = 3_600_000;
-
-/** Answers the overview's two questions: the totals, and the table by its step of time. */
-function answers(totals = insightsResult({ columns: COLUMNS, totals: { listened_ms: 12 * HOUR, plays: 180, active_days: 1, average_per_active_day: null } })) {
-  api.query.mockImplementation(async (query: InsightsQuery) => {
-    const step = query.dimensions?.[0];
-    if (!step) return totals;
-    return insightsResult({ columns: [dimensionColumn(step, step === "day" ? "Day" : "Month", { type: "time" }), ...COLUMNS.slice(0, 3)], rows: [row({ [step]: ["2026-12-18", "Dec 18, 2026"] }, { listened_ms: HOUR, plays: 15, active_days: 1 }), row({ [step]: ["2026-12-17", "Dec 17, 2026"] }, { listened_ms: 0, plays: 0, active_days: 0 })] });
-  });
-}
-
 beforeEach(() => {
   // jsdom has neither of them, and Radix' select asks for both
   Element.prototype.hasPointerCapture ??= () => false;
@@ -68,13 +62,14 @@ beforeEach(() => {
   pathname = "/insights";
   search = "";
   guest = null;
-  for (const fn of [...Object.values(api), ...Object.values(router), ...Object.values(workspace)]) fn.mockReset();
+  for (const fn of [...Object.values(api), ...Object.values(listening), ...Object.values(router), ...Object.values(workspace)]) fn.mockReset();
   api.status.mockResolvedValue(insightsStatus());
-  api.vocabulary.mockResolvedValue(insightsVocabulary());
+  api.vocabulary.mockResolvedValue(insightsVocabulary({ datasets: [{ ...HISTORY_DAYS, key: "listening" }] }));
   api.methodology.mockResolvedValue(methodology());
   api.savePreferences.mockResolvedValue(insightsPreferences());
   workspace.workspace.mockResolvedValue({ insights: true });
-  answers();
+  api.query.mockResolvedValue(insightsResult());
+  for (const [name, fn] of Object.entries(listening)) fn.mockImplementation(answering[name as keyof typeof answering] as never);
 });
 
 describe("the center", () => {
@@ -177,91 +172,6 @@ describe("the center", () => {
   });
 });
 
-describe("the overview", () => {
-  it("shows the numbers of the period in the address, and a table", async () => {
-    page();
-    expect(await screen.findByTestId("insights-total-listened_ms")).toHaveTextContent("12 h");
-    expect(screen.getByTestId("insights-total-active_days")).toHaveTextContent("1 day");
-    expect(screen.getByTestId("insights-total-average_per_active_day")).toHaveTextContent("Not known"); // never 0
-    const table = await screen.findByRole("table");
-    expect(within(table).getByRole("row", { name: "Dec 18, 2026 1 h 15" })).toBeInTheDocument();
-    expect(within(table).getByRole("row", { name: "Dec 17, 2026 0 min 0" })).toBeInTheDocument();
-    expect(api.query.mock.calls[0][0]).toEqual({ dataset: "history_days", metrics: ["listened_ms", "plays", "active_days", "average_per_active_day"], period: { preset: "last_30" }, compare: null, filters: null });
-    expect(api.query.mock.calls[1][0]).toMatchObject({ dimensions: ["day"], sort: [{ by: "day", direction: "desc" }] });
-    expect(screen.getByRole("link", { name: "Statistics page" })).toHaveAttribute("href", "/stats?period=30d");
-  });
-
-  it("splits a long period into months, and compares", async () => {
-    search = "period=year&compare=previous";
-    const then = { period: span({ from: "2025-01-01", to: "2025-12-18", end: "2025-12-31", days: 352, label: "2025", kind: "year" }), enough_data: true, same_part: true };
-    answers(
-      insightsResult({
-        columns: COLUMNS,
-        period: span({ from: "2026-01-01", end: "2026-12-31", days: 352, label: "This year", kind: "year", running: true }),
-        comparison: then,
-        totals: { listened_ms: { value: 3 * HOUR, previous: 2 * HOUR, change: HOUR, percent: 50 }, plays: { value: 40, previous: 60, change: -20, percent: -33.3 }, active_days: { value: 4, previous: 4, change: 0, percent: 0 }, average_per_active_day: { value: HOUR, previous: null } },
-        coverage: [{ key: "listened_ms", known: 38, total: 40, of: "starts", since: null }],
-        warnings: [{ code: "day_not_over", message: "Today isn't over yet." }],
-      }),
-    );
-    page();
-    expect(await screen.findByTestId("insights-total-listened_ms")).toHaveTextContent("50 % more(2 h before)");
-    expect(screen.getByTestId("insights-total-plays")).toHaveTextContent("33 % less(60 before)");
-    expect(screen.getByTestId("insights-total-active_days")).toHaveTextContent("The same as before");
-    expect(screen.getByTestId("insights-compared")).toHaveTextContent("This year compared with 2025: the first 352 days of each, because this period isn’t over.");
-    expect(screen.getByTestId("insights-notes")).toHaveTextContent("Today isn't over yet.Listening time is known for 38 of 40 starts.");
-    expect(await screen.findByRole("heading", { name: "By month" })).toBeInTheDocument();
-    expect(await screen.findByRole("columnheader", { name: "Active days" })).toBeInTheDocument();
-  });
-
-  it("starts with the period you prefer", async () => {
-    api.status.mockResolvedValue(insightsStatus({ default_period: "lifetime" }));
-    search = "compare=previous";
-    page();
-    await screen.findByTestId("insights-total-plays");
-    expect(api.query.mock.calls[0][0]).toMatchObject({ period: { preset: "lifetime" }, compare: null }); // all time has nothing before it
-    expect(screen.getByRole("combobox", { name: "Compare with" })).toBeDisabled();
-  });
-
-  it("says when nothing was ever played, and why", async () => {
-    api.status.mockResolvedValue(insightsStatus({ recording: false, history: { first_day: null, last_day: null, counted_through: null, counting: false } }));
-    page();
-    expect(await screen.findByText("Nothing played yet")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open privacy settings" })).toHaveAttribute("href", "/settings/privacy");
-    expect(screen.queryByRole("table")).toBeNull();
-  });
-
-  it("says that plays aren't recorded while there are older ones", async () => {
-    api.status.mockResolvedValue(insightsStatus({ recording: false }));
-    page();
-    expect(await screen.findByTestId("insights-recording-off")).toBeInTheDocument();
-    expect(await screen.findByTestId("insights-total-plays")).toBeInTheDocument();
-  });
-
-  it("has a job count what takes too long", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const answered = insightsResult({ columns: COLUMNS, totals: { listened_ms: HOUR, plays: 77, active_days: 3, average_per_active_day: HOUR } });
-    api.query.mockRejectedValue(refusal(422, "query_too_heavy", { reason: "timeout", can_queue: true }));
-    api.queue.mockResolvedValue({ job: insightsJob() });
-    api.job.mockResolvedValueOnce(insightsJob({ status: "running" })).mockResolvedValue(insightsJob({ status: "completed", has_result: true }));
-    api.jobResult.mockResolvedValue(answered);
-    page();
-    await userEvent.click(await screen.findByRole("button", { name: "Count in the background" }), { advanceTimers: vi.advanceTimersByTime });
-    expect(await screen.findByTestId("insights-counting")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(await screen.findByTestId("insights-total-plays")).toHaveTextContent("77");
-    expect(api.queue).toHaveBeenCalledTimes(1);
-    vi.useRealTimers();
-  });
-
-  it("shows an error with a way to try again", async () => {
-    api.query.mockRejectedValueOnce(refusal(422, "validation_failed"));
-    page();
-    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByTestId("insights-total-plays")).toHaveTextContent("180");
-  });
-});
-
 describe("the period and the filter", () => {
   it("are kept in the address", async () => {
     search = "period=last_7&tab=x";
@@ -310,7 +220,7 @@ describe("the period and the filter", () => {
     search = `filter=${encodeURIComponent(JSON.stringify({ all: [{ field: "weekday", op: "in", value: ["6", "7"] }, { field: "codec", op: "eq", value: "flac" }] }))}`;
     page();
     await screen.findByTestId("insights-total-plays");
-    expect(api.query.mock.calls[0][0]).toMatchObject({ filters: { field: "weekday", op: "in", value: ["6", "7"] } });
+    expect(listening.overview.mock.calls[0][0]).toMatchObject({ filters: { field: "weekday", op: "in", value: ["6", "7"] } });
     const chips = screen.getByTestId("insights-filters");
     expect(chips).toHaveTextContent("Weekday is Saturday or Sunday");
     expect(chips).toHaveTextContent("A filter this page can’t use");

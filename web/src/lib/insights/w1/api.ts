@@ -8,7 +8,7 @@ import type { UUID } from "@/lib/api/types";
 import { insightsKeys } from "../keys";
 import { periodParts } from "../period";
 import type { CompareTo, FilterNode, Period } from "../types";
-import type { HeatmapAnswer, HistoryAnswer, OverviewAnswer, RankingAnswer, SessionAnswer, SessionComparison, SessionOrder, SessionsAnswer } from "./types";
+import type { Diversity, HeatmapAnswer, HistoryAnswer, NewArtists, OverviewAnswer, RankingAnswer, SessionAnswer, SessionComparison, SessionOrder, SessionsAnswer, SongVersions } from "./types";
 
 /** What a page asks with. Without `compare` the server compares with the period before, so "not compared" is said. */
 export interface PageAsk {
@@ -24,6 +24,11 @@ function asked({ period, compare, filters }: PageAsk, compares = true) {
   return { period: name, from, to, ...(compares ? { compare: compare ?? "none" } : {}), filter: filters ? JSON.stringify(filters) : null };
 }
 
+function unfiltered({ period, compare }: PageAsk) {
+  const { period: name, from, to } = periodParts(period);
+  return { period: name, from, to, compare };
+}
+
 export const HISTORY_PAGE = 50;
 export const SESSIONS_PAGE = 30;
 /** As many sessions as can be put side by side. */
@@ -34,11 +39,15 @@ export const listeningApi = {
   ranking: (kind: string, ask: PageAsk, more: { order?: string; limit?: number; offset?: number } = {}, signal?: AbortSignal) =>
     api.get<RankingAnswer>(`${BASE}/rankings/${kind}`, { query: { ...asked(ask), ...more }, signal }),
   heatmap: (kind: string, metric: string, ask: PageAsk, signal?: AbortSignal) => api.get<HeatmapAnswer>(`${BASE}/heatmap`, { query: { ...asked(ask, false), kind, metric }, signal }),
-  history: (ask: PageAsk, q: string, cursor: string | null, signal?: AbortSignal) =>
-    api.get<HistoryAnswer>(`${BASE}/history`, { query: { ...asked(ask, false), q, cursor, limit: HISTORY_PAGE }, signal }),
+  history: (ask: PageAsk, q: string, cursor: string | null, signal?: AbortSignal, limit = HISTORY_PAGE) =>
+    api.get<HistoryAnswer>(`${BASE}/history`, { query: { ...asked(ask, false), q, cursor, limit }, signal }),
   sessions: (ask: PageAsk, order: SessionOrder, cursor: string | null, signal?: AbortSignal) =>
     api.get<SessionsAnswer>(`${BASE}/sessions`, { query: { ...asked(ask, false), order, cursor, limit: SESSIONS_PAGE }, signal }),
   session: (id: UUID, signal?: AbortSignal) => api.get<SessionAnswer>(`${BASE}/sessions/${id}`, { signal }),
+  /** These three are about all of somebody's listening: they take no filter. */
+  newArtists: (ask: PageAsk, signal?: AbortSignal) => api.get<NewArtists>(`${BASE}/discovery`, { query: unfiltered(ask), signal }),
+  diversity: (ask: PageAsk, signal?: AbortSignal) => api.get<Diversity>(`${BASE}/taste/diversity`, { query: unfiltered({ ...ask, compare: null }), signal }),
+  songVersions: (ask: PageAsk, signal?: AbortSignal) => api.get<SongVersions>(`${BASE}/taste/versions`, { query: unfiltered({ ...ask, compare: null }), signal }),
   compareSessions: (ids: readonly UUID[], signal?: AbortSignal) => api.get<SessionComparison>(`${BASE}/sessions/compare`, { query: { ids }, signal }),
 };
 
@@ -53,6 +62,7 @@ export const listeningKeys = {
   sessions: (ask: PageAsk | null, order: SessionOrder) => [...root, "sessions", ask, order] as const,
   session: (id: UUID) => [...root, "session", id] as const,
   sessionComparison: (ids: readonly UUID[]) => [...root, "session-comparison", ids] as const,
-  /** Parts of the old Statistics page that have no page of their own in Insights. */
-  statistics: (part: string, period: unknown) => [...root, "statistics", part, period] as const,
+  recent: [...root, "recent"] as const,
+  /** Parts of the overview that other pages have in full. */
+  part: (part: string, ask: unknown) => [...root, "overview-part", part, ask] as const,
 };

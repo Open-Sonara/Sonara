@@ -209,6 +209,27 @@ export interface SessionComparison {
   calculation_version: number;
 }
 
+// --- of the pages about taste and discovery, what the overview shows too -----------------------------------------------------
+
+/** `GET /insights/discovery`: the artists played for the first time. */
+export interface NewArtists extends Pick<ListeningPage, "period" | "comparison" | "warnings"> {
+  totals: { new_artists: ResultValue };
+  newest_artists: { id: UUID; name: string; image: string | null; day: string }[];
+}
+
+/** `GET /insights/taste/diversity`. */
+export interface Diversity {
+  dimensions: { id: string; enough_data: boolean; effective: ResultValue; sentence: string | null }[];
+}
+
+/** `GET /insights/taste/versions`: songs that were played in several recordings. */
+export interface SongVersions {
+  works: {
+    total: number;
+    items: { work_id: UUID; title: string; plays: number; recordings: number; versions: { track_id: UUID | null; title: string; artist: string | null; plays: number }[]; sentence: string | null; drill: { dataset: string; filters: FilterNode } | null }[];
+  };
+}
+
 // --- what the sections of `POST /insights/compare` hold --------------------------------------------------------------------
 
 export interface NameChange extends ResultKey {
