@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { NOW_PLAYING_KEY } from "@/components/layout/realtime-bridge";
 import { cn } from "@/lib/utils";
 import { developerApi, videosApi } from "@/lib/api/endpoints";
-import { useCurrentUser } from "@/lib/auth/auth-provider";
+import { useAuth } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { closeVideo, openVideo } from "@/lib/videos/switch";
 import { playableLink, shouldAutoSwitch } from "@/lib/videos/videos";
@@ -16,7 +16,7 @@ import { trackVideosKey } from "./track-videos";
 
 /** The playing track's music video, when it has a confirmed one (shared by the player bar and its toggle). */
 export function useVideoLink() {
-  const user = useCurrentUser();
+  const { user } = useAuth(); // nobody while Sonara was opened without a connection: the player is there for saved music
   const canStream = hasPermission(user, "library.stream");
   const trackId = usePlayerStore((s) => s.queue[s.index]?.track.id ?? null);
   const nowPlaying = useQuery({ queryKey: NOW_PLAYING_KEY, queryFn: developerApi.nowPlaying, enabled: canStream && Boolean(trackId), staleTime: 30_000 });

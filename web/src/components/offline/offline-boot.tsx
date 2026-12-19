@@ -21,6 +21,7 @@ export function OfflineBoot({ fallback, onRetry }: { fallback: ReactNode; onRetr
   const [state, setState] = useState<"checking" | "offline" | "none">("checking");
   // Phase 43: the last numbers of Insights, for reading.
   const [numbers, setNumbers] = useState<LastAnswers | null>(null);
+  const saved = useOfflineStore((s) => s.collections.length > 0);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -56,7 +57,7 @@ export function OfflineBoot({ fallback, onRetry }: { fallback: ReactNode; onRetr
       </header>
       <main id="main" className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 md:p-8">
         <div className="mx-auto max-w-2xl">
-          <h1 className="mb-4 text-2xl font-semibold tracking-tight">Offline music</h1>
+          <h1 className="mb-4 text-2xl font-semibold tracking-tight">{saved ? "Offline music" : "Offline"}</h1>
           <OfflineShellContent />
           {numbers && <LastNumbers answers={numbers} />}
         </div>

@@ -15,6 +15,7 @@ import type { ChartSelection, ChartType } from "@/lib/insights/chart";
 import { both } from "@/lib/insights/filters";
 import type { Coverage, FilterNode, InsightsQuery, InsightsResult, ResultKey, ResultWarning } from "@/lib/insights/types";
 import { useInsightsQuery, useInsightsStatus } from "@/lib/insights/use-insights";
+import { NOT_HERE } from "@/lib/insights/w1/offline";
 import type { PageAnswer } from "@/lib/insights/w1/use-page";
 import { addressOf } from "@/lib/insights/w1/words";
 import { useOpener } from "@/lib/insights/w4/use-opener";
@@ -22,6 +23,7 @@ import { formatCount, formatDay } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { type Behind, BehindSheet } from "../behind/behind-sheet";
 import { ResultChart } from "../charts";
+import { NotHere } from "../offline/answers-from";
 import { AnswerNotes } from "../parts";
 
 export const LINK = "rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
@@ -61,6 +63,7 @@ export function Answered<T>({ answer, title, rows = 4, placeholder, children }: 
       </div>
     );
   if (answer.heavy) return <EmptyState icon={Info} title="This takes too long to count while you wait" description="Choose a shorter period or fewer filters." />;
+  if (answer.error === NOT_HERE) return <NotHere />;
   if (answer.error) return <ErrorState error={answer.error} title={`Couldn’t load ${title}`} onRetry={answer.retry} />;
   return <LoadingRegion label={`Loading ${title}`}>{placeholder ?? <ListSkeleton rows={rows} />}</LoadingRegion>;
 }

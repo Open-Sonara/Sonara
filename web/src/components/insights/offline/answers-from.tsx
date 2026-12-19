@@ -9,7 +9,7 @@ import { RotateCw, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/states";
-import { type AnswersFrom, answersFrom, keepAnswers } from "@/lib/insights/w1/offline";
+import { type AnswersFrom, answersFrom, keepAnswers, NOT_HERE } from "@/lib/insights/w1/offline";
 import { formatDateTime } from "@/lib/utils/format";
 import { useOfflineStore } from "@/stores/offline-store";
 
@@ -70,6 +70,11 @@ export function AnswersFromWhen() {
       )}
     </div>
   );
+}
+
+/** One part of a page that was never opened here, in its place. */
+export function NotHere({ title }: { title?: string }) {
+  return <EmptyState icon={WifiOff} title={title ?? "Not kept on this device"} description={NOT_HERE.message} />;
 }
 
 /** Nothing of Insights was opened here before. */

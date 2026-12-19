@@ -13,10 +13,12 @@ import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/component
 import { errorMessage } from "@/lib/api/errors";
 import { INSIGHTS_SETTINGS } from "@/lib/insights/nav";
 import type { InsightsResult, InsightsStatus, ResultColumn, ResultValue } from "@/lib/insights/types";
+import { NOT_HERE } from "@/lib/insights/w1/offline";
 import { type InsightsAnswer, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "@/lib/utils/format";
+import { NotHere } from "./offline/answers-from";
 
 const LINK = "rounded-sm font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -156,6 +158,7 @@ export function AnswerBody<M extends string, D extends string>({
         />
       </div>
     );
+  if (answer.error === NOT_HERE) return <NotHere />;
   if (answer.state === "off" || !answer.result) return <ErrorState error={answer.error} title={`Couldn’t load ${title}`} onRetry={answer.retry} />;
   return (
     <div aria-busy={answer.refreshing || undefined} className={cn("grid min-w-0 content-start gap-3 transition-opacity motion-reduce:transition-none", answer.refreshing && "opacity-60")}>

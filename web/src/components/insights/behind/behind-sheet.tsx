@@ -21,13 +21,14 @@ import { formatValue } from "@/lib/insights/chart";
 import { both, nodeText } from "@/lib/insights/filters";
 import type { DatasetInfo, FilterNode, InsightsItem, InsightsQuery, MetricInfo, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsItems, useInsightsQuery } from "@/lib/insights/use-insights";
-import { NOT_HERE, notHere } from "@/lib/insights/w1/offline";
+import { notHere } from "@/lib/insights/w1/offline";
 import { useOpener } from "@/lib/insights/w4/use-opener";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { playTracks } from "@/lib/library/play";
 import { formatCount } from "@/lib/stats/stats";
 import { cn } from "@/lib/utils";
 import { ResultChart } from "../charts";
+import { NotHere } from "../offline/answers-from";
 import { PlaylistButton } from "../playlist-dialog";
 
 const PAGE = 50;
@@ -104,7 +105,7 @@ function Recordings({ dataset, filters, period, name, plays }: { dataset: Datase
   const top = useRef<HTMLParagraphElement>(null);
   const source = { dataset: dataset.key, ...(filters ? { filters } : {}), ...(period && !dataset.timeless ? { period } : {}) };
   const found = useInsightsItems({ ...source, limit: PAGE, offset });
-  if (notHere(found)) return <ErrorState error={NOT_HERE} title="The recordings need a connection" />;
+  if (notHere(found)) return <NotHere />;
   if (found.isPending) return <Loading />;
   if (found.isError) return <ErrorState error={found.error} title="Couldn’t load the recordings" onRetry={() => void found.refetch()} />;
   const { items, total, hidden, next_offset: next } = found.data;
