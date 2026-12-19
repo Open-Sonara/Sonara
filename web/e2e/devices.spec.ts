@@ -19,7 +19,12 @@ test("a listener names and groups devices, and finds the ones that left the devi
   const context = await browser.newContext({ baseURL });
   try {
     const p = await context.newPage();
+    // This browser registers once it is signed in. Leaving the page before the answer is there makes it register again,
+    // and the first of the two would be hidden beside the old laptop.
+    const registered = p.waitForResponse((r) => r.url().endsWith("/api/v1/devices") && r.request().method() === "POST" && r.ok());
     await login(p, username, password);
+    const { id } = (await (await registered).json()) as { id: string };
+    await expect.poll(() => p.evaluate((own) => Object.values(localStorage).some((v) => String(v).includes(own)), id)).toBe(true);
     await p.goto("/settings/devices");
     const rows = p.getByTestId("device-row");
     await expect(rows.filter({ hasText: "This device" })).toBeVisible({ timeout: 15_000 });
