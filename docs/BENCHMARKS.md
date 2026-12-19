@@ -150,94 +150,94 @@ SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_tm uv 
 One heavy listener's history as Statistics, Rewind and Insights read it: counting it into summaries (per recording and month, per day, per hour with device, source and quality, and listening sessions) and the numbers on their pages. Measured with `server/benchmarks/insights.py` on the machine above, against an empty database, in one process without HTTP.
 
 - **Data:** the library and the person of the Time Machine benchmark: 5 000 tracks, 12 years, Europe/Berlin, imported and unmatched plays among them.
-- **What's timed:** two warm-up runs, then the median and, in brackets, the slowest of 5. Counting is timed once per run.
-- **Before and after:** 1.15's counting against the version before it, one after the other, each on its own database with the same seed. Other test runs used the same machine and Postgres at the time, so the times are pessimistic and vary: the tables show the better of two runs for each number (of three at 100 000 plays).
+- **What's timed:** two warm-up runs, then the median and, in brackets, the slowest of 5. Counting is timed once per run, from freshly vacuumed tables.
+- **Before and after:** 1.14.0, 1.15 as it was first finished and 1.15 after a pass over what took longest, in turns, three rounds, 1.14.0 on a database of its own with the same seed. The first two tables show the best round for each number. Measured on 19 December 2026 while the machine was used for other things (40 to 100 % busy), so the times are pessimistic: compare the columns.
 
-| 1 000 000 listening events | Before | 1.15 |
-|---|---:|---:|
-| Counting everything (143 months) | 24.2 s | 23.9 s |
-| Counting one changed month again | 0.16 s | 0.21 s |
-| Statistics overview, all time | 3722 ms (4042) | 728 ms (752) |
-| Statistics overview, 30 days | 884 ms (951) | 232 ms (404) |
-| Top tracks, all time | 113 ms (239) | 266 ms (329) |
-| Top artists, last year | 863 ms (895) | 301 ms (334) |
-| Daily history, last year | 70 ms (71) | 22 ms (24) |
-| Wrapped, this year | 4698 ms (4984) | 521 ms (625) |
-| Rewind of last year, built | 5055 ms (7546) | 1143 ms (1195) |
+| 1 000 000 listening events | 1.14.0 | 1.15, first version | 1.15 |
+|---|---:|---:|---:|
+| Counting everything (143 months) | 15.0 s | 27.0 s | 22.6 s |
+| Counting one changed month again | 0.15 s | 0.30 s | 0.23 s |
+| Statistics overview, all time | 3671 ms (3777) | 740 ms (870) | 535 ms (539) |
+| Statistics overview, 30 days | 668 ms (721) | 398 ms (431) | 193 ms (200) |
+| Top tracks, all time | 115 ms (212) | 251 ms (483) | 221 ms (230) |
+| Top artists, last year | 248 ms (274) | 385 ms (443) | 223 ms (234) |
+| Daily history, last year | 74 ms (78) | 33 ms (34) | 34 ms (34) |
+| Wrapped, this year | 2641 ms (2844) | 626 ms (814) | 399 ms (441) |
+| Rewind of last year, built | 4039 ms (4489) | 1310 ms (1378) | 913 ms (1038) |
 
-Over six pairs of runs, counting everything took between 0.87 and 1.52 times as long as before and 1.11 times in total, with the load of the machine making most of the difference. It now fills two more summaries. The target was at most 1.2 times.
+Over nine pairs of runs on two days, counting everything took between 0.87 and 1.60 times as long as in 1.14.0, with the load of the machine making most of the difference. It now fills two more summaries. The target was at most 1.2 times. Top tracks of all time still take about 0.1 s longer than in 1.14.0: they are added up from a row per recording and month, which say more than they did (118 MB, nearly as much as the plays themselves), and reading those rows is nearly all of the time.
 
-| 100 000 listening events | Before | 1.15 |
-|---|---:|---:|
-| Counting everything (143 months) | 3.0 s | 5.4 s |
-| Counting one changed month again | 0.04 s | 0.07 s |
-| Statistics overview, all time | 358 ms (371) | 480 ms (534) |
-| Statistics overview, 30 days | 104 ms (112) | 100 ms (246) |
-| Top tracks, all time | 37 ms (38) | 83 ms (85) |
-| Top artists, last year | 28 ms (37) | 87 ms (285) |
-| Daily history, last year | 7 ms (9) | 10 ms (13) |
-| Wrapped, this year | 261 ms (297) | 234 ms (405) |
-| Rewind of last year, built | 468 ms (646) | 564 ms (624) |
+| 100 000 listening events | 1.14.0 | 1.15, first version | 1.15 |
+|---|---:|---:|---:|
+| Counting everything (143 months) | 2.8 s | 7.0 s | 5.4 s |
+| Counting one changed month again | 0.04 s | 0.10 s | 0.09 s |
+| Statistics overview, all time | 381 ms (421) | 609 ms (614) | 298 ms (312) |
+| Statistics overview, 30 days | 108 ms (116) | 113 ms (331) | 62 ms (64) |
+| Top tracks, all time | 36 ms (185) | 82 ms (100) | 62 ms (68) |
+| Top artists, last year | 24 ms (26) | 104 ms (315) | 75 ms (81) |
+| Daily history, last year | 8 ms (10) | 16 ms (17) | 10 ms (11) |
+| Wrapped, this year | 264 ms (398) | 346 ms (659) | 163 ms (188) |
+| Rewind of last year, built | 595 ms (753) | 894 ms (940) | 369 ms (375) |
 
-With 100 000 plays spread over 12 years, most recordings have one play a month, so the summaries are nearly as long as the history and reading them saves nothing: an overview of all time takes about 0.1 s longer than before, and counts more (recordings that aren't in the library, time with songs that were skipped). Counting everything takes longer too (a job in the background). An overview of all time used to grow with the history: ten times the plays took ten times as long, now 1.5 times.
+With 100 000 plays spread over 12 years, most recordings have one play a month, so the summaries are nearly as long as the history and reading them saves little: lists of the top tracks and artists take 25 to 50 ms longer than in 1.14.0. The overview, Wrapped and Rewind are faster all the same, and count more (recordings that aren't in the library, time with songs that were skipped). Counting everything takes about twice as long, for the listening sessions and hours it adds (a job in the background). An overview of all time used to grow with the history: ten times the plays took ten times as long, now 1.8 times.
 
 What Insights reads, at 1 000 000 events:
 
-| Measured | Time |
-|---|---:|
-| Overview numbers of a year (totals, different recordings, active days, most active day, streaks) | 21 ms (22) |
-| Overview numbers of a lifetime | 323 ms (401) |
-| Streaks of a lifetime | 56 ms (145) |
-| Hours by weekday, a year | 8 ms (10) |
-| Hours by weekday, a lifetime | 125 ms (126) |
-| By device, a lifetime | 69 ms (73) |
-| Top 50 artists of a year | 189 ms (278) |
-| Top 50 artists of a lifetime | 587 ms (642) |
-| Sessions of a year (stored) | 34 ms (124) |
-| Sessions of a year, another gap (put together from plays) | 336 ms (367) |
+| Measured | 1.15, first version | 1.15 |
+|---|---:|---:|
+| Overview numbers of a year (totals, different recordings, active days, most active day, streaks) | 25 ms (29) | 25 ms (28) |
+| Overview numbers of a lifetime | 320 ms (518) | 299 ms (397) |
+| Streaks of a lifetime | 86 ms (218) | 34 ms (37) |
+| Hours by weekday, a year | 13 ms (15) | 13 ms (16) |
+| Hours by weekday, a lifetime | 161 ms (181) | 165 ms (228) |
+| By device, a lifetime | 83 ms (169) | 89 ms (167) |
+| Top 50 artists of a year | 254 ms (449) | 230 ms (278) |
+| Top 50 artists of a lifetime | 685 ms (784) | 525 ms (562) |
+| Sessions of a year (stored) | 48 ms (231) | 48 ms (68) |
+| Sessions of a year, another gap (put together from plays) | 393 ms (638) | 384 ms (433) |
 
 The target for a lifetime's overview numbers was 400 ms.
 
-The pages of Insights about listening (`--part listening`), each counted anew with everything on it and, where it compares, the year or the 30 days before. Three runs on 18 December 2026, the best of them for each number; other test runs kept the machine 50 to 100 % busy meanwhile, so the times are pessimistic. The person played nearly all of the 5 000 tracks in every year, which is the expensive case: what the library says has to be read for all of them.
+The pages of Insights about listening (`--part listening`), each counted anew with everything on it and, where it compares, the year or the 30 days before. Measured on 19 December 2026 with both versions side by side on the same database, each page by one and the other in turns: two rounds of five runs each, the median and, in brackets, the slowest of all ten (the table above too). The machine was 55 % busy with other things, so the times are pessimistic, and differences below a tenth are chance. The person played nearly all of the 5 000 tracks in every year, which is the expensive case: what the library says has to be read for all of them.
 
-| Measured | Time |
-|---|---:|
-| Overview, 30 days | 384 ms (624) |
-| Overview, last year | 567 ms (681) |
-| Overview, this year | 629 ms (731) |
-| Overview, all time | 671 ms (806) |
-| Overview, last year, one genre | 145 ms (346) |
-| Ranking, tracks, last year | 143 ms (291) |
-| Ranking, artists, last year | 161 ms (318) |
-| Ranking, albums, last year | 157 ms (343) |
-| Ranking, genres, last year | 158 ms (331) |
-| Ranking, playlists, last year | 161 ms (166) |
-| Ranking, producers, last year | 130 ms (142) |
-| Ranking, versions, last year | 167 ms (193) |
-| Ranking, artists, all time | 202 ms (368) |
-| Ranking, artists by consistency, all time | 745 ms (1042) |
-| Hours and weekdays, last year | 13 ms (13) |
-| Hours and weekdays, last year, one genre | 70 ms (245) |
-| Hours and weekdays, all time, one genre | 184 ms (340) |
-| History, all time, first 50 | 23 ms (25) |
-| History, all time, one genre | 175 ms (360) |
-| Sessions, all time, the longest | 339 ms (558) |
-| One session | 75 ms (77) |
-| Four sessions compared | 218 ms (367) |
-| One artist, all time | 421 ms (674) |
-| Five artists compared, all time | 399 ms (414) |
-| One album, all time | 98 ms (111) |
-| Albums never heard in full | 241 ms (389) |
-| One track, all time | 153 ms (169) |
-| Favorites without a play for long | 67 ms (82) |
-| Last year beside the year before, nine sections | 941 ms (1056) |
-| Last year beside three other years, nine sections | 2194 ms (2338) |
+| Measured | 1.15, first version | 1.15 |
+|---|---:|---:|
+| Overview, 30 days | 516 ms (746) | 341 ms (521) |
+| Overview, last year | 786 ms (989) | 447 ms (514) |
+| Overview, this year | 937 ms (2573) | 576 ms (1898) |
+| Overview, all time | 737 ms (906) | 474 ms (574) |
+| Overview, last year, one genre | 168 ms (551) | 154 ms (221) |
+| Ranking, tracks, last year | 194 ms (412) | 194 ms (241) |
+| Ranking, artists, last year | 206 ms (440) | 181 ms (236) |
+| Ranking, albums, last year | 166 ms (191) | 158 ms (189) |
+| Ranking, genres, last year | 168 ms (412) | 134 ms (192) |
+| Ranking, playlists, last year | 104 ms (120) | 118 ms (157) |
+| Ranking, producers, last year | 145 ms (391) | 124 ms (174) |
+| Ranking, versions, last year | 163 ms (185) | 132 ms (188) |
+| Ranking, artists, all time | 256 ms (493) | 249 ms (313) |
+| Ranking, artists by consistency, all time | 818 ms (1058) | 522 ms (594) |
+| Hours and weekdays, last year | 18 ms (21) | 17 ms (21) |
+| Hours and weekdays, last year, one genre | 69 ms (327) | 63 ms (147) |
+| Hours and weekdays, all time, one genre | 179 ms (383) | 169 ms (212) |
+| History, all time, first 50 | 30 ms (33) | 29 ms (31) |
+| History, all time, one genre | 183 ms (406) | 173 ms (242) |
+| Sessions, all time, the longest | 432 ms (817) | 319 ms (418) |
+| One session | 107 ms (152) | 103 ms (192) |
+| Four sessions compared | 422 ms (647) | 322 ms (480) |
+| One artist, all time | 511 ms (904) | 397 ms (550) |
+| Five artists compared, all time | 373 ms (626) | 374 ms (413) |
+| One album, all time | 106 ms (158) | 103 ms (124) |
+| Albums never heard in full | 269 ms (511) | 231 ms (283) |
+| One track, all time | 165 ms (200) | 163 ms (197) |
+| Favorites without a play for long | 82 ms (118) | 94 ms (111) |
+| Last year beside the year before, nine sections | 1246 ms (1961) | 962 ms (1367) |
+| Last year beside three other years, nine sections | 2421 ms (3961) | 1983 ms (2274) |
 
-The targets were 400 ms for an overview, 500 ms for a ranking and 1 s for a heatmap with a filter. The overview of 30 days, the rankings by plays and the heatmaps meet them. **An overview of a year or of all time doesn't** (about 0.6 to 0.7 s), and neither does a ranking of all time by consistency, for which every week of every recording is looked at. Pages are kept for ten minutes or until something new was counted, so opening one again doesn't count it again.
+The targets were 400 ms for an overview, 500 ms for a ranking and 1 s for a heatmap with a filter. The overview of 30 days, the rankings by plays and the heatmaps meet them. **An overview of a year or of all time and a ranking of all time by consistency**, for which every week of every recording is looked at, **come close but don't reliably**: 450 to 580 ms for the overviews and 520 ms for the ranking here, 385 to 500 and 450 ms in their best runs. With 100 000 plays an overview takes 96 ms (30 days) to 290 ms (all time), the ranking by consistency 313 ms and the comparison of four years 1.3 s. Pages are kept for ten minutes or until something new was counted, so opening one again doesn't count it again.
 
 Plays recorded from 1.15 on also say on which device and from what they were played, in which quality, over which network and which parts were heard. With all native plays saying so (`--described`, three devices), counting everything took 25.4 s, the overview numbers of a lifetime 255 ms (403), by device 63 ms (64), and the statistics overview of all time 765 ms (903). The summaries of those 1 000 000 plays take 273 MB with their indexes (months 181, hours 58, sessions 32, days 2), the plays themselves 685 MB.
 
-**Summarized plays.** With a limit for single plays, old months are added up for good. One person's 200 000 events (18 December 2026, other test runs on the same machine): summarizing the 131 months older than 400 days took 59.5 s, half a second a month, each in a transaction of its own. `--summarized` then reads from sums what it read from plays before, and takes as long:
+**Summarized plays.** With a limit for single plays, old months are added up for good. One person's 200 000 events (18 December 2026, before the last changes for speed, other test runs on the same machine): summarizing the 131 months older than 400 days took 59.5 s, half a second a month, each in a transaction of its own. `--summarized` then reads from sums what it read from plays before, and takes as long:
 
 | Measured, 200 000 events | From plays | 131 of 143 months summarized |
 |---|---:|---:|
@@ -250,13 +250,18 @@ Plays recorded from 1.15 on also say on which device and from what they were pla
 
 It doesn't save space: the sums are there anyway, and what each song counted on each day is added to them (488 MB at the end of this run, right after the writing, beside 138 MB of plays before). The limit is for servers that shouldn't keep single plays.
 
-Reproduce (from `server/`, with an empty database you can throw away; a run with `--part pages` also works in a checkout of an older version, with this folder copied there):
+**A whole history as a file.** The job that writes all 1 000 000 plays as JSON Lines (564 MB) takes 32 s of processor time instead of 39 (the middle of five pairs of runs) and 35 to 55 s by the clock, depending on what else the machine does. It needs about 25 MB of memory on top of what the worker uses anyway. Once it has run for a minute, it makes way for other people's jobs and goes on after them.
+
+Reproduce (from `server/`, with an empty database you can throw away; a run with `--part pages` or `--part counting` also works in a checkout of an older version, with this folder copied there):
 
 ```bash
-SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_insights uv run python -m benchmarks.insights --events 1000000
+SONARA_DATABASE_URL=postgresql+psycopg://USER:PASS@HOST:PORT/sonara_bench_insights uv run python -m benchmarks.insights --events 1000000 --fake-redis
+SONARA_DATABASE_URL=… uv run python -m benchmarks.insights --fake-redis --part export
 ```
 
 **What the first runs found.** The first version counted in 48 s and read a lifetime's overview in 605 ms. Plays known by their names were written with a parameter per value, which took longer to plan than to run; sessions were put together twice around every month's end and sent through Python; the planner's statistics were refreshed for every column, titles included. Reading a lifetime sorted every month of every recording to find its latest title: adding up first and looking titles up afterwards took the first 50 tracks of all time from 1104 ms to 266 ms.
+
+**What made 1.15 faster before its release.** The overview read the days of its periods four times and now reads them once. Lists of thousands of ids are sent as one text, because the database driver takes eight times as long to write them one by one, and in a way that keeps PostgreSQL from looking up every counted row for them. And Python went through everything a server has loaded, about a million objects and half a second a time, whenever pages had made many small ones: up to a quarter of their time. The server and its workers now leave what they loaded at the start out of it (`sonara/core/garbage.py`), and so do these benchmarks.
 
 ## Blend (Phase 42)
 
@@ -405,25 +410,25 @@ SONARA_DATABASE_URL=… uv run python -m benchmarks.insights_library --fake-redi
 What the pages about taste, discovery and recommendations take for somebody with a very long history. They are worked out while the person waits, from Time Machine's monthly counts, and then kept for ten minutes. Measured with `server/benchmarks/insights_taste.py`.
 
 - **Data:** the library and the heavy listener of the Time Machine benchmark above (5,000 tracks, 1,000,000 plays over 12 years, Europe/Berlin), with genres, years, version types and analyses for the tracks, and 28,800 remembered recommendations of six months (600 recordings a month from each of eight algorithms, half of them shown), with a fifth of the plays of that time started from one of those lists.
-- **What's timed:** building a page in one process, without HTTP, without Redis and without any cache: one warm-up run, then the median and, in brackets, the slowest of 3.
+- **What's timed:** building a page in one process, without HTTP, without Redis and without any cache: one warm-up run, then the median and, in brackets, the slowest of 3. 1.15 as it was first finished and as it is now, in turns on the same database, three rounds, the best for each number.
 
-| Measured | Time |
-|---|---:|
-| Taste profile, a year | 2 142 ms (2 313) |
-| Taste profile, a lifetime | 2 053 ms (2 089) |
-| How taste changes, 90 days against the 90 before | 2 522 ms (2 696) |
-| How taste changes, a lifetime | 5 934 ms (5 935) |
-| Diversity, a year against the one before | 2 623 ms (2 741) |
-| Diversity, a lifetime | 5 682 ms (5 860) |
-| Sound, a lifetime, with a combination | 3 012 ms (3 395) |
-| Versions, a lifetime | 2 922 ms (2 977) |
-| Soundtracks of a year | 81 ms (86) |
-| Discovery, a year against the one before | 2 782 ms (3 140) |
-| Discovery, a lifetime | 4 342 ms (4 512) |
-| Recommendations, 90 days against the 90 before | 2 201 ms (2 444) |
-| What was never chosen from (when mixes are made) | 612 ms (682) |
+| Measured | 1.15, first version | 1.15 |
+|---|---:|---:|
+| Taste profile, a year | 1 505 ms (1 542) | 479 ms (487) |
+| Taste profile, a lifetime | 1 395 ms (1 580) | 547 ms (703) |
+| How taste changes, 90 days against the 90 before | 1 627 ms (2 025) | 614 ms (641) |
+| How taste changes, a lifetime | 4 304 ms (4 551) | 1 176 ms (1 195) |
+| Diversity, a year against the one before | 2 468 ms (2 498) | 616 ms (657) |
+| Diversity, a lifetime | 4 752 ms (4 905) | 1 023 ms (1 067) |
+| Sound, a lifetime, with a combination | 2 784 ms (2 954) | 884 ms (896) |
+| Versions, a lifetime | 2 656 ms (2 669) | 771 ms (977) |
+| Soundtracks of a year | 65 ms (70) | 63 ms (65) |
+| Discovery, a year against the one before | 2 583 ms (2 602) | 356 ms (374) |
+| Discovery, a lifetime | 4 232 ms (4 633) | 1 472 ms (1 706) |
+| Recommendations, 90 days against the 90 before | 1 925 ms (2 130) | 871 ms (1 053) |
+| What was never chosen from (when mixes are made) | 677 ms (679) | 269 ms (337) |
 
-Pages that draw a graph over a lifetime read each of its steps, so they take longest. A page has the time one question may take (`insights.query_timeout_s`, 10 seconds); when that isn't enough it says so and asks for a shorter period (422 `query_too_heavy`). Most people have a small part of these plays. Measured on 2026-12-18 on the machine above, with other builds running beside it.
+The targets were 1 s for a year and 2 s for a lifetime. The first version asked the database for every step of a graph ("How taste changes" sent 196 statements) and read what the library says about every track again for each of them; now one grouped question answers all steps, and the library is read once per page. A page has the time one question may take (`insights.query_timeout_s`, 10 seconds); when that isn't enough it says so and asks for a shorter period (422 `query_too_heavy`). Most people have a small part of these plays. Measured on 2026-12-19 on the machine above, 38 to 50 % busy with other things.
 
 Reproduce (from `server/`, with an empty database you can throw away):
 

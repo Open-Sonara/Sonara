@@ -127,7 +127,7 @@ def main() -> int:
 
     from sqlalchemy import func, select
 
-    from sonara.core import cache
+    from sonara.core import cache, garbage
     from sonara.db.migrations import upgrade_to_head
     from sonara.db.session import session_scope
     from sonara.models import ListeningEvent, RecommendationOffer, User
@@ -160,7 +160,9 @@ def main() -> int:
         user = db.get_one(User, user_id)
         events = db.scalar(select(func.count()).select_from(ListeningEvent)) or 0
         offers = db.scalar(select(func.count()).select_from(RecommendationOffer)) or 0
-        for name, fn in pages(db, user):
+        asked = pages(db, user)
+        garbage.settle()  # as the server does when it has started
+        for name, fn in asked:
             median, slowest = timed(fn, runs=3, warmup=1)
             rows.append((name, f"{median:.0f} ms ({slowest:.0f})"))
             db.rollback()
