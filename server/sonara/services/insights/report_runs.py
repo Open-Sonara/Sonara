@@ -31,7 +31,7 @@ import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, delete, or_, select
@@ -68,7 +68,7 @@ from sonara.services.insights.reports import Config
 from sonara.services.insights.scope import as_person
 from sonara.services.insights.widgets import Frame
 
-__all__ = ["Started", "answers_of", "delete_run", "forget", "listing", "open_run", "open_to_others", "out", "run_due", "set_keep", "snapshot",
+__all__ = ["Started", "answers_of", "delete_run", "forget", "history_deleted", "listing", "open_run", "open_to_others", "out", "run_due", "set_keep", "snapshot",
            "start"]  # fmt: skip
 
 logger = logging.getLogger("sonara.insights.reports")
@@ -446,6 +446,75 @@ def forget(db: Session, report: InsightsReport) -> None:
         if (job := jobs.active(db, _key(run.id))) is not None:
             jobs.cancel(db, job)
     db.execute(delete(InsightsReportRun).where(InsightsReportRun.report_id == report.id, InsightsReportRun.keep.is_(False)))  # fmt: skip
+
+
+DELETED = "The listening this was counted from was deleted."
+
+
+def history_deleted(
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    first: date | None,
+    last: date | None,
+    since: datetime | None = None,
+    before: datetime | None = None,
+    dry_run: bool = False,
+) -> int:
+    """Listening of these days (None: open) was deleted, in the deleting transaction: what the person's own finished runs
+    counted from them goes, also where they are the earlier period of a comparison, and the widget says why. A run with
+    nothing left in it is deleted. The rest of it stays: other days, the library, texts. ``since``: no run from before the
+    first deleted play can hold it; ``before``: only runs made by then (an old deletion applied again after a restore).
+    What others read is ``outside.history_deleted``'s. Returns how many runs lose something."""
+    runs = InsightsReportRun
+    mine = [runs.user_id == user_id, runs.status == "ready"]
+    if since is not None:
+        mine.append(runs.created_at >= since)
+    if before is not None:
+        mine.append(runs.created_at <= before)
+    touched = 0
+    for run_id in db.scalars(select(runs.id).where(*mine)).all():  # one at a time: a run can be 2 MB
+        data = db.scalar(select(runs.data).where(runs.id == run_id)) or {}
+        answers = list(data.get("answers") or ())
+        gone = {a["id"] for a in answers if _rests_on(a, first, last)}
+        if not gone:
+            continue
+        touched += 1
+        if dry_run:
+            continue
+        error = {"code": "history_deleted", "message": DELETED, "details": None}
+        answers = [{**a, "state": "failed", "result": None, "module": None, "error": error} if a["id"] in gone else a
+                   for a in answers]  # fmt: skip
+        if not any(a.get("result") is not None or a.get("module") is not None for a in answers):
+            db.execute(delete(runs).where(runs.id == run_id))
+            continue
+        run = db.get_one(runs, run_id, populate_existing=True)
+        run.data = {**data, "answers": answers}
+        run.warnings = [*run.warnings, *({"code": "widget_failed", "widget": a["id"], "title": a["title"],
+                                          "reason": error["code"], "message": DELETED} for a in answers if a["id"] in gone)]  # fmt: skip
+        db.flush()
+        db.expunge(run)
+    return touched
+
+
+def _rests_on(answer: Mapping[str, Any], first: date | None, last: date | None) -> bool:
+    """Whether an answer was counted from plays of these days. What a module said about somebody may be about any."""
+    if answer.get("module") is not None:
+        return True
+    result = answer.get("result")
+    if result is None:
+        return False
+    ds = datasets.get((answer.get("query") or {}).get("dataset") or "")
+    if ds is not None and ds.scope != "personal" and not ds.listening:
+        return False
+    earlier = result.get("comparison")
+    for period in (result["period"], earlier["period"] if earlier else None):
+        if period is None:
+            continue
+        a, b = date.fromisoformat(period["from"]), date.fromisoformat(period["to"])
+        if (last is None or a <= last) and (first is None or b >= first):
+            return True
+    return False
 
 
 @tick.step("reports.tidy", every=timedelta(hours=1), order=300, always=True)

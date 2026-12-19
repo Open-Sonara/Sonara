@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, union_all
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import NotFound
@@ -37,6 +37,7 @@ from sonara.services import imported_history, preference_changes
 from sonara.services.discovery import library_index
 from sonara.services.discovery import profile as profiles
 from sonara.services.discovery.library_index import LibraryIndex, TrackInfo, similarity
+from sonara.services.timemachine import sealing
 from sonara.services.versions.prefs import collapse as collapse_versions
 
 MIX_SIZE = 40
@@ -269,19 +270,25 @@ def on_repeat(db: Session, index: LibraryIndex, profile: profiles.Profile, user:
 
 def repeat_rewind(db: Session, index: LibraryIndex, profile: profiles.Profile, user: User) -> Mix:
     now = utcnow()
+    first, last = now - timedelta(days=730), now - timedelta(days=90)
     recent = set(db.scalars(select(ListeningEvent.track_id).where(
         *imported_history.mine(db, user, "recommendations"), ListeningEvent.started_at >= now - timedelta(days=60))))  # fmt: skip
+    single = select(ListeningEvent.track_id, func.count().label("plays")).where(
+        *imported_history.mine(db, user, "recommendations"),
+        ListeningEvent.counted.is_(True),
+        ListeningEvent.started_at < last,
+        ListeningEvent.started_at >= first,
+    ).group_by(ListeningEvent.track_id)  # fmt: skip
+    if sealing.held(db, user.id):  # a year and more ago, plays may only be left as sums of their months
+        each = union_all(
+            single, sealing.months(db, user, imported="recommendations", since=first.date())
+        ).subquery()
+        single = select(each.c.track_id, func.sum(each.c.plays).label("plays")).group_by(each.c.track_id)
+    found = single.subquery()
     rows = db.execute(
-        select(ListeningEvent.track_id, func.count())
-        .where(
-            *imported_history.mine(db, user, "recommendations"),
-            ListeningEvent.counted.is_(True),
-            ListeningEvent.started_at < now - timedelta(days=90),
-            ListeningEvent.started_at >= now - timedelta(days=730),
-        )
-        .group_by(ListeningEvent.track_id)
-        .having(func.count() >= 3)
-        .order_by(func.count().desc())
+        select(found.c.track_id, found.c.plays)
+        .where(found.c.plays >= 3)
+        .order_by(found.c.plays.desc())
         .limit(MIX_SIZE * 3)
     ).all()
     ranked = [

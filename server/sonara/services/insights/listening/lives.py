@@ -10,9 +10,10 @@ import uuid
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cached_property
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sonara.core.timeutil import utc_iso
 from sonara.services.insights.listening.plays import name_of, named
@@ -24,7 +25,7 @@ from sonara.services.insights.registry import Definition, define
 from sonara.services.timemachine import history
 from sonara.services.timemachine.history import EventRow, MonthRow, Streaks
 
-__all__ = ["Life", "keys_of", "moment", "of", "quarter_of"]
+__all__ = ["Life", "keys_of", "moment", "of", "plays_of", "quarter_of"]
 
 define(
     Definition("peak", "Best time", "count",
@@ -146,13 +147,36 @@ def edges(read: Reading, life: Life, recordings: Sequence[str]) -> tuple[EventRo
     if not life.days:
         return None, None
 
-    def plays(day: date) -> list[EventRow]:
-        only = history.Only(keys=recordings)
-        return [e for e in history.day_events(read.db, read.sc, day, day, only=only) if e.counted]
-
-    first = plays(life.days[0])
-    last = first if life.days[-1] == life.days[0] else plays(life.days[-1])
+    first = plays_of(read, life.days[0], recordings)
+    last = first if life.days[-1] == life.days[0] else plays_of(read, life.days[-1], recordings)
     return (first[0] if first else None), (last[-1] if last else None)
+
+
+def plays_of(read: Reading, day: date, recordings: Sequence[str]) -> list[EventRow]:
+    """What was played of these on one day, oldest first. Of plays that aren't kept one by one there is one for each recording
+    and source: of the first and the last of a month the moment is known, of the others only the day."""
+    only = history.Only(keys=recordings)
+    out = [e for e in history.day_events(read.db, read.sc, day, day, only=only) if e.counted]
+    if read.sc.sealed_before is None or day >= read.sc.sealed_before:
+        return out
+    midnight = datetime.combine(day, time.min, tzinfo=ZoneInfo(read.sc.tz))
+    for g in history.summarized_day(read.db, read.sc, day, recordings):
+        assert g.key is not None
+        assert g.first_at is not None
+        assert g.last_at is not None
+        # (both moments are known when the recording had no other day in its month)
+        known = (
+            {at for at in (g.first_at, g.last_at) if at != midnight}
+            if not g.counts["day_precision"]
+            else set()
+        )
+        precision = "minute" if g.counts["minute_precision"] else "second"
+        for at in sorted(known) or [datetime.combine(day, time.min, tzinfo=UTC)]:
+            out.append(EventRow(
+                uuid.UUID(int=0), at, None, 0, None, False, True, g.counts["completed"] == g.counts["plays"], False, g.track_id,
+                g.ext_id, g.title, g.artist, g.album, g.source_key, precision if known else "day", None, None, None, day, g.key,
+            ))  # fmt: skip
+    return sorted(out, key=lambda e: e.started_at)
 
 
 def moment(ctx: Context, event: EventRow | None) -> dict[str, Any] | None:

@@ -232,6 +232,7 @@ class StageContext:
     cursor: dict[str, Any] | None = None  # media/verify: where the step continues
     full_reconciliation: bool = False  # a sync whose adapter couldn't tell what changed
     run_started_at: datetime | None = None
+    memo: dict[str, Any] = field(default_factory=dict)  # what a category remembers between batches of a run
 
     @property
     def user_id(self) -> uuid.UUID | None:

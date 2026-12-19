@@ -302,7 +302,7 @@ def test_deleting_ones_listening_history(group: dict[str, Any], db: Session) -> 
     assert _recap(g, db, "ana")["totals"]["plays"] == 50
     job, _ = influence.start(db, g["blend"])
     x.finish(db, job)
-    privacy._delete_history(db, g["people"]["ben"], since=None)
+    privacy.delete_history(db, g["people"]["ben"])
     db.commit()
     db.expire_all()
     ben = g["members"]["ben"].id
@@ -321,7 +321,7 @@ def test_a_restore_repeats_the_deletion_for_blends(group: dict[str, Any], db: Se
     _recap(g, db, "ana")
     job, _ = influence.start(db, g["blend"])
     x.finish(db, job)
-    deletions._apply_history(db, g["people"]["ben"].id, None, utcnow())
+    deletions._apply_history(db, {"user_id": str(g["people"]["ben"].id)}, utcnow(), replaced=True)
     db.commit()
     db.expire_all()
     ben = g["members"]["ben"].id

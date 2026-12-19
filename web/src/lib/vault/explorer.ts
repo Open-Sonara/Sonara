@@ -12,7 +12,7 @@ import { vaultKeys } from "./realtime";
 const enc = encodeURIComponent;
 
 /** The kinds a point's index holds (`restore_index.KINDS`), plus `media` (the files it holds). */
-export const EXPLORER_KINDS = ["tracks", "albums", "artists", "playlists", "folders", "collections", "workflows", "blends", "profiles", "settings", "users"] as const;
+export const EXPLORER_KINDS = ["tracks", "albums", "artists", "playlists", "folders", "collections", "workflows", "blends", "dashboards", "reports", "profiles", "settings", "users"] as const;
 export type ExplorerKind = (typeof EXPLORER_KINDS)[number];
 export type ExplorerListKind = ExplorerKind | "media";
 export const EXPLORER_SECTIONS = ["deleted", "configuration", "operations"] as const;
@@ -27,6 +27,8 @@ export const KIND_LABELS: Record<ExplorerListKind, string> = {
   collections: "Collections",
   workflows: "Workflows",
   blends: "Blends",
+  dashboards: "Dashboards",
+  reports: "Reports",
   profiles: "Profiles",
   settings: "Settings",
   users: "Accounts",
@@ -334,6 +336,10 @@ export function restoreType(item: Pick<ExplorerItem, "kind" | "type"> | { kind: 
       return "workflow";
     case "blends":
       return "blend";
+    case "dashboards":
+      return "insights_dashboard";
+    case "reports":
+      return "insights_report";
     case "settings":
       return "settings";
     case "profiles":

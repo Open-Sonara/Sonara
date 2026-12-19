@@ -47,7 +47,7 @@ from sonara.services.insights.listening.measures import (
 from sonara.services.insights.listening.reading import DAILY, Narrowed, Reading
 from sonara.services.insights.query import filters, periods, refs
 from sonara.services.insights.query.context import Context
-from sonara.services.insights.query.datasets import Coverage, Label, Plan, Row, Table, Value
+from sonara.services.insights.query.datasets import Coverage, Gap, Label, Plan, Row, Table, Value
 from sonara.services.timemachine import keys, spread
 from sonara.services.timemachine.spread import Axis
 
@@ -85,8 +85,10 @@ class Count:
         }
         about_music = any(f.kind in ("music", "recording") for f in self.facets)
         wanted = [{"field": key, "op": "in", "value": list(ids)} for key, ids in plan.only.items()]
-        self.n = self.read.narrow(plan.span.first, plan.span.last, filters.both(plan.filters, *wanted),
-                                  library=about_music)  # fmt: skip
+        n = self.read.narrow(
+            plan.span.first, plan.span.last, filters.both(plan.filters, *wanted), library=about_music
+        )
+        self.n = self.read.told(n, [self._needed(f, n) for f in self.facets])
         self.counters = tuple(dict.fromkeys(
             ("plays", "listened_ms", "events", *(c for key in plan.metrics for c in NEEDS.get(key, ())))))  # fmt: skip
         self.more = tuple(dict.fromkeys(MORE[key] for key in plan.metrics if key in MORE))
@@ -97,10 +99,29 @@ class Count:
     # --- grouping -----------------------------------------------------------------------------------------------------
 
     @cached_property
+    def gap(self) -> Gap | None:
+        """What summarized plays don't say any more of what is asked."""
+        edge, axes = self.read.sc.sealed_before, [self._needed(f, self.n) for f in self.facets]
+        if edge is None:
+            return None
+        if self.n.since is not None:
+            return Gap(edge, counted=True)
+        if self.read.not_kept(self.n, axes):
+            return Gap(edge)
+        named = frozenset(
+            key for key in self.plan.metrics if MORE.get(key) in (*LIBRARY, "recordings", "rating")
+        )
+        if named and self.read.not_kept(self.n, [*axes, spread.RECORDING]):
+            return Gap(edge, metrics=named)
+        return None
+
+    @cached_property
     def in_memory(self) -> bool:
         """Whether the recordings' numbers are enough (see the module)."""
         if self.facets:
             return all(f.kind in ("music", "recording") for f in self.facets)
+        if self.gap is not None and self.gap.metrics:
+            return False  # the plays are known, and only which recordings they were isn't
         return any(m in (*LIBRARY, "rating") for m in self.more) or self.read.has_recordings(
             self.n, self.counters
         )
@@ -172,6 +193,10 @@ class Count:
         if facet.kind == "said":
             return spread.column_axis("source_key" if facet.key == "import_source" else facet.column)
         return self._looked_up(facet, self._tracks(n), codes, only)
+
+    def _needed(self, facet: Facet, n: Narrowed) -> Axis:
+        """The axis without its values: what has to be known of a play."""
+        return spread.RECORDING if facet.kind == "music" else self._axis(facet, n, None, [])
 
     def _tracks(self, n: Narrowed) -> Collection[uuid.UUID]:
         """The library tracks ``n`` can be about."""
@@ -296,8 +321,25 @@ class Count:
         for ids, group in groups.items():
             more = {what: found.get(ids) for what, found in extras.items()}
             there = when.get(tuple(cast(str, ids[i]) for i in days), (0, 0))
-            out[ids] = {key: value(key, group.counts, more, there) for key in metrics}
+            gone = self._gone(ids)
+            out[ids] = {
+                key: value(key, group.counts, more, there) if key not in gone else None for key in metrics
+            }
         return out
+
+    def _gone(self, ids: Ids) -> Collection[str]:
+        """The metrics that aren't known of a row, because of what summarized plays don't say."""
+        gap = self.gap
+        if gap is None:
+            return ()
+        if gap.counted:
+            return self.plan.metrics if self.n.nothing else ()
+        firsts = [
+            periods.bucket_span(f.dimension.grain, i)[0]
+            for f, i in zip(self.facets, ids, strict=True)
+            if f.dimension.grain is not None and i is not None
+        ]
+        return gap.metrics if max([self.n.first, *firsts]) < gap.day else ()
 
     def table(self) -> Table:
         plan = self.plan
@@ -326,7 +368,9 @@ class Count:
             coverage += self._rated()
         return Table([Row(ids, values) for ids, values in found.items()],
                      complete=not ranked and all(f.unknown for f in self.facets), total_rows=total,
-                     labels=self.labels(found), coverage=coverage, hidden=self.n.hidden)  # fmt: skip
+                     labels=self.labels(found), coverage=coverage, hidden=self.n.hidden,
+                     basis="measured" if self.gap is None else "incomplete",
+                     warnings=[] if self.gap is None else ["summarized"])  # fmt: skip
 
     def _sessions_alone(self, found: dict[Ids, dict[str, Value]], sessions: Mapping[Ids, int]) -> None:
         """Sessions where no play has its row: a session belongs to the hour it began in, its plays to theirs."""

@@ -29,6 +29,7 @@ from sonara.services.insights.query.periods import Grain, Span
 from sonara.services.insights.query.schema import PRESETS, Compare, InsightsQuery, Period, Sort
 from sonara.services.insights.scope import as_person, restriction_signature
 from sonara.services.timemachine import preferences as timemachine_preferences
+from sonara.services.timemachine import spread
 
 __all__ = ["BUDGET", "Asked", "Page", "both", "change", "figure", "grain_for", "is_", "key_of", "period_of",
            "reading"]  # fmt: skip
@@ -223,6 +224,10 @@ class Page:
         """The plays the page is about, for reading them by hand."""
         span = span or self.span
         return self.read.narrow(span.first, span.last, both(self.filters, filters), library=library)
+
+    def knows_recordings(self, span: Span) -> bool:
+        """Whether it's known of all plays in these days which recordings they were and whether they fit the filter."""
+        return self.read.told(self.plays(span=span), [spread.RECORDING]).since is None
 
     @property
     def about_sessions(self) -> bool:

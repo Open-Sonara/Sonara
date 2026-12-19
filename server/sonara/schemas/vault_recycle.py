@@ -198,6 +198,9 @@ class PrivacyOut(Schema):
     points: dict[str, Any]
     deletions: list[PrivacyDeletionOut]
     history_deletion: str
+    selection_deletion: str  # when they delete selected plays (Phase 43)
+    insights_deletion: str  # when they delete what Insights keeps about them (Phase 43)
+    downloaded_files: str  # what deleting can't reach (Phase 43)
     watch_deletion: str
     timemachine_deletion: str
     blend_deletion: str  # when they leave a Blend (Phase 42)

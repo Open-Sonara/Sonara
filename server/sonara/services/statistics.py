@@ -30,7 +30,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cached_property
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -374,8 +374,13 @@ class Reading:
 
     @cached_property
     def starts_at(self) -> datetime | None:
-        """When the person's history begins (its first event of any kind)."""
-        return self.db.scalar(select(func.min(ListeningEvent.started_at)).where(*_ever(self.user)))
+        """When the person's history begins (its first event of any kind). Of plays that are only left in sums the day is
+        known."""
+        at = self.db.scalar(select(func.min(ListeningEvent.started_at)).where(*_ever(self.user)))
+        bounds = reader.first_last(self.db, self.sc) if self.sc.sealed_before is not None else None
+        if bounds is None or (at is not None and at.astimezone(ZoneInfo(self.sc.tz)).date() <= bounds[0]):
+            return at
+        return datetime.combine(bounds[0], time.min, tzinfo=ZoneInfo(self.sc.tz)).astimezone(UTC)
 
     # answers
 
@@ -555,6 +560,12 @@ class Reading:
         day_only = self.db.scalar(select(ListeningEvent.time_precision == "day").where(
             ListeningEvent.user_id == self.user.id, ListeningEvent.track_id == track, ListeningEvent.started_at == at,
             ListeningEvent.counted.is_(True)).limit(1))  # fmt: skip
+        if (
+            day_only is None
+        ):  # the play is only left in sums: midnight stands for a day whose hour isn't known
+            utc, local = at.astimezone(UTC).time(), at.astimezone(ZoneInfo(self.sc.tz)).time()
+            day = reader.local_day(at, "day" if utc == time.min else None, self.sc.tz)
+            return Edge(track, at, day, timed=time.min not in (utc, local))
         day = reader.local_day(at, "day" if day_only else None, self.sc.tz)
         return Edge(track, at, day, timed=not day_only)
 

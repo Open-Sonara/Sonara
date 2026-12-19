@@ -429,7 +429,7 @@ def items(ctx: Context, request: ItemsRequest) -> dict[str, Any]:
                       "image": name.image if name else None, "values": dict(i.values)})  # fmt: skip
     after = request.offset + request.limit
     more = len(found.items) >= request.limit if found.total is None else found.total > after
-    return {"items": shown, "total": found.total, "hidden": found.hidden, "period": span.out(),
+    return {"items": shown, "total": found.total, "hidden": found.hidden, "summarized": found.summarized, "period": span.out(),
             "next_offset": after if more and found.items else None}  # fmt: skip
 
 

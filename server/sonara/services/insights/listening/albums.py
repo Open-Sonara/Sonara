@@ -273,6 +273,10 @@ def _in_order(read: Reading, tracks: Sequence[uuid.UUID]) -> dict[str, Any]:
             if e.counted and e.track_id in place
         ]
         untimed = sum(e.time_precision == "day" for e in events)
+        # (the order of summarized plays isn't known either)
+        untimed += sum(
+            row.plays for row in history.summarized(read.db, read.sc, keys=lives.keys_of(tracks)).values()
+        )
         runs = [
             run for run in _runs((e for e in events if e.time_precision != "day"), place) if run[1] >= least
         ]

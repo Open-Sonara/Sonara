@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
@@ -43,6 +43,7 @@ from sonara.models import (
     PrivateSession,
     PublicProfile,
     RecommendationHide,
+    TimeMachineDay,
     Track,
     TrackArtist,
     User,
@@ -71,7 +72,7 @@ from sonara.services.blend.taste.document import (
 from sonara.services.library.text import fold, split_artists
 from sonara.services.metadata.genres import genre_key
 from sonara.services.timemachine import config as tm_config
-from sonara.services.timemachine import forgotten, history, keys
+from sonara.services.timemachine import forgotten, history, keys, sealing
 from sonara.services.timemachine import preferences as tm_preferences
 from sonara.services.timemachine.history import HistoryScope, RecordingRow, SourceFilter
 
@@ -179,7 +180,13 @@ def _unrecorded_private(db: Session, user_id: uuid.UUID) -> bool:
         ListeningEvent.origin.is_(None),
         ListeningEvent.started_at < until,
     )
-    return bool(db.scalar(select(~recorded & played)))
+    summed = exists().where(
+        TimeMachineDay.user_id == user_id,
+        TimeMachineDay.sealed,
+        TimeMachineDay.source_key == keys.NATIVE,
+        TimeMachineDay.day <= until.date(),
+    )
+    return bool(db.scalar(select(~recorded & or_(played, summed))))
 
 
 # --- plays ----------------------------------------------------------------------------------------------------------
@@ -404,7 +411,7 @@ def _edges(
         found = _on(at, rd.sc.tz)
         return None if found is None or rd.sc.exclusions.excludes_day(found) else found
 
-    return {
+    found = {
         f"t:{track_id}": (day(first), day(last))
         for track_id, first, last in db.execute(
             select(e.track_id, func.min(e.started_at), func.max(e.started_at))
@@ -412,6 +419,13 @@ def _edges(
             .group_by(e.track_id)
         )
     }
+    for row in sealing.recordings(
+        db, user, tracks=ids, imported="recommendations", private=False, since=rd.floor
+    ):
+        first, last = found.get(row.key, (None, None))
+        days = [d for d in (day(row.first_at) if row.first_at else None, first) if d is not None]
+        found[row.key] = min(days, default=None), last or (day(row.last_at) if row.last_at else None)
+    return found
 
 
 def _library_keys(db: Session, out: _Plays) -> None:

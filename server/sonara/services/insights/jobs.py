@@ -309,10 +309,11 @@ def cancel(db: Session, job: InsightsJob) -> InsightsJob:
     return row
 
 
-def start_over(db: Session, user_id: uuid.UUID, kinds: Iterable[str] | None = None) -> int:
+def start_over(db: Session, user_id: uuid.UUID | None, kinds: Iterable[str] | None = None) -> int:
     """Have a person's active jobs begin again: what they have read may be gone (somebody deleted listening history). A
     running one stops at its next checkpoint, so it stores nothing more, and is queued again as the same job; one
-    that is queued or waits starts from the beginning when it runs. Returns how many it touched."""
+    that is queued or waits starts from the beginning when it runs. ``user_id`` None: the server's own jobs. Returns how
+    many it touched."""
     stmt = select(InsightsJob).where(
         InsightsJob.user_id == user_id, InsightsJob.status.in_(registry.ACTIVE_JOB_STATUSES)
     )

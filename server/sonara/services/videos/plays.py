@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
 from sonara.core.timeutil import utc_iso, utcnow
-from sonara.models import MusicVideo, PublicProfile, User, VideoFile, VideoPlay
+from sonara.models import MusicVideo, PublicProfile, TrackVideoLink, User, VideoFile, VideoPlay
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,18 +95,26 @@ def totals(db: Session, video_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Pla
     return {video_id: Plays(int(plays), last_at) for video_id, plays, last_at in rows}
 
 
-def forget(
-    db: Session, user_id: uuid.UUID, *, since: datetime | None = None, before: datetime | None = None
-) -> int:
-    """The listening history was deleted: its video plays go too. Deleting recent history takes the videos watched
-    since then whole, since there is no time per play. ``before``: a deletion done again after a restore, which leaves
-    what was watched after it."""
-    stmt = delete(VideoPlay).where(VideoPlay.user_id == user_id)
+def forget(db: Session, user_id: uuid.UUID, *, since: datetime | None = None, until: datetime | None = None,
+           before: datetime | None = None, tracks: Collection[uuid.UUID] | None = None, dry_run: bool = False) -> int:  # fmt: skip
+    """The listening history was deleted: its video plays go too. Deleting some time takes the videos last watched in it
+    whole, since there is no time per play; ``tracks``: only videos of these. ``before``: a deletion done again after a
+    restore, which leaves what was watched after it. ``dry_run`` only counts."""
+    where = [VideoPlay.user_id == user_id]
     if since is not None:
-        stmt = stmt.where(VideoPlay.last_at >= since)
+        where.append(VideoPlay.last_at >= since)
+    if until is not None:
+        where.append(VideoPlay.last_at < until)
     if before is not None:
-        stmt = stmt.where(VideoPlay.last_at <= before)
-    return int(getattr(db.execute(stmt), "rowcount", 0) or 0)
+        where.append(VideoPlay.last_at <= before)
+    if tracks is not None:
+        theirs = select(TrackVideoLink.video_id).where(
+            TrackVideoLink.status == "confirmed", in_values(TrackVideoLink.track_id, list(tracks))
+        )
+        where.append(VideoPlay.video_id.in_(theirs))
+    if dry_run:
+        return db.scalar(select(func.count()).select_from(VideoPlay).where(*where)) or 0
+    return int(getattr(db.execute(delete(VideoPlay).where(*where)), "rowcount", 0) or 0)
 
 
 def export(db: Session, user_id: uuid.UUID) -> list[dict[str, Any]]:

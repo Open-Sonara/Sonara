@@ -11,7 +11,8 @@ about people.
 * **counted while they wait** for people with library restrictions, over what they may see (kept for an hour), and for
   everybody on a small library that hasn't been counted yet;
 * **counted by a job of their own** when the part they may see is large: kept in the cache under their restrictions, shown
-  until the job has newer numbers, and counted again when the library was;
+  until the job has newer numbers, and counted again when the library was. What anybody uses is the exception: an older
+  count is never shown, because plays somebody deleted since could be in it (:func:`plays_deleted`);
 * **none** otherwise, with the reason: it is being counted, or it would take too long.
 
 When the completeness score is ``insights.completeness_drop_points`` lower than on the last day before, the signal
@@ -41,6 +42,7 @@ from sonara.services.insights.library.checks import Reader
 from sonara.services.insights.query import engine
 from sonara.services.insights.query.context import Context
 from sonara.services.library import snapshots
+from sonara.worker import dispatch
 
 __all__ = [
     "JOB_KEY",
@@ -50,6 +52,7 @@ __all__ = [
     "active",
     "generation",
     "history",
+    "plays_deleted",
     "read",
     "restricted",
     "start",
@@ -130,9 +133,24 @@ def _count_part(ctx: jobs.JobContext) -> dict[str, Any]:
 
 def _forget_before_today(db: Session) -> None:
     """What anybody plays is kept for one day only: nobody who turned their history off since should still be in it."""
+    _forget_utilization(db, LibrarySnapshot.day < utcnow().date())
+
+
+def _forget_utilization(db: Session, *days: Any) -> None:
     row = LibrarySnapshot
-    db.execute(update(row).where(row.root_id.is_(None), row.day < utcnow().date(), row.data.has_key("utilization"))
+    db.execute(update(row).where(row.root_id.is_(None), row.data.has_key("utilization"), *days)
                .values(data=row.data.op("-")("utilization")).execution_options(synchronize_session=False))  # fmt: skip
+
+
+def plays_deleted(db: Session) -> None:
+    """Somebody deleted listening history (called in their transaction): what anybody uses is counted again, by a job that
+    may be reading the deleted plays now from its beginning. What was counted for people with restrictions isn't shown
+    any more once the deletion is committed. While Insights is off no job counts, so the stored numbers go."""
+    if not config.enabled(db):
+        _forget_utilization(db)
+    elif not start(db)[1]:
+        jobs.start_over(db, None, ("snapshot",))
+    dispatch.after_commit(db, lambda: cache.bump(CACHE))
 
 
 def start(db: Session, *, origin: str = "system", actor_id: Any = None) -> tuple[InsightsJob, bool]:
@@ -243,9 +261,11 @@ def _read(ctx: Context, name: str, inside: bool) -> Section:
     if partly:
         part = cache.get(_part_key(name, user))
         if part is not None:
-            if part["generation"] != generation():
+            current = part["generation"] == generation()
+            if not current:
                 count_by_job()
-            return section("ready", part["data"])
+            if current or name != "utilization":
+                return section("ready", part["data"])
     else:
         row = snapshots.latest(db, section=name)
         found = row.data[name] if row is not None else None

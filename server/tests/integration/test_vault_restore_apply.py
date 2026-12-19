@@ -57,7 +57,9 @@ def other_builders(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     state: dict[str, Any] = {"hidden": {}, "reapplied": []}
     monkeypatch.setattr(deletions, "hidden_subjects", lambda db: state["hidden"])
-    monkeypatch.setattr(deletions, "reapply", lambda db, *, since: state["reapplied"].append(since) or {})
+    monkeypatch.setattr(
+        deletions, "reapply", lambda db, *, since, replaced: state["reapplied"].append(since) or {}
+    )
     monkeypatch.setattr(budgets, "check_object", lambda db, **kw: None)
     monkeypatch.setattr(budgets, "record_transfer", lambda db, **kw: None)
     return state

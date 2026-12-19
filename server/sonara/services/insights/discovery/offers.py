@@ -12,16 +12,24 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import delete, select, text, tuple_
+from sqlalchemy import delete, func, select, text, tuple_
 from sqlalchemy.orm import Session
 
+from sonara.core.sql import in_values
 from sonara.core.timeutil import utcnow
-from sonara.models import PrivateSession, RecommendationOffer, RecommendationOfferDay, User
+from sonara.models import (
+    Artist,
+    ExternalRecording,
+    PrivateSession,
+    RecommendationOffer,
+    RecommendationOfferDay,
+    User,
+)
 from sonara.models.recommendation_offers import OFFER_OUTCOMES
 from sonara.services.insights import config, merges, preferences
 from sonara.services.insights.discovery import algorithms
@@ -158,24 +166,39 @@ WHERE user_id = :user_id AND month = ANY(:months) AND surface = :surface AND sho
 
 
 def history_deleted(
-    db: Session, user_id: uuid.UUID, *, since: datetime | None = None, before: datetime | None = None
-) -> None:
-    """The person deleted their listening history (from ``since``, or all of it). ``before``: a deletion applied again
-    after a restore spares what happened after it."""
-    offers = delete(RecommendationOffer).where(RecommendationOffer.user_id == user_id)
-    sums = delete(RecommendationOfferDay).where(RecommendationOfferDay.user_id == user_id)
+    db: Session, user_id: uuid.UUID, *, since: datetime | None = None, until: datetime | None = None,
+    before: datetime | None = None, about: Collection[str] | None = None, dry_run: bool = False,
+) -> int:  # fmt: skip
+    """The person deleted their listening history: all of it, what was played from ``since`` to ``until``, or only of some
+    music (``about``: recording keys, and ``a:<artist>``). Goes what was recommended to them then. The sums of a day name no
+    music, so they stay in the last case. ``before``: a deletion applied again after a restore spares what happened after it.
+    Returns how many recommendations it is about; with ``dry_run`` nothing goes."""
+    model, day = RecommendationOffer, RecommendationOfferDay
+    mine, sums = [model.user_id == user_id], [day.user_id == user_id]
     if since is not None:
-        offers = offers.where(RecommendationOffer.last_at >= since)
-        sums = sums.where(RecommendationOfferDay.day >= since.date())
+        mine.append(model.last_at >= since)
+        sums.append(day.day >= since.date())
+    if until is not None:
+        mine.append(model.first_at < until)
+        sums.append(day.day < until.date())
     if before is not None:
-        offers = offers.where(RecommendationOffer.first_at <= before)
-        sums = sums.where(RecommendationOfferDay.day <= before.date())
-    db.execute(offers)
-    db.execute(sums)
+        mine.append(model.first_at <= before)
+        sums.append(day.day <= before.date())
+    if about is not None:
+        mine.append(in_values(model.recording_key, list(about)))
+    if dry_run:
+        return int(db.scalar(select(func.count()).select_from(model).where(*mine)) or 0)
+    if about is None:
+        db.execute(delete(day).where(*sums))
+    return int(getattr(db.execute(delete(model).where(*mine)), "rowcount", 0) or 0)
 
 
 def export(db: Session, user_id: uuid.UUID, *, batch: int = 2000) -> Iterator[list[dict[str, Any]]]:
-    """For ``GET /me/export``, in batches."""
+    """For ``GET /me/export``, in batches. Somebody whose library is limited gets nothing about tracks they can't see."""
+    from sonara.services import restrictions
+
+    user = db.get(User, user_id)
+    limited = user is not None and restrictions.of(user).active
     model = RecommendationOffer
     order = (model.month, model.surface, model.algorithm, model.recording_key)
     last: tuple[Any, ...] | None = None
@@ -186,11 +209,35 @@ def export(db: Session, user_id: uuid.UUID, *, batch: int = 2000) -> Iterator[li
         rows = list(db.scalars(stmt.order_by(*order).limit(batch)))
         if not rows:
             return
-        yield [{"recording": r.recording_key, "surface": r.surface, "algorithm": r.algorithm,
+        names = _names(db, [r.recording_key for r in rows])
+        told = [{"recording": r.recording_key, **names.get(r.recording_key, {}), "surface": r.surface, "algorithm": r.algorithm,
                 "version": r.algorithm_version, "providers": list(r.providers), "lists": list(r.sets), "times": r.times,
                 "first_at": r.first_at.isoformat(), "last_at": r.last_at.isoformat(),
-                "shown_at": r.shown_at.isoformat() if r.shown_at else None} for r in rows]  # fmt: skip
+                "shown_at": r.shown_at.isoformat() if r.shown_at else None}
+                for r in rows if not (limited and r.recording_key[:2] == "t:" and r.recording_key not in names)]  # fmt: skip
+        if told:
+            yield told
         last = tuple(getattr(rows[-1], column.key) for column in order)
+
+
+def _names(db: Session, recordings: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """What these are called: tracks the person may see, recordings from outside, artists."""
+    from sonara.services import privacy
+
+    ids: dict[str, list[uuid.UUID]] = {"t": [], "x": [], "a": []}
+    for key in recordings:
+        if key[:1] in ids:
+            ids[key[:1]].append(uuid.UUID(key[2:]))
+    out: dict[str, dict[str, Any]] = {
+        f"t:{i}": {"title": track.title, "artists": ", ".join(a.name for a in track.display_artists)}
+        for i, track in privacy._tracks(db, set(ids["t"])).items()
+    }
+    outside = select(ExternalRecording.id, ExternalRecording.title, ExternalRecording.artists)
+    for ident, title, artists in db.execute(outside.where(in_values(ExternalRecording.id, ids["x"]))):
+        out[f"x:{ident}"] = {"title": title, "artists": ", ".join(artists or [])}
+    for ident, name in db.execute(select(Artist.id, Artist.name).where(in_values(Artist.id, ids["a"]))):
+        out[f"a:{ident}"] = {"artists": name}
+    return out
 
 
 def export_days(db: Session, user_id: uuid.UUID) -> list[dict[str, Any]]:

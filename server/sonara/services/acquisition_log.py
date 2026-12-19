@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, insert, select, update
@@ -224,9 +224,9 @@ def stats(db: Session, since: datetime, until: datetime, *, group_by: Sequence[s
 
 
 def recorded_since(db: Session) -> date | None:
-    """The day the log began: earlier rows were put together from what was left (None: nothing recorded yet)."""
+    """The day (UTC) the log began: earlier rows were put together from what was left (None: nothing recorded yet)."""
     at = db.scalar(select(func.min(AcquisitionLog.at)).where(AcquisitionLog.basis == "recorded"))
-    return at.date() if at is not None else None
+    return at.astimezone(UTC).date() if at is not None else None
 
 
 __all__ = ["ORIGINS", "export", "module_delivered", "module_imported", "move_track", "origin_kind", "purge", "quality_of",

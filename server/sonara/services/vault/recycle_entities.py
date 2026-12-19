@@ -1,6 +1,6 @@
 """The recycle bin's entity types kept as rowgraph snapshots (owner: recycle builder, decisions §12): playlists,
 playlist folders, collections, collection and quality profiles, Flow workflows, tags, genres, followed artists,
-source subscriptions and Blends. Recordings, albums, artists and audio files are soft-deleted instead (``recycle.py``).
+source subscriptions, Blends, and Insights' dashboards and reports. Recordings, albums, artists and audio files are soft-deleted instead (``recycle.py``).
 
 Each :class:`EntitySpec` says what the snapshot holds (the root table and the tables left out), whose entry it is
 (the owner; null for things everyone shares), what the detail shows about its original relationships, how the owning
@@ -26,6 +26,8 @@ from sonara.models import (
     FlowWorkflow,
     FollowedArtist,
     Genre,
+    InsightsDashboard,
+    InsightsReport,
     Playlist,
     PlaylistFolder,
     QualityProfile,
@@ -371,6 +373,39 @@ def _blend_delete(db: Session, actor: User, entity_id: uuid.UUID) -> None:
     service.delete(db, blend, actor=actor)
 
 
+# --- Insights' dashboards and reports (Phase 43) ------------------------------------------------------------------
+
+
+def _insights_owner(row: InsightsDashboard | InsightsReport) -> uuid.UUID | None:
+    return row.user_id
+
+
+def _insights_relationships(db: Session, row: InsightsDashboard | InsightsReport) -> dict[str, Any]:
+    from sonara.services.insights import vault as insights_vault
+
+    return insights_vault.relationships(db, row)
+
+
+def _insights_before(db: Session, entry: VaultRecycleBin, snapshot: rowgraph.Snapshot) -> None:
+    from sonara.services.insights import vault as insights_vault
+
+    insights_vault.before_bin_restore(db, entry, snapshot)
+
+
+def _insights_after(db: Session, entry: VaultRecycleBin, row: Any, actor: User | None) -> None:
+    from sonara.services.insights import vault as insights_vault
+
+    insights_vault.after_bin_restore(db, entry, row, actor)
+
+
+def _insights_delete(db: Session, actor: User, entity_id: uuid.UUID, *, report: bool) -> None:
+    from sonara.services.insights import dashboards, reports
+    from sonara.services.insights.query.context import Context
+
+    _need(actor, "insights.use")
+    (reports if report else dashboards).delete(Context(db, actor), entity_id)
+
+
 # As ``services/blend/vault.SKIP`` and ``COUNTED`` (a unit test compares them; importing Blend here would go in circles).
 _BLEND_SKIP = ("blend_jobs", "blend_invitations", "blend_guests")
 _BLEND_COUNTED = (
@@ -412,6 +447,14 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("blend", Blend, "Blend", skip_tables=_BLEND_SKIP, counted=_BLEND_COUNTED, owner=_blend_owner,
                    relationships=_blend_relationships, before_restore=_blend_before, after_restore=_blend_after,
                    delete=_blend_delete),
+        EntitySpec("insights_dashboard", InsightsDashboard, "dashboard", copyable=True, owner=_insights_owner,
+                   relationships=_insights_relationships, before_restore=_insights_before,
+                   after_restore=_insights_after,
+                   delete=lambda db, actor, i: _insights_delete(db, actor, i, report=False)),
+        EntitySpec("insights_report", InsightsReport, "report", copyable=True, owner=_insights_owner,
+                   relationships=_insights_relationships, before_restore=_insights_before,
+                   after_restore=_insights_after,
+                   delete=lambda db, actor, i: _insights_delete(db, actor, i, report=True)),
     )
 }  # fmt: skip
 

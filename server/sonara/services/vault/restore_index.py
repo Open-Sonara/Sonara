@@ -16,7 +16,7 @@ Catalog records the index understands (other keys are kept in ``data`` and shown
 * albums: ``artist_id`` (or ``album_artist_id``).
 
 Kinds (``k`` aliases in :data:`KIND_ALIASES`): artists, albums, tracks, playlists, folders, collections, workflows,
-blends, profiles, settings, users; a ``counts`` record goes to ``meta``.
+blends, dashboards, reports, profiles, settings, users; a ``counts`` record goes to ``meta``.
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ from sonara.services.vault import jobs, paths, restore_points
 
 logger = logging.getLogger("sonara.vault.restore")
 
-INDEX_VERSION = 2  # 2: Blends (Phase 42)
+INDEX_VERSION = 3  # 2: Blends (Phase 42); 3: Insights' dashboards and reports (Phase 43)
 BATCH = 1000
-KINDS = ("artists", "albums", "tracks", "playlists", "folders", "collections", "workflows", "blends", "profiles",
-         "settings", "users")  # fmt: skip
-PERSONAL_KINDS = ("playlists", "folders", "collections", "workflows", "blends")
+KINDS = ("artists", "albums", "tracks", "playlists", "folders", "collections", "workflows", "blends", "dashboards",
+         "reports", "profiles", "settings", "users")  # fmt: skip
+PERSONAL_KINDS = ("playlists", "folders", "collections", "workflows", "blends", "dashboards", "reports")
 LIBRARY_KINDS = ("artists", "albums", "tracks")
 KIND_ALIASES = {
     "artist": "artists", "artists": "artists",
@@ -54,6 +54,8 @@ KIND_ALIASES = {
     "collection": "collections", "collections": "collections",
     "flow_workflow": "workflows", "workflow": "workflows", "workflows": "workflows",
     "blend": "blends", "blends": "blends",
+    "insights_dashboard": "dashboards", "dashboards": "dashboards",
+    "insights_report": "reports", "reports": "reports",
     "quality_profile": "profiles", "collection_profile": "profiles", "monitoring_profile": "profiles",
     "profile": "profiles", "profiles": "profiles",
     "settings": "settings", "settings_group": "settings", "setting": "settings",
@@ -62,7 +64,8 @@ KIND_ALIASES = {
 # the entity type a kind's records are restored and hidden as (deletion records, recycle bin)
 ENTITY_TYPES = {"artists": "artist", "albums": "album", "tracks": "track", "playlists": "playlist",
                 "folders": "playlist_folder", "collections": "collection", "workflows": "flow_workflow",
-                "blends": "blend", "settings": "settings", "users": "user"}  # fmt: skip
+                "blends": "blend", "dashboards": "insights_dashboard", "reports": "insights_report",
+                "settings": "settings", "users": "user"}  # fmt: skip
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

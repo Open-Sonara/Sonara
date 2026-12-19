@@ -39,6 +39,13 @@ JOIN listening_events le ON le.user_id = :user_id AND le.track_id = f.track_id A
 WHERE {counting.PLAY_SQL}{{sources}}
 ORDER BY le.track_id, le.origin NULLS FIRST, le.id
 """)  # noqa: S608 - fixed SQL, values are bound (``sources``: the fragment of the person's imported-history choice)
+# Of plays that aren't kept one by one (``timemachine/sealing.py``) only whether it was in Sonara is known
+_SUMMARIZED = text("""
+SELECT f.track_id, bool_or(m.source_key = 'native') AS native
+FROM unnest(CAST(:tracks AS uuid[]), CAST(:starts AS timestamptz[])) AS f(track_id, at)
+JOIN timemachine_months m ON m.user_id = :user_id AND m.track_id = f.track_id AND m.first_at = f.at AND m.sealed
+WHERE m.plays > 0{sources} GROUP BY f.track_id
+""")
 
 
 @dataclass(slots=True)
@@ -176,9 +183,14 @@ def _sources(
         return {}
     fragment, params = sc.sources.raw_sql()
     stmt = text(str(_SOURCES).replace("{sources}", fragment))
-    found = db.execute(stmt, {"user_id": sc.user_id, "tracks": [t for t, _ in wanted], "starts": [a for _, a in wanted],
-                              **params})  # fmt: skip
-    return {r.track_id: (r.source_kind, r.source_ref, bool(r.native)) for r in found}
+    asked = {"user_id": sc.user_id, "tracks": [t for t, _ in wanted], "starts": [a for _, a in wanted]}
+    said: dict[uuid.UUID, tuple[str | None, str | None, bool]] = {}
+    if sc.sealed_before is not None:
+        fragment, more = sc.sources.rollup_sql("m.source_key")
+        stmt_ = text(str(_SUMMARIZED).replace("{sources}", fragment))
+        said = {r.track_id: (None, None, bool(r.native)) for r in db.execute(stmt_, {**asked, **more})}
+    found = db.execute(stmt, {**asked, **params})
+    return said | {r.track_id: (r.source_kind, r.source_ref, bool(r.native)) for r in found}
 
 
 def _albums(db: Session, tracks: Sequence[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:

@@ -37,6 +37,7 @@ UPGRADES = ("asset_replaced", "asset_attached")
 MAX_ROWS = 5000
 NO_DELIVERED = "Sonara records the quality it delivered for each play from version 1.8.0 on; plays in this period " \
                "were before that, so there's nothing to show."  # fmt: skip
+SUMMARIZED = "The plays of this period were summarized: which file each one delivered isn't known any more."
 NO_PERMISSION = "Library quality insights need the quality.use permission."
 
 
@@ -108,7 +109,7 @@ def _library(db: Session, start: datetime | None, end: datetime) -> list[dict[st
 def _listening(db: Session, user: User, start: datetime | None, end: datetime) -> tuple[dict[str, Any] | None,
                                                                                          dict[str, Any]]:  # fmt: skip
     """(the listening card or None, the listening part's availability)."""
-    from sonara.models import ListeningEvent
+    from sonara.models import ListeningEvent, TimeMachineState
     from sonara.services.imported_history import native_only
 
     window = (
@@ -122,7 +123,15 @@ def _listening(db: Session, user: User, start: datetime | None, end: datetime) -
                       .where(*window, ListeningEvent.delivered.isnot(None)).limit(50_000)).all()  # fmt: skip
     covered = [d for d, _ in rows if isinstance(d, dict)]
     if not covered:
-        return None, {"available": False, "reason": NO_DELIVERED if total else "No plays in this period.",
+        reason = NO_DELIVERED if total else "No plays in this period."
+        state = db.get(TimeMachineState, user.id)
+        if (
+            state is not None
+            and state.sealed_before is not None
+            and (start is None or start.date() < state.sealed_before)
+        ):
+            reason = SUMMARIZED
+        return None, {"available": False, "reason": reason,
                       "covered_plays": 0, "total_plays": total, "since": None}  # fmt: skip
     since = min(at for _, at in rows)
     n = len(covered)
