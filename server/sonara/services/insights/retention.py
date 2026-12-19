@@ -10,7 +10,7 @@ What each limit is about, and who carries it out:
 ``transfers``           whose traffic it was; the server's totals per day stay          here (``storage/metering.py``)
 ``report_runs``         finished reports, the newest of each and kept ones stay         ``report_runs.py``, hourly
 ``exports``             files people made                                                ``exports.py``, hourly
-``offers``              recommendations shown                                           ``discovery/offers.py``
+``offers``              recommendations shown                                           ``discovery/retention.py``
 ``metrics``             the server's measurements                                       ``tasks_metrics.py``, daily
 ``acquisition``         steps of downloads                                              ``tasks_metrics.py``, daily
 ======================  ==============================================================  ==========================
@@ -41,7 +41,7 @@ from sonara.db.base import Base
 from sonara.models import TimeMachineState, User
 from sonara.services.insights import config, jobs, tick
 from sonara.services.settings import InsightsRetention
-from sonara.services.timemachine import aggregates, sealing
+from sonara.services.timemachine import aggregates, history, sealing
 from sonara.services.timemachine.counting import LOCAL_DAY_SQL
 
 __all__ = ["JOB_KEY", "PERMISSION", "RULES", "Found", "Rule", "mine", "preview", "start"]
@@ -73,6 +73,7 @@ RULES: dict[str, Rule] = {rule.key: rule for rule in (
           "how often one playlist or Blend was played",
           "counting again with other rules for what a play is",
           "deleting plays by device, app or session",
+          "what became of one recommendation (the sums per day stay)",
           "undoing the import they came with, and taking them along to another Sonara server"),
          "Plays, listening time, skips and first plays per day, song, artist and album stay, and so do the hours, devices "
          "and lists per day. Every number stays what it is."),
@@ -313,14 +314,18 @@ def _clear_details(ctx: jobs.JobContext, user: User, before: date, done: _Done) 
 
 
 def _summarize(ctx: jobs.JobContext, user: User, before: date, done: _Done) -> None:
-    """Month after month, each in a transaction of its own (``sealing.seal``)."""
+    """Month after month, each in a transaction of its own (``sealing.seal``). What became of a recommendation is read from the
+    plays that followed it, so those of the month are added up first (``insights.retention.offers`` may keep them longer)."""
     from sonara.services.insights import integrity
+    from sonara.services.insights.discovery import retention as offers
 
     db = ctx.db
     for _ in range(MONTHS_PER_PERSON):
         month = sealing.first_open_month(db, user.id, before)
         if month is None:
             break
+        while offers.sum_up(db, user, _edge(history.month_end(month))):
+            ctx.checkpoint(counts=dict(done.counts))
         result = sealing.seal(db, user, month)
         if result.status == "waiting":
             aggregates.queue_once(db, user.id)  # counted first; tomorrow's run goes on

@@ -532,7 +532,22 @@ class _Finder:
                 ids.append(stored)
         if ids:
             signals.send(self.db, self.blend, "discovery_created", discovery_ids=tuple(ids))
+            self._remember(ids)
         return ids
+
+    def _remember(self, ids: list[uuid.UUID]) -> None:
+        """What the Blend recommends to each of its people, for their own Insights (Phase 43; never fails)."""
+        from sonara.services.insights.discovery import offers
+
+        found = self.db.scalars(
+            select(BlendDiscovery.recording_key).where(in_values(BlendDiscovery.id, ids))
+        ).all()
+        songs = [k for k in found if k[:2] in ("t:", "x:")]
+        people = self.db.scalars(select(User).join(BlendMember, BlendMember.user_id == User.id).where(
+            BlendMember.blend_id == self.blend.id, BlendMember.status == "active"))  # fmt: skip
+        for person in people.all():
+            offers.record(self.db, person, "blend", [offers.Offer(k, "blend_discovery", f"blend:{self.blend.id}")
+                                                     for k in songs])  # fmt: skip
 
 
 def _spoken(state: voting.VoteState | None) -> bool:

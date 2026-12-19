@@ -63,9 +63,11 @@ def _limits(db: Session, **days: int | None) -> None:
 def _run(db: Session, dispatched: Queue) -> dict[str, Any]:
     job, _ = retention.start(db)
     db.commit()
-    assert h.run_jobs_inline(dispatched)[0] == "completed"
+    h.run_jobs_inline(dispatched)  # new plays may also have started other jobs, such as the achievements
     db.expire_all()
-    return dict(db.get_one(InsightsJob, job.id).result or {})
+    ended = db.get_one(InsightsJob, job.id)
+    assert ended.status == "completed", ended.error
+    return dict(ended.result or {})
 
 
 def _found(db: Session, key: str, **days: int | None) -> retention.Found:
@@ -115,7 +117,7 @@ def test_old_plays_are_summarized(db: Session, ana: User, dispatched: Queue) -> 
     _limits(db, raw_plays=500)
     assert retention._daily(db, utcnow()) == 1
     db.commit()
-    assert h.run_jobs_inline(dispatched)[0] == "completed"
+    assert set(h.run_jobs_inline(dispatched)) == {"completed"}
     db.expire_all()
     assert db.scalar(select(func.count(ListeningEvent.id))) == 2
     assert _total(db, ana) == before
@@ -255,6 +257,6 @@ def test_the_routes(client: TestClient, app: Any, db: Session, dispatched: Queue
     assert config.settings(db).retention.raw_plays is None  # looking saves nothing
     started = admin.post(f"{url}/run")
     assert started.status_code == 202 and started.json()["job"]["kind"] == "cleanup"
-    assert h.run_jobs_inline(dispatched) == ["completed"]
+    assert set(h.run_jobs_inline(dispatched)) == {"completed"}
     assert admin.get(f"{url}/preview").json()["last_run"]["status"] == "completed"
     assert db.scalar(select(func.count(ListeningEvent.id))) == 3

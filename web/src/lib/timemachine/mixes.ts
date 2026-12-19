@@ -23,7 +23,10 @@ export type Strategy =
   | "deep_cuts"
   | "artist_journey"
   | "custom"
-  | "on_this_day";
+  | "on_this_day"
+  | "top_artists"
+  | "forgotten_albums"
+  | "past_genres";
 
 export const STRATEGIES: { value: Strategy; label: string; description: string }[] = [
   { value: "most_played", label: "Most played", description: "The recordings you played most often in the period." },
@@ -34,6 +37,9 @@ export const STRATEGIES: { value: Strategy; label: string; description: string }
   { value: "representative", label: "Representative", description: "A varied sample of what you played, weighted by plays." },
   { value: "chronological", label: "In the order played", description: "Your plays replayed in the order they happened." },
   { value: "deep_cuts", label: "Deep cuts", description: "Less played recordings by artists you played a lot then." },
+  { value: "top_artists", label: "Most played artists", description: "What you played most by the 20 artists you played most then, taking turns." },
+  { value: "forgotten_albums", label: "Forgotten albums", description: "Albums you played a lot then, and nothing of them for a long time, in the albums’ order." },
+  { value: "past_genres", label: "Genres you used to play", description: "What you played of genres you listened to often then and rarely in the last 12 months." },
   { value: "artist_journey", label: "Artist journey", description: "One artist’s place in your listening history." },
   { value: "custom", label: "Custom", description: "Every recording you played in the period, sorted the way you choose." },
   { value: "on_this_day", label: "On This Day", description: "What you played on one date in earlier years." },

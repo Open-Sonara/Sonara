@@ -58,10 +58,11 @@ from sonara.services.insights import (
 )
 from sonara.services.insights import config as settings
 from sonara.services.insights.export_files import MEDIA_TYPES, Made, Page, Part
-from sonara.services.insights.query import datasets, engine
+from sonara.services.insights.query import datasets, engine, periods
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.schema import CompareRequest, InsightsQuery, Period
 from sonara.services.insights.scope import as_person, restriction_signature
+from sonara.services.timemachine import history
 
 __all__ = ["KINDS", "Ask", "Chart", "ModuleFormat", "active", "content", "create", "delete", "download", "folder", "formats",
            "get", "listing", "of_run", "out"]  # fmt: skip
@@ -102,7 +103,8 @@ class ModuleFormat(widgets.Strict):
 
 class Ask(widgets.Strict):
     """What file somebody wants. ``kind`` decides what else it takes: ``history`` a ``period`` (default: everything), ``query``
-    a ``query``, ``report`` a ``run_id`` or a ``dashboard_id`` (``widget``: only this one), ``comparison`` a ``compare``."""
+    a ``query``, ``report`` a ``run_id`` or a ``dashboard_id`` (``widget``: only this one), ``comparison`` a ``compare``, ``taste`` a ``period`` (default: the last
+    year, as on its page)."""
 
     kind: Literal["history", "query", "report", "comparison", "taste"]
     format: Literal["csv", "json", "jsonl", "png", "svg", "pdf", "module"]
@@ -153,7 +155,7 @@ class _Plan:
 _NEEDS: dict[str, tuple[str, ...]] = {"query": ("query",), "comparison": ("compare",)}
 _TAKES: dict[str, set[str]] = {
     "history": {"period"}, "query": {"query", "chart", "module"}, "report": {"run_id", "dashboard_id", "widget", "chart"},
-    "comparison": {"compare"}, "taste": set(),
+    "comparison": {"compare"}, "taste": {"period"},
 }  # fmt: skip
 _PARTS = ("period", "query", "run_id", "dashboard_id", "widget", "compare", "chart", "module")
 
@@ -256,6 +258,9 @@ def _plan_taste(ctx: Context, ask: Ask) -> _Plan:
     jobs.load_modules()
     if "taste" not in _contents:
         raise Conflict("There is no taste profile on this server yet.")
+    if ask.period is not None:
+        with as_person(ctx.db, ctx.user):
+            engine.span_for(ctx, None, ask.period)  # says what is wrong with it
     return _Plan("taste", "Taste profile", [])
 
 
@@ -399,23 +404,32 @@ def _compared(found: dict[str, Any], title: str) -> Page:
     says is in JSON files only."""
     sections = []
     for item in found["sections"]:
-        name, status = item["title"], item["status"]
-        if status == "ready":
-            parts = [Part(title=called, result=answer) for called, answer in _answers_in(item["data"], name)]
-            if (rest := _without_answers(item["data"])) is not None:
-                parts.append(Part(title=name, type="text", data=rest))
-        else:
-            parts = [
-                Part(title=name, type="text", error=item.get("message") or _STATUS.get(status, NOT_MADE))
-            ]
-        sections.append((name, parts))
+        parts = _said(item, item["title"])
+        for other, said in zip(found["more"], item["more"], strict=True):
+            parts += _said(said, f"{item['title']}, against {export_files.days_of(other['period'])}")
+        sections.append((item["title"], parts))
     more = {
         "to": found["to"],
+        "more": found["more"],
         "same_part": found["same_part"],
         "calculation_version": found["calculation_version"],
     }
-    return Page(title, "comparison", sections, period=found["period"], lines=[f"Compared with {export_files.days_of(found['to'])}"],
-                as_of=found["computed_at"], data=more)  # fmt: skip
+    against = [found["to"], *(other["period"] for other in found["more"])]
+    return Page(title, "comparison", sections, period=found["period"],
+                lines=[f"Compared with {export_files.days_of(period)}" for period in against], as_of=found["computed_at"],
+                data=more)  # fmt: skip
+
+
+def _said(item: dict[str, Any], name: str) -> list[Part]:
+    """What a section said about one pair of periods."""
+    if item["status"] != "ready":
+        return [
+            Part(title=name, type="text", error=item.get("message") or _STATUS.get(item["status"], NOT_MADE))
+        ]
+    parts = [Part(title=called, result=answer) for called, answer in _answers_in(item["data"], name)]
+    if (rest := _without_answers(item["data"])) is not None:
+        parts.append(Part(title=name, type="text", data=rest))
+    return parts
 
 
 def _is_answer(value: Any) -> bool:
@@ -584,11 +598,17 @@ def _write_history(
                 job.checkpoint(percent=round(percent, 1), bytes=file.tell(), rows=writer.rows, through=last.isoformat(),
                                since=span.first.isoformat())  # fmt: skip
         file.write(writer.tail().encode())
+    notes = []
+    if (summarized := history.summarized_until(ctx.db, scope, span.first)) is not None and parts:
+        through = periods.bucket_label("day", min(summarized, span.last).isoformat())
+        notes.append(
+            f"Plays up to {through} were summarized, so they aren't in this file one by one. “Download my data” has their sums."
+        )
     if scope.sources.everything:
-        return []
+        return notes
     if not imported_history.get(ctx.db, ctx.user).includes("statistics"):
-        return ["Imported plays aren't in this file: you keep them out of Statistics and Insights."]
-    return ["The imports you keep out of Statistics and Insights aren't in this file."]
+        return [*notes, "Imported plays aren't in this file: you keep them out of Statistics and Insights."]
+    return [*notes, "The imports you keep out of Statistics and Insights aren't in this file."]
 
 
 def _by_module(

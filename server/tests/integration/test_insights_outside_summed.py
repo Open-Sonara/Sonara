@@ -3,6 +3,7 @@ hidden ones can't be told apart from the others any more, so more is left out th
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, time, timedelta
 
 import pytest
@@ -11,10 +12,14 @@ from sqlalchemy.orm import Session
 
 from sonara.models import ListeningEvent, User
 from sonara.services import statistics
-from sonara.services.insights import outside, scope
+from sonara.services.insights import card_content, links, outside, scope, shared_pages
+from sonara.services.insights.links import Wanted
+from sonara.services.insights.query import datasets
 from sonara.services.timemachine import sealing
 from tests.insights_helpers import Listen, listen, private_session, rebuild_now
-from tests.insights_sharing_helpers import NOW, at, world
+from tests.insights_sharing_helpers import NOW, World, allow, at, world
+from tests.integration.test_insights_links import _numbers, a_board, a_card
+from tests.integration.test_insights_links import plays as counted
 from tests.integration.test_insights_outside import TZ, seen
 
 pytestmark = pytest.mark.integration
@@ -92,3 +97,51 @@ def test_a_month_with_nothing_but_a_hidden_playlist(db: Session) -> None:
            Listen(w.lib["Gamma 1"], at(3, 5)))  # fmt: skip
     _sum_up(db, w.ana)
     assert [t[0] for t in seen(db, w.ana)["tracks"]] == ["Alpha 1", "Gamma 1"]
+
+
+def _both_summed(db: Session) -> World:
+    """Ana's and the twin's January and February are sums, and of both the same days are left out."""
+    w = world(db)
+    for day in UNSURE:
+        start = datetime.combine(day, time.min, TZ)
+        private_session(db, w.twin, start, start + timedelta(hours=23, minutes=59))
+    for user in (w.ana, w.twin):
+        _sum_up(db, user)
+    return w
+
+
+def test_every_number_of_every_dataset(db: Session) -> None:
+    """As ``test_insights_links.py`` asks them, with summarized months, over all of it and in the middle of one: nothing
+    of a private session comes back into a number, a group or a coverage."""
+    w = _both_summed(db)
+    asked = 0
+    for key in sorted(outside.DATASETS):
+        ds = datasets.get(key)
+        assert ds is not None
+        numbers = [m.key for m in ds.metrics if m.key in shared_pages.NUMBERS]
+        groups = [d.key for d in ds.dimensions if d.key in shared_pages.GROUPINGS]
+        for by in ((), *((g,) for g in groups)):
+            for metric in numbers:
+                for first in ("2026-01-01", "2026-02-10"):
+                    query = {"dataset": key, "metrics": [metric], "dimensions": list(by), "limit": 100,
+                             "period": {"from": first, "to": "2026-03-18"}}  # fmt: skip
+                    theirs, twins = (_numbers(db, user, query) for user in (w.ana, w.twin))
+                    assert theirs == twins, (key, by, metric, first)
+                    asked += theirs is not None
+    assert asked >= 60
+
+
+def test_every_card_and_a_report(db: Session) -> None:
+    w = _both_summed(db)
+    allow(db)
+    shown: dict[str, list[str]] = {}
+    for user in (w.ana, w.twin):
+        board = a_board(
+            db, user, {"type": "stat", **counted()}, {"type": "bar", **counted("month")}, {"type": "line", **counted("day")},
+            {"type": "bar", **counted("weekday")},
+        )  # fmt: skip
+        kinds = [k for k in card_content.KINDS if k not in ("blend", "achievement")]
+        for wanted in (*(a_card(k) for k in kinds), Wanted("report", dashboard_id=board)):
+            page = links.preview(db, user, wanted, now=NOW)["page"]
+            shown.setdefault(user.username, []).append(json.dumps(page, sort_keys=True))
+    assert shown["ana"] == shown["twin"] and "Secret" not in "".join(shown["ana"])

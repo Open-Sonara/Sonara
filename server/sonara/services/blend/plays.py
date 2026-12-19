@@ -29,7 +29,18 @@ from sonara.services.blend import config, taste
 from sonara.services.blend.appearances import Shown, Span, merged, shown
 from sonara.services.blend.taste.document import YEAR_DAYS
 
-__all__ = ["BlendPlay", "Month", "Reader", "for_blend", "months", "of_member", "readers", "since"]
+__all__ = [
+    "BlendPlay",
+    "Month",
+    "MonthPlay",
+    "Reader",
+    "by_month",
+    "for_blend",
+    "months",
+    "of_member",
+    "readers",
+    "since",
+]
 
 FOREVER = datetime(9999, 1, 1, tzinfo=UTC)
 
@@ -53,6 +64,16 @@ class Month:
     key: str
     plays: int
     listened_ms: int
+
+
+@dataclass(frozen=True)
+class MonthPlay:
+    """Plays of one library track by one participant in one month."""
+
+    month: str
+    member_id: uuid.UUID
+    key: str
+    plays: int
 
 
 @dataclass(frozen=True)
@@ -189,3 +210,14 @@ def months(db: Session, blend: Blend, start: datetime, end: datetime) -> list[Mo
     column = "to_char(e.started_at AT TIME ZONE :zone, 'YYYY-MM')"
     rows = db.execute(text(_PLAYS.format(columns=column, group="1")), {**params, "zone": blend.timezone})
     return [Month(r[0], int(r[1]), int(r[2])) for r in rows]
+
+
+def by_month(db: Session, blend: Blend, start: datetime, end: datetime, *switches: str) -> list[MonthPlay]:
+    """:func:`for_blend` per month of the Blend's time zone, of the people who also allow ``switches``: only rows with a
+    counted play, the earliest first."""
+    params = _params(db, blend, readers(db, blend, *switches), start, end)
+    if params is None:
+        return []
+    columns = "to_char(e.started_at AT TIME ZONE :zone, 'YYYY-MM'), e.member_id, e.track_id"
+    rows = db.execute(text(_PLAYS.format(columns=columns, group="1, 2, 3")), {**params, "zone": blend.timezone})  # fmt: skip
+    return [MonthPlay(r[0], r[1], f"t:{r[2]}", int(r[3])) for r in rows if r[3]]

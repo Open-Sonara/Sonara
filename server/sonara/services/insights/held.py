@@ -206,6 +206,8 @@ TABLES: dict[str, Held] = {h.table: h for h in (
     _h("blend_artwork_designs", THEIRS, "blend_designs.designs"),
     _h("blend_jobs", ENDED, None, without=WORK),
     # --- Insights ---
+    _h("recommendation_offers", GOES, "recommendations", analytics=GOES),
+    _h("recommendation_offer_days", GOES, "recommendation_days", analytics=GOES),
     _h("insights_dashboards", THEIRS, "insights.dashboards", analytics="ticked"),
     _h("insights_reports", THEIRS, "insights.reports", analytics="ticked"),
     _h("insights_filters", THEIRS, "insights.filters", analytics="ticked"),
@@ -268,6 +270,8 @@ SECTIONS: dict[str, str] = {
     "listening_history": "Every single play: when, how long, how it ended, on which device and where it was started from. "
                          "Imported plays say so. Plays of summarized months are in summarized_listening instead.",
     "preference_changes": "When you liked, rated, hid something or changed a playlist.",
+    "recommendations": "What Sonara recommended to you, where, and whether it was on a screen.",
+    "recommendation_days": "What became of older recommendations, as sums per day.",
     "summarized_listening": "Months whose single plays were summarized: per song and month, per day, per hour, and the sessions. "
                             "Empty when nothing was.",
     "imported_play_counts": "Play counts from other apps that came without single plays.",

@@ -56,6 +56,7 @@ __all__ = [
     "Cursor",
     "about_listener",
     "contributions",
+    "found_by",
     "found_through",
     "job_key",
     "listing",
@@ -669,6 +670,21 @@ def successes(
         )  # fmt: skip
     resolved = items.resolve(db, viewer, blend, entries, people=people)
     return {"items": [{**i.out(), **i.data} for i in resolved.items], "hidden": resolved.hidden}
+
+
+def found_by(db: Session, blend: Blend, start: date, end: date) -> list[BlendInfluence]:
+    """What people found in the Blend between these days: their first plays of something that came from somebody else, and
+    the likes of such things whenever they were given. Only rows everyone in them allows now; for numbers about the group
+    (``group_statistics``), so nobody is named and no row may be shown."""
+    listeners = [m.id for m in taste.allowing(db, blend, "statistics", *KINDS["first_play"])]
+    introducers = list(_introducers(db, blend, INTRODUCER["first_play"]))
+    if not listeners or not introducers:
+        return []
+    r = BlendInfluence
+    rows = db.scalars(select(r).where(r.blend_id == blend.id, r.listener_id.in_(listeners),
+                                      r.introducer_ids.overlap(introducers), r.certainty == "confirmed",
+                                      r.kind.in_(("first_play", "liked", "personal_favorite"))))  # fmt: skip
+    return [row for row in rows if row.kind != "first_play" or start <= row.occurred_on <= end]
 
 
 def forget_listener(db: Session, blend_id: uuid.UUID, member_id: uuid.UUID, *kinds: str) -> None:

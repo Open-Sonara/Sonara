@@ -22,6 +22,7 @@ from sonara.models import (
     DiscoveryCandidate,
     DiscoveryFeedback,
     RecommendationHide,
+    RecommendationOffer,
     WishlistItem,
 )
 from sonara.providers.catalog.base import ExternalTrack
@@ -98,6 +99,13 @@ def test_the_library_has_music_nobody_here_knows(
     assert like.sources["seed"]["label"] == rock.artists[0].name
     assert len(like.sources["members"]) == 2 and 0 < like.score <= 1
     assert not any(isinstance(v, float) for v in like.sources.values())
+    # Phase 43: each person's own Insights remember what the Blend offered them
+    offered = db.scalars(select(RecommendationOffer)).all()
+    assert {(o.surface, o.algorithm, tuple(o.sets)) for o in offered} == {
+        ("blend", "blend_discovery", (f"blend:{blend.id}",))
+    }
+    for person in (duo["ana"], duo["ben"]):
+        assert {o.recording_key for o in offered if o.user_id == person.id} == {r.recording_key for r in rows}
     look(db, blend, dispatched)  # again: nothing twice
     keys = [r.recording_key for r in found(db, blend)]
     assert len(keys) == len(set(keys))

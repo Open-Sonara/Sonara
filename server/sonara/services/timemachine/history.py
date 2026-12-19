@@ -1605,6 +1605,19 @@ def summarized(
     return out
 
 
+def summarized_until(db: Session, sc: HistoryScope, first: date) -> date | None:
+    """The last day from ``first`` on with plays that aren't kept one by one (None: there are none)."""
+    bounds = _sealed_bounds(db, sc) if sc.sealed_before is not None and first < sc.sealed_before else None
+    return bounds[1] if bounds is not None and bounds[1] >= first else None
+
+
+def summarized_day(db: Session, sc: HistoryScope, day: date, keys: Sequence[str]) -> list[_RawGroup]:
+    """What these recordings were played on a day of plays that aren't kept one by one, per source. ``first_at`` and
+    ``last_at`` are moments when they are the recording's first and last play of the month, else the day's start."""
+    found = _sealed_grouped(db, sc, [(day, day)], detail=True, only=Only(keys=tuple(keys)))
+    return [g for g in found if g.counts["plays"] > 0]
+
+
 def played_before(db: Session, sc: HistoryScope, wanted: Sequence[str], day: date) -> set[str]:
     """The keys of ``wanted`` with a counted play on a local day before ``day`` (sources and exclusions applied).
     Cheaper than :func:`recording_totals` for many keys (one index probe per key in the recording rollups; raw reads
@@ -1840,6 +1853,13 @@ def events(db: Session, sc: HistoryScope, start_dt: datetime, end_dt: datetime, 
     return _events(
         db, sc, " AND le.started_at >= :lo AND le.started_at < :hi", {"lo": start_dt, "hi": end_dt}, only
     )
+
+
+def events_named(db: Session, sc: HistoryScope, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, EventRow]:
+    """These plays and starts of the person, as far as the scope has them."""
+    if not ids:
+        return {}
+    return {e.id: e for e in _events(db, sc, " AND le.id = ANY(CAST(:ids AS uuid[]))", {"ids": list(ids)})}
 
 
 def day_events(db: Session, sc: HistoryScope, first: date, last: date, *,

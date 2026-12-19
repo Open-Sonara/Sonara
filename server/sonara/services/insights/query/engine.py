@@ -53,6 +53,7 @@ __all__ = [
     "run",
     "span_for",
     "too_heavy",
+    "within",
 ]
 
 MAX_COST = 1_500_000  # rows a request may read (about); more becomes a job
@@ -387,6 +388,17 @@ def answer(ctx: Context, query: InsightsQuery, *, fresh: bool = False) -> dict[s
     return result
 
 
+def within(prepared: Prepared) -> dict[str, Any]:
+    """The answer to one question of a page that is being counted: inside the page's :func:`read_only`, and not cached on
+    its own, because the page is."""
+    from sonara.services.insights.query.result import Answer
+
+    if not prepared.ctx.background and _cost(prepared) > MAX_COST:
+        raise too_heavy("size")
+    prepared.ctx.start_clock()
+    return Answer(prepared).build()
+
+
 def items(ctx: Context, request: ItemsRequest) -> dict[str, Any]:
     """The recordings behind a filter, a page at a time (never cached)."""
     db, user = ctx.db, ctx.user
@@ -417,7 +429,7 @@ def items(ctx: Context, request: ItemsRequest) -> dict[str, Any]:
                       "image": name.image if name else None, "values": dict(i.values)})  # fmt: skip
     after = request.offset + request.limit
     more = len(found.items) >= request.limit if found.total is None else found.total > after
-    return {"items": shown, "total": found.total, "hidden": found.hidden, "period": span.out(),
+    return {"items": shown, "total": found.total, "hidden": found.hidden, "summarized": found.summarized, "period": span.out(),
             "next_offset": after if more and found.items else None}  # fmt: skip
 
 

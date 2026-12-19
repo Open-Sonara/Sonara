@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
+from datetime import date
 from itertools import product
 from math import prod
 from typing import Any
@@ -22,7 +23,7 @@ from typing import Any
 from sonara.core.timeutil import utc_iso
 from sonara.services.insights import registry
 from sonara.services.insights.query import filters, periods, refs
-from sonara.services.insights.query.datasets import Dimension, Label, Metric, Plan, Row, Table, Value
+from sonara.services.insights.query.datasets import Dimension, Gap, Label, Metric, Plan, Row, Table, Value
 from sonara.services.insights.query.engine import Prepared, before_history
 from sonara.services.insights.query.periods import Span
 
@@ -103,7 +104,8 @@ class Answer:
         if self.hidden:
             self.warn("hidden", count=self.hidden)
         evidence = totals.get(self.ds.evidence) if self.ds.evidence else None
-        if self.ds.evidence and not unknown and (evidence or 0) < registry.MIN_PLAYS:
+        told = evidence is not None or all(w["code"] != "summarized" for w in self.warnings)
+        if self.ds.evidence and not unknown and told and (evidence or 0) < registry.MIN_PLAYS:
             self.warn("too_little_data")
         before = self._before(rows, evidence) if p.earlier is not None else None
         return {
@@ -233,8 +235,9 @@ class Answer:
 
     def _filled(self, rows: list[Row], heads: Sequence[str] | None) -> list[Row]:
         """Add the days, hours and ranges without a row (0 for counts, not known for rates): between the first day
-        anything is known and today."""
+        anything is known and today. Older plays may not say what was asked any more: then that isn't known either."""
         p = self.p
+        gap = self.ds.gap(self.ctx, p.plan())
         first = max(p.span.first, self.ds.first_day(self.ctx) or p.span.first)
         domains: list[list[str]] = []
         for index, dim in enumerate(p.dimensions):
@@ -249,8 +252,24 @@ class Answer:
         if prod(len(d) for d in domains) > MAX_CELLS:
             return rows
         have = {r.ids for r in rows}
-        empty = {key: self.metric(key).empty for key in (*p.keys, *p.extra)}
-        return rows + [Row(ids, empty) for ids in product(*domains) if ids not in have]
+        keys = (*p.keys, *p.extra)
+        empty = {key: self.metric(key).empty for key in keys}
+
+        def nothing(ids: Ids) -> Mapping[str, Value]:
+            if gap is None:
+                return empty
+            begins = self.begins(p.span, ids)
+            return {
+                key: None if gap.nothing(key, begins, rows=True) else value for key, value in empty.items()
+            }
+
+        return rows + [Row(ids, nothing(ids)) for ids in product(*domains) if ids not in have]
+
+    def begins(self, span: Span, ids: Ids) -> date:
+        """The first day a row of ``span`` is about."""
+        firsts = [periods.bucket_span(dim.grain, ident)[0] for dim, ident in zip(self.p.dimensions, ids, strict=False)
+                  if dim.grain is not None and ident is not None]  # fmt: skip
+        return max([span.first, *firsts])
 
     # --- totals and the rest ---
 
@@ -307,6 +326,7 @@ class Answer:
         if before_history(self.ctx, self.ds, span):
             before.known = False
             return before
+        before.look_for_gaps()
         if self.ds.recorded and before.first is not None and span.first < before.first:
             self.warn("comparison_before_recording")
             before.enough = False
@@ -315,8 +335,10 @@ class Answer:
         before.cells[()] = totals
         if self.ds.evidence:
             least = min(evidence or 0, totals.get(self.ds.evidence) or 0)
+            gap = before.gaps[False]
+            told = gap is None or not gap.counted
             before.enough = before.enough and least >= registry.MIN_PLAYS
-            if not before.enough:
+            if not before.enough and told:
                 self.warn("comparison_too_little_data")
         return before
 
@@ -437,8 +459,19 @@ class Earlier:
         self.known = True  # anything was recorded then
         self.enough = True  # for percentages
         self.comparable = True  # its rows are about the same things
+        self.gaps: dict[bool, Gap | None] = {}  # what wasn't kept, of its rows (True) and of the whole
         # the first day there is anything for: earlier days aren't known, so they aren't 0
         self.first = answer.ds.first_day(answer.ctx) if answer.ds.listening or answer.ds.recorded else None
+
+    def look_for_gaps(self) -> None:
+        """A number that leaves out plays which don't say any more what was asked isn't one to compare with."""
+        answer, plan = self.answer, self.answer.p.plan(span=self.span)
+        self.gaps = {
+            False: answer.ds.gap(answer.ctx, replace(plan, dimensions=())),
+            True: answer.ds.gap(answer.ctx, plan) if plan.dimensions else None,
+        }
+        if any(gap is not None and self.span.first < gap.day for gap in self.gaps.values()):
+            answer.warn("comparison_summarized")
 
     def take(self, rows: Iterable[Row]) -> None:
         self.cells.update({r.ids: r.values for r in rows})
@@ -465,6 +498,9 @@ class Earlier:
             return None
         place = self._place(ids) if ids else ()
         if place is None:
+            return None
+        gap = self.gaps.get(bool(ids))
+        if gap is not None and gap.nothing(key, self.answer.begins(self.span, place), rows=bool(ids)):
             return None
         if (found := self.cells.get(place)) is not None:
             return found.get(key)

@@ -271,7 +271,13 @@ class Devices(Dataset):
         shown = [r for r in rows.values() if r.track_id is None or r.track_id in library or not restricted]
         shown.sort(key=lambda r: (-r.plays, -r.listened_ms, r.key))
         page = shown[plan.offset :] if plan.limit is None else shown[plan.offset : plan.offset + plan.limit]
-        return Items([_item(r, r.track_id in library) for r in page], len(shown), len(rows) - len(shown))
+        # (of summarized plays it isn't known any more which recordings were played where)
+        summarized = (
+            bool(lists) and history.summarized_until(ctx.db, ctx.history, plan.span.first) is not None
+        )
+        return Items(
+            [_item(r, r.track_id in library) for r in page], len(shown), len(rows) - len(shown), summarized
+        )
 
 
 class _Read:

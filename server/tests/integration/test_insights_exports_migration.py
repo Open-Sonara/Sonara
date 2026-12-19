@@ -15,7 +15,7 @@ from sonara.db.migrations import alembic_config, upgrade_to_head
 from sonara.db.session import get_engine
 
 pytestmark = pytest.mark.integration
-BEFORE = "0106"
+BEFORE = "0107"
 ADD = ("INSERT INTO insights_exports (id, user_id, kind, format, status, permissions, params) "
        "VALUES (gen_random_uuid(), :user, 'query', :format, 'ready', '{}', '{}')")  # fmt: skip
 PLAYLIST = ("WITH made AS (INSERT INTO playlists (id, owner_id, name, kind, position) "

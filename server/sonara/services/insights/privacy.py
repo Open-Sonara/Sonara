@@ -694,6 +694,20 @@ def _suggestions(db: Session, gone: Gone) -> int:
     return count
 
 
+@on_history_deleted("recommendations", tables=("recommendation_offers", "recommendation_offer_days"),
+                    one="recommendation made to you", many="recommendations made to you")  # fmt: skip
+def _recommendations(db: Session, gone: Gone) -> int:
+    """What Sonara recommended in the chosen time, or of the chosen music."""
+    from sonara.services.insights.discovery import offers
+
+    c = gone.chosen
+    if c.by_player or c.sources is not None:
+        return 0
+    about = None if c.recordings is None else {*c.recordings, *(f"a:{artist}" for artist in c.artists)}
+    return offers.history_deleted(db, gone.user_id, since=c.since, until=c.until, before=gone.before, about=about,
+                                  dry_run=gone.dry_run)  # fmt: skip
+
+
 @on_history_deleted("notices", tables=("notifications", "timemachine_ledger"),
                     one="notification about your listening", many="notifications about your listening")  # fmt: skip
 def _notices(db: Session, gone: Gone) -> int:
@@ -1098,6 +1112,15 @@ def _all_extension_results(db: Session, user_id: uuid.UUID, before: datetime | N
     if before is not None:
         where.append(InsightsExtensionResult.computed_at <= before)
     return count_or_delete(db, InsightsExtensionResult, *where, dry_run=dry_run)
+
+
+@on_analytics_deleted("recommendations", tables=("recommendation_offers", "recommendation_offer_days"),
+                      one="recommendation made to you", many="recommendations made to you")  # fmt: skip
+def _all_recommendations(db: Session, user_id: uuid.UUID, before: datetime | None, dry_run: bool) -> int:
+    """What Sonara recommended, with the sums per day of what became of it."""
+    from sonara.services.insights.discovery import offers
+
+    return offers.history_deleted(db, user_id, before=before, dry_run=dry_run)
 
 
 @on_analytics_deleted("ledger", tables=("insights_ledger", "insights_jobs", "insights_checks"))

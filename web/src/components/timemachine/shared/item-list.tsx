@@ -13,6 +13,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { useCanEditMetadata } from "@/components/metadata/use-metadata-actions";
 import { TrackRow } from "@/components/library/track-list";
 import type { MenuKit } from "@/components/library/menu-kit";
+import { PlaySourceScope } from "@/components/library/play-source-scope";
 import { SelectCheckbox, SelectionToolbar, useTrackSelection } from "@/components/library/track-selection";
 import { Button } from "@/components/ui/button";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -202,40 +203,42 @@ export function ItemList({
 
   const line = (item: TimeMachineItem): ReactNode => (evidence === false ? null : evidence ? evidence(item) : evidenceSummary(item, { period }));
   return (
-    <div className={cn("grid min-w-0 gap-2", className)} data-testid={testId}>
-      {enabled && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
-      <div role="list" aria-label={label} className="grid min-w-0 gap-0.5">
-        {items.slice(0, shown).map((item, index) => {
-          const number = numbering === "index" ? index + 1 : item.position + 1;
-          const note = itemNote(item, line(item), showEvidenceKinds, substitution);
-          const key = `${item.position}:${item.key}:${index}`;
-          if (isPlayableItem(item)) {
-            const at = playIndex.get(item) ?? 0;
-            return (
-              <TrackRow
-                key={key}
-                track={item.track}
-                number={number}
-                onPlay={() => playTracks(tracks, at, { context })}
-                showAlbum={showAlbum}
-                showArtwork={showArtwork}
-                selected={enabled && selection.isSelected(item.track.id)}
-                leading={enabled ? <SelectCheckbox selection={selection} id={item.track.id} label={item.track.title} /> : undefined}
-                menuExtra={menuExtra ? (kit) => menuExtra(item, kit) : undefined}
-                trailingMeta={trailing?.(item)}
-                note={note}
-              />
-            );
-          }
-          return <ReferenceRow key={key} item={item} number={number} note={note} showAlbum={showAlbum} spacer={enabled} actions={referenceActions?.(item)} trailing={trailing?.(item)} />;
-        })}
+    <PlaySourceScope context={context}>
+      <div className={cn("grid min-w-0 gap-2", className)} data-testid={testId}>
+        {enabled && <SelectionToolbar selection={selection} tracks={tracks} total={tracks.length} />}
+        <div role="list" aria-label={label} className="grid min-w-0 gap-0.5">
+          {items.slice(0, shown).map((item, index) => {
+            const number = numbering === "index" ? index + 1 : item.position + 1;
+            const note = itemNote(item, line(item), showEvidenceKinds, substitution);
+            const key = `${item.position}:${item.key}:${index}`;
+            if (isPlayableItem(item)) {
+              const at = playIndex.get(item) ?? 0;
+              return (
+                <TrackRow
+                  key={key}
+                  track={item.track}
+                  number={number}
+                  onPlay={() => playTracks(tracks, at, { context })}
+                  showAlbum={showAlbum}
+                  showArtwork={showArtwork}
+                  selected={enabled && selection.isSelected(item.track.id)}
+                  leading={enabled ? <SelectCheckbox selection={selection} id={item.track.id} label={item.track.title} /> : undefined}
+                  menuExtra={menuExtra ? (kit) => menuExtra(item, kit) : undefined}
+                  trailingMeta={trailing?.(item)}
+                  note={note}
+                />
+              );
+            }
+            return <ReferenceRow key={key} item={item} number={number} note={note} showAlbum={showAlbum} spacer={enabled} actions={referenceActions?.(item)} trailing={trailing?.(item)} />;
+          })}
+        </div>
+        {items.length > shown && (
+          <Button variant="outline" className="justify-self-start" onClick={() => setShown((n) => n + step)} data-testid="timemachine-item-list-more">
+            Show {Math.min(step, items.length - shown).toLocaleString("en-US")} more of {items.length.toLocaleString("en-US")}
+          </Button>
+        )}
+        {footnotes}
       </div>
-      {items.length > shown && (
-        <Button variant="outline" className="justify-self-start" onClick={() => setShown((n) => n + step)} data-testid="timemachine-item-list-more">
-          Show {Math.min(step, items.length - shown).toLocaleString("en-US")} more of {items.length.toLocaleString("en-US")}
-        </Button>
-      )}
-      {footnotes}
-    </div>
+    </PlaySourceScope>
   );
 }

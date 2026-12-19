@@ -9,12 +9,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { discoveryApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
-import type { DiscoveryCandidate, ExternalDiscover as ExternalDiscoverData } from "@/lib/api/types";
+import type { DiscoveryCandidate, DiscoverySection, ExternalDiscover as ExternalDiscoverData } from "@/lib/api/types";
 import { GENRE_SECTIONS, missingSections, sectionHeading, sourceNames } from "@/lib/discovery/external";
+import { useShown } from "@/lib/insights/use-shown";
 import { formatRelativeTime } from "@/lib/utils/format";
 import { CandidateCard, useCandidateActions, usePreview } from "./external-items";
 
 export const EXTERNAL_KEY = ["discover", "external"] as const;
+
+function SectionItems({ section, made, preview, actions }: { section: DiscoverySection; made: string | null; preview: ReturnType<typeof usePreview>; actions: ReturnType<typeof useCandidateActions> }) {
+  const shown = useShown("discover", section.id, made);
+  return (
+    <div ref={shown} className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+      {section.items.map((c) => (
+        <CandidateCard key={c.id} c={c} preview={preview} actions={actions} />
+      ))}
+    </div>
+  );
+}
 
 /** Discover's second half: music that isn't in your library yet, from enabled services, with reasons and sources. */
 export function ExternalDiscover() {
@@ -125,11 +137,7 @@ export function ExternalDiscover() {
                   </Button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                {s.items.map((c) => (
-                  <CandidateCard key={c.id} c={c} preview={preview} actions={actions} />
-                ))}
-              </div>
+              <SectionItems section={s} made={d!.generated_at} preview={preview} actions={actions} />
             </section>
           ))
       )}

@@ -3,7 +3,7 @@ import type { ApiTrack } from "@/lib/api/types";
 import { withSource } from "@/lib/player/queue";
 import { initialPlayerData, usePlayerStore } from "@/stores/player-store";
 import { addTracksToQueue, playNextTracks, playTracks } from "./play";
-import { sourceHere } from "./play-source";
+import { relatedArtistHref, sourceHere } from "./play-source";
 
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 
@@ -19,6 +19,21 @@ describe("what something is played from (Phase 43)", () => {
     expect(sourceHere(null, "/discovery-of-something-else")).toBeNull();
     expect(sourceHere({ type: "album", id: "a1" }, "/admin/jobs")).toBeNull();
     expect(sourceHere(null, "/")).toBeNull();
+  });
+
+  it("names the list where Insights tells several apart", () => {
+    const id = "0b8f2a52-6a1c-4c3e-9d0e-2f6f1f7a9b10";
+    expect(sourceHere(null, "/mixes/mood-calm", "")).toEqual({ kind: "mix", ref: "mood-calm" });
+    expect(sourceHere(null, `/playlists/${id}`, "")).toEqual({ kind: "playlist", ref: id });
+    expect(sourceHere(null, "/smart-playlists/new", "")).toEqual({ kind: "playlist" });
+    // an artist's page is a recommendation's when the related artists of another one led to it
+    expect(sourceHere({ type: "artist", id: "a1" }, "/artists/a1", `?from=${id}`)).toEqual({ kind: "related", ref: `artist:${id}` });
+    expect(sourceHere(null, "/artists/a1", "?from=somewhere")).toEqual({ kind: "artist_page" });
+    expect(relatedArtistHref("a1", id)).toBe(`/artists/a1?from=${id}`);
+    // Time Machine's suggestions have the name of their mode; what you played then isn't one
+    expect(sourceHere({ type: "timemachine", id: "recommendations:range:2019-01-01..2019-03-31:then_and_now" }, "/time-machine")).toEqual({ kind: "time_machine", ref: "then_and_now" });
+    expect(sourceHere({ type: "timemachine", id: "recommendations:year:2019:authentic" }, "/time-machine")).toEqual({ kind: "time_machine" });
+    expect(sourceHere({ type: "module", id: "m1" }, "/")).toEqual({ kind: "module" });
   });
 
   it("can be put on entries", () => {

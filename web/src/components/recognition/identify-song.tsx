@@ -177,7 +177,7 @@ function MatchRow({ match, canStream, modules }: { match: ListenMatch; canStream
         {track ? (
           <>
             {canStream && (
-              <Button size="sm" onClick={() => playTracks([track])} disabled={!isPlayable(track)} aria-label={`Play ${track.title}`}>
+              <Button size="sm" onClick={() => playTracks([track], 0, { source: { kind: "search" } })} disabled={!isPlayable(track)} aria-label={`Play ${track.title}`}>
                 <Play aria-hidden /> Play
               </Button>
             )}
