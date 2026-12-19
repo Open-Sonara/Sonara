@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { AlbumCompletenessPanel } from "@/components/collections/album-completeness";
 import { MonitorReleaseButton } from "@/components/collections/monitor-release";
 import { ReleaseWatchPanel } from "@/components/watch/release/release-watch-panel";
+import { YourListeningLink } from "@/components/insights/w2/your-listening-link";
 import { CollectionActions } from "@/components/library/collection-actions";
 import type { MenuKit } from "@/components/library/menu-kit";
 import { OfflineToggle } from "@/components/offline/offline";
@@ -144,6 +145,7 @@ function AlbumBody({ album }: { album: AlbumDetail }) {
           extraButtons={
             <>
               <MonitorReleaseButton albumId={album.id} title={album.title} />
+              <YourListeningLink kind="album" id={album.id} className="h-11 rounded-full px-4" />
               {canEdit && (
                 <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
                   <PencilLine aria-hidden /> Edit album

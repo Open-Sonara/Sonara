@@ -4,12 +4,12 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  tracks: false,
-  artists: false,
-  albums: false,
-  genres: false,
-  taste: false,
-  discovery: false,
+  tracks: true,
+  artists: true,
+  albums: true,
+  genres: true,
+  taste: true,
+  discovery: true,
   /** `/insights/achievements`: linked from pages, not in the section list. */
-  achievements: false,
+  achievements: true,
 };

@@ -15,6 +15,7 @@ import { ModuleSlot } from "@/components/modules/slots";
 import { ArtistHistoryLink } from "@/components/timemachine/artists/artist-history-link";
 import { headerArt } from "@/lib/theme/header-art";
 import { useState } from "react";
+import { YourListeningLink } from "@/components/insights/w2/your-listening-link";
 import { ArtistDiscography } from "@/components/collections/discography";
 import { AlbumCard, CARD_GRID } from "@/components/library/cards";
 import { CollectionActions } from "@/components/library/collection-actions";
@@ -128,6 +129,7 @@ function ArtistBody({ artist }: { artist: ArtistDetail }) {
                 <Radio aria-hidden /> Start radio
               </Button>
               <ArtistHistoryLink artistId={artist.id} />
+              <YourListeningLink kind="artist" id={artist.id} className="h-11 rounded-full px-4" />
               {canEdit && (
                 <Button variant="outline" className="h-11 rounded-full px-4" onClick={() => setEditing(true)}>
                   <PencilLine aria-hidden /> Edit artist
