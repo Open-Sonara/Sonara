@@ -330,7 +330,7 @@ def _destination_documents(db: Session, known: set[str]) -> Iterator[dict[str, A
                 if not match or match.group(1) in known or bool(match.group(2)) != encryption.encrypted:
                     continue
                 try:
-                    data = target.get_bytes(item.name, max_bytes=1024 * 1024)
+                    data = target.get_bytes(item.name)  # (many chosen plays make a long record)
                     if encryption.encrypted:
                         data = crypto.decrypt_bytes(data, encryption.readers() or [])
                     found = json.loads(data)
@@ -539,10 +539,13 @@ def hidden_subjects(db: Session) -> dict[str, set[str]]:
 
 def public_subject(kind: str, subject: dict[str, Any] | None) -> dict[str, Any]:
     """A record's subject for the administrators' list. Who is in a Blend is nobody's business there: such a record
-    only says which Blend it is about."""
+    only says which Blend it is about. Nor is what somebody listened to: a record of chosen plays names the recordings,
+    artists, devices and times they wanted gone, so it only says whose they were and when that was."""
     subject = dict(subject or {})
     if kind in ("blend_membership", "blend_data"):
         subject.pop("user_id", None)
+    if kind == "listening_selection":
+        return {key: subject[key] for key in ("user_id", "before") if key in subject}
     return subject
 
 
@@ -766,10 +769,11 @@ def retention_text(summary: dict[str, Any], *, what: str, done: bool) -> str:
     return f"{what[:1].upper()}{what[1:]} {lead}. {backup_text(summary)}"
 
 
-def explain(db: Session, user: User) -> dict[str, Any]:
+def explain(db: Session, user: User, *, own: bool = True) -> dict[str, Any]:
     """The privacy page for ``user``: their recorded deletions (listening history, all or selected, Insights data, Watch
     data, Time Machine data, Blends they left) with the recovery points that still hold the deleted data, and what
-    deleting their history or account, or leaving a Blend, would leave in backups now."""
+    deleting their history or account, or leaving a Blend, would leave in backups now. ``own`` false: somebody else
+    looks."""
     now = points_summary(db)
     records = list(db.scalars(
         select(VaultDeletionRecord)
@@ -781,7 +785,7 @@ def explain(db: Session, user: User) -> dict[str, Any]:
     deletions = []
     for row in records:
         summary = points_summary(db, before=row.created_at)
-        subject = row.subject or {}
+        subject = row.subject or {} if own else public_subject(row.kind, row.subject)
         what = {"watch_data": "your Watch data", "timemachine_data": "your Time Machine data",
                 "blend_membership": "what you shared, voted and wrote in a Blend you left",
                 "listening_selection": "the listening you chose", "insights_data": "what Insights kept about you"

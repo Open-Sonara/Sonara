@@ -186,7 +186,7 @@ def recycle_bin_purge(entry_id: uuid.UUID, body: BinPurgeIn, db: DB, user: Vault
 def deletion_records(db: DB, user: VaultManager, kind: str | None = Query(default=None, max_length=24),
                      limit: Limit = DEFAULT, cursor: Cursor = None) -> DeletionRecordPage:  # fmt: skip
     """Recorded permanent deletions (``vault.manage``), newest first. Subjects hold ids, scopes and library-relative
-    paths only; records about a Blend don't say whose they are."""
+    paths only; records about a Blend don't say whose they are, and those of chosen plays not which."""
     if kind is not None and kind not in DELETION_KINDS:
         raise BadRequest("Unknown kind.", details={"kinds": list(DELETION_KINDS)})
     rows = recycle_purge.deletion_records(db, kind=kind, limit=limit, cursor=time_cursor(cursor))
@@ -207,4 +207,4 @@ def privacy(db: DB, user: VaultUser, user_id: uuid.UUID | None = None) -> Privac
         if subject is None or subject.kind != "person":
             raise NotFound("User not found.")
     assert subject is not None
-    return PrivacyOut.model_validate(deletions.explain(db, subject))
+    return PrivacyOut.model_validate(deletions.explain(db, subject, own=subject is user))
