@@ -18,7 +18,8 @@ no ``user_id`` but a ``permission``: only holders see it.
 
 ``ctx.checkpoint`` commits, refreshes the heartbeat and tells clients (at most every 2 s); it stops the handler when the
 job was cancelled, taken over by another worker, or ran longer than 15 minutes (it continues in a new run from
-``ctx.progress``). ``ctx.wait(reason, retry_in=…)`` parks the job, ``ctx.retry(message)`` tries again with backoff
+``ctx.progress``). A handler that can do so calls ``ctx.give_way()`` behind a checkpoint: after a minute it lets the jobs
+run that wait for a slot. ``ctx.wait(reason, retry_in=…)`` parks the job, ``ctx.retry(message)`` tries again with backoff
 (:data:`MAX_FAILURES` failures at most; claims aren't counted), ``ctx.fail(message, code=…)`` gives up. A ``SonaraError``
 fails the job; other exceptions count as a failure and retry.
 
@@ -60,6 +61,7 @@ QUEUE = "insights"
 STALE_AFTER = timedelta(minutes=10)
 HEARTBEAT_EVERY_S = 30.0
 RUN_BUDGET_S = 900.0  # a run hands a long job on to a new task after this long (tests may lower it)
+TURN_S = 60.0  # how long a job that gives way runs while others wait
 MAX_FAILURES = 3
 RETRY_BASE = timedelta(minutes=1)
 RETRY_MAX = timedelta(hours=1)
@@ -376,6 +378,10 @@ class _HandOff(_Stop):
     pass
 
 
+class _GiveWay(_Stop):
+    """Other jobs wait, and this one had its turn."""
+
+
 class _Lost(_Stop):
     """Another worker took the job over."""
 
@@ -471,6 +477,16 @@ class JobContext:
         self.check()
         if time.monotonic() - self._started > RUN_BUDGET_S:
             raise _HandOff()
+
+    def give_way(self) -> None:
+        """Let other jobs run when some wait and this one had its turn (:data:`TURN_S`); it goes on from ``progress``
+        in a new run when they had theirs. For work that takes minutes, behind a checkpoint it can go on from."""
+        if time.monotonic() - self._started < TURN_S:
+            return
+        waiting = or_(InsightsJob.status == "queued",
+                      (InsightsJob.status == "waiting") & (InsightsJob.waiting_for == "slot"))  # fmt: skip
+        if self.db.scalar(select(InsightsJob.id).where(InsightsJob.id != self.job.id, waiting).limit(1)):
+            raise _GiveWay()
 
     def wait(
         self, waiting_for: str, *, retry_in: timedelta | None = None, retry_at: datetime | None = None
@@ -716,6 +732,8 @@ def _stopped(
             _park(db, job, "retry", utcnow() + _backoff(job.failures, stop.delay), error=stop.message)
     elif isinstance(stop, _Wait):
         _park(db, job, stop.waiting_for, stop.retry_at)
+    elif isinstance(stop, _GiveWay):
+        _park(db, job, "slot", utcnow() + SLOT_RETRY)
     elif isinstance(stop, _HandOff):
         job.status, job.worker_id = "queued", None
         db.flush()
@@ -784,7 +802,8 @@ def _finish(
 
 
 def _wake_slot_waiter() -> None:
-    """A slot came free: queue the most important job waiting for one."""
+    """A slot came free: queue the most important job waiting for one, those that ran least first (a long job that gave
+    way is older than those it made way for)."""
     from sonara.db.session import session_scope
 
     try:
@@ -792,7 +811,7 @@ def _wake_slot_waiter() -> None:
             job = db.scalar(
                 select(InsightsJob)
                 .where(InsightsJob.status == "waiting", InsightsJob.waiting_for == "slot")
-                .order_by(InsightsJob.priority.desc(), InsightsJob.created_at)
+                .order_by(InsightsJob.priority.desc(), InsightsJob.attempts, InsightsJob.created_at)
                 .limit(1)
                 .with_for_update(skip_locked=True)
             )

@@ -5723,7 +5723,7 @@ A report's `config`: `{ widgets: [widget], period?, compare?, filters? }`. Witho
 
 #### Exports
 
-- `POST /insights/exports { kind, format, title?, names (false), notify (true), … }` → `Export`: **201** when it is there at once, **202** while a job makes it (a history of more than 5,000 plays, a dashboard, every PDF, a module's format). 10 an hour and `max_exports` (3) at once (409 `details.limit`).
+- `POST /insights/exports { kind, format, title?, names (false), notify (true), … }` → `Export`: **201** when it is there at once, **202** while a job makes it (a history of more than 5,000 plays, a dashboard, every PDF, a module's format). 10 an hour and `max_exports` (3) at once (409 `details.limit`). A long history goes on after other people's jobs: once it has run for a minute, those that wait come first (its job is `waiting` meanwhile, `waiting_for: slot`).
 
   | `kind` | Also takes | Formats |
   |---|---|---|

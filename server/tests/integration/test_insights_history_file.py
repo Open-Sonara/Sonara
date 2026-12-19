@@ -233,6 +233,7 @@ def test_a_long_one_is_made_in_a_job(
 def test_a_job_that_stopped_goes_on_with_the_next_month(
     db: Session, ana: User, dispatched: Any, monkeypatch: pytest.MonkeyPatch, fmt: str
 ) -> None:
+    monkeypatch.setattr(history_file, "BATCH", 1)  # every play is a piece of its own
     h.days(db, ana, {date(2026, 1, 5): 2, date(2026, 2, 5): 3, date(2026, 3, 5): 1})
     expected = written(db, ana, fmt)
     real, read = history_file.Writer.month, []
@@ -264,6 +265,29 @@ def test_a_job_that_stopped_goes_on_with_the_next_month(
         assert json.loads(made)["plays"] == json.loads(expected)["plays"]
     else:
         assert made == expected
+
+
+def test_a_long_one_makes_way_for_other_people(
+    db: Session, ana: User, ben: User, dispatched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There is one slot by default: a long history lets the others' jobs run between two months, and goes on."""
+    h.days(db, ana, {date(2026, 1, 5): 2, date(2026, 2, 5): 3, date(2026, 3, 5): 1})
+    expected = written(db, ana, "jsonl")
+    monkeypatch.setattr(jobs, "TURN_S", -1.0)
+    row = exports.create(ctx_of(db, ana), ask("jsonl"))
+    long = jobs.active(db, f"export:{row.id}")
+    assert long is not None
+    other = jobs.create(db, "validate", user_id=ben.id)  # a job that waits
+    db.commit()
+    assert jobs.run(long.id) == "waiting"
+    db.expire_all()
+    assert long.waiting_for is None and long.status == "queued"  # nobody waited for a slot: it is sent again
+    assert long.progress["through"] == "2026-01-31" and row.status == "running"
+    jobs.cancel(db, other)
+    db.commit()
+    assert jobs.run(long.id) == "completed"
+    db.expire_all()
+    assert exports.download(db, ana, row.id)[0].read_bytes() == expected
 
 
 def test_a_large_history_takes_little_memory(db: Session, ana: User, dispatched: Any) -> None:
