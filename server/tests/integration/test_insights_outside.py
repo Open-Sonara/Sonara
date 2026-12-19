@@ -14,9 +14,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, ValidationFailed
+from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.models import Track
-from sonara.services import now_playing, statistics
+from sonara.services import connect, now_playing, privacy, statistics
 from sonara.services.insights import outside, profile, scope
 from tests.helpers import complete_setup, login
 from tests.insights_helpers import (
@@ -288,6 +289,27 @@ def test_changes_once_a_day(db: Session) -> None:
     assert number(at(3, 19, 2)) == "66"
 
 
+def test_public_statistics_change_once_an_hour(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Totals that move with every play tell whoever asks every minute when it was. Deleted plays are gone at once."""
+    w = world(db)
+    row = now_playing.profile(db, w.ana.id)
+    row.statistics = True
+    db.commit()
+    now = utcnow()
+
+    def plays(*when: int) -> int:
+        monkeypatch.setattr(now_playing, "utcnow", lambda: at(*when))
+        return int(now_playing.public_statistics(db, w.ana, row)["plays"])
+
+    assert plays(3, 18, 8, 5) == 0
+    listen(db, w.ana, *(Listen(w.lib["Beta 1"], now - timedelta(minutes=10 + n)) for n in range(5)))
+    assert plays(3, 18, 8, 20) == 0
+    assert plays(3, 18, 9, 1) == 5
+    privacy.delete_history(db, w.ana, since=now - timedelta(days=1))
+    db.commit()
+    assert plays(3, 18, 9, 2) == 0
+
+
 @pytest.mark.parametrize("what", ["artist", "playlist", "explicit", "session", "restrictions", "imported"])
 def test_caches_follow_privacy(db: Session, what: str) -> None:
     """The page was just counted and is in the cache; the next request after a change has the new numbers."""
@@ -406,6 +428,25 @@ def test_existing_statistics_route(db: Session, client: TestClient) -> None:
     row.hidden_artist_ids = []
     db.commit()
     assert client.get("/api/v1/public/users/ana-listens/statistics").json()["plays"] == 5
+
+
+def test_what_is_played_now_follows_the_same_rule(db: Session, client: TestClient) -> None:
+    """A track on a hidden artist's album isn't in the statistics; it wasn't hidden from Now Playing and the list of what
+    was played."""
+    w = world(db, plays=False)
+    now = utcnow()
+    listen(db, w.ana, *(Listen(t, now - timedelta(hours=n)) for n, t in enumerate(w.secret.values(), 1)),
+           Listen(w.lib["Alpha 1"], now - timedelta(hours=9)))  # fmt: skip
+    row = now_playing.profile(db, w.ana.id)
+    row.handle, row.now_playing, row.history, row.hide_explicit = "ana-listens", True, True, False
+    db.commit()
+    base = "/api/v1/public/users/ana-listens"
+    played = client.get(f"{base}/recently-played").json()["items"]
+    assert [p["track"]["title"] for p in played] == ["Alpha 1"]
+    for track in w.secret.values():
+        state = {"track_id": str(track.id), "playing": True, "updated_at": now.isoformat(), "position_ms": 0}
+        get_redis().set(connect._state_key(w.ana.id), json.dumps(state))
+        assert client.get(f"{base}/now-playing").json()["playing"] is False, track.title
 
 
 def test_a_public_page_alone_shows_nothing_else(db: Session, client: TestClient) -> None:

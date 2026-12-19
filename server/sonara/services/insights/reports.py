@@ -64,6 +64,7 @@ __all__ = [
     "listing",
     "needs_of",
     "out",
+    "period_of",
     "read_config",
     "received",
     "recipients",
@@ -73,6 +74,7 @@ __all__ = [
     "summary",
     "templates",
     "update_report",
+    "warnings_of",
 ]
 
 MAX_WIDGETS = 40
@@ -185,14 +187,26 @@ def search(db: Session, user: User, terms: str, limit: int = 5) -> list[Insights
     return list(db.scalars(stmt.order_by(func.lower(InsightsReport.name)).limit(limit)))
 
 
-def run_summary(run: InsightsReportRun | None) -> dict[str, Any] | None:
-    """A run in a list."""
+def period_of(run: InsightsReportRun, reader_id: uuid.UUID | None) -> dict[str, Any]:
+    """The days a run is about, as this reader may know them (None: a system workflow, which sees the owner's)."""
+    if reader_id is None or reader_id == run.user_id:
+        return run.period or {}
+    return ((run.data or {}).get("others") or {}).get("period") or {}
+
+
+def warnings_of(run: InsightsReportRun, reader_id: uuid.UUID | None) -> list[dict[str, Any]]:
+    """What went wrong with parts of a run. Others don't get these parts, and aren't told about them."""
+    return list(run.warnings or ()) if reader_id is None or reader_id == run.user_id else []
+
+
+def run_summary(run: InsightsReportRun | None, reader_id: uuid.UUID | None = None) -> dict[str, Any] | None:
+    """A run in a list. ``reader_id``: who reads the list (None: its owner)."""
     if run is None:
         return None
     error = {**run.error, "advice": advice(run.error.get("code"))} if run.error else None
     origin = run.origin or {}
     return {"id": run.id, "report_id": run.report_id, "title": run.title, "scope": run.scope, "status": run.status,
-            "period": run.period or None, "warnings": run.warnings or [], "error": error, "keep": run.keep,
+            "period": period_of(run, reader_id) or None, "warnings": warnings_of(run, reader_id), "error": error, "keep": run.keep,
             "origin": origin.get("by") or "user", "dashboard_id": origin.get("dashboard_id"),
             "created_at": run.created_at, "finished_at": run.finished_at}  # fmt: skip
 
@@ -497,7 +511,7 @@ def received(db: Session, user: User) -> list[dict[str, Any]]:
         found.append({"id": report.id, "name": report.name, "description": report.description, "owner": owner,
                       "scope": report.scope, "status": entry.status, "added_at": entry.added_at,
                       "schedule_text": report_schedule.describe(db, report) if report.enabled else None,
-                      "last_run": run_summary(run)})  # fmt: skip
+                      "last_run": run_summary(run, user.id)})  # fmt: skip
     return found
 
 

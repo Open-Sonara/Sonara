@@ -24,16 +24,17 @@ from typing import Any
 
 from sonara.core.csv import csv_lines, encoded, json_document, json_lines
 from sonara.core.timeutil import utc_iso
-from sonara.services.insights.query import datasets
+from sonara.services.insights.query import datasets, filters
 
-__all__ = ["MEDIA_TYPES", "Made", "Page", "Part", "answer_file", "answer_rows", "days_of", "page_file", "page_of", "page_rows",
-           "picture", "without_names"]  # fmt: skip
+__all__ = ["MEDIA_TYPES", "NOT_FOR_MODULES", "Made", "Page", "Part", "about_people", "answer_file", "answer_rows", "days_of",
+           "page_file", "page_of", "page_rows", "picture", "without_names"]  # fmt: skip
 
 MEDIA_TYPES = {
     "csv": "text/csv; charset=utf-8", "json": "application/json", "jsonl": "application/x-ndjson",
     "png": "image/png", "svg": "image/svg+xml", "pdf": "application/pdf",
 }  # fmt: skip
 VERSION = 1
+NOT_FOR_MODULES = "This is about other people on this server, so a module doesn't get it. Choose one of Sonara's own formats."
 _PEOPLE = frozenset({"account", "listener_device"})
 _INSTEAD = {
     "treemap": "a donut",
@@ -128,13 +129,22 @@ class _Numbers:
         return self.given[kind, what]
 
 
+def about_people(dataset: datasets.Dataset, dimensions: Iterable[str], tree: dict[str, Any] | None) -> bool:
+    """Whether a question is about who, or whose: by person or device, or only some of them."""
+    return not _people_fields(dataset).keys().isdisjoint({*dimensions, *filters.used_fields(tree)})
+
+
+def _people_fields(dataset: datasets.Dataset) -> dict[str, str]:
+    return {key: field.label for key, field in dataset.filter_fields().items() if field.subject == "person"} | {
+        d.key: d.label for d in dataset.dimensions if d.subject == "person"
+    }  # fmt: skip
+
+
 def _about_people(result: Mapping[str, Any]) -> dict[str, str]:
     """The fields of an answer that say who, or whose: ``{field: "Person"}``."""
     dataset = datasets.get(result["query"]["dataset"])
     if dataset is not None:
-        return {key: field.label for key, field in dataset.filter_fields().items() if field.subject == "person"} | {
-            d.key: d.label for d in dataset.dimensions if d.subject == "person"
-        }  # fmt: skip
+        return _people_fields(dataset)
     # kept from a dataset that isn't there any more
     return {c["key"]: c["label"] for c in result["columns"] if c.get("entity") in _PEOPLE}
 

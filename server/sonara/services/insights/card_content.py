@@ -121,7 +121,8 @@ class CardAsk(BaseModel):
 
 @dataclass
 class Built:
-    """``content``: ``CardContent`` as JSON, None with a ``reason``. ``first``, ``last``: the days it counted. ``pictures``:
+    """``content``: ``CardContent`` as JSON, None with a ``reason``. ``first``, ``last``: the days it counted (``first`` None:
+    all of them up to ``last``); it goes when plays of these days are deleted. ``pictures``:
     artwork ids by the names in the content. ``names``: ``[{"place", "kind", "id"}]``. ``basis``: what the numbers rest on."""
 
     content: dict[str, Any] | None = None
@@ -495,6 +496,7 @@ class _Card:
 
         if not self.before():
             raise _Nothing("no_before")
+        self.built.first = None  # what is new rests on everything played before
         played = [t for t, row in self.r.visible.tracks.items() if row.plays > 0]
         fresh = [t for t in played if t not in self.r.known_before]
         if not fresh:
@@ -592,7 +594,9 @@ def _achievement(ctx: Context, ask: CardAsk, built: Built, *, outside_only: bool
         raise _Nothing("gone") from None
     if about is None:
         raise _Nothing("own_only")
-    built.first = built.last = about.reached_on.isoformat()
+    # everything up to then counted; others know the month it was reached, not the day
+    last = min(history.month_end(about.reached_on), ctx.today) if outside_only else about.reached_on
+    built.last = last.isoformat()
     built.basis = {"plays": None, "listened_ms": None, "imported_plays": 0, "unknown_length": 0, "coverage": None,
                    "estimated": False}  # fmt: skip
     return cards.achievement(title=about.title, detail=about.detail, reached=about.reached)

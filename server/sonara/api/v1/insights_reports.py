@@ -144,7 +144,7 @@ def insights_report_runs(
     rows = report_runs.listing(
         db, user, report_id=report, dashboard_id=dashboard, before=time_cursor(cursor), limit=limit
     )
-    items = [reports.run_summary(run) for run in rows
+    items = [reports.run_summary(run, user.id) for run in rows
              if not (via_key and (run.scope == "administrative" or run.permissions))]  # fmt: skip
     return ReportRunList.model_validate({"items": items, "next_cursor": next_time_cursor(rows, limit)})
 

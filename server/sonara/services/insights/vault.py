@@ -11,8 +11,8 @@ they don't want it, because who was taken off the list since isn't written down 
 **One that is still there** (:func:`apply`) gets its content back from a recovery point, never its recipients, and stays the
 default or not, as it is now.
 
-**A restored server** is an old state of what people share. Links without an account, shares with people here and public pages
-are closed while the rows are loaded (``services/backup.AFTER_RESTORE``, on every way to restore), and
+**A restored server** is an old state of what people share. Links without an account, shares with people here, public pages and
+what others read of finished reports are closed while the rows are loaded (``services/backup.AFTER_RESTORE``, on every way to restore), and
 :func:`after_recovery` pauses the reports that go to others or whose owner may no longer make them. Nobody is told
 about somebody's listening again until that person says so.
 """

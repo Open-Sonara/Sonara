@@ -17,9 +17,18 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import AuditLog, InsightsLink, Role, User
+from sonara.models import (
+    AuditLog,
+    InsightsAchievement,
+    InsightsLink,
+    Role,
+    TimeMachineChapter,
+    TimeMachineEra,
+    User,
+)
 from sonara.services import now_playing
 from sonara.services.insights import (
+    achievements,
     card_content,
     dashboards,
     links,
@@ -478,6 +487,52 @@ def test_report_groupings(db: Session) -> None:
     assert all(x["message"] == shared_pages.LEFT_OUT[x["code"]] for x in made["left_out"])
 
 
+def test_filters_are_no_way_around_the_rules(db: Session) -> None:
+    """A filter narrows a question as much as a grouping does: to one evening, to one song. The plays that count are those
+    it leaves."""
+    w = world(db)
+    allow(db)
+
+    def only(by: tuple[str, ...], field: str, value: str, **more: Any) -> dict[str, Any]:
+        tree = {"field": field, "op": "eq", "value": value}
+        query = {"dataset": "listening", "metrics": ["plays"], "dimensions": list(by), "filters": tree}
+        return {"type": "table", "query": query, **more}
+
+    alpha = str(w.lib["Alpha 1"].id)
+    (artist,) = (a.artist_id for a in w.lib["Alpha 1"].artist_links)
+    week = {"period": {"from": "2026-01-10", "to": "2026-01-31"}}
+    asked = [
+        only(("track",), "day", "2026-01-10"), only(("day",), "track", alpha), only(("hour",), "artist", str(artist)),
+        only((), "month", "2026-03"), only((), "weekday", "1", **week),
+        only(("month",), "track", alpha),
+    ]  # fmt: skip
+    made = links.preview(db, w.ana, Wanted("report", dashboard_id=a_board(db, w.ana, *asked)), now=NOW)
+    left = {x["widget"]: x["code"] for x in made["left_out"]}
+    assert left == {"w0": "diary", "w1": "diary", "w2": "diary", "w3": "not_enough", "w4": "too_short"}
+    (kept,) = made["page"]["report"]["sections"][0]["blocks"]
+    assert kept["chart"]["series"][0]["values"] == [27, 3, 0]
+
+
+def test_periods_with_a_name_are_days_for_others(db: Session) -> None:
+    """Eras are named after what somebody listened to, chapters by the person themselves."""
+    w = world(db)
+    allow(db)
+    era = TimeMachineEra(
+        user_id=w.ana.id, start_day=date(2026, 1, 1), end_day=date(2026, 1, 31), title="Secret era"
+    )
+    chapter = TimeMachineChapter(user_id=w.ana.id, title="Divorce", start_day=date(2026, 2, 1), end_day=date(2026, 2, 28))  # fmt: skip
+    db.add_all([era, chapter])
+    db.commit()
+    for period, compare in ((chapter, era), (era, chapter)):
+        specs = [{"spec": f"{'era' if x is era else 'chapter'}:{x.id}"} for x in (period, compare)]
+        board = a_board(db, w.ana, {"type": "bar", **plays("month"), "period": specs[0], "compare": specs[1]})
+        made = links.preview(db, w.ana, Wanted("report", dashboard_id=board), now=NOW)["page"]
+        (block,) = made["report"]["sections"][0]["blocks"]
+        assert block["chart"]["compared"] == ("January 2026" if compare is era else "February 2026")
+        shown = json.dumps(made, default=str)
+        assert "Secret" not in shown and "Divorce" not in shown
+
+
 def test_what_is_personal_is_no_grouping() -> None:
     """A dimension or a number a dataset gets later isn't shown until somebody decides that it may be."""
     personal = {"device", "device_group", "client", "playlist", "collection", "import_source", "origin", "context_type", "source_kind",
@@ -539,6 +594,24 @@ def test_frozen_follows_privacy(db: Session) -> None:
     assert not gone(db, frozen)  # nothing is hidden any more
 
 
+@pytest.mark.parametrize("into", ["the other one", "the hidden one"])
+def test_an_artist_that_becomes_a_hidden_one_closes_what_names_it(db: Session, into: str) -> None:
+    """The library had the hidden artist twice, and the link names the other one."""
+    from sonara.services.insights import merges
+
+    w = world(db)
+    allow(db)
+    _, named = make(db, w.ana)
+    assert "Alpha" in json.dumps(links.opened(db, named, now=NOW))
+    hidden, other = (t.artist_links[0].artist_id for t in (w.secret["own"], w.lib["Alpha 1"]))
+    source, target = (hidden, other) if into == "the other one" else (other, hidden)
+    _, twins = make(db, w.twin)
+    merges.merged(db, "artist", source, target)
+    db.commit()
+    assert now_playing.profile(db, w.ana.id).hidden_artist_ids == [target]
+    assert gone(db, named) and not gone(db, twins)
+
+
 def test_history_deleted(db: Session) -> None:
     """Links that counted deleted days are taken back; one about another time stays."""
     w = world(db)
@@ -555,6 +628,37 @@ def test_history_deleted(db: Session) -> None:
     outside.history_deleted(db, w.ana.id)
     db.commit()
     assert gone(db, kept) and not gone(db, twins)
+
+
+def test_cards_that_count_from_the_beginning_go_with_earlier_days(db: Session) -> None:
+    """The 100th play rests on the 99 before it, and what was new in March on what was played before."""
+    w = world(db)
+    allow(db)
+    h.listen(
+        db, w.ana, *(h.Listen(w.lib["Gamma 2"], at(3, 12, 8) + timedelta(minutes=4 * n)) for n in range(39))
+    )
+    achievements.check(db, w.ana, now=NOW)
+    db.commit()
+    plays = db.scalars(select(InsightsAchievement).where(InsightsAchievement.user_id == w.ana.id,
+                                                         InsightsAchievement.key == "plays_100")).one()  # fmt: skip
+    march = {"from": "2026-03-01", "to": "2026-03-31"}
+    asked = {
+        "kept": {"kind": "top_tracks", "period": march}, "new": {"kind": "discovery", "period": march},
+        "hundred": {"kind": "achievement", "subject_id": str(plays.id)},
+    }  # fmt: skip
+    tokens = {
+        name: make(db, w.ana, Wanted("card", card=CardAsk.model_validate(ask)))[1]
+        for name, ask in asked.items()
+    }
+    said = links.opened(db, tokens["hundred"], now=NOW)
+    assert "100 plays" in json.dumps(said)
+    outside.history_deleted(db, w.ana.id, since=at(1, 2), until=at(1, 20))
+    db.commit()
+    assert {name: gone(db, token) for name, token in tokens.items()} == {
+        "kept": False,
+        "new": True,
+        "hundred": True,
+    }
 
 
 def test_deleting_history_in_the_settings(db: Session, client: TestClient, app: Any) -> None:

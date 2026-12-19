@@ -47,6 +47,7 @@ __all__ = [
     "filename",
     "pack",
     "read_file",
+    "unnamed",
     "unpack",
 ]
 
@@ -173,11 +174,18 @@ def _called(widget: Mapping[str, Any] | None) -> dict[str, Any]:
 
 @dataclass
 class Packed:
-    """``left_out``: what stays here, ``[{widget, title, field, kind}]``."""
+    """``left_out``: what stays here, ``[{widget, title, field, kind}]``. ``named``: what the entities with a name are in this
+    library, ``{token: (kind, id)}``; it isn't part of the file."""
 
     config: dict[str, Any]
     entities: dict[str, dict[str, Any]] = field(default_factory=dict)
+    named: dict[str, tuple[str, str]] = field(default_factory=dict)
     left_out: list[dict[str, Any]] = field(default_factory=list)
+
+
+def unnamed(kind: str | None) -> dict[str, Any]:
+    """What a file says about something that stays where it was made."""
+    return {"kind": kind, "name": None, "by": None, "mbid": None}
 
 
 def pack(ctx: Context, config: Mapping[str, Any]) -> Packed:
@@ -211,7 +219,9 @@ def pack(ctx: Context, config: Mapping[str, Any]) -> Packed:
         if value not in tokens:
             tokens[value] = f"@{len(tokens) + 1}"
             known = names.get(value) if kind in NAMED else None
-            out.entities[tokens[value]] = known or {"kind": kind, "name": None, "by": None, "mbid": None}
+            out.entities[tokens[value]] = known or unnamed(kind)
+            if known is not None:
+                out.named[tokens[value]] = (known["kind"], value)
         if names.get(value) is None:
             entry = {**_called(widget), "field": leaf["field"], "kind": kind}
             if entry not in out.left_out:

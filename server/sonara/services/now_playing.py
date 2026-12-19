@@ -161,12 +161,26 @@ def track_json(db: Session, track: Track, *, public: bool) -> dict[str, Any]:
 
 
 def _hidden(db: Session, track: Track, row: PublicProfile | None) -> bool:
+    """The rule of the statistics others see (``insights.outside``): a hidden artist's own tracks, those they are a guest on
+    or that count for them, and those on their albums."""
+    from sonara.services import statistics
+
     if row is None:
         return False
     if row.hide_explicit and track.explicit:
         return True
     hidden = set(row.hidden_artist_ids or [])
-    return bool(hidden and (set(role_ids(track, "primary")) | set(role_ids(track, "featured"))) & hidden)
+    if not hidden:
+        return False
+    if (set(role_ids(track, "primary")) | set(role_ids(track, "featured"))) & hidden:
+        return True
+    if (
+        track.album_id
+        and db.scalar(select(Album.album_artist_id).where(Album.id == track.album_id)) in hidden
+    ):
+        return True
+    credited = statistics.credited_artists(select(Track.id).where(Track.id == track.id))
+    return not hidden.isdisjoint(db.scalars(select(credited.c.artist_id)))
 
 
 def hidden_publicly(db: Session, track: Track, row: PublicProfile | None) -> bool:
@@ -278,18 +292,19 @@ def shared_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, 
 def public_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, Any]:
     """Thirty-day listening totals and top artists and tracks (what the user chose to share), counted without what others
     don't see (``insights.outside``, Phase 43): private sessions, hidden artists and playlists and explicit tracks are in no
-    number either, or the totals would give away what the lists leave out. Counted once a minute."""
+    number either, or the totals would give away what the lists leave out. Counted once an hour: totals that move with every
+    play say when each was."""
     from sonara.services.insights import cards, outside, scope
 
     if not row.statistics:
         raise NotFound("No public statistics.")
-    minute = utcnow().strftime("%Y-%m-%dT%H:%M")
+    hour = utcnow().strftime("%Y-%m-%dT%H")
 
     def count() -> dict[str, Any]:
         with scope.as_person(db, user):
             return _thirty_days(db, user, outside.scope_for(db, user))
 
-    return cards.once(cache.key("public-statistics", outside.state(db, user), minute), 60, count)
+    return cards.once(cache.key("public-statistics", outside.state(db, user), hour), cards.LIVE_TTL_S, count)
 
 
 def _thirty_days(db: Session, user: User, seen: HistoryScope) -> dict[str, Any]:

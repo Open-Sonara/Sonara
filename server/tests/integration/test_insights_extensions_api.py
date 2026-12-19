@@ -70,7 +70,7 @@ def test_turning_one_on_and_off(
         "id": f"module:{MODULE_ID}:mood", "module_id": MODULE_ID, "module_name": "Insight", "key": "mood",
         "kind": "metric", "kind_label": "Number", "label": "Mood", "description": "", "personal": True,
         "inputs": [{"id": "listening_days", "label": "Days",
-                    "description": "How many plays and how long you listened on each day."}],
+                    "description": "How many plays and how long you listened on each day, private sessions included."}],
         "allowed": False, "chosen_inputs": [], "settings": {}, "available": True, "problem": None, "unit": "score", "file": None, "can_refresh": True,
         "computed_at": None, "warning": None,
     }  # fmt: skip
