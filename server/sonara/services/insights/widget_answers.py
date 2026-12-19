@@ -96,7 +96,8 @@ def answer(
     committed."""
     out = _blank(widget)
     if widget.type == "text":
-        return {**out, "state": "ready"}
+        # no made-up title: it would stand above the text
+        return {**out, "title": widget.title.strip(), "state": "ready"}
     if widget.type == "module":
         assert widget.options.module is not None
         return _module(ctx, out, widget.options.module, widget.period or frame.period, fetching)

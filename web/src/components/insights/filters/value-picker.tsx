@@ -69,6 +69,8 @@ export function ValuePicker({
   };
   const label = field.label.toLocaleLowerCase();
   const chips = value.slice(0, CHIPS);
+  const single = value.length ? nameOfValue(field, value[0], names) : "Choose";
+  const words = multiple ? (value.length ? "Choose more" : `Choose ${field.kind === "entity" ? label : "values"}`) : single;
   return (
     <div className="grid min-w-0 flex-1 basis-48 gap-1.5">
       <Popover
@@ -85,13 +87,13 @@ export function ValuePicker({
             type="button"
             variant="outline"
             className="w-full min-w-0 justify-between font-normal"
-            aria-label={`${field.label}: ${value.length ? value.map((v) => nameOfValue(field, v, names)).join(", ") : "nothing chosen"}`}
+            aria-label={`${field.label}: ${multiple && value.length ? `${value.map((v) => nameOfValue(field, v, names)).join(", ")}. ` : ""}${words}`} // what's chosen, and the words on it
             aria-invalid={invalid || undefined}
             aria-describedby={describedBy}
             data-testid="filter-values"
           >
             <span className={cn("truncate", (multiple || value.length === 0) && "text-muted-foreground")}>
-              {multiple ? (value.length ? "Choose more" : `Choose ${field.kind === "entity" ? label : "values"}`) : value.length ? nameOfValue(field, value[0], names) : "Choose"}
+              {words}
             </span>
             <ChevronsUpDown className="size-4 shrink-0 opacity-60" aria-hidden />
           </Button>

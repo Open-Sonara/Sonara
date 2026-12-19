@@ -11,6 +11,8 @@ import { conditionPickerTypes, fieldValue, isFieldVisible, missingRequired } fro
 import { type CatalogIndex, createIdFactory, indexCatalog, unavailableReason } from "@/lib/flow/editor/graph";
 import { type RuleModel, type RuleStep, isRuleStepType, ruleToGraph, stepFromType } from "@/lib/flow/editor/rule";
 import { availableVariables } from "@/lib/flow/editor/variables";
+import { type NumberSource, reportVariables, sourcesIn, withReportVariables } from "@/lib/insights/w4/flow";
+import { useNumberParts } from "@/lib/insights/w4/use-flow";
 import type { FlowCatalog, FlowNodeType, FlowScope } from "@/lib/flow/types";
 import { cn } from "@/lib/utils";
 import { categoryStyle } from "./category";
@@ -82,15 +84,21 @@ export function RuleBuilderForm({
   }, [catalog, withIds, index]);
   const lists = useEntityLists(need, catalog, workflowId);
 
+  const sourceKey = JSON.stringify(sourcesIn(graph));
+  const sources = useMemo(() => JSON.parse(sourceKey) as NumberSource[], [sourceKey]);
+  const numbers = useNumberParts(sources).parts;
+  const variablesFor = (nodeId: string | null) => withReportVariables(availableVariables(graph, index, nodeId, catalog), reportVariables(graph, index, nodeId, numbers));
+
   const envFor = (step: RuleStep): FieldEnv => ({
     catalog,
-    variables: availableVariables(graph, index, step.id ?? null, catalog),
+    variables: variablesFor(step.id ?? null),
     graphVariables: graph.variables,
     lists,
     labels,
     onLabel: (id, name) => setLabels((l) => ({ ...l, [id]: name })),
     config: step.config,
     readOnly: false,
+    step: { type: step.type, graph },
   });
 
   const setStep = (which: "trigger" | number, step: RuleStep) => {
@@ -99,7 +107,7 @@ export function RuleBuilderForm({
   };
 
   const conditionOn = rule.condition !== null;
-  const conditionVariables = availableVariables(graph, index, withIds.conditionId ?? null, catalog);
+  const conditionVariables = variablesFor(withIds.conditionId ?? null);
 
   return (
     <div className="grid gap-5">

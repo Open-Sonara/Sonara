@@ -48,7 +48,7 @@ describe("Saved files", () => {
     expect(report).toHaveTextContent(/Report, PDF\. Made .*, kept until .*\. Open the report/);
     expect(report).toHaveTextContent("One chart became a table.");
     expect(within(report).getByRole("link", { name: "Open the report" })).toHaveAttribute("href", "/insights/reports?run=run1");
-    expect(within(report).getByRole("link", { name: "Save “Weekly listening, Last week” (PDF)" })).toHaveAttribute("href", "/api/v1/insights/exports/f1/file");
+    expect(within(report).getByRole("link", { name: "Save it: “Weekly listening, Last week” (PDF)" })).toHaveAttribute("href", "/api/v1/insights/exports/f1/file");
     expect(within(running).getByRole("progressbar")).toBeInTheDocument();
     expect(failed).toHaveTextContent("larger than this server allows");
     expect(old).toHaveTextContent("Not kept any more");

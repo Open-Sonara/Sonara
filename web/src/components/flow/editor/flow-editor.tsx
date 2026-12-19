@@ -48,6 +48,8 @@ import { readRule, ruleToGraph, type RuleModel } from "@/lib/flow/editor/rule";
 import { matchShortcut } from "@/lib/flow/editor/shortcuts";
 import type { EntityLookup } from "@/lib/flow/editor/summary";
 import { availableVariables } from "@/lib/flow/editor/variables";
+import { type NumberSource, reportVariables, sourcesIn, withReportVariables } from "@/lib/insights/w4/flow";
+import { useNumberParts } from "@/lib/insights/w4/use-flow";
 import type { FlowCatalog, FlowExecution, FlowProblem, FlowValidation, FlowVariable, FlowWebhookToken, FlowWorkflow } from "@/lib/flow/types";
 import { isTypingTarget } from "@/lib/player/shortcuts";
 import { cn } from "@/lib/utils";
@@ -291,7 +293,11 @@ export function FlowEditor({ workflow, catalog }: { workflow: FlowWorkflow; cata
   const lists = useEntityLists(need, catalog, id);
   const lookup: EntityLookup = useCallback((type, value) => labels[value] ?? lists.options[type]?.find((o) => o.value === value)?.label, [labels, lists]);
   const onLabel = useCallback((value: string, name: string) => setLabels((l) => (l[value] === name ? l : { ...l, [value]: name })), []);
-  const variablesFor = useCallback((nodeId: string) => availableVariables(graph, index, nodeId, catalog), [graph, index, catalog]);
+  // The reports and dashboards its steps make numbers of; the list keeps its identity while nothing about them changes
+  const sourceKey = JSON.stringify(sourcesIn(graph));
+  const sources = useMemo(() => JSON.parse(sourceKey) as NumberSource[], [sourceKey]);
+  const numbers = useNumberParts(sources).parts;
+  const variablesFor = useCallback((nodeId: string) => withReportVariables(availableVariables(graph, index, nodeId, catalog), reportVariables(graph, index, nodeId, numbers)), [graph, index, catalog, numbers]);
   const ruleReading = useMemo(() => readRule(graph, index), [graph, index]);
 
   // --- graph operations ------------------------------------------------------------------------------------------

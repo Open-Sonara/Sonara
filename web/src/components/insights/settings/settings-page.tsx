@@ -37,6 +37,7 @@ import {
 } from "@/lib/insights/settings";
 import type { InsightsPreferences } from "@/lib/insights/types";
 import { useInsightsPreferences, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
+import { ModulesSection } from "../extensions/extensions-page";
 import { Note } from "../parts";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -453,6 +454,7 @@ export function InsightsSettingsPage() {
     <div className="grid min-w-0 gap-5" data-testid="insights-settings">
       <h2 className="text-lg font-semibold tracking-tight">Your preferences</h2>
       <Preferences />
+      <ModulesSection />
       {admin && (
         <>
           <h2 className="pt-2 text-lg font-semibold tracking-tight">For administrators</h2>

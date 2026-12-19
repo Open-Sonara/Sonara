@@ -6,6 +6,7 @@
  */
 import { ListFilter, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { SingleSelect } from "@/components/smart/single-select";
 import { Button } from "@/components/ui/button";
 import { NumberInput, SelectField } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
@@ -19,6 +20,7 @@ import { changeQuestion, datasetGroups, externalOf, orderOf, orders, type Questi
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import type { PageFrame } from "@/lib/insights/w4/widget-answers";
 import { FilterDialog } from "../filters/filter-dialog";
+import { MANY } from "../filters/filter-editor";
 import { PeriodPicker } from "../toolbar";
 
 interface Pick {
@@ -63,7 +65,8 @@ function Picks({ label, hint, add, options, value, most, least = 0, onChange, te
           ))}
         </ul>
       )}
-      {left.length > 0 && value.length < most && (
+      {left.length > MANY && value.length < most && <SingleSelect label={add} placeholder={add} value={null} onChange={(key) => onChange([...value, key])} options={left.map((o) => ({ value: o.key, label: o.label }))} emptyText="Nothing with this name." className="sm:w-64" />}
+      {left.length > 0 && left.length <= MANY && value.length < most && (
         // It only adds, so it never holds a value of its own.
         <Select value="" onValueChange={(key) => key && onChange([...value, key])}>
           <SelectTrigger className="w-full min-w-0 sm:w-64" aria-label={add} data-testid={`${testId}-add`}>

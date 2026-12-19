@@ -28,7 +28,7 @@ import type {
   Report,
   ReportBody,
   ReportList,
-  ReportRecipient,
+  ReportRecipientList,
   ReportRun,
   ReportRunList,
   ReportRunSummary,
@@ -77,9 +77,10 @@ export const reportsApi = {
   run: (id: UUID) => api.get<ReportRun>(`${REPORTS}/runs/${id}`),
   keepRun: (id: UUID, keep: boolean) => api.patch<ReportRunSummary>(`${REPORTS}/runs/${id}`, { keep }),
   removeRun: (id: UUID) => api.delete<void>(`${REPORTS}/runs/${id}`),
-  recipients: (id: UUID) => api.get<{ items: ReportRecipient[]; limit: number }>(`${REPORTS}/${id}/recipients`),
-  addRecipient: (id: UUID, userId: UUID) => api.post<ReportRecipient>(`${REPORTS}/${id}/recipients`, { user_id: userId }),
-  removeRecipient: (id: UUID, userId: UUID) => api.delete<void>(`${REPORTS}/${id}/recipients/${userId}`),
+  recipients: (id: UUID) => api.get<ReportRecipientList>(`${REPORTS}/${id}/recipients`),
+  /** Both answer with everybody who gets it now. */
+  addRecipient: (id: UUID, userId: UUID) => api.post<ReportRecipientList>(`${REPORTS}/${id}/recipients`, { user_id: userId }),
+  removeRecipient: (id: UUID, userId: UUID) => api.delete<ReportRecipientList>(`${REPORTS}/${id}/recipients/${userId}`),
   answer: (id: UUID, accept: boolean) => api.post<void>(`${REPORTS}/${id}/answer`, { accept }),
 };
 
@@ -98,6 +99,11 @@ export const exportsApi = {
     if (!answer.ok) throw apiErrorFromResponse(answer.status, await answer.json().catch(() => null), answer.headers);
     void answer.body?.cancel().catch(() => undefined);
   },
+};
+
+/** The designs of statistics cards, for the step of Sonara Flow that makes one (the cards themselves are W5's). */
+export const cardDesignsApi = {
+  list: () => api.get<{ items: { ref: string; name: string; description: string | null; own: boolean; is_default: boolean }[] }>("/insights/cards/designs"),
 };
 
 export const insightsPlaylistsApi = {

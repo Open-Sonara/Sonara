@@ -107,7 +107,9 @@ describe("what is known about the values", () => {
     const result = answer([["artist", "entity"]], [["plays", "count"], ["energy", "percent", { basis: "estimated" }]], [[["a"], [3, 60]], [["b"], [2, null]]], { basis: "estimated" });
     const data = made(result, "table");
     expect(data.series[0].points[0].estimated).toBeUndefined();
-    expect(data.series[1].points.map((p) => [p.estimated, p.missing])).toEqual([[true, undefined], [undefined, "No value"]]);
+    expect(data.series[1].points.map((p) => [p.estimated, p.missing])).toEqual([[true, undefined], [undefined, "Not enough data"]]);
+    const length = answer([["artist", "entity"]], [["average_ms", "ms", { additive: false }]], [[["a"], [null]]]);
+    expect(made(length, "table").series[0].points[0].missing).toBe("No value");
     const byMood = answer([["mood", "choice", { basis: "estimated" }]], [["plays", "count"]], [[["calm"], [3]]]);
     expect(made(byMood, "bar").series[0].points[0].estimated).toBe(true);
   });

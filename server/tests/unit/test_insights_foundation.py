@@ -78,6 +78,16 @@ def test_every_dataset_is_complete_and_explained() -> None:
                 )
 
 
+def test_long_lists_of_filter_fields_have_headings() -> None:
+    """More than 15 fields are a list to search in; the headings say where to look."""
+    long = [ds for ds in datasets.all_datasets() if len(ds.filter_fields()) > 15]
+    assert {"listening", "sessions", "usage", "library"} <= {ds.key for ds in long}
+    for ds in long:
+        assert [f.key for f in ds.filter_fields().values() if not f.group] == [], ds.key
+        labels = [(f.group, f.label) for f in ds.filter_fields().values()]
+        assert len(labels) == len(set(labels)), f"{ds.key} has two fields with one name under a heading"
+
+
 def test_a_term_explains_only_the_metric_it_is_about() -> None:
     """Datasets share keys: a completed download isn't a play heard to the end."""
     assert datasets.Metric("completed", "Completed plays").explained_by() == "completed"

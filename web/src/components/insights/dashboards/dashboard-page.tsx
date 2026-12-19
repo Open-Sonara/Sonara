@@ -36,7 +36,7 @@ import { type Behind, BehindSheet } from "../behind/behind-sheet";
 import { ExportDialog } from "../export-dialog";
 import { Note } from "../parts";
 import "../print.css";
-import { ShareItem } from "../share-slot";
+import { ShareSlot } from "../share-slot";
 import { InsightsToolbar } from "../toolbar";
 import { WidgetBuilder } from "../widgets/widget-builder";
 import { DashboardDialogs, type DashboardDoing, DashboardMenuItems } from "./dashboard-actions";
@@ -206,6 +206,7 @@ function Shown({ dashboard, stale }: { dashboard: Dashboard; stale: boolean }) {
                   <Pencil aria-hidden /> Edit
                 </Button>
               )}
+              {!empty && !full.on && <ShareSlot target={{ kind: "dashboard", name: dashboard.name, dashboardId: id }} />}
               <Button variant="outline" size="icon" onClick={full.toggle} aria-label={full.on ? "Leave full screen" : "Full screen"} data-testid="dashboard-fullscreen">
                 {full.on ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
               </Button>
@@ -234,7 +235,6 @@ function Shown({ dashboard, stale }: { dashboard: Dashboard; stale: boolean }) {
                       <DropdownMenuItem onSelect={() => setExporting(true)} disabled={empty}>
                         Save the numbers as a file
                       </DropdownMenuItem>
-                      <ShareItem kind="dashboard" id={id} />
                     </>
                   )}
                   <DashboardMenuItems dashboard={dashboard} canCreate={canCreate} start={setDoing} onCopied={(next) => router.push(`/insights/dashboards/${next.id}`)} />

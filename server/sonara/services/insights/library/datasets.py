@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import distinct, func, or_, select
@@ -64,6 +65,12 @@ _LIBRARY_CHECKS = [c for c in checks.library_checks() if c.only_playable and c.p
 _PERSONAL_CHECKS = [c for c in checks.CHECKS.values() if c.personal]
 _QUALITY_CHECKS = [c for c in checks.CHECKS.values() if c.permission == QUALITY]
 _CHOICE = ("eq", "ne", "in", "not_in")
+# the headings a filter's fields stand under
+MUSIC, FILE, SOUND_QUALITY, PLAYED = "The music", "The file", "Quality", "Your listening"
+
+
+def _under(heading: str, *found: Dimension) -> tuple[Dimension, ...]:
+    return tuple(replace(d, group=heading) for d in found)
 
 
 def _format(key: str, name: str | None = None) -> Dimension:
@@ -72,7 +79,7 @@ def _format(key: str, name: str | None = None) -> Dimension:
 
 
 _FORMATS = tuple(_format(k) for k in FORMATS if k != "size")
-_OF_TRACKS = (
+_OF_TRACKS = (*_under(MUSIC,
     Dimension("artist", "Artist", "entity", entity="artist", overlaps=True, subject="music"),
     Dimension("album", "Album", "entity", entity="album", subject="music"),
     Dimension("genre", "Genre", "entity", entity="genre", overlaps=True, subject="music"),
@@ -83,19 +90,21 @@ _OF_TRACKS = (
     Dimension("added_ago", "Added", "bucket", values=source.AGES),
     Dimension("lyrics", "Lyrics", "choice", values=(("synced", "Synced"), ("available", "Plain text"), ("none", "None found"))),
     Dimension("explicit", "Explicit", "choice", values=(("yes", "Explicit"), ("no", "Not explicit"))),
+), *_under(FILE,
     Dimension("folder", "Library folder", "entity", entity="library_root", overlaps=True),
     *_FORMATS,
     _format("size", "file_size"),
+), *_under(SOUND_QUALITY,
     Dimension("compliance", "Against the quality profile", "choice", values=tuple(quality.COMPLIANCE_NAMES.items()),
               permission=QUALITY),
     Dimension("tier", "Quality tier", "choice", values=tuple(quality.TIER_NAMES.items()), permission=QUALITY),
     Dimension("authenticity", "Where the sound came from", "choice", values=tuple(quality.VERDICT_NAMES.items()),
               basis="estimated", permission=QUALITY),
-)  # fmt: skip
+))  # fmt: skip
 _FIELDS = (
-    Field("title", "Title", "text"),
-    Field("year", "Release year", "number", minimum=0, maximum=3000),
-    Field("duration", "Length", "number", unit="ms", minimum=0),
+    Field("title", "Title", "text", group=MUSIC),
+    Field("year", "Release year", "number", minimum=0, maximum=3000, group=MUSIC),
+    Field("duration", "Exact length", "number", unit="ms", minimum=0, group=MUSIC),
     Field(
         "quality_check",
         "Quality check",
@@ -103,6 +112,7 @@ _FIELDS = (
         values=_named(_QUALITY_CHECKS),
         permission=QUALITY,
         ops=_CHOICE,
+        group=SOUND_QUALITY,
     ),
 )
 _TRACKS = Metric("tracks", "Tracks", definition="library_tracks")
@@ -284,7 +294,10 @@ class Library(_OfTracks):
             description="Different artists, also those only featured.",
         ),
     )
-    fields = (*_FIELDS, Field("check", "Check", "choice", values=_named(_LIBRARY_CHECKS), ops=_CHOICE))
+    fields = (
+        *_FIELDS,
+        Field("check", "Check", "choice", values=_named(_LIBRARY_CHECKS), ops=_CHOICE, group=SOUND_QUALITY),
+    )
 
 
 class Usage(_OfTracks):
@@ -311,12 +324,19 @@ class Usage(_OfTracks):
     )
     dimensions = (
         *_OF_TRACKS,
-        Dimension("played_times", "How often you played it", "bucket", values=source.PLAYS),
+        Dimension("played_times", "How often you played it", "bucket", values=source.PLAYS, group=PLAYED),
     )
     fields = (
         *_FIELDS,
-        Field("check", "Check", "choice", values=_named([*_PERSONAL_CHECKS, *_LIBRARY_CHECKS]), ops=_CHOICE),
-        Field("play_count", "Your plays", "number", minimum=0),
+        Field(
+            "check",
+            "Check",
+            "choice",
+            values=_named([*_PERSONAL_CHECKS, *_LIBRARY_CHECKS]),
+            ops=_CHOICE,
+            group=SOUND_QUALITY,
+        ),
+        Field("play_count", "Your plays", "number", minimum=0, group=PLAYED),
     )
 
     def version(self, ctx: Context) -> str:

@@ -21,10 +21,14 @@ import { useOpener } from "@/lib/insights/w4/use-opener";
 import { refreshRuns, runActive, useRunChange, useRuns } from "@/lib/insights/w4/use-reports";
 import { formatDateTime } from "@/lib/utils/format";
 import { ExportDialog } from "../export-dialog";
-import { ShareItem } from "../share-slot";
+import { ShareDialog, type ShareTarget } from "../share-dialog";
+import { canShare } from "../share-slot";
 
 /** Where a run is read; notifications lead there too. */
 export const runHref = (run: Pick<ReportRunSummary, "id" | "report_id">) => `/insights/reports${run.report_id ? `/${run.report_id}` : ""}?run=${run.id}`;
+
+/** What is shared of a run: its numbers as they were counted, or the setup of its report. */
+export const runTarget = (run: Pick<ReportRunSummary, "id" | "report_id" | "title">): ShareTarget => ({ kind: "report", name: run.title, runId: run.id, reportId: run.report_id });
 
 /** Only what isn't as it should be gets a word. */
 export function RunState({ run }: { run: Pick<ReportRunSummary, "status" | "warnings"> }) {
@@ -92,9 +96,9 @@ function RunRow({ run, title, mine }: { run: ReportRunSummary; title: boolean; m
   );
 }
 
-/** Keeping, saving, sharing and deleting a run. `open`: also opening it, where it isn't open already. */
+/** Keeping, saving and deleting a run. `open`: also opening and sharing it, where it isn't open already (its page has a button for that). */
 export function RunMenu({ run, mine, onGone, open: offerOpen = false, variant = "ghost" }: { run: ReportRunSummary; mine: boolean; onGone?: () => void; open?: boolean; variant?: "ghost" | "outline" }) {
-  const [doing, setDoing] = useState<"export" | "delete" | null>(null);
+  const [doing, setDoing] = useState<"export" | "share" | "delete" | null>(null);
   const canCreate = useInsightsStatus().data?.can_create ?? false;
   const change = useRunChange(run, onGone);
   const about = run.period ? `${run.title}, ${run.period.label}` : run.title;
@@ -115,7 +119,7 @@ export function RunMenu({ run, mine, onGone, open: offerOpen = false, variant = 
             </DropdownMenuItem>
           )}
           {ready && canCreate && <DropdownMenuItem onSelect={() => setDoing("export")}>Save as a file</DropdownMenuItem>}
-          {mine && ready && canCreate && run.scope === "personal" && <ShareItem kind="run" id={run.id} />}
+          {offerOpen && mine && ready && canCreate && canShare() && <DropdownMenuItem onSelect={() => setDoing("share")}>Share</DropdownMenuItem>}
           {mine && canCreate && (
             <>
               {ready && <DropdownMenuItem onSelect={() => change.keep.mutate(!run.keep)}>{run.keep ? "Let it go with older ones" : "Always keep this one"}</DropdownMenuItem>}
@@ -128,6 +132,7 @@ export function RunMenu({ run, mine, onGone, open: offerOpen = false, variant = 
         </DropdownMenuContent>
       </DropdownMenu>
       {doing === "export" && <ExportDialog ask={{ kind: "report", run_id: run.id }} name={about} people={run.scope === "administrative"} onClose={() => setDoing(null)} />}
+      {doing === "share" && <ShareDialog target={runTarget(run)} open onOpenChange={(next) => !next && setDoing(null)} />}
       {doing === "delete" && <DeleteRun run={run} about={about} remove={change.remove} onClose={() => setDoing(null)} />}
     </>
   );

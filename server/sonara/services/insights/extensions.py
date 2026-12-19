@@ -200,7 +200,7 @@ def _extension(module: Module, raw: Any, granted: set[str]) -> Extension | None:
     try:
         spec = mf.InsightsExtensionSpec.model_validate(raw)
     except ValueError:
-        logger.warning("an Insights extension no longer fits", extra={"module": module.id})
+        logger.warning("an Insights extension no longer fits", extra={"module_id": module.id})
         return None
     problem = None
     if module.status != "enabled":

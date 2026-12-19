@@ -1,18 +1,14 @@
 "use client";
 
 /**
- * Sonara Insights (Phase 43): where a dashboard, a report or an answer is shared from. W5 builds sharing: until the page
- * `shared` works there is nothing here, so nobody meets a button that does nothing.
+ * Sonara Insights (Phase 43): where a dashboard, a report and a report as it was made are shared from. The dialog is W5's;
+ * nothing is here while the page of what one shares isn't built, nor for people who may not share.
  */
-import Link from "next/link";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { insightsPageBuilt } from "@/lib/insights/nav";
+import { ShareButton, type ShareTarget } from "./share-dialog";
 
-export function ShareItem({ kind, id }: { kind: "dashboard" | "report" | "run"; id: string }) {
-  if (!insightsPageBuilt("shared")) return null;
-  return (
-    <DropdownMenuItem asChild>
-      <Link href={`/insights/shared?${kind}=${id}`}>Share</Link>
-    </DropdownMenuItem>
-  );
+export const canShare = (): boolean => insightsPageBuilt("shared");
+
+export function ShareSlot({ target }: { target: ShareTarget }) {
+  return canShare() ? <ShareButton target={target} /> : null;
 }

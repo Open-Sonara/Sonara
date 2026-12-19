@@ -35,6 +35,8 @@ const ENTITY_TYPES = new Set([
   "vault_destination",
   "vault_recovery_point",
   "blend",
+  "insights_report",
+  "insights_dashboard",
   "users",
 ]);
 
