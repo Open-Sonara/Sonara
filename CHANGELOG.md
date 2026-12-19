@@ -115,6 +115,7 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 - **Now Playing widget:** its PNG showed boxes for accents, Cyrillic and other letters.
 - **Storage:** estimates of copy jobs use the prices set on the provider, and Vault's cost preview uses the same gigabyte as the rest of Storage.
 - **Sonara Migration** recognizes a play that started in the same second as one Sonara already has, also when the same short song was played again right after it. Such plays came in twice.
+- **Side panel:** one opened in the first moment after a page loaded closed again when the saved layout arrived. It stays open, and that is saved.
 - **Keyboard and large text:** dialogs a page opened (a device's name, merging artists or albums, saving a playlist) left the focus at the top of the page. A switch grows with large text instead of its knob sticking out. The table of people in a Blend's statistics can be scrolled with the keyboard on narrow screens.
 
 ## [1.14.0] - 2026-12-18

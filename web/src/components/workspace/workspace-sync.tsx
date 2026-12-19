@@ -15,22 +15,35 @@ export function WorkspaceSync() {
   const queryClient = useQueryClient();
   const { layout, update, workspace } = useLayout();
   const ready = useRef(false);
+  const changed = useRef(false); // the panel was opened, closed or switched before the saved layout was there
   const right = workspace.data?.layout.right;
 
   useEffect(() => {
     if (!right) return;
     const tab = VIEW_TO_TAB[right.view] ?? "now-playing";
     const ui = useUiStore.getState();
+    if (changed.current) {
+      // What somebody just did counts, not what was saved before: it's saved now.
+      changed.current = false;
+      ready.current = true;
+      const view = TAB_TO_VIEW[ui.rightPanelTab];
+      update({ right: { open: ui.rightPanelOpen, view, ...(view === "module" ? { module_panel: ui.rightPanelModule } : {}) } });
+      return;
+    }
     const modulePanel = tab === "module" ? (right.module_panel ?? null) : ui.rightPanelModule;
     if (ui.rightPanelOpen !== right.open || ui.rightPanelTab !== tab || ui.rightPanelModule !== modulePanel)
       useUiStore.setState({ rightPanelOpen: right.open, rightPanelTab: tab, rightPanelModule: modulePanel });
     ready.current = true;
-  }, [right]);
+  }, [right, update]);
 
   useEffect(
     () =>
       useUiStore.subscribe((s, prev) => {
-        if (!ready.current || (s.rightPanelOpen === prev.rightPanelOpen && s.rightPanelTab === prev.rightPanelTab && s.rightPanelModule === prev.rightPanelModule)) return;
+        if (s.rightPanelOpen === prev.rightPanelOpen && s.rightPanelTab === prev.rightPanelTab && s.rightPanelModule === prev.rightPanelModule) return;
+        if (!ready.current) {
+          changed.current = true;
+          return;
+        }
         const server = queryClient.getQueryData<Workspace>(WORKSPACE_KEY)?.layout.right;
         const view = TAB_TO_VIEW[s.rightPanelTab];
         const modulePanel = view === "module" ? s.rightPanelModule : (server?.module_panel ?? null);
