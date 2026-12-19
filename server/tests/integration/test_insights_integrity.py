@@ -3,6 +3,7 @@ what looks wrong is listed and stays; how much is known about the plays."""
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -52,7 +53,7 @@ def test_a_plain_history_is_fine(db: Session, ana: User, dispatched: Queue) -> N
     assert set(before.values()) == {"unchecked"} and set(before) == set(integrity.CHECKS)
     found = _check(db, ana, dispatched)
     assert {r["state"] for r in found.values()} == {"good"}
-    assert found["sums"]["text"] == "1 months were counted again and agree with the plays."
+    assert found["sums"]["text"] == "1 month was counted again and agrees with the plays."
     assert found["loose"]["text"] == "There was nothing to look at."
 
 
@@ -212,3 +213,13 @@ def test_many_plays(db: Session, ana: User, dispatched: Queue) -> None:
     assert _check(db, ana, dispatched)["bursts"]["state"] == "good"
     assert integrity.coverage(db, ana)["total"] == 50_000
     assert utcnow() - started < timedelta(seconds=30)
+
+
+def test_one_of_something_is_said_as_one() -> None:
+    for check in integrity.CHECKS.values():
+        for found, looked_at in ((0, 0), (0, 1), (0, 1200), (1, 1200), (1200, 1200)):
+            said = check.says(found, looked_at, found)
+            assert "{" not in said and said.endswith("."), said
+            assert not re.match(r"1 \w+s ", said) and "1 months" not in said, said
+    assert integrity.CHECKS["bursts"].says(1, 40, 0) == "1 hour has more than 60 plays."
+    assert integrity.CHECKS["bursts"].says(1200, 4000, 0) == "1,200 hours have more than 60 plays."

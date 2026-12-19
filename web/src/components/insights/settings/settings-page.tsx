@@ -37,6 +37,7 @@ import {
 } from "@/lib/insights/settings";
 import type { InsightsPreferences } from "@/lib/insights/types";
 import { useInsightsPreferences, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
+import { DATA_QUALITY } from "@/lib/insights/w3/data";
 import { ModulesSection } from "../extensions/extensions-page";
 import { Note } from "../parts";
 
@@ -455,6 +456,11 @@ export function InsightsSettingsPage() {
       <h2 className="text-lg font-semibold tracking-tight">Your preferences</h2>
       <Preferences />
       <ModulesSection />
+      <Group title="Data quality" description="Whether your numbers are right, and how much is known about the plays they are made from.">
+        <Button asChild variant="outline" className="justify-self-start">
+          <Link href={DATA_QUALITY}>Open data quality</Link>
+        </Button>
+      </Group>
       {admin && (
         <>
           <h2 className="pt-2 text-lg font-semibold tracking-tight">For administrators</h2>
