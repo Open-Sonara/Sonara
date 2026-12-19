@@ -33,9 +33,10 @@ async function axe(page: Page, selector = "[data-testid=insights-shell]") {
   expect(result.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.target.join(" ")}`)).toEqual([]);
 }
 
+/** Nothing is wider than the window, once the page is laid out for it: a window that was just made narrow still has the sidebar for a moment. */
 async function fits(page: Page) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), "the page must not scroll sideways").toBeLessThanOrEqual(0);
-  expect(await page.evaluate(() => { const m = document.querySelector("#main"); return m ? m.scrollWidth - m.clientWidth : 0; }), "the content must not scroll sideways").toBeLessThanOrEqual(0); // prettier-ignore
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { message: "the page must not scroll sideways" }).toBeLessThanOrEqual(0);
+  await expect.poll(() => page.evaluate(() => { const m = document.querySelector("#main"); return m ? m.scrollWidth - m.clientWidth : 0; }), { message: "the content must not scroll sideways" }).toBeLessThanOrEqual(0); // prettier-ignore
 }
 
 interface Person {

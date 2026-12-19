@@ -156,7 +156,9 @@ def test_it_goes_on_where_it_was_stopped(db: Session, ana: User, dispatched: Que
     h.listen(db, ben, Listen(h.song(db, "Beta"), _noon(OLD)))
     h.rebuild_now(db, ben)
     _limits(db, raw_plays=500)
-    monkeypatch.setattr(jobs, "RUN_BUDGET_S", 0.0)  # every checkpoint hands the job on
+    # Every checkpoint behind some work hands the job on; where a step begins nothing is done yet.
+    monkeypatch.setattr(jobs, "RUN_BUDGET_S", -1.0)
+    monkeypatch.setattr(jobs.JobContext, "step", lambda *_: None)
     retention.start(db)
     db.commit()
     statuses = h.run_jobs_inline(dispatched)
