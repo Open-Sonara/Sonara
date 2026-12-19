@@ -17,9 +17,18 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
-from sonara.models import AuditLog, InsightsLink, Role, TimeMachineChapter, TimeMachineEra, User
+from sonara.models import (
+    AuditLog,
+    InsightsAchievement,
+    InsightsLink,
+    Role,
+    TimeMachineChapter,
+    TimeMachineEra,
+    User,
+)
 from sonara.services import now_playing
 from sonara.services.insights import (
+    achievements,
     card_content,
     dashboards,
     links,
@@ -601,6 +610,37 @@ def test_history_deleted(db: Session) -> None:
     outside.history_deleted(db, w.ana.id)
     db.commit()
     assert gone(db, kept) and not gone(db, twins)
+
+
+def test_cards_that_count_from_the_beginning_go_with_earlier_days(db: Session) -> None:
+    """The 100th play rests on the 99 before it, and what was new in March on what was played before."""
+    w = world(db)
+    allow(db)
+    h.listen(
+        db, w.ana, *(h.Listen(w.lib["Gamma 2"], at(3, 12, 8) + timedelta(minutes=4 * n)) for n in range(39))
+    )
+    achievements.check(db, w.ana, now=NOW)
+    db.commit()
+    plays = db.scalars(select(InsightsAchievement).where(InsightsAchievement.user_id == w.ana.id,
+                                                         InsightsAchievement.key == "plays_100")).one()  # fmt: skip
+    march = {"from": "2026-03-01", "to": "2026-03-31"}
+    asked = {
+        "kept": {"kind": "top_tracks", "period": march}, "new": {"kind": "discovery", "period": march},
+        "hundred": {"kind": "achievement", "subject_id": str(plays.id)},
+    }  # fmt: skip
+    tokens = {
+        name: make(db, w.ana, Wanted("card", card=CardAsk.model_validate(ask)))[1]
+        for name, ask in asked.items()
+    }
+    said = links.opened(db, tokens["hundred"], now=NOW)
+    assert "100 plays" in json.dumps(said)
+    outside.history_deleted(db, w.ana.id, since=at(1, 2), until=at(1, 20))
+    db.commit()
+    assert {name: gone(db, token) for name, token in tokens.items()} == {
+        "kept": False,
+        "new": True,
+        "hundred": True,
+    }
 
 
 def test_deleting_history_in_the_settings(db: Session, client: TestClient, app: Any) -> None:
