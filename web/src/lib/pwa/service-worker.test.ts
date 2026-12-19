@@ -400,10 +400,9 @@ describe("service worker: offline copies", () => {
   });
 });
 
-describe("service worker: the page for guests of a Blend", () => {
-  const PAGE = `${ORIGIN}/blend-guest`;
-
-  it("never answers it or keeps it: a navigation's address holds the link's token", async () => {
+describe("service worker: the pages for people without an account", () => {
+  it.each(["/blend-guest", "/shared"])("never answers %s or keeps it: a navigation's address holds the link's token", async (path) => {
+    const PAGE = `${ORIGIN}${path}`;
     const h = startWorker();
     h.network.mockImplementation(async () => basic("<html>", { status: 200 }));
     for (const url of [`${PAGE}#a-token`, PAGE, `${PAGE}/`, `${PAGE}?_rsc=1`]) {
@@ -416,9 +415,9 @@ describe("service worker: the page for guests of a Blend", () => {
     await vi.waitFor(() => expect(h.caches.paths("sonara-pages-test")).toEqual(["/blends"]));
   });
 
-  it("leaves the guests' API and the signed covers to the browser", async () => {
+  it("leaves their API and the signed covers to the browser", async () => {
     const h = startWorker();
-    for (const path of ["/api/v1/public/blends/me", "/api/v1/public/artwork/1?sig=x"]) {
+    for (const path of ["/api/v1/public/insights/link", "/api/v1/public/insights/link/card.png", "/api/v1/public/blends/me", "/api/v1/public/artwork/1?sig=x"]) {
       expect((await h.fetch(`${ORIGIN}${path}`)).response).toBeNull();
     }
     expect(h.network).not.toHaveBeenCalled();

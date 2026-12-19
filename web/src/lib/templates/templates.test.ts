@@ -105,6 +105,8 @@ describe("templates", () => {
     const report = appliedLink({ kind: "insights_report", report_id: "r1", name: "Month", review: { unmatched: [] } });
     expect(report.message).toBe("Added the report “Month”, switched off. Run it, or turn its schedule on.");
     expect(report.href).toBe(insightsPageBuilt("reports") ? "/insights/reports/r1" : "/insights");
-    expect(appliedLink({ kind: "insights_card", name: "Night" }).message).toBe("Added the card design “Night”. Choose it when you make a statistics card.");
+    const card = appliedLink({ kind: "insights_card", name: "Night" });
+    expect(card.message).toBe("Added the card design “Night”. Choose it when you make a statistics card.");
+    expect(card.href).toBe(insightsPageBuilt("shared") ? "/insights/shared" : "/insights");
   });
 });

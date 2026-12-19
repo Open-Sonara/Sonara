@@ -78,6 +78,16 @@ def test_every_dataset_is_complete_and_explained() -> None:
                 )
 
 
+def test_a_term_explains_only_the_metric_it_is_about() -> None:
+    """Datasets share keys: a completed download isn't a play heard to the end."""
+    assert datasets.Metric("completed", "Completed plays").explained_by() == "completed"
+    own = datasets.Metric("completed", "Completed", description="Files that arrived.")
+    assert own.explained_by() is None
+    assert datasets.Metric("files", "Files").explained_by() is None
+    named = datasets.Metric("first", "First plays", definition="discovery", description="By day.")
+    assert named.explained_by() == "discovery"
+
+
 def test_every_ready_made_widget_asks_something_that_can_be_drawn() -> None:
     """Also for those of the other areas: the question fits its dataset and the way it is drawn."""
     found = widgets.all_presets()
