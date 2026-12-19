@@ -17,7 +17,7 @@ from sonara.core.errors import Forbidden, ValidationFailed
 from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.models import Track
-from sonara.services import connect, now_playing, statistics
+from sonara.services import connect, now_playing, privacy, statistics
 from sonara.services.insights import outside, profile, scope
 from tests.helpers import complete_setup, login
 from tests.insights_helpers import (
@@ -287,6 +287,27 @@ def test_changes_once_a_day(db: Session) -> None:
     assert number(at(3, 18, 23)) == morning == "61"
     rebuild_now(db, w.ana, now=at(3, 19, 1))
     assert number(at(3, 19, 2)) == "66"
+
+
+def test_public_statistics_change_once_an_hour(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Totals that move with every play tell whoever asks every minute when it was. Deleted plays are gone at once."""
+    w = world(db)
+    row = now_playing.profile(db, w.ana.id)
+    row.statistics = True
+    db.commit()
+    now = utcnow()
+
+    def plays(*when: int) -> int:
+        monkeypatch.setattr(now_playing, "utcnow", lambda: at(*when))
+        return int(now_playing.public_statistics(db, w.ana, row)["plays"])
+
+    assert plays(3, 18, 8, 5) == 0
+    listen(db, w.ana, *(Listen(w.lib["Beta 1"], now - timedelta(minutes=10 + n)) for n in range(5)))
+    assert plays(3, 18, 8, 20) == 0
+    assert plays(3, 18, 9, 1) == 5
+    privacy.delete_history(db, w.ana, since=now - timedelta(days=1))
+    db.commit()
+    assert plays(3, 18, 9, 2) == 0
 
 
 @pytest.mark.parametrize("what", ["artist", "playlist", "explicit", "session", "restrictions", "imported"])

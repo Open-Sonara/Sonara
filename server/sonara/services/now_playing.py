@@ -292,18 +292,19 @@ def shared_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, 
 def public_statistics(db: Session, user: User, row: PublicProfile) -> dict[str, Any]:
     """Thirty-day listening totals and top artists and tracks (what the user chose to share), counted without what others
     don't see (``insights.outside``, Phase 43): private sessions, hidden artists and playlists and explicit tracks are in no
-    number either, or the totals would give away what the lists leave out. Counted once a minute."""
+    number either, or the totals would give away what the lists leave out. Counted once an hour: totals that move with every
+    play say when each was."""
     from sonara.services.insights import cards, outside, scope
 
     if not row.statistics:
         raise NotFound("No public statistics.")
-    minute = utcnow().strftime("%Y-%m-%dT%H:%M")
+    hour = utcnow().strftime("%Y-%m-%dT%H")
 
     def count() -> dict[str, Any]:
         with scope.as_person(db, user):
             return _thirty_days(db, user, outside.scope_for(db, user))
 
-    return cards.once(cache.key("public-statistics", outside.state(db, user), minute), 60, count)
+    return cards.once(cache.key("public-statistics", outside.state(db, user), hour), cards.LIVE_TTL_S, count)
 
 
 def _thirty_days(db: Session, user: User, seen: HistoryScope) -> dict[str, Any]:
