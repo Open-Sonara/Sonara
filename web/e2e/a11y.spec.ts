@@ -84,8 +84,7 @@ for (const theme of ["dark", "light"] as const) {
           if (artists.items[0]) await visit(`/artists/${artists.items[0].id}`, "artist", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit(`/playlists/${playlist.id}`, "playlist", async () => void (await expect(page.getByTestId("playlist-entries").getByTestId("track-row").first()).toBeVisible()));
           await visit("/search?q=a", "search", async () => void (await expect(page.getByRole("combobox", { name: "Search your library" })).toBeVisible()));
-          await visit("/stats?period=all", "stats", heading("Listening statistics"));
-          await visit("/insights?period=lifetime", "insights", async () => void (await expect(page.getByTestId("insights-steps").or(page.getByText("Nothing played yet"))).toBeVisible()));
+          await visit("/insights?period=lifetime", "insights", async () => void (await expect(page.getByTestId("insights-over-time").or(page.getByText("Nothing played yet"))).toBeVisible()));
           await visit("/insights/settings", "insights settings", async () => void (await expect(page.getByTestId("insights-preferences")).toBeVisible()));
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));

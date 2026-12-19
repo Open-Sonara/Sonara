@@ -5,7 +5,7 @@
  * Not desktop-synced; no `next/*` imports.
  */
 export const BUILT = {
-  /** The foundation's first version: listening time, plays and active days. */
+  /** It takes the place of the Statistics page (`OVERVIEW`). */
   overview: true,
   /** With the heatmaps, what stands out, sessions and sessions side by side. */
   listening: true,
@@ -21,4 +21,4 @@ export const BUILT = {
 export const REMOVE_PLAYS: boolean = false;
 
 /** True once the overview shows everything the Statistics page does. `/stats` then goes to `/insights`. */
-export const OVERVIEW = false;
+export const OVERVIEW = true;
