@@ -45,9 +45,19 @@ test.describe("where music comes from", () => {
 
   test("a play from a mix says which one, also from a row's menu", async ({ page }) => {
     await page.goto("/");
-    const card = page.getByTestId("mix-card").first();
-    const id = decodeURIComponent((await card.getByRole("link").getAttribute("href"))!.split("/mixes/")[1]);
-    await card.getByRole("link").click();
+    const links = page.getByTestId("mix-card").getByRole("link");
+    await expect(links.first()).toBeVisible();
+    // One with a track to go on to: "Next" ends the first one. In a small library some mixes have a single track.
+    let id: string | null = null;
+    for (const href of await links.evaluateAll((found) => found.map((a) => a.getAttribute("href") ?? ""))) {
+      const one = decodeURIComponent(href.split("/mixes/")[1]);
+      const mix = (await (await page.request.get(`/api/v1/mixes/${encodeURIComponent(one)}?tz_offset=0`)).json()) as { tracks: unknown[] };
+      if (mix.tracks.length < 2) continue;
+      id = one;
+      await page.locator(`[data-testid="mix-card"] a[href="${href}"]`).first().click();
+      break;
+    }
+    test.skip(!id, "Needs a mix with at least two tracks.");
     const row = page.getByRole("list", { name: "Mix tracks" }).getByTestId("track-row").first();
     const title = ((await row.getAttribute("aria-label")) ?? "").split(" by ")[0];
     await row.getByRole("button", { name: `More actions for ${title}` }).click();

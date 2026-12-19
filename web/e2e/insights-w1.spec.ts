@@ -95,7 +95,7 @@ test.describe("Insights: listening", () => {
       const heatmap = p.getByTestId("insights-heatmap");
       await expect(heatmap).toBeVisible();
       await p.getByRole("combobox", { name: "Heatmap" }).click();
-      await p.getByRole("option", { name: "Weekdays" }).click();
+      await p.getByRole("option", { name: "Weekdays", exact: true }).click();
       await expect(p).toHaveURL(/heatmap=weekday/);
       await p.reload();
       await expect(p.getByRole("combobox", { name: "Heatmap" })).toContainText("Weekdays");
