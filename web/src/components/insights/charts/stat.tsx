@@ -39,6 +39,8 @@ export interface StatProps {
   href?: string | null;
   /** After the label: the button that explains it. Null keeps its place, so numbers side by side stay in line. */
   labelEnd?: ReactNode;
+  /** Buttons at the far end of the label's row; not on paper. */
+  actions?: ReactNode;
   bare?: boolean;
   className?: string;
   testId?: string;
@@ -67,7 +69,7 @@ function Change({ value, previous, unit, before, good, percentages }: { percenta
   );
 }
 
-export function Stat({ label, value, unit, previous, previousLabel = "the earlier period", percentages, estimated, missing, note, trend, good, state, onSelect, href, labelEnd, bare, className, testId }: StatProps) {
+export function Stat({ label, value, unit, previous, previousLabel = "the earlier period", percentages, estimated, missing, note, trend, good, state, onSelect, href, labelEnd, actions, bare, className, testId }: StatProps) {
   const id = useId();
   const loading = state?.kind === "loading";
   let body: ReactNode;
@@ -156,6 +158,7 @@ export function Stat({ label, value, unit, previous, previousLabel = "the earlie
           {label}
         </p>
         {labelEnd}
+        {actions && <div className="ins-screen ml-auto shrink-0 pl-2">{actions}</div>}
       </div>
       <div className="grid min-w-0 content-start gap-1">{body}</div>
     </section>

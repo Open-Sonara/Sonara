@@ -224,6 +224,17 @@ def test_a_comparison(db: Session, ana: User) -> None:
         made(db, ana, kind="comparison", format="csv", compare={**asked, "sections": ["nope"]})
 
 
+def test_a_comparison_of_three_periods(db: Session, ana: User) -> None:
+    """Every further period has its own numbers in the file, and says which it is."""
+    h.days(db, ana, {D: 3, date(2026, 2, 10): 5, date(2026, 1, 10): 2})
+    asked = {"period": {"preset": "month"}, "more": [{"spec": "month:2026-01"}], "sections": ["listening"]}
+    found = table(content(db, ana, made(db, ana, kind="comparison", format="csv", compare=asked)))
+    plays = [(r["title"], r["value"], r["before"]) for r in found if r["measure"] == "plays"]
+    assert [p[1:] for p in plays] == [("3", "5"), ("3", "2")] and "against January 2026" in plays[1][0]
+    whole = json.loads(content(db, ana, made(db, ana, kind="comparison", format="json", compare=asked)))
+    assert [m["period"]["label"] for m in whole["more"]] == ["January 2026"]
+
+
 def test_a_taste_profile_is_whatever_its_area_says(
     db: Session, ana: User, some_facts: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

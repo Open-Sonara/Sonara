@@ -1,0 +1,39 @@
+/* Sonara Insights (Phase 43): printing a dashboard or a report: only what is inside `data-print-root`, on as many pages as it
+   takes. Everything around it is left out, and what normally scrolls in the window gives way. */
+@media print {
+  :has([data-print-root]) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: none !important;
+    transform: none !important;
+  }
+  :has([data-print-root]) > :not(:has([data-print-root])):not([data-print-root]):not(head):not(style):not(script) {
+    display: none !important;
+  }
+  [data-print-root] {
+    position: static !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    color: #0f1217;
+    background: #ffffff !important;
+    --card: #ffffff;
+    --foreground: #0f1217;
+    --muted: #eceef2;
+    --muted-foreground: #525d6c;
+    --border: #c9cfd8;
+  }
+  /* Sorting is for the screen. */
+  [data-print-root] th svg {
+    display: none !important;
+  }
+  @page {
+    margin: 14mm;
+  }
+}
