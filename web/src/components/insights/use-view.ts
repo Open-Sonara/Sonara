@@ -7,7 +7,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { filterText, parseFilter, usableFilter } from "@/lib/insights/filters";
-import { comparable, DEFAULT_PERIOD, parseCompare, parsePeriod, periodParts } from "@/lib/insights/period";
+import { comparable, comparesWithNothing, DEFAULT_PERIOD, parseCompare, parsePeriod, periodParts } from "@/lib/insights/period";
 import type { CompareTo, DatasetInfo, FilterNode, Period } from "@/lib/insights/types";
 import { useDataset, useInsightsStatus } from "@/lib/insights/use-insights";
 
@@ -33,15 +33,16 @@ export interface ViewDefaults {
   period?: Period;
   /** The page compares with this unless the address says `compare=none`. */
   compare?: CompareTo;
+  /** The same with the period before. */
+  compares?: boolean;
   /** Parts of the address that stop making sense with other numbers: the page of a list. */
   forget?: readonly string[];
 }
 
 const NOTHING: ViewDefaults = {};
-const NO_COMPARISON = "none";
 
 export function useInsightsView(datasetKey: string, defaults: ViewDefaults = NOTHING): InsightsView {
-  const { period: standard, compare: usually = null, forget } = defaults;
+  const { period: standard, compares = false, compare: usually = compares ? "previous" : null, forget } = defaults;
   const params = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -54,7 +55,7 @@ export function useInsightsView(datasetKey: string, defaults: ViewDefaults = NOT
     const period: Period = parsePeriod(address) ?? standard ?? (preferred ? { preset: preferred } : DEFAULT_PERIOD);
     const filter = parseFilter(address);
     const { filter: usable, left } = usableFilter(filter, dataset?.fields ?? []);
-    const compare = comparable(period) ? (parseCompare(address) ?? (address.get("compare") === NO_COMPARISON ? null : usually)) : null;
+    const compare = comparable(period) ? (parseCompare(address) ?? (comparesWithNothing(address) ? null : usually)) : null;
     const known = (preferred !== undefined || standard !== undefined || parsePeriod(address) !== null) && (filter === null || dataset !== undefined);
     return { period, compare, filter, unused: dataset ? left : [], ask: known ? { dataset: datasetKey, period, compare, filters: usable } : null };
   }, [text, preferred, standard, usually, dataset, datasetKey]);
@@ -73,7 +74,7 @@ export function useInsightsView(datasetKey: string, defaults: ViewDefaults = NOT
     ...read,
     dataset,
     setPeriod: (period) => change(periodParts(period)),
-    setCompare: (compare) => change({ compare: compare ?? (usually ? NO_COMPARISON : null) }),
+    setCompare: (compare) => change({ compare: compare ?? (usually ? "none" : null) }),
     setFilter: (filter) => {
       const value = filterText(filter);
       if (filter && value === null) return false;

@@ -91,6 +91,11 @@ export function parseCompare(address: AddressReader): CompareTo | null {
   return text === "previous" || text === "year_before" ? text : null;
 }
 
+/** `compare=none`: somebody turned the comparison off on a page that compares by itself. */
+export function comparesWithNothing(address: AddressReader): boolean {
+  return address.get("compare") === "none";
+}
+
 /** `search` with the period and the comparison of another address, and nothing else: for links from page to page. */
 export function keepPeriod(address: AddressReader): string {
   const out = new URLSearchParams();
@@ -98,6 +103,7 @@ export function keepPeriod(address: AddressReader): string {
   if (period) for (const [name, value] of Object.entries(periodParts(period))) if (value) out.set(name, value);
   const compare = parseCompare(address);
   if (compare) out.set("compare", compare);
+  else if (comparesWithNothing(address)) out.set("compare", "none");
   const text = out.toString();
   return text ? `?${text}` : "";
 }

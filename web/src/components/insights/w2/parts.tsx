@@ -13,7 +13,7 @@ import { Artwork } from "@/components/player/artwork";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState, LoadingRegion } from "@/components/ui/states";
-import { type ChartPoint, countUnit, formatValue } from "@/lib/insights/chart";
+import { countUnit, formatValue } from "@/lib/insights/chart";
 import type { Coverage, FilterNode, InsightsQuery, InsightsResult, Period, ResultWarning } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import type { Compared, Drill, Figure } from "@/lib/insights/w2/types";
@@ -363,11 +363,6 @@ export function useOpenMark(result: InsightsResult, from: string) {
   return (selection: { label: string; drill: unknown }) => {
     if (selection.drill) behind.row(selection.label, result, selection.drill as FilterNode, from);
   };
-}
-
-/** The points of a line of values at the steps of a page. */
-export function stepPoints(steps: readonly { id: string; label: string }[], values: readonly (number | null)[], why = "Fewer than 20 plays"): ChartPoint[] {
-  return steps.map((s, i) => ({ key: s.id, label: s.label, value: values[i] ?? null, missing: (values[i] ?? null) === null ? why : undefined }));
 }
 
 // --- lists of music ------------------------------------------------------------------------------------------------------------------------

@@ -8,8 +8,8 @@ export const BUILT = {
   artists: true,
   albums: true,
   genres: true,
-  taste: false,
-  discovery: false,
+  taste: true,
+  discovery: true,
   /** `/insights/achievements`: linked from pages, not in the section list. */
-  achievements: false,
+  achievements: true,
 };
