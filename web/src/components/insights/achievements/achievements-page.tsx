@@ -7,6 +7,7 @@
  */
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trophy } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Artwork } from "@/components/player/artwork";
@@ -18,7 +19,7 @@ import { errorMessage } from "@/lib/api/errors";
 import { useGuestDemo } from "@/lib/auth/use-demo";
 import { retryInsights } from "@/lib/insights/api";
 import { insightsKeys } from "@/lib/insights/keys";
-import { INSIGHTS_HOME } from "@/lib/insights/nav";
+import { INSIGHTS_HOME, insightsPageBuilt } from "@/lib/insights/nav";
 import { useInsightsStatus, useSaveInsightsPreferences } from "@/lib/insights/use-insights";
 import { achievementsApi, playedKeys } from "@/lib/insights/w2/api";
 import { libraryHref, oneHref, timeMachineHref } from "@/lib/insights/w2/links";
@@ -197,8 +198,11 @@ function Body({ first, items, family, choose, more, loading, onMore }: { first: 
 const SUBJECTS = { album: "album", artist: "artist", track: "track" } as const;
 
 function Row({ item, fresh, onOpen }: { item: Achievement; fresh: boolean; onOpen: (() => void) | null }) {
+  const create = useInsightsStatus().data?.can_create ?? false;
   const s = item.subject;
   const kind = s && s.kind in SUBJECTS ? SUBJECTS[s.kind as keyof typeof SUBJECTS] : null;
+  // Only plain counts may be shown to others; the server says which those are.
+  const share = item.outside && create && insightsPageBuilt("shared");
   const href = s ? (kind ? oneHref(kind, s.id) : libraryHref(s.kind, s.id)) : null;
   return (
     <li className="flex min-w-0 items-center gap-4 border-b py-3 last:border-b-0" data-testid="achievement">
@@ -225,10 +229,21 @@ function Row({ item, fresh, onOpen }: { item: Achievement; fresh: boolean; onOpe
         <time dateTime={item.reached_on} className="tabular-nums">
           {formatDay(item.reached_on)}
         </time>
-        {onOpen && (
-          <Button variant="link" size="xs" className="h-6 px-0" aria-label={`Show what you played on ${formatDay(item.reached_on)}`} onClick={onOpen}>
-            That day
-          </Button>
+        {(onOpen || share) && (
+          <span className="flex gap-3">
+            {onOpen && (
+              <Button variant="link" size="xs" className="h-6 px-0" aria-label={`Show what you played on ${formatDay(item.reached_on)}`} onClick={onOpen}>
+                That day
+              </Button>
+            )}
+            {share && (
+              <Button asChild variant="link" size="xs" className="h-6 px-0">
+                <Link href={`/insights/shared?make=achievement&subject=${item.id}`} aria-label={`Share “${item.title}”`}>
+                  Share
+                </Link>
+              </Button>
+            )}
+          </span>
         )}
       </div>
     </li>
