@@ -133,6 +133,9 @@ export function addTo(root: EditGroup, groupId: string, node: EditNode): EditGro
   return { ...root, parts: root.parts.map((p) => (p.type === "group" ? addTo(p, groupId, node) : p)) };
 }
 
+/** What a new condition is about until somebody chooses: an artist or the like rather than the day, as the period says that. */
+export const firstField = (fields: readonly FieldInfo[]): FieldInfo => fields.find((f) => f.kind === "entity") ?? fields.find((f) => f.kind !== "time") ?? fields[0];
+
 /** A new condition on a field, with nothing chosen yet. */
 export function newCondition(field: FieldInfo): EditCondition {
   return { type: "condition", id: newId(), field: field.key, op: firstOp(field), value: field.kind === "bool" ? true : null };

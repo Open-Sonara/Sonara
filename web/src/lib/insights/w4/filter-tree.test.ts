@@ -9,6 +9,7 @@ import {
   type EditCondition,
   type EditGroup,
   editTree,
+  firstField,
   newCondition,
   newGroup,
   opsFor,
@@ -90,6 +91,12 @@ describe("a filter as a tree to edit", () => {
     const deeper = setMatch(tree, at, "none");
     expect(problemsOf(deeper, FIELDS).get(deeper.id)).toMatch(/nested too deeply/);
   });
+});
+
+it("a new condition is about music before it's about days", () => {
+  expect(firstField([of("year"), of("artist")]).key).toBe("artist");
+  const day = { ...of("year"), key: "day", kind: "time" };
+  expect([firstField([day, of("year")]).key, firstField([day]).key]).toEqual(["year", "day"]);
 });
 
 describe("what is wrong with a condition", () => {

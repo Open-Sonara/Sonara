@@ -7,6 +7,7 @@
  */
 import { ListPlus, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { SingleSelect } from "@/components/smart/single-select";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/fields";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,6 +21,7 @@ import {
   type EditCondition,
   type EditGroup,
   editTree,
+  firstField,
   type Match,
   newCondition,
   newGroup,
@@ -110,7 +112,12 @@ interface Context {
 }
 
 /** The fields of a dataset, in their groups when they have some. */
+/** More than this many choices get a search. */
+export const MANY = 15;
+
 function FieldSelect({ fields, value, onChange, label }: { fields: readonly FieldInfo[]; value: string; onChange: (key: string) => void; label: string }) {
+  if (fields.length > MANY)
+    return <SingleSelect label={label} nameWithValue placeholder="Choose" value={value} onChange={onChange} options={fields.map((f) => ({ value: f.key, label: f.label, group: f.group || undefined }))} emptyText="Nothing with this name." className="sm:w-48" />;
   const groups = [...new Set(fields.map((f) => f.group))];
   const items = (list: readonly FieldInfo[]) =>
     list.map((f) => (
@@ -248,7 +255,7 @@ function GroupBox({ ctx, group, root, number }: { ctx: Context; group: EditGroup
   const add = () => {
     // The next one starts with the field of the one before: the same question about another value is common.
     const last = [...group.parts].reverse().find((p): p is EditCondition => p.type === "condition");
-    const fresh = newCondition(dataset.fields.find((f) => f.key === last?.field) ?? dataset.fields[0]);
+    const fresh = newCondition(dataset.fields.find((f) => f.key === last?.field) ?? firstField(dataset.fields));
     draft.setTree(addTo(draft.tree, group.id, fresh));
     ctx.focusNext(fresh.id);
   };
@@ -313,7 +320,7 @@ function GroupBox({ ctx, group, root, number }: { ctx: Context; group: EditGroup
             variant="ghost"
             size="sm"
             onClick={() => {
-              const fresh = newCondition(dataset.fields[0]);
+              const fresh = newCondition(firstField(dataset.fields));
               draft.setTree(addTo(draft.tree, group.id, newGroup(group.match === "any" ? "all" : "any", [fresh])));
               ctx.focusNext(fresh.id);
             }}

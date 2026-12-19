@@ -230,7 +230,7 @@ export function WidgetBody({
         result={result}
         title={title}
         state={state}
-        height={heightOf(widget.size)}
+        height={result && !state && result.rows.length === 0 ? 160 : heightOf(widget.size)}
         headingLevel={level}
         actions={actions}
         options={{ metric: options.metric ?? undefined }}
