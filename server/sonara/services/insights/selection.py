@@ -49,7 +49,7 @@ from sonara.models import (
 from sonara.services.timemachine import counting, keys
 
 _DAY = timedelta(days=1)
-# What a record can name: it stays below the 1 MiB a destination is read with
+# What a record can name: a few MiB at most, far below what is read back from a destination (``store.MAX_SMALL_BYTES``)
 MAX_RECORDINGS = 10_000
 MAX_IDS = 20_000
 _PATH = re.compile(r"(?:[A-Za-z]:)?[\\/]")  # a deletion record holds nothing that looks like one
