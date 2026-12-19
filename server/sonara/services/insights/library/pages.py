@@ -328,7 +328,7 @@ def utilization_page(ctx: Context) -> dict[str, Any]:
 
 
 _TOO_FEW = f"Fewer than {utilization.FEWEST} of them: a number could tell what one person plays."
-_ROUNDED = "Rounded to steps of 5 %, so that they don't tell what one person plays."
+_ROUNDED = "Rounded to steps of 5%, so that they don't tell what one person plays."
 
 
 def _use(found: Mapping[str, Any], *, own: bool = True) -> list[dict[str, Any]]:

@@ -34,7 +34,7 @@ __all__ = ["TOP"]
 define(
     Definition("share_of_plays", "Part of the plays", "percent",
                "Plays with it divided by all plays the answer names: those whose genre is known, for example. A play with two "
-               "genres counts for both, so the parts can add up to more than 100 %.", group="taste"),
+               "genres counts for both, so the parts can add up to more than 100%.", group="taste"),
     Definition("typical_sound", "What it sounded like", "ratio",
                "The average over all plays, so what you played ten times counts ten times.",
                "Estimated from the sound of the files; loudness is measured.", group="taste"),

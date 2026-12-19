@@ -107,7 +107,7 @@ def test_every_trait_rests_on_its_plays(db: Session) -> None:
     energy = _trait(page, "energy")  # (20 · 0.8 + 10 · 0.2) / 30
     assert (energy["value"], energy["basis"], energy["coverage"]["known"]) == (0.6, "estimated", 30)
     assert (
-        energy["sentence"] == "66.7 % of your plays are of songs with high energy, more than any other level."
+        energy["sentence"] == "66.7% of your plays are of songs with high energy, more than any other level."
     )
     tempo = _trait(page, "tempo")  # by tempo: ten at 90, twenty at 120
     assert (tempo["value"], tempo["sentence"]) == (
@@ -205,7 +205,7 @@ def test_a_lasting_change_and_one_that_may_be_temporary(db: Session) -> None:
     assert "temporary" in genres["Metal"]["holds_because"]
     emerging = {a["name"]: a for a in page["artists"]["emerging"]}
     assert set(emerging) == {"Jazzer", "Metalhead"}
-    assert emerging["Metalhead"]["sentence"] == "Metalhead is new among your plays: 20 % of them."
+    assert emerging["Metalhead"]["sentence"] == "Metalhead is new among your plays: 20% of them."
     assert [a["name"] for a in page["artists"]["declining"]] == ["Rocker"]
     tempo = next(s for s in page["sound"] if s["id"] == "bpm")  # 100 now, (40 · 140 + 10 · 100) / 50 before
     assert (tempo["now"], tempo["then"], tempo["direction"]) == (100.0, 132.0, "down")
@@ -329,7 +329,7 @@ def test_diversity_counts_and_the_optional_score(db: Session) -> None:
     # different artists: 1 - (15·14 + 10·9 + 5·4) / (30·29) = 550/870; genres: 1 - (25·24 + 5·4) / 870 = 250/870
     raw = 100 * (550 / 870 + 250 / 870) / 2
     assert score["value"]["value"] == round(50 + (raw - 50) * 30 / 130, 1)
-    assert "of different artists in 63.2 %" in score["sentence"]
+    assert "of different artists in 63.2%" in score["sentence"]
 
 
 def test_the_score_moves_with_the_size_of_the_sample() -> None:
@@ -449,7 +449,7 @@ def test_the_six_examples_about_versions(db: Session) -> None:
         _play(db, ana, track, date(2026, 3, day), times)
     page = versions.versions_page(_ctx(db, ana), MARCH, None)
     assert page["covers"]["share_of_time"] == 25.0
-    assert page["covers"]["sentence"] == "25 % of your listening time is of covers."
+    assert page["covers"]["sentence"] == "25% of your listening time is of covers."
     kinds = {t["id"]: t["plays"] for t in page["types"]}
     assert kinds == {"nightcore": 14, "cover": 10, "live": 6, "remix": 6, "original": 4}
     assert page["types"][0]["share"]["value"] == 35.0
