@@ -24,7 +24,7 @@ from sonara.services.insights.render.spec import (
     Kind,
     Series,
 )
-from sonara.services.insights.render.values import UNKNOWN, caption, format_value
+from sonara.services.insights.render.values import UNKNOWN, WAITS, caption, format_value
 
 __all__ = ["NO_VALUE", "Shape", "coverage_notes", "from_result", "kind_for", "suggest"]
 
@@ -158,6 +158,8 @@ def _metric(column: Mapping[str, Any], result: Mapping[str, Any]) -> Column:
     key, unit = str(column.get("key")), str(column.get("unit") or "")
     if unit == "count" and key in _COUNTED:
         unit = key
+    if unit == "ms" and key in WAITS:
+        unit = "latency_ms"
     if unit == "money":
         unit = str(column.get("currency") or result.get("currency") or unit)
     return Column(key, str(column.get("label") or key), unit, adds=column.get("additive") is not False,

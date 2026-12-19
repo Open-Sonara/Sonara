@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import math
+import pathlib
 import random
+import re
 from datetime import date, timedelta
 from itertools import pairwise
 from typing import Any
@@ -13,6 +15,7 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
+from sonara.services.insights.query import datasets
 from sonara.services.insights.render import values as v
 from sonara.services.insights.render.charts import chart
 from sonara.services.insights.render.fonts import bundled
@@ -112,11 +115,29 @@ def check_layout(scene: Scene) -> None:
         (1_788_566_400_000, "date", "5 Sep 2026"),
         (None, "date", "not recorded"),
         (340, "latency_ms", "340 ms"),
+        (2.5, "latency_ms", "2.5 ms"),
+        (1_400, "latency_ms", "1.4 s"),
+        (45_300, "latency_ms", "45 s"),
+        (5_400_000, "latency_ms", "1 h 30 min"),
+        (99.93, "percent", ">99.9%"),
+        (0.995, "share", "99.5%"),
+        (100, "percent", "100%"),
+        (0.0004, "EUR", "<0.01 EUR"),
+        (0, "EUR", "0.00 EUR"),
         (-9.2, "lufs", "−9.2 LUFS"),  # noqa: RUF001
     ],
 )
 def test_numbers_are_written_as_people_read_them(value: float | None, unit: str, text: str) -> None:
     assert v.format_value(value, unit) == text
+
+
+def test_waiting_isnt_listening_on_both_sides() -> None:
+    """The engine has both in milliseconds. The website has the same list of what is waiting."""
+    units = pathlib.Path(__file__).parents[3] / "web/src/lib/insights/chart/units.ts"
+    found = re.search(r"const WAITS = new Set\(\[(.*?)\]\)", units.read_text(encoding="utf-8"), re.S)
+    assert found is not None and set(re.findall(r'"(\w+)"', found[1])) == v.WAITS
+    known = {m.key for d in datasets.all_datasets() for m in d.metrics if m.unit == "ms"}
+    assert known >= v.WAITS
 
 
 def test_short_numbers_for_axes() -> None:
