@@ -5965,7 +5965,7 @@ One transaction takes the plays, what summarized months hold of them, play count
 
 #### How long data is kept
 
-Listening, its details, sessions, traffic per person and finished reports are kept for good until the server's owner sets a limit (`retention` in `PUT /settings/insights`). Only what can be made again or is added up has a limit from the start: exported files 7 days, recommendations that were shown 180 days (their sums per day stay), server measurements and steps of downloads 730 days; null keeps those for good too.
+Listening, its details, sessions, traffic per person and finished reports are kept for good until the server's owner sets a limit (`retention` in `PUT /settings/insights`). Only what can be made again or is added up has a limit from the start: exported files 7 days, recommendations that were shown 180 days (their sums per day stay), server measurements and steps of downloads 730 days; these can be changed, not turned off.
 
 - `GET /insights/retention` → `{ rules: [{ key, label, days | null, after: [sentence], stays }], mine: { summarized_before, details_before }, may_change }`, for everybody: the limits, and what no longer works for older data.
 - `GET /insights/retention/preview?raw_plays=&play_details=&sessions=&transfers=&report_runs=&exports=&offers=&metrics=&acquisition=` (`system.manage`) → `{ items: [Rule with before, count, people, text], last_run: Job | null }`: what these limits would take at the next run, before they are saved; what isn't given is the saved limit. Counts of everybody together, never whose.
@@ -5978,7 +5978,7 @@ Listening, its details, sessions, traffic per person and finished reports are ke
 | `sessions` | 90 | Listening sessions of summarized months |
 | `transfers` | 30 | Whose and which device's traffic it was; the server's totals per day stay |
 | `report_runs` | 7 | Finished reports but the newest of each and those that were kept |
-| `exports`, `offers`, `metrics`, `acquisition` | | Files, recommendations, server measurements, steps of downloads |
+| `exports` (at most 90), `offers`, `metrics`, `acquisition` | 1, 30, 30, 30 | Files, recommendations, server measurements, steps of downloads |
 
 #### Summarized plays
 
