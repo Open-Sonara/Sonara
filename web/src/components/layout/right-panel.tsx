@@ -48,7 +48,7 @@ function DetailsView() {
   const track = useCurrentTrack();
   if (!track) return <NothingPlaying />;
   return (
-    <div className="grid gap-4" data-testid="panel-details">
+    <div className="grid gap-4">
       <dl className="grid gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Title</dt>
         <dd className="break-words">{track.title}</dd>
@@ -78,7 +78,7 @@ function ArtistView() {
   if (artist.isPending) return <Skeleton className="h-32" />;
   if (artist.isError) return <p className="text-sm text-muted-foreground">Couldn’t load the artist.</p>;
   return (
-    <div className="grid gap-2" data-testid="panel-artist">
+    <div className="grid gap-2">
       <Link href={`/artists/${id}`} className="text-lg font-semibold underline-offset-4 hover:underline">
         {artist.data.name}
       </Link>
@@ -96,7 +96,7 @@ function RelatedView() {
   const tracks = related.data?.tracks ?? [];
   if (tracks.length === 0) return <p className="text-sm text-muted-foreground">Nothing similar found in your library yet.</p>;
   return (
-    <ol ref={shown} className="grid gap-1" data-testid="panel-related">
+    <ol ref={shown} className="grid gap-1">
       {tracks.map((t, i) => (
         <li key={t.id}>
           <button type="button" className="grid w-full min-w-0 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => playTracks(tracks, i, { source: { kind: "related", ref: `track:${track.id}` } })}>
@@ -115,7 +115,7 @@ function HistoryView() {
   const items = history.data?.items ?? [];
   if (items.length === 0) return <p className="text-sm text-muted-foreground">Nothing played yet (or history is turned off).</p>;
   return (
-    <ol className="grid gap-1" data-testid="panel-history">
+    <ol className="grid gap-1">
       {items.map((item, i) => (
         <li key={`${item.played_at}-${i}`} className="grid min-w-0 px-2 py-1">
           <span className="truncate text-sm font-medium">{item.track?.title ?? "A removed track"}</span>

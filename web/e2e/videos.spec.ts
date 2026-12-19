@@ -60,6 +60,19 @@ async function stubYouTube(page: Page) {
   return loaded;
 }
 
+/** Now Playing says the song has a video, however the page hears of it: when it asks, and over the live connection. */
+async function nowPlayingHasVideo(page: Page) {
+  const withVideo = (now: object) => ({ ...now, music_video: { available: true } });
+  await page.route("**/api/v1/me/now-playing", async (route) => json(route, withVideo((await (await route.fetch()).json()) as object)));
+  await page.routeWebSocket(/\/api\/v1\/ws(\?.*)?$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const data = JSON.parse(String(message)) as { now_playing?: object | null };
+      socket.send(data.now_playing ? JSON.stringify({ ...data, now_playing: withVideo(data.now_playing) }) : message);
+    });
+  });
+}
+
 test.describe("music videos", () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
@@ -133,11 +146,7 @@ test.describe("music videos", () => {
     test.skip(!album, "Needs an album with two tracks.");
     await stubYouTube(page);
     await page.route(/\/api\/v1\/tracks\/[^/]+\/videos(\?.*)?$/, (route) => json(route, { items: [link("9", "confirmed", { sync_offset_ms: 1500 })], kinds: ["official"] }));
-    await page.route("**/api/v1/me/now-playing", async (route) => {
-      const response = await route.fetch();
-      const body = (await response.json()) as { music_video: { available: boolean } };
-      return json(route, { ...body, music_video: { available: true } });
-    });
+    await nowPlayingHasVideo(page);
     await page.goto(`/albums/${album!.id}`);
     await page.getByTestId("collection-play").click();
     const bar = page.getByTestId("player-bar");
@@ -175,11 +184,7 @@ test.describe("music videos", () => {
       },
     });
     await page.route(/\/api\/v1\/tracks\/[^/]+\/videos(\?.*)?$/, (route) => json(route, { items: [local], kinds: ["official"] }));
-    await page.route("**/api/v1/me/now-playing", async (route) => {
-      const response = await route.fetch();
-      const now = (await response.json()) as { music_video: { available: boolean } };
-      return json(route, { ...now, music_video: { available: true } });
-    });
+    await nowPlayingHasVideo(page);
     await page.route(`**/api/v1/videos/${vid}/stream**`, (route) => serveRange(route, body, "video/webm"));
     // What happens, in order: the video starting to play, the song's <audio> pausing (with the video's time then).
     await page.addInitScript(() => {
@@ -264,11 +269,7 @@ test.describe("music videos", () => {
       video: { ...link("21", "confirmed").video, source: "vimeo", playback: { type: "vimeo", embed_url: "https://player.vimeo.com/video/76979871?dnt=1", watch_url: "https://vimeo.com/76979871" } },
     });
     await page.route(/\/api\/v1\/tracks\/[^/]+\/videos(\?.*)?$/, (route) => json(route, { items: [vimeo], kinds: ["official"] }));
-    await page.route("**/api/v1/me/now-playing", async (route) => {
-      const response = await route.fetch();
-      const body = (await response.json()) as { music_video: { available: boolean } };
-      return json(route, { ...body, music_video: { available: true } });
-    });
+    await nowPlayingHasVideo(page);
     await page.goto(`/albums/${album!.id}`);
     await page.getByTestId("collection-play").click();
     const bar = page.getByTestId("player-bar");
