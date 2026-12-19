@@ -478,6 +478,32 @@ def test_report_groupings(db: Session) -> None:
     assert all(x["message"] == shared_pages.LEFT_OUT[x["code"]] for x in made["left_out"])
 
 
+def test_filters_are_no_way_around_the_rules(db: Session) -> None:
+    """A filter narrows a question as much as a grouping does: to one evening, to one song. The plays that count are those
+    it leaves."""
+    w = world(db)
+    allow(db)
+
+    def only(by: tuple[str, ...], field: str, value: str, **more: Any) -> dict[str, Any]:
+        tree = {"field": field, "op": "eq", "value": value}
+        query = {"dataset": "listening", "metrics": ["plays"], "dimensions": list(by), "filters": tree}
+        return {"type": "table", "query": query, **more}
+
+    alpha = str(w.lib["Alpha 1"].id)
+    (artist,) = (a.artist_id for a in w.lib["Alpha 1"].artist_links)
+    week = {"period": {"from": "2026-01-10", "to": "2026-01-31"}}
+    asked = [
+        only(("track",), "day", "2026-01-10"), only(("day",), "track", alpha), only(("hour",), "artist", str(artist)),
+        only((), "month", "2026-03"), only((), "weekday", "1", **week),
+        only(("month",), "track", alpha),
+    ]  # fmt: skip
+    made = links.preview(db, w.ana, Wanted("report", dashboard_id=a_board(db, w.ana, *asked)), now=NOW)
+    left = {x["widget"]: x["code"] for x in made["left_out"]}
+    assert left == {"w0": "diary", "w1": "diary", "w2": "diary", "w3": "not_enough", "w4": "too_short"}
+    (kept,) = made["page"]["report"]["sections"][0]["blocks"]
+    assert kept["chart"]["series"][0]["values"] == [27, 3, 0]
+
+
 def test_periods_with_a_name_are_days_for_others(db: Session) -> None:
     """Eras are named after what somebody listened to, chapters by the person themselves."""
     w = world(db)

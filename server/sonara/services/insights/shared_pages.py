@@ -40,8 +40,9 @@ from sonara.services.insights import (
     widgets,
 )
 from sonara.services.insights.card_content import SHARE_DAYS, period_text
-from sonara.services.insights.query import datasets, engine
+from sonara.services.insights.query import datasets, engine, filters
 from sonara.services.insights.query.context import Context
+from sonara.services.insights.query.periods import Span
 from sonara.services.insights.query.schema import InsightsQuery
 from sonara.services.insights.widgets import Frame, Widget
 from sonara.services.timemachine import history
@@ -323,7 +324,8 @@ def charts(
 
 
 def _refused(ctx: outside.OutsideContext, query: InsightsQuery) -> str | None:
-    """Why this question isn't answered for people without an account (a key of :data:`LEFT_OUT`)."""
+    """Why this question isn't answered for people without an account (a key of :data:`LEFT_OUT`). A filter counts like a
+    grouping: "the songs of one evening" and "one song, day by day" are as much of a diary as both together."""
     ds = datasets.get(query.dataset)
     if ds is None:
         return "failed"
@@ -334,21 +336,32 @@ def _refused(ctx: outside.OutsideContext, query: InsightsQuery) -> str | None:
         return "grouping"
     if not set(query.metrics) <= NUMBERS:
         return "number"
-    if len(by) > 2 or (by & _FINE and len(by) > 1) or (by & _NAMED and by & _ROUND):
+    narrowed = by | filters.used_fields(query.filters)
+    if len(by) > 2 or (by & _FINE and len(by) > 1) or (narrowed & _NAMED and narrowed & (_FINE | _ROUND)):
         return "diary"
     try:
         with scope.as_person(ctx.db, ctx.user):
             prepared = engine.prepare(ctx, query)
             spans = [prepared.span, *([prepared.earlier] if prepared.earlier is not None else [])]
-            if by & (_ROUND | _KINDS) and any(s.days < SHARE_DAYS for s in spans):
+            if narrowed & (_ROUND | _KINDS) and any(s.days < SHARE_DAYS for s in spans):
                 return "too_short"
             for number, span in enumerate(spans):
-                plays = sum(d.plays for d in history.days(ctx.db, ctx.history, span.first, span.last))
+                plays = _plays(ctx, query, span)
                 if plays < outside.MIN_PLAYS and (number == 0 or plays):
                     return "not_enough"
     except SonaraError:
         return "failed"
     return None
+
+
+def _plays(ctx: Context, query: InsightsQuery, span: Span) -> int:
+    """How many plays an answer about these days rests on."""
+    if not query.filters:
+        return sum(d.plays for d in history.days(ctx.db, ctx.history, span.first, span.last))
+    asked = {"dataset": query.dataset, "metrics": ["plays"], "filters": query.filters,
+             "period": {"from": span.first, "to": span.last}}  # fmt: skip
+    found = engine.answer(ctx, InsightsQuery.model_validate(asked))
+    return int(found["totals"]["plays"]["value"] or 0)
 
 
 def _chart(asked: Asked, ctx: Context, widget: Widget, frame: Frame) -> tuple[dict[str, Any], str] | None:
