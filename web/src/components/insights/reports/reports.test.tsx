@@ -221,9 +221,10 @@ describe("One report", () => {
     reports.addRecipient.mockRejectedValueOnce(Object.assign(refusal(422, "validation_error", { fields: { user_id: ["can't see the numbers in this report"] } })));
     const cy = recipient({ user: { id: "u3", username: "cy", display_name: "Cy" } });
     let list = [recipient()];
-    reports.recipients.mockImplementation(async () => ({ items: list, limit: 50 }));
-    reports.addRecipient.mockImplementationOnce(async () => (list = [...list, cy]) && cy);
-    reports.removeRecipient.mockImplementation(async (_: string, who: string) => void (list = list.filter((r) => r.user.id !== who)));
+    const now = async () => ({ items: list, limit: 50 });
+    reports.recipients.mockImplementation(now);
+    reports.addRecipient.mockImplementationOnce(() => ((list = [...list, cy]), now()));
+    reports.removeRecipient.mockImplementation((_: string, who: string) => ((list = list.filter((r) => r.user.id !== who)), now()));
     page();
     await userEvent.click(await screen.findByTestId("report-change-recipients"));
     const dialog = screen.getByRole("dialog");
