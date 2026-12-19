@@ -14,9 +14,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import Forbidden, ValidationFailed
+from sonara.core.redis import get_redis
 from sonara.core.timeutil import utcnow
 from sonara.models import Track
-from sonara.services import now_playing, statistics
+from sonara.services import connect, now_playing, statistics
 from sonara.services.insights import outside, profile, scope
 from tests.helpers import complete_setup, login
 from tests.insights_helpers import (
@@ -406,6 +407,25 @@ def test_existing_statistics_route(db: Session, client: TestClient) -> None:
     row.hidden_artist_ids = []
     db.commit()
     assert client.get("/api/v1/public/users/ana-listens/statistics").json()["plays"] == 5
+
+
+def test_what_is_played_now_follows_the_same_rule(db: Session, client: TestClient) -> None:
+    """A track on a hidden artist's album isn't in the statistics; it wasn't hidden from Now Playing and the list of what
+    was played."""
+    w = world(db, plays=False)
+    now = utcnow()
+    listen(db, w.ana, *(Listen(t, now - timedelta(hours=n)) for n, t in enumerate(w.secret.values(), 1)),
+           Listen(w.lib["Alpha 1"], now - timedelta(hours=9)))  # fmt: skip
+    row = now_playing.profile(db, w.ana.id)
+    row.handle, row.now_playing, row.history, row.hide_explicit = "ana-listens", True, True, False
+    db.commit()
+    base = "/api/v1/public/users/ana-listens"
+    played = client.get(f"{base}/recently-played").json()["items"]
+    assert [p["track"]["title"] for p in played] == ["Alpha 1"]
+    for track in w.secret.values():
+        state = {"track_id": str(track.id), "playing": True, "updated_at": now.isoformat(), "position_ms": 0}
+        get_redis().set(connect._state_key(w.ana.id), json.dumps(state))
+        assert client.get(f"{base}/now-playing").json()["playing"] is False, track.title
 
 
 def test_a_public_page_alone_shows_nothing_else(db: Session, client: TestClient) -> None:

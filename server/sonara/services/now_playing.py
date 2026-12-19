@@ -161,12 +161,26 @@ def track_json(db: Session, track: Track, *, public: bool) -> dict[str, Any]:
 
 
 def _hidden(db: Session, track: Track, row: PublicProfile | None) -> bool:
+    """The rule of the statistics others see (``insights.outside``): a hidden artist's own tracks, those they are a guest on
+    or that count for them, and those on their albums."""
+    from sonara.services import statistics
+
     if row is None:
         return False
     if row.hide_explicit and track.explicit:
         return True
     hidden = set(row.hidden_artist_ids or [])
-    return bool(hidden and (set(role_ids(track, "primary")) | set(role_ids(track, "featured"))) & hidden)
+    if not hidden:
+        return False
+    if (set(role_ids(track, "primary")) | set(role_ids(track, "featured"))) & hidden:
+        return True
+    if (
+        track.album_id
+        and db.scalar(select(Album.album_artist_id).where(Album.id == track.album_id)) in hidden
+    ):
+        return True
+    credited = statistics.credited_artists(select(Track.id).where(Track.id == track.id))
+    return not hidden.isdisjoint(db.scalars(select(credited.c.artist_id)))
 
 
 def hidden_publicly(db: Session, track: Track, row: PublicProfile | None) -> bool:
