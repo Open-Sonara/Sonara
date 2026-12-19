@@ -131,7 +131,8 @@ class Dimension:
     ``kind``: ``entity`` (ids of something Sonara knows: ``entity`` names it, ``refs.py`` gives the labels), ``choice``
     (short codes; ``values`` when all are known), ``time`` (``grain``), ``cyclic`` (hours, weekdays: ``values`` in their
     order) or ``bucket`` (ranges of a number, ``values`` in order). ``overlaps``: one play can count in several rows (the
-    artists of a song), so rows don't add up. ``subject``: ``music`` or ``person``; the two are never combined."""
+    artists of a song), so rows don't add up. ``subject``: ``music`` or ``person``; the two are never combined. ``group``: the heading its filter field stands under,
+    in a dataset with many of them."""
 
     key: str
     label: str
@@ -146,6 +147,7 @@ class Dimension:
     ops: tuple[str, ...] | None = None
     subject: Literal["music", "person"] | None = None
     description: str = ""
+    group: str = ""
     external: str | None = None  # the module its labels come from
 
     def __post_init__(self) -> None:
@@ -162,13 +164,14 @@ class Dimension:
     def as_field(self) -> Field:
         kind = self.kind if self.kind in ("entity", "time") else "choice"
         return Field(self.key, self.label, kind, entity=self.entity, grain=self.grain, values=self.values,
-                     permission=self.permission, ops=self.ops, subject=self.subject)  # fmt: skip
+                     permission=self.permission, ops=self.ops, subject=self.subject, group=self.group)  # fmt: skip
 
 
 @dataclass(frozen=True)
 class Field:
     """Something to filter by that isn't a dimension (or a dimension with other rules). ``values``: the only choices;
-    ``check`` turns a value into the stored one or raises ValueError with a plain message."""
+    ``check`` turns a value into the stored one or raises ValueError with a plain message; ``group`` is the heading it stands
+    under in the list of fields."""
 
     key: str
     label: str

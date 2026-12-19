@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 import type { Behind } from "../behind/behind-sheet";
 import { ExportDialog } from "../export-dialog";
-import { ExplainButton } from "../methodology";
+import { ExplainButton, explainedBy } from "../methodology";
 import { PlaylistDialog, useCanMakePlaylists } from "../playlist-dialog";
 import { WidgetBody } from "./widget-body";
 
@@ -63,7 +63,7 @@ export interface WidgetEditing {
 function termOf(answer: WidgetAnswer | undefined, metric: string | null | undefined): { term: string | null; label: string } {
   const metrics = answer?.result?.columns.filter((c) => c.kind === "metric") ?? [];
   const column = metrics.find((c) => c.key === metric) ?? metrics[0];
-  return { term: column?.definition ?? null, label: column?.label ?? "" };
+  return { term: answer?.result && column ? explainedBy(String(answer.result.query.dataset), column) : null, label: column?.label ?? "" };
 }
 
 /** What is different from the rest of the page. */

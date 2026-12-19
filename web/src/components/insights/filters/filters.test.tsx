@@ -86,6 +86,17 @@ describe("the filter dialog", () => {
     expect(apply).toHaveBeenCalledWith({ field: "year", op: "gte", value: 1990 });
   });
 
+  it("lists many fields under their headings, each heading once", async () => {
+    const [field] = SONGS.fields;
+    const many = Array.from({ length: 18 }, (_, i) => ({ ...field, key: `f${i}`, label: `Field ${i}`, group: i % 2 ? "Credits" : "When" }));
+    renderWithQueries(<FilterDialog dataset={{ ...SONGS, fields: many }} value={null} onApply={apply} onClose={close} />);
+    await userEvent.click(screen.getByTestId("filter-add"));
+    await userEvent.click(screen.getByRole("button", { name: "What: Field 0" }));
+    expect(screen.getAllByText("When")).toHaveLength(1);
+    expect(screen.getAllByText("Credits")).toHaveLength(1);
+    expect(screen.getAllByRole("option").map((o) => o.textContent).slice(0, 10)).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 1].map((n) => `Field ${n}`));
+  });
+
   it("says what is missing at the condition, and stays", async () => {
     open();
     await userEvent.click(screen.getByTestId("filter-add"));

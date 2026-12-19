@@ -29,7 +29,7 @@ import { type Behind, BehindSheet } from "../behind/behind-sheet";
 import { CELL, cellSpan, GRID } from "../dashboards/grid";
 import { WidgetBody } from "../dashboards/widget-body";
 import { ExportDialog } from "../export-dialog";
-import { ExplainButton } from "../methodology";
+import { ExplainButton, explainedBy } from "../methodology";
 import { Note, PageAccessNeeded } from "../parts";
 import { PlaylistDialog, useCanMakePlaylists } from "../playlist-dialog";
 import { ShareSlot } from "../share-slot";
@@ -203,7 +203,7 @@ function RunCard({ run, widget, level, canCreate, onBehind }: { run: ReportRun; 
   const file = canCreate && widget.result !== null;
   const actions = widget.type === "text" ? undefined : (
     <div className="-mt-1 -mr-1.5 flex items-center print:hidden">
-      <ExplainButton term={column?.definition ?? null} label={column?.label ?? widget.title} className="size-7" />
+      <ExplainButton term={widget.result && column ? explainedBy(String(widget.result.query.dataset), column) : null} label={column?.label ?? widget.title} className="size-7" />
       {(question || playlists || file) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

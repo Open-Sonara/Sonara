@@ -53,6 +53,7 @@ _STEPS = ((0, 15, "Under 15 minutes"), (15, 30, "15 to 30 minutes"), (30, 60, "3
 LENGTHS = tuple((str(low), label) for low, _, label in _STEPS)
 
 # What a session can be grouped and filtered by: what the listening dataset calls the same
+SESSION = "The session"  # what a filter's fields about it stand under
 PER_SESSION = ("day", "week", "month", "quarter", "year", "hour", "weekday", "day_of_month", "month_of_year", "client",
                "device", "device_group", "import_source", "origin")  # fmt: skip
 
@@ -174,12 +175,12 @@ class Sessions(Dataset):
     )  # fmt: skip
     dimensions = (
         *(FACETS[key].dimension for key in PER_SESSION),
-        Dimension("length", "Length", "bucket", values=LENGTHS,
+        Dimension("length", "Length", "bucket", values=LENGTHS, group=SESSION,
                   description="From the first note to the last."),
     )  # fmt: skip
     fields = (
-        Field("minutes", "Length in minutes", "number", minimum=0, maximum=100_000),
-        Field("plays", "Plays in the session", "number", minimum=0, maximum=1_000_000),
+        Field("minutes", "Length in minutes", "number", minimum=0, maximum=100_000, group=SESSION),
+        Field("plays", "Plays in the session", "number", minimum=0, maximum=1_000_000, group=SESSION),
     )
 
     def estimate(self, ctx: Context, plan: Plan) -> int:
