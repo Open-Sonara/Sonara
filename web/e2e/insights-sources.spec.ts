@@ -71,11 +71,16 @@ test.describe("where music comes from", () => {
       .toBe(`mix:${id}`);
 
     const report = page.waitForRequest(isFinal, { timeout: 60_000 });
-    await row.dblclick();
+    // Its button, not a double click: the middle of a mix's row is the link to the album.
+    const play = (one: typeof row) => one.getByRole("button", { name: /^Play / }).first().click();
+    await row.hover();
+    await play(row);
     await expect
       .poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLAudioElement>('[data-testid="audio-deck"]')].some((a) => !a.paused && a.currentTime > 0.5)), { timeout: 20_000 })
       .toBe(true);
-    await rows.nth(playable === 0 ? 1 : 0).dblclick();
+    const another = rows.nth(playable === 0 ? 1 : 0);
+    await another.hover();
+    await play(another);
     expect((await report).postDataJSON()).toMatchObject({ source_kind: "mix", source_ref: id });
   });
 
