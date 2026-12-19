@@ -96,8 +96,9 @@ OPS: dict[str, tuple[str, ...]] = {
 class Metric:
     """What is counted. ``additive``: rows can be added up (plays can; a rate, or different tracks, can't), so they get
     an "Other" and a total by summing. ``definition``: the term in ``registry.DEFINITIONS`` that explains it (default:
-    the metric's own key, when there is one). ``empty`` is its value where nothing was found: 0 for what can be added up
-    and with ``zero``, otherwise not known."""
+    the metric's own key, when there is one; none for a metric with a ``description`` of its own, and "" when that term is
+    about something else). ``empty`` is its value where nothing was found: 0 for what can be added up and with ``zero``,
+    otherwise not known."""
 
     key: str
     label: str
@@ -115,7 +116,13 @@ class Metric:
         return 0 if (self.additive if self.zero is None else self.zero) else None
 
     def explained_by(self) -> str | None:
-        return self.definition or (self.key if self.key in registry.DEFINITIONS else None)
+        """The term that explains it. With a sentence of its own it is that: "completed" is a play in one dataset and
+        a download in another."""
+        if self.definition is not None:
+            return self.definition or None
+        if self.description:
+            return None
+        return self.key if self.key in registry.DEFINITIONS else None
 
 
 @dataclass(frozen=True)
@@ -396,7 +403,7 @@ def _validate(dataset: Dataset) -> None:
     for metric in dataset.metrics:
         if metric.unit not in registry.UNITS:
             raise ValueError(f"{dataset.key}.{metric.key}: unknown unit {metric.unit!r}")
-        if metric.definition is not None:
+        if metric.definition:
             registry.definition(metric.definition)
     for extra in (dataset.evidence, dataset.tiebreak):
         found = dataset.metric(extra) if extra is not None else None

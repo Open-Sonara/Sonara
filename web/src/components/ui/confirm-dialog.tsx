@@ -23,6 +23,8 @@ interface ConfirmDialogProps {
   onConfirm: () => unknown;
   /** Where focus goes when it closes; without a trigger of its own, Radix leaves it on the page's start. */
   onCloseAutoFocus?: (event: Event) => void;
+  /** Before focus moves into it: what has the focus now is what opened it. */
+  onOpenAutoFocus?: (event: Event) => void;
 }
 
 export function ConfirmDialog({
@@ -34,11 +36,12 @@ export function ConfirmDialog({
   destructive,
   onConfirm,
   onCloseAutoFocus,
+  onOpenAutoFocus,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <AlertDialogContent onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EyeOff, Plus, Search, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { DemoReason } from "@/components/demo/demo-reason";
@@ -20,8 +21,10 @@ import { artistsApi, developerApi, searchApi, servicesApi } from "@/lib/api/endp
 import { errorMessage, isApiError } from "@/lib/api/errors";
 import type { PublicProfile, PublicProfileUpdate } from "@/lib/api/types";
 import { handleProblem, privateUntilText, publicUrls } from "@/lib/developer/developer";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 import { usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { HISTORY_STATES } from "@/lib/services/services";
+import { useWorkspace } from "@/lib/workspace/use-workspace";
 import { SettingsSection } from "./settings-section";
 
 const PROFILE_KEY = ["me", "public-profile"] as const;
@@ -107,6 +110,7 @@ export function ArtistPicker({
 function ProfileForm({ profile }: { profile: PublicProfile }) {
   const save = useSaveProfile();
   const playlists = usePlaylistsIndex();
+  const insights = useWorkspace().data?.insights === true;
   const [handle, setHandle] = useState(profile.handle ?? "");
   const [handleError, setHandleError] = useState<string | null>(null);
   const [minutes, setMinutes] = useState("60");
@@ -162,7 +166,7 @@ function ProfileForm({ profile }: { profile: PublicProfile }) {
         />
         <SwitchRow
           title="Share my statistics"
-          description="30-day totals with your top five tracks and artists."
+          description="30-day totals with your top five tracks and artists. Nothing from private sessions or of hidden artists and playlists is in them."
           disabled={!profile.handle}
           control={(p) => <Switch {...p} checked={profile.statistics} disabled={!profile.handle || save.isPending} onCheckedChange={(v) => void update({ statistics: v })} />}
         />
@@ -172,7 +176,16 @@ function ProfileForm({ profile }: { profile: PublicProfile }) {
           control={(p) => <Switch {...p} checked={profile.hide_explicit} disabled={save.isPending} onCheckedChange={(v) => void update({ hide_explicit: v })} />}
         />
       </div>
-      {!profile.handle && <p className="text-sm text-muted-foreground">Choose a handle to share anything. Without one, nothing about you is public.</p>}
+      {!profile.handle && <p className="text-sm text-muted-foreground">Choose a handle to share anything here. Without one, none of this is public.</p>}
+      {insightsPageBuilt("shared") && insights && (
+        <p className="text-sm text-pretty text-muted-foreground" data-testid="to-insights-profile">
+          More statistics, each with its own time, are on your{" "}
+          <Link href="/insights/shared?view=profile" className="rounded-sm font-medium text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            public page in Insights
+          </Link>
+          . What you hide here is hidden there too.
+        </p>
+      )}
       <ArtistPicker ids={profile.hidden_artist_ids} onChange={(ids) => void update({ hidden_artist_ids: ids })} />
       <fieldset className="grid gap-2" data-testid="hidden-playlists">
         <legend className="mb-1 text-sm font-medium">Hidden playlists</legend>
@@ -255,7 +268,7 @@ export function PublicProfileSection() {
   const profile = useQuery({ queryKey: PROFILE_KEY, queryFn: developerApi.publicProfile });
   const demo = useDemoRestriction("public_sharing");
   return (
-    <SettingsSection title="Public profile" description="Share what you play on a public page, in widgets or with other apps. Everything is off until you turn it on.">
+    <SettingsSection id="public-profile" title="Public profile" description="Share what you play on a public page, in widgets or with other apps. Everything is off until you turn it on.">
       {profile.isPending ? (
         <Skeleton className="h-40" />
       ) : profile.isError ? (
@@ -299,6 +312,7 @@ export function HistoryImportSection() {
   const running = Boolean(s && ["queued", "running"].includes(s.state));
   return (
     <SettingsSection
+      id="history-import"
       title="Import listening history"
       description="Bring in your public listens from ListenBrainz. Listens of recordings that aren’t in this library are kept too and count once the track arrives. Each listen is added once: a listen Sonara already has is linked, not added again, and importing again brings in only newer listens."
     >

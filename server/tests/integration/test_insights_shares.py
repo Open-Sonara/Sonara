@@ -579,7 +579,8 @@ def test_permissions(db: Session, client: TestClient, app: Any) -> None:
     assert api.post(f"{URL}/cards/preview", json={"card": ask}).json()["content"]["number"]["value"] == "1 h 30 min"  # fmt: skip
     assert api.get(f"{URL}/shares").status_code == 200 and api.get(f"{URL}/shared-with-me").status_code == 200
     for path, body in (("cards", {"card": ask}), ("shares/preview", {"kind": "card", "card": ask}),
-                       ("links/preview", {"kind": "card", "card": ask}), ("embeds/preview", {"card": ask}),
+                       ("links/preview", {"kind": "card", "card": ask}), ("links/picture", {"kind": "card", "card": ask}),
+                       ("embeds/preview", {"card": ask}),
                        ("profile/preview", {})):  # fmt: skip
         answer = api.post(f"{URL}/{path}", json=body)
         assert answer.status_code == 403 and answer.json()["error"]["details"]["missing"] == ["insights.use"], path  # fmt: skip

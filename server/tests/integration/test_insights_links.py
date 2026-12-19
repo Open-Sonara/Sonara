@@ -146,6 +146,21 @@ def test_a_report_in_charts(db: Session) -> None:
             links.chart_picture(db, token, number, "svg", now=NOW)
 
 
+def test_charts_of_different_times_say_which(db: Session) -> None:
+    """One report can have charts about different days. Its own time is then all of them together, so each says its own."""
+    w = world(db)
+    allow(db)
+    january = {"period": {"from": "2026-01-01", "to": "2026-01-31"}}
+    both = a_board(db, w.ana, {"type": "stat", **plays()}, {"type": "stat", **plays(), **january})
+    report = links.preview(db, w.ana, Wanted("report", dashboard_id=both), now=NOW)["page"]["report"]
+    assert report["period"] == "1 January to 17 March 2026"
+    times = [b["chart"]["subtitle"] for b in report["sections"][0]["blocks"]]
+    assert times == ["1 January to 17 March 2026", "January 2026"]
+    one = a_board(db, w.ana, {"type": "bar", **plays("month")}, {"type": "stat", **plays()})
+    report = links.preview(db, w.ana, Wanted("report", dashboard_id=one), now=NOW)["page"]["report"]
+    assert [b["chart"]["subtitle"] for b in report["sections"][0]["blocks"]] == ["", ""]
+
+
 def test_visitors_are_not_spoken_to_as_the_owner(db: Session) -> None:
     """What an answer warns about is written for whose numbers they are: "your first known play" would be the visitor's. And
     a warning about what is hidden or gone isn't passed on at all."""
@@ -642,6 +657,10 @@ def test_made_looked_at_and_taken_back(db: Session, client: TestClient, app: Any
     allow(db)
     seen = api.post(f"{MINE}/links/preview", json=body).json()
     assert seen["problems"] == [] and seen["page"]["card"]["content"]["entries"][0]["title"] == "Alpha 1"
+    drawn = api.client.post(f"{MINE}/links/picture?image=svg", json=body, headers=api._headers())
+    assert drawn.headers["content-type"].startswith("image/svg+xml") and "Alpha 1" in drawn.text
+    no_card = api.post(f"{MINE}/links/picture", json={"kind": "profile", "mode": "live"})
+    assert no_card.status_code == 422 and "kind" in no_card.json()["error"]["details"]["fields"]
     changed = api.post(f"{MINE}/links", json={**body, "digest": "0" * 32})
     assert changed.status_code == 409 and changed.json()["error"]["details"]["reason"] == "changed"
     made = api.post(f"{MINE}/links", json={**body, "digest": seen["digest"], "label": "Friends"})
@@ -649,6 +668,7 @@ def test_made_looked_at_and_taken_back(db: Session, client: TestClient, app: Any
     token = made.json()["token"]
     assert made.json()["url"] == f"/shared#{token}" and made.headers["cache-control"] == "no-store"
     assert get(client, "/link", token).json() == seen["page"]
+    assert get(client, "/link/card.svg", token).text == drawn.text  # what was shown before is what they get
     link = made.json()["link"]["id"]
     later = api.patch(f"{MINE}/links/{link}", json={"label": "Everybody"}).json()
     assert later["label"] == "Everybody" and later["uses"] == 1 and later["state"] == "active"

@@ -80,6 +80,7 @@ Handler = Callable[["JobContext"], dict[str, Any] | None]
 _handlers: dict[str, Handler] = {}
 _while_off: set[str] = set()
 _loaded = False
+_loading = False  # only the thread that holds the lock sees this as true
 _load_lock = threading.RLock()
 
 # The partial unique index on job_key as a literal predicate (bound parameters break ON CONFLICT matching once psycopg
@@ -141,23 +142,24 @@ def handler(kind: str, *, while_off: bool = False) -> Callable[[Handler], Handle
 
 def load_modules() -> None:
     """Import every module of ``services/insights`` once, so what they register (datasets, handlers, tick steps, signal
-    handlers, comparison sections) is there."""
-    global _loaded
+    handlers, comparison sections) is there. Requests that arrive meanwhile wait: a server that has just started would
+    tell them otherwise that half of the data doesn't exist."""
+    global _loaded, _loading
     if _loaded:
         return
     with _load_lock:
-        if _loaded:
+        if _loaded or _loading:  # loading: a module looks something up while it is imported (same thread)
             return
         import sonara.services.insights as package
 
-        _loaded = True  # before importing: a module may look up a handler while it loads (same thread)
+        _loading = True
         try:
             for info in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
                 if not info.name.rsplit(".", 1)[-1].startswith("_"):
                     importlib.import_module(info.name)
-        except Exception:
-            _loaded = False
-            raise
+            _loaded = True
+        finally:
+            _loading = False
 
 
 def handler_for(kind: str) -> Handler | None:

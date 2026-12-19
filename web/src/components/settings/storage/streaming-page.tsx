@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw, Trash2, Wand2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NumberInput, SelectField } from "@/components/ui/fields";
@@ -269,7 +270,7 @@ export function StreamingPage() {
   const settings = useSettingsGroup("storage_streaming", validateStreamingSettings);
   return (
     <div className="grid gap-6">
-      <PageIntro title="Streaming" description="Where clients are, and the reusable transcodes Sonara can keep for them." />
+      <PageIntro title="Streaming" description="Where clients are, and the reusable transcodes Sonara can keep for them." actions={<InsightsLink page="bandwidth" />} />
       {settings.query.isPending ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : settings.query.isError ? (

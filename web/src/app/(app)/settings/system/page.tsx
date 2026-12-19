@@ -1,6 +1,7 @@
 "use client";
 
 import { RotateCw } from "lucide-react";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { ServiceList, StorageList, useSystemStatus } from "@/components/settings/system-status";
@@ -18,10 +19,13 @@ function SystemStatusView() {
         title="System status"
         description="Health of the services behind Sonara. Refreshes every 15 seconds while this page is open."
         actions={
-          <Button variant="outline" size="sm" onClick={() => void status.refetch()} disabled={status.isFetching}>
-            <RotateCw className={status.isFetching ? "animate-spin" : undefined} aria-hidden />
-            Refresh
-          </Button>
+          <>
+            <InsightsLink page="server" />
+            <Button variant="outline" size="sm" onClick={() => void status.refetch()} disabled={status.isFetching}>
+              <RotateCw className={status.isFetching ? "animate-spin" : undefined} aria-hidden />
+              Refresh
+            </Button>
+          </>
         }
       />
       {status.isPending ? (

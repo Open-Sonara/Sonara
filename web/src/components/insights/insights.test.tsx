@@ -5,9 +5,11 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { dimensionColumn, insightsJob, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology, metricColumn, row, span } from "@/lib/insights/fixtures";
+import { visibleInsightsPages } from "@/lib/insights/nav";
 import type { InsightsQuery } from "@/lib/insights/types";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";
 import { InsightsCenterShell } from "./center-shell";
+import { DefinitionList, explainedBy } from "./methodology";
 import { InsightsOverview } from "./overview";
 import { changeText } from "./parts";
 import { StatsOrInsights } from "./stats-redirect";
@@ -17,7 +19,7 @@ let pathname = "/insights";
 let search = "";
 let guest: object | null = null;
 const { api, router, workspace } = vi.hoisted(() => ({
-  api: { status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
+  api: { filters: vi.fn(async () => ({ items: [] })), status: vi.fn(), vocabulary: vi.fn(), methodology: vi.fn(), query: vi.fn(), queue: vi.fn(), job: vi.fn(), jobResult: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn() },
   router: { push: vi.fn(), replace: vi.fn() },
   workspace: { workspace: vi.fn() },
 }));
@@ -83,7 +85,10 @@ describe("the center", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Insights" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Insights" });
     const names = within(nav).getAllByRole("link").map((l) => l.textContent);
-    expect(new Set(names)).toEqual(new Set(["Overview", "Settings"]));
+    // Which pages are on is their builders' business; pages for other permissions are never among them
+    expect(new Set(names)).toEqual(new Set(Object.values(visibleInsightsPages({ id: "me", permissions } as never)).flat().map((p) => p.label)));
+    expect(names).toEqual(expect.arrayContaining(["Overview", "Settings"]));
+    expect(names).not.toContain("Storage");
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("href", "/insights?period=year");
     expect(within(nav).getAllByRole("link", { name: "Overview" })[0]).toHaveAttribute("aria-current", "page");
     await screen.findByTestId("insights-overview");
@@ -170,6 +175,33 @@ describe("the center", () => {
     expect(within(drawer).queryByRole("heading", { name: "Library" })).toBeNull(); // no definitions in it
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "How “Plays” is calculated" })).toHaveFocus());
+  });
+
+  it("explains the numbers without a definition too, and finds them by their words", async () => {
+    const storage = { ...insightsVocabulary().datasets[0], key: "storage", label: "Storage", metrics: [{ key: "bytes", label: "Stored", unit: "bytes", additive: true, basis: "measured" as const, definition: null, description: "Everything Sonara stores." }] };
+    api.vocabulary.mockResolvedValue(insightsVocabulary({ datasets: [...insightsVocabulary().datasets, storage] }));
+    api.methodology.mockResolvedValue(methodology({ bases: [{ id: "estimated", label: "Estimated", description: "Worked out from something related." }] }));
+    page();
+    await userEvent.click(await screen.findByTestId("insights-how"));
+    const drawer = await screen.findByTestId("insights-methodology");
+    expect(drawer).toHaveFocus(); // not the search field
+    expect(await within(drawer).findByText("Worked out from something related.")).toBeInTheDocument();
+    const own = within(drawer).getByTestId("own-measures").querySelector("details")!;
+    expect(own).not.toHaveAttribute("open");
+    await userEvent.type(within(drawer).getByRole("searchbox", { name: "Find a word or a number" }), "sonara STORES");
+    expect(within(drawer).getByTestId("definition-storage.bytes")).toHaveTextContent("Everything Sonara stores.");
+    expect(within(drawer).getByTestId("own-measures").querySelector("details")).toHaveAttribute("open");
+    expect(within(drawer).queryByTestId("definition-plays")).toBeNull();
+    await userEvent.type(within(drawer).getByRole("searchbox"), " zzz");
+    expect(within(drawer).getByRole("status")).toHaveTextContent("Nothing here has these words.");
+  });
+
+  it("opens at a number that only its own data explains", async () => {
+    const storage = { ...insightsVocabulary().datasets[0], key: "storage", label: "Storage", metrics: [{ key: "completed", label: "Completed", unit: "count", additive: true, basis: "measured" as const, definition: null, description: "Files that arrived." }] };
+    const { rerender } = render(<DefinitionList data={methodology()} datasets={[storage]} term={explainedBy("storage", storage.metrics[0])} />);
+    expect(screen.getByTestId("definition-storage.completed")).toHaveFocus();
+    rerender(<DefinitionList data={methodology()} datasets={[storage]} term={explainedBy("storage", { key: "plays", definition: "plays" })} />);
+    expect(screen.getByTestId("definition-plays")).toHaveFocus();
   });
 });
 
@@ -290,10 +322,16 @@ describe("the period and the filter", () => {
     page();
     await screen.findByTestId("insights-total-plays");
     await userEvent.click(await screen.findByTestId("insights-add-filter"));
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Saturday" }));
-    await userEvent.click(screen.getByRole("button", { name: "Use this filter" }));
+    const dialog = await screen.findByRole("dialog", { name: "Filter" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Filter by something" }));
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "What" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Weekday" }));
+    await userEvent.click(within(dialog).getByTestId("filter-values"));
+    await userEvent.click(await screen.findByRole("option", { name: "Saturday" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use this filter" }));
     const [address] = router.replace.mock.calls.at(-1) as [string];
-    expect(JSON.parse(new URLSearchParams(address.split("?")[1]).get("filter") as string)).toEqual({ field: "weekday", op: "in", value: ["6"] });
+    expect(JSON.parse(new URLSearchParams(address.split("?")[1]).get("filter") as string)).toEqual({ field: "weekday", op: "eq", value: "6" });
   });
 
   it("uses what this page's data knows of it, and says what it doesn't", async () => {

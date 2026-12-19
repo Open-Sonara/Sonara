@@ -49,6 +49,11 @@ describe("values in words", () => {
     expect(countUnit(null, "unique_things")).toBe("count");
     expect(countUnit("money", "cost", "USD")).toBe("money:USD");
     expect(countUnit("ms", "plays")).toBe("ms");
+    // Waiting and work are told to the second, listening to the minute.
+    expect(formatValue(806, countUnit("ms", "start_time"))).toBe("806 ms");
+    expect(formatValue(45_000, countUnit("ms", "average_time"))).toBe("45 s");
+    expect(formatValue(45_000, countUnit("ms", "listened_ms"))).toBe("under a minute");
+    expect(formatValue(600_000, countUnit("ms", "average_time"))).toBe("10 min");
     expect(unitOf("Duration_ms")).toBe("ms");
     expect(saysUnit("Total plays", "plays")).toBe(true);
     expect(saysUnit("Listening time", "ms")).toBe(false);

@@ -96,6 +96,7 @@ Handler = Callable[["JobContext"], dict[str, Any] | None]
 
 _handlers: dict[str, Handler] = {}
 _loaded = False
+_loading = False
 _load_lock = threading.RLock()
 
 # The partial unique index on job_key as a literal predicate (bound parameters break ON CONFLICT matching once psycopg
@@ -173,23 +174,24 @@ def handler(kind: str) -> Callable[[Handler], Handler]:
 
 
 def load_modules() -> None:
-    """Import every module of the package (``taste`` included) once, so their registrations have run."""
-    global _loaded
+    """Import every module of the package (``taste`` included) once, so their registrations have run. Who asks meanwhile
+    waits for all of them."""
+    global _loaded, _loading
     if _loaded:
         return
     with _load_lock:
-        if _loaded:
+        if _loaded or _loading:  # loading: a module looks up a handler while it is imported (same thread)
             return
         import sonara.services.blend as package
 
-        _loaded = True  # before importing: a module may look up a handler while it loads (same thread)
+        _loading = True
         try:
             for info in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
                 if not info.name.rsplit(".", 1)[-1].startswith("_"):
                     importlib.import_module(info.name)
-        except Exception:
-            _loaded = False
-            raise
+            _loaded = True
+        finally:
+            _loading = False
 
 
 def handler_for(kind: str) -> Handler | None:

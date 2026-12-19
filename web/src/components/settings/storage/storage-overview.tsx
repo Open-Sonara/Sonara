@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { HardDrive, Plus, Server } from "lucide-react";
 import Link from "next/link";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { Button } from "@/components/ui/button";
 import { NumberInput } from "@/components/ui/fields";
 import { FormField, SwitchRow } from "@/components/ui/form-field";
@@ -229,11 +230,14 @@ export function StorageOverviewPage() {
         title="Storage"
         description="Where Sonara keeps music and other files: folders on this server, mounted shares, S3-compatible services and storage from modules. A recording keeps its place in playlists and history wherever its file is stored."
         actions={
-          <Button asChild>
-            <Link href={NEW_LOCATION_HREF} data-testid="add-storage-location">
-              <Plus aria-hidden /> Add a storage location
-            </Link>
-          </Button>
+          <>
+            <InsightsLink page="storage" size="default" />
+            <Button asChild>
+              <Link href={NEW_LOCATION_HREF} data-testid="add-storage-location">
+                <Plus aria-hidden /> Add a storage location
+              </Link>
+            </Button>
+          </>
         }
       />
       <Locations />

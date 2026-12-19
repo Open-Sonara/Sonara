@@ -8,6 +8,7 @@ import ast
 import importlib
 import inspect
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -216,3 +217,33 @@ def test_no_stub_is_left() -> None:
     jobs.load_modules()
     assert _left() == {}
     assert {kind for kind in registry.JOB_KINDS if jobs.handler_for(kind) is None} == set()
+
+
+def test_who_asks_while_the_modules_load_waits_for_all_of_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second request at a server that has just started was told that half of Blend doesn't exist."""
+    jobs.load_modules()
+    monkeypatch.setattr(jobs, "_loaded", False)
+    started, go_on, answered = threading.Event(), threading.Event(), threading.Event()
+    real = importlib.import_module
+
+    def slowly(name: str, package: str | None = None) -> object:
+        if not started.is_set():
+            jobs.load_modules()  # a module that looks something up while it is imported isn't held up by itself
+            started.set()
+            assert go_on.wait(10)
+        return real(name, package)
+
+    def ask() -> None:
+        jobs.load_modules()
+        answered.set()
+
+    monkeypatch.setattr(importlib, "import_module", slowly)
+    first, second = threading.Thread(target=jobs.load_modules), threading.Thread(target=ask)
+    first.start()
+    assert started.wait(10)
+    second.start()
+    assert not answered.wait(0.2)
+    go_on.set()
+    first.join(10)
+    second.join(10)
+    assert answered.is_set() and jobs._loaded
