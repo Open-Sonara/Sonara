@@ -4,6 +4,8 @@ All notable changes to Sonara are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-19
+
 ### Fixed
 - **Lyrics you enter are no longer overwritten by a lookup:** when somebody saved or chose lyrics for a song while Sonara was still looking that song up, the lookup's result replaced them. Lyrics entered meanwhile now stay.
 - **Looking up lyrics no longer fails with a server error** when the track is deleted meanwhile (the answer is now "Track not found.") or when two people look the same song up at the same time (both get the lyrics).
