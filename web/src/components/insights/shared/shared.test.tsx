@@ -65,7 +65,7 @@ describe("what you share", () => {
     const [open, over] = await screen.findAllByTestId("link-row");
     expect(open).toHaveTextContent("Card, as it was then · made Dec 10, 2026 · opened 2 times, last on Dec 17, 2026 · ends Jan 17, 2099");
     expect(within(open).getByRole("button", { name: "Stop sharing “For the forum”" })).toBeInTheDocument();
-    expect(within(over).getByRole("button", { name: "Take “Old” off the list" })).toBeInTheDocument();
+    expect(within(over).getByRole("button", { name: "Take off the list: “Old”" })).toBeInTheDocument();
     expect(within(over).queryByRole("button", { name: /Change/ })).toBeNull(); // its time is over, so a new link
     expect(await screen.findByTestId("embed-row")).toHaveTextContent("Favorite artist");
     expect(await violations()).toEqual([]);
@@ -86,7 +86,7 @@ describe("what you share", () => {
     expect(dialog).toHaveAccessibleName("Stop sharing “My listening”?");
     expect(server.made("DELETE", `/insights/shares/${id}`)).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole("button", { name: "Stop sharing" }));
-    const off = await screen.findByRole("button", { name: "Take “My listening” off the list" });
+    const off = await screen.findByRole("button", { name: "Take off the list: “My listening”" });
     expect(toasts.success).toHaveBeenCalledWith("Not shared any more");
     server.now({
       [`DELETE /insights/shares/${id}`]: () => {
@@ -111,7 +111,7 @@ describe("what you share", () => {
       },
     });
     page();
-    await userEvent.click(await screen.findByRole("button", { name: "Take “For the forum” off the list" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Take off the list: “For the forum”" }));
     expect(await screen.findByText("You have no links.")).toBeInTheDocument();
     expect(asked).toBe(2);
   });

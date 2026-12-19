@@ -48,7 +48,7 @@ function StatisticFields({ name, label, value, config, onChange }: { name: strin
     <div className="grid gap-4 pb-4">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-muted/50 px-3 py-2">
         <p className="min-w-0 flex-1 basis-40 text-sm text-pretty first-letter:uppercase">{statisticText(config, name)}</p>
-        <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-label={`Change ${label}`} onClick={() => setOpen((o) => !o)}>
+        <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-label={open ? `Done with ${label}` : `Change ${label}`} onClick={() => setOpen((o) => !o)}>
           {open ? "Done" : "Change"}
         </Button>
       </div>
@@ -112,6 +112,7 @@ function LinkDialog({ onClose }: { onClose: () => void }) {
   const [until, setUntil] = useState<Until>({ choice: "30", day: "" });
   const ends = untilInstant(until, links.data?.max_days);
   const make = useMutation({
+    gcTime: 0, // its address isn't kept in the page's memory afterwards
     mutationFn: () => linksApi.create({ kind: "profile", mode: "live", delay_days: 0, label: label.trim(), expires_at: ends }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: sharingKeys.links }),
     onError: () => {},

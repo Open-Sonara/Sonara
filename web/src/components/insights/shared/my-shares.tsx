@@ -52,7 +52,7 @@ function Row({ icon: Icon, title, kind, lines, state, menu, onStop, busy, testId
         {STATES[state].detail && <p className="text-xs text-pretty">{STATES[state].detail}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <Button variant="outline" size="sm" onClick={onStop} disabled={busy} aria-label={over ? `Take “${title}” off the list` : `Stop sharing “${title}”`} data-testid="stop-sharing">
+        <Button variant="outline" size="sm" onClick={onStop} disabled={busy} aria-label={over ? `Take off the list: “${title}”` : `Stop sharing “${title}”`} data-testid="stop-sharing">
           {over ? "Take off the list" : "Stop sharing"}
         </Button>
         {menu}
