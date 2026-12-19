@@ -6,7 +6,7 @@
 import { formatCount, formatDay, formatListening } from "@/lib/stats/stats";
 import { formatValue } from "../chart";
 import type { Span } from "../types";
-import type { AlbumHeard, Figure, HeardState, Moment, TrackEventKind } from "./types";
+import type { AlbumHeard, Figure, HeardState } from "./types";
 
 /** For what isn't known; 0 is a number like the others. */
 export const UNKNOWN = "Not known";
@@ -56,11 +56,6 @@ export function agoText(days: number): string {
   return `${lengthText(days)} ago`;
 }
 
-/** "Dec 10, 2026 (8 days ago)". */
-export function momentText(moment: Pick<Moment, "day" | "days_ago">): string {
-  return `${formatDay(moment.day)} (${agoText(moment.days_ago)})`;
-}
-
 /** Days from one to another, "Oct 1, 2025 to Dec 31, 2025"; one day alone. */
 export function daysText(from: string, to: string | null): string {
   return !to || to === from ? formatDay(from) : `${formatDay(from)} to ${formatDay(to)}`;
@@ -101,11 +96,6 @@ export function heardText(album: Pick<AlbumHeard, "tracks" | "tracks_heard" | "t
   const heard = `${formatCount(album.tracks_heard)} of ${plural(album.tracks, "track")} heard to the end`;
   return album.tracks_not_known > 0 ? `${heard}; of ${formatCount(album.tracks_not_known)} more it isn’t known how the plays ended` : heard;
 }
-
-// --- a track's timeline ------------------------------------------------------------------------------------------------------
-
-/** Which of a track's events are about playing it, and which are things the person did with it. */
-export const DID: ReadonlySet<TrackEventKind> = new Set(["added", "liked", "unliked", "rated", "unrated", "playlist_added", "playlist_removed", "hidden", "unhidden"]);
 
 // --- numbers -----------------------------------------------------------------------------------------------------------------
 
