@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
-import { HISTORY_DAYS, insightsJob, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology } from "@/lib/insights/fixtures";
+import { HISTORY_DAYS, insightsPreferences, insightsResult, insightsStatus, insightsVocabulary, methodology } from "@/lib/insights/fixtures";
 import { visibleInsightsPages } from "@/lib/insights/nav";
 import { answering } from "@/lib/insights/w1/fixtures";
 import { WORKSPACE_KEY } from "@/lib/workspace/use-workspace";

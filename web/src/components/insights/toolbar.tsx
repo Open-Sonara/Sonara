@@ -197,7 +197,7 @@ export function ComparePicker({ period, compare, onChange, className }: { period
         { value: "previous", label: COMPARE_LABELS.previous },
         { value: "year_before", label: COMPARE_LABELS.year_before },
       ]}
-      className={cn("h-9 sm:w-48", className)}
+      className={cn("h-9 sm:w-54", className)}
     />
   );
 }

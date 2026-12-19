@@ -5,7 +5,7 @@
  * (`refreshing`); when newer ones can't be had, the last ones stay too (`error` with `data`) and the shell says from when
  * they are.
  */
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { retryInsights, tooHeavy } from "../api";
 import type { CompareTo, FilterNode, Period } from "../types";
 import { listeningApi, listeningKeys, type PageAsk } from "./api";
@@ -41,3 +41,34 @@ export const useOverview = (ask: PageAsk | null) => usePage(listeningKeys.overvi
 
 export const useRanking = (kind: string, ask: PageAsk | null, order = "plays", limit = 10) =>
   usePage(listeningKeys.ranking(kind, ask, order, limit), ask && ((signal) => listeningApi.ranking(kind, ask, { order, limit }, signal)));
+
+export interface PagedAnswer<T> extends PageAnswer<T> {
+  /** Every page that was loaded; the first has the totals. `data` is the first. */
+  pages: T[];
+  /** null: there are no more. */
+  more: { load: () => void; loading: boolean; error: unknown } | null;
+}
+
+/** Lists that are read a page at a time, by the cursor each page names. */
+export function usePages<T extends { next_cursor: string | null }>(key: readonly unknown[], load: ((cursor: string | null, signal: AbortSignal) => Promise<T>) | null): PagedAnswer<T> {
+  const asked = useInfiniteQuery({
+    queryKey: key,
+    queryFn: ({ pageParam, signal }) => load!(pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: T) => last.next_cursor,
+    enabled: load !== null,
+    staleTime: 60_000,
+    retry: retryInsights,
+    placeholderData: keepPreviousData,
+  });
+  const pages = asked.data?.pages ?? [];
+  return {
+    data: pages[0],
+    pages,
+    refreshing: asked.isPlaceholderData,
+    error: pages.length ? null : asked.error,
+    heavy: tooHeavy(asked.error) !== null,
+    retry: () => void asked.refetch(),
+    more: asked.hasNextPage && !asked.isPlaceholderData ? { load: () => void asked.fetchNextPage(), loading: asked.isFetchingNextPage, error: asked.isFetchNextPageError ? asked.error : null } : null,
+  };
+}

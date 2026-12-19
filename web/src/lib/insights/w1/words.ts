@@ -2,7 +2,7 @@
  * Sonara Insights (Phase 43), W1: what the pages about listening say in words: values with their units, what became of a
  * number, when a play or a session was, and what the codes of a play are called. Not desktop-synced; no `next/*` imports.
  */
-import { formatCount, formatDay } from "@/lib/stats/stats";
+import { formatCount, formatDay, formatListening } from "@/lib/stats/stats";
 import { clockTime, localDayOf } from "@/lib/timemachine/sessions";
 import { changeOf, changeText, countUnit, formatValue, saysUnit } from "../chart";
 import type { DatasetInfo, FilterNode, Period, ResultValue, Unit } from "../types";
@@ -106,4 +106,21 @@ export function addressOf(period: Period | null, filter: FilterNode | null = nul
   if (filter) out.set("filter", JSON.stringify(filter));
   const text = out.toString();
   return text ? `?${text}` : "";
+}
+
+/** "Session on Tuesday 15 December 2026". */
+export const sessionName = (session: Pick<ListeningSession, "day">) => `Session on ${dayText(session.day)}`;
+
+/** How long a session went on; its end isn't known exactly where plays don't say how long they were. */
+export const sessionLength = (session: Pick<ListeningSession, "length_ms" | "approximate">) => `${session.approximate ? "at least " : ""}${formatListening(session.length_ms)}`;
+
+/** "Alpha, Beta, Gamma and 3 more". */
+export function someNames(names: readonly { label: string }[], different: number): string {
+  const rest = different - names.length;
+  return rest > 0 ? `${names.map((n) => n.label).join(", ")} and ${formatCount(rest)} more` : listed(names.map((n) => n.label));
+}
+
+/** What a play looked like: "Phone", "iTunes import". */
+export function whereText(of: { client: { label: string } | null; imported_from: { label: string } | null }): string | null {
+  return of.client?.label ?? (of.imported_from ? `Imported from ${of.imported_from.label}` : null);
 }

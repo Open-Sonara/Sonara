@@ -172,7 +172,7 @@ describe("the overview", () => {
     expect(await screen.findByTestId("insights-total-plays")).toHaveTextContent("141");
     const newer = answer("overview");
     newer.figures.find((f) => f.key === "plays")!.value = 142;
-    let arrive = (_: unknown) => {};
+    let arrive: (value: unknown) => void = () => {};
     listening.overview.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
     void act(() => void client.invalidateQueries({ queryKey: insightsKeys.numbers }));
     expect(screen.getByTestId("insights-total-plays")).toHaveTextContent("141");

@@ -7,7 +7,8 @@
 export const BUILT = {
   /** The foundation's first version: listening time, plays and active days. */
   overview: true,
-  listening: false,
+  /** With the heatmaps, what stands out, sessions and sessions side by side. */
+  listening: true,
   history: false,
   /** `/insights/compare`: linked from pages, not in the section list. */
   compare: false,

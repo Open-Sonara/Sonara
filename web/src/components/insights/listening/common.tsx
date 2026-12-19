@@ -4,12 +4,13 @@
  * Sonara Insights (Phase 43), W1: what the pages about listening share: the states of an answer, what to know about its
  * numbers, names that lead into the library, and what opens behind a number or a mark.
  */
-import { Info } from "lucide-react";
+import { ArrowLeft, Info } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton, LoadingRegion } from "@/components/ui/states";
+import { errorMessage } from "@/lib/api/errors";
 import type { ChartSelection, ChartType } from "@/lib/insights/chart";
 import { both } from "@/lib/insights/filters";
 import type { Coverage, FilterNode, InsightsQuery, InsightsResult, ResultKey, ResultWarning } from "@/lib/insights/types";
@@ -181,5 +182,38 @@ export function Section({ title, description, actions, children, testId, classNa
       </div>
       {children}
     </section>
+  );
+}
+
+/** The next page of a list, and where it got to for people who can't see the rows appear. */
+export function MoreRows({ more, shown, noun }: { more: { load: () => void; loading: boolean; error: unknown } | null; shown: number; noun: string }) {
+  if (!more) return null;
+  return (
+    <div className="grid justify-items-start gap-2">
+      {Boolean(more.error) && (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMessage(more.error, `Couldn’t load more ${noun}.`)}
+        </p>
+      )}
+      <Button variant="outline" onClick={more.load} disabled={more.loading} data-testid="insights-more">
+        {more.loading ? "Loading…" : `Show more ${noun}`}
+      </Button>
+      <p className="sr-only" role="status">
+        {formatCount(shown)} {noun} shown.
+      </p>
+    </div>
+  );
+}
+
+/** Back to the page a page belongs to, with the period it was opened with. */
+export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <div>
+      <Button asChild variant="ghost" size="sm" className="-ml-2">
+        <Link href={href}>
+          <ArrowLeft aria-hidden /> {children}
+        </Link>
+      </Button>
+    </div>
   );
 }
