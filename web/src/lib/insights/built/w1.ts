@@ -9,10 +9,16 @@ export const BUILT = {
   overview: true,
   /** With the heatmaps, what stands out, sessions and sessions side by side. */
   listening: true,
-  history: false,
+  history: true,
   /** `/insights/compare`: linked from pages, not in the section list. */
   compare: false,
 };
+
+/**
+ * Removing single plays from the history page. It needs `GET /me/history/preview` and the selection of `DELETE /me/history`
+ * (decisions §17): on once the server has them.
+ */
+export const REMOVE_PLAYS: boolean = false;
 
 /** True once the overview shows everything the Statistics page does. `/stats` then goes to `/insights`. */
 export const OVERVIEW = false;

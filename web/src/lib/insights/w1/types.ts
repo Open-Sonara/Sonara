@@ -118,6 +118,31 @@ export interface HistoryAnswer extends ListeningPage {
   request: ItemsRequest | null;
 }
 
+/** Which plays to delete (`docs/API.md`, "Insights: your data"); kinds narrow each other. */
+export interface HistorySelection {
+  recordings?: string[];
+  since?: ISODateTime;
+  /** Not part of it any more. */
+  until?: ISODateTime;
+  first_day?: string;
+  last_day?: string;
+}
+
+/** What deleting them takes, or would take (`preview`). */
+export interface HistoryDeletion {
+  preview: boolean;
+  /** Every started play; the number to confirm. */
+  events: number;
+  plays: number;
+  listened_ms: number;
+  /** What was made from them and goes too, or is made again. */
+  also: { code: string; count: number; text: string }[];
+  /** What doesn't go, and why. */
+  stays: { code: string; count: number | null; text: string }[];
+  /** What recovery points still hold. */
+  backups: string;
+}
+
 export interface SessionName extends ResultKey {
   plays: number;
 }

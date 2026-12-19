@@ -8,7 +8,7 @@ import type { UUID } from "@/lib/api/types";
 import { insightsKeys } from "../keys";
 import { periodParts } from "../period";
 import type { CompareTo, FilterNode, Period } from "../types";
-import type { Diversity, HeatmapAnswer, HistoryAnswer, NewArtists, OverviewAnswer, RankingAnswer, SessionAnswer, SessionComparison, SessionOrder, SessionsAnswer, SongVersions } from "./types";
+import type { Diversity, HeatmapAnswer, HistoryAnswer, HistoryDeletion, HistorySelection, NewArtists, OverviewAnswer, RankingAnswer, SessionAnswer, SessionComparison, SessionOrder, SessionsAnswer, SongVersions } from "./types";
 
 /** What a page asks with. Without `compare` the server compares with the period before, so "not compared" is said. */
 export interface PageAsk {
@@ -41,6 +41,10 @@ export const listeningApi = {
   heatmap: (kind: string, metric: string, ask: PageAsk, signal?: AbortSignal) => api.get<HeatmapAnswer>(`${BASE}/heatmap`, { query: { ...asked(ask, false), kind, metric }, signal }),
   history: (ask: PageAsk, q: string, cursor: string | null, signal?: AbortSignal, limit = HISTORY_PAGE) =>
     api.get<HistoryAnswer>(`${BASE}/history`, { query: { ...asked(ask, false), q, cursor, limit }, signal }),
+  /** What deleting these plays would take. Nothing is changed. */
+  previewRemoval: (plays: HistorySelection, signal?: AbortSignal) => api.get<HistoryDeletion>("/me/history/preview", { query: { ...plays }, signal }),
+  /** `confirm`: the `events` of the preview; 409 when more would go by now. */
+  removePlays: (plays: HistorySelection, confirm: number) => api.delete<HistoryDeletion>("/me/history", { query: { ...plays, confirm } }),
   sessions: (ask: PageAsk, order: SessionOrder, cursor: string | null, signal?: AbortSignal) =>
     api.get<SessionsAnswer>(`${BASE}/sessions`, { query: { ...asked(ask, false), order, cursor, limit: SESSIONS_PAGE }, signal }),
   session: (id: UUID, signal?: AbortSignal) => api.get<SessionAnswer>(`${BASE}/sessions/${id}`, { signal }),

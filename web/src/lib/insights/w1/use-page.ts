@@ -49,6 +49,9 @@ export interface PagedAnswer<T> extends PageAnswer<T> {
   more: { load: () => void; loading: boolean; error: unknown } | null;
 }
 
+/** With more pages than this on the screen a list no longer follows new plays by itself: every page would be read again. */
+const FOLLOWED = 5;
+
 /** Lists that are read a page at a time, by the cursor each page names. */
 export function usePages<T extends { next_cursor: string | null }>(key: readonly unknown[], load: ((cursor: string | null, signal: AbortSignal) => Promise<T>) | null): PagedAnswer<T> {
   const asked = useInfiniteQuery({
@@ -56,7 +59,7 @@ export function usePages<T extends { next_cursor: string | null }>(key: readonly
     queryFn: ({ pageParam, signal }) => load!(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last: T) => last.next_cursor,
-    enabled: load !== null,
+    enabled: (query) => load !== null && (query.state.data?.pages.length ?? 0) <= FOLLOWED,
     staleTime: 60_000,
     retry: retryInsights,
     placeholderData: keepPreviousData,

@@ -34,7 +34,7 @@ export interface PlayRowProps {
   play: PlayedRecording;
   zone: string;
   onPlay?: () => void;
-  /** Buttons at the end (removing). */
+  /** What can be done with the play, under its details. */
   actions?: ReactNode;
   id?: string;
   /** What everything in the list was played on, so a row only says it when it's another one. */
@@ -48,26 +48,30 @@ export function PlayRow({ play, zone, onPlay, actions, id, device }: PlayRowProp
   const time = playTime(play, zone);
   const { context } = play;
   const from = context?.label ?? null;
-  const said = [play.outcome && play.outcome !== "completed" ? words.outcome : null, play.outcome !== "completed" ? heardText(play) : null, play.client?.label === device ? null : play.client?.label, play.imported_from && `Imported from ${play.imported_from.label}`].filter(Boolean);
+  const whole = play.outcome === "completed";
+  const heard = whole ? null : heardText(play);
+  const said = [whole ? null : words.outcome, words.outcome ? heard?.replace(/^Heard /, "") : heard, play.client?.label === device ? null : play.client?.label, play.imported_from && `From ${play.imported_from.label}`].filter(Boolean);
   return (
     <li id={id} tabIndex={id ? -1 : undefined} className="grid min-w-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus:bg-accent/60" data-testid="play-row" data-outcome={play.outcome ?? undefined}>
       <div className="flex min-w-0 items-center gap-3 px-2 py-1.5 max-sm:gap-2">
         <span className={cn("w-11 shrink-0 text-xs text-muted-foreground tabular-nums", play.time_precision === "day" && "text-[0.7rem] leading-tight")}>{time}</span>
         <Artwork src={play.image} size={64} className="size-10 shrink-0 max-[22rem]:hidden" sizes="40px" />
-        <div className="grid min-w-0 flex-1">
-          {play.track_id ? (
-            <Link href={`/tracks/${play.track_id}`} className={`truncate text-left text-sm font-medium ${LINK}`} dir="auto" title={play.title}>
-              {play.title}
-            </Link>
-          ) : (
-            <span className="truncate text-left text-sm font-medium" dir="auto" title={play.title}>
-              {play.title}
+        <div className="grid min-w-0 flex-1 gap-x-4 @xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @xl:items-center">
+          <div className="grid min-w-0">
+            {play.track_id ? (
+              <Link href={`/tracks/${play.track_id}`} className={`truncate text-left text-sm font-medium ${LINK}`} dir="auto" title={play.title}>
+                {play.title}
+              </Link>
+            ) : (
+              <span className="truncate text-left text-sm font-medium" dir="auto" title={play.title}>
+                {play.title}
+              </span>
+            )}
+            <span className="truncate text-left text-xs text-muted-foreground" dir="auto">
+              {[play.artist ?? "Unknown artist", play.track_id ? null : "Not in your library"].filter(Boolean).join(" · ")}
             </span>
-          )}
-          <span className="truncate text-left text-xs text-muted-foreground" dir="auto">
-            {[play.artist ?? "Unknown artist", play.track_id ? null : "Not in your library"].filter(Boolean).join(" · ")}
-          </span>
-          {said.length > 0 && <span className="text-xs text-pretty text-muted-foreground tabular-nums">{said.join(" · ")}</span>}
+          </div>
+          {said.length > 0 && <span className="text-xs text-pretty text-muted-foreground tabular-nums @xl:text-right">{said.join(" · ")}</span>}
         </div>
         <div className="flex shrink-0 items-center">
           {onPlay && (
@@ -78,7 +82,6 @@ export function PlayRow({ play, zone, onPlay, actions, id, device }: PlayRowProp
           <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Details of ${play.title}, ${time}`} aria-expanded={open} aria-controls={open ? region : undefined} onClick={() => setOpen(!open)}>
             <ChevronDown className={cn("transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
           </Button>
-          {actions}
         </div>
       </div>
       {open && (
@@ -110,6 +113,7 @@ export function PlayRow({ play, zone, onPlay, actions, id, device }: PlayRowProp
             <Fact label="Recorded by">{play.imported_from ? `Imported from ${play.imported_from.label}` : "Sonara"}</Fact>
           </dl>
           {!play.counted && <p className="text-muted-foreground">Too short to count as a play.</p>}
+          {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
         </div>
       )}
     </li>
