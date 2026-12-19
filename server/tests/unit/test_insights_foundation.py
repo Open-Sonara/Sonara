@@ -3,8 +3,11 @@ hooks, Sonara Flow, realtime, notifications, API keys, Celery), and what people 
 
 from __future__ import annotations
 
+import importlib
 import re
 import string
+import threading
+from typing import Any
 
 import pytest
 from sqlalchemy import CheckConstraint
@@ -120,6 +123,23 @@ def test_ready_made_widgets_are_registered_once_and_leave_the_period_to_the_dash
     assert widgets.get("x") is None
 
 
+def test_a_metric_says_when_the_term_with_its_name_is_about_something_else() -> None:
+    """ "Completed plays" doesn't explain a completed download, a workflow's run or what players report."""
+    for key, names in {
+        "acquisition": ("completed",),
+        "flow": ("completed", "partial"),
+        "server": ("starts",),
+    }.items():
+        dataset = datasets.get(key)
+        assert dataset is not None
+        for name in names:
+            metric = dataset.metric(name)
+            assert name in registry.DEFINITIONS and metric is not None
+            assert metric.explained_by() is None and metric.description, f"{key}.{name}"
+    history = datasets.get("history_days")
+    assert history is not None and history.metric("completed").explained_by() == "completed"  # type: ignore[union-attr]
+
+
 def test_definitions_are_sentences_with_known_numbers_in_them() -> None:
     jobs.load_modules()
     for key, item in registry.DEFINITIONS.items():
@@ -163,6 +183,37 @@ def test_jobs_run_on_their_own_queue() -> None:
     assert "insights" in QUEUES and celery_app.conf.task_routes["insights.*"] == {"queue": "insights"}
     assert {"insights.job", "insights.tick"} <= set(celery_app.tasks)
     assert jobs.handler_for("query") is not None
+
+
+def test_who_asks_while_the_modules_load_waits_for_all_of_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two requests at a server that has just started: the second was told that the library's data doesn't exist."""
+    jobs.load_modules()
+    monkeypatch.setattr(jobs, "_loaded", False)
+    started, go_on, answered = threading.Event(), threading.Event(), threading.Event()
+    real, asked_inside = importlib.import_module, []
+
+    def slowly(name: str, package: str | None = None) -> Any:
+        if not started.is_set():
+            jobs.load_modules()  # a module that looks something up while it is imported isn't held up by itself
+            asked_inside.append(name)
+            started.set()
+            assert go_on.wait(10)
+        return real(name, package)
+
+    def ask() -> None:
+        jobs.load_modules()
+        answered.set()
+
+    monkeypatch.setattr(importlib, "import_module", slowly)
+    first, second = threading.Thread(target=jobs.load_modules), threading.Thread(target=ask)
+    first.start()
+    assert started.wait(10)
+    second.start()
+    assert not answered.wait(0.2)
+    go_on.set()
+    first.join(30)
+    second.join(30)
+    assert answered.is_set() and asked_inside and jobs._loaded
 
 
 def test_advisory_locks_are_insights_own() -> None:
