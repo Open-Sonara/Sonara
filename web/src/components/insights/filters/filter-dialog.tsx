@@ -90,7 +90,7 @@ export function FilterDialog({
           <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
             {view === "saved" ? "Saved filters" : title}
           </DialogTitle>
-          <DialogDescription>{view === "saved" ? `Filters you saved for “${dataset.label}”.` : (description ?? `What counts in “${dataset.label}”.`)}</DialogDescription>
+          <DialogDescription>{view === "saved" ? `Filters you saved for “${dataset.label}”.` : (description ?? (dataset.key ? `What counts in “${dataset.label}”.` : `What counts on ${dataset.label}.`))}</DialogDescription>
         </DialogHeader>
         <div className="-mx-4 min-h-0 overflow-y-auto overscroll-contain px-4 py-1">
           {view === "saved" ? (

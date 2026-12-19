@@ -1,7 +1,7 @@
 "use client";
 
 /** Sonara Insights (Phase 43, 58.35): the queries of dashboards, their widgets and the ready-made ones. */
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/api/errors";
@@ -19,8 +19,8 @@ export function useDashboards(enabled = true) {
   return useQuery({ queryKey: insightsKeys.dashboards, queryFn: dashboardsApi.list, staleTime: 30_000, retry: retryInsights, enabled });
 }
 
-export function useDashboard(id: string) {
-  return useQuery({
+export function dashboardOptions(id: string) {
+  return queryOptions({
     queryKey: insightsKeys.dashboard(id),
     queryFn: async () => {
       const found = await dashboardsApi.get(id);
@@ -31,6 +31,8 @@ export function useDashboard(id: string) {
     retry: retryInsights,
   });
 }
+
+export const useDashboard = (id: string) => useQuery(dashboardOptions(id));
 
 /** A dashboard as an answer gave it: shown at once, and the list asked again. */
 export function keepDashboard(client: QueryClient, dashboard: Dashboard) {

@@ -16,7 +16,7 @@ import { useCurrentUser } from "@/lib/auth/auth-provider";
 import { retryInsights } from "@/lib/insights/api";
 import { insightsKeys } from "@/lib/insights/keys";
 import { reportsApi } from "@/lib/insights/w4/api";
-import type { ReportPerson, ReportRecipient } from "@/lib/insights/w4/types";
+import type { ReportPerson, ReportRecipient, ReportRecipientList } from "@/lib/insights/w4/types";
 import { useOpener } from "@/lib/insights/w4/use-opener";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
 
@@ -41,24 +41,24 @@ export function RecipientsDialog({ report, onClose }: { report: { id: string; na
   const taken = new Set(items.map((r) => r.user.id));
   const results = (people.data?.items ?? []).filter((p) => p.id !== me.id && !taken.has(p.id));
   const full = found.data !== undefined && items.length >= found.data.limit;
-  const keep = (change: (items: ReportRecipient[]) => ReportRecipient[]) => {
-    client.setQueryData<{ items: ReportRecipient[]; limit: number }>([...insightsKeys.report(report.id), "recipients"], (d) => d && { ...d, items: change(d.items) });
+  const keep = (list: ReportRecipientList) => {
+    client.setQueryData<ReportRecipientList>([...insightsKeys.report(report.id), "recipients"], list);
     void client.invalidateQueries({ queryKey: insightsKeys.report(report.id) });
     void client.invalidateQueries({ queryKey: insightsKeys.reports, exact: true });
   };
   const add = useMutation({
     mutationFn: (person: Pick<ReportPerson, "id" | "display_name" | "username">) => reportsApi.addRecipient(report.id, person.id),
-    onSuccess: (made) => {
-      keep((list) => [...list.filter((r) => r.user.id !== made.user.id), made]);
+    onSuccess: (list, person) => {
+      keep(list);
       setQuery("");
-      setSaid(`${personName(made.user)} gets it from now on`);
+      setSaid(`${personName(person)} gets it from now on`);
       search.current?.focus();
     },
   });
   const remove = useMutation({
     mutationFn: (r: ReportRecipient) => reportsApi.removeRecipient(report.id, r.user.id),
-    onSuccess: (_, r) => {
-      keep((list) => list.filter((x) => x.user.id !== r.user.id));
+    onSuccess: (list, r) => {
+      keep(list);
       setSaid(`${personName(r.user)} doesn’t get it any more`);
       search.current?.focus();
     },

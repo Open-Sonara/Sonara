@@ -13,13 +13,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { SelectField } from "@/components/ui/fields";
-import { FormField, SwitchRow } from "@/components/ui/form-field";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
@@ -48,6 +46,7 @@ import { spectrumSupport } from "@/lib/player/spectrum";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 import { ToneBadge } from "./blocks";
+import { ConfigFields } from "./config-fields";
 import { EMPTY_MANIFEST, ManifestErrorList, manifestErrors, ManifestInput, manifestSource, type ManifestDraft } from "./manifest-input";
 import { ModuleChips, MODULES_KEY } from "./module-admin";
 
@@ -381,36 +380,7 @@ function ConfigForm({ module, warning, onWarning }: { module: ModuleDetail; warn
   return (
     <form className="grid gap-4" noValidate onSubmit={submit} data-testid="module-config">
       {warning && <Notice tone="warning">{warning}</Notice>}
-      {controls.map((c) =>
-        c.kind === "boolean" ? (
-          <SwitchRow key={c.key} className="py-0" title={c.title} description={c.description ?? undefined} control={(p) => <Switch {...p} checked={draft[c.key] === true} onCheckedChange={(v) => set(c.key, v)} />} />
-        ) : (
-          <FormField
-            key={c.key}
-            label={c.title}
-            optional={!c.required}
-            error={errors[c.key]}
-            hint={[c.description, c.kind === "password" ? "Stored encrypted and never shown again; leave the dots to keep it." : null, c.min !== null || c.max !== null ? `From ${c.min ?? "any"} to ${c.max ?? "any"}.` : null].filter(Boolean).join(" ") || undefined}
-          >
-            {(control) =>
-              c.kind === "select" ? (
-                <SelectField {...control} className="max-w-sm" value={String(draft[c.key] ?? "")} placeholder="Choose" onValueChange={(v) => set(c.key, v)} options={c.options} />
-              ) : (
-                <Input
-                  {...control}
-                  className={c.kind === "integer" || c.kind === "number" ? "max-w-40" : undefined}
-                  type={c.kind === "password" ? "password" : "text"}
-                  inputMode={c.kind === "integer" ? "numeric" : c.kind === "number" ? "decimal" : undefined}
-                  autoComplete={c.kind === "password" ? "new-password" : "off"}
-                  maxLength={c.maxLength ?? undefined}
-                  value={String(draft[c.key] ?? "")}
-                  onChange={(e) => set(c.key, e.target.value)}
-                />
-              )
-            }
-          </FormField>
-        ),
-      )}
+      <ConfigFields controls={controls} draft={draft} errors={errors} onChange={set} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!dirty || save.isPending}>
           {save.isPending ? "Saving…" : "Save settings"}
