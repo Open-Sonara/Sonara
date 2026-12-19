@@ -27,6 +27,7 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { followJob, insightsPlaylistsApi } from "@/lib/insights/w4/api";
 import { moving } from "@/lib/insights/w4/periods";
 import type { PlaylistKind, PlaylistMade, PlaylistSource } from "@/lib/insights/w4/types";
+import { useOpener } from "@/lib/insights/w4/use-opener";
 import { invalidatePlaylist, usePlaylistsIndex } from "@/lib/library/use-playlists";
 import { formatCount } from "@/lib/stats/stats";
 
@@ -83,6 +84,7 @@ export function PlaylistDialog({
   const queryClient = useQueryClient();
   const can = useCanMakePlaylists();
   const id = useId();
+  const back = useOpener();
   const [chosen, setKind] = useState<PlaylistKind>("static");
   const kind: PlaylistKind = chosen === "collection" ? (can.collections ? chosen : "static") : can.playlists ? chosen : "collection";
   const [name, setName] = useState(suggested.slice(0, NAME_MAX));
@@ -94,6 +96,7 @@ export function PlaylistDialog({
   const own = (index.data?.playlists ?? []).filter((p) => p.is_owner && (p.kind === "custom" || p.kind === "imported"));
   const done = useRef<HTMLHeadingElement>(null);
   const gone = useRef(false);
+  const ready = useRef(false); // the next dialog takes the focus, not the button
   useEffect(() => {
     gone.current = false;
     return () => {
@@ -116,6 +119,7 @@ export function PlaylistDialog({
       throw new Error(job.status === "failed" ? (job.error ?? "The playlist couldn’t be made.") : job.status === "cancelled" ? "Making it was stopped." : "This is taking long. It goes on without this page, and you find it in your library when it’s done.");
     },
     onSuccess: (made) => {
+      ready.current = true;
       if (made.kind === "collection") void queryClient.invalidateQueries({ queryKey: ["collections"] });
       else invalidatePlaylist(queryClient, made.playlist_id ?? undefined);
       onMade?.(made);
@@ -137,7 +141,7 @@ export function PlaylistDialog({
     if (Object.keys(found).length === 0) make.mutate();
   };
 
-  if (make.isSuccess) return <MadeDialog made={make.data} heading={done} onClose={onClose} />;
+  if (make.isSuccess) return <MadeDialog made={make.data} heading={done} back={back} onClose={onClose} />;
   const period = "items" in source ? source.items.period : "query" in source ? source.query.period : undefined;
   const fixed = period !== undefined && !moving(period);
   const kinds: { kind: PlaylistKind; label: string; description: string; shown: boolean }[] = [
@@ -152,7 +156,7 @@ export function PlaylistDialog({
   ];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg" data-testid="playlist-dialog">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg" onCloseAutoFocus={(event) => (ready.current ? event.preventDefault() : back(event))} data-testid="playlist-dialog">
         <form
           noValidate
           className="grid min-w-0 gap-5"
@@ -229,7 +233,7 @@ export function PlaylistDialog({
 const recordings = (n: number) => (n === 1 ? "one recording" : `${formatCount(n)} recordings`);
 
 /** What was made, and what isn't in it and why. */
-function MadeDialog({ made, heading, onClose }: { made: PlaylistMade; heading: React.Ref<HTMLHeadingElement>; onClose: () => void }) {
+function MadeDialog({ made, heading, back, onClose }: { made: PlaylistMade; heading: React.Ref<HTMLHeadingElement>; back: (event: Event) => void; onClose: () => void }) {
   const what = made.kind === "collection" ? "collection" : "playlist";
   const href = made.collection_id ? `/collections/${made.collection_id}` : made.playlist_id ? `/playlists/${made.playlist_id}` : null;
   const notes = [
@@ -241,7 +245,7 @@ function MadeDialog({ made, heading, onClose }: { made: PlaylistMade; heading: R
   ].filter((n) => n !== null);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="playlist-made">
+      <DialogContent className="sm:max-w-md" onCloseAutoFocus={back} data-testid="playlist-made">
         <DialogHeader>
           <DialogTitle ref={heading} tabIndex={-1} className="flex items-center gap-2 pr-6 outline-none">
             <Check className="size-4 shrink-0" aria-hidden />

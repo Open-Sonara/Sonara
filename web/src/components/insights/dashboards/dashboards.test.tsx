@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { insightsStatus, insightsVocabulary } from "@/lib/insights/fixtures";
+import { dimensionColumn, insightsResult, insightsStatus, insightsVocabulary, metricColumn, row } from "@/lib/insights/fixtures";
 import { answerOf, dashboard, PRESETS } from "@/lib/insights/w4/fixtures";
 import { useDrafts } from "@/lib/insights/w4/drafts";
 import { expectAccessible, refusal, renderWithQueries } from "@/lib/insights/w4/testing";
@@ -19,7 +19,7 @@ const { api, dashboards, reports, router } = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => "/insights/dashboards/d1", useSearchParams: () => new URLSearchParams(search) }));
-vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: ["library.stream"] }), useAuth: () => ({ user: { id: "me", permissions: ["library.stream"] } }) }));
+vi.mock("@/lib/auth/auth-provider", () => ({ useCurrentUser: () => ({ id: "me", permissions: ["library.stream", "playlists.create"] }), useAuth: () => ({ user: { id: "me", permissions: ["library.stream", "playlists.create"] } }) }));
 vi.mock("@/lib/insights/api", async (original) => {
   const actual = await original<typeof import("@/lib/insights/api")>();
   return { ...actual, insightsApi: { ...actual.insightsApi, ...api } };
@@ -70,6 +70,23 @@ describe("One dashboard", () => {
     await userEvent.click(within(bad).getByRole("button", { name: "Try again" }));
     expect(await within(bad).findByText("139 plays")).toBeInTheDocument();
     expect(dashboards.data.mock.calls[1][1].widgets).toEqual(["c"]);
+  });
+
+  it("makes a playlist of a list of tracks, and says when nothing is known of what it divides by", async () => {
+    const tracks = insightsResult({ columns: [dimensionColumn("track", "Track", { type: "entity", entity: "track" }), metricColumn("plays", "Plays")], rows: [row({ track: ["t1", "Dawn"] }, { plays: 4 })] });
+    const query = { dataset: "listening", metrics: ["plays"], dimensions: ["track"], period: { preset: "last_30" as const } };
+    const genres = insightsResult({ columns: [dimensionColumn("genre", "Genre"), metricColumn("plays", "Plays")], rows: [row({ genre: [null, "Not known"] }, { plays: 4 })], coverage: [{ key: "genre", known: 0, total: 4, of: "plays", since: null }] });
+    dashboards.get.mockResolvedValue(dashboard({ config: { sections: [{ title: "", widgets: [{ id: "a", type: "table", title: "Top tracks", query }, { id: "g", type: "bar", title: "Top genres", query: { ...query, dimensions: ["genre"] } }] }] } }));
+    dashboards.data.mockImplementation(async (_: string, ask: DashboardAsk) => ({ ...data([]), widgets: (ask.widgets ?? []).map((id) => answerOf(id, { query, result: id === "a" ? tracks : genres })) }));
+    renderWithQueries(<MethodologyProvider><DashboardPage id="d1" /></MethodologyProvider>);
+    expect(await screen.findByTestId("widget-unknown")).toHaveTextContent("Genre isn’t known for any of the 4 plays.");
+    const menu = screen.getByRole("button", { name: "More about “Top tracks”" });
+    await userEvent.click(menu);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Make a playlist" }));
+    const dialog = await screen.findByTestId("playlist-dialog");
+    expect(within(dialog).getByLabelText("Name")).toHaveValue(`Top tracks, ${tracks.period.label}`);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(menu).toHaveFocus());
   });
 
   it("takes the period of the address for this time only", async () => {
