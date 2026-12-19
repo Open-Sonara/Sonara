@@ -24,6 +24,7 @@ from sonara.api.insights_common import (
     refuse_demo,
     visible_job,
 )
+from sonara.schemas.common import Storable
 from sonara.schemas.insights import (
     InsightsFilterIn,
     InsightsFilterList,
@@ -113,7 +114,7 @@ def insights_compare(body: CompareRequest, ctx: Asking) -> dict[str, Any]:
 def insights_jobs(
     db: DB,
     user: InsightsUser,
-    kind: Annotated[list[str] | None, Query(max_length=10)] = None,
+    kind: Annotated[list[Storable] | None, Query(max_length=10)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> InsightsJobList:
     """Your latest jobs, newest first (and those about the server that you may see)."""
@@ -163,7 +164,7 @@ def _filter_out(ctx: query.Context, row: Any) -> InsightsFilterOut:
 
 @router.get("/filters")
 def insights_filters(
-    ctx: Asking, dataset: Annotated[str | None, Query(max_length=64)] = None
+    ctx: Asking, dataset: Annotated[Storable | None, Query(max_length=64)] = None
 ) -> InsightsFilterList:
     """The filters you saved, by name."""
     rows = saved_filters.out(ctx, saved_filters.listing(ctx.db, ctx.user, dataset))

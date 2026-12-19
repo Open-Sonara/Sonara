@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from html.parser import HTMLParser
 
 # elements whose contents are never text (scripts, styles, embedded documents)
@@ -22,6 +23,9 @@ _BREAK = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁩﻿]")
 _SPACE = re.compile(r"\s+")
 ELLIPSIS = "…"
+# what PostgreSQL's text and jsonb can't hold: a NUL, and half of a surrogate pair (JSON can write one, UTF-8 can't)
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+MAX_NESTING = 40
 
 
 class _Text(HTMLParser):
@@ -81,4 +85,21 @@ def plain_text(value: object, max_len: int) -> str:
     return text
 
 
-__all__ = ["ELLIPSIS", "plain_text"]
+def storable[T](value: T) -> T:
+    """``value`` (text, or something JSON can say) as it is. ValueError when a text in it can't be stored, or when lists and
+    objects are in each other more than :data:`MAX_NESTING` deep."""
+    waiting: list[tuple[object, int]] = [(value, 0)]
+    while waiting:
+        node, depth = waiting.pop()
+        if isinstance(node, str):
+            if _UNSTORABLE.search(node):
+                raise ValueError("has a character that can't be stored")
+        elif isinstance(node, Mapping | list | tuple):
+            if depth >= MAX_NESTING:
+                raise ValueError(f"is nested more than {MAX_NESTING} levels deep")
+            inner = [*node.keys(), *node.values()] if isinstance(node, Mapping) else node
+            waiting += [(child, depth + 1) for child in inner]
+    return value
+
+
+__all__ = ["ELLIPSIS", "MAX_NESTING", "plain_text", "storable"]

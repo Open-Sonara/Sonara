@@ -791,6 +791,13 @@ for _insights_event in insights_registry.EVENTS.values():
     )
 
 
+def is_private(event_type: str) -> bool:
+    """Whether an event says something about what a person listened to that only they may have: it starts personal
+    workflows, not those of the whole server, nor one other people take part in."""
+    event = insights_registry.EVENTS.get(event_type)
+    return event is not None and event.listening
+
+
 class EventTrigger(NodeType):
     """``trigger.<event>``: starts a run for each matching event (who receives which events: §7)."""
 
@@ -821,6 +828,8 @@ class EventTrigger(NodeType):
                 "user_id", "text"
             )  # the person it's about (always the owner, for personal workflows)
         self.produces = tuple(_produces(payload, resolves=info.resolves))
+        if is_private(event_type):
+            self.scopes = ("personal",)
 
     def availability(self, db: Session, user: User | None) -> tuple[bool, str | None]:
         if user is None or user.has_permission("flow.manage"):

@@ -187,6 +187,7 @@ def match_event(event_row_id: uuid.UUID) -> int:
     from sonara.db.session import session_scope
     from sonara.services.flow import conditions, engine
     from sonara.services.flow.nodes import StepError, get
+    from sonara.services.flow.nodes.triggers import is_private
 
     created = 0
     with session_scope() as db:
@@ -209,12 +210,15 @@ def match_event(event_row_id: uuid.UUID) -> int:
         label_type = get(f"trigger.{event.event_type}")
         label = label_type.label if label_type else event.event_type
         data = trigger_data(event)
+        private = is_private(event.event_type)
         selected = _selected(event)
         for trigger, workflow in rows:
             if selected is not None and str(workflow.id) not in selected:
                 continue  # a migration's allow_selected policy: only the workflows it lists
             owner = db.get(User, workflow.owner_id) if workflow.owner_id else None
             if not receives(workflow, owner, event.event_type, event.user_id):
+                continue
+            if private and (workflow.scope != "personal" or engine.others_decide(db, workflow)):
                 continue
             lineage = engine.Lineage()
             if event.origin_execution_id is not None and event.origin_workflow_id is not None:

@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
-from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.common import Schema, UTCDateTime, Written
 
 Value = float | int | str | None
 Basis = Literal["measured", "estimated", "incomplete"]
@@ -186,7 +186,7 @@ class InsightsPreferencesIn(Schema):
     timezone: str | None = Field(default=None, max_length=64)
 
 
-class InsightsFilterIn(Schema):
+class InsightsFilterIn(Written):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=200)
@@ -194,7 +194,7 @@ class InsightsFilterIn(Schema):
     filters: dict[str, Any]
 
 
-class InsightsFilterUpdate(Schema):
+class InsightsFilterUpdate(Written):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=200)

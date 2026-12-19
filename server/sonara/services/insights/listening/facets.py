@@ -226,7 +226,11 @@ def _import(value: Any) -> str:
 
 def _short(limit: int) -> Callable[[Any], str]:
     def check(value: Any) -> str:
-        if not isinstance(value, str) or not 1 <= len(value) <= limit or any(ord(c) < 32 for c in value):
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= limit
+            or any(ord(c) < 32 or 0xD800 <= ord(c) < 0xE000 for c in value)
+        ):
             raise ValueError("needs a value as rows have it")
         return value
 

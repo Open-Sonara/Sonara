@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
-from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.common import Schema, UTCDateTime, Written
 from sonara.schemas.insights import InsightsJobOut, InsightsSpan
 from sonara.schemas.insights_dashboards import (
     LeftOut,
@@ -22,7 +22,7 @@ from sonara.schemas.insights_dashboards import (
 ReportFormat = Literal["pdf", "csv", "json", "jsonl"]
 
 
-class _In(Schema):
+class _In(Written):
     model_config = ConfigDict(extra="forbid")
 
 

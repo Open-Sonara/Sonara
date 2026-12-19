@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sonara.core import cache
@@ -19,23 +20,39 @@ from sonara.models import InsightsJob, User
 from sonara.services.insights import jobs
 from sonara.services.insights.query import engine
 from sonara.services.insights.query.schema import InsightsQuery, parse
+from sonara.services.insights.registry import ACTIVE_JOB_STATUSES
 from sonara.services.insights.scope import as_person, restriction_signature
 
 __all__ = ["KIND", "result", "submit"]
 
 KIND = "query"
+MAX_WAITING = 3  # of one person, waiting or being counted
 
 
 def submit(db: Session, user: User, query: InsightsQuery) -> tuple[InsightsJob, bool]:
     """Count ``query`` in the background. A question that makes no sense, or that this person may not ask, is refused
-    now. The same question again finds the job that is already counting it: ``(job, created)``."""
+    now. The same question again finds the job that is already counting it: ``(job, created)``. Conflict when
+    :data:`MAX_WAITING` of theirs are waiting: everybody's jobs wait in one line."""
     with as_person(db, user):
         engine.prepare(engine.context(db, user, background=True), query)
     asked = query.dump()
+    key = f"query:{user.id}:{cache.digest(asked)}"
+    db.scalar(select(User.id).where(User.id == user.id).with_for_update())  # so nobody passes the limit twice
+    if jobs.active(db, key) is None and _waiting(db, user.id) >= MAX_WAITING:
+        raise Conflict(
+            f"{MAX_WAITING} of your questions are still being counted. Wait for one of them.",
+            details={"limit": MAX_WAITING},
+        )
     return jobs.create_or_get(
-        db, KIND, user_id=user.id, actor_id=user.id, origin="user", params={"query": asked},
-        job_key=f"query:{user.id}:{cache.digest(asked)}", priority=10,
+        db, KIND, user_id=user.id, actor_id=user.id, origin="user", params={"query": asked}, job_key=key, priority=10,
     )  # fmt: skip
+
+
+def _waiting(db: Session, user_id: uuid.UUID) -> int:
+    found = select(func.count()).where(
+        InsightsJob.kind == KIND, InsightsJob.user_id == user_id, InsightsJob.status.in_(ACTIVE_JOB_STATUSES)
+    )
+    return db.scalar(found) or 0
 
 
 @jobs.handler(KIND)

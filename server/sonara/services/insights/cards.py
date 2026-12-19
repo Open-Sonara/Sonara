@@ -446,6 +446,8 @@ def keep(
         )
         if there is not None:
             return there
+    # nobody passes the limit twice, and deleting history waits until this is there to be deleted
+    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
     built = content(db, user, ask, now=now)
     if built.content is None:
         raise _empty(built)

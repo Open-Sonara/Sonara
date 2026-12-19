@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError, WithJsonSchema
 
-from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.common import Schema, Storable, UTCDateTime
 from sonara.schemas.playlists import QueueContext
 from sonara.services.play_reports import MAX_MS, REPORT_FIELDS, PlayReport, whole_number
 
@@ -64,7 +64,7 @@ class ListeningEventIn(Schema):
 
     model_config = ConfigDict(from_attributes=True, extra="ignore")
 
-    client_event_id: str = Field(min_length=1, max_length=64)
+    client_event_id: Storable = Field(min_length=1, max_length=64)
     track_id: uuid.UUID
     started_at: UTCDateTime
     played_ms: Annotated[int, BeforeValidator(lambda v: min(v, MAX_MS) if isinstance(v, int | float) else v)] = Field(

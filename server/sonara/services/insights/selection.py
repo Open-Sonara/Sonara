@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import struct
 import uuid
 import zlib
@@ -48,9 +49,10 @@ from sonara.models import (
 from sonara.services.timemachine import counting, keys
 
 _DAY = timedelta(days=1)
-# What a record can name: it stays below the 1 MiB a destination is read with
+# What a record can name: a few MiB at most, far below what is read back from a destination (``store.MAX_SMALL_BYTES``)
 MAX_RECORDINGS = 10_000
 MAX_IDS = 20_000
+_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/]")  # a deletion record holds nothing that looks like one
 MAX_VALUES = 200  # of one kind, as asked for
 MAX_SESSIONS = 50
 
@@ -439,6 +441,9 @@ def _check(selection: Selection) -> None:
             problems["recordings"] = ["not a recording key"]
     if any(d[:2] not in ("d:", "l:", "c:") for d in selection.devices):
         problems["devices"] = ["what the lists of devices call it: d:<id>, l:<name> or c:<app>"]
+    for name in ("clients", "devices"):
+        if any(_PATH.match(v) for v in getattr(selection, name) if not v.startswith("l:")):
+            problems[name] = ["not the name of an app or a device"]
     for source in selection.sources:
         if source not in (keys.NATIVE, keys.IMPORTED):
             try:
@@ -467,13 +472,15 @@ def resolve(db: Session, user: User, selection: Selection, *, tz: str | None = N
     def moment(value: datetime) -> datetime:
         return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
 
+    for name in ("since", "until", "first_day", "last_day"):
+        if (
+            given := getattr(selection, name)
+        ) is not None and not 1 < given.year < 9999:  # (in every time zone)
+            raise ValidationFailed({name: ["not a day that can be read"]})
     lows = [moment(selection.since)] if selection.since else []
     highs = [moment(selection.until)] if selection.until else []
-    try:
-        lows += [day(selection.first_day)] if selection.first_day else []
-        highs += [day(selection.last_day + timedelta(days=1))] if selection.last_day else []
-    except OverflowError:
-        raise ValidationFailed({"last_day": ["not a day that can be read"]}) from None
+    lows += [day(selection.first_day)] if selection.first_day else []
+    highs += [day(selection.last_day + timedelta(days=1))] if selection.last_day else []
     since, until = max(lows, default=None), min(highs, default=None)
     if since is not None and until is not None and since >= until:
         raise ValidationFailed({"until": ["must be after the beginning"]})

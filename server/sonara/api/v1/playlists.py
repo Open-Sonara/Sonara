@@ -563,11 +563,12 @@ def clear_watch_data(
 
 
 @router.get("/me/export")
-def export_my_data(user: CurrentUser) -> StreamingResponse:
+def export_my_data(user: CurrentUser, limiter: Limiter) -> StreamingResponse:
     """Download everything Sonara keeps about you as one JSON file."""
     from sonara.db.session import get_sessionmaker
     from sonara.services import privacy
 
+    limiter.consume(Rate(f"my-data:{user.id}", 10, 3600))  # it reads everything, with a connection of its own
     user_id = user.id
     name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in user.username) or "user"
 

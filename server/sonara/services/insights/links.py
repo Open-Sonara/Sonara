@@ -209,6 +209,8 @@ def create(
         outside.refuse(reason)
     moment = now or utcnow()
     until = _until(db, expires_at, moment)
+    # nobody passes the limit twice, and deleting history waits until this is there to be deleted
+    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
     made = _make(db, user, wanted, now)
     if made.reason is not None:
         raise Conflict(made.reason, details={"reason": "empty"})

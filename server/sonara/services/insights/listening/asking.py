@@ -26,7 +26,7 @@ from sonara.services.insights.query import datasets, engine, filters, periods, r
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Coverage, Label, Value
 from sonara.services.insights.query.periods import Grain, Span
-from sonara.services.insights.query.schema import PRESETS, Compare, InsightsQuery, Period, Sort
+from sonara.services.insights.query.schema import PRESETS, Compare, InsightsQuery, Period, Sort, parse
 from sonara.services.insights.scope import as_person, restriction_signature
 from sonara.services.timemachine import preferences as timemachine_preferences
 from sonara.services.timemachine import spread
@@ -56,7 +56,7 @@ def period_of(ctx: Context, period: str | None, first: Any, last: Any, default: 
         return Period(from_=first, to=last)
     if period is None:
         return Period(preset=default or preferences.get(ctx.db, ctx.user).default_period)
-    return Period(preset=period) if period in PRESETS else Period(spec=period)
+    return parse(Period, {"preset" if period in PRESETS else "spec": period}, "period")
 
 
 @dataclass(frozen=True)
