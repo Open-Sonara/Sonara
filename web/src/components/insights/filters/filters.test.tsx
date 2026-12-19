@@ -98,7 +98,7 @@ describe("the filter dialog", () => {
   it("takes values from the data, with the arrow keys", async () => {
     open({ field: "codec", op: "in", value: ["opus"] });
     const picker = screen.getByTestId("filter-values");
-    expect(picker).toHaveAccessibleName("Codec: opus");
+    expect(picker).toHaveAccessibleName("Codec: opus. Choose more");
     await userEvent.click(picker);
     await screen.findByRole("option", { name: "MP3" });
     expect(api.query).toHaveBeenCalledWith(expect.objectContaining({ dataset: "songs", metrics: ["tracks"], dimensions: ["codec"], period: { preset: "lifetime" } }));
