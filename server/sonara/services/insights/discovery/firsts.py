@@ -13,20 +13,22 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from sonara.core.sql import in_values
 from sonara.models import PreferenceChange, Track
+from sonara.services import statistics
 from sonara.services.analytics.catalog import FullCatalog, TrackFacts
 from sonara.services.timemachine import counting, history
 from sonara.services.timemachine.history import HistoryScope, RecordingRow
 
-__all__ = ["AGAIN", "First", "Firsts", "is_new_music", "name", "read"]
+__all__ = ["AGAIN", "First", "Firsts", "artists_before", "days", "is_new_music", "name", "read"]
 
 AGAIN = timedelta(days=30)  # how long after the first play another one, or a like, still belongs to it
 YEAR = timedelta(days=365)
@@ -103,33 +105,50 @@ def read(db: Session, sc: HistoryScope, first: date, last: date, *, entities: Se
     bounds = history.first_last(db, sc)
     if not shown or bounds is None:
         return out
-    earlier: set[str] = set()
-    wide = bool({"artist", "album"} & set(entities))
-    if bounds[0] < first:
-        if wide:  # whose recordings were played before at all
-            earlier = {
-                r.key for r in history.recordings(db, sc, bounds[0], first - timedelta(days=1), brief=True)
-            }
-        else:
-            earlier = history.played_before(db, sc, [r.key for r in shown], first)
+    earlier = history.played_before(db, sc, [r.key for r in shown], first) if bounds[0] < first else set()
     new = [r for r in shown if r.key not in earlier and r.first_at is not None]
     found = _told(db, sc, new, last)
     if catalog is not None:
-        facts = catalog.base.facts([f.track_id for f in found if f.track_id is not None])
+        facts = catalog.base.releases([f.track_id for f in found if f.track_id is not None])
         for f in found:
             f.new_music = is_new_music(facts.get(f.track_id), f.day) if f.track_id is not None else None
     if "track" in entities:
         out.found += found
-    if wide:
-        before = [uuid.UUID(k[2:]) for k in earlier if k.startswith("t:")]
-        of_new = [f for f in found if f.track_id in split.tracks]
-        if "artist" in entities:
-            out.found += _of(of_new, history.credited(db, [f.track_id for f in of_new if f.track_id]),
-                             {a for _, a in history.credited(db, before)}, "artist")  # fmt: skip
-        if "album" in entities:
-            out.found += _of(of_new, _albums(db, [f.track_id for f in of_new if f.track_id]),
-                             {a for _, a in _albums(db, before)}, "album")  # fmt: skip
+    # Of the artists and albums of what is new, those with anything older aren't
+    of_new = [f for f in found if f.track_id in split.tracks]
+    new_tracks = [f.track_id for f in of_new if f.track_id is not None]
+    if "artist" in entities:
+        pairs = history.credited(db, new_tracks)
+        out.found += _of(of_new, pairs, artists_before(db, sc, {a for _, a in pairs}, first), "artist")
+    if "album" in entities:
+        pairs = _albums(db, Track.__table__.c.id, new_tracks)
+        others = _albums(db, Track.__table__.c.album_id, {a for _, a in pairs})
+        out.found += _of(of_new, pairs, _before(db, sc, others, first), "album")
     return out
+
+
+def days(db: Session, sc: HistoryScope, played: Iterable[str], first: date, last: date) -> dict[str, date]:
+    """Which of these recordings (keys), all played between these days, were played then for the first time, and on which
+    day: the tracks of :func:`read` without what it says of each."""
+    found = history.first_days(db, sc, list(played), since=first)
+    return {key: day for key, day in found.items() if first <= day <= min(last, sc.today)}
+
+
+def artists_before(
+    db: Session, sc: HistoryScope, artists: Collection[uuid.UUID], first: date
+) -> set[uuid.UUID]:
+    """Those of these artists with a play before ``first``, of any of their recordings."""
+    return _before(db, sc, statistics.tracks_of_artists(db, artists), first)
+
+
+def _before(
+    db: Session, sc: HistoryScope, pairs: Iterable[tuple[uuid.UUID, uuid.UUID]], first: date
+) -> set[uuid.UUID]:
+    """The artists or albums of ``(track, artist or album)`` with a track that was played before ``first``."""
+    pairs = list(pairs)
+    of = {f"t:{track_id}": track_id for track_id, _ in pairs}
+    heard = {of[key] for key in history.played_before(db, sc, list(of), first)}
+    return {entity for track_id, entity in pairs if track_id in heard}
 
 
 def name(db: Session, sc: HistoryScope, found: Sequence[First], first: date, last: date) -> None:
@@ -150,8 +169,10 @@ def _told(db: Session, sc: HistoryScope, rows: list[RecordingRow], last: date) -
     if not rows:
         return []
     begin = min(r.first_at for r in rows if r.first_at is not None)
-    days = history.unique_days(db, sc, begin.date() - timedelta(days=1), min(last + AGAIN, sc.today),
-                               keys=[r.key for r in rows])  # fmt: skip
+    margin = timedelta(days=1)  # the local day can be another one than the moment's in UTC
+    near = {r.key: (r.first_at.date() - margin, r.first_at.date() + margin + AGAIN) for r in rows if r.first_at is not None}  # fmt: skip
+    played_on = history.unique_days(db, sc, begin.date() - margin, min(last + AGAIN, sc.today),
+                                    keys=[r.key for r in rows], near=near)  # fmt: skip
     said = _sources(db, sc, rows)
     likes: dict[uuid.UUID, list[datetime]] = defaultdict(list)
     c = PreferenceChange
@@ -162,7 +183,7 @@ def _told(db: Session, sc: HistoryScope, rows: list[RecordingRow], last: date) -
         likes[track_id].append(at)
     out = []
     for r in rows:
-        played = history.days_in([days[r.key]]) if r.key in days else []
+        played = history.days_in([played_on[r.key]]) if r.key in played_on else []
         if r.first_at is None or not played:
             continue
         kind, ref, native = said.get(r.track_id, NOWHERE) if r.track_id is not None else NOWHERE
@@ -193,12 +214,13 @@ def _sources(
     return said | {r.track_id: (r.source_kind, r.source_ref, bool(r.native)) for r in found}
 
 
-def _albums(db: Session, tracks: Sequence[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    if not tracks:
+def _albums(db: Session, column: Any, ids: Collection[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """(track, album) of the tracks with one of these ids in ``column``: their own, or the album's."""
+    if not ids:
         return []
     table = Track.__table__
     stmt = select(table.c.id, table.c.album_id).where(
-        in_values(table.c.id, list(tracks)), table.c.album_id.is_not(None)
+        in_values(column, list(ids)), table.c.album_id.is_not(None)
     )
     return [(t, a) for t, a in db.execute(stmt)]
 

@@ -187,7 +187,12 @@ def _waits(ctx: Context, span: Span, tracks: list[First]) -> dict[str, Any]:
                 since_added.append((here[track_id].at - added_at).total_seconds() / 86400)
     offered: dict[str, datetime] = {}
     ctx.limit_statements()
-    for o in outcomes.read(ctx.db, ctx.history, span.first, span.last).offers:
+    of_new = (
+        outcomes.read(ctx.db, ctx.history, span.first, span.last, tracks=set(here))
+        if here
+        else outcomes.Found()
+    )
+    for o in of_new.offers:
         if o.track_id is not None and o.first_listens:
             key = f"t:{o.track_id}"
             offered[key] = min(offered.get(key, o.first_at), o.first_at)

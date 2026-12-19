@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Literal
@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sonara.core.sql import in_values
 from sonara.models import TrackGenre
 from sonara.services import statistics
-from sonara.services.analytics.breakdown import Breakdown, means
+from sonara.services.analytics.breakdown import Breakdown
 from sonara.services.insights import compare as comparisons
 from sonara.services.insights.discovery import _pages, firsts
 from sonara.services.insights.discovery._pages import Page, change, drill
@@ -121,7 +121,7 @@ class Months:
 
     @classmethod
     def of(cls, reader: Reader, span: Span) -> Months:
-        return cls(span, [(s, reader.between(s.first, s.last)) for s in reader.last_months(span)])
+        return cls(span, reader.over("month", reader.last_months(span.first, span.last)))
 
     def judge(self, value: Callable[[Listening], tuple[float, int] | None], before: float, judge: Judge, direction: Direction
               ) -> dict[str, Any]:  # fmt: skip
@@ -153,13 +153,13 @@ def _build(page: Page) -> dict[str, Any]:
     ctx, span = page.ctx, page.span
     reader = Reader(ctx)
     now, then = compared(page, reader)
+    grain, steps = reader.steps(span, page.earlier.first if page.earlier is not None else None)
+    over = reader.over(grain, steps)
     parts = now.parts(DIMENSIONS)
     for dimension in DIMENSIONS:
         page.cover(dimension, parts[dimension].known_plays, now.plays)
-    grain, steps = reader.steps(span, page.earlier.first if page.earlier is not None else None)
-    over = [(s, reader.between(s.first, s.last)) for s in steps]
     ctx.limit_statements()
-    new = firsts.read(ctx.db, ctx.history, steps[0].first, span.last, entities=("track",)) if steps else None
+    new = _first_days(ctx, (listening for _, listening in over), steps[0].first, span.last) if steps else None
     return {
         "plays": change(now.plays, then.plays if then is not None else None, enough=page.enough and page.enough_before),
         **changes(page, reader, now, then, new),
@@ -170,8 +170,13 @@ def _build(page: Page) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _first_days(ctx: Context, played: Iterable[Listening], first: date, last: date) -> dict[str, date]:
+    """The recordings whose first play lies between these days, of those played in them."""
+    return firsts.days(ctx.db, ctx.history, {key for found in played for key in found.played}, first, last)
+
+
 def changes(
-    page: Page, reader: Reader, now: Listening, then: Listening | None, new: firsts.Firsts | None
+    page: Page, reader: Reader, now: Listening, then: Listening | None, new: dict[str, date] | None
 ) -> dict[str, Any]:
     """Everything that is different from the earlier period; empty while one of them has too few plays."""
     if then is None or not (now.enough and then.enough):
@@ -196,9 +201,7 @@ def _section(ctx: Context, request: CompareRequest, now: Span, then: Span) -> di
     a, b = compared(page, reader)
     if b is None or not (a.enough and b.enough):
         return None
-    new = firsts.read(
-        ctx.db, ctx.history, min(now.first, then.first), max(now.last, then.last), entities=("track",)
-    )
+    new = _first_days(ctx, (a, b), min(now.first, then.first), max(now.last, then.last))
     found = changes(page, reader, a, b, new)
     return {k: found[k] for k in ("artists", "shifts", "sound", "discovery")}
 
@@ -272,7 +275,7 @@ def _shifts(
 
 
 def _new_subgenres(ctx: Context, reader: Reader, now: Listening, part: Breakdown, before: Breakdown,
-                   new: firsts.Firsts | None) -> list[dict[str, Any]]:  # fmt: skip
+                   new: dict[str, date] | None) -> list[dict[str, Any]]:  # fmt: skip
     """Subgenres with their first known play in the period."""
     maybe = [
         uuid.UUID(k) for k, v in part.values.items() if v.plays >= MIN_ENTITY_PLAYS and k not in before.values
@@ -292,11 +295,10 @@ def _new_subgenres(ctx: Context, reader: Reader, now: Listening, part: Breakdown
     )
     names = reader.catalog.labels("subgenres", [str(g) for g in maybe])
     days: dict[str, date] = {}
-    for f in new.found:
-        for key in (
-            now.facts[f.track_id].subgenres if f.track_id is not None and f.track_id in now.facts else ()
-        ):
-            days[key] = min(days.get(key, f.day), f.day)
+    of = now.values("subgenres")
+    for recording, first in new.items():
+        for key in of[recording] if recording in now.amounts else ():
+            days[key] = min(days.get(key, first), first)
     out: list[dict[str, Any]] = []
     for genre in maybe:
         key = str(genre)
@@ -311,9 +313,8 @@ def _new_subgenres(ctx: Context, reader: Reader, now: Listening, part: Breakdown
 
 def _mean_of(feature: str) -> Callable[[Listening], tuple[float, int] | None]:
     def value(found: Listening) -> tuple[float, int] | None:
-        values = [
-            (f.sound[feature], found.rows[t].plays) for t, f in found.facts.items() if feature in f.sound
-        ]
+        measured = found.numbers(feature)
+        values = [(measured[key], plays) for key, (plays, _) in found.amounts.items() if key in measured]
         known = sum(n for _, n in values)
         return (sum(v * n for v, n in values) / known, known) if known else None
 
@@ -345,23 +346,23 @@ def _sound(months: Months, now: Listening, then: Listening) -> list[dict[str, An
     return out
 
 
-def _new_share(found: Iterable[firsts.First], listening: Listening) -> float | None:
+def _new_share(new: dict[str, date], listening: Listening) -> float | None:
     """The part of the different songs played in these days whose first play was in them."""
     if not listening.enough or not listening.recordings:
         return None
-    count = sum(1 for f in found if f.what == "track" and listening.first <= f.day <= listening.last)
+    count = sum(1 for day in new.values() if listening.first <= day <= listening.last)
     return round(100 * count / listening.recordings, 1)
 
 
 def _discovery(
-    page: Page, months: Months, now: Listening, then: Listening, new: firsts.Firsts | None
+    page: Page, months: Months, now: Listening, then: Listening, new: dict[str, date] | None
 ) -> dict[str, Any] | None:
     """How much of what is played is new, now and before. Where nothing is known from before the earlier period, every
     song would count as new: no comparison then."""
     first_day = page.ctx.first_day
     if new is None or first_day is None:
         return None
-    a, b = _new_share(new.found, now), _new_share(new.found, then)
+    a, b = _new_share(new, now), _new_share(new, then)
     comparable = first_day < then.first
     row: dict[str, Any] = {"now": a, "then": b if comparable else None, "direction": None, "sentence": None, "holds": None,
                            "months": [], "holds_because": None, "drill": {"dataset": "discovery", "filters": None}}  # fmt: skip
@@ -371,7 +372,7 @@ def _discovery(
         if direction is not None:
 
             def value(found: Listening) -> tuple[float, int] | None:
-                share = _new_share(new.found, found)
+                share = _new_share(new, found)
                 return (share, found.plays) if share is not None else None
 
             row |= {"direction": direction, "sentence": say(f"discovery_{direction}", now=a, then=b),
@@ -426,14 +427,13 @@ def _rediscovered(
 # --- over time --------------------------------------------------------------------------------------------------------------
 
 
-def features_over(over: Iterable[tuple[Step, Listening]], features: Iterable[str]) -> list[dict[str, Any]]:
+def features_over(over: Sequence[tuple[Step, Listening]], features: Iterable[str]) -> list[dict[str, Any]]:
     """The averages of the sound in each step; None where too little of it was analyzed."""
-    found = [means(listening.rows, listening.facts) if listening.enough else {} for _, listening in over]
     out = []
     for feature in features:
         values = []
-        for (_, listening), mean in zip(over, found, strict=True):
-            m = mean.get(feature)
+        for _, listening in over:
+            m = listening.mean(feature) if listening.enough else None
             known = m.coverage * (listening.plays - listening.unmatched_plays) if m and m.coverage else 0
             values.append(m.value if m and known >= MIN_PLAYS else None)
         out.append(
@@ -447,7 +447,7 @@ def features_over(over: Iterable[tuple[Step, Listening]], features: Iterable[str
 
 
 def _over_time(
-    reader: Reader, grain: str, over: list[tuple[Step, Listening]], new: firsts.Firsts | None
+    reader: Reader, grain: str, over: list[tuple[Step, Listening]], new: dict[str, date] | None
 ) -> dict[str, Any]:
     """The shares of the biggest genres, decades… step by step (None where a step has too few plays), what the music
     sounds like, and how much of it was new."""
@@ -473,7 +473,7 @@ def _over_time(
         "dimensions": dimensions,
         "sound": features_over(over, SOUND),
         # (in the first step everything is new)
-        "new_share": [_new_share(new.found, listening) if new is not None and started is not None and started < s.first else None
+        "new_share": [_new_share(new, listening) if new is not None and started is not None and started < s.first else None
                       for s, listening in over],
     }  # fmt: skip
 

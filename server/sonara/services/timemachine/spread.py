@@ -45,6 +45,7 @@ __all__ = [
     "all_of",
     "any_of",
     "between_days",
+    "by_recording",
     "called",
     "column_axis",
     "column_in",
@@ -550,9 +551,19 @@ def _run(db: Session, sql: Any, params: dict[str, Any]) -> Any:
     return db.execute(sql, params)
 
 
-def _read(db: Session, part: _Part, grouped: _Grouped, select: str, tail: str) -> Any:
+def _read(db: Session, part: _Part, grouped: _Grouped, select: str, tail: str) -> Sequence[Any]:
+    """The rows, all at once: fetched one by one, a hundred thousand take longer to arrive than to count."""
     sql = part.sql.replace("{joins}", grouped.joins, 1)
-    return _run(db, text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params})
+    rows: Sequence[Any] = _run(
+        db, text(f"SELECT {select} {sql}{tail}"), {**part.params, **grouped.params}
+    ).all()
+    return rows
+
+
+def _counters(part: _Part, names: tuple[str, ...]) -> str:
+    if part.source == "plays":
+        return counting.counts_sql(names)
+    return ", ".join(f"sum(e.{name})::bigint" for name in names)  # (the sum of a bigint is a numeric)
 
 
 # --- counting --------------------------------------------------------------------------------------------------------------
@@ -574,9 +585,7 @@ def counts(
     out: dict[Key, dict[str, int]] = {}
     for part in _parts(db, sc, first, last, _source(sc, axes, where, tracks), where, tracks):
         grouped = _Grouped(axes, part)
-        sums = (counting.counts_sql(names) if part.source == "plays"
-                else ", ".join(f"sum(e.{name})" for name in names))  # fmt: skip
-        select = ", ".join([*grouped.columns, sums])
+        select = ", ".join([*grouped.columns, _counters(part, names)])
         for row in _read(db, part, grouped, select, grouped.group_by):
             found = [int(v or 0) for v in row[grouped.width :]]
             if not found[0]:
@@ -589,6 +598,28 @@ def counts(
                 for name, value in zip(names, found, strict=True):
                     have[name] += value
     return out
+
+
+def by_recording(
+    db: Session, sc: HistoryScope, first: date, last: date, axis: Axis, names: Sequence[str]
+) -> dict[Any, dict[str, tuple[int, ...]]]:
+    """:func:`counts` of every recording in each group of one axis, without more around the numbers than needed (a lifetime
+    by quarters has hundreds of thousands): ``{value: {recording key: the counters, in the order of names}}``."""
+    asked, axes = tuple(names), [axis, RECORDING]
+    out: dict[Any, dict[str, tuple[int, ...]]] = defaultdict(dict)
+    for part in _parts(db, sc, first, last, _source(sc, axes, None, None), None, None):
+        grouped = _Grouped(axes, part)
+        width = grouped.width
+        for row in _read(
+            db, part, grouped, ", ".join([*grouped.columns, _counters(part, asked)]), grouped.group_by
+        ):
+            value, key = grouped.key(row)
+            found = tuple(row[width:])
+            group = out[value]
+            if (have := group.get(key)) is not None:
+                found = tuple(a + b for a, b in zip(have, found, strict=True))
+            group[key] = found
+    return dict(out)
 
 
 def _played(part: _Part) -> str:

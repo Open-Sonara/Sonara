@@ -15,6 +15,7 @@ from sonara.api.connect_ws import router as connect_router
 from sonara.api.events_api import router as events_router
 from sonara.api.subsonic import router as subsonic_router
 from sonara.api.v1 import router as v1_router
+from sonara.core import garbage
 from sonara.core.config import get_settings
 from sonara.core.errors import install_error_handlers
 from sonara.core.ids import uuid7
@@ -57,6 +58,7 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         _system_started()
+        garbage.settle()
         yield
 
     app = FastAPI(

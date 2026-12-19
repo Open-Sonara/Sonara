@@ -7,6 +7,7 @@ Everything can be weighted by plays or by listening time. The score is off until
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from sonara.services.analytics.breakdown import Breakdown, Weight
@@ -70,13 +71,13 @@ def _build(page: Page, weight: Weight, with_score: bool) -> dict[str, Any]:
     ctx, span = page.ctx, page.span
     reader = Reader(ctx)
     now, then = compared(page, reader)
+    grain, steps = reader.steps(span)
+    over = reader.over(grain, steps)
     parts = now.parts(DIMENSIONS)
     before = then.parts(DIMENSIONS) if then is not None else None
     for dimension in DIMENSIONS:
         page.cover(dimension, parts[dimension].known_plays, now.plays)
     both = page.enough and page.enough_before
-    grain, steps = reader.steps(span)
-    over = [(s, reader.between(s.first, s.last)) for s in steps]
 
     def unique(found: Listening | None, dimension: str) -> int | None:
         return (
@@ -170,19 +171,21 @@ def _new(page: Page, now: Listening) -> dict[str, Any]:
     """How often something new was found, and how much of the listening went to songs and artists that were new."""
     ctx = page.ctx
     ctx.limit_statements()
-    found = firsts.read(ctx.db, ctx.history, now.first, now.last, entities=("track", "artist"))
-    tracks = [f for f in found.found if f.what == "track"]
-    artists = {f.id for f in found.found if f.what == "artist"}
+    tracks = firsts.days(ctx.db, ctx.history, now.played, now.first, now.last)
+    credited = now.values("artists")
+    artists = {a for key in tracks if key in now.amounts for a in credited[key]}
+    artists -= {
+        str(a) for a in firsts.artists_before(ctx.db, ctx.history, [uuid.UUID(a) for a in artists], now.first)
+    }
     comparable = now.enough and ctx.first_day is not None and ctx.first_day < now.first
-    new = {f.track_id for f in tracks if f.track_id is not None}
-    plays_new = sum(now.rows[t].plays for t in new if t in now.rows)
+    plays_new = sum(now.amounts[key][0] for key in tracks if key in now.amounts)
     of_artists = sum(
-        r.plays for t, r in now.rows.items() if t in now.facts and artists & set(now.facts[t].artists)
+        plays for key, (plays, _) in now.amounts.items() if not artists.isdisjoint(credited[key])
     )
     library = now.plays - now.unmatched_plays
     return {
         "enough_data": comparable, "new_tracks": len(tracks), "new_artists": len(artists),
-        "days_with_new": len({f.day for f in tracks}),
+        "days_with_new": len(set(tracks.values())),
         "share_of_songs": round(100 * len(tracks) / now.recordings, 1) if comparable else None,
         "share_of_plays": round(100 * plays_new / library, 1) if comparable and library else None,
         "new_artists_share": round(100 * of_artists / library, 1) if comparable and library else None,

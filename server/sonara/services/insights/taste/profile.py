@@ -186,14 +186,13 @@ def _exploration(ctx: Context, found: Listening) -> dict[str, Any]:
 
     def value() -> tuple[float, str, list[dict[str, Any]]] | None:
         ctx.limit_statements()
-        new = firsts.read(ctx.db, ctx.history, found.first, found.last, entities=("track",))
-        if not new.recordings:
+        if not found.different:
             return None
-        count = sum(1 for f in new.found if f.what == "track")
-        share = round(100 * count / new.recordings, 1)
+        count = len(firsts.days(ctx.db, ctx.history, found.played, found.first, found.last))
+        share = round(100 * count / found.different, 1)
         return share, say("exploration", percent=share), [
             evidence("new_tracks", "New to you", count, "count", {"dataset": "discovery", "filters": None}),
-            evidence("recordings", "Different songs", new.recordings, "count"),
+            evidence("recordings", "Different songs", found.different, "count"),
         ]  # fmt: skip
 
     return _trait("exploration", "New music", "percent", "new_to_you", found.plays if before else 0, found.plays,
@@ -205,11 +204,10 @@ def _consistency(reader: Reader, found: Listening) -> dict[str, Any]:
     """Months of the period with enough plays, each compared with the one before it."""
     months = []
     if found.enough:
-        for bucket in list(periods.buckets("month", found.first, found.last))[-12:]:
-            first, last = periods.bucket_span("month", bucket)
-            part = reader.between(max(first, found.first), min(last, found.last)).parts(("genres",))["genres"]
+        for step, listening in reader.over("month", reader.last_months(found.first, found.last, 12)):
+            part = listening.parts(("genres",))["genres"]
             if part.known_plays >= MIN_PLAYS:
-                months.append((bucket, spread(part)))
+                months.append((step.id, spread(part)))
     pairs = [
         (a[0], b[0], sum(min(a[1].get(k, 0.0), n) for k, n in b[1].items())) for a, b in pairwise(months)
     ]
@@ -230,7 +228,12 @@ def _consistency(reader: Reader, found: Listening) -> dict[str, Any]:
 
 def _older(found: Listening, last: date) -> dict[str, Any]:
     """What came out more than ten years before the end of the period."""
-    years = [(f.year, found.rows[t].plays) for t, f in found.facts.items() if f.year and found.rows[t].plays]
+    released = found.values("years")
+    years = [
+        (int(said[0]), plays)
+        for key, (plays, _) in found.amounts.items()
+        if plays and (said := released[key])
+    ]
     known = sum(n for _, n in years)
 
     def value() -> tuple[float, str, list[dict[str, Any]]] | None:
@@ -260,8 +263,8 @@ def _repeats(found: Listening) -> dict[str, Any]:
 
 def sounds(found: Listening, feature: str) -> list[tuple[float, int]]:
     """``(value, plays)`` of the recordings whose sound was analyzed."""
-    return [(f.sound[feature], found.rows[t].plays) for t, f in found.facts.items()
-            if feature in f.sound and found.rows[t].plays]  # fmt: skip
+    measured = found.numbers(feature)
+    return [(measured[key], plays) for key, (plays, _) in found.amounts.items() if plays and key in measured]
 
 
 def level_of(energy: float) -> str:
@@ -321,7 +324,8 @@ def is_version(types: Iterable[str]) -> bool:
 
 def _versions(found: Listening, part: Breakdown, names: Mapping[str, str | None]) -> dict[str, Any]:
     def value() -> tuple[float, str, list[dict[str, Any]]] | None:
-        other = sum(found.rows[t].plays for t, f in found.facts.items() if is_version(f.version_types))
+        types = found.values("version_types")
+        other = sum(plays for key, (plays, _) in found.amounts.items() if is_version(types[key]))
         share = round(100 * other / part.known_plays, 1)
         top = [
             (names.get(k) or k, 100 * v.plays / part.known_plays, k)

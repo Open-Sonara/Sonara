@@ -13,8 +13,8 @@ from typing import Any
 
 from sonara.core.errors import ValidationFailed
 from sonara.models import Mood
-from sonara.services.analytics.breakdown import Weight, histogram, means
-from sonara.services.analytics.buckets import HISTOGRAMS
+from sonara.services.analytics.breakdown import Weight
+from sonara.services.analytics.buckets import HISTOGRAMS, buckets_between
 from sonara.services.insights.discovery import _pages
 from sonara.services.insights.discovery._pages import Page, change, drill
 from sonara.services.insights.query import refs
@@ -107,15 +107,13 @@ class Combination:
 
     def matches(self, found: Listening, track_id: uuid.UUID) -> bool | None:
         """Whether a song has all of it. None: something asked for isn't known about it."""
-        facts = found.facts.get(track_id)
-        if facts is None:
-            return None
+        song = found.rows[track_id].key
         unknown = False
         for feature in IN_LISTENING:
             low, high = self.ends(feature)
             if low is None and high is None and not (feature == "energy" and self.energy_level):
                 continue
-            value = facts.sound.get(feature)
+            value = found.numbers(feature).get(song)
             if value is None:
                 unknown = True
             elif (
@@ -125,12 +123,14 @@ class Combination:
             ):
                 return False
         if self.key is not None:
-            unknown |= not facts.keys
-            if facts.keys and self.key not in facts.keys:
+            keys = found.values("keys")[song]
+            unknown |= not keys
+            if keys and self.key not in keys:
                 return False
         if self.mood is not None:  # (a song without moods may just not have been looked at)
-            unknown |= not facts.moods
-            if facts.moods and str(self.mood) not in facts.moods:
+            moods = found.values("moods")[song]
+            unknown |= not moods
+            if moods and str(self.mood) not in moods:
                 return False
         return None if unknown else True
 
@@ -152,11 +152,11 @@ def _build(page: Page, weight: Weight, only: Combination | None) -> dict[str, An
     page.basis = "estimated"
     reader = Reader(ctx)
     now, then = compared(page, reader)
+    grain, steps = reader.steps(span)
+    over = reader.over(grain, steps)
     parts = now.parts(("keys", "moods", "activities"))
     for dimension in parts:
         page.cover(dimension, parts[dimension].known_plays, now.plays)
-    grain, steps = reader.steps(span)
-    over = [(s, reader.between(s.first, s.last)) for s in steps]
     return {
         "weight": weight,
         "features": [_feature(page, f, now, then, weight) for f in FEATURES],
@@ -179,7 +179,7 @@ def _feature(
     page: Page, feature: str, now: Listening, then: Listening | None, weight: Weight
 ) -> dict[str, Any]:
     name, unit = FEATURES[feature]
-    part, steps = histogram(now.rows, now.facts, feature)
+    part = now.parts((feature,))[feature]
     page.cover(feature, part.known_plays, now.plays)
     total = part.total(weight)
     enough = part.known_plays >= MIN_PLAYS
@@ -191,13 +191,13 @@ def _feature(
         values = sounds(found, feature)
         if sum(n for _, n in values) < MIN_PLAYS:
             return None
-        value = means(found.rows, found.facts, weight)[feature].value
+        value = found.mean(feature, weight).value
         return round(value, digits) if value is not None else None
 
     values = sounds(now, feature)
     middle = [percentile(values, at) for at in (0.25, 0.5, 0.75)] if enough else [None] * 3
     buckets = []
-    for step in steps:
+    for step in buckets_between(feature, part.values):
         found = part.values.get(step.key)
         conditions = [(feature, "eq", step.key)]
         buckets.append({
@@ -260,11 +260,12 @@ def _combination(ctx: Context, now: Listening, only: Combination, weight: Weight
         name = names.get(str(row.track_id))
         if name is None or row.track_id is None:
             continue
-        facts = now.facts[row.track_id]
+        measured = {f: now.numbers(f).get(row.key) for f in IN_LISTENING}
+        keys = now.values("keys")[row.key]
         items.append({"track_id": str(row.track_id), "title": name.label, "artist": name.detail, "image": name.image,
-                      "plays": row.plays, "listened_ms": row.listened_ms, "bpm": facts.sound.get("bpm"),
-                      "energy": facts.sound.get("energy"), "danceability": facts.sound.get("danceability"),
-                      "loudness": facts.sound.get("loudness"), "key": facts.keys[0] if facts.keys else None})  # fmt: skip
+                      "plays": row.plays, "listened_ms": row.listened_ms, "bpm": measured["bpm"],
+                      "energy": measured["energy"], "danceability": measured["danceability"],
+                      "loudness": measured["loudness"], "key": keys[0] if keys else None})  # fmt: skip
     return {
         "asked": {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in asdict(only).items() if v is not None},
         "tracks": len(matching.rows), "plays": matching.plays, "listened_ms": matching.listened_ms,
