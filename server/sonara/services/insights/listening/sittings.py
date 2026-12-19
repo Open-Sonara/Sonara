@@ -32,7 +32,6 @@ from sonara.services.insights.query.datasets import (
     Value,
     register,
 )
-from sonara.services.timemachine import spread
 from sonara.services.timemachine.keys import NATIVE
 from sonara.services.timemachine.sessions import SessionRow, SessionTotals
 
@@ -214,7 +213,7 @@ def labels(read: readings.Reading, dimensions: Sequence[str], ids: Any) -> dict[
 def coverage(read: readings.Reading, plan: Plan, missing: int) -> list[Coverage]:
     """The plays that have a time of day at all, and the days whose sessions are counted."""
     n = read.narrow(plan.span.first, plan.span.last, None)
-    found = spread.counts(read.db, read.sc, n.first, n.last, [], names=("plays", "events", "day_precision"))
+    found = read.counts(n, [], ("plays", "events", "day_precision"))
     whole = found.get((), {"plays": 0, "events": 0, "day_precision": 0})
     out = [Coverage("sessions", whole["events"] - whole["day_precision"], whole["events"], "starts")]
     if missing:

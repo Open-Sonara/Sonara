@@ -106,6 +106,7 @@ __all__ = [
     "months_between",
     "most_in_a_day",
     "played_before",
+    "played_on",
     "raw_filters",
     "recording_count",
     "recording_months",
@@ -819,12 +820,13 @@ def _spans_sql(sc: HistoryScope, spans: Sequence[tuple[date, date]]) -> tuple[st
     return f" AND ({' OR '.join(parts)}){ranges}", params
 
 
-_HOUR_COUNTS = ", ".join("sum(CASE WHEN h.hour = -1 THEN h.events ELSE 0 END)" if name == "day_precision"
-                         else f"sum(h.{name})" for name in COUNT_NAMES)  # fmt: skip
+def _hour_counts(names: Iterable[str]) -> str:
+    return ", ".join("sum(CASE WHEN h.hour = -1 THEN h.events ELSE 0 END)" if name == "day_precision"
+                     else f"sum(h.{name})::bigint" for name in names)  # fmt: skip
 
 
 def _hour_rollups(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], by: Sequence[str], only: Only, *,
-                  sealed: bool | None = None, without: Sequence[date] = ()
+                  sealed: bool | None = None, without: Sequence[date] = (), names: tuple[str, ...] = COUNT_NAMES
                   ) -> list[tuple[tuple[Any, ...], dict[str, int]]]:  # fmt: skip
     """``listening_hours`` of ``spans`` grouped by ``by``, narrowed by what plays say about themselves. ``sealed``: only
     rows that are (not) sealed; ``without``: days left out."""
@@ -839,12 +841,12 @@ def _hour_rollups(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, dat
         params["without"] = list(without)
     dims, dim_params = only.sql("h")
     group = _group_sql(by, "h")
-    stmt = text(f"""SELECT {"".join(g + ", " for g in group)}{_HOUR_COUNTS}
+    stmt = text(f"""SELECT {"".join(g + ", " for g in group)}{_hour_counts(names)}
 FROM listening_hours h WHERE h.user_id = :user_id{where}{src}{dims}
 {"GROUP BY " + ", ".join(str(n + 1) for n in range(len(group))) if group else ""}""")  # noqa: S608 - fixed SQL
     out = []
     for row in db.execute(stmt, {"user_id": sc.user_id, **params, **more, **dim_params}):
-        counts = {name: int(v or 0) for name, v in zip(COUNT_NAMES, row[len(by) :], strict=True)}
+        counts = {name: int(v or 0) for name, v in zip(names, row[len(by) :], strict=True)}
         out.append((tuple(row[: len(by)]), counts))
     return out
 
@@ -958,14 +960,15 @@ def hours(
     *,
     by: Sequence[str] = ("weekday", "hour"),
     only: Only | None = None,
+    names: tuple[str, ...] = COUNT_NAMES,
 ) -> list[Group]:
     """Counts from ``start`` to ``end`` grouped by any of :data:`GROUPS` (``day``, ``month``, ``year``, ``weekday``,
     ``hour``, ``source_key``, ``client_key``, ``context_type``, ``source_kind``, ``quality``, ``network``), in the order
     given and sorted by it. Plays known only to the day have hour ``NO_HOUR`` (-1): never an hour of the day. Groups
-    without events are left out."""
+    without events are left out. ``names``: the counters that are needed (the others then say nothing)."""
     if end < start:
         return []
-    by = tuple(by)
+    by, names = tuple(by), tuple(dict.fromkeys(("events", *names)))
     only, plan = _narrow(sc, only, start, end)
     found: dict[tuple[Any, ...], Group] = {}
 
@@ -976,7 +979,7 @@ def hours(
 
     apart = _apart(sc)
     for key, counts in _hour_rollups(
-        db, sc, plan.rollup_days, by, only or Only(), sealed=False if apart else None
+        db, sc, plan.rollup_days, by, only or Only(), sealed=False if apart else None, names=names
     ):
         slot(key).add(counts)
     if apart:
@@ -984,7 +987,7 @@ def hours(
             slot(group.by).add(group.counts)
     for group in _excluded_in_rollups(db, sc, plan.rollup_days, by, only):
         slot(group.by).add(group.counts, -1)
-    for group in _raw_grouped(db, sc, plan.raw, by=by, detail=False, only=only):
+    for group in _raw_grouped(db, sc, plan.raw, by=by, detail=False, only=only, names=names):
         slot(group.by).add(group.counts)
     return sorted((g for g in found.values() if g.events > 0), key=lambda g: g.by)
 
@@ -1114,7 +1117,32 @@ def streaks(
             return Streaks()
         start = bounds[0]
     end = end or sc.today
-    return streaks_of((d.day for d in days(db, sc, start, end, only=only) if d.plays > 0), sc.today)
+    return streaks_of(played_on(db, sc, start, end, only=only), sc.today)
+
+
+def played_on(
+    db: Session, sc: HistoryScope, start: date, end: date, *, only: Only | None = None
+) -> set[date]:
+    """The days from ``start`` to ``end`` with a play."""
+    if end < start:
+        return set()
+    if (only is not None and not only.empty) or sc.exclusions.recordings:  # what is left has to be counted
+        return {d.day for d in days(db, sc, start, end, only=only) if d.plays > 0}
+    plan = _plan(sc, start, end, grain="day")
+    out: set[date] = set()
+    if plan.rollup_days:
+        src, params = sc.sources.rollup_sql()
+        where, more = _spans_sql(sc, plan.rollup_days)
+        if _apart(sc):
+            where += " AND NOT sealed"
+            sealed = _sealed_grouped(db, sc, plan.rollup_days, by=("day",), detail=False, only=Only())
+            out.update(g.by[0] for g in sealed if g.counts["plays"] > 0)
+        stmt = text(f"""SELECT DISTINCT day FROM timemachine_days
+WHERE user_id = :user_id AND plays > 0{where}{src}""")  # noqa: S608 - fixed SQL, values are bound
+        out.update(db.scalars(stmt, {"user_id": sc.user_id, **params, **more}))
+    raw = _raw_grouped(db, sc, plan.raw, by=("day",), detail=False, names=("plays",))
+    out.update(g.by[0] for g in raw if g.counts["plays"] > 0)
+    return out
 
 
 # --- totals ---------------------------------------------------------------------------------------------------------

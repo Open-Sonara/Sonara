@@ -368,8 +368,9 @@ class Reading:
 
     @cached_property
     def hours(self) -> dict[int, reader.Counts]:
-        """By local hour of the day; plays known only to the day have none and are left out."""
-        found = reader.hours(self.db, self.sc, self.first, self.last, by=("hour",), only=self.only)
+        """Plays and listening time by local hour of the day; plays known only to the day have none and are left out."""
+        found = reader.hours(self.db, self.sc, self.first, self.last, by=("hour",), only=self.only,
+                             names=("plays", "listened_ms"))  # fmt: skip
         return {g.by[0]: g for g in found if g.by[0] != reader.NO_HOUR}
 
     @cached_property

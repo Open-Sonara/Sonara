@@ -95,6 +95,8 @@ class Count:
         self.codes: list[list[str]] = []  # what the numbers of looked up values stand for, by dimension
         self.sessions_missing = 0
         self.ranked_by: dict[str, dict[Ids, Any]] = {}  # what was counted for every row, to put them in order
+        self._of_groups: tuple[Groups, dict[str, uuid.UUID]] | None = None  # see _played_tracks
+        self._visible: frozenset[uuid.UUID] | None = None  # those of them the person may see
 
     # --- grouping -----------------------------------------------------------------------------------------------------
 
@@ -249,6 +251,8 @@ class Count:
             return self._of_members(what, n, groups)
         if n.nothing:
             return {}
+        if what == "days" and not self.facets and (known := self.read.active_days(n)):
+            return {(): known}
         db, sc, asked = self.read.db, self.read.sc, self.read.asked(n)
         axes = self.axes(n, only)
         read: Mapping[tuple[Any, ...], Any]
@@ -268,13 +272,10 @@ class Count:
         return dict(self._named(read, only))
 
     def _of_members(self, what: str, n: Narrowed, groups: Groups) -> dict[Ids, Any]:
-        rows = self.read.recordings(n, self.counters)
         if what == "recordings":
+            rows = self.read.recordings(n, self.counters)
             return {ids: sum(rows[key]["plays"] > 0 for key in g.members) for ids, g in groups.items()}
-        of = {
-            key: track for g in groups.values() for key in g.members
-            if rows[key]["plays"] > 0 and (track := self.read.track(key)) is not None
-        }  # fmt: skip
+        of = self._played_tracks(n, groups)
         out: dict[Ids, Any] = {}
         if what == "rating":
             for ids, g in groups.items():
@@ -282,10 +283,23 @@ class Count:
                 if rated:
                     out[ids] = round(fmean(rated), 2)
             return out
-        values = self.read.values(FACETS[what], self.read.visible(of.values()))
+        if self._visible is None:
+            self._visible = self.read.visible(of.values())
+        values = self.read.values(FACETS[what], self._visible)
         for ids, g in groups.items():
             out[ids] = len({v for k in g.members if k in of for v in values.get(of[k], ())})
         return out
+
+    def _played_tracks(self, n: Narrowed, groups: Groups) -> dict[str, uuid.UUID]:
+        """The library tracks with a play in ``groups``, by their recordings' keys. Kept for the next number of these groups."""
+        if self._of_groups is None or self._of_groups[0] is not groups:
+            rows = self.read.recordings(n, self.counters)
+            of = {
+                key: track for g in groups.values() for key in g.members
+                if rows[key]["plays"] > 0 and (track := self.read.track(key)) is not None
+            }  # fmt: skip
+            self._of_groups, self._visible = (groups, of), None
+        return self._of_groups[1]
 
     @cached_property
     def ratings(self) -> dict[uuid.UUID, int]:
@@ -394,7 +408,12 @@ class Count:
                     tracks.add(track)
                 else:
                     others.append(key)
-        return self.read.limited(self.n, tracks, others), {0: cast("set[str]", ids)}
+        ours = {0: cast("set[str]", ids)}
+        if self.n.chosen is None and 3 * (len(tracks) + len(others)) > 2 * len(
+            self.read.recordings(self.n, self.counters)
+        ):  # nearly everything: telling it apart by a list of thousands takes longer
+            return self.n, ours
+        return self.read.limited(self.n, tracks, others), ours
 
     # --- order ------------------------------------------------------------------------------------------------------------
 

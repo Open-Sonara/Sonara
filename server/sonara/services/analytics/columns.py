@@ -75,7 +75,10 @@ class Columns:
         if dimension not in COLUMNS:
             raise ValueError(f"unknown dimension {dimension!r}")
         have = self._read[dimension]
-        missing = list(dict.fromkeys(t for t in track_ids if t not in have))
+        if isinstance(track_ids, set | frozenset | dict):  # (the hashes of the ids are there already)
+            missing = list(set(track_ids).difference(have))
+        else:
+            missing = list(dict.fromkeys(t for t in track_ids if t not in have))
         for start in range(0, len(missing), Catalog.CHUNK):
             part = missing[start : start + Catalog.CHUNK]
             together = _TOGETHER.get(dimension, (dimension,))

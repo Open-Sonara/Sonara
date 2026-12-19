@@ -562,7 +562,8 @@ GROUP BY 1, 2""").bindparams(bindparam("longest", type_=Interval()))  # noqa: S6
     return out
 
 
-_LENGTH = "floor(extract(epoch FROM s.ended_at - s.started_at) * 1000)::bigint"
+# whole milliseconds, by way of whole microseconds (``extract`` would reckon with numerics, which takes longer)
+_LENGTH = "(date_part('epoch', s.ended_at - s.started_at) * 1000000)::bigint / 1000"
 _ADDED = ("length_ms", "plays", "listened_ms", "completed", "known_plays", "skipped", "known_outcome")
 
 
@@ -596,9 +597,12 @@ def _longer(row: SessionRow) -> tuple[int, int, float]:
 
 def _totals_sql(source: str, names: str) -> str:
     """One row: what the sessions ``s`` of ``source`` add up to, then the longest of them."""
-    added = ", ".join(f"coalesce(sum({_LENGTH if c == 'length_ms' else f's.{c}'}), 0)" for c in _ADDED)
-    return f"""SELECT t.*, l.* FROM (SELECT count(*), {added} FROM {source} WHERE s.plays > 0) t
-LEFT JOIN (SELECT s.first_event_id, {", ".join(f"s.{c}" for c in _STORED)}, {names} FROM {source} WHERE s.plays > 0
+    added = ", ".join(f"coalesce(sum({_LENGTH if c == 'length_ms' else f's.{c}'}), 0) AS {c}" for c in _ADDED)
+    return f"""SELECT t.sessions, {", ".join(f"t.{c}" for c in _ADDED)}, l.*
+FROM (SELECT count(*) AS sessions, {added}, date_trunc('milliseconds', max(s.ended_at - s.started_at)) AS longest
+  FROM {source} WHERE s.plays > 0) t
+LEFT JOIN LATERAL (SELECT s.first_event_id, {", ".join(f"s.{c}" for c in _STORED)}, {names} FROM {source}
+  WHERE s.plays > 0 AND s.ended_at - s.started_at >= t.longest
   ORDER BY {_LENGTH} DESC, s.listened_ms DESC, s.started_at, s.first_event_id LIMIT 1) l ON true"""  # noqa: S608 - fixed SQL
 
 

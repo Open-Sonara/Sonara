@@ -934,3 +934,17 @@ def test_the_overview_and_the_rankings_agree(db: Session, ana: User, music: Libr
     filtered = rankings.ranking(c, Asked(Period(preset="lifetime"), filters=both(asking.is_("artist", str(music.artists["Alpha"])),
                                                                                  asking.is_("month", "2025-01"))), "tracks")  # fmt: skip
     assert places(filtered) == [("Alpha 1", 3, None)]
+
+
+def test_the_most_active_day_against_the_one_before(db: Session, ana: User, music: Library) -> None:
+    """Its percentage needs 20 plays in both periods, like those of the page's other figures."""
+    days = ((2, 3, 12), (2, 9, 9), (3, 4, 15), (3, 10, 7))
+    h.listen(
+        db, ana, *(Listen(music["Alpha 1"], at(month, day, 12, 4 * n)) for month, day, plays in days for n in range(plays))
+    )  # fmt: skip
+    before = between(date(2026, 2, 1), date(2026, 2, 14))
+    page = overview.overview(ctx(db, ana), Asked(between(date(2026, 3, 1), date(2026, 3, 14)), before))
+    assert page["comparison"]["enough_data"] and value(page, "plays", "percent") == 4.8
+    assert value(page, "most_active_day", "about")["id"] == "2026-03-04"
+    assert value(page, "most_active_day", "previous_about")["id"] == "2026-02-03"
+    assert value(page, "most_active_day", "percent") == 25.0

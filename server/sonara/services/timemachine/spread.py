@@ -33,6 +33,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from sonara.core.sql import uuid_array
 from sonara.services.timemachine import counting, history, keys
 from sonara.services.timemachine.history import ROW_COUNTS, HistoryScope
 
@@ -400,7 +401,7 @@ def _parts(db: Session, sc: HistoryScope, first: date, last: date, source: Sourc
         only = ""
         if tracks is not None:
             only += " AND e.track_id = ANY(CAST(:only_tracks AS uuid[]))"
-            params["only_tracks"] = list(tracks)
+            params["only_tracks"] = uuid_array(tracks)
         if sc.exclusions.recording_keys:
             only += " AND NOT (e.recording_key = ANY(:ex_keys))"
             params["ex_keys"] = sorted(sc.exclusions.recording_keys)
@@ -449,7 +450,7 @@ def _summed(db: Session, sc: HistoryScope, spans: Sequence[tuple[date, date]], s
         only += " AND m.track_id IS NOT NULL"
     if tracks is not None:
         only += " AND m.track_id = ANY(CAST(:only_tracks AS uuid[]))"
-        params["only_tracks"] = list(tracks)
+        params["only_tracks"] = uuid_array(tracks)
     if sc.exclusions.recording_keys:
         only += " AND NOT (m.recording_key = ANY(:ex_keys))"
         params["ex_keys"] = sorted(sc.exclusions.recording_keys)
@@ -473,8 +474,11 @@ def _plays(sc: HistoryScope, first: date, last: date, where: Condition | None,
            tracks: Sequence[uuid.UUID] | None) -> _Part:  # fmt: skip
     filters, params = history.raw_filters(sc)
     if tracks is not None:
-        filters += " AND le.track_id = ANY(CAST(:only_tracks AS uuid[]))"
-        params["only_tracks"] = list(tracks)
+        chosen = "le.track_id = ANY(CAST(:only_tracks AS uuid[]))"
+        # for that many PostgreSQL would go through the plays of all their years in the index of the tracks; IS TRUE keeps it to
+        # the plays of these days
+        filters += f" AND ({chosen}) IS TRUE" if len(tracks) > MANY_TRACKS else f" AND {chosen}"
+        params["only_tracks"] = uuid_array(tracks)
     condition, more = where.sql("plays") if where is not None else ("true", {})
     lo, hi = history.event_bounds(first, last)
     sql = f"""FROM (SELECT {counting.EVENT_SQL}, le.context_id AS context_id,
@@ -485,6 +489,7 @@ WHERE e.day BETWEEN :first AND :last AND {condition}"""  # noqa: S608 - fixed SQ
                                 **params, **more})  # fmt: skip
 
 
+MANY_TRACKS = 1000
 _PLAY_COLUMNS = ("e.track_id", "e.ext_id", "e.title_s", "e.artist_s")
 
 
@@ -507,9 +512,14 @@ class _Grouped:
                 name = f"x{len(self.params) // 2}"
                 column, kind = ("track_id", "uuid") if axis.by == "recording" else (axis.by, "text")
                 self.columns[-1] = axis.sql.replace("{x}", name)
-                self.joins += (f" LEFT JOIN unnest(CAST(:{name}k AS {kind}[]), CAST(:{name}v AS int[])) AS {name}(k, v) "
-                               f"ON {name}.k = e.{column}")  # fmt: skip
-                self.params.update({f"{name}k": axis.values[0], f"{name}v": axis.values[1]})
+                found, value = f"CAST(:{name}k AS {kind}[])", f"CAST(:{name}v AS int[])"
+                if part.source != "plays":
+                    # PostgreSQL knows nothing of what is in a list. It takes one of thousands for so many like values that it
+                    # would rather look up every counted row than the list; of a list from a SELECT it expects a few
+                    found, value = f"(SELECT {found})", f"(SELECT {value})"
+                self.joins += f" LEFT JOIN unnest({found}, {value}) AS {name}(k, v) ON {name}.k = e.{column}"
+                looked_up = uuid_array(axis.values[0]) if kind == "uuid" else axis.values[0]
+                self.params.update({f"{name}k": looked_up, f"{name}v": axis.values[1]})
         self._names: dict[tuple[str | None, str | None], str] = {}
 
     @property
