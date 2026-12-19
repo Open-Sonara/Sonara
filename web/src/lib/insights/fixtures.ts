@@ -26,11 +26,11 @@ export function span(over: Partial<Span> = {}): Span {
 }
 
 export function metricColumn(key: string, label: string, over: Partial<ResultColumn> = {}): ResultColumn {
-  return { key, label, kind: "metric", unit: "count", type: null, entity: null, grain: null, basis: "measured", definition: key, additive: true, ...over };
+  return { key, label, kind: "metric", unit: "count", type: null, entity: null, grain: null, basis: "measured", definition: key, additive: true, external: null, ...over };
 }
 
 export function dimensionColumn(key: string, label: string, over: Partial<ResultColumn> = {}): ResultColumn {
-  return { key, label, kind: "dimension", unit: null, type: "choice", entity: null, grain: null, basis: "measured", definition: null, additive: true, ...over };
+  return { key, label, kind: "dimension", unit: null, type: "choice", entity: null, grain: null, basis: "measured", definition: null, additive: true, external: null, ...over };
 }
 
 /** A row: `row({ day: ["2026-12-18", "Dec 18"] }, { plays: 3 })`. A plain number or null stands for a whole value. */
@@ -81,10 +81,10 @@ export const HISTORY_DAYS: DatasetInfo = {
   timeless: false,
   has_items: true,
   metrics: [
-    { key: "listened_ms", label: "Listening time", unit: "ms", additive: true, basis: "measured", definition: "listened_ms", description: "" },
-    { key: "plays", label: "Plays", unit: "count", additive: true, basis: "measured", definition: "plays", description: "" },
+    { key: "listened_ms", label: "Listening time", unit: "ms", additive: true, basis: "measured", definition: "listened_ms", description: "", external: null },
+    { key: "plays", label: "Plays", unit: "count", additive: true, basis: "measured", definition: "plays", description: "", external: null },
   ],
-  dimensions: [{ key: "day", label: "Day", kind: "time", entity: null, grain: "day", overlaps: false, basis: "measured", description: "", values: [] }],
+  dimensions: [{ key: "day", label: "Day", kind: "time", entity: null, grain: "day", overlaps: false, basis: "measured", description: "", values: [], external: null }],
   fields: [
     { key: "day", label: "Day", kind: "time", entity: null, grain: "day", ops: ["eq", "gte", "lte"], unit: null, minimum: null, maximum: null, group: "", values: [] },
     {

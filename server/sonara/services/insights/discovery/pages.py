@@ -70,6 +70,7 @@ def _discovery(page: Page) -> dict[str, Any]:
         "after": _after(ctx, tracks),
         "time_to_first_play": _waits(ctx, span, tracks),
         "newest": _newest(ctx, tracks),
+        "newest_artists": _newest_artists(ctx, now),
     }
 
 
@@ -221,12 +222,34 @@ def _newest(ctx: Context, tracks: list[First]) -> list[dict[str, Any]]:
     return out[:NEWEST]
 
 
+def _newest_artists(ctx: Context, now: Firsts) -> list[dict[str, Any]]:
+    """The artists played for the first time, the latest first, as far as they are in the library."""
+    latest = sorted((f for f in now.found if f.what == "artist"), key=lambda f: (-f.at.timestamp(), f.id))[
+        : NEWEST * 2
+    ]
+    names = refs.describe(ctx, "artist", [f.id for f in latest])  # (only those the person may see)
+    return [{"id": f.id, "name": name.label, "image": name.image, "day": f.day.isoformat()}
+            for f in latest if (name := names.get(f.id)) is not None][:NEWEST]  # fmt: skip
+
+
 # --- recommendations -------------------------------------------------------------------------------------------------------
 
 
 def recommendations_page(ctx: Context, period: Period, compare: Compare | Period | None) -> dict[str, Any]:
-    key = recommendations.Recommendations().version(ctx)
-    return _pages.answer(ctx, "recommendations", period, _recommendations, compare=compare, key=key)
+    chosen = _switches(ctx)  # in the key, so that the answer after changing one isn't the one from before
+    key = (recommendations.Recommendations().version(ctx), *chosen.values())
+    return _pages.answer(
+        ctx, "recommendations", period, lambda page: _recommendations(page, chosen), compare=compare, key=key
+    )
+
+
+def _switches(ctx: Context) -> dict[str, bool]:
+    """Whether offers are remembered, for this person and on the server, and whether they steer what comes next."""
+    from sonara.services.insights import config, preferences
+
+    mine = preferences.get(ctx.db, ctx.user)
+    return {"on": bool(ctx.user.history_enabled and mine.record_outcomes), "server": config.settings(ctx.db).record_offers,
+            "learning": mine.learn_from_outcomes}  # fmt: skip
 
 
 COUNTS = ("offered", "shown", "selected", "not_chosen", "played", "completed", "skipped", "first_listens", "repeated",
@@ -234,8 +257,8 @@ COUNTS = ("offered", "shown", "selected", "not_chosen", "played", "completed", "
 RATES = ("chosen_rate", "completed_rate", "liked_rate")
 
 
-def _recommendations(page: Page) -> dict[str, Any]:
-    from sonara.services.insights import config, preferences
+def _recommendations(page: Page, chosen: dict[str, bool]) -> dict[str, Any]:
+    from sonara.services.insights import config
 
     ctx, span = page.ctx, page.span
     found, sums = recommendations.read(ctx, span.first, span.last)
@@ -254,12 +277,9 @@ def _recommendations(page: Page) -> dict[str, Any]:
     page.cover("shown", total.listed, total.counts["offered"], "recommendations")
     if found.hidden:
         page.warn("hidden", count=found.hidden)
-    mine = preferences.get(ctx.db, ctx.user)
     enough = page.enough and page.enough_before
     return {
-        "recording": {"on": bool(ctx.user.history_enabled and mine.record_outcomes),
-                      "server": config.settings(ctx.db).record_offers, "learning": mine.learn_from_outcomes,
-                      "since": since.isoformat() if since else None, "kept_days": config.settings(ctx.db).retention.offers},
+        "recording": {**chosen, "since": since.isoformat() if since else None, "kept_days": config.settings(ctx.db).retention.offers},
         "totals": {
             **{k: change(total.value(k), before.value(k) if before else None, enough=enough) for k in COUNTS},
             **{k: change(total.value(k), before.value(k) if before else None, enough=enough, unit="percent") for k in RATES},

@@ -90,6 +90,8 @@ export interface ResultColumn {
   definition: string | null;
   /** A metric whose rows add up; a dimension where each thing counts in one row. */
   additive: boolean;
+  /** The module a number comes from; null: from Sonara itself. */
+  external?: string | null;
 }
 
 export interface ResultKey {
@@ -199,23 +201,31 @@ export interface InsightsItems {
 export interface CompareRequest {
   period: Period;
   to?: CompareTo | Period;
+  /** Up to two more periods beside them, each compared with `period`. */
+  more?: Period[];
   sections?: string[];
 }
+
+export type SectionStatus = "ready" | "empty" | "too_heavy" | "unavailable" | "failed";
 
 export interface CompareSection {
   key: string;
   title: string;
-  status: "ready" | "empty" | "too_heavy" | "unavailable" | "failed";
+  status: SectionStatus;
   /** Why it's `unavailable`. */
   message?: string;
   /** What each section holds is its own (`listening`: an `InsightsResult`). */
   data: unknown;
+  /** The same for each of the request's `more` periods, in their order. */
+  more?: { status: SectionStatus; data: unknown; message?: string }[];
 }
 
 export interface InsightsComparison {
   period: Span;
   to: Span;
   same_part: boolean;
+  /** The request's `more` periods. */
+  more?: { period: Span; same_part: boolean }[];
   sections: CompareSection[];
   computed_at: ISODateTime;
   calculation_version: number;
@@ -237,6 +247,8 @@ export interface MetricInfo {
   basis: Basis;
   definition: string | null;
   description: string;
+  /** The module it comes from; null: from Sonara itself. */
+  external?: string | null;
 }
 
 export interface DimensionInfo {
@@ -249,6 +261,8 @@ export interface DimensionInfo {
   basis: Basis;
   description: string;
   values: Choice[];
+  /** The module it comes from; null: from Sonara itself. */
+  external?: string | null;
 }
 
 export interface FieldInfo {

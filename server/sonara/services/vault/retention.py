@@ -192,7 +192,7 @@ class Decision:
 def _zone(name: Any) -> tzinfo:
     try:
         return ZoneInfo(str(name or "UTC"))
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return UTC
 
 

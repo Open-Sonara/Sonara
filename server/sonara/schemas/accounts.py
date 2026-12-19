@@ -102,7 +102,7 @@ class PreferencesIn(Schema):
 
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
+        except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
             raise ValueError("unknown time zone") from exc
         return value
 

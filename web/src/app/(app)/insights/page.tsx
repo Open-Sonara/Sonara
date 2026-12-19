@@ -1,6 +1,6 @@
-import { InsightsOverview } from "@/components/insights/overview";
+import { InsightsOverview } from "@/components/insights/overview/overview";
 
-/** Sonara Insights (Phase 43): the overview (the foundation's first version; W1 builds the full one). */
+/** Sonara Insights (Phase 43): the overview. */
 export default function Page() {
   return <InsightsOverview />;
 }

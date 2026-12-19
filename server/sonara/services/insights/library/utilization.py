@@ -72,7 +72,7 @@ registry.define(
     Definition("used_by_anybody", "Played by anybody", "count",
                "Tracks at least one person on this server played. People who turned their listening history or Insights off "
                f"aren't counted, private sessions neither, and it takes {MIN_PEOPLE} people for a number. Numbers are rounded "
-               "to steps of 5 %, so that they don't tell what one person plays.",
+               "to steps of 5%, so that they don't tell what one person plays.",
                group="library"),
 )  # fmt: skip
 

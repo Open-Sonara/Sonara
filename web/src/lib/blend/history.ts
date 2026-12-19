@@ -50,6 +50,20 @@ export interface ModuleStatistics {
   cards: ModuleStatisticsCard[];
 }
 
+/** Numbers about the group need three people with a part in them; with fewer there is only the reason (Phase 43, 58.32). */
+export type OfGroup<T> = { people: number } & (({ reason: null } & T) | { reason: "too_few_people" });
+
+/** What the group does together. It is never about one person, and names nobody. */
+export interface BlendGroup {
+  needs: number;
+  genre_exploration: OfGroup<{ genres: number; months: { month: string; people: number; genres: number | null; new_genres: number | null }[]; known: number }>;
+  recording_preferences: OfGroup<{ kinds: { id: string; name: string; plays: number; share: number }[]; others: { plays: number; share: number } | null; known: number }>;
+  playlist: OfGroup<{ recordings: number; played: number; played_by_several: number; average_share: number | null }>;
+  discoveries: OfGroup<{ found: number; kept: number; success_rate: number | null; needs_found: number; recordings: number; found_by_several: number }>;
+  representation: OfGroup<{ balance: "even" | "mostly_even" | "uneven" | null; equal_share: number; yours: number | null }>;
+  milestones: { kind: string; value: number | null; day: string; text: string }[];
+}
+
 export interface BlendStatistics {
   period: BlendPeriod;
   counted: Counted;
@@ -62,6 +76,8 @@ export interface BlendStatistics {
   others: Others;
   /** Statistics from extensions (servers from integration part 1 on). */
   modules?: ModuleStatistics[];
+  /** Servers from Phase 43 on. */
+  group?: BlendGroup;
   note: string;
 }
 

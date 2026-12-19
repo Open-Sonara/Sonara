@@ -166,7 +166,7 @@ test.describe("module slots, markers and custom components (answered here)", () 
 
     // navigate: a Sonara path, pushed by the router.
     await frame.getByRole("button", { name: "Open stats" }).click();
-    await expect(page).toHaveURL(/\/stats$/);
+    await expect(page).toHaveURL(/\/insights$/); // Phase 43: what /stats goes to while Insights is on
     await page.getByTestId("player-bar").getByRole("button", { name: "Pause" }).click().catch(() => undefined);
   });
 });

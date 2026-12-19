@@ -19,6 +19,7 @@ import { queryKeys } from "@/lib/api/query-keys";
 import { useAuth, useCurrentUser } from "@/lib/auth/auth-provider";
 import { hasPermission } from "@/lib/auth/permissions";
 import { INSIGHTS_SETTINGS } from "@/lib/insights/nav";
+import { forgetAnswers } from "@/lib/insights/w1/offline";
 import { forgetWaitingPlays } from "@/lib/player/play-reporting";
 import { ImportedHistorySection } from "./imported-history";
 import { useHashScroll } from "./service-keys";
@@ -109,6 +110,7 @@ function DeleteHistory() {
             const since = historySince(scope);
             await historyApi.clear(since);
             await forgetWaitingPlays(since);
+            await forgetAnswers();
             void queryClient.invalidateQueries({ queryKey: queryKeys.history });
             void queryClient.invalidateQueries({ queryKey: queryKeys.statsAll });
             toast.success(scope === "all" ? "All listening history deleted" : `Plays ${chosen.phrase} deleted`);

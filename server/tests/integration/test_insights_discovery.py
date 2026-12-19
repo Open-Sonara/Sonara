@@ -224,6 +224,8 @@ def test_the_page_about_discovery(db: Session) -> None:
         sum(i["new_tracks"] for i in page["over_time"]["items"]) == 24 and page["over_time"]["grain"] == "day"
     )
     assert page["newest"][0]["title"] == "Undated 1" and page["newest"][0]["source_label"] == "Search"
+    artists = [(a["name"], a["day"]) for a in page["newest_artists"]]
+    assert artists == [("Nobody", "2026-03-03"), ("Old band", "2026-03-02"), ("New band", "2026-03-02")]
 
 
 def test_a_person_without_a_history(db: Session) -> None:
@@ -315,6 +317,32 @@ def test_the_pages_through_the_api(client: TestClient, app: Any, db: Session) ->
             assert api.get(url, params=wrong).status_code == 422, wrong
     found = api.get("/api/v1/insights/discovery").json()
     assert found["totals"]["new_tracks"]["value"] == 1
+
+
+def test_the_switches_of_recommendations_are_those_of_now_also_from_the_cache(
+    client: TestClient, app: Any, db: Session
+) -> None:
+    complete_setup(client)
+    h.make_user(db, "ana")
+    api = login(TestClient(app), "ana", h.PASSWORD)
+
+    def shown() -> dict[str, Any]:
+        recording: dict[str, Any] = api.get("/api/v1/insights/recommendations").json()["recording"]
+        return {k: recording[k] for k in ("on", "learning")}
+
+    assert shown() == {"on": True, "learning": False}
+    for changes in (
+        {"learn_from_outcomes": True},
+        {"record_outcomes": False},
+        {"learn_from_outcomes": False, "record_outcomes": True},
+    ):
+        before = shown()
+        assert api.put("/api/v1/insights/preferences", json=changes).status_code == 200
+        now = shown()
+        assert now == {
+            "on": changes.get("record_outcomes", before["on"]),
+            "learning": changes.get("learn_from_outcomes", before["learning"]),
+        }
 
 
 def test_a_year_old_album_is_dated_like_the_library_does(db: Session) -> None:

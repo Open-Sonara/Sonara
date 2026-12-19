@@ -52,4 +52,4 @@ def test_the_notes_say_what_the_numbers_are_not() -> None:
 )
 def test_numbers_in_sentences(value: float, text: str) -> None:
     assert sentences.number(value) == text
-    assert sentences.say("exploration", percent=value) == f"{text} % of the songs you played were new to you."
+    assert sentences.say("exploration", percent=value) == f"{text}% of the songs you played were new to you."
