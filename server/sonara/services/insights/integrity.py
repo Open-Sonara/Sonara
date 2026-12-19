@@ -60,8 +60,8 @@ class Found:
 
 @dataclass(frozen=True)
 class Check:
-    """``good`` and ``bad`` are what the page says (``{found}``, ``{looked_at}``, ``{repaired}``); ``means`` what it is
-    about and what can be done."""
+    """``good`` and ``bad`` are what the page says (``{found}``, ``{looked_at}``, ``{repaired}``), ``good_one`` and
+    ``bad_one`` when it is about one; ``means`` what it is about and what can be done."""
 
     key: str
     label: str
@@ -69,6 +69,15 @@ class Check:
     bad: str
     means: str
     run: Callable[[Session, User, TimeMachineState | None], Found]
+    bad_one: str
+    good_one: str = ""
+
+    def says(self, found: int, looked_at: int, repaired: int) -> str:
+        if not looked_at:
+            return "There was nothing to look at."
+        words = (self.bad_one if found == 1 else self.bad) if found else (
+            self.good_one if looked_at == 1 and self.good_one else self.good)  # fmt: skip
+        return words.format(found=f"{found:,}", looked_at=f"{looked_at:,}", repaired=f"{repaired:,}")
 
 
 # --- the checks ----------------------------------------------------------------------------------------------------------
@@ -213,30 +222,35 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("sums", "Sums per month", "{looked_at} months were counted again and agree with the plays.",
           "{found} of {looked_at} months didn't agree with the plays and were counted again.",
           "Numbers are read from sums per day and month. Some months are counted again from the single plays each time.",
-          _sums),
+          _sums, "1 of {looked_at} months didn't agree with the plays and was counted again.",
+          "1 month was counted again and agrees with the plays."),
     Check("statistics", "Play counts of songs", "The play counts of {looked_at} songs agree with the plays.",
           "The play counts of {found} of {looked_at} songs were wrong and were put right.",
-          "Play counts and last plays in lists and smart playlists.", _statistics),
+          "Play counts and last plays in lists and smart playlists.", _statistics,
+          "The play count of 1 of {looked_at} songs was wrong and was put right.",
+          "The play count of 1 song agrees with the plays."),
     Check("long_days", "Days with more than 24 hours", "No day has more than 24 hours of listening.",
           "{found} days have more than 24 hours of listening.",
           "Several devices at once, or the same plays from two sources. Nothing is taken out: look at these days and "
-          "delete or leave out what doesn't belong there.", _long_days),
+          "delete or leave out what doesn't belong there.", _long_days, "1 day has more than 24 hours of listening."),
     Check("impossible", "Plays that can't be", "All plays are possible.", "{found} plays can't have happened as they were reported.",
-          "Plays in the future, or longer than the time they took. They count as they are.", _impossible),
+          "Plays in the future, or longer than the time they took. They count as they are.", _impossible,
+          "1 play can't have happened as it was reported."),
     Check("loose", "Plays without their other part", "Every play that went on elsewhere is complete.",
           "{found} parts of plays are missing the part that went on.",
           "A song that went on on another device counts once, with its last part. Without that part it doesn't count.",
-          _loose),
+          _loose, "1 part of a play is missing the part that went on."),
     Check("twice", "The same play from two sources", "No play came twice.", "{found} plays also came from another source.",
           "An import can bring plays Sonara knows already. Leave a source out in the settings of imported history, or "
-          "undo the import.", _twice),
+          "undo the import.", _twice, "1 play also came from another source."),
     Check("bursts", "More plays than anybody can hear", "No hour has more than 60 plays.",
           "{found} hours have more than 60 plays.",
           "An app that repeats itself, or plays that were made up. They still count: nothing is dropped silently.",
-          _bursts),
+          _bursts, "1 hour has more than 60 plays."),
     Check("clocks", "Players with a wrong clock", "No player's clock was off by more than 5 minutes.",
           "{found} plays came from a player whose clock was off by more than 5 minutes; their times were put right.",
-          "The time of a play is the server's as far as the player's clock can be compared with it.", _clocks),
+          "The time of a play is the server's as far as the player's clock can be compared with it.", _clocks,
+          "1 play came from a player whose clock was off by more than 5 minutes; its time was put right."),
 )}  # fmt: skip
 
 
@@ -277,13 +291,7 @@ def results(db: Session, user: User) -> list[dict[str, Any]]:
     out = []
     for check in CHECKS.values():
         row = rows.get(check.key)
-        said = None
-        if row is not None:
-            words = check.bad if row.found else check.good
-            said = words.format(
-                found=f"{row.found:,}", looked_at=f"{row.looked_at:,}", repaired=f"{row.repaired:,}"
-            )
-            said = said if row.looked_at else "There was nothing to look at."
+        said = check.says(row.found, row.looked_at, row.repaired) if row is not None else None
         out.append({
             "key": check.key, "label": check.label, "means": check.means, "text": said,
             "state": "unchecked" if row is None else "good" if not row.found else
