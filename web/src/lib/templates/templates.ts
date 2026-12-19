@@ -241,14 +241,14 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
     case "insights_report":
       return insightsLink("reports", result.report_id, "Open the report", `Added the report ${name}, switched off. Run it, or turn its schedule on.${unmatched(result)}`);
     case "insights_card":
-      return { href: INSIGHTS_HOME, label: "Open Insights", message: `Added the card design ${name}. Choose it when you make a statistics card.` };
+      return insightsLink("shared", undefined, "Make a card", `Added the card design ${name}. Choose it when you make a statistics card.`);
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }
 }
 
 /** A link into Insights, or to its start while that page isn't there. */
-function insightsLink(page: "dashboards" | "reports", id: string | undefined, label: string, message: string): { href: string; label: string; message: string } {
+function insightsLink(page: "dashboards" | "reports" | "shared", id: string | undefined, label: string, message: string): { href: string; label: string; message: string } {
   if (!insightsPageBuilt(page)) return { href: INSIGHTS_HOME, label: "Open Insights", message };
   return { href: id ? `/insights/${page}/${id}` : `/insights/${page}`, label, message };
 }

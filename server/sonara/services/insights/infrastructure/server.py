@@ -173,7 +173,7 @@ class Server(Cells):
                description="The highest of the counts taken once a minute."),
         Metric("stream_requests", "Stream requests", description="Requests for music and videos that Sonara answered."),
         Metric("range_requests", "Range requests", description="Stream requests for a part of a file."),
-        Metric("starts", "Playback starts", description="As players reported them."),
+        Metric("starts", "Playback starts", definition="", description="As players reported them."),
         Metric("start_time", "Time until sound", "ms", additive=False, description="Average, as players measured it."),
         Metric("stalls", "Interruptions", description="Pauses to wait for data, as players reported them."),
         Metric("stall_time", "Time spent interrupted", "ms", description="All interruptions together."),

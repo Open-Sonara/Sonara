@@ -114,6 +114,18 @@ def _make(db: Session, user: User, wanted: Wanted, now: datetime | None) -> _Mad
         }
         reason = None if report["sections"] else "None of this can be shown without an account."
         return _Made({"show_name": wanted.show_name}, snapshot, shown, asked.left_out, reason)
+    ask, design, built = _card(db, user, wanted, now)
+    made = _Made({"ask": ask.dump(), "design": design, "show_name": wanted.show_name},
+                 page=_card_page(db, user, built, design, wanted.show_name), reason=built.message)  # fmt: skip
+    if wanted.mode == "snapshot":
+        made.snapshot = {"built": built.dump(), "first": built.first, "last": built.last, "hiding": outside.hiding(db, user)}  # fmt: skip
+    return made
+
+
+def _card(
+    db: Session, user: User, wanted: Wanted, now: datetime | None
+) -> tuple[card_content.CardAsk, dict[str, Any], Built]:
+    """The card of a link: what it asks, how it looks and what it says."""
     assert wanted.card is not None
     ask = wanted.card.model_copy(update={"include_imported": wanted.include_imported})
     # the name is this link's choice: a design that shows one doesn't put it on a page for everybody
@@ -122,11 +134,7 @@ def _make(db: Session, user: User, wanted: Wanted, now: datetime | None) -> _Mad
         "show_name": wanted.show_name,
     }
     built = cards.content(db, user, ask, outside_only=True, delay_days=wanted.delay_days, now=now)
-    made = _Made({"ask": ask.dump(), "design": design, "show_name": wanted.show_name},
-                 page=_card_page(db, user, built, design, wanted.show_name), reason=built.message)  # fmt: skip
-    if wanted.mode == "snapshot":
-        made.snapshot = {"built": built.dump(), "first": built.first, "last": built.last, "hiding": outside.hiding(db, user)}  # fmt: skip
-    return made
+    return ask, design, built
 
 
 def _profile(db: Session, user: User, now: datetime | None) -> _Made:
@@ -165,6 +173,18 @@ def preview(db: Session, user: User, wanted: Wanted, *, now: datetime | None = N
         "page": made.page, "digest": _digest(made), "left_out": made.left_out, "problems": problems,
         "hidden": outside.sentences(db, user, include_imported=wanted.include_imported),
     }  # fmt: skip
+
+
+def preview_picture(
+    db: Session, user: User, wanted: Wanted, image: cards.Image, *, now: datetime | None = None
+) -> cards.Picture:
+    """The picture of a link's card before there is a link: with its delay, its imported history and its name, so it's the one
+    visitors will get."""
+    if wanted.kind != "card":
+        raise ValidationFailed({"kind": ["Only a card has a picture."]})
+    _check(wanted)
+    _, design, built = _card(db, user, wanted, now)
+    return cards.picture(db, user, built, cards.design_of(db, user, design), image)
 
 
 def _digest(made: _Made) -> str:

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { insightsPreferences, serverSettings } from "@/lib/insights/fixtures";
+import { insightsPageBuilt } from "@/lib/insights/nav";
 import { offeredGroups, SERVER_GROUPS, serverProblems } from "@/lib/insights/settings";
 import { InsightsSettingsPage } from "./settings-page";
 
@@ -38,7 +39,7 @@ describe("your preferences", () => {
     const form = await screen.findByTestId("insights-preferences");
     expect(screen.getByTestId("insights-pref-save")).toBeDisabled();
     expect(form).toHaveTextContent("Days are counted in Europe/Berlin.");
-    expect(within(form).queryByText("Achievements")).toBeNull(); // its page isn't built
+    expect(within(form).queryAllByText("Achievements").length > 0).toBe(insightsPageBuilt("achievements")); // only with its page
     await userEvent.click(within(form).getByRole("switch", { name: "Keep the name of the device" }));
     fireEvent.change(screen.getByTestId("insights-pref-gap"), { target: { value: "45" } });
     await userEvent.click(screen.getByTestId("insights-pref-save"));
@@ -63,6 +64,15 @@ describe("your preferences", () => {
     expect(screen.getByTestId("insights-preferences")).toHaveTextContent("Days are counted in UTC, because no time zone is set.");
   });
 
+  it("say what turning Insights off stops and what goes on", async () => {
+    open();
+    const form = await screen.findByTestId("insights-preferences");
+    await userEvent.click(within(form).getByText("What turning it off does and doesn’t do"));
+    expect(form).toHaveTextContent("Scrobbling, Statistics, Rewind, Time Machine and Blend.");
+    expect(form).toHaveTextContent("Recording your plays.");
+    expect(form).not.toHaveTextContent(/email/i); // Sonara sends no emails
+  });
+
   it("ask the menu again when Insights was turned off", async () => {
     const { client } = open();
     const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -82,7 +92,8 @@ describe("the server's settings", () => {
     open();
     const form = await screen.findByTestId("insights-server-settings");
     expect(within(form).getByTestId("insights-server-group-plays")).toBeInTheDocument();
-    for (const unbuilt of ["sharing", "retention", "notifications"]) expect(screen.queryByTestId(`insights-server-group-${unbuilt}`), unbuilt).toBeNull();
+    const offered = offeredGroups(insightsPageBuilt).map((g) => g.id);
+    for (const { id } of SERVER_GROUPS) expect(Boolean(screen.queryByTestId(`insights-server-group-${id}`)), id).toBe(offered.includes(id));
     fireEvent.change(screen.getByTestId("insights-server-play_min_seconds"), { target: { value: "0" } });
     await userEvent.click(screen.getByTestId("insights-server-save"));
     expect(within(form).getByText("Enter a whole number from 1 to 600.")).toBeInTheDocument();

@@ -4,6 +4,7 @@ import { KeyRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState } from "@/components/ui/states";
 import { useCurrentUser } from "@/lib/auth/auth-provider";
@@ -62,6 +63,7 @@ export function QualityShell({ children }: { children: ReactNode }) {
       <PageHeader
         title="Quality"
         description="How your audio is encoded, whether it’s intact, and better versions of it. Sonara never changes or deletes audio because of an analysis."
+        actions={<InsightsLink page="quality" size="default" />}
         className="pb-0"
       />
       <QualityNav />

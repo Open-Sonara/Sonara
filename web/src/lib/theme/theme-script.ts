@@ -7,13 +7,19 @@ export const ACCENT_STORAGE_KEY = "sonara.accent";
 export const THEME_VARS_STORAGE_KEY = "sonara.theme-vars";
 
 /**
+ * Read by people without an account, who set no theme here: there the device says whether it's light or dark (Phase 43).
+ * Everywhere else the app starts dark.
+ */
+export const DEVICE_THEME_PAGE = "/shared";
+
+/**
  * Runs synchronously in <head> before first paint so the cached theme, accent, installed theme and components
  * (mirrored from the user's server-side preferences) apply without a flash. Keep it dependency-free and wrapped in
  * try/catch. The font stacks match `FONT_STACKS` in themes.ts; the variable names match `COMPONENT_VARIABLES`.
  */
 export const THEME_SCRIPT = `(function(){try{
 var d=document.documentElement,s=window.localStorage;
-var t=s.getItem("${THEME_STORAGE_KEY}")||"dark";
+var t=s.getItem("${THEME_STORAGE_KEY}")||(window.location.pathname==="${DEVICE_THEME_PAGE}"?"system":"dark");
 var r=t==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(t==="light"?"light":"dark");
 d.classList.toggle("dark",r==="dark");d.setAttribute("data-theme",r);d.style.colorScheme=r;
 var a=s.getItem("${ACCENT_STORAGE_KEY}");

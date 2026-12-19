@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HardDriveDownload, RotateCw } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -80,10 +80,11 @@ function Evidence({ evidence }: { evidence: readonly OptimizationEvidence[] }) {
 }
 
 /** One removal: preview it (a job), then remove what it found, or cancel. */
-function PreviewAction({ action, label, restored }: { action: OptimizationAction; label: string; restored: QualityJob | null }) {
+function PreviewAction({ action, label, restored, onCheck }: { action: OptimizationAction; label: string; restored: QualityJob | null; onCheck?: () => void }) {
   const queryClient = useQueryClient();
   const [jobId, setJobId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const remove = useRef<HTMLButtonElement>(null);
   const id = jobId ?? restored?.id ?? null;
   const job = useQuery({
     queryKey: qualityKeys.job(id ?? ""),
@@ -136,6 +137,7 @@ function PreviewAction({ action, label, restored }: { action: OptimizationAction
             setJobId(null);
             void queryClient.invalidateQueries({ queryKey: streamingKeys.optimization });
             void queryClient.invalidateQueries({ queryKey: qualityKeys.jobs });
+            onCheck?.();
           }}
         >
           <RotateCw aria-hidden /> Check again
@@ -150,7 +152,7 @@ function PreviewAction({ action, label, restored }: { action: OptimizationAction
           {previewText(ready)}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="destructive" onClick={() => setConfirming(true)} disabled={ready.count === 0}>
+          <Button ref={remove} size="sm" variant="destructive" onClick={() => setConfirming(true)} disabled={ready.count === 0}>
             Remove {ready.count.toLocaleString()}
           </Button>
           <Button size="sm" variant="outline" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
@@ -165,6 +167,11 @@ function PreviewAction({ action, label, restored }: { action: OptimizationAction
           confirmLabel="Remove"
           destructive
           onConfirm={confirm}
+          onCloseAutoFocus={(event) => {
+            if (!remove.current) return;
+            event.preventDefault();
+            remove.current.focus();
+          }}
         />
       </div>
     );
@@ -190,14 +197,14 @@ function PreviewAction({ action, label, restored }: { action: OptimizationAction
   );
 }
 
-function ItemCard({ item, canRemove, restored }: { item: OptimizationItem; canRemove: boolean; restored: QualityJob | null }) {
+function ItemCard({ item, canRemove, restored, heading: Heading, onCheck }: { item: OptimizationItem; canRemove: boolean; restored: QualityJob | null; heading: "h3" | "h4"; onCheck?: () => void }) {
   const href = itemHref(item, BUILT_PAGES);
   const reason = item.savings_bytes === null ? NO_SAVINGS_REASONS[item.kind] : null;
   return (
     <li className="grid min-w-0 gap-2 rounded-2xl border bg-card p-4" data-testid="optimization-item" data-kind={item.kind}>
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="grid min-w-0 gap-0.5">
-          <h3 className="font-medium break-words">{item.label}</h3>
+          <Heading className="font-medium break-words">{item.label}</Heading>
           {item.available && <p className="text-sm text-muted-foreground tabular-nums">{itemCountText(item)}</p>}
         </div>
         {item.available && item.savings_bytes !== null && item.savings_bytes > 0 && <ToneBadge tone="good">{savingsText(item.savings_bytes)} (estimated)</ToneBadge>}
@@ -211,7 +218,7 @@ function ItemCard({ item, canRemove, restored }: { item: OptimizationItem; canRe
           {item.costs && <Costs costs={item.costs} what={item.kind === "idle_copies" ? "These copies" : "The extra copies"} />}
           {item.action?.type === "preview" && item.count > 0 &&
             (canRemove ? (
-              <PreviewAction action={item.action.action} label={item.label} restored={restored} />
+              <PreviewAction action={item.action.action} label={item.label} restored={restored} onCheck={onCheck} />
             ) : (
               <p className="text-sm text-muted-foreground">Removing them needs the “Manage quality” and “Manage storage” permissions.</p>
             ))}
@@ -229,10 +236,10 @@ function ItemCard({ item, canRemove, restored }: { item: OptimizationItem; canRe
   );
 }
 
-export function StorageOptimization() {
+/** The items of a report, with the preview and the confirmation of what can be removed. `onCheck`: after a removal somebody wants new numbers. Insights shows them, too. */
+export function OptimizationItems({ items, heading = "h3", onCheck }: { items: readonly OptimizationItem[]; heading?: "h3" | "h4"; onCheck?: () => void }) {
   const user = useCurrentUser();
   const canRemove = hasPermission(user, "quality.manage") && hasPermission(user, "storage.manage");
-  const report = useQuery({ queryKey: streamingKeys.optimization, queryFn: () => qualityStreamingApi.optimization(), staleTime: 60_000 });
   // Previews and removals already under way (or ready), so leaving the page doesn't lose them.
   const active = useQuery({
     queryKey: qualityKeys.jobList({ kind: "optimize_preview", active: true }),
@@ -240,7 +247,17 @@ export function StorageOptimization() {
     enabled: canRemove,
   });
   const restoredFor = (action: OptimizationAction) => active.data?.items.find((j) => j.params?.action === action) ?? null;
+  return (
+    <ul className="grid gap-3">
+      {items.map((item) => (
+        <ItemCard key={item.kind} item={item} canRemove={canRemove} restored={item.action?.type === "preview" ? restoredFor(item.action.action) : null} heading={heading} onCheck={onCheck} />
+      ))}
+    </ul>
+  );
+}
 
+export function StorageOptimization() {
+  const report = useQuery({ queryKey: streamingKeys.optimization, queryFn: () => qualityStreamingApi.optimization(), staleTime: 60_000 });
   return (
     <div className="grid min-w-0 gap-4" data-testid="storage-optimization">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
@@ -272,11 +289,7 @@ export function StorageOptimization() {
           {report.data.items.every((i) => !i.available || i.count === 0) ? (
             <EmptyState icon={HardDriveDownload} title="Nothing to optimize" description="No obsolete or oversized variants, duplicated encodings, redundant or unused copies, files to archive or nearly full storage were found." />
           ) : null}
-          <ul className="grid gap-3">
-            {report.data.items.map((item) => (
-              <ItemCard key={item.kind} item={item} canRemove={canRemove} restored={item.action?.type === "preview" ? restoredFor(item.action.action) : null} />
-            ))}
-          </ul>
+          <OptimizationItems items={report.data.items} />
         </>
       )}
     </div>

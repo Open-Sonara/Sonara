@@ -32,6 +32,11 @@ _SIGNS = frozenset(
     {*_PLAIN, *_UNITS, *_OF, "ms", "bytes", "bytes_per_second", "percent", "share", "points", "money", "date"}
 )
 _POINTS = ("percent", "share", "score", "rating", "points")  # what changes by points, not by percent
+#: Numbers of work and waiting, which the engine has in ``ms`` like listening time: there a second matters. The website's list
+#: (``lib/insights/chart/units.ts``, ``WAITS``) is the same one.
+WAITS = frozenset(
+    {"average_time", "longest_time", "step_time", "transcode_time", "task_time", "start_time", "stall_time"}
+)
 _MONEY = re.compile(r"[A-Z]{3}")
 _MINUTE, _HOUR, _DAY = 60_000, 3_600_000, 86_400_000
 
@@ -65,6 +70,26 @@ def listening(ms: float) -> str:
     return f"{days:,} days {hours} h" if hours else f"{days:,} days"
 
 
+def _waiting(ms: float) -> str:
+    """``806 ms``, ``1.4 s``, ``45 s``, ``3 min``."""
+    if ms >= 2 * _MINUTE:
+        return listening(ms)
+    return (
+        f"{_number(ms / 1000, 1 if ms < 10_000 else 0)} s"
+        if ms >= 1000
+        else f"{_number(ms, 1 if ms < 10 else 0)} ms"
+    )
+
+
+def _percent(part: float) -> str:
+    """Never ``0%`` for something, nor ``100%`` while anything is missing."""
+    if 0 < part < 0.1:
+        return "<0.1%"
+    if 99.9 < part < 100:
+        return ">99.9%"
+    return f"{_number(part, 1 if abs(part) < 10 or 99 < part < 100 else 0)}%"
+
+
 def _short(value: float) -> str:
     """For an axis or a narrow place: ``12.9K``, ``4.2M``."""
     for size, letter in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
@@ -93,10 +118,13 @@ def format_value(value: float | None, unit: str = "", *, short: bool = False) ->
         speed = "/s" if unit == "bytes_per_second" else ""
         return f"{_number(size, 0 if at == 0 or size >= 100 else 1)} {_BYTES[at]}{speed}"
     if unit in ("percent", "share"):
-        part = value * 100 if unit == "share" else value
-        return f"{'<' if 0 < part < 0.1 else ''}{_number(max(part, 0.1) if 0 < part < 0.1 else part, 0 if abs(part) >= 10 else 1)}%"
+        return _percent(value * 100 if unit == "share" else value)
+    if unit == "latency_ms":
+        return _waiting(value)
     if unit == "money" or _MONEY.fullmatch(unit):  # without a code the amount still isn't a plain number
-        return f"{chr(0x2212) if value < 0 else ''}{abs(value):,.2f}{'' if unit == 'money' else ' ' + unit}"
+        small = 0 < value < 0.005
+        amount = "<0.01" if small else f"{chr(0x2212) if value < 0 else ''}{abs(value):,.2f}"
+        return amount if unit == "money" else f"{amount} {unit}"
     if unit == "date":
         return _date(value)
     if unit == "year":
@@ -200,7 +228,10 @@ def _steps(low: float, high: float, unit: str, least: float) -> Iterator[float]:
 
 def caption(unit: str) -> str:
     """The unit as a word that can stand once beside many numbers (``plays``, ``BPM``); "" when it belongs to each."""
-    if unit.lower() in _UNITS and unit.lower() != "hz":
+    if unit.lower() in _UNITS and unit.lower() not in (
+        "hz",
+        "latency_ms",
+    ):  # (these are written in two units)
         return _UNITS[unit.lower()]
     return "" if unit.lower() in _SIGNS or _MONEY.fullmatch(unit) else unit
 

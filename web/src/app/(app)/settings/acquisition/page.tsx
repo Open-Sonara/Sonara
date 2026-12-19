@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FolderPlus } from "lucide-react";
 import { AcquisitionSettingsFields } from "@/components/settings/acquisition-fields";
 import { AuthorizedSources } from "@/components/settings/authorized-sources";
+import { InsightsLink } from "@/components/insights/insights-link";
 import { PageIntro, SettingsSection } from "@/components/settings/settings-section";
 import { RequirePermission } from "@/components/settings/settings-nav";
 import { useSettingsGroup } from "@/components/settings/use-settings-group";
@@ -129,7 +130,7 @@ function AcquisitionSettingsPage() {
   const user = useCurrentUser();
   return (
     <div className="grid min-w-0 gap-6">
-      <PageIntro title="Acquisition" description="Downloading music from YouTube, Jamendo, the Internet Archive, SoundCloud and feeds into a managed library, limited to sources you authorize." />
+      <PageIntro title="Acquisition" description="Downloading music from YouTube, Jamendo, the Internet Archive, SoundCloud and feeds into a managed library, limited to sources you authorize." actions={<InsightsLink page="acquisition" />} />
       <StatusCard />
       {(hasPermission(user, "acquisition.manage") || hasPermission(user, "system.manage")) && <AcquisitionForm />}
       <AuthorizedSources />
