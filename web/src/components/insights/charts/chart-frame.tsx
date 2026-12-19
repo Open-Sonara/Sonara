@@ -201,8 +201,8 @@ export function ChartFrame({ type, data, title, description, state, summary, leg
       data-chart={type}
       data-testid={testId}
     >
-      <div className="flex min-w-0 items-start gap-2">
-        <div className="grid min-w-0 flex-1 gap-0.5">
+      <div className="flex min-w-0 flex-wrap items-start gap-2">
+        <div className="grid min-w-0 flex-[1_1_9rem] gap-0.5">
           <Heading id={ids.title} className="text-sm font-semibold break-words">
             {title}
           </Heading>
@@ -221,7 +221,7 @@ export function ChartFrame({ type, data, title, description, state, summary, leg
             </p>
           )}
         </div>
-        {actions && <div className="ins-screen shrink-0">{actions}</div>}
+        {actions && <div className="ins-screen max-w-full shrink-0">{actions}</div>}
       </div>
       {loading && (
         <span className="sr-only" role="status">

@@ -16,8 +16,8 @@ import { useInsightsStatus, useSaveInsightsPreferences } from "@/lib/insights/us
 import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
 import { namedCoverage } from "@/lib/insights/w2/taste";
 import { barsData, drawable, linesData } from "@/lib/insights/w2/graphs";
-import type { Drill, TasteDiversity } from "@/lib/insights/w2/types";
-import { plural, shareText, UNKNOWN } from "@/lib/insights/w2/words";
+import type { Compared, Drill, TasteDiversity } from "@/lib/insights/w2/types";
+import { plural, said, shareText, UNKNOWN } from "@/lib/insights/w2/words";
 import { BarChart, LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
 import { useInsightsView } from "../use-view";
@@ -53,7 +53,9 @@ function Body({ data }: { data: TasteDiversity }) {
   const week = useInsightsStatus().data?.week_starts;
   const { unique: u, over_time: over, repetition: rep, new_music: fresh, listening_time: time } = data;
   const played = (u.tracks.value ?? 0) > 0;
-  const said = data.dimensions.flatMap((d) => d.sentence ?? []);
+  const sentences = data.dimensions.flatMap((d) => (d.sentence ? said(d.sentence) : []));
+  // Of what nothing is known about, there is no "0".
+  const known = (key: string, n: Compared): Compared => (data.coverage.some((c) => c.key === key && c.known === 0) ? { value: null, previous: null, change: null, percent: null, new: false } : n);
   const lines = [
     { id: "artists", name: "Artists", values: over.effective_artists },
     { id: "genres", name: "Genres", values: over.effective_genres },
@@ -68,16 +70,16 @@ function Body({ data }: { data: TasteDiversity }) {
   const all: Drill = { dataset: "listening", filters: null };
   return (
     <>
-      <Lead testId="diversity-lead">{said.length > 0 ? said.join(" ") : "There are too few plays in these days to say how they are spread."}</Lead>
+      <Lead testId="diversity-lead">{sentences.length > 0 ? sentences.join(" ") : "There are too few plays in these days to say how they are spread."}</Lead>
       <KeyNumbers
         testId="diversity-numbers"
         comparison={data.comparison}
         items={[
           comparedNumber("tracks", "Different recordings", "tracks", u.tracks, { onSelect: () => behind.drill("Different recordings", all) }),
           comparedNumber("artists", "Artists", "artists", u.artists),
-          comparedNumber("albums", "Albums", "albums", u.albums),
-          comparedNumber("genres", "Genres", "genres", u.genres),
-          comparedNumber("subgenres", "Styles", "count", u.subgenres),
+          comparedNumber("albums", "Albums", "albums", known("albums", u.albums)),
+          comparedNumber("genres", "Genres", "genres", known("genres", u.genres)),
+          comparedNumber("subgenres", "Styles", "count", known("subgenres", u.subgenres)),
         ]}
       />
       <Pair>
@@ -90,10 +92,10 @@ function Body({ data }: { data: TasteDiversity }) {
               title={`${title} you played most`}
               description={
                 d.top_share.value !== null && (
-                  <span className="inline-flex flex-wrap items-center gap-x-1">
-                    {`The first ten make up ${shareText(d.top_share.value)} of your ${data.weight === "time" ? "listening time" : "plays"}${d.top_share.previous !== null ? `, ${shareText(d.top_share.previous)} before` : ""}.`}
+                  <>
+                    {`The first ten make up ${shareText(d.top_share.value)} of your ${data.weight === "time" ? "listening time" : "plays"}${d.top_share.previous !== null ? `, ${shareText(d.top_share.previous)} before` : ""}. `}
                     <ExplainButton term="top_share" label="Share of the first ten" />
-                  </span>
+                  </>
                 )
               }
               data={barsData(
@@ -154,11 +156,11 @@ function Body({ data }: { data: TasteDiversity }) {
           )}
         </Part>
       </Pair>
-      <Part title="How your time is spread over songs" actions={<ExplainButton term="spread" label="How your time is spread over songs" />} testId="diversity-spread">
+      <Part title="How your time is spread over songs" term="spread" testId="diversity-spread">
         {time.enough_data ? (
           <Facts
             label="How your time is spread over songs"
-            items={time.parts.map((p): Fact => ({ key: String(p.songs), label: p.songs === 50 ? "The half you played longest" : `The ${p.songs}% you played longest`, value: shareText(p.share), note: `${plural(p.count ?? 0, "song")} of ${time.songs}, of your listening time.` }))}
+            items={time.parts.map((p): Fact => ({ key: String(p.songs), label: p.songs === 50 ? "The half you played longest" : `The ${p.songs}% you played longest`, value: p.share === null ? UNKNOWN : `${shareText(p.share)} of your time`, note: `${p.count ?? 0} of ${plural(time.songs, "song")}.` }))}
           />
         ) : (
           <Quiet>It takes 20 different songs to say this.</Quiet>
@@ -236,7 +238,7 @@ function ScoreBody({ data, saving, turn }: { data: TasteDiversity; saving: boole
             <span className="text-2xl font-semibold tabular-nums">{formatValue(value, "score")}</span>
             {previous !== null && <span className="text-sm text-muted-foreground tabular-nums">{formatValue(previous, "score")} in the period before</span>}
           </p>
-          {score.sentence && <p className="text-sm text-pretty">{score.sentence}</p>}
+          {score.sentence && <p className="text-sm text-pretty">{said(score.sentence)}</p>}
           {drawable(line) && <LineChart data={linesData({ grain: data.over_time.grain, steps: data.over_time.steps, lines: line, unit: "score", valueLabel: "Diversity score" })} title="The score over time" max={100} height={200} headingLevel={4} weekStarts={week} />}
         </>
       )}

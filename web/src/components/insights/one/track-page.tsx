@@ -27,7 +27,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { retryInsights } from "@/lib/insights/api";
 import { keepPeriod } from "@/lib/insights/period";
@@ -35,12 +35,12 @@ import type { Period } from "@/lib/insights/types";
 import { playedApi, playedKeys } from "@/lib/insights/w2/api";
 import { oneHref } from "@/lib/insights/w2/links";
 import type { TrackEvent, TrackEventKind, TrackPage as TrackData } from "@/lib/insights/w2/types";
-import { daysText, figureOf, inDays, inText, numberOf, playsAndTime, plural, shareText } from "@/lib/insights/w2/words";
+import { daysText, figureOf, inDays, inText, lengthText, numberOf, playsAndTime, plural, shareText } from "@/lib/insights/w2/words";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { ExplainButton } from "../methodology";
 import { InsightsToolbar } from "../toolbar";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, type Fact, Facts, figureNumbers, KeyNumbers, Lead, MusicList, Notes, PageBody, Part, TextLink } from "../w2/parts";
+import { BehindNumbers, Ends, type Fact, Facts, figureNumbers, KeyNumbers, Lead, MusicList, Notes, PageBody, Part, TextLink } from "../w2/parts";
 import { usePlayFromHere } from "../w2/use-play";
 import { Activity, ALL_TIME, lifeFacts, OneHeader, RecordingLink } from "./shared";
 
@@ -132,7 +132,7 @@ function Body({ data, view }: { data: TrackData; view: ReturnType<typeof useInsi
       )}
       {data.timeline.length > 0 && <Story data={data} />}
       {data.versions.length > 1 && <Versions data={data} period={view.period} players={players} />}
-      <Notes warnings={data.warnings} coverage={figures.flatMap((f) => (f.coverage ? [{ ...f.coverage, label: f.label }] : []))} />
+      <Notes warnings={data.warnings} />
     </>
   );
 }
@@ -199,7 +199,7 @@ export function eventText(e: TrackEvent): ReactNode {
     case "on_repeat":
       return e.plays !== null && plural(e.plays, "play");
     case "came_back":
-      return e.days !== null && `After ${plural(e.days, "day")} without a play`;
+      return e.days !== null && `After ${lengthText(e.days)} without a play`;
     case "less_often":
       return e.plays !== null && `${plural(e.plays, "play")} in that time`;
     case "version_switch":
@@ -217,17 +217,23 @@ export function eventText(e: TrackEvent): ReactNode {
 
 function Story({ data }: { data: TrackData }) {
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLOListElement>(null);
   // Newest first: what changed lately is what people look for.
   const events = [...data.timeline].reverse();
   const shown = all ? events : events.slice(0, STORY);
+  const showAll = () => {
+    setAll(true);
+    // The button goes away: reading goes on with the first one that came.
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>("li[tabindex]")?.focus());
+  };
   return (
     <Part title="Its story" description={data.changes_since ? `Likes, ratings and playlist changes are known from ${formatDay(data.changes_since)} on.` : undefined} testId="track-story">
-      <ol className="min-w-0 rounded-2xl border bg-card px-4 py-1" aria-label={`What happened with ${data.track.title}, newest first`}>
+      <ol ref={list} className="min-w-0 rounded-2xl border bg-card px-4 py-1" aria-label={`What happened with ${data.track.title}, newest first`}>
         {shown.map((e, i) => {
           const Icon = ICONS[e.kind] ?? Repeat;
           const more = eventText(e);
           return (
-            <li key={`${e.kind}-${e.day}-${i}`} className="flex min-w-0 items-start gap-3 border-b py-2.5 text-sm last:border-b-0" data-testid={`event-${e.kind}`}>
+            <li key={`${e.kind}-${e.day}-${i}`} tabIndex={i === STORY ? -1 : undefined} className="flex min-w-0 items-start gap-3 border-b py-2.5 text-sm outline-none last:border-b-0" data-testid={`event-${e.kind}`}>
               <Icon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
               <div className="grid min-w-0 flex-1 gap-0.5">
                 <span className="flex min-h-6 items-center gap-0.5 font-medium">
@@ -246,7 +252,7 @@ function Story({ data }: { data: TrackData }) {
         })}
       </ol>
       {events.length > STORY && !all && (
-        <Button variant="outline" size="sm" className="w-fit" onClick={() => setAll(true)}>
+        <Button variant="outline" size="sm" className="w-fit" onClick={showAll}>
           Show all {events.length}
         </Button>
       )}
@@ -269,11 +275,11 @@ function Versions({ data, period, players }: { data: TrackData; period: Period; 
           detail: [v.artist, v.types.map((t) => t.label).join(", ")].filter(Boolean).join(" · "),
           note: v.this ? "This track" : undefined,
           value: (
-            <span className="grid">
+            <Ends>
               <span>{playsAndTime(v.plays, v.listened_ms)}</span>
-              {total >= 20 && <span>{shareText((v.plays / total) * 100)}</span>}
+              {total >= 20 && <span>{shareText((v.plays / total) * 100)} of them</span>}
               {v.last_day === null && <span>Never played</span>}
-            </span>
+            </Ends>
           ),
           onPlay: v.track_id ? () => void players.tracks([v.track_id!]) : undefined,
         }))}

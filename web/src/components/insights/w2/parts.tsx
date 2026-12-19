@@ -17,7 +17,7 @@ import { countUnit, formatValue } from "@/lib/insights/chart";
 import type { Coverage, FilterNode, InsightsQuery, InsightsResult, Period, ResultWarning } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import type { Compared, Drill, Figure } from "@/lib/insights/w2/types";
-import { coverageText, numberOf, UNKNOWN } from "@/lib/insights/w2/words";
+import { coverageText, numberOf, said, UNKNOWN } from "@/lib/insights/w2/words";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
 import { type Behind, BehindSheet } from "../behind/behind-sheet";
@@ -36,7 +36,8 @@ export function TextLink({ href, children, className, label }: { href: string; c
 }
 
 /** A sentence whose name leads to its page. Without one, or when the sentence doesn't have the name, the sentence alone. */
-export function Named({ text, name, href }: { text: string; name: string | null; href: string | null }) {
+export function Named({ text: sentence, name, href }: { text: string; name: string | null; href: string | null }) {
+  const text = said(sentence);
   const at = name && href ? text.indexOf(name) : -1;
   if (at < 0) return <span dir="auto">{text}</span>;
   return (
@@ -63,8 +64,8 @@ export function BackLink({ href, children }: { href: string; children: ReactNode
 /** Pages that belong together, above what they show. */
 export function PageTabs({ label, tabs, current }: { label: string; tabs: readonly { key: string; label: string; href: string }[]; current: string }) {
   return (
-    <nav aria-label={label} className="scrollbar-thin -mx-1 min-w-0 overflow-x-auto">
-      <ul className="flex gap-1 px-1 pb-1">
+    <nav aria-label={label} className="min-w-0">
+      <ul className="flex flex-wrap gap-1">
         {tabs.map((t) => (
           <li key={t.key}>
             <Link
@@ -130,15 +131,34 @@ export function PageBody<T>({ query, title, children }: { query: UseQueryResult<
   );
 }
 
-export function Part({ title, description, actions, children, testId }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; testId?: string }) {
+/** A label and the button that explains it. The button never stands alone on a line: it stays with the last word. */
+export function Explained({ label, term }: { label: string; term?: string | null }) {
+  if (!term) return label;
+  const at = label.lastIndexOf(" ") + 1;
+  return (
+    <>
+      {label.slice(0, at)}
+      <span className="whitespace-nowrap">
+        {label.slice(at)}
+        <ExplainButton term={term} label={label} className="ml-0.5 align-middle" />
+      </span>
+    </>
+  );
+}
+
+/** `term`: what the section counts, explained beside its title. */
+export function Part({ title, term, description, actions, children, testId }: { title: string; term?: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; testId?: string }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="grid min-w-0 grid-cols-1 content-start gap-3" data-testid={testId}>
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div className="grid min-w-0 gap-0.5">
-          <h3 id={id} className="text-base font-semibold tracking-tight">
-            {title}
-          </h3>
+          <div className="flex min-w-0 items-center gap-0.5">
+            <h3 id={id} className="min-w-0 text-base font-semibold tracking-tight">
+              {title}
+            </h3>
+            {term && <ExplainButton term={term} label={title} />}
+          </div>
           {description && <div className="max-w-2xl text-sm text-pretty text-muted-foreground">{description}</div>}
         </div>
         {actions && <div className="flex min-w-0 flex-wrap gap-2">{actions}</div>}
@@ -347,10 +367,9 @@ export function Facts({ items, label, testId }: { items: readonly Fact[]; label?
     <div className="@container min-w-0 rounded-2xl border bg-card px-4 py-1.5 md:px-5" data-testid={testId}>
       <dl className="grid grid-cols-1 gap-x-10 @2xl:grid-cols-2" aria-label={label}>
         {items.map((f) => (
-          <div key={f.key} className="grid min-w-0 grid-cols-[minmax(35%,auto)_1fr] content-start gap-x-4 gap-y-0.5 border-b py-2.5 text-sm last:border-b-0 @2xl:nth-last-2:odd:border-b-0" data-testid={`fact-${f.key}`}>
-            <dt className="flex min-h-6 min-w-0 items-center gap-0.5 text-muted-foreground">
-              <span className="min-w-0 break-words">{f.label}</span>
-              {f.term && <ExplainButton term={f.term} label={f.label} />}
+          <div key={f.key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_fit-content(60%)] content-start gap-x-4 gap-y-0.5 border-b py-2.5 text-sm last:border-b-0 @2xl:nth-last-2:odd:border-b-0" data-testid={`fact-${f.key}`}>
+            <dt className="min-w-0 self-center leading-6 break-words text-muted-foreground">
+              <Explained label={f.label} term={f.term} />
             </dt>
             <dd className="flex min-h-6 min-w-0 items-center justify-end text-right font-medium break-words tabular-nums">
               <span className="min-w-0">{f.value}</span>
@@ -400,29 +419,36 @@ export interface MusicRow {
   action?: ReactNode;
 }
 
+/** Two facts at the end of a row: one above the other, or in one line where the row is narrow and they stand under its name. */
+export function Ends({ children }: { children: ReactNode }) {
+  return <span className="flex flex-wrap gap-x-2.5 @md:grid">{children}</span>;
+}
+
 /** Rows of music with a picture, a name that leads to its page and a button that plays it. `rank`: numbered from there. */
 export function MusicList({ rows, label, round = false, rank, busy, pictures = true, testId }: { rows: readonly MusicRow[]; label: string; round?: boolean; rank?: number; busy?: string | null; pictures?: boolean; testId?: string }) {
   const List = rank === undefined ? "ul" : "ol";
   return (
-    <List className="grid min-w-0 gap-0.5 rounded-2xl border bg-card p-2" aria-label={label} data-testid={testId}>
+    <List className="@container grid min-w-0 gap-0.5 rounded-2xl border bg-card p-2" aria-label={label} data-testid={testId}>
       {rows.map((r, i) => (
         <li key={r.key} className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-accent/50">
           {rank !== undefined && <span className="w-5 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{rank + i}</span>}
           {pictures && <Artwork src={r.image} size={64} className="size-10" rounded={round ? "rounded-full" : "rounded-md"} sizes="40px" />}
-          <div className="grid min-w-0 flex-1 gap-px">
-            {r.href ? (
-              <Link href={r.href} dir="auto" title={r.title} className="min-w-0 truncate rounded-sm text-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-                {r.title}
-              </Link>
-            ) : (
-              <span dir="auto" title={r.title} className="min-w-0 truncate text-sm font-medium">
-                {r.title}
-              </span>
-            )}
-            {r.detail && <span className="min-w-0 truncate text-xs text-muted-foreground">{r.detail}</span>}
-            {r.note && <span className="text-xs text-pretty text-muted-foreground">{r.note}</span>}
+          <div className="flex min-w-0 flex-1 flex-col gap-px @md:flex-row @md:items-center @md:gap-3">
+            <div className="grid min-w-0 gap-px @md:flex-1">
+              {r.href ? (
+                <Link href={r.href} dir="auto" title={r.title} className="line-clamp-2 min-w-0 justify-self-start rounded-sm text-sm font-medium break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                  {r.title}
+                </Link>
+              ) : (
+                <span dir="auto" title={r.title} className="line-clamp-2 min-w-0 text-sm font-medium break-words">
+                  {r.title}
+                </span>
+              )}
+              {r.detail && <span className="line-clamp-2 min-w-0 text-xs break-words text-muted-foreground">{r.detail}</span>}
+              {r.note && <span className="text-xs text-pretty text-muted-foreground">{r.note}</span>}
+            </div>
+            {r.value && <span className="text-xs text-muted-foreground tabular-nums @md:max-w-[45%] @md:shrink-0 @md:text-right">{r.value}</span>}
           </div>
-          {r.value && <span className="max-w-[45%] shrink-0 text-right text-xs text-muted-foreground tabular-nums">{r.value}</span>}
           {r.action}
           {r.onPlay && <PlayButton label={r.playLabel ?? `Play ${r.title}`} onPlay={r.onPlay} busy={r.busy ?? busy === r.key} />}
         </li>

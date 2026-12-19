@@ -16,7 +16,7 @@ import { keepPeriod } from "@/lib/insights/period";
 import { playedApi, playedKeys } from "@/lib/insights/w2/api";
 import { oneHref } from "@/lib/insights/w2/links";
 import type { AlbumPage as AlbumData, AlbumTrack } from "@/lib/insights/w2/types";
-import { inDays, inText, plural, shareText } from "@/lib/insights/w2/words";
+import { inDays, inText, plural, shareText, spanName } from "@/lib/insights/w2/words";
 import { formatCount, formatDay, formatListening } from "@/lib/stats/stats";
 import { PlaylistButton } from "../playlist-dialog";
 import { InsightsToolbar } from "../toolbar";
@@ -95,7 +95,7 @@ function Body({ data, view, id }: { data: AlbumData; view: ReturnType<typeof use
                 <Play aria-hidden /> Play what you haven’t heard
               </Button>
             )}
-            {played && <PlaylistButton size="sm" source={{ items: data.requests.played }} name={`${album.label}, ${data.period.label}`} />}
+            {played && <PlaylistButton size="sm" source={{ items: data.requests.played }} name={`${album.label}, ${spanName(data.period)}`} />}
           </>
         }
       />
@@ -126,7 +126,7 @@ function Body({ data, view, id }: { data: AlbumData; view: ReturnType<typeof use
           <MusicList label="Other editions" rows={data.editions.map((e) => albumRow(e, view.period))} />
         </Part>
       )}
-      <Notes warnings={data.warnings} coverage={figures.flatMap((f) => (f.coverage ? [{ ...f.coverage, label: f.label }] : []))} />
+      <Notes warnings={data.warnings} />
     </>
   );
 }
@@ -150,7 +150,7 @@ function Tracks({ data, players, view }: { data: AlbumData; players: Players; vi
   return (
     <Part
       title="Track by track"
-      description={days ? `Plays are from the days chosen above: ${data.period.label}. What you heard to the end is about everything Sonara knows.` : undefined}
+      description={days ? `Plays are from the days chosen above: ${spanName(data.period)}. What you heard to the end is about everything Sonara knows.` : undefined}
       actions={offered.length > 1 ? <Segmented label="Which tracks" value={shown} options={offered.map((v) => ({ value: v, label: VIEW_LABELS[v] }))} onChange={(next) => address.set({ tracks: next === "all" ? null : next })} testId="album-tracks-view" /> : undefined}
       testId="album-tracks"
     >

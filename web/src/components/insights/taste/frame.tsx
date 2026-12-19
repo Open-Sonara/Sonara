@@ -25,7 +25,9 @@ export function TasteFrame({ current, description, view, compare = true, control
       <PageIntro title="Taste" description={description} actions={actions} />
       <PageTabs label="Taste" current={current} tabs={TASTE_VIEWS.map((v) => ({ key: v.key, label: v.label, href: `${v.href}${kept}` }))} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3">
-        <InsightsToolbar view={view} compare={compare} filters={false} />
+        <div className="w-full min-w-0 sm:w-auto">
+          <InsightsToolbar view={view} compare={compare} filters={false} />
+        </div>
         {controls}
       </div>
       {children}

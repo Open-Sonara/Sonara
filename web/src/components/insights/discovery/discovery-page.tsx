@@ -15,13 +15,12 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
 import { oneHref } from "@/lib/insights/w2/links";
 import type { Discovery, DiscoverySource, DiscoveryWait, Drill } from "@/lib/insights/w2/types";
-import { inDays, plural, shareText } from "@/lib/insights/w2/words";
+import { inDays, plural, shareText, spanName } from "@/lib/insights/w2/words";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { BarChart } from "../charts";
-import { ExplainButton } from "../methodology";
 import { PlaylistButton } from "../playlist-dialog";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, comparedNumber, type Fact, Facts, KeyNumbers, Lead, MusicList, Notes, Opens, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
+import { BehindNumbers, comparedNumber, Ends, type Fact, Facts, KeyNumbers, Lead, MusicList, Notes, Opens, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { useAddress } from "../w2/use-address";
 import { usePlayFromHere } from "../w2/use-play";
@@ -43,7 +42,7 @@ export function DiscoveryPage() {
         data && (
           <>
             {data.time_machine && <SoundtrackMenu period={period} />}
-            {found > 0 && <PlaylistButton size="sm" source={{ items: { dataset: "discovery", filters: null, period } }} name={`New to me, ${data.period.label}`} count={found} />}
+            {found > 0 && <PlaylistButton size="sm" source={{ items: { dataset: "discovery", filters: null, period } }} name={`New to me, ${spanName(data.period)}`} count={found} />}
           </>
         )
       }
@@ -64,6 +63,7 @@ const ALL: Drill = { dataset: "discovery", filters: null };
 function leadOf(data: Discovery): string {
   const { new_tracks: tracks, new_artists: artists, new_share: share } = data.totals;
   const days = inDays(data.period);
+  if (!tracks.value && !artists.value) return `Nothing you played${days ? ` ${days}` : ""} was new to you.`;
   const said = `${plural(tracks.value ?? 0, "song")} and ${plural(artists.value ?? 0, "artist")} were new to you${days ? ` ${days}` : ""}`;
   return share.value === null ? `${said}.` : `${said}: ${shareText(share.value)} of the songs you played.`;
 }
@@ -88,7 +88,7 @@ function Body({ data }: { data: Discovery }) {
         ]}
       />
       {(t.new_tracks.value ?? 0) === 0 ? (
-        <Quiet>Everything you played in these days you had played before.</Quiet>
+        <Quiet>You had played all of it before. Choose more or other days to see what was new to you then.</Quiet>
       ) : (
         <>
           <OverTime data={data} />
@@ -97,8 +97,8 @@ function Body({ data }: { data: Discovery }) {
             <Part title="New to you, or newly released" testId="discovery-released">
               <Released data={data} />
             </Part>
-            <Part title="Within 30 days" description={`What became of the ${plural(data.after.discovered, "song")} you first played in Sonara.`} testId="discovery-after">
-              <After data={data} />
+            <Part title="Within 30 days" description={data.after.discovered > 0 ? `What became of the ${plural(data.after.discovered, "song")} you first played in Sonara.` : undefined} testId="discovery-after">
+              {data.after.discovered > 0 ? <After data={data} /> : <Quiet>You first played all of them elsewhere, so Sonara can’t tell what became of them in the days after.</Quiet>}
             </Part>
           </Pair>
           {data.newest.length > 0 && <Newest data={data} />}
@@ -146,16 +146,24 @@ function Sources({ data }: { data: Discovery }) {
   const behind = useBehind();
   const { best_sources: best, sources } = data;
   const first = best.items[0];
+  if (sources.every((s) => s.id === null)) {
+    const since = data.coverage.find((c) => c.key === "source")?.since;
+    return (
+      <Part title="Where it came from" term="source" testId="discovery-sources">
+        <Quiet>It isn’t known where in Sonara you first played these songs.{since && ` That is recorded since ${formatDay(since)}.`}</Quiet>
+      </Part>
+    );
+  }
   const open = (s: DiscoverySource) => behind.drill(s.id === null ? "Where it was started isn’t known" : `First played from ${s.label}`, s.drill, "Where it came from");
   return (
     <Part
       title="Where it came from"
+      term="source"
       description={
         best.enough_data && first && best.items.length > 1
           ? `You went back most to songs you first played from ${first.label}: ${shareText(first.played_again_rate)} of them on another day within 30 days.`
           : `The place in Sonara you first played each from. It takes ${best.needs} songs from a place to say how often you went back to them.`
       }
-      actions={<ExplainButton term="source" label="Where it came from" />}
       testId="discovery-sources"
     >
       <div className="@container min-w-0 rounded-2xl border bg-card px-4 py-1">
@@ -259,10 +267,10 @@ function Newest({ data }: { data: Discovery }) {
           image: n.image,
           href: oneHref("track", n.track_id, behind.period),
           value: (
-            <span className="grid">
+            <Ends>
               <span>{formatDay(n.day)}</span>
               {n.source_label && <span>{n.source_label}</span>}
-            </span>
+            </Ends>
           ),
           onPlay: () => void players.tracks(ids, n.track_id),
         }))}

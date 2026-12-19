@@ -23,7 +23,7 @@ import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { ExplainButton } from "../methodology";
 import { Note } from "../parts";
-import { BackLink, Lead, MusicList, Notes, PageBody, Pager } from "../w2/parts";
+import { BackLink, Ends, Lead, MusicList, Notes, PageBody, Pager } from "../w2/parts";
 import { pageOf, useAddress } from "../w2/use-address";
 import { usePlayFromHere } from "../w2/use-play";
 
@@ -123,15 +123,24 @@ function Body({ data, page, href }: { data: Favorites; page: number; href: (page
           rows={data.items.map((f) => ({
             key: f.key,
             title: f.title,
-            detail: f.artist && <bdi>{f.artist}</bdi>,
+            detail: (
+              <>
+                {f.artist && (
+                  <>
+                    <bdi>{f.artist}</bdi>
+                    {" · "}
+                  </>
+                )}
+                {whyFavorite(f)}
+              </>
+            ),
             image: f.image,
             href: oneHref("track", f.track_id ?? f.key),
-            note: whyFavorite(f),
             value: (
-              <span className="grid">
+              <Ends>
                 <span>{f.last_day ? `Last played ${f.days_ago === null ? formatDay(f.last_day) : agoText(f.days_ago)}` : "No known play"}</span>
                 {f.plays > 0 && <span>{plural(f.plays, "play")} in all</span>}
-              </span>
+              </Ends>
             ),
             onPlay: f.track_id ? () => void players.tracks(data.items.flatMap((i) => i.track_id ?? []), f.track_id!) : undefined,
           }))}

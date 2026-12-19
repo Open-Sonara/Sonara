@@ -6,8 +6,10 @@
  */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Disc3 } from "lucide-react";
+import Link from "next/link";
 import { useRef } from "react";
 import { PageIntro } from "@/components/settings/settings-section";
+import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/fields";
 import { EmptyState } from "@/components/ui/states";
 import { retryInsights } from "@/lib/insights/api";
@@ -16,7 +18,7 @@ import type { UnfinishedAlbums as Albums } from "@/lib/insights/w2/types";
 import { heardText, plural, shareText } from "@/lib/insights/w2/words";
 import { formatCount } from "@/lib/stats/stats";
 import { ExplainButton } from "../methodology";
-import { BackLink, Lead, MusicList, Notes, PageBody, Pager, TextLink } from "../w2/parts";
+import { BackLink, Lead, MusicList, Notes, PageBody, Pager } from "../w2/parts";
 import { pageOf, useAddress } from "../w2/use-address";
 import { usePlayFromHere } from "../w2/use-play";
 import { albumRow } from "./heard-albums";
@@ -66,7 +68,11 @@ function Body({ data, page, href }: { data: Albums; page: number; href: (page: n
         icon={Disc3}
         title="No unfinished albums"
         description={[full || "An album is here once you have heard some of its tracks to the end.", unsure].filter(Boolean).join(" ")}
-        action={<TextLink href="/insights/albums">See the albums you played</TextLink>}
+        action={
+          <Button asChild variant="outline">
+            <Link href="/insights/albums">See the albums you played</Link>
+          </Button>
+        }
       />
     );
   return (

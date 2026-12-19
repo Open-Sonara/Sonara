@@ -27,7 +27,7 @@ import { BarChart, Histogram, LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
 import { PlaylistButton } from "../playlist-dialog";
 import { useInsightsView } from "../use-view";
-import { BehindNumbers, Lead, MusicList, Notes, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
+import { BehindNumbers, Ends, Lead, MusicList, Notes, PageBody, Pair, Part, Quiet, useBehind } from "../w2/parts";
 import { SoundtrackMenu } from "../w2/soundtrack-menu";
 import { type Address, useAddress } from "../w2/use-address";
 import { usePlayFromHere } from "../w2/use-play";
@@ -284,10 +284,10 @@ function Combination({ data, address, sound }: { data: TasteSound; address: Addr
                 href: oneHref("track", t.track_id, behind.period),
                 detail: t.artist && <bdi>{t.artist}</bdi>,
                 value: (
-                  <span className="grid">
+                  <Ends>
                     <span>{[t.bpm !== null && formatValue(Math.round(t.bpm), "bpm"), t.key && keyName(t.key)].filter(Boolean).join(", ")}</span>
                     <span>{plural(t.plays, "play")}</span>
-                  </span>
+                  </Ends>
                 ),
                 onPlay: () => void players.tracks(found.items.map((i) => i.track_id), t.track_id),
               }))}

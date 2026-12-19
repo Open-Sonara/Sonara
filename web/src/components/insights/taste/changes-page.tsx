@@ -19,7 +19,7 @@ import { drawable, linesData } from "@/lib/insights/w2/graphs";
 import { oneHref, timeMachineHref } from "@/lib/insights/w2/links";
 import { HOLDS, monthsText, musicShifts, namedCoverage, shiftCounts } from "@/lib/insights/w2/taste";
 import type { Holds, JudgedMonth, Line, Shift, TasteEvolution } from "@/lib/insights/w2/types";
-import { daysText, plural } from "@/lib/insights/w2/words";
+import { daysText, plural, said, spanName } from "@/lib/insights/w2/words";
 import { monthLabel } from "@/lib/timemachine/lists";
 import { LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
@@ -73,9 +73,9 @@ function leadOf(data: TasteEvolution): string {
   if (!data.comparison) return "There is nothing before all time to compare with. Choose other days to see what changed; below is how it went over the years.";
   if (data.comparison.enough_data === false) return "There are too few plays in one of the two times to say what changed.";
   const { lasting, recent } = shiftCounts(data);
-  if (lasting + recent === 0) return `Nothing changed clearly compared with ${data.comparison.period.label}.`;
+  if (lasting + recent === 0) return `Nothing changed clearly compared with ${spanName(data.comparison.period)}.`;
   const parts = [lasting > 0 && plural(lasting, "lasting change"), recent > 0 && `${lasting > 0 ? recent : plural(recent, "change")} that may be temporary`].filter(Boolean);
-  return `${parts.join(" and ")}, compared with ${data.comparison.period.label}.`;
+  return `${parts.join(" and ")}, compared with ${spanName(data.comparison.period)}.`;
 }
 
 function Body({ data }: { data: TasteEvolution }) {
@@ -104,10 +104,8 @@ function Body({ data }: { data: TasteEvolution }) {
               <MusicShifts data={data} />
             </Part>
           )}
-          <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
-            <span>
-              A change is called lasting when {needs.days} days or more are compared and it shows in {needs.months} of the last {needs.of} months with {needs.plays} plays each.
-            </span>
+          <p className="text-sm text-muted-foreground">
+            A change is called lasting when {needs.days} days or more are compared and it shows in {needs.months} of the last {needs.of} months with {needs.plays} plays each.{" "}
             <ExplainButton term="lasting_change" label="Lasting change" />
           </p>
         </>
@@ -194,17 +192,17 @@ function MusicShifts({ data }: { data: TasteEvolution }) {
   return (
     <List label="Kinds of music that changed">
       {musicShifts(data).map((s) => (
-        <ShiftRow key={`${s.kind}-${s.id}`} direction={s.direction} isNew={s.then === 0} about={s.kind} sentence={s.sentence} holds={s.holds} because={s.holds_because} months={s.months} unit="percent" value={plural(s.plays, "play")} onOpen={s.plays > 0 ? () => behind.drill(s.name ?? s.kind, s.drill, "What changed") : null} />
+        <ShiftRow key={`${s.kind}-${s.id}`} direction={s.direction} isNew={s.then === 0} about={s.kind} sentence={said(s.sentence)} holds={s.holds} because={s.holds_because} months={s.months} unit="percent" value={plural(s.plays, "play")} onOpen={s.plays > 0 ? () => behind.drill(s.name ?? s.kind, s.drill, "What changed") : null} />
       ))}
       {data.new_subgenres.map((s) => (
-        <ShiftRow key={`new-${s.id}`} direction="up" isNew about="Style" sentence={s.sentence} holds={null} because={null} months={[]} unit="percent" value={plural(s.plays, "play")} onOpen={() => behind.drill(s.name ?? "Style", s.drill, "What changed")} />
+        <ShiftRow key={`new-${s.id}`} direction="up" isNew about="Style" sentence={said(s.sentence)} holds={null} because={null} months={[]} unit="percent" value={plural(s.plays, "play")} onOpen={() => behind.drill(s.name ?? "Style", s.drill, "What changed")} />
       ))}
       {data.sound
         .filter((s) => s.sentence)
         .map((s) => (
-          <ShiftRow key={s.id} direction={s.direction} about={`${s.name}, estimated`} sentence={s.sentence} holds={s.holds} because={s.holds_because} months={s.months} unit={s.unit} />
+          <ShiftRow key={s.id} direction={s.direction} about={`${s.name}, estimated`} sentence={said(s.sentence ?? "")} holds={s.holds} because={s.holds_because} months={s.months} unit={s.unit} />
         ))}
-      {d?.sentence && <ShiftRow direction={d.direction} about="New to you" sentence={d.sentence} holds={d.holds} because={d.holds_because} months={d.months} unit="percent" value="New songs" onOpen={() => behind.drill("New to you", d.drill, "What changed")} />}
+      {d?.sentence && <ShiftRow direction={d.direction} about="New to you" sentence={said(d.sentence)} holds={d.holds} because={d.holds_because} months={d.months} unit="percent" value="New songs" onOpen={() => behind.drill("New to you", d.drill, "What changed")} />}
     </List>
   );
 }
@@ -212,7 +210,7 @@ function MusicShifts({ data }: { data: TasteEvolution }) {
 function Rediscovered({ data }: { data: TasteEvolution }) {
   const behind = useBehind();
   return (
-    <Part title="Artists you came back to" actions={<ExplainButton term="rediscovered_interest" label="Artists you came back to" />} testId="changes-back">
+    <Part title="Artists you came back to" term="rediscovered_interest" testId="changes-back">
       <List label="Artists you came back to">
         {data.rediscovered.map((r) => (
           <li key={r.id} className="flex min-w-0 items-start gap-3 border-b py-3 last:border-b-0">

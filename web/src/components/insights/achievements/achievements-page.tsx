@@ -7,7 +7,6 @@
  */
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trophy } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Artwork } from "@/components/player/artwork";
@@ -27,7 +26,7 @@ import type { Achievement, Achievements } from "@/lib/insights/w2/types";
 import { formatCount, formatDay } from "@/lib/stats/stats";
 import { type Behind, BehindSheet } from "../behind/behind-sheet";
 import { NoHistory } from "../parts";
-import { BackLink, Named, OutOfDate, Part, TextLink } from "../w2/parts";
+import { BackLink, Named, Opens, OutOfDate, Part, TextLink } from "../w2/parts";
 import { useAddress } from "../w2/use-address";
 
 const ALL = "all";
@@ -54,7 +53,7 @@ export function AchievementsPage() {
     <div className="grid min-w-0 grid-cols-1 gap-6" data-testid="insights-achievements">
       <div className="grid gap-4">
         <BackLink href={INSIGHTS_HOME}>Overview</BackLink>
-        <PageIntro title="Achievements" description="What your listening reached, each on the day it happened. Only you see them." actions={first?.enabled ? <TurnOff /> : null} />
+        <PageIntro title="Achievements" description="What your listening reached, each on the day it happened. Only you see them, unless you share one." actions={first?.enabled ? <TurnOff /> : null} />
       </div>
       {!first ? (
         query.isError ? (
@@ -155,7 +154,7 @@ function Body({ first, items, family, choose, more, loading, onMore }: { first: 
               <h3 id={`achievements-${year}`} className="text-base font-semibold tracking-tight">
                 {year}
               </h3>
-              <ul className="min-w-0 rounded-2xl border bg-card px-4">
+              <ul className="@container min-w-0 rounded-2xl border bg-card px-4">
                 {items
                   .filter((i) => i.reached_on.startsWith(year))
                   .map((i) => (
@@ -205,7 +204,7 @@ function Row({ item, fresh, onOpen }: { item: Achievement; fresh: boolean; onOpe
   const share = item.outside && create && insightsPageBuilt("shared");
   const href = s ? (kind ? oneHref(kind, s.id) : libraryHref(s.kind, s.id)) : null;
   return (
-    <li className="flex min-w-0 items-center gap-4 border-b py-3 last:border-b-0" data-testid="achievement">
+    <li className="flex min-w-0 items-start gap-4 border-b py-3 last:border-b-0" data-testid="achievement">
       {s?.image ? (
         <Artwork src={s.image} size={64} sizes="40px" className="size-10 shrink-0" rounded={s.kind === "artist" ? "rounded-full" : "rounded-md"} />
       ) : (
@@ -213,38 +212,38 @@ function Row({ item, fresh, onOpen }: { item: Achievement; fresh: boolean; onOpe
           <Trophy className="size-4" aria-hidden />
         </span>
       )}
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <p className="text-sm font-medium break-words">
-          <Named text={item.title} name={s?.label ?? null} href={href} />
-          {fresh && <span className="ml-2 rounded-full border px-1.5 py-px text-xs font-normal text-muted-foreground">New</span>}
-        </p>
-        {item.detail && (
-          <p className="text-xs break-words text-muted-foreground">
-            <Named text={item.detail} name={s?.label ?? null} href={href} />
+      <div className="flex min-w-0 flex-1 flex-col gap-x-4 @md:flex-row @md:items-center">
+        <div className="grid min-w-0 gap-0.5 @md:flex-1">
+          <p className="text-sm font-medium break-words">
+            <Named text={item.title} name={s?.label ?? null} href={href} />
+            {fresh && <span className="ml-2 rounded-full border px-1.5 py-px text-xs font-normal text-muted-foreground">New</span>}
           </p>
-        )}
-        {item.basis === "history" && <p className="text-xs text-muted-foreground">Also rests on imported plays.</p>}
-      </div>
-      <div className="grid shrink-0 justify-items-end gap-0.5 text-right text-sm">
-        <time dateTime={item.reached_on} className="tabular-nums">
-          {formatDay(item.reached_on)}
-        </time>
-        {(onOpen || share) && (
-          <span className="flex gap-3">
-            {onOpen && (
-              <Button variant="link" size="xs" className="h-6 px-0" aria-label={`Show what you played on ${formatDay(item.reached_on)}`} onClick={onOpen}>
-                That day
-              </Button>
-            )}
-            {share && (
-              <Button asChild variant="link" size="xs" className="h-6 px-0">
-                <Link href={`/insights/shared?make=achievement&subject=${item.id}`} aria-label={`Share “${item.title}”`}>
+          {(item.detail || item.basis === "history") && (
+            <p className="text-xs break-words text-muted-foreground">
+              {item.detail && <Named text={item.detail} name={s?.label ?? null} href={href} />}
+              {item.basis === "history" && (item.detail ? " · counts imported plays" : "Counts imported plays")}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 text-sm text-muted-foreground @md:grid @md:justify-items-end @md:gap-0.5 @md:text-right">
+          <time dateTime={item.reached_on} className="tabular-nums @md:text-foreground">
+            {formatDay(item.reached_on)}
+          </time>
+          {(onOpen || share) && (
+            <span className="flex gap-3">
+              {onOpen && (
+                <Opens label={`That day: what you played on ${formatDay(item.reached_on)}`} onOpen={onOpen} className="text-xs text-muted-foreground">
+                  That day
+                </Opens>
+              )}
+              {share && (
+                <TextLink href={`/insights/shared?make=achievement&subject=${item.id}`} label={`Share “${item.title}”`} className="inline-flex min-h-6 items-center text-xs font-normal text-muted-foreground">
                   Share
-                </Link>
-              </Button>
-            )}
-          </span>
-        )}
+                </TextLink>
+              )}
+            </span>
+          )}
+        </div>
       </div>
     </li>
   );

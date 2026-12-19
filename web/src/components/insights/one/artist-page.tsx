@@ -17,7 +17,7 @@ import type { InsightsResult, Period } from "@/lib/insights/types";
 import { playedApi, playedKeys } from "@/lib/insights/w2/api";
 import { comparedHref, inLibrary, oneHref } from "@/lib/insights/w2/links";
 import type { ArtistPage as ArtistData, FoundAfter } from "@/lib/insights/w2/types";
-import { figureOf, inDays, inText, listed, numberOf, playsAndTime, plural, shareText } from "@/lib/insights/w2/words";
+import { figureOf, inDays, inText, listed, numberOf, playsAndTime, plural, shareText, spanName } from "@/lib/insights/w2/words";
 import { formatDay } from "@/lib/stats/stats";
 import { canUseTimeMachine, timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { PlaylistButton } from "../playlist-dialog";
@@ -87,7 +87,7 @@ function Body({ data, view, id }: { data: ArtistData; view: ReturnType<typeof us
                 <Play aria-hidden /> Play what you played
               </Button>
             )}
-            {played && <PlaylistButton size="sm" source={{ items: data.request }} name={`${artist.label}, ${data.period.label}`} />}
+            {played && <PlaylistButton size="sm" source={{ items: data.request }} name={`${artist.label}, ${spanName(data.period)}`} />}
             <Button asChild size="sm" variant="outline">
               <Link href={comparedHref([id], view.period)}>
                 <Scale aria-hidden /> Compare
@@ -113,8 +113,8 @@ function Body({ data, view, id }: { data: ArtistData; view: ReturnType<typeof us
           </div>
           {played && (
             <Pair>
-              <Played title="Tracks you played most" result={data.tracks} kind="track" period={view.period} players={players} />
-              <Played title="Albums you played most" result={data.albums} kind="album" period={view.period} players={players} />
+              <Played title="Tracks you played most" result={data.tracks} kind="track" of={artist.label} period={view.period} players={players} />
+              <Played title="Albums you played most" result={data.albums} kind="album" of={artist.label} period={view.period} players={players} />
             </Pair>
           )}
           <Part title="Over all the years" description="From everything Sonara knows, whichever days are chosen above.">
@@ -125,28 +125,38 @@ function Body({ data, view, id }: { data: ArtistData; view: ReturnType<typeof us
       <FromLibrary data={data} period={view.period} />
       {data.found_after.length > 0 && <FoundLater found={data.found_after} name={artist.label} period={view.period} />}
       {more.length > 0 && played && (
-        <Part title="More numbers" description={data.period.kind === "lifetime" ? undefined : data.period.label}>
+        <Part title="More numbers" description={data.period.kind === "lifetime" ? undefined : spanName(data.period)}>
           <Facts items={more.map(numberFact)} testId="artist-more" />
         </Part>
       )}
-      <Notes warnings={data.warnings} coverage={data.figures.flatMap((f) => (f.coverage ? [{ ...f.coverage, label: f.label }] : []))} />
+      <Notes warnings={data.warnings} />
     </>
   );
 }
 
-/** The ten played most, from an answer of the engine. */
-function Played({ title, result, kind, period, players }: { title: string; result: InsightsResult; kind: "track" | "album"; period: Period; players: ReturnType<typeof usePlayFromHere> }) {
+/** The ten played most, from an answer of the engine. Whose they are is said only when it isn’t this artist alone. */
+function Played({ title, result, kind, of, period, players }: { title: string; result: InsightsResult; kind: "track" | "album"; of: string; period: Period; players: ReturnType<typeof usePlayFromHere> }) {
   const ids = kind === "track" ? result.rows.flatMap((r) => (r.keys.track.id ? (inLibrary(r.keys.track.id) ?? []) : [])) : [];
-  const rows = result.rows.map((r): MusicRow => {
+  // What belongs to no album is no album.
+  const rows = result.rows.filter((r) => r.keys[kind].id !== null).map((r): MusicRow => {
     const name = r.keys[kind];
     const track = kind === "track" && name.id ? inLibrary(name.id) : null;
     return {
       key: name.id ?? name.label,
       title: name.label,
-      detail: name.detail ? <bdi>{name.detail}</bdi> : undefined,
+      detail: (
+        <>
+          {playsAndTime(Number(r.values.plays.value ?? 0), Number(r.values.listened_ms.value ?? 0))}
+          {name.detail && name.detail !== of && (
+            <>
+              {" · "}
+              <bdi>{name.detail}</bdi>
+            </>
+          )}
+        </>
+      ),
       image: name.image,
       href: name.id ? oneHref(kind, name.id, period) : null,
-      value: playsAndTime(Number(r.values.plays.value ?? 0), Number(r.values.listened_ms.value ?? 0)),
       onPlay: track ? () => void players.tracks(ids, track) : undefined,
     };
   });

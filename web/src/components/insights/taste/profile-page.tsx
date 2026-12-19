@@ -23,7 +23,7 @@ import type { Period } from "@/lib/insights/types";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedKeys, tasteApi } from "@/lib/insights/w2/api";
 import type { Evidence, TasteProfile, Trait } from "@/lib/insights/w2/types";
-import { coverageText, daysText, plural } from "@/lib/insights/w2/words";
+import { coverageText, daysText, plural, said, spanName, UNKNOWN } from "@/lib/insights/w2/words";
 import { useOpener } from "@/lib/insights/w4/use-opener";
 import { formatDay, formatListening } from "@/lib/stats/stats";
 import { ExportButton } from "../export-dialog";
@@ -53,7 +53,7 @@ export function TasteProfilePage() {
         data && data.plays > 0 ? (
           <>
             {data.time_machine && <SoundtrackMenu period={days} />}
-            <ExportButton size="sm" variant="outline" canCreate={create} ask={{ kind: "taste", period }} name={`Taste, ${data.period.label}`} />
+            <ExportButton size="sm" variant="outline" canCreate={create} ask={{ kind: "taste", period }} name={`Taste, ${spanName(data.period)}`} />
           </>
         ) : null
       }
@@ -97,7 +97,7 @@ function Body({ data }: { data: TasteProfile }) {
             {unknown.map((t) => (
               <div key={t.key}>
                 <dt className="inline font-medium">{t.label}: </dt>
-                <dd className="inline text-muted-foreground">{t.sentence.replace(/^Not enough data: /, "")}</dd>
+                <dd className="inline text-muted-foreground">{said(t.sentence).replace(/^Not enough data: /, "")}</dd>
               </div>
             ))}
           </dl>
@@ -113,17 +113,23 @@ function Body({ data }: { data: TasteProfile }) {
 function TraitRow({ trait }: { trait: Trait }) {
   const behind = useBehind();
   const c = trait.coverage;
+  const value = trait.value === null ? UNKNOWN : formatValue(trait.value, trait.unit);
   const notes = [trait.basis === "estimated" && "Estimated from the sound of the files.", c.known < c.total && `${coverageText(c)}.`].filter(Boolean).join(" ");
   return (
-    <li className="grid min-w-0 gap-x-6 gap-y-1 border-b py-4 last:border-b-0 md:grid-cols-[11rem_1fr_auto]" data-testid={`trait-${trait.key}`}>
+    <li className="grid min-w-0 gap-x-6 gap-y-1 grid-cols-[1fr_auto] border-b py-4 last:border-b-0 md:grid-cols-[11rem_1fr_auto]" data-testid={`trait-${trait.key}`}>
       <h3 className="flex min-h-6 items-center gap-0.5 self-start text-sm text-muted-foreground">
         <span className="min-w-0 break-words">{trait.label}</span>
         <ExplainButton term={trait.definition} label={trait.label} />
       </h3>
-      <div className="grid min-w-0 gap-1.5">
-        <p className="font-medium text-pretty break-words">{trait.sentence}</p>
+      <p className="self-start text-right text-lg leading-6 font-semibold tabular-nums md:col-start-3 md:row-start-1">
+        <Opens label={`${trait.label}, ${value}: show what is behind it`} onOpen={trait.drill ? () => behind.drill(trait.label, trait.drill!) : null}>
+          {value}
+        </Opens>
+      </p>
+      <div className="col-span-2 grid min-w-0 gap-1.5 md:col-span-1 md:col-start-2 md:row-start-1">
+        <p className="font-medium text-pretty break-words">{said(trait.sentence)}</p>
         {trait.evidence.length > 0 && (
-          <ul className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-muted-foreground" aria-label={`What “${trait.label}” rests on`}>
+          <ul className="flex flex-wrap gap-x-4 text-sm leading-6 text-muted-foreground" aria-label={`What “${trait.label}” rests on`}>
             {trait.evidence.map((e) => (
               <li key={`${e.key}-${e.id ?? e.label}`} className="min-w-0 break-words">
                 <EvidenceText evidence={e} onOpen={e.drill ? () => behind.drill(e.label, e.drill!, trait.label) : null} />
@@ -133,11 +139,6 @@ function TraitRow({ trait }: { trait: Trait }) {
         )}
         {notes && <p className="text-xs text-muted-foreground">{notes}</p>}
       </div>
-      <p className="self-start text-lg font-semibold tabular-nums md:text-right">
-        <Opens label={`${trait.label}: show what is behind it`} onOpen={trait.drill ? () => behind.drill(trait.label, trait.drill!) : null}>
-          {trait.value === null ? "Not known" : formatValue(trait.value, trait.unit)}
-        </Opens>
-      </p>
     </li>
   );
 }

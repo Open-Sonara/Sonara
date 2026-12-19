@@ -23,9 +23,9 @@ import { insightsPageBuilt } from "@/lib/insights/nav";
 import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedApi, playedKeys, type RankingAsk } from "@/lib/insights/w2/api";
 import { comparedHref, inLibrary, libraryHref, type One, oneHref, search } from "@/lib/insights/w2/links";
-import { cellText, columnsFor, KIND_LABELS, KIND_NEEDS, leadText, placeText, RANKING_PAGES, type RankedRow, rankedRows, type RankingsPageKey, tooLittle } from "@/lib/insights/w2/rankings";
+import { cellText, columnsFor, KIND_LABELS, KIND_NEEDS, leadText, placeText, RANKING_PAGES, type RankedRow, rankedRows, type RankingsPageKey, tooLittle, underText } from "@/lib/insights/w2/rankings";
 import type { Ranking } from "@/lib/insights/w2/types";
-import { shareText } from "@/lib/insights/w2/words";
+import { shareText, spanName } from "@/lib/insights/w2/words";
 import { cn } from "@/lib/utils";
 import { ExportButton } from "../export-dialog";
 import { ExplainButton } from "../methodology";
@@ -145,8 +145,7 @@ function RankingBody({ ranking, number, view, pageHref }: { ranking: Ranking; nu
   const top = useRef<HTMLParagraphElement>(null);
   const rows = rankedRows(ranking);
   const offset = (number - 1) * ROWS;
-  const label = KIND_LABELS[kind] ?? ranking.label;
-  const name = `${ranking.label}, ${answer.period.label}`;
+  const name = `${ranking.label}, ${spanName(answer.period)}`;
   const known = rows.some((r) => r.id !== null);
   if (rows.length === 0 && number === 1) return <NothingHere view={view} kind={kind} played={Number(answer.totals.plays?.value ?? 0) > 0} />;
   const ids = rows.flatMap((r) => (kind === "tracks" && r.id ? (inLibrary(r.id) ?? []) : []));
@@ -157,7 +156,7 @@ function RankingBody({ ranking, number, view, pageHref }: { ranking: Ranking; nu
       {lead && <Lead testId="ranking-lead">{lead}</Lead>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p ref={top} tabIndex={-1} className="scroll-mt-24 rounded-sm text-sm text-muted-foreground outline-none" role="status" data-testid="ranking-place">
-          {placeText(offset, rows.length, answer.total_rows, label)}
+          {placeText(offset, rows.length, answer.total_rows)}
         </p>
         <div className="flex flex-wrap gap-2">
           {ids.length > 0 && (
@@ -177,7 +176,12 @@ function RankingBody({ ranking, number, view, pageHref }: { ranking: Ranking; nu
       <RankedTable ranking={ranking} rows={rows} players={players} ids={ids} view={view} />
       <Pager page={number} size={ROWS} next={ranking.next_offset !== null} href={pageHref} focus={() => top.current?.focus()} />
       <Notes warnings={answer.warnings} coverage={answer.coverage.map((c) => ({ ...c, label: answer.columns.find((k) => k.key === c.key)?.label }))}>
-        {answer.columns.some((c) => c.kind === "dimension" && c.basis === "estimated") && "Estimated from the sound of the files."}
+        {[
+          answer.columns.some((c) => c.kind === "dimension" && !c.additive) && rows.length > 1 && rows.some((r) => r.share !== null) && "A track can belong to several of these, so the parts can add up to more than 100%.",
+          answer.columns.some((c) => c.kind === "dimension" && c.basis === "estimated") && "Estimated from the sound of the files.",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       </Notes>
     </section>
   );
@@ -239,7 +243,7 @@ function RankedTable({ ranking, rows, players, ids, view }: { ranking: Ranking; 
     <div className="@container min-w-0">
       <table className="w-full text-left text-sm" data-testid="ranking">
         <caption className="sr-only">
-          {ranking.label} by {labelOf(order)}, {answer.period.label}
+          {ranking.label} by {labelOf(order)}, {spanName(answer.period)}
         </caption>
         <thead className="border-b text-xs text-muted-foreground">
           <tr>
@@ -268,21 +272,21 @@ function RankedTable({ ranking, rows, players, ids, view }: { ranking: Ranking; 
         <tbody>
           {rows.map((row) => {
             const href = one && row.id ? oneHref(one, row.id, view.period, view.compare) : null;
-            const nameClass = "min-w-0 rounded-sm break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
+            const nameClass = "line-clamp-3 min-w-0 rounded-sm break-words outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring";
             const playable = row.drill !== null && (kind !== "tracks" || (row.id !== null && inLibrary(row.id) !== null));
             return (
               <tr key={row.key} className="border-b last:border-b-0" data-testid="ranking-row">
-                <td className="py-2 pr-2 pl-1 text-right align-top leading-9 text-muted-foreground tabular-nums">{row.rank ?? ""}</td>
+                <td className="py-2 pr-2 pl-1 text-right align-middle text-muted-foreground tabular-nums">{row.rank ?? ""}</td>
                 <th scope="row" className="w-full max-w-0 px-1.5 py-2 align-middle font-medium">
                   <div className="flex min-w-0 items-center gap-3">
                     {pictures && <Artwork src={row.image} size={64} sizes="36px" className="size-9 @max-3xs:hidden" rounded={one === "artist" ? "rounded-full" : "rounded-md"} />}
                     <div className="grid min-w-0 gap-0.5">
                       {href ? (
-                        <Link href={href} dir="auto" className={cn(nameClass, "justify-self-start")}>
+                        <Link href={href} dir="auto" title={row.label} className={cn(nameClass, "justify-self-start")}>
                           {row.label}
                         </Link>
                       ) : row.drill ? (
-                        <button type="button" dir="auto" className={cn(nameClass, "cursor-pointer justify-self-start text-left")} onClick={() => open(row)}>
+                        <button type="button" dir="auto" title={row.label} className={cn(nameClass, "cursor-pointer justify-self-start text-left")} onClick={() => open(row)}>
                           {row.label}
                         </button>
                       ) : (
@@ -292,14 +296,14 @@ function RankedTable({ ranking, rows, players, ids, view }: { ranking: Ranking; 
                       )}
                       <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-xs font-normal text-muted-foreground">
                         {row.detail && (
-                          <span dir="auto" className="min-w-0 break-words">
+                          <span dir="auto" className="line-clamp-2 min-w-0 break-words">
                             {row.detail}
                           </span>
                         )}
                         {row.moved !== undefined && <Moved by={row.moved} />}
                         {measures.map((m, i) => (
                           <span key={m} className={cn("tabular-nums", UNDER[i])}>
-                            {labelOf(m)}: {cellText(answer, m, row.values[m])}
+                            {underText(answer, m, row.values[m])}
                           </span>
                         ))}
                         {share && row.share !== null && <span className="tabular-nums @xl:hidden">{shareText(row.share)} of all</span>}
@@ -310,7 +314,7 @@ function RankedTable({ ranking, rows, players, ids, view }: { ranking: Ranking; 
                 {measures.map((m, i) => (
                   <td key={m} className={cn("py-2 pl-4 text-right align-middle whitespace-nowrap tabular-nums", FROM[i], m !== order && "text-muted-foreground")}>
                     {cellText(answer, m, row.values[m])}
-                    {m === order && row.change && <span className="block text-xs text-muted-foreground">{row.change}</span>}
+                    {m === order && row.before && <span className="block text-xs text-muted-foreground">{row.before}</span>}
                   </td>
                 ))}
                 {share && <td className="py-2 pl-4 text-right align-middle whitespace-nowrap text-muted-foreground tabular-nums @max-xl:hidden">{row.share === null ? "" : shareText(row.share)}</td>}

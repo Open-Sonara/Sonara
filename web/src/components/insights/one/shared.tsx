@@ -85,7 +85,7 @@ export function lifeFacts({ first, last, peak, streak, named, choosePeriod }: { 
   const moment = (m: Moment) => ({
     value: (
       <>
-        {formatDay(m.day)} <span className="font-normal text-muted-foreground">({agoText(m.days_ago)})</span>
+        {formatDay(m.day)} <span className="font-normal whitespace-nowrap text-muted-foreground">({agoText(m.days_ago)})</span>
       </>
     ),
     note: named ? (

@@ -19,15 +19,14 @@ import { useInsightsStatus } from "@/lib/insights/use-insights";
 import { playedApi, playedKeys } from "@/lib/insights/w2/api";
 import { oneHref } from "@/lib/insights/w2/links";
 import type { ArtistNumbers, ArtistsCompared as Compared } from "@/lib/insights/w2/types";
-import { figureOf, inDays, inText, listed, numberOf, plural, valueText } from "@/lib/insights/w2/words";
+import { figureOf, inDays, inText, listed, numberOf, plural, spanName, valueText } from "@/lib/insights/w2/words";
 import { useFilterNames } from "@/lib/insights/w4/use-values";
 import { formatDay } from "@/lib/stats/stats";
 import { LineChart } from "../charts";
 import { ValuePicker } from "../filters/value-picker";
-import { ExplainButton } from "../methodology";
 import { InsightsToolbar } from "../toolbar";
 import { useInsightsView } from "../use-view";
-import { BackLink, Lead, LINK, Notes, PageBody, Part } from "../w2/parts";
+import { BackLink, Explained, Lead, LINK, Notes, PageBody, Part } from "../w2/parts";
 import { ALL_TIME } from "./shared";
 
 const MOST = 5;
@@ -140,14 +139,14 @@ function Body({ data, view }: { data: Compared; view: ReturnType<typeof useInsig
           <table className="w-full text-left text-sm" data-testid="artists-table">
             <thead>
               <tr className="border-b align-bottom">
-                <th scope="col" className="px-4 py-3">
+                <th scope="col" className="sticky left-0 bg-card px-4 py-3">
                   <span className="sr-only">Number</span>
                 </th>
                 {items.map((i) => (
                   <th key={i.artist.id} scope="col" className="min-w-32 px-4 py-3 font-medium">
                     <span className="grid justify-items-start gap-2">
                       <Artwork src={i.artist.image} size={64} sizes="40px" className="size-10" rounded="rounded-full" />
-                      <Link href={oneHref("artist", i.artist.id ?? "", view.period)} className={`${LINK} break-words`} dir="auto">
+                      <Link href={oneHref("artist", i.artist.id ?? "", view.period)} className={`${LINK} line-clamp-4 break-words`} title={i.artist.label} dir="auto">
                         {i.artist.label}
                       </Link>
                     </span>
@@ -155,7 +154,7 @@ function Body({ data, view }: { data: Compared; view: ReturnType<typeof useInsig
                 ))}
               </tr>
             </thead>
-            <NumberRows rows={rows} heading={data.period.label} columns={items.length} />
+            <NumberRows rows={rows} heading={spanName(data.period)} columns={items.length} />
             <NumberRows rows={ever} heading="Over all the years" columns={items.length} />
           </table>
         </div>
@@ -168,7 +167,7 @@ function Body({ data, view }: { data: Compared; view: ReturnType<typeof useInsig
 
 function NumberRows({ rows, heading, columns }: { rows: readonly { key: string; label: string; term?: string | null; cells: readonly string[] }[]; heading: string; columns: number }) {
   return (
-    <tbody className="border-b last:border-b-0">
+    <tbody className="border-b last:border-b-0 [&>tr:last-child>*]:pb-3.5">
       <tr>
         <th scope="rowgroup" colSpan={columns + 1} className="px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground">
           {heading}
@@ -176,11 +175,8 @@ function NumberRows({ rows, heading, columns }: { rows: readonly { key: string; 
       </tr>
       {rows.map((r) => (
         <tr key={r.key} data-testid={`compare-${r.key}`}>
-          <th scope="row" className="min-w-36 px-4 py-2 font-normal">
-            <span className="inline-flex min-h-6 items-center gap-0.5">
-              {r.label}
-              {r.term && <ExplainButton term={r.term} label={r.label} />}
-            </span>
+          <th scope="row" className="sticky left-0 min-w-32 bg-card px-4 py-2 leading-6 font-normal sm:whitespace-nowrap">
+            <Explained label={r.label} term={r.term} />
           </th>
           {r.cells.map((c, i) => (
             <td key={i} className="px-4 py-2 tabular-nums">

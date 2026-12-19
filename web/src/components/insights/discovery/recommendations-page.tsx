@@ -53,7 +53,8 @@ function leadOf(data: Recommendations): string {
   const shown = numberIn(data, "shown");
   const chosen = numberIn(data, "selected");
   const offered = numberIn(data, "offered");
-  if (shown > 0) return `You were shown ${plural(shown, "recommended recording")}${days ? ` ${days}` : ""} and chose ${formatCount(Math.max(0, shown - numberIn(data, "not_chosen")))} of them.`;
+  const taken = Math.max(0, shown - numberIn(data, "not_chosen"));
+  if (shown > 0) return `You were shown ${plural(shown, "recommended recording")}${days ? ` ${days}` : ""} and chose ${taken === 0 ? "none" : formatCount(taken)} of them.`;
   return `Sonara recommended ${plural(offered, "recording")}${days ? ` ${days}` : ""}${chosen > 0 ? `, and you started ${formatCount(chosen)} of them from there` : ""}.`;
 }
 

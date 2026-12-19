@@ -22,7 +22,7 @@ import { barsData, drawable, linesData } from "@/lib/insights/w2/graphs";
 import { libraryHref, oneHref } from "@/lib/insights/w2/links";
 import { namedCoverage } from "@/lib/insights/w2/taste";
 import type { Drill, PlayedVersion, TasteVersions } from "@/lib/insights/w2/types";
-import { plural, shareText } from "@/lib/insights/w2/words";
+import { plural, said, shareText } from "@/lib/insights/w2/words";
 import { formatListening } from "@/lib/stats/stats";
 import { BarChart, LineChart } from "../charts";
 import { ExplainButton } from "../methodology";
@@ -81,9 +81,9 @@ function Body({ data }: { data: TasteVersions }) {
             <BarChart
               title="Kinds of recordings"
               description={
-                <span className="inline-flex flex-wrap items-center gap-x-1">
+                <>
                   A recording can be of several kinds, so this can add up to more than 100%. <ExplainButton term="version_types" label="Kinds of recordings" />
-                </span>
+                </>
               }
               data={barsData(
                 data.types.map((t) => ({ id: t.id, name: t.name, value: t.share.value, previous: data.comparison ? t.share.previous : undefined, detail: `${plural(t.plays, "play")} of ${plural(t.recordings, "recording")}`, drill: t.drill })),
@@ -104,13 +104,13 @@ function Body({ data }: { data: TasteVersions }) {
                   key: "covers",
                   label: "Covers",
                   value: <Opens label={`${plural(covers.plays, "play")} of covers: show them`} onOpen={covers.plays > 0 ? () => behind.drill("Covers", covers.drill) : null}>{plural(covers.plays, "play")}</Opens>, // prettier-ignore
-                  note: covers.sentence ?? undefined,
+                  note: covers.sentence ? said(covers.sentence) : undefined,
                 },
                 {
                   key: "nightcore",
                   label: "Nightcore",
                   value: <Opens label={`${plural(nightcore.plays, "play")} of nightcore: show them`} onOpen={nightcore.plays > 0 ? () => behind.drill("Nightcore", nightcore.drill) : null}>{plural(nightcore.plays, "play")}</Opens>, // prettier-ignore
-                  note: nightcore.sentence ?? undefined,
+                  note: nightcore.sentence ? said(nightcore.sentence) : undefined,
                 },
                 {
                   key: "explicit",
@@ -194,8 +194,7 @@ function Works({ data }: { data: TasteVersions }) {
   return (
     <Part
       title="Songs you play in several recordings"
-      description={total > items.length ? `The ${items.length} you play most, of ${total}.` : undefined}
-      actions={<ExplainButton term="work_versions" label="Songs you play in several recordings" />}
+      description={total > items.length ? `The ${items.length} you play most, of ${total}.` : undefined} term="work_versions"
       testId="versions-works"
     >
       <ul className="grid min-w-0 gap-4 xl:grid-cols-2" aria-label="Songs you play in several recordings">
@@ -214,14 +213,14 @@ function Works({ data }: { data: TasteVersions }) {
                   , {formatListening(w.listened_ms)}
                 </span>
               </div>
-              <ul className="grid gap-1" aria-label={`Recordings of ${w.title ?? "this song"}`}>
+              <ul className="grid gap-2" aria-label={`Recordings of ${w.title ?? "this song"}`}>
                 {w.versions.map((v) => (
                   <li key={v.track_id} className="flex min-w-0 items-baseline justify-between gap-4 text-sm">
                     <span className="min-w-0 break-words">
                       <TextLink href={oneHref("track", v.track_id, behind.period)}>
                         <bdi>{v.title ?? "Unknown recording"}</bdi>
-                      </TextLink>{" "}
-                      <span className="text-muted-foreground">{joined(versionRow(v, v.track_id === w.most_played, names))}</span>
+                      </TextLink>
+                      <span className="block text-xs text-muted-foreground">{joined(versionRow(v, v.track_id === w.most_played, names))}</span>
                     </span>
                     <span className="shrink-0 text-muted-foreground tabular-nums">{plural(v.plays, "play")}</span>
                   </li>
@@ -245,7 +244,7 @@ function CoversOver({ data }: { data: TasteVersions }) {
   const players = usePlayFromHere();
   const behind = useBehind();
   return (
-    <Part title="Covers you play more than the original" actions={<ExplainButton term="cover_over_original" label="Covers you play more than the original" />} testId="versions-covers">
+    <Part title="Covers you play more than the original" term="cover_over_original" testId="versions-covers">
       <MusicList
         label="Covers you play more than the original"
         busy={players.busy}
@@ -254,7 +253,7 @@ function CoversOver({ data }: { data: TasteVersions }) {
           title: c.cover.title ?? c.title ?? "Unknown recording",
           image: c.cover.image,
           href: oneHref("track", c.cover.track_id, behind.period),
-          note: c.sentence,
+          note: said(c.sentence),
           value: (
             <TextLink href={oneHref("track", c.original.track_id, behind.period)} label={`The original: ${c.original.title ?? c.title ?? "unknown"}`}>
               Original

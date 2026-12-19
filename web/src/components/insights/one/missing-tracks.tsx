@@ -47,7 +47,7 @@ export function MissingTracks({ data }: { data: AlbumPage }) {
   const source = provisional ? "This rests on the track count in your files’ tags." : "Compared with the tracklist of this edition.";
   if (tracks.length === 0) return owned >= expected ? null : <Quiet>The library has {owned} of {expected} tracks of this album, and it isn’t known which are missing. {source}</Quiet>;
   return (
-    <Part title="Missing from the library" description={<>The library has {owned} of {plural(expected, "track")}. {source}</>} testId="album-missing">
+    <Part title="Missing from the library" description={unsure > 0 ? `Of the ${plural(expected, "track")} on this edition’s tracklist, ${missing.length === 1 ? "one is" : `${missing.length} are`} missing. ${unsure === 1 ? "One more may" : `${unsure} more may`} be here already, but nobody confirmed the match.` : <>The library has {owned} of {plural(expected, "track")}. {source}</>} testId="album-missing">
       {missing.length > 0 && (
         <ul className="min-w-0 rounded-2xl border bg-card px-4" aria-label="Missing tracks">
           {missing.map((t) => {
@@ -89,7 +89,7 @@ export function MissingTracks({ data }: { data: AlbumPage }) {
       )}
       {unsure > 0 && data.album.id && (
         <p className="text-sm text-muted-foreground">
-          {unsure === 1 ? "One more may" : `${unsure} more may`} be here already, but nobody confirmed the match. <TextLink href={`/albums/${data.album.id}`}>Look at it on the album’s page</TextLink>
+          <TextLink href={`/albums/${data.album.id}`}>Confirm what is here on the album’s page</TextLink>
         </p>
       )}
     </Part>
