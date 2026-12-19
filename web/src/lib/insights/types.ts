@@ -91,7 +91,7 @@ export interface ResultColumn {
   /** A metric whose rows add up; a dimension where each thing counts in one row. */
   additive: boolean;
   /** The module a number comes from; null: from Sonara itself. */
-  external: string | null;
+  external?: string | null;
 }
 
 export interface ResultKey {
@@ -246,7 +246,7 @@ export interface MetricInfo {
   definition: string | null;
   description: string;
   /** The module it comes from; null: from Sonara itself. */
-  external: string | null;
+  external?: string | null;
 }
 
 export interface DimensionInfo {
@@ -260,7 +260,7 @@ export interface DimensionInfo {
   description: string;
   values: Choice[];
   /** The module it comes from; null: from Sonara itself. */
-  external: string | null;
+  external?: string | null;
 }
 
 export interface FieldInfo {

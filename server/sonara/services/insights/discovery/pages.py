@@ -70,6 +70,7 @@ def _discovery(page: Page) -> dict[str, Any]:
         "after": _after(ctx, tracks),
         "time_to_first_play": _waits(ctx, span, tracks),
         "newest": _newest(ctx, tracks),
+        "newest_artists": _newest_artists(ctx, now),
     }
 
 
@@ -219,6 +220,16 @@ def _newest(ctx: Context, tracks: list[First]) -> list[dict[str, Any]]:
                         "day": f.day.isoformat(), "source": f.source, "new_music": f.new_music,
                         "source_label": SOURCES.get(f.source, f.source) if f.source else None})  # fmt: skip
     return out[:NEWEST]
+
+
+def _newest_artists(ctx: Context, now: Firsts) -> list[dict[str, Any]]:
+    """The artists played for the first time, the latest first, as far as they are in the library."""
+    latest = sorted((f for f in now.found if f.what == "artist"), key=lambda f: (-f.at.timestamp(), f.id))[
+        : NEWEST * 2
+    ]
+    names = refs.describe(ctx, "artist", [f.id for f in latest])  # (only those the person may see)
+    return [{"id": f.id, "name": name.label, "image": name.image, "day": f.day.isoformat()}
+            for f in latest if (name := names.get(f.id)) is not None][:NEWEST]  # fmt: skip
 
 
 # --- recommendations -------------------------------------------------------------------------------------------------------

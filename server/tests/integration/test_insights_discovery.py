@@ -224,6 +224,8 @@ def test_the_page_about_discovery(db: Session) -> None:
         sum(i["new_tracks"] for i in page["over_time"]["items"]) == 24 and page["over_time"]["grain"] == "day"
     )
     assert page["newest"][0]["title"] == "Undated 1" and page["newest"][0]["source_label"] == "Search"
+    artists = [(a["name"], a["day"]) for a in page["newest_artists"]]
+    assert artists == [("Nobody", "2026-03-03"), ("Old band", "2026-03-02"), ("New band", "2026-03-02")]
 
 
 def test_a_person_without_a_history(db: Session) -> None:
