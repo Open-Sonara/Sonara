@@ -81,11 +81,23 @@ KINDS: dict[str, Label] = {
     "billing": Label("Storage charges", "What a storage provider charged, as the module reports it."),
     "export": Label("File format", "Another format for the files you export."),
 }
+# They are the person's own totals, so what others never see is in them: whoever says yes should know that.
 INPUTS: dict[str, Label] = {
-    "listening_days": Label("Days", "How many plays and how long you listened on each day."),
-    "top_artists": Label("Artists", "Your 100 most played artists with plays and listening time."),
-    "top_tracks": Label("Tracks", "Your 200 most played tracks with plays and listening time."),
-    "top_genres": Label("Genres", "Your 50 most played genres with plays and listening time."),
+    "listening_days": Label(
+        "Days", "How many plays and how long you listened on each day, private sessions included."
+    ),
+    "top_artists": Label(
+        "Artists",
+        "Your 100 most played artists with plays and listening time, also those you hide from others.",
+    ),
+    "top_tracks": Label(
+        "Tracks",
+        "Your 200 most played tracks with plays and listening time, also from private sessions and by artists you hide "
+        "from others.",
+    ),
+    "top_genres": Label(
+        "Genres", "Your 50 most played genres with plays and listening time, private sessions included."
+    ),
     "library_totals": Label(
         "Library", "How many tracks, albums and artists the library has, and how long they are."
     ),
