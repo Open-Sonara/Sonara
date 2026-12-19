@@ -9,10 +9,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import ConfigDict, Field
 
-from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.common import Schema, Storable, UTCDateTime
 from sonara.schemas.insights import InsightsJobOut
 
-Name = Annotated[str, Field(min_length=1, max_length=200)]
+Name = Annotated[Storable, Field(min_length=1, max_length=200)]
 
 
 class HistorySelectionIn(Schema):

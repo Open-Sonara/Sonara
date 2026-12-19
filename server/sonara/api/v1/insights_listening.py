@@ -17,6 +17,7 @@ from sonara.api.v1._tracks import track_outs
 from sonara.core.errors import ValidationFailed
 from sonara.core.sql import in_values
 from sonara.models import Track
+from sonara.schemas.common import Storable
 from sonara.schemas.insights_listening import (
     AlbumPageOut,
     ArtistPageOut,
@@ -43,7 +44,7 @@ from sonara.services.insights.listening import (
     tracks,
 )
 from sonara.services.insights.listening.asking import SESSIONS, Asked, period_of
-from sonara.services.insights.query.schema import MAX_OFFSET
+from sonara.services.insights.query.schema import MAX_OFFSET, Key
 
 router = insights_router()
 
@@ -58,7 +59,7 @@ FilterQuery = Annotated[str | None, Query(
     alias="filter", max_length=4000, description="A filter tree of the data `listening`, as JSON")]  # fmt: skip
 SessionFilterQuery = Annotated[str | None, Query(
     alias="filter", max_length=4000, description="A filter tree of the data `sessions`, as JSON")]  # fmt: skip
-MetricsQuery = Annotated[list[str] | None, Query(
+MetricsQuery = Annotated[list[Key] | None, Query(
     alias="metric", max_length=6, description="What each row says besides what decides the order")]  # fmt: skip
 OrderQuery = Annotated[str, Query(max_length=40, description=", ".join(rankings.ORDERS))]
 LimitQuery = Annotated[int, Query(ge=1, le=200)]
@@ -192,7 +193,7 @@ def insights_history(
     ctx: Asking,
     asked: PlainQuery,
     q: Annotated[
-        str | None, Query(max_length=200, description="Words in the title, artist or album; all of them")
+        Storable | None, Query(max_length=200, description="Words in the title, artist or album; all of them")
     ] = None,
     cursor: CursorQuery = None,
     limit: LimitQuery = 50,

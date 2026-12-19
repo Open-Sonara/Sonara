@@ -10,9 +10,10 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from sonara.core.errors import ValidationFailed
+from sonara.core.text import storable
 
 __all__ = [
     "MAX_DIMENSIONS",
@@ -95,7 +96,7 @@ class InsightsQuery(_Strict):
     dataset: Key
     metrics: list[Key] = Field(min_length=1, max_length=MAX_METRICS)
     dimensions: list[Key] = Field(default_factory=list, max_length=MAX_DIMENSIONS)
-    filters: dict[str, Any] | None = Field(
+    filters: Annotated[dict[str, Any], AfterValidator(storable)] | None = Field(
         default=None,
         description='{"all": [...]}, {"any": [...]}, {"not": ...} or {"field", "op", "value"}; at most 5 levels and 60 conditions',
     )
@@ -123,7 +124,7 @@ class ItemsRequest(_Strict):
     """The tracks behind a filter: for "show these tracks", playlists and exports of a row."""
 
     dataset: Key
-    filters: dict[str, Any] | None = None
+    filters: Annotated[dict[str, Any], AfterValidator(storable)] | None = None
     period: Period = Field(default_factory=lambda: Period(preset="last_30"))
     limit: int = Field(default=50, ge=1, le=200)
     offset: int = Field(default=0, ge=0, le=MAX_OFFSET)

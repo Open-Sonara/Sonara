@@ -91,7 +91,7 @@ def listening_events(
     results = []
     for raw in body.events:
         given = raw.get("client_event_id")
-        known = given[:64] if isinstance(given, str) else None
+        known = given[:64].encode(errors="replace").decode() if isinstance(given, str) else None
         sent_at = body.client_time or raw.get("client_time")  # the clock now, not back then
         try:
             event = ListeningEventIn.model_validate({**raw, "client_time": sent_at})

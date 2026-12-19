@@ -8,12 +8,12 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
-from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.common import Schema, UTCDateTime, Written
 from sonara.schemas.insights import InsightsResult, InsightsSpan
 from sonara.services.insights.query.schema import Compare, Period
 
 
-class _In(Schema):
+class _In(Written):
     model_config = ConfigDict(extra="forbid")
 
 

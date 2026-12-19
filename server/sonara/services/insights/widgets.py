@@ -37,6 +37,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sonara.core.errors import Forbidden, ValidationFailed
+from sonara.core.text import storable
 from sonara.services.insights import registry
 from sonara.services.insights.query import datasets, engine, filters, refs
 from sonara.services.insights.query.context import Context
@@ -290,9 +291,14 @@ MAX_TEXT = 4000
 
 
 class Strict(BaseModel):
-    """Nothing unknown is accepted."""
+    """Nothing unknown is accepted, nor what can't be stored."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True, frozen=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _storable(cls, value: Any) -> Any:
+        return storable(value)
 
 
 class Size(Strict):

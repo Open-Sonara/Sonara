@@ -14,7 +14,6 @@ its own columns; values are always bound parameters.
 
 from __future__ import annotations
 
-import math
 import re
 import uuid
 from collections.abc import Callable, Collection, Iterator, Mapping
@@ -48,6 +47,7 @@ MAX_LIST = 200
 MAX_TEXT = 200
 _CODE = re.compile(r"^[^\x00-\x1f\ud800-\udfff]{1,120}$")
 _PRINTABLE = re.compile(r"^[^\x00-\x1f\ud800-\udfff]+$")
+_LARGE = 2**53  # beyond it a number isn't exact in JSON; infinity and what isn't a number are out, too
 _WORDS = {
     "eq": "is", "ne": "is not", "in": "is one of", "not_in": "is none of", "gt": "is more than", "gte": "is at least",
     "lt": "is less than", "lte": "is at most", "between": "is between", "contains": "contains",
@@ -68,7 +68,7 @@ def _uuid(value: Any) -> str:
 
 
 def _number(spec: Field, value: Any) -> float | int:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float) or not -_LARGE <= value <= _LARGE:
         raise ValueError("needs a number")
     if (spec.minimum is not None and value < spec.minimum) or (
         spec.maximum is not None and value > spec.maximum

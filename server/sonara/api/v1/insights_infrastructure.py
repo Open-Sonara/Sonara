@@ -35,7 +35,7 @@ from sonara.services.insights.infrastructure.pages import (
     storage,
 )
 from sonara.services.insights.query import Period
-from sonara.services.insights.query.schema import PRESETS, Compare
+from sonara.services.insights.query.schema import PRESETS, Compare, parse
 
 router = insights_router()
 
@@ -63,7 +63,7 @@ def _period(
         return Period(from_=from_, to=to)
     if period is None:
         return Period(preset="last_30")
-    return Period.model_validate({"preset" if period in PRESETS else "spec": period})
+    return parse(Period, {"preset" if period in PRESETS else "spec": period}, "period")
 
 
 Asked = Annotated[Period, Depends(_period)]

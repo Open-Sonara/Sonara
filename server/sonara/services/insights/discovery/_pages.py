@@ -17,7 +17,7 @@ from sonara.services.insights.query import engine, periods
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Coverage
 from sonara.services.insights.query.periods import Span
-from sonara.services.insights.query.schema import PRESETS, Compare, Period
+from sonara.services.insights.query.schema import PRESETS, Compare, Period, parse
 from sonara.services.insights.scope import as_person, restriction_signature
 from sonara.services.timemachine import preferences as timemachine_preferences
 
@@ -44,7 +44,7 @@ def asked(
         return Period(from_=first, to=last)
     if period is None:
         return Period(preset=default or preferences.get(ctx.db, ctx.user).default_period)
-    return Period(preset=period) if period in PRESETS else Period(spec=period)
+    return parse(Period, {"preset" if period in PRESETS else "spec": period}, "period")
 
 
 @dataclass

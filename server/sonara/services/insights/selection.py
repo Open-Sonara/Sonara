@@ -467,13 +467,15 @@ def resolve(db: Session, user: User, selection: Selection, *, tz: str | None = N
     def moment(value: datetime) -> datetime:
         return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
 
+    for name in ("since", "until", "first_day", "last_day"):
+        if (
+            given := getattr(selection, name)
+        ) is not None and not 1 < given.year < 9999:  # (in every time zone)
+            raise ValidationFailed({name: ["not a day that can be read"]})
     lows = [moment(selection.since)] if selection.since else []
     highs = [moment(selection.until)] if selection.until else []
-    try:
-        lows += [day(selection.first_day)] if selection.first_day else []
-        highs += [day(selection.last_day + timedelta(days=1))] if selection.last_day else []
-    except OverflowError:
-        raise ValidationFailed({"last_day": ["not a day that can be read"]}) from None
+    lows += [day(selection.first_day)] if selection.first_day else []
+    highs += [day(selection.last_day + timedelta(days=1))] if selection.last_day else []
     since, until = max(lows, default=None), min(highs, default=None)
     if since is not None and until is not None and since >= until:
         raise ValidationFailed({"until": ["must be after the beginning"]})

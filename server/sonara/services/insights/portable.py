@@ -24,10 +24,11 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 
 from sonara.core.errors import SonaraError, ValidationFailed
+from sonara.core.text import storable
 from sonara.models import Album, Artist, Composition, Genre, Track, TrackArtist
 from sonara.services.insights import widgets
 from sonara.services.insights.query import datasets, engine, refs
@@ -87,6 +88,11 @@ class PortableFile(BaseModel):
     schedule: dict[str, Any] | None = None
     min_sonara: str | None = Field(default=None, max_length=32)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _storable(cls, value: Any) -> Any:
+        return storable(value)
+
 
 def read_file(raw: Any, kind: str | None = None) -> PortableFile:
     """A file somebody chose. ValidationFailed says what is wrong with it."""
@@ -110,14 +116,22 @@ def filename(name: str, kind: str) -> str:
 
 
 def _widgets(config: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
-    for section in config.get("sections") or []:
-        yield from section.get("widgets") or []
-    yield from config.get("widgets") or []
+    """Every widget that is built like one. A file can have anything in their place: what reads the definition afterwards
+    (``read_config``) says what is wrong with it."""
+    sections = config.get("sections")
+    for holder in [*(sections if isinstance(sections, list) else []), config]:
+        found = holder.get("widgets") if isinstance(holder, Mapping) else None
+        yield from (w for w in found if isinstance(w, dict)) if isinstance(found, list) else ()
+
+
+def _question(widget: Mapping[str, Any]) -> Mapping[str, Any]:
+    question = widget.get("query")
+    return question if isinstance(question, Mapping) else {}
 
 
 def _fields(widget: Mapping[str, Any]) -> dict[str, FilterField]:
     """The filter fields of a widget's data (none: its data isn't there)."""
-    key = (widget.get("query") or {}).get("dataset")
+    key = _question(widget).get("dataset")
     if widget.get("preset") is not None and (found := widgets.get(str(widget["preset"]))) is not None:
         key = found.query.get("dataset")
     ds = datasets.get(str(key))
@@ -152,7 +166,7 @@ def _trees(
         yield None, leaf, _all_fields()
     for widget in _widgets(config):
         fields = _fields(widget)
-        for node in (widget.get("filters"), (widget.get("query") or {}).get("filters")):
+        for node in (widget.get("filters"), _question(widget).get("filters")):
             for leaf in _leaves(node):
                 yield widget, leaf, fields
 

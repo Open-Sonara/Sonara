@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
-from sonara.schemas.common import Schema, UTCDateTime
+from sonara.schemas.common import Schema, UTCDateTime, Written
 from sonara.schemas.insights_dashboards import PortableProblem, PortableUnmatched
 from sonara.schemas.insights_reports import ReportPerson, RunSection, RunWidget
 from sonara.services.insights.card_content import CardAsk
@@ -21,7 +21,7 @@ from sonara.services.insights.profile import ProfileConfig
 Design = str | dict[str, Any] | None
 
 
-class _In(Schema):
+class _In(Written):
     model_config = ConfigDict(extra="forbid")
 
 

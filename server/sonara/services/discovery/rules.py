@@ -48,6 +48,7 @@ from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
 from sonara.core.sql import in_values
+from sonara.core.text import storable
 from sonara.core.timeutil import utcnow
 from sonara.models import (
     Album,
@@ -215,7 +216,10 @@ def _condition(raw: dict[str, Any], path: str, db: Session) -> dict[str, Any]:
             out["value"] = value
         else:
             try:
-                out["value"] = date.fromisoformat(str(value)).isoformat()
+                day = date.fromisoformat(str(value))
+                if day.year == 9999:  # "after" asks for the day behind it
+                    raise ValueError
+                out["value"] = day.isoformat()
             except ValueError as exc:
                 raise _fail(path, f"{spec.label}: a date like 2024-05-31") from exc
     elif spec.kind == "bool":
@@ -304,6 +308,10 @@ def validate(rules: Any, db: Session) -> dict[str, Any]:
                 raise _fail(child_path, "each rule is a condition or a group")
         return {"match": match, "rules": out}
 
+    try:
+        storable(rules)
+    except ValueError as exc:
+        raise _fail("", f"something in it {exc}") from None
     return group(rules, "", 1)
 
 

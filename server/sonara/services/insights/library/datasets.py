@@ -47,6 +47,7 @@ __all__ = ["Files", "Library", "Metadata", "Usage"]
 
 QUALITY = "quality.use"
 Values = tuple[tuple[str, str], ...]
+_INTEGER = 2**31 - 1  # what their columns hold
 
 
 @refs.register("library_root", "Library folder")
@@ -104,7 +105,7 @@ _OF_TRACKS = (*_under(MUSIC,
 _FIELDS = (
     Field("title", "Title", "text", group=MUSIC),
     Field("year", "Release year", "number", minimum=0, maximum=3000, group=MUSIC),
-    Field("duration", "Exact length", "number", unit="ms", minimum=0, group=MUSIC),
+    Field("duration", "Exact length", "number", unit="ms", minimum=0, maximum=_INTEGER, group=MUSIC),
     Field(
         "quality_check",
         "Quality check",
@@ -336,7 +337,7 @@ class Usage(_OfTracks):
             ops=_CHOICE,
             group=SOUND_QUALITY,
         ),
-        Field("play_count", "Your plays", "number", minimum=0, group=PLAYED),
+        Field("play_count", "Your plays", "number", minimum=0, maximum=_INTEGER, group=PLAYED),
     )
 
     def version(self, ctx: Context) -> str:
