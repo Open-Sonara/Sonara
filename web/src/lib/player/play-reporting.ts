@@ -16,15 +16,20 @@ interface ReportingSession {
   version: number;
   /** "web", "desktop", or a short name of another client. */
   client: string;
+  /** The app knows its server can't be reached, whatever the browser says about the network (Sonara Desktop away from
+   *  home plays its downloads). */
+  away: boolean;
 }
 
-const session: ReportingSession = { account: null, version: 1, client: "web" };
+const session: ReportingSession = { account: null, version: 1, client: "web", away: false };
 const listeners = new Set<() => void>();
 
 /** What the server understands: 2 = the optional fields, batches, diagnostics and queue sources. */
 export const reportVersion = (): number => session.version;
 export const reportClient = (): string => session.client;
 export const richReports = (): boolean => session.version >= REPORT_SCHEMA && session.account !== null;
+/** What plays now plays without the server: from a copy on this device. */
+export const playingOffline = (): boolean => session.away || (typeof navigator !== "undefined" && navigator.onLine === false);
 
 export const playOutbox = new PlayOutbox({
   transport: { event: (body, options) => playbackApi.event(body, options), batch: (body) => playbackApi.events(body) },

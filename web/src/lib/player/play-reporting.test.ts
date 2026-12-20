@@ -5,7 +5,7 @@ import type { PlaybackEventBatchRequest, PlaybackEventRequest } from "@/lib/api/
 const api = vi.hoisted(() => ({ event: vi.fn(), events: vi.fn() }));
 vi.mock("@/lib/api/endpoints", () => ({ playbackApi: api }));
 
-import { cutOffPlays, forgetWaitingPlays, leaveReporting, playOutbox, setActiveReporter, setReportingSession, watchConnection } from "./play-reporting";
+import { cutOffPlays, forgetWaitingPlays, leaveReporting, playingOffline, playOutbox, setActiveReporter, setReportingSession, watchConnection } from "./play-reporting";
 
 /** Phase 43: whose plays are reported, and what stays on the device when someone leaves. */
 
@@ -52,6 +52,23 @@ describe("signing out", () => {
     void leaveReporting().then(left);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(left).toHaveBeenCalled();
+  });
+});
+
+describe("playing offline", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    setReportingSession({ away: false });
+  });
+
+  it("is when the browser has no network, or the app says its server is out of reach", () => {
+    expect(playingOffline()).toBe(false);
+    setReportingSession({ away: true }); // Sonara Desktop: there is a network, but not the server's
+    expect(playingOffline()).toBe(true);
+    setReportingSession({ away: false });
+    expect(playingOffline()).toBe(false);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    expect(playingOffline()).toBe(true);
   });
 });
 

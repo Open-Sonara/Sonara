@@ -24,6 +24,7 @@ import { mediaErrorCode, PlayDiagnostics } from "@/lib/player/play-diagnostics";
 import {
   cutOffPlays,
   onReportingAccount,
+  playingOffline,
   playOutbox,
   reportClient,
   reportVersion,
@@ -187,17 +188,16 @@ export function AudioEngine() {
     /** Position and length as the listener sees them: within the span for a part of a compilation. */
     const times = (d: Deck) => displayTimes(d.el.currentTime, Number.isFinite(d.el.duration) ? d.el.duration : Number.NaN, d.span);
 
-    const offline = () => navigator.onLine === false;
     // Plays go through the outbox: what can't be sent now waits there (Phase 43).
     const reporter = new ListeningReporter({
       send: (body, options) => playOutbox.deliver(body, options),
       version: reportVersion,
       memory: cutOffPlays,
-      describe: () => ({ client: reportClient(), device_id: useConnectStore.getState().deviceId, offline: offline(), shuffle: store().shuffle, repeat_mode: store().repeat }),
+      describe: () => ({ client: reportClient(), device_id: useConnectStore.getState().deviceId, offline: playingOffline(), shuffle: store().shuffle, repeat_mode: store().repeat }),
     });
     const diagnostics = new PlayDiagnostics({
       send: (body, options) => playbackApi.diagnostics(body, options),
-      describe: () => (richReports() ? { client: reportClient(), delivery: offline() ? "offline" : "stream" } : null),
+      describe: () => (richReports() ? { client: reportClient(), delivery: playingOffline() ? "offline" : "stream" } : null),
     });
     const unsubscribeAccount = onReportingAccount(() => diagnostics.reset());
     let reportingUid: string | null = null;
