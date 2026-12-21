@@ -56,6 +56,7 @@ redis.Redis.from_url = classmethod(_fake_from_url)  # type: ignore[method-assign
 
 from sonara.core.redis import get_redis  # noqa: E402
 from sonara.services import counters  # noqa: E402
+from tests.lights_fakes import lights_net  # noqa: E402, F401 - stand-ins for lamps (Visualizer)
 from tests.module_storage import loopback, storage_module  # noqa: E402, F401 - module storage adapter fixtures
 from tests.storage_helpers import moto_s3, moto_server  # noqa: E402, F401 - Sonara Storage fixtures
 from tests.vault_helpers import vault_dir  # noqa: E402, F401 - Sonara Vault fixtures
