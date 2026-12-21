@@ -1385,7 +1385,8 @@
             "gradient",
             "spectrum",
             "aurora",
-            "shader"
+            "shader",
+            "milkdrop"
           ]
         },
         "name": {
@@ -1924,6 +1925,91 @@
                   "image": {
                     "title": "Image",
                     "default": "",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "milkdrop"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "MilkDrop preset",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "preset": {
+                    "title": "Preset",
+                    "default": "MILKDROP_PRESET_VERSION=201\nfDecay=0.965\nfGammaAdj=1.6\nbTexWrap=0\nnWaveMode=0\nbAdditiveWaves=1\nfWaveAlpha=0.9\nfWaveScale=1.2\nfWaveParam=-0.2\nwarp=0.3\nper_frame_1=wave_r=.55+.45*sin(time*.71);\nper_frame_2=wave_g=.55+.45*sin(time*.53+2);\nper_frame_3=wave_b=.55+.45*sin(time*.61+4);\nper_frame_4=rot=.02*sin(time*.23);\nper_frame_5=zoom=1.012+.012*bass_att;\nper_pixel_1=zoom=zoom+.02*sin(ang*3+time*.4);\n",
+                    "type": "string",
+                    "maxLength": 65536
+                  },
+                  "speed": {
+                    "title": "Speed",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 2
+                  },
+                  "reaction": {
+                    "title": "Reaction to the music",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "tint": {
+                    "title": "Colors of the palette",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "picture_1": {
+                    "title": "Picture 1",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "picture_2": {
+                    "title": "Picture 2",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "picture_3": {
+                    "title": "Picture 3",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "picture_4": {
+                    "title": "Picture 4",
+                    "description": "In place of a file the preset asks for",
+                    "default": "artwork",
                     "type": "string",
                     "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
                   }

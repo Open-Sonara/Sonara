@@ -119,6 +119,16 @@ These names are part of the preset format: presets with code of their own rely o
 
 Colors are mixed as sRGB, premultiplied, in 16-bit float targets, with grain in the last pass against bands. Palettes and gradients are interpolated in OKLab. Positions run −1…1 from the center with y up; rotation is clockwise in degrees.
 
+## MilkDrop presets
+
+`formats/milkdrop.ts` and `formats/butterchurn.ts` turn a `.milk` file (MilkDrop 1 and 2) or a preset of the packs converted for Butterchurn (JSON) into a preset with one `milkdrop` layer. The original text is that layer's `preset` parameter, and the export gives it back unchanged. Reading, equations and shaders are in `formats/milk/`, the drawing in `layers/milkdrop/`.
+
+- Equations become functions over one `Float64Array` per pool (`program.ts`). Each writes its result into a place of that array instead of returning it, so no number is wrapped into an object. A frame has 3 million steps, buffers only take the pages that are written (32 MB in all), and every value written is a finite number.
+- Shaders (HLSL of ps_2 and ps_3, or the GLSL of the converted packs) are translated to GLSL ES 3.00 by `formats/milk/shader/`, with limits for size, loops and textures. What can't be translated is left out, and the import says so: `compatibility` is `full`, `partly` or `none`.
+- Inside the layer MilkDrop's own conventions apply: per-pixel y counts from the top, wave and shape y from the bottom; `bass`, `mid` and `treb` are relative to their own average (1 is as usual) and never mixed with Sonara's 0–1 values; x / 0 is 0, in shaders too, as on Direct3D 9.
+- The feedback runs in `rgb10a2` targets (`scope.pingPong({ format: "rgb10a2" })`): nearer to the 8 bits presets were made with than 16-bit floats, with less banding than 8 bits.
+- Pictures a preset names aren't loaded. The cover stands in until somebody chooses pictures with the image controls.
+
 ## Safety
 
 - The flash limiter (`render/safety.ts`, `safety-gl.ts`) measures 32 × 18 areas. Where a larger area changes its brightness (or turns red) by 0.1 or more, back and forth, about three times a second, it lets the brightness change slowly only. `full` turns it off, on a person's own device and after a warning.

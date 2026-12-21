@@ -12,6 +12,7 @@ export const BUILTIN: readonly BuiltinEntry[] = [
   { id: "aurora", load: () => import("./aurora") },
   { id: "spectrum", load: () => import("./spectrum") },
   { id: "minimal", load: () => import("./minimal") },
+  { id: "feedback", load: () => import("./feedback") },
 ];
 
 export const DEFAULT_PRESET = "aurora";

@@ -749,7 +749,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44v3: shaders, effects, transitions, shader formats of others, safety | ⬜ | |
 | 44v4: three-dimensional scenes | ⬜ | |
 | 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
-| 44v6: MilkDrop and Butterchurn presets | ⬜ | |
+| 44v6: MilkDrop and Butterchurn presets — `.milk` files (both versions) and the packs converted for Butterchurn are imported with the original kept and exported; a `milkdrop` layer of our own draws them (equations as functions over arrays with a budget per frame, never run as JavaScript; HLSL and the packs' GLSL translated to GLSL ES 3.00 by our own parser; mesh, waves, shapes, motion vectors, blur, echo, the presets' shaders); what can't be drawn is named (full, partly, none); built-in preset Feedback | ✅ | Own test presets in `formats/__fixtures__`; tests `formats/milk/*.test.ts`, `formats/milkdrop.test.ts`, `layers/milkdrop/milkdrop.test.ts`. Measured locally on public packs (not in git): equations read 99.9–100 %, shaders translated 99.5–100 % and all of those compile, imports full 93.5–96 % (the rest partly; 2 of 9795 files too large), drawn without problems 438 of 440 sampled (2 with a shader the converter broke) |
 | 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ⬜ | |
 | 44s2: prepared analyses, palettes, timelines | ⬜ | |
 | 44s3: the live socket, displays, overlays, readers | ⬜ | |
