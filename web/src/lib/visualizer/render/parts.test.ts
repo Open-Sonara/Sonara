@@ -219,8 +219,10 @@ describe("the watchdog", () => {
     }
     const dog = new Watchdog(store, () => now, "tab");
     expect(dog.problematic("preset:heavy")).toBe(true);
+    expect(dog.list()).toEqual(["preset:heavy"]);
     dog.forgive("preset:heavy");
     expect(dog.problematic("preset:heavy")).toBe(false);
+    expect(dog.list()).toEqual([]);
   });
 
   it("leaves markers of other windows alone while they may be alive", () => {
@@ -247,6 +249,8 @@ describe("the watchdog", () => {
     store.set("sonara.visualizer.starting.z", "nonsense");
     const dog = new Watchdog(store, () => 0, "a");
     expect(dog.strikes("__proto__")).toBe(0);
+    store.set("sonara.visualizer.strikes", '{"a":null,"b":{"n":"9"},"c":{"n":3,"at":1}}');
+    expect(dog.list()).toEqual(["c"]);
     dog.start("x");
     expect(store.get("sonara.visualizer.starting.z")).toBeNull();
   });

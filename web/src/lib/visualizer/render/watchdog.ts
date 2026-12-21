@@ -86,8 +86,8 @@ export class Watchdog {
 
   private read(): Strikes {
     try {
-      const found = JSON.parse(this.store.get(STRIKES) ?? "{}") as Strikes;
-      return typeof found === "object" && found !== null ? found : {};
+      const found = JSON.parse(this.store.get(STRIKES) ?? "{}") as Strikes | null;
+      return Object.fromEntries(Object.entries(found ?? {}).filter(([, s]) => typeof s?.n === "number" && typeof s.at === "number"));
     } catch {
       return {};
     }
@@ -95,10 +95,17 @@ export class Watchdog {
 
   strikes(ref: string): number {
     const all = this.read();
-    return Object.hasOwn(all, ref) ? Number(all[ref].n) || 0 : 0;
+    return Object.hasOwn(all, ref) ? all[ref].n : 0;
   }
   problematic(ref: string): boolean {
     return this.strikes(ref) >= MAX_STRIKES;
+  }
+  /** Every preset that isn't started by itself here, the latest first. */
+  list(): string[] {
+    return Object.entries(this.read())
+      .filter(([, strikes]) => strikes.n >= MAX_STRIKES)
+      .sort((a, b) => b[1].at - a[1].at)
+      .map(([ref]) => ref);
   }
   /** "Try again": the person wants to give it another chance. */
   forgive(ref: string): void {
