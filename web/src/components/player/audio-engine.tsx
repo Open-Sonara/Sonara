@@ -59,6 +59,7 @@ import {
 } from "@/lib/player/sound";
 import type { QueueEntry } from "@/lib/player/types";
 import { displayTimes, spanEnded, spanOf, toSourceTime, type Span } from "@/lib/player/segment";
+import { setAnalysisSource } from "@/lib/player/analysis-tap";
 import { setSpectrumSource } from "@/lib/player/spectrum";
 import { dbToGain, planDeckEq } from "@/lib/player/eq";
 import { EqStage, engineSampleRate, GLIDE_S, setEngineSampleRate } from "@/lib/player/eq-graph";
@@ -349,6 +350,7 @@ export function AudioEngine() {
           graph.attached = true;
           // Only now does the music flow through the graph: until then the analyser would only hear silence.
           if (analyser) setSpectrumSource(analyser);
+          setAnalysisSource({ context: ctx, node: bus });
           applyLevels();
         };
         if (ctx.state === "running") attach();
@@ -356,6 +358,7 @@ export function AudioEngine() {
       } catch {
         graph.ctx = null; // Web Audio unavailable: plain playback still works.
         setSpectrumSource(null, `Web Audio couldn’t start in ${deviceWords(inDesktopApp()).software}, so components get no spectrum.`);
+        setAnalysisSource(null, `Web Audio couldn’t start in ${deviceWords(inDesktopApp()).software}.`);
       }
     };
 
@@ -1161,6 +1164,7 @@ export function AudioEngine() {
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onHidden);
       setSpectrumSource(null);
+      setAnalysisSource(null);
       for (const d of decks) {
         d.eqDefault?.dispose();
         d.eqSong?.dispose();

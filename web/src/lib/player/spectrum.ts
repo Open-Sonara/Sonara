@@ -3,6 +3,7 @@
  * log-spaced, read from an AnalyserNode the audio engine taps from its Web Audio graph. Nothing here invents data:
  * without the graph (no Web Audio, or not started yet) `readSpectrum()` returns null and components get nothing.
  */
+import { usesSoundProcessing } from "@/lib/player/sound";
 
 export const SPECTRUM_BANDS = 64;
 const MIN_HZ = 30;
@@ -61,6 +62,12 @@ export function spectrumSupport(): { state: "ready" | "pending" | "unavailable";
   if (problem) return { state: "unavailable", reason: problem };
   if (typeof window !== "undefined" && !("AudioContext" in window))
     return { state: "unavailable", reason: "This browser doesn’t offer the Web Audio API, so components get no spectrum." };
+  // The engine never builds the graph there (see `usesSoundProcessing`), so waiting for the first play would never end.
+  if (typeof window !== "undefined" && !usesSoundProcessing())
+    return {
+      state: "unavailable",
+      reason: "On iPhone and iPad the music plays without Web Audio unless sound processing is on (Settings → Sound), so components get no spectrum.",
+    };
   return { state: "pending", reason: null };
 }
 
