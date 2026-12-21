@@ -344,17 +344,53 @@ def test_bodies_that_go_too_deep_are_found_before_they_are_parsed(body: bytes, d
     assert visualizer_common.too_deep(body) is deep
 
 
+def _deep_by_hand(body: bytes) -> bool:
+    """The rule, one byte at a time: what :func:`too_deep` has to agree with."""
+    depth, at = 0, 0
+    while at < len(body):
+        byte = body[at : at + 1]
+        if byte == b'"':
+            at += 1
+            while at < len(body) and body[at : at + 1] != b'"':
+                at += 2 if body[at : at + 1] == b"\\" else 1
+        elif byte in b"[{":
+            depth += 1
+            if depth > visualizer_common.MAX_DEPTH:
+                return True
+        elif byte in b"]}":
+            depth -= 1
+        at += 1
+    return False
+
+
+def test_the_quick_look_at_a_body_agrees_with_the_rule() -> None:
+    import random
+
+    pieces = [b"[", b"]", b"{", b"}", b'"', b"\\", b"a", b":", b",", b" ", b'\\"', b"[" * 39, b"]" * 7]
+    found = {True: 0, False: 0}
+    for seed in range(3000):
+        rng = random.Random(seed)
+        body = b"".join(rng.choice(pieces) for _ in range(rng.randrange(0, 120)))
+        deep = _deep_by_hand(body)
+        found[deep] += 1
+        assert visualizer_common.too_deep(body) is deep, body
+    assert min(found.values()) > 100  # both answers were really tried
+
+
 def test_looking_through_a_large_body_takes_no_time() -> None:
     import time
 
+    visualizer_common.too_deep(b"[]" * 50)  # numpy is imported on first use
     started = time.perf_counter()
     for body in (
         b'"' + b"\\" * registry.BODY_IMPORT,
         b'"a' * (registry.BODY_IMPORT // 2),
         b"{}" * (registry.BODY_IMPORT // 2),
+        b"[" * registry.BODY_IMPORT,
     ):
         visualizer_common.too_deep(body)
-    assert time.perf_counter() - started < 5
+    # Python going through it byte by byte took seconds here, on the event loop; this takes well under one on a busy machine.
+    assert time.perf_counter() - started < 2.5
 
 
 def test_a_picture_gets_through_the_guard_and_a_large_one_does_not() -> None:

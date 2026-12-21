@@ -71,8 +71,11 @@ OFF_SERVER = "The Visualizer is turned off on this server."
 OFF_PERSON = "You turned the Visualizer off. You can turn it on again in your settings."
 MAX_DEPTH = 40  # of objects and lists in a body; a real document has about ten
 
-# One pass over the bytes: strings are taken whole (a broken one to its end), so brackets inside them don't count
-_BRACKETS = re.compile(rb'"(?:[^"\\]++|\\.)*+"?|[\[{]|[\]}]', re.DOTALL)
+# Strings are taken out whole (a broken one to its end), so brackets inside them don't count
+_STRINGS = re.compile(
+    rb'"(?:[^"\\]++|\\.)*+"?', re.DOTALL
+)  # an unclosed string runs to the end, as for the parser
+_NOT_BRACKETS = bytes(code for code in range(256) if code not in b"[]{}")
 _LIMIT = "_visualizer_body_limit"
 
 
@@ -90,17 +93,18 @@ def body_limit[F: Callable[..., Any]](size: int) -> Callable[[F], F]:
 
 
 def too_deep(body: bytes) -> bool:
-    """Whether JSON goes deeper than :data:`MAX_DEPTH`: Python's parser would run out of stack on it."""
-    depth = 0
-    for match in _BRACKETS.finditer(body):
-        first = match.group()[:1]
-        if first in b"[{":
-            depth += 1
-            if depth > MAX_DEPTH:
-                return True
-        elif first in b"]}":
-            depth -= 1
-    return False
+    """Whether JSON goes deeper than :data:`MAX_DEPTH`: Python's parser would run out of stack on it.
+
+    It runs on the event loop for every body, so no step goes through Python byte by byte (a loop over 3 MB of ``{}``
+    took seconds): strings go in one ``re.sub``, everything but brackets in one ``translate``, the depth is a sum."""
+    import numpy as np
+
+    brackets = _STRINGS.sub(b"", body).translate(None, _NOT_BRACKETS)
+    if len(brackets) <= MAX_DEPTH:
+        return False
+    codes = np.frombuffer(brackets, dtype=np.uint8)
+    steps = np.where((codes == 0x5B) | (codes == 0x7B), 1, -1).astype(np.int32)
+    return bool(np.cumsum(steps).max() > MAX_DEPTH)
 
 
 class _GuardedRoute(APIRoute):
