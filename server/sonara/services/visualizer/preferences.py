@@ -15,7 +15,7 @@ second, ``reduced`` also softens beats, ``full`` is only followed on a device wh
 
 ``privacy``: whether other screens (``displays``) and pages for streaming software (``overlays``) may follow this person's
 players, whether programs with a key get the raw waveform (``waveform_to_apps``, off) and whether the presets they use are
-counted for them (``usage``, off).
+counted for them (``usage``, off; switching it off again deletes the numbers).
 
 Stored values are validated again when they're read; what no longer validates falls back to its default.
 """
@@ -26,6 +26,7 @@ import uuid
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import update as update_rows
 from sqlalchemy.orm import Session
 
 from sonara.core.errors import ValidationFailed
@@ -48,7 +49,8 @@ class _Part(BaseModel):
 
 
 class Palette(_Part):
-    """Where colors come from. ``locked``: neither a preset nor a rule changes them. ``colors``: with ``custom``."""
+    """Where colors come from. ``locked``: neither a preset nor a rule changes them. ``colors``: with ``custom``.
+    ``look``: all colors as shades of one, or with the strongest contrast, whatever the source (for people who need it)."""
 
     source: Literal["preset", "artwork", "playlist", "theme", "custom", "genre", "time", "procedural"] = (
         "preset"
@@ -56,6 +58,7 @@ class Palette(_Part):
     colors: list[Hex] = Field(default_factory=list, max_length=6)
     behavior: Literal["fixed", "rotate", "beat"] = "fixed"
     locked: bool = False
+    look: Literal["normal", "monochrome", "high_contrast"] = "normal"
 
 
 class Lyrics(_Part):
@@ -189,9 +192,21 @@ def changed_fields(before: VisualizerPreferences, after: VisualizerPreferences) 
     return [name for name in new if old[name] != new[name]]
 
 
+def _rotation_column(db: Session, user: User, chosen: uuid.UUID | None) -> None:
+    """``visualizer_collections.is_rotation_default`` says the same as the setting, for the person's own collections."""
+    from sonara.models import VisualizerCollection as Row
+
+    db.execute(update_rows(Row).where(Row.user_id == user.id, Row.is_rotation_default, Row.id != chosen)
+               .values(is_rotation_default=False, updated_at=Row.updated_at))  # fmt: skip
+    if chosen is not None:
+        db.execute(update_rows(Row).where(Row.user_id == user.id, Row.id == chosen)
+                   .values(is_rotation_default=True, updated_at=Row.updated_at))  # fmt: skip
+
+
 def update(db: Session, user: User, changes: dict[str, Any]) -> VisualizerPreferences:
     """Change some settings and store them (:func:`merged`). ``start_preset`` and ``rotation_collection`` have to be
-    something this person can use, and ``disabled_categories`` categories the engine has. Tells their other devices."""
+    something this person can use, and ``disabled_categories`` categories the engine has. Switching ``privacy.usage`` off
+    deletes what was counted. Tells their other devices."""
     from sonara.services.visualizer import catalog, events, live, presets
 
     before = get(db, user)
@@ -211,6 +226,12 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> VisualizerPrefer
         db.flush()
     row.preferences = {**(row.preferences or {}), KEY: result.model_dump(mode="json")}
     db.flush()
+    if result.rotation_collection != before.rotation_collection:
+        _rotation_column(db, user, result.rotation_collection)
+    if before.privacy.usage and not result.privacy.usage:
+        from sonara.services.visualizer import usage
+
+        usage.forget(db, user)
     names = changed_fields(before, result)
     if {"enabled", "privacy"} & set(names):
         live.recheck(db, user.id)  # who follows their players

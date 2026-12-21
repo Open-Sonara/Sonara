@@ -41,6 +41,7 @@ from sonara.services.visualizer import (
     presets,
     refs,
     registry,
+    templates,
 )
 from sonara.services.visualizer.preferences import Hex, _Part, problems
 from sonara.services.visualizer.templates import Package
@@ -427,6 +428,11 @@ def install_template(db: Session, user: User, content: dict[str, Any], package: 
     check_template(content)
     row = create(db, user, name=package.name, options=content["options"])
     return {"overlay_id": str(row.id), "name": row.name}
+
+
+# Every installation makes an overlay of its own (people change theirs, and its address is in their streaming software), so
+# there is nothing to list or take away later: an overlay is deleted on its own page.
+templates.register("visualizer_overlay", check=check_template, install=install_template)
 
 
 @capabilities.provides("overlays")

@@ -4,7 +4,7 @@
   follow the music. They're put back from it at the end, also by the next start when a server stopped in the middle.
 
 Revision ID: 0119
-Revises: 0115
+Revises: 0116
 Create Date: 2027-01-09 00:00:00.000000+00:00
 """
 
@@ -17,7 +17,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0119"
-down_revision: str | None = "0115"
+down_revision: str | None = "0116"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

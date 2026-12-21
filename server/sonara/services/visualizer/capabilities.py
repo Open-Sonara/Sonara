@@ -44,7 +44,10 @@ def provides(part: str) -> Callable[[Provider], Provider]:
 
 def of(db: Session, user: User) -> dict[str, Any]:
     """Everything a page needs to know before it shows anything."""
+    from sonara.services.visualizer import theming
+
     registry.load()
+    look = theming.of(db, user)
     server, cat = config.settings(db), catalog.catalog()
     can_edit = user.has_permission(registry.USE)
     return {
@@ -58,4 +61,6 @@ def of(db: Session, user: User) -> dict[str, Any]:
                        for key, c in cat.categories.items()],
         "limits": {"max_hz": server.max_hz, "max_presets": server.max_presets, "max_images": server.max_images,
                    "document": dict(cat.limits)},
+        "theme": {"theme": look.theme, "preset": look.preset, "suggested": look.suggested, "palette": look.palette,
+                  "transition": look.transition},
     }  # fmt: skip

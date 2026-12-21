@@ -82,6 +82,8 @@ describe("explorer logic", () => {
     expect(restoreType({ kind: "blends", type: "duo" })).toBe("blend");
     expect(restoreType({ kind: "dashboards" })).toBe("insights_dashboard");
     expect(restoreType({ kind: "reports", type: "personal" })).toBe("insights_report");
+    expect(restoreType({ kind: "visualizer_presets", type: "particles" })).toBe("visualizer_preset");
+    expect(restoreType({ kind: "visualizer_collections" })).toBe("visualizer_collection");
     expect(restoreType({ kind: "profiles", type: "quality_profile" })).toBe("quality_profile");
     expect(restoreType({ kind: "profiles", type: "monitoring_profile" })).toBeNull();
     expect(restoreType({ kind: "media", type: "audio" })).toBe("audio_file");

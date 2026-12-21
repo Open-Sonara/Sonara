@@ -131,6 +131,16 @@ SPECS: dict[str, Spec] = {
     "insights_report": Spec(
         "insights_report", "insights_reports", "insights_report", "personal", owner_column="user_id"
     ),
+    "visualizer_preset": Spec(
+        "visualizer_preset", "visualizer_presets", "visualizer_preset", "personal", owner_column="user_id"
+    ),
+    "visualizer_collection": Spec(
+        "visualizer_collection",
+        "visualizer_collections",
+        "visualizer_collection",
+        "personal",
+        owner_column="user_id",
+    ),
     "settings": Spec("settings", "", "settings", "config"),
     "audio_file": Spec("audio_file", "audio_files", "audio_file", "media", "relative_path"),
 }
@@ -649,6 +659,12 @@ def apply_entity(db: Session, stage: Connection, spec: Spec, plan: Plan, action:
         return insights_vault.apply(
             db, live, snap, exists_here=plan.status == "exists", action=action, restore_id=restore_id
         )
+    if spec.type in ("visualizer_preset", "visualizer_collection"):  # Phase 44: checked again like any file
+        from sonara.services.visualizer import vault as visualizer_vault
+
+        return visualizer_vault.apply(
+            db, live, snap, exists_here=plan.status == "exists", action=action, restore_id=restore_id
+        )
     with_dependencies(db, stage, live, spec, snap, None)
     target_id = plan.id
     result: dict[str, Any] = {}
@@ -770,6 +786,10 @@ def undo_snapshot(db: Session, spec: Spec, snapshot_row: Any) -> dict[str, Any]:
         from sonara.services.insights import vault as insights_vault
 
         return insights_vault.undo(db, snapshot_row)
+    if spec.type in ("visualizer_preset", "visualizer_collection"):
+        from sonara.services.visualizer import vault as visualizer_vault
+
+        return visualizer_vault.undo(db, snapshot_row)
     snap = rowgraph.load(snapshot_row)
     entity_id = str(snapshot_row.entity_id)
     _delete_root(db, spec, entity_id)

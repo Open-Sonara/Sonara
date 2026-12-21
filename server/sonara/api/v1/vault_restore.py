@@ -47,7 +47,7 @@ def point_contents(
     point_id: uuid.UUID,
     db: DB,
     user: VaultUser,
-    kind: str | None = Query(default=None, max_length=16),
+    kind: str | None = Query(default=None, max_length=32),
     section: str | None = Query(default=None, max_length=16),
     q: str | None = Query(default=None, max_length=200),
     owner_id: uuid.UUID | None = None,
@@ -67,7 +67,7 @@ def point_contents(
 
 @router.get("/recovery-points/{point_id}/contents/{kind}/{entity_id}")
 def point_entity(point_id: uuid.UUID, kind: str, entity_id: str, db: DB, user: VaultUser) -> dict[str, Any]:
-    if len(kind) > 16 or len(entity_id) > 200:
+    if len(kind) > 32 or len(entity_id) > 200:
         raise BadRequest("Invalid entity.")
     return obj(restore_explorer.detail(db, user, point_id, kind, entity_id))
 
@@ -84,7 +84,7 @@ def changes_between(
     user: VaultUser,
     since: datetime = Query(alias="from"),
     until: datetime = Query(alias="to"),
-    kind: str | None = Query(default=None, max_length=16),
+    kind: str | None = Query(default=None, max_length=32),
     change: str | None = Query(default=None, max_length=16),
     cursor: Cursor = None,
     limit: Limit = DEFAULT,

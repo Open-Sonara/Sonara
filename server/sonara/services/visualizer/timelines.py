@@ -617,4 +617,11 @@ def remove_package(db: Session, user: User, package_id: str) -> int:
     return len(ids)
 
 
-templates.register("visualizer_timeline", check=check_package, install=install_package)
+def _listed(db: Session, user: User) -> list[templates.Installed]:
+    # ``changed`` stays false: a timeline the person changed is theirs and no longer the package's (``detached``).
+    return [templates.Installed(row.ref, row.ref_version, "visualizer_timeline", row.name, {"timeline_id": str(row.id)})
+            for row in installed(db, user) if row.ref]  # fmt: skip
+
+
+templates.register("visualizer_timeline", check=check_package, install=install_package, facts=facts, installed=_listed,
+                   remove=remove_package)  # fmt: skip

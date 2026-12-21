@@ -1011,7 +1011,7 @@ def requirements(document: Mapping[str, Any], catalog: Catalog | None = None) ->
         "backends": backends,
         "cost": round(sum(k.cost for k in drawn), 1),
         "code": next(code_of(document), None) is not None,
-        "images": len(asset_ids(document)),
+        "images": len(_pictures(document)),
         "sources": sorted(sources),
         "groups": sorted({k.group for k in kinds if k.group}),
     }
@@ -1048,16 +1048,20 @@ def _asset(spec: Spec, value: Any) -> str | None:
     return value.removeprefix("asset:") if found else None
 
 
+def _pictures(document: Mapping[str, Any]) -> set[str]:
+    """What it calls the pictures it uses, also those inside a file."""
+    named = (
+        _asset(specs[key], value) for _, specs, values in _params(document) for key, value in values.items()
+    )
+    return {name for name in named if name}
+
+
 def asset_ids(document: Mapping[str, Any]) -> set[uuid.UUID]:
     """The pictures (``visualizer_images``) a checked document uses. Of a file with pictures inside: none."""
     found = set()
-    for _, specs, values in _params(document):
-        for key, value in values.items():
-            ident = _asset(specs[key], value)
-            try:
-                found |= {uuid.UUID(ident)} if ident else set()
-            except ValueError:
-                continue
+    for name in _pictures(document):
+        with suppress(ValueError):
+            found.add(uuid.UUID(name))
     return found
 
 

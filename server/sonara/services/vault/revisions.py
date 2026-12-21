@@ -52,7 +52,7 @@ __all__ = ["Kind", "RestoreRequest", "capture", "checkpoint", "clean", "compare"
            "list_revisions", "quiet", "register", "restore", "scope_clause", "trim"]  # fmt: skip
 
 # Entity types owned by one person: their revisions go when the owner's account goes.
-PERSONAL = ("playlist", "smart_playlist", "playlist_folder")
+PERSONAL = ("playlist", "smart_playlist", "playlist_folder", "visualizer_preset", "visualizer_collection")
 SCOPED = ("flow_workflow", "collection_profile", "quality_profile")  # personal unless ``scope`` is "system"
 MODES = ("replace", "entries", "duplicate")
 
@@ -110,6 +110,7 @@ def _ensure_kinds() -> None:
         return
     # the serializers register themselves on import
     from sonara.services.vault import revisions_config, revisions_flow, revisions_playlists  # noqa: F401
+    from sonara.services.visualizer import vault as visualizer_vault  # noqa: F401
 
     _loaded = True
 

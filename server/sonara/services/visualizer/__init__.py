@@ -8,4 +8,8 @@ documents they are made from, checks them, and tells a person's screens about ea
 * ``documents``, ``overrides``: checking a preset document, and somebody's changes to one.
 * ``refs``, ``presets``: how a preset is named, and reading and changing presets.
 * ``events``, ``tick``, ``merges``, ``templates``, ``accounts``: what other parts of Sonara connect to.
+* ``portable``, ``changes``, ``images``: files of presets and copies, what an update or a person changed, pictures.
+* ``collections``, ``collection_files``, ``rules``, ``picking``, ``theming``: presets taking turns, rules, and what
+  shows now and why.
+* ``packages``, ``usage``, ``vault``: what was installed from templates, numbers of use, recycle bin and restores.
 """

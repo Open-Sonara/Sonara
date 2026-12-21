@@ -107,12 +107,14 @@ def test_a_persons_settings(world: World, monkeypatch: pytest.MonkeyPatch) -> No
     assert before["keep_choice"] == "song" and before["safety"]["flashing"] == "standard"
     with v.recorded_events(monkeypatch) as seen:
         after = _ok(world.ana.patch(f"{API}/settings", json={
-            "safety": {"flashing": "reduced"}, "palette": {"source": "custom", "colors": ["#FFAA00", "#001122"]},
+            "safety": {"flashing": "reduced"},
+            "palette": {"source": "custom", "colors": ["#FFAA00", "#001122"], "look": "high_contrast"},
             "start_preset": catalog.default_ref(),
         }))["settings"]  # fmt: skip
     assert after["safety"] == {**before["safety"], "flashing": "reduced"}
     assert (
         after["palette"]["colors"] == ["#ffaa00", "#001122"]
+        and (before["palette"]["look"], after["palette"]["look"]) == ("normal", "high_contrast")
         and after["start_preset"] == catalog.default_ref()
     )
     (told,) = seen.of("visualizer.settings.updated")
@@ -134,7 +136,8 @@ def test_a_persons_settings(world: World, monkeypatch: pytest.MonkeyPatch) -> No
 
 @pytest.mark.parametrize("body", [
     {"nothing": 1}, {"safety": {"flashing": "wild"}}, {"safety": {"other": 1}}, {"safety": "no"},
-    {"palette": {"colors": ["red"]}}, {"palette": {"colors": ["#ffffff"] * 20}}, {"start_preset": "aurora"},
+    {"palette": {"colors": ["red"]}}, {"palette": {"colors": ["#ffffff"] * 20}}, {"palette": {"look": "sepia"}},
+    {"start_preset": "aurora"},
     {"start_preset": "builtin:nope"}, {"start_preset": f"preset:{uuid.uuid4()}"}, {"disabled_categories": ["nope"]},
     {"rotation_collection": str(uuid.uuid4())}, {"lyrics": {"size": 1e9}}, {"enabled": "maybe"},
 ])  # fmt: skip

@@ -293,13 +293,15 @@ def test_who_asks_while_the_modules_load_waits_for_all_of_them(monkeypatch: pyte
 
 def test_what_no_longer_validates_falls_back_alone() -> None:
     stored = {
-        "palette": {"source": "smell", "locked": True},
+        "palette": {"source": "smell", "locked": True, "look": "sepia"},
         "keep_choice": "always",
         "safety": "no",
         "old": 1,
     }
     found = preferences.tolerant(preferences.VisualizerPreferences, stored)
-    assert found.palette.source == "preset" and found.palette.locked is True
+    assert (
+        found.palette.source == "preset" and found.palette.locked is True and found.palette.look == "normal"
+    )
     assert found.keep_choice == "always" and found.safety == preferences.Safety()
     assert preferences.tolerant(preferences.VisualizerPreferences, "x") == preferences.VisualizerPreferences()
 

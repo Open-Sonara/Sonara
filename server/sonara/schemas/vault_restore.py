@@ -44,7 +44,7 @@ class RestoreStartIn(Schema):
 class PointCompareIn(Schema):
     from_point_id: uuid.UUID
     to_point_id: uuid.UUID
-    kind: str | None = Field(default=None, max_length=16)
+    kind: str | None = Field(default=None, max_length=32)
     change: Literal["added", "removed", "modified"] | None = None
     cursor: str | None = Field(default=None, max_length=500)
     limit: int = Field(default=50, ge=1, le=200)

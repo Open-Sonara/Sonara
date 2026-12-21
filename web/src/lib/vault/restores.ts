@@ -288,6 +288,8 @@ export const TYPE_LABELS: Record<string, string> = {
   blend: "Blend",
   insights_dashboard: "Dashboard",
   insights_report: "Report",
+  visualizer_preset: "Visualizer preset",
+  visualizer_collection: "Visualizer collection",
   settings: "Settings",
   audio_file: "Audio file",
   music_video: "Music video",

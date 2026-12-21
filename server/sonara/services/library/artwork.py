@@ -110,10 +110,10 @@ def is_fallback(db: Session, artwork_id: uuid.UUID | None) -> bool:
     return db.scalar(select(Artwork.source).where(Artwork.id == artwork_id)) in FALLBACK_SOURCES
 
 
-def open_image(data: bytes) -> tuple[Image.Image, str, str]:
+def open_image(data: bytes, *, smallest: int = 16) -> tuple[Image.Image, str, str]:
     """Decode and check an uploaded image: ``(image, mime, ext)``. Raises InvalidImage when it is empty, larger than
     :data:`MAX_IMAGE_BYTES`, unreadable, over :data:`MAX_PIXELS` (decompression bombs), not JPEG, PNG, WebP or GIF,
-    or smaller than 16 px."""
+    or smaller than ``smallest`` px (16: anything less isn't a cover)."""
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise InvalidImage("image is empty or too large")
     try:
@@ -130,7 +130,7 @@ def open_image(data: bytes) -> tuple[Image.Image, str, str]:
     if fmt is None:
         raise InvalidImage(f"unsupported image format {image.format}")
     width, height = image.size
-    if width < 16 or height < 16:
+    if width < smallest or height < smallest:
         raise InvalidImage("image is too small")
     return image, fmt[0], fmt[1]
 
