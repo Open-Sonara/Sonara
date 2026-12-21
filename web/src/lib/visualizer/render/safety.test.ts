@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fakeCanvases, StageBench } from "./testing";
 import { cellsOf, cleanSafety, DEFAULT_SAFETY, FLASH, FlashLimiter, GRID_H, GRID_W, redSignal, seenByOthers, type FlashingChoice } from "./safety";
 
 const CELLS = GRID_W * GRID_H;
@@ -184,4 +185,45 @@ it("settings from outside: anything unclear is the safe choice", () => {
   expect(cleanSafety(null)).toEqual(DEFAULT_SAFETY);
   expect(cleanSafety({ flashing: "yes", brightness: 0, contrast: NaN, intensity: 9, speed: "2" })).toEqual({ ...DEFAULT_SAFETY, brightness: 0.1 });
   expect(cleanSafety({ flashing: "full" }).flashing).toBe("full");
+});
+
+describe("the limiter on a stage", () => {
+  const preset = { format: "sonara.visualizer.preset", version: 1, meta: { name: "P" }, scene: { layers: [{ id: "g", type: "gradient" }] } };
+  /** Draws in one frame of a stage. */
+  async function drawsWith(options: { shared?: boolean; transparent?: boolean; record?: boolean }, flashing: FlashingChoice = "full"): Promise<number> {
+    const canvases = fakeCanvases();
+    const live = { readyState: "live" };
+    const original = HTMLCanvasElement.prototype.captureStream;
+    HTMLCanvasElement.prototype.captureStream = function () {
+      return { getVideoTracks: () => [live] } as unknown as MediaStream;
+    };
+    try {
+      const bench = new StageBench({ backend: "webgl2", safety: { ...DEFAULT_SAFETY, flashing }, shared: options.shared, transparent: options.transparent });
+      await bench.stage.show(preset);
+      if (options.record) expect(bench.stage.stream()).not.toBeNull();
+      bench.frames(5);
+      const before = canvases.gl[0].draws;
+      bench.frames(10);
+      const draws = (canvases.gl[0].draws - before) / 10;
+      // A recording that ended: the person's own choice counts again.
+      if (options.record && flashing === "full") {
+        live.readyState = "ended";
+        const during = canvases.gl[0].draws;
+        bench.frames(10);
+        expect((canvases.gl[0].draws - during) / 10).toBeLessThan(draws);
+      }
+      bench.stage.dispose();
+      return draws;
+    } finally {
+      HTMLCanvasElement.prototype.captureStream = original;
+      canvases.restore();
+    }
+  }
+
+  it("works for displays, overlays and recordings even when the person switched it off for their own screen", async () => {
+    // On the person's own screen "full" saves the limiter's passes (measuring, counting, deciding, widening, a copy).
+    expect(await drawsWith({})).toBeLessThanOrEqual((await drawsWith({}, "standard")) - 4);
+    // What others see draws them all the same.
+    for (const options of [{ shared: true }, { transparent: true }, { record: true }]) expect(await drawsWith(options), JSON.stringify(options)).toBe(await drawsWith(options, "standard"));
+  });
 });
