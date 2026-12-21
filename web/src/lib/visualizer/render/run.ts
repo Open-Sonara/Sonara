@@ -126,6 +126,7 @@ export class SceneRun {
     this.ctx = {
       frame: createFrame(1024),
       dt: 0,
+      wall: 0,
       time: 0,
       beat: false,
       onset: false,
@@ -360,6 +361,7 @@ export class SceneRun {
     this.time += dt;
     this.palette.update(real, this.scene.palette.behavior, this.live.colors.num("shift"), this.live.colors.num("speed") * Math.min(1, scale), ctx.beat);
     ctx.dt = dt;
+    ctx.wall = real;
     ctx.time = this.time;
     ctx.camera = this.live.camera;
     for (let i = 0; i < this.layers.length; i += 1) {
@@ -412,6 +414,17 @@ export class SceneRun {
   /** Every layer that was there has failed. */
   get broken(): boolean {
     return this.layers.length > 0 && this.layers.every((l) => l.failed);
+  }
+
+  /** While nothing is drawn: does a layer show something that isn't true any more? */
+  outdated(): boolean {
+    return this.layers.some((layer) => {
+      try {
+        return this.needed(layer) && layer.instance.outdated?.() === true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   resize(size: Size): void {

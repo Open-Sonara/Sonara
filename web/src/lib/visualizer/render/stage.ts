@@ -29,11 +29,13 @@ import { LONG_FRAME_S, Watchdog } from "./watchdog";
 
 export const NO_MEDIA: StageMedia = {
   track: null,
+  next: null,
   artwork: null,
   artworkUrl: null,
   lyrics: null,
   video: null,
   fonts: { display: "sans-serif", body: "sans-serif" },
+  insets: { top: 0, right: 0, bottom: 0, left: 0 },
   image: () => Promise.resolve(null),
 };
 
@@ -812,6 +814,8 @@ export class Stage {
       this.lookTimer = null;
       if (this.disposed || this.paused) return;
       if (this.hub.playing) this.wake();
+      // Somebody moved to another place in the song, or a clock goes on.
+      else if (Math.abs((this.hub.position ?? 0) - this.view.position) > 0.05 || this.current?.outdated()) this.changed();
       else this.lookTimer = setTimeout(look, LOOK_EVERY_MS);
     };
     this.lookTimer = setTimeout(look, LOOK_EVERY_MS);
