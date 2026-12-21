@@ -1,8 +1,11 @@
 /** Compiles programs without blocking, and shares equal ones: a preset shown again starts at once. */
 import type { GlContext } from "./context";
+import { ContextLost } from "./errors";
 import { fragmentSource, parseErrors, VERTEX } from "./glsl";
 import { Program, ShaderError } from "./program";
 import type { ProgramOptions } from "./scope";
+
+export { ContextLost };
 
 interface Entry {
   key: string;
@@ -17,14 +20,6 @@ const SPARE = 24;
 const COMPLETION_STATUS_KHR = 0x91b1;
 const LONGEST_WAIT_MS = 20_000;
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-
-/** The context went away. Whoever sees this waits for the stage to start again. */
-export class ContextLost extends Error {
-  constructor() {
-    super("The graphics context was lost.");
-    this.name = "ContextLost";
-  }
-}
 
 export class ProgramCache {
   private readonly entries = new Map<string, Entry>();
