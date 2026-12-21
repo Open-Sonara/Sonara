@@ -829,7 +829,7 @@
           "key": "code",
           "label": "Code",
           "type": "code",
-          "default": "// Rings that follow the bass. u_p1: how many, u_p2: how soft.\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float rings = 0.5 + 0.5 * cos(r * mix(8.0, 60.0, u_p1) - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(rings, mix(12.0, 1.5, u_p2)) * smoothstep(1.4, 0.1, r);\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
+          "default": "// Rings that follow the bass. u_p1: how many, u_p2: how soft.\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float rings = 0.5 + 0.5 * cos(r * mix(8.0, 60.0, u_p1) - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(rings, mix(12.0, 1.5, u_p2)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
           "language": "glsl"
         },
         {
