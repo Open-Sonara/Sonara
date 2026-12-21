@@ -43,6 +43,8 @@ const randomId = () =>
  * leader over a BroadcastChannel. State goes into the Connect store; player actions are the caller's.
  */
 export class ConnectClient {
+  /** The one this tab runs: the Visualizer's live link asks it whether this tab plays for the device (Phase 44). */
+  static current: ConnectClient | null = null;
   readonly tabId = randomId();
   private channel: BroadcastChannel | null = null;
   private election: Election | null = null;
@@ -67,6 +69,7 @@ export class ConnectClient {
   }
 
   start(): void {
+    ConnectClient.current = this;
     this.store.reset();
     this.store.setDeviceId(readStoredDeviceId(this.userId));
     this.store.setLink("connecting");
