@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN, loadBuiltin } from "@/lib/visualizer/presets/index";
+import { CATALOG } from "@/lib/visualizer/scene/catalog";
+import { controlsIn } from "@/lib/visualizer/scene/controls";
 import { normalize } from "@/lib/visualizer/scene/normalize";
 import type { PresetDocument } from "@/lib/visualizer/scene/types";
 import { dress, wishesOf } from "./dress";
@@ -59,7 +61,11 @@ describe("the person's wishes on a preset", () => {
       const once = dress(preset, { trackInfo: "always", lyrics: { ...LYRICS, style: "words", size: 2.5 }, artworkMotion: false });
       checked(once);
       expect(dress(once, { trackInfo: "always", lyrics: LYRICS, artworkMotion: false })).toBe(once);
-      if (once.fallback) checked({ ...once, scene: once.fallback });
+      // A simpler scene may leave some controls without anything to move: the stage then doesn't offer them (stage.controls).
+      if (once.fallback) {
+        const offered = controlsIn(once.controls, once.fallback, CATALOG);
+        checked({ ...once, scene: once.fallback, controls: once.controls.filter((c) => offered.includes(c.id)) });
+      }
     }
   });
 

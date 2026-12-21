@@ -9,7 +9,7 @@ import { glide } from "../analysis/features";
 import { copyScalars, createFrame, shareArrays, type AnalysisFrame } from "../analysis/frame";
 import type { AnalysisHub, Subscription } from "../analysis/hub";
 import { CATALOG, transitionById } from "../scene/catalog";
-import { controlWrites } from "../scene/controls";
+import { controlsIn, controlWrites } from "../scene/controls";
 import { targetIn, withValue, type Lookup } from "../scene/live";
 import { normalize, type NormalizeError } from "../scene/normalize";
 import { resolvePalette, type PaletteInputs } from "../scene/palette";
@@ -303,6 +303,16 @@ export class Stage {
   /** The document as it is on screen, with every edit. */
   get document(): PresetDocument | null {
     return this.shown?.doc ?? null;
+  }
+  /**
+   * The ids of the preset's controls that change the picture as it is drawn now. Fewer than `document.controls` while a
+   * simpler version is drawn (no WebGL 2), none in the lightweight picture: a page offers only these, so no control is without effect.
+   */
+  get controls(): readonly string[] {
+    const doc = this.shown?.doc;
+    if (!doc || this.compositor?.backend === "lite") return [];
+    const run = this.next ?? this.current;
+    return run ? controlsIn(doc.controls, run.scene, this.lookup) : doc.controls.map((control) => control.id);
   }
   /** The canvas (or the lightweight picture's element), for a label. Changes with the backend. */
   get element(): HTMLElement | null {

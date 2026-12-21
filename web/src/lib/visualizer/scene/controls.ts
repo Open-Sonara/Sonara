@@ -31,6 +31,14 @@ export function controlValue(scene: Scene, control: Pick<Control, "type" | "targ
   return max === min ? 0 : round(Math.max(0, Math.min(1, ((found.value as number) - min) / (max - min))));
 }
 
+/**
+ * The ids of the controls that change something in this scene. All of them for the scene a preset was written for; a
+ * simpler version drawn without WebGL 2 (`fallback`) may lack the layers some controls move, and a page offers only these.
+ */
+export function controlsIn(controls: readonly Control[], scene: Scene, lookup: Lookup): string[] {
+  return controls.filter((control) => control.targets.some((target) => targetIn(scene, target.path, lookup))).map((control) => control.id);
+}
+
 /** The document with some controls set, by control id. Unknown ids and values that don't fit are left out. */
 export function applyControls(doc: PresetDocument, values: Readonly<Record<string, ParamValue>>, lookup: Lookup): PresetDocument {
   let { scene, fallback } = doc;
