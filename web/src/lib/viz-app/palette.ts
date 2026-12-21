@@ -38,8 +38,11 @@ const BEHAVIORS = ["fixed", "rotate", "beat"] as const;
 export function personPalette(settings: VizPalette | null | undefined, preset: PaletteSpec, options: PaletteOptions = {}): PaletteSpec | null {
   const source = settings ? (settings.locked ? settings.source : (options.rule ?? settings.source)) : (options.rule ?? "preset");
   const behavior = settings && BEHAVIORS.includes(settings.behavior) ? settings.behavior : "fixed";
-  const extra = options.monochrome !== undefined || options.contrast !== undefined;
-  const look = { monochrome: options.monochrome ?? preset.monochrome, contrast: options.contrast ?? preset.contrast };
+  // The person's look ("palette.look") counts like an option; an option given here (a rule, a page) goes first.
+  const monochrome = options.monochrome ?? (settings?.look === "monochrome" ? true : undefined);
+  const contrast = options.contrast ?? (settings?.look === "high_contrast" ? "high" : undefined);
+  const extra = monochrome !== undefined || contrast !== undefined;
+  const look = { monochrome: monochrome ?? preset.monochrome, contrast: contrast ?? preset.contrast };
   if (source === "preset") {
     if (behavior === "fixed" && !extra) return null;
     return { ...preset, ...look, behavior: behavior === "fixed" ? preset.behavior : behavior };
@@ -114,7 +117,8 @@ export function paletteInputs(facts: PaletteFacts): PaletteInputs {
 export function lockPalette(spec: PaletteSpec, inputs: PaletteInputs): VizPalette {
   const { colors } = resolvePalette(spec, inputs);
   const behavior = BEHAVIORS.find((b) => b === spec.behavior) ?? "fixed";
-  return { source: "custom", colors, behavior, locked: true };
+  const look = spec.monochrome ? "monochrome" : spec.contrast === "high" ? "high_contrast" : "normal";
+  return { source: "custom", colors, behavior, locked: true, look };
 }
 
 // --- from pixels --------------------------------------------------------------------------------------------------------

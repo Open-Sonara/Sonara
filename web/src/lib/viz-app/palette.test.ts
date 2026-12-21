@@ -7,7 +7,7 @@ import { colorsOf, colorsOfPixels, groundOf, lockPalette, paletteInputs, personP
 import type { VizPalette } from "./types";
 
 const PRESET: PaletteSpec = { ...DEFAULT_PALETTE, source: "artwork", behavior: "rotate", colors: ["#ffd166", "#ef476f", "#06d6a0"] };
-const settings = (over: Partial<VizPalette> = {}): VizPalette => ({ source: "preset", colors: [], behavior: "fixed", locked: false, ...over });
+const settings = (over: Partial<VizPalette> = {}): VizPalette => ({ source: "preset", colors: [], behavior: "fixed", locked: false, look: "normal", ...over });
 const rgb = (hex: string) => parseHex(hex, [0, 0, 0, 1]);
 
 describe("the person's palette", () => {
@@ -16,6 +16,13 @@ describe("the person's palette", () => {
     expect(personPalette(null, PRESET)).toBeNull();
     expect(personPalette(settings({ behavior: "beat" }), PRESET)).toMatchObject({ source: "artwork", behavior: "beat", colors: PRESET.colors });
     expect(personPalette(settings(), PRESET, { contrast: "high" })).toMatchObject({ source: "artwork", contrast: "high", behavior: "rotate" });
+  });
+
+  it("takes the person's look, unless a page asks for another", () => {
+    expect(personPalette(settings({ look: "monochrome" }), PRESET)).toMatchObject({ source: "artwork", monochrome: true });
+    expect(personPalette(settings({ look: "high_contrast" }), PRESET)).toMatchObject({ source: "artwork", contrast: "high" });
+    expect(personPalette(settings({ look: "high_contrast" }), PRESET, { contrast: "normal" })).toMatchObject({ source: "artwork", contrast: "normal" });
+    expect(personPalette(settings({ look: "monochrome", source: "genre" }), PRESET)).toMatchObject({ source: "genre", monochrome: true });
   });
 
   it("takes another source with the person's way of moving", () => {
@@ -39,7 +46,7 @@ describe("the person's palette", () => {
   it("keeps the colors on screen as the person's own", () => {
     const inputs = paletteInputs({ track: { id: "t1" }, colors: { basis: "artwork", primary: "#1f7a6d", vivid: "#59c9a5", palette: ["#1f7a6d", "#071324"] } });
     const kept = lockPalette({ ...PRESET, behavior: "rotate" }, inputs);
-    expect(kept).toEqual({ source: "custom", colors: resolvePalette(PRESET, inputs).colors, behavior: "rotate", locked: true });
+    expect(kept).toEqual({ source: "custom", colors: resolvePalette(PRESET, inputs).colors, behavior: "rotate", locked: true, look: "normal" });
     // Kept colors look as they did.
     const again = resolvePalette(personPalette(settings(kept), PRESET)!, {});
     expect(again.colors).toEqual(kept.colors);
