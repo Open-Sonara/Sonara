@@ -25,6 +25,8 @@ export type { StageMedia, StageProblem } from "./render/types";
 
 export { CATALOG } from "./scene/catalog";
 export { accessibilityFloor, type Floor } from "./scene/floor";
+export { linkMappings, linkOn, linksOf, withLink } from "./scene/links";
+export type { LayerLink } from "./scene/definitions";
 export { normalize, normalizeTimeline, type NormalizeError } from "./scene/normalize";
 export type { Backend, Note, PaletteSpec, PresetDocument, Scene, TimelineDocument } from "./scene/types";
 

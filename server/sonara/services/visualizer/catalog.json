@@ -2308,6 +2308,1385 @@
       ]
     },
     {
+      "type": "particles",
+      "label": "Particles",
+      "help": "Many small things that drift, swirl and burst",
+      "group": "particles",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 20,
+      "coverage": 0.6,
+      "params": [
+        {
+          "key": "count",
+          "label": "Most at once",
+          "type": "integer",
+          "default": 3000,
+          "min": 10,
+          "max": 32768,
+          "step": 1,
+          "help": "Fewer on weaker devices",
+          "group": "Where they come from"
+        },
+        {
+          "key": "rate",
+          "label": "Flow",
+          "type": "number",
+          "default": 0.8,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "group": "Where they come from"
+        },
+        {
+          "key": "burst",
+          "label": "Bursts",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Many at once, for a moment",
+          "flash": 0.25,
+          "group": "Where they come from"
+        },
+        {
+          "key": "sparks",
+          "label": "Sparks",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Small ones that don't last",
+          "flash": 0.15,
+          "group": "Where they come from"
+        },
+        {
+          "key": "life",
+          "label": "Lifetime",
+          "type": "number",
+          "default": 4,
+          "min": 0.2,
+          "max": 30,
+          "step": 1,
+          "animatable": true,
+          "unit": "s",
+          "group": "Where they come from"
+        },
+        {
+          "key": "life_varies",
+          "label": "Lifetime varies",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Where they come from",
+          "advanced": true
+        },
+        {
+          "key": "emitter",
+          "label": "From",
+          "type": "choice",
+          "default": "area",
+          "choices": [
+            {
+              "value": "point",
+              "label": "A point"
+            },
+            {
+              "value": "line",
+              "label": "A line"
+            },
+            {
+              "value": "ring",
+              "label": "A ring"
+            },
+            {
+              "value": "area",
+              "label": "An area"
+            },
+            {
+              "value": "cover",
+              "label": "The cover"
+            },
+            {
+              "value": "edge",
+              "label": "The edge"
+            }
+          ],
+          "group": "Where they come from"
+        },
+        {
+          "key": "side",
+          "label": "Which edge",
+          "type": "choice",
+          "default": "top",
+          "choices": [
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "around",
+              "label": "All around"
+            }
+          ],
+          "group": "Where they come from",
+          "show_if": {
+            "key": "emitter",
+            "values": [
+              "edge"
+            ]
+          }
+        },
+        {
+          "key": "x",
+          "label": "Sideways",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Where they come from"
+        },
+        {
+          "key": "y",
+          "label": "Up and down",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Where they come from"
+        },
+        {
+          "key": "extent",
+          "label": "Width",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Where they come from"
+        },
+        {
+          "key": "angle",
+          "label": "Angle of the line",
+          "type": "number",
+          "default": 0,
+          "min": -180,
+          "max": 180,
+          "step": 1,
+          "animatable": true,
+          "unit": "°",
+          "group": "Where they come from",
+          "show_if": {
+            "key": "emitter",
+            "values": [
+              "line"
+            ]
+          }
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "type": "number",
+          "default": 0.15,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "How they move"
+        },
+        {
+          "key": "direction",
+          "label": "Direction",
+          "type": "number",
+          "default": 0,
+          "min": -180,
+          "max": 180,
+          "step": 1,
+          "animatable": true,
+          "unit": "°",
+          "help": "0 is up",
+          "group": "How they move"
+        },
+        {
+          "key": "spread",
+          "label": "Spread",
+          "type": "number",
+          "default": 360,
+          "min": 0,
+          "max": 360,
+          "step": 1,
+          "animatable": true,
+          "unit": "°",
+          "group": "How they move"
+        },
+        {
+          "key": "outward",
+          "label": "Away from where they start",
+          "type": "boolean",
+          "default": false,
+          "group": "How they move"
+        },
+        {
+          "key": "gravity",
+          "label": "Gravity",
+          "type": "number",
+          "default": 0,
+          "min": -2,
+          "max": 2,
+          "step": 0.1,
+          "animatable": true,
+          "group": "How they move"
+        },
+        {
+          "key": "wind",
+          "label": "Wind",
+          "type": "number",
+          "default": 0,
+          "min": -2,
+          "max": 2,
+          "step": 0.1,
+          "animatable": true,
+          "group": "How they move"
+        },
+        {
+          "key": "drag",
+          "label": "Air",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 5,
+          "step": 0.1,
+          "animatable": true,
+          "help": "How closely they follow the air",
+          "group": "How they move"
+        },
+        {
+          "key": "turbulence",
+          "label": "Turbulence",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "How they move"
+        },
+        {
+          "key": "eddies",
+          "label": "Size of the eddies",
+          "type": "number",
+          "default": 0.8,
+          "min": 0.1,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "group": "How they move",
+          "advanced": true
+        },
+        {
+          "key": "edges",
+          "label": "At the edges",
+          "type": "choice",
+          "default": "leave",
+          "choices": [
+            {
+              "value": "leave",
+              "label": "They fly out"
+            },
+            {
+              "value": "bounce",
+              "label": "They bounce"
+            },
+            {
+              "value": "wrap",
+              "label": "They come back"
+            }
+          ],
+          "group": "How they move"
+        },
+        {
+          "key": "pointer",
+          "label": "The pointer pushes them",
+          "type": "boolean",
+          "default": false,
+          "group": "How they move"
+        },
+        {
+          "key": "attract",
+          "label": "Pull",
+          "type": "number",
+          "default": 0,
+          "min": -2,
+          "max": 2,
+          "step": 0.1,
+          "animatable": true,
+          "help": "To the center; below 0 away",
+          "group": "Center"
+        },
+        {
+          "key": "swirl",
+          "label": "Swirl",
+          "type": "number",
+          "default": 0,
+          "min": -2,
+          "max": 2,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Center"
+        },
+        {
+          "key": "cx",
+          "label": "Center sideways",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Center"
+        },
+        {
+          "key": "cy",
+          "label": "Center up and down",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Center"
+        },
+        {
+          "key": "obstacle",
+          "label": "Circle in the way",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1.5,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Its size; 0 is none",
+          "group": "Center"
+        },
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "choice",
+          "default": "dot",
+          "choices": [
+            {
+              "value": "dot",
+              "label": "Soft dot"
+            },
+            {
+              "value": "ring",
+              "label": "Ring"
+            },
+            {
+              "value": "spark",
+              "label": "Spark"
+            },
+            {
+              "value": "petal",
+              "label": "Petal"
+            },
+            {
+              "value": "snow",
+              "label": "Snowflake"
+            },
+            {
+              "value": "star",
+              "label": "Star"
+            },
+            {
+              "value": "image",
+              "label": "Image"
+            },
+            {
+              "value": "cover",
+              "label": "Pieces of the cover"
+            }
+          ],
+          "group": "How they look"
+        },
+        {
+          "key": "image",
+          "label": "Image",
+          "type": "image",
+          "default": "",
+          "group": "How they look",
+          "show_if": {
+            "key": "shape",
+            "values": [
+              "image"
+            ]
+          }
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.8,
+          "min": 0.05,
+          "max": 10,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "%",
+          "flash": 0.3,
+          "group": "How they look"
+        },
+        {
+          "key": "variety",
+          "label": "Size varies",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "How they look"
+        },
+        {
+          "key": "size_end",
+          "label": "Size at the end",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 3,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×",
+          "group": "How they look"
+        },
+        {
+          "key": "streak",
+          "label": "Streaks",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Longer the faster they go",
+          "group": "How they look"
+        },
+        {
+          "key": "trails",
+          "label": "Trails",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Light left behind (WebGL)",
+          "flash": 0.2,
+          "group": "How they look"
+        },
+        {
+          "key": "tumble",
+          "label": "Tumbling",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "How they look"
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ],
+          "group": "How they look"
+        },
+        {
+          "key": "color_by",
+          "label": "Colors run",
+          "type": "choice",
+          "default": "life",
+          "choices": [
+            {
+              "value": "life",
+              "label": "Over their life"
+            },
+            {
+              "value": "each",
+              "label": "Each its own"
+            },
+            {
+              "value": "cover",
+              "label": "From the cover"
+            }
+          ],
+          "group": "How they look"
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.5,
+          "group": "How they look"
+        },
+        {
+          "key": "glow",
+          "label": "Glow",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15,
+          "group": "How they look"
+        },
+        {
+          "key": "mix",
+          "label": "Together",
+          "type": "choice",
+          "default": "light",
+          "choices": [
+            {
+              "value": "light",
+              "label": "Add up as light"
+            },
+            {
+              "value": "paint",
+              "label": "Cover each other"
+            }
+          ],
+          "group": "How they look"
+        }
+      ],
+      "links": [
+        {
+          "id": "bass_size",
+          "label": "Bass → size",
+          "mappings": [
+            {
+              "source": "bass",
+              "param": "size",
+              "mode": "multiply",
+              "min": 1,
+              "max": 1.7,
+              "attack": 90,
+              "release": 450
+            }
+          ]
+        },
+        {
+          "id": "mid_direction",
+          "label": "Middle → direction",
+          "mappings": [
+            {
+              "source": "mid",
+              "param": "direction",
+              "mode": "add",
+              "min": 0,
+              "max": 50,
+              "attack": 400,
+              "release": 1500
+            }
+          ]
+        },
+        {
+          "id": "treble_sparks",
+          "label": "Treble → small sparks",
+          "mappings": [
+            {
+              "source": "treble",
+              "param": "sparks",
+              "min": 0,
+              "max": 0.6,
+              "attack": 60,
+              "release": 250
+            }
+          ]
+        },
+        {
+          "id": "beat_burst",
+          "label": "Beat → burst",
+          "mappings": [
+            {
+              "source": "beat",
+              "param": "burst",
+              "min": 0,
+              "max": 0.5,
+              "attack": 0,
+              "release": 160
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "shapes",
+      "label": "Shapes",
+      "help": "Polygons, stars, rings, arcs and lines, alone or repeated",
+      "group": "geometry",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 4,
+      "coverage": 0.3,
+      "params": [
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "choice",
+          "default": "polygon",
+          "choices": [
+            {
+              "value": "circle",
+              "label": "Circle"
+            },
+            {
+              "value": "polygon",
+              "label": "Polygon"
+            },
+            {
+              "value": "star",
+              "label": "Star"
+            },
+            {
+              "value": "flower",
+              "label": "Flower"
+            },
+            {
+              "value": "arc",
+              "label": "Arc"
+            },
+            {
+              "value": "line",
+              "label": "Line"
+            }
+          ],
+          "group": "Shape"
+        },
+        {
+          "key": "sides",
+          "label": "Corners",
+          "type": "integer",
+          "default": 6,
+          "min": 3,
+          "max": 12,
+          "step": 1,
+          "help": "Points of a star, petals of a flower",
+          "group": "Shape",
+          "show_if": {
+            "key": "shape",
+            "values": [
+              "polygon",
+              "star",
+              "flower"
+            ]
+          }
+        },
+        {
+          "key": "inner",
+          "label": "Depth",
+          "type": "number",
+          "default": 0.5,
+          "min": 0.1,
+          "max": 0.95,
+          "step": 0.01,
+          "animatable": true,
+          "help": "How far in a star or flower reaches",
+          "group": "Shape",
+          "show_if": {
+            "key": "shape",
+            "values": [
+              "star",
+              "flower"
+            ]
+          }
+        },
+        {
+          "key": "sweep",
+          "label": "Length of the arc",
+          "type": "number",
+          "default": 270,
+          "min": 10,
+          "max": 360,
+          "step": 1,
+          "animatable": true,
+          "unit": "°",
+          "group": "Shape",
+          "show_if": {
+            "key": "shape",
+            "values": [
+              "arc"
+            ]
+          }
+        },
+        {
+          "key": "morph_to",
+          "label": "Changes into",
+          "type": "choice",
+          "default": "none",
+          "choices": [
+            {
+              "value": "none",
+              "label": "Nothing"
+            },
+            {
+              "value": "circle",
+              "label": "Circle"
+            },
+            {
+              "value": "polygon",
+              "label": "Polygon"
+            },
+            {
+              "value": "star",
+              "label": "Star"
+            },
+            {
+              "value": "flower",
+              "label": "Flower"
+            }
+          ],
+          "help": "Between closed shapes",
+          "group": "Shape"
+        },
+        {
+          "key": "morph",
+          "label": "How far",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "morph_to",
+            "values": [
+              "circle",
+              "polygon",
+              "star",
+              "flower"
+            ]
+          }
+        },
+        {
+          "key": "jitter",
+          "label": "Moves with the sound",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "The outline follows the waveform",
+          "group": "Shape"
+        },
+        {
+          "key": "repeat",
+          "label": "Copies",
+          "type": "choice",
+          "default": "one",
+          "choices": [
+            {
+              "value": "one",
+              "label": "Just one"
+            },
+            {
+              "value": "circle",
+              "label": "In a circle"
+            },
+            {
+              "value": "grid",
+              "label": "In a grid"
+            },
+            {
+              "value": "rings",
+              "label": "One inside the other"
+            },
+            {
+              "value": "ripples",
+              "label": "Ripples"
+            }
+          ],
+          "group": "Copies"
+        },
+        {
+          "key": "copies",
+          "label": "How many",
+          "type": "integer",
+          "default": 8,
+          "min": 1,
+          "max": 48,
+          "step": 1,
+          "help": "Columns of a grid",
+          "group": "Copies",
+          "show_if": {
+            "key": "repeat",
+            "values": [
+              "circle",
+              "grid",
+              "rings"
+            ]
+          }
+        },
+        {
+          "key": "radius",
+          "label": "Reach",
+          "type": "number",
+          "default": 0.55,
+          "min": 0,
+          "max": 1.5,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Of the circle, the rings, the ripples",
+          "group": "Copies",
+          "show_if": {
+            "key": "repeat",
+            "values": [
+              "circle",
+              "rings",
+              "ripples"
+            ]
+          }
+        },
+        {
+          "key": "twist",
+          "label": "Twist",
+          "type": "number",
+          "default": 0,
+          "min": -45,
+          "max": 45,
+          "step": 1,
+          "animatable": true,
+          "unit": "°",
+          "help": "Each copy turned more than the last",
+          "group": "Copies"
+        },
+        {
+          "key": "every",
+          "label": "A ripple every",
+          "type": "number",
+          "default": 2,
+          "min": 0.25,
+          "max": 8,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "s",
+          "group": "Copies",
+          "show_if": {
+            "key": "repeat",
+            "values": [
+              "ripples"
+            ]
+          }
+        },
+        {
+          "key": "on_beat",
+          "label": "And on beats",
+          "type": "boolean",
+          "default": true,
+          "group": "Copies",
+          "show_if": {
+            "key": "repeat",
+            "values": [
+              "ripples"
+            ]
+          }
+        },
+        {
+          "key": "life",
+          "label": "Ripples last",
+          "type": "number",
+          "default": 3,
+          "min": 0.5,
+          "max": 8,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "s",
+          "group": "Copies",
+          "show_if": {
+            "key": "repeat",
+            "values": [
+              "ripples"
+            ]
+          }
+        },
+        {
+          "key": "x",
+          "label": "Sideways",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Movement"
+        },
+        {
+          "key": "y",
+          "label": "Up and down",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Movement"
+        },
+        {
+          "key": "turn",
+          "label": "Turning",
+          "type": "number",
+          "default": 6,
+          "min": -180,
+          "max": 180,
+          "step": 1,
+          "animatable": true,
+          "unit": "°/s",
+          "group": "Movement"
+        },
+        {
+          "key": "spin",
+          "label": "Each turns",
+          "type": "number",
+          "default": 0,
+          "min": -360,
+          "max": 360,
+          "step": 1,
+          "animatable": true,
+          "unit": "°/s",
+          "group": "Movement"
+        },
+        {
+          "key": "wave",
+          "label": "Wave",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Copies grow and shrink one after the other",
+          "group": "Movement"
+        },
+        {
+          "key": "wave_speed",
+          "label": "Speed of the wave",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "/s",
+          "group": "Movement",
+          "advanced": true
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.35,
+          "min": 0.01,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "group": "Look"
+        },
+        {
+          "key": "line",
+          "label": "Line",
+          "type": "number",
+          "default": 1.2,
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "%",
+          "help": "0 draws no outline",
+          "group": "Look"
+        },
+        {
+          "key": "fill",
+          "label": "Filled",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "group": "Look"
+        },
+        {
+          "key": "glow",
+          "label": "Glow",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15,
+          "group": "Look"
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ],
+          "help": "From the first copy to the last",
+          "group": "Look"
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.5,
+          "group": "Look"
+        },
+        {
+          "key": "mix",
+          "label": "Together",
+          "type": "choice",
+          "default": "light",
+          "choices": [
+            {
+              "value": "light",
+              "label": "Add up as light"
+            },
+            {
+              "value": "paint",
+              "label": "Cover each other"
+            }
+          ],
+          "group": "Look"
+        }
+      ],
+      "links": [
+        {
+          "id": "bass_size",
+          "label": "Bass → size",
+          "mappings": [
+            {
+              "source": "bass",
+              "param": "size",
+              "mode": "multiply",
+              "min": 1,
+              "max": 1.35,
+              "attack": 80,
+              "release": 400
+            }
+          ]
+        },
+        {
+          "id": "mid_morph",
+          "label": "Middle → change shape",
+          "mappings": [
+            {
+              "source": "mid",
+              "param": "morph",
+              "min": 0,
+              "max": 1,
+              "attack": 250,
+              "release": 900
+            }
+          ]
+        },
+        {
+          "id": "treble_jitter",
+          "label": "Treble → outline moves",
+          "mappings": [
+            {
+              "source": "treble",
+              "param": "jitter",
+              "min": 0,
+              "max": 0.5,
+              "attack": 60,
+              "release": 300
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "fluid",
+      "label": "Fluid",
+      "help": "Ink in moving water, pushed by the sound",
+      "group": "shader",
+      "backends": [
+        "webgl2"
+      ],
+      "software": false,
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 25,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "jets",
+          "label": "Streams",
+          "type": "integer",
+          "default": 3,
+          "min": 1,
+          "max": 6,
+          "step": 1,
+          "help": "Each is moved by its own part of the sound, from low to high",
+          "group": "Flow"
+        },
+        {
+          "key": "force",
+          "label": "Force",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15,
+          "group": "Flow"
+        },
+        {
+          "key": "calm",
+          "label": "When it's quiet",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "How much moves without sound",
+          "group": "Flow"
+        },
+        {
+          "key": "curls",
+          "label": "Curls",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Small whirls are kept alive",
+          "group": "Flow"
+        },
+        {
+          "key": "thickness",
+          "label": "Thickness",
+          "type": "number",
+          "default": 0.2,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Thick liquids slow down sooner",
+          "group": "Flow"
+        },
+        {
+          "key": "kick",
+          "label": "Push on beats",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Outward from the middle; adds no ink",
+          "flash": 0.1,
+          "group": "Flow"
+        },
+        {
+          "key": "radius",
+          "label": "Width of the streams",
+          "type": "number",
+          "default": 0.08,
+          "min": 0.02,
+          "max": 0.3,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Flow"
+        },
+        {
+          "key": "pointer",
+          "label": "The pointer stirs it",
+          "type": "boolean",
+          "default": false,
+          "group": "Flow"
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ],
+          "help": "From the lowest stream to the highest",
+          "group": "Ink"
+        },
+        {
+          "key": "ink",
+          "label": "Ink",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "group": "Ink"
+        },
+        {
+          "key": "fade",
+          "label": "Ink fades",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Ink"
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.5,
+          "group": "Ink"
+        },
+        {
+          "key": "shading",
+          "label": "Relief",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Light falling on the ink from above",
+          "group": "Ink"
+        }
+      ],
+      "links": [
+        {
+          "id": "bass_force",
+          "label": "Bass → force",
+          "mappings": [
+            {
+              "source": "bass",
+              "param": "force",
+              "mode": "multiply",
+              "min": 1,
+              "max": 1.8,
+              "attack": 80,
+              "release": 500
+            }
+          ]
+        },
+        {
+          "id": "energy_ink",
+          "label": "Loudness → ink",
+          "mappings": [
+            {
+              "source": "energy",
+              "param": "ink",
+              "mode": "multiply",
+              "min": 0.7,
+              "max": 1.4,
+              "attack": 300,
+              "release": 1200
+            }
+          ]
+        }
+      ]
+    },
+    {
       "type": "aurora",
       "label": "Northern lights",
       "help": "Curtains of light over a dark landscape",
@@ -5760,21 +7139,20 @@
       ]
     },
     {
-      "id": "minimal",
-      "name": "Minimal",
-      "description": "A row of thin lines in one color that breathes with the music. Easy on the eyes and on the device.",
-      "category": "spectrum",
+      "id": "stardust",
+      "name": "Stardust",
+      "description": "Fine dust of light drifting in slow currents, with soft motes close by. The bass makes the grains larger, bright sounds strike small sparks.",
+      "category": "particles",
       "tags": [
         "calm",
-        "simple",
-        "light"
+        "space",
+        "glow"
       ],
       "flashing": "none",
-      "motion": "medium",
+      "motion": "low",
       "backends": [
         "webgl2",
-        "canvas2d",
-        "lite"
+        "canvas2d"
       ]
     },
     {
@@ -5795,6 +7173,41 @@
       ]
     },
     {
+      "id": "nebula",
+      "name": "Nebula",
+      "description": "Slow clouds of colored gas between stars, and dust that circles the middle. The bass makes the gas glow, high sounds make the stars sparkle.",
+      "category": "space",
+      "tags": [
+        "space",
+        "calm",
+        "clouds"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "minimal",
+      "name": "Minimal",
+      "description": "A row of thin lines in one color that breathes with the music. Easy on the eyes and on the device.",
+      "category": "spectrum",
+      "tags": [
+        "calm",
+        "simple",
+        "light"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d",
+        "lite"
+      ]
+    },
+    {
       "id": "vinyl",
       "name": "Vinyl",
       "description": "The song as a record: the cover is its label, and the tone arm moves inwards as the song goes on. Loud moments put more light on the grooves.",
@@ -5812,31 +7225,14 @@
       ]
     },
     {
-      "id": "karaoke",
-      "name": "Karaoke",
-      "description": "The words, large and in time, two lines at once so there is time to read ahead. Dots count the seconds until singing starts again. Songs without lyrics show their title.",
-      "category": "lyrics",
+      "id": "pulse",
+      "name": "Pulse",
+      "description": "A shape of light in the middle, rings that turn slowly around it, and circles that spread out on the beat. The bass makes it larger, the middle turns it round.",
+      "category": "geometry",
       "tags": [
-        "lyrics",
-        "sing along",
-        "party"
-      ],
-      "flashing": "none",
-      "motion": "low",
-      "backends": [
-        "webgl2",
-        "canvas2d"
-      ]
-    },
-    {
-      "id": "cinema",
-      "name": "Cinema",
-      "description": "The song’s music video on a dark wall, its colors on the wall around it and the spectrum along the floor. Songs without a video show their cover instead.",
-      "category": "video",
-      "tags": [
-        "video",
-        "cover",
-        "dark"
+        "minimal",
+        "rhythm",
+        "glow"
       ],
       "flashing": "none",
       "motion": "medium",
@@ -5863,6 +7259,57 @@
       ]
     },
     {
+      "id": "sakura",
+      "name": "Sakura",
+      "description": "Blossom petals drifting through soft evening light. The music only stirs the breeze: louder parts carry them a little faster.",
+      "category": "particles",
+      "tags": [
+        "calm",
+        "spring",
+        "petals"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "karaoke",
+      "name": "Karaoke",
+      "description": "The words, large and in time, two lines at once so there is time to read ahead. Dots count the seconds until singing starts again. Songs without lyrics show their title.",
+      "category": "lyrics",
+      "tags": [
+        "lyrics",
+        "sing along",
+        "party"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "fluid",
+      "name": "Fluid",
+      "description": "Colored ink poured into dark water: each stream is moved by its own part of the sound, from the bass to the treble, and a beat pushes the water outward.",
+      "category": "fluid",
+      "tags": [
+        "ink",
+        "smoke",
+        "flowing"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
       "id": "oscilloscope",
       "name": "Oscilloscope",
       "description": "The wave of the sound on the glass of an oscilloscope. It stands still where it repeats; left against right draws the figures of the stereo picture.",
@@ -5871,6 +7318,23 @@
         "wave",
         "lab",
         "lines"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "cinema",
+      "name": "Cinema",
+      "description": "The song’s music video on a dark wall, its colors on the wall around it and the spectrum along the floor. Songs without a video show their cover instead.",
+      "category": "video",
+      "tags": [
+        "video",
+        "cover",
+        "dark"
       ],
       "flashing": "none",
       "motion": "medium",
