@@ -48,3 +48,6 @@ next-env.d.ts
 
 # eslint
 .eslintcache
+
+# pictures of scripts/visualizer-lab
+/visualizer-lab-out/

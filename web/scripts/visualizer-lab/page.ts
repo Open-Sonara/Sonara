@@ -1,0 +1,295 @@
+/**
+ * The lab's page: a stage on a clock that the script moves by hand, so the same second always gives the same picture.
+ * Bundled and opened by lab.mjs; not part of the app.
+ */
+import { AnalysisHub } from "@/lib/visualizer/analysis/hub";
+import { createDemoSource } from "@/lib/visualizer/analysis/sources/demo";
+import { createPcmSource, type Pcm } from "@/lib/visualizer/analysis/sources/pcm";
+import type { AnalysisSource } from "@/lib/visualizer/analysis/sources/types";
+import { clicks, ManualClock, silence, sweep } from "@/lib/visualizer/analysis/testing";
+import { BUILTIN, loadBuiltin } from "@/lib/visualizer/presets/index";
+import type { ProfileId } from "@/lib/visualizer/render/quality";
+import { cellsOf, DEFAULT_SAFETY, FlashLimiter, GRID_H, GRID_W, type SafetySettings } from "@/lib/visualizer/render/safety";
+import { Stage, type StageEnv } from "@/lib/visualizer/render/stage";
+import { Ticker, windowTicker } from "@/lib/visualizer/render/ticker";
+import type { StageMedia } from "@/lib/visualizer/render/types";
+import { Watchdog } from "@/lib/visualizer/render/watchdog";
+import type { ParamValue } from "@/lib/visualizer/scene/schema";
+import type { Backend } from "@/lib/visualizer/scene/types";
+
+interface Open {
+  /** A built-in id, or a document. */
+  preset: unknown;
+  backend: Backend | "auto";
+  signal: string;
+  profile: ProfileId;
+  safety?: Partial<SafetySettings>;
+  transparent?: boolean;
+  /** Playback position to start at. */
+  from?: number;
+  /** "layers.sky.params.height" → value, set after the start. */
+  set?: Record<string, ParamValue>;
+  /** Real time with the browser's own frames, for measuring. */
+  live?: boolean;
+}
+
+/** Made up here, so pictures with a cover, a title or lyrics have something to show. Never leaves the lab. */
+function sampleCover(): HTMLCanvasElement {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 1000, height: 1000 });
+  const ctx = canvas.getContext("2d")!;
+  const sky = ctx.createLinearGradient(0, 0, 300, 1000);
+  for (const [at, color] of [[0, "#14213d"], [0.45, "#7a2e62"], [0.75, "#e4572e"], [1, "#ffc857"]] as const) sky.addColorStop(at, color);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 1000, 1000);
+  ctx.fillStyle = "#ffe8c2";
+  ctx.beginPath();
+  ctx.arc(640, 420, 170, 0, Math.PI * 2);
+  ctx.fill();
+  for (const [height, color] of [[640, "#5b2a5e"], [740, "#33204f"], [850, "#161233"]] as const) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, 1000);
+    for (let x = 0; x <= 1000; x += 10) ctx.lineTo(x, height + 60 * Math.sin(x / 130 + height) + 25 * Math.sin(x / 41 + height * 2));
+    ctx.lineTo(1000, 1000);
+    ctx.fill();
+  }
+  return canvas;
+}
+
+function sampleMedia(): Partial<StageMedia> {
+  const words = "The lines in this song were written for the lab so there is something to read while a picture is made".split(" ");
+  const lines = Array.from({ length: 30 }, (_, i) => {
+    const text = Array.from({ length: 6 }, (_, k) => words[(i * 6 + k) % words.length]).join(" ");
+    const start = 1000 + i * 2000;
+    const each = 1800 / 6;
+    return { start_ms: start, end_ms: start + 1900, text, words: text.split(" ").map((word, k) => ({ start_ms: start + k * each, end_ms: start + (k + 1) * each, text: word })) };
+  });
+  const artwork = sampleCover();
+  return {
+    track: { id: "lab", title: "Sample song", artist: "Sonara lab", album: "Test pictures", durationS: 64, year: 2026, genre: "Electronic" },
+    artwork,
+    artworkUrl: artwork.toDataURL("image/jpeg", 0.8),
+    lyrics: { synced: true, lines, plain: null, offsetMs: 0, credit: null },
+    fonts: { display: "system-ui, sans-serif", body: "system-ui, sans-serif" },
+  };
+}
+
+/** The palette a page would work out from the cover. */
+const COVER_COLORS = ["#e4572e", "#ffc857", "#7a2e62", "#33204f"];
+
+async function sourceOf(signal: string): Promise<AnalysisSource> {
+  if (signal === "demo") return createDemoSource();
+  if (signal === "silence") return createPcmSource(silence(), "simulated");
+  if (signal === "sweep") return createPcmSource(sweep(), "simulated");
+  if (signal === "clicks") return createPcmSource(clicks(128), "simulated");
+  const response = await fetch(signal);
+  const decoded = await new OfflineAudioContext(2, 1, 44_100).decodeAudioData(await response.arrayBuffer());
+  const left = decoded.getChannelData(0);
+  const right = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left;
+  const pcm: Pcm = {
+    sampleRate: decoded.sampleRate,
+    render(from, count, l, r, at) {
+      for (let i = 0; i < count; i += 1) {
+        l[at + i] = left[from + i] ?? 0;
+        r[at + i] = right[from + i] ?? 0;
+      }
+    },
+  };
+  return createPcmSource(pcm, "measured");
+}
+
+/** Counts what WebGL really has, not what the engine believes. */
+const objects = { made: 0, freed: 0 };
+for (const kind of ["Texture", "Buffer", "Framebuffer", "Renderbuffer", "VertexArray", "Program", "Shader", "Sampler", "Query"]) {
+  const proto = WebGL2RenderingContext.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const create = proto[`create${kind}`];
+  const free = proto[`delete${kind}`];
+  proto[`create${kind}`] = function (this: unknown, ...args) {
+    objects.made += 1;
+    return create.apply(this, args);
+  };
+  proto[`delete${kind}`] = function (this: unknown, ...args) {
+    if (args[0]) objects.freed += 1;
+    return free.apply(this, args);
+  };
+}
+
+let now = 1000;
+let queue: ((now: number) => void)[] = [];
+const byHand = new Ticker({
+  request: (callback) => queue.push(callback),
+  cancel: () => void (queue = []),
+  later: () => 0,
+  clear: () => undefined,
+  now: () => now,
+  hidden: () => false,
+  onVisibility: () => () => undefined,
+});
+
+let stage: Stage | null = null;
+let clock = new ManualClock();
+let started = 0;
+
+const box = document.getElementById("stage")!;
+
+const lab = {
+  presets: BUILTIN.map((entry) => entry.id),
+
+  async open(options: Open) {
+    lab.close();
+    clock = new ManualClock();
+    clock.length = 64;
+    clock.time = options.from ?? 0;
+    if (options.live) {
+      started = performance.now() - clock.time * 1000;
+      clock.position = () => (performance.now() - started) / 1000;
+    }
+    const hub = new AnalysisHub({ clock, sources: [await sourceOf(options.signal)] });
+    hub.force("demo");
+    const env: Partial<StageEnv> = {
+      ticker: options.live ? windowTicker() : byHand,
+      watchdog: new Watchdog({ get: () => null, set: () => undefined, remove: () => undefined, keys: () => [] }),
+      pixelRatio: () => 1,
+    };
+    const problems: string[] = [];
+    stage = new Stage(box, {
+      hub,
+      env,
+      quality: options.profile,
+      adaptive: false,
+      backend: options.backend,
+      transparent: options.transparent,
+      safety: { ...DEFAULT_SAFETY, ...options.safety },
+      media: sampleMedia(),
+      paletteInputs: { artwork: COVER_COLORS },
+      onStatus: (status) => {
+        if (status.reason) problems.push(status.reason);
+      },
+    });
+    const preset = typeof options.preset === "string" ? await loadBuiltin(options.preset) : options.preset;
+    if (!preset) throw new Error(`There is no preset "${String(options.preset)}". There are: ${lab.presets.join(", ")}`);
+    const begin = performance.now();
+    const result = await stage.show(preset, { ref: "lab", deliberate: true });
+    const ms = Math.round(performance.now() - begin);
+    for (const [path, value] of Object.entries(options.set ?? {})) if (!stage.set(path, value)) problems.push(`Nothing at ${path}`);
+    return { ...result, startMs: ms, backend: stage.status.backend, problems: [...result.problems, ...problems] };
+  },
+
+  /** Moves the clock and draws every frame on the way. */
+  async advance(seconds: number, fps: number) {
+    const frames = Math.max(1, Math.round(seconds * fps));
+    for (let i = 0; i < frames; i += 1) {
+      now += 1000 / fps;
+      clock.time += 1 / fps;
+      const callbacks = queue;
+      queue = [];
+      for (const callback of callbacks) callback(now);
+      // Lets promises and the watcher of the size have a turn.
+      if (i % 30 === 29) await new Promise((done) => setTimeout(done, 0));
+    }
+    return { time: clock.time, status: stage?.status, stats: stage?.stats() };
+  },
+
+  async change(preset: unknown, transition: { type: string; duration: number } | undefined) {
+    const doc = typeof preset === "string" ? await loadBuiltin(preset) : preset;
+    return stage!.show(doc, { transition });
+  },
+  set: (path: string, value: ParamValue) => stage!.set(path, value),
+  pause: (paused: boolean) => void (clock.isPlaying = !paused),
+  stats: () => stage?.stats(),
+  status: () => stage?.status,
+
+  /** Milliseconds of the main thread per frame. */
+  async cost(frames: number, fps: number) {
+    let ms = 0;
+    let worst = 0;
+    for (let i = 0; i < frames; i += 1) {
+      now += 1000 / fps;
+      clock.time += 1 / fps;
+      const callbacks = queue;
+      queue = [];
+      const begin = performance.now();
+      for (const callback of callbacks) callback(now);
+      const took = performance.now() - begin;
+      ms += took;
+      worst = Math.max(worst, took);
+      if (i % 20 === 19) await new Promise((done) => setTimeout(done, 0));
+    }
+    return { msPerFrame: ms / frames, worstMs: worst };
+  },
+
+  /** Real frames for some seconds: rate, main thread, graphics card. */
+  async run(seconds: number) {
+    await new Promise((done) => setTimeout(done, seconds * 1000));
+    return stage!.stats();
+  },
+
+  /**
+   * How often the picture would flash without the limiter: the same measurement as the limiter's, on the finished
+   * picture. "hot" is the share of the time in which it would step in.
+   */
+  async flashes(seconds: number) {
+    const small = Object.assign(document.createElement("canvas"), { width: GRID_W * 4, height: GRID_H * 4 });
+    const ctx = small.getContext("2d", { willReadFrequently: true })!;
+    const limiter = new FlashLimiter();
+    const cells = new Float32Array(GRID_W * GRID_H * 2);
+    let hot = 0;
+    const fps = 30;
+    const frames = seconds * fps;
+    for (let i = 0; i < frames; i += 1) {
+      now += 1000 / fps;
+      clock.time += 1 / fps;
+      const callbacks = queue;
+      queue = [];
+      for (const callback of callbacks) callback(now);
+      const canvas = stage!.element;
+      if (!(canvas instanceof HTMLCanvasElement)) return { hot: 0 };
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(canvas, 0, 0, small.width, small.height);
+      limiter.step(cellsOf(ctx.getImageData(0, 0, small.width, small.height).data, cells), 1 / fps, "standard");
+      if (limiter.active) hot += 1;
+      if (i % 30 === 29) await new Promise((done) => setTimeout(done, 0));
+    }
+    return { hot: hot / frames };
+  },
+
+  /** The picture on the canvas, smaller, as a WebP address. */
+  webp(width: number, height: number, quality: number): string {
+    const canvas = stage!.element as HTMLCanvasElement;
+    const out = Object.assign(document.createElement("canvas"), { width, height });
+    const ctx = out.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(canvas, 0, 0, width, height);
+    return out.toDataURL("image/webp", quality);
+  },
+  /** One more frame and its picture, before the browser clears the canvas. */
+  async frameAsWebp(width: number, height: number, quality: number) {
+    now += 1000 / 60;
+    const callbacks = queue;
+    queue = [];
+    for (const callback of callbacks) callback(now);
+    return lab.webp(width, height, quality);
+  },
+  async capture(width: number, height: number, transparent: boolean) {
+    const blob = await stage!.capture({ width, height, transparent });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  },
+
+  close() {
+    const before = objects.made - objects.freed;
+    const live = stage?.stats().objects ?? 0;
+    const gl = (stage as unknown as { compositor?: { gl?: { live: number } | null } } | null)?.compositor?.gl ?? null;
+    stage?.dispose();
+    stage = null;
+    queue = [];
+    return { live, left: gl?.live ?? 0, made: objects.made, before, after: objects.made - objects.freed };
+  },
+};
+
+declare global {
+  interface Window {
+    lab: typeof lab;
+  }
+}
+window.lab = lab;
+document.documentElement.dataset.ready = "";
