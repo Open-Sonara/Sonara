@@ -9,7 +9,7 @@ Protocol (WebSocket, JSON text frames):
   ``{ now_playing }``; then events ``{ id, type, version, ts, seq, session_id, payload }``, ``ping`` every
   ``heartbeat_s`` seconds, ``resync`` when events were missed (fetch state again), ``error``.
 * client → ``subscribe`` ``{ channels: [playback|library|playlist|download|workspace|collection|quality|watch|migration|
-  vault|timemachine|blend|insights], since? }`` (replays newer events),
+  vault|timemachine|blend|insights|visualizer], since? }`` (replays newer events),
   ``ping``. More than ``RATE_LIMIT`` messages in ``RATE_WINDOW_S`` seconds closes the socket (1008).
 """
 
@@ -47,7 +47,8 @@ CHANNEL_PERMISSIONS = {"playback": "library.stream", "library": "library.view", 
                        "collection": "collections.use", "quality": "quality.use",
                        "watch": "library.stream", "migration": "migration.use",
                        "vault": "vault.use", "timemachine": "library.stream",
-                       "blend": "library.stream", "insights": "library.stream"}  # fmt: skip
+                       "blend": "library.stream", "insights": "library.stream",
+                       "visualizer": "library.stream"}  # fmt: skip
 UNAUTHENTICATED, FORBIDDEN, TOO_MANY = 4401, 4403, 4429
 
 

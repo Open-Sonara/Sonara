@@ -196,6 +196,20 @@
       "description": "Add to Sonara Insights (the manifest's insights_extensions): numbers, labels for recordings, widgets, reports, export formats and what a storage provider charged. Sonara asks from background jobs and keeps the answers. What is about a person is asked only after they turn that extension on, with the totals they choose, never single plays.",
       "sonara_permissions": [],
       "scopes": []
+    },
+    "visualizer:read": {
+      "description": "Follow what the Visualizer hears and shows (levels, frequency bands, beats, colors, the preset), for lights, displays and other hardware. Never the sound itself, and only for people who share their listening with modules.",
+      "sonara_permissions": [
+        "library.stream"
+      ],
+      "scopes": [
+        "visualizer:read"
+      ]
+    },
+    "visualizer:extend": {
+      "description": "Add to the Visualizer (the manifest's visualizer_extensions): presets it brings along, and reading preset files of other programs. Presets are data: Sonara checks each one, and the module's own code never runs in the page.",
+      "sonara_permissions": [],
+      "scopes": []
     }
   },
   "events": {
@@ -958,6 +972,30 @@
     "insights.completeness_dropped": {
       "scope": "system",
       "needs": "events:subscribe"
+    },
+    "visualizer.started": {
+      "scope": "user",
+      "needs": "visualizer:read"
+    },
+    "visualizer.stopped": {
+      "scope": "user",
+      "needs": "visualizer:read"
+    },
+    "visualizer.preset.changed": {
+      "scope": "user",
+      "needs": "visualizer:read"
+    },
+    "visualizer.companion.connected": {
+      "scope": "user",
+      "needs": "visualizer:read"
+    },
+    "visualizer.companion.disconnected": {
+      "scope": "user",
+      "needs": "visualizer:read"
+    },
+    "visualizer.error": {
+      "scope": "user",
+      "needs": "visualizer:read"
     }
   },
   "capabilities": {
@@ -1179,7 +1217,8 @@
     ],
     "no_source_items": true,
     "permissions": [
-      "ui:custom_code"
+      "ui:custom_code",
+      "visualizer:extend"
     ],
     "assets_base_url_required": true
   },
@@ -1450,7 +1489,8 @@
       "vault": "session",
       "timemachine": "session",
       "blend": "session",
-      "insights": "session"
+      "insights": "session",
+      "visualizer": "visualizer:read"
     },
     "module_channels": {
       "playback": "playback:read",
@@ -3171,6 +3211,57 @@
     "header": "X-Sonara-User: the person's id, only for personal extensions and export formats of people who turned them on",
     "failure": "no answer in time, an error or an answer that doesn't fit: nothing of it is used, the last good answer stays with a note, and Sonara waits longer before each new try",
     "privacy": "personal extensions are asked only about people who turned them on, with the totals they ticked; what their account may not see isn't in them; single plays, times, names of people and accounts are never sent"
+  },
+  "visualizer_extensions": {
+    "needs": "visualizer:extend",
+    "minimum_sonara_version": "1.16.0",
+    "keys": [
+      "key",
+      "kind",
+      "label",
+      "description",
+      "files",
+      "suffixes",
+      "timeout_ms"
+    ],
+    "key_pattern": "^[a-z][a-z0-9_]{1,31}$",
+    "max_extensions": 8,
+    "document": {
+      "format": "sonara.visualizer.preset",
+      "version": 1,
+      "schema": "docs/visualizer-preset-schema-v1.json in the Sonara repository"
+    },
+    "kinds": {
+      "presets": {
+        "files": "JSON files of the manifest's assets, one preset document each, pictures inside",
+        "max_files": 50,
+        "static_modules": true,
+        "checked": "when the module is turned on or updated; one that doesn't fit is left out and said so"
+      },
+      "importer": {
+        "operation": "import",
+        "path": "/sonara/v1/visualizer/{key}/import",
+        "request": [
+          "version",
+          "name",
+          "text"
+        ],
+        "response": [
+          "document",
+          "notes"
+        ],
+        "suffix_pattern": "^\\.[a-z0-9]{1,12}$",
+        "max_suffixes": 8,
+        "max_text_bytes": 524288,
+        "max_json_response_bytes": 3145728,
+        "timeout_ms": {
+          "minimum": 500,
+          "maximum": 30000,
+          "default": 10000
+        },
+        "asked": "once per file somebody chooses; the answer is checked like any import before it's shown"
+      }
+    }
   },
   "block_types": [
     "heading",

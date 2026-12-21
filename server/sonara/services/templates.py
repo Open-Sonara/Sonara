@@ -33,9 +33,14 @@ as Sonara's own forms and creates something you then own and can change:
   that exporting one gives, ``services/insights/portable.py``: music by name, nobody's ids), with a review of what isn't
   in this library; a report doesn't run by itself until it is turned on; need ``insights.use``;
 * ``insights_card`` — how statistics cards look (``content`` is a portable design, ``services/insights/render/cards.py``:
-  no code, SVG or addresses), kept with your card designs; needs ``insights.use``.
+  no code, SVG or addresses), kept with your card designs; needs ``insights.use``;
+* ``visualizer_preset``, ``visualizer_collection``, ``visualizer_timeline`` and ``visualizer_overlay`` — a preset, a set of
+  presets that take turns, a choreography and the layout of an overlay of Sonara Visualizer (``content`` is the file that
+  exporting one gives; ``services/visualizer/templates.py``). An installed preset or collection knows where it came from, so
+  a newer version can take its place and keep what you changed; need ``visualizer.use``.
 
-Nothing in a template runs code, and nothing is applied without a person asking.
+Nothing in a template runs code (a visualizer preset can hold shader text for the browser's graphics driver, which Sonara
+checks and never runs itself), and nothing is applied without a person asking.
 """
 
 from __future__ import annotations
@@ -51,13 +56,16 @@ from sonara.services.modules import manifest as mf
 
 KINDS = ("layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
          "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork", "insights_dashboard",
-         "insights_report", "insights_card")  # fmt: skip
+         "insights_report", "insights_card", "visualizer_preset", "visualizer_collection", "visualizer_timeline",
+         "visualizer_overlay")  # fmt: skip
 PERMISSIONS = {"layout": None, "smart_playlist": "playlists.create", "widget": "library.stream",
                "organization": "system.manage", "inbox_rules": "system.manage", "workflow": "flow.use",
                "collection_profile": "collections.use", "collection": "collections.use",
                "quality_profile": "quality.use", "migration_plan": "migration.use",
                "backup_policy": "vault.manage", "blend_artwork": "blend.use", "insights_dashboard": "insights.use",
-               "insights_report": "insights.use", "insights_card": "insights.use"}  # fmt: skip
+               "insights_report": "insights.use", "insights_card": "insights.use",
+               "visualizer_preset": "visualizer.use", "visualizer_collection": "visualizer.use",
+               "visualizer_timeline": "visualizer.use", "visualizer_overlay": "visualizer.use"}  # fmt: skip
 
 
 class TemplateManifest(BaseModel):
@@ -67,7 +75,8 @@ class TemplateManifest(BaseModel):
     type: Literal["template"] = "template"
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
                   "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork",
-                  "insights_dashboard", "insights_report", "insights_card"]  # fmt: skip
+                  "insights_dashboard", "insights_report", "insights_card", "visualizer_preset",
+                  "visualizer_collection", "visualizer_timeline", "visualizer_overlay"]  # fmt: skip
     name: str = Field(min_length=1, max_length=100)
     version: str = Field(max_length=32)
     author: str = Field(default="", max_length=200)
@@ -156,6 +165,12 @@ def validate(data: Any) -> TemplateManifest:
         from sonara.services.insights.render import cards
 
         cards.parse(manifest.content)  # a card design this server reads
+    elif manifest.kind.startswith("visualizer_"):
+        from sonara.services.visualizer import templates as visualizer_templates
+
+        visualizer_templates.validate(
+            manifest.kind, manifest.content
+        )  # a file of the Visualizer this server reads
     return manifest
 
 
@@ -226,6 +241,11 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
         return {"kind": "blend_artwork", "design_id": str(design.id), "name": design.name}
     if manifest.kind in ("insights_dashboard", "insights_report", "insights_card"):
         return _insights(db, user, manifest, title)
+    if manifest.kind.startswith("visualizer_"):
+        from sonara.services.visualizer import templates as visualizer_templates
+
+        return visualizer_templates.apply(db, user, manifest.kind, content, name=title, ref=manifest.id,
+                                          version=manifest.version)  # fmt: skip
     if manifest.kind == "layout":
         from sonara.services import workspace
 

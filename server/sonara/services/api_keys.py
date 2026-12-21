@@ -51,6 +51,9 @@ DENIED: tuple[re.Pattern[str], ...] = tuple(
                     r"shared-with-me|links|profile|embeds|preferences|extensions|jobs|recount|validation|retention|"
                     r"history/delete|data)(/|$)",
                     r"^/insights/reports/[^/]+/recipients(/|$)",
+                    # Phase 44: of the Visualizer keys read what there is to draw (the rule below); settings, sessions,
+                    # overlays, lights, pictures and what a person used are for signed-in sessions.
+                    r"^/visualizer(/(?!(presets|collections|palette|analysis)(/|$))|$)",
                     r"^/blends/[^/]+/(members|invitations|guests|join|leave|consent|privacy|transfer|feedback|votes|"
                     r"suggestions|exclusions|compatibility|analysis|statistics|influence|history|recaps|discoveries|"
                     r"challenges|notifications|extensions|jobs)(/|$)")
@@ -74,6 +77,8 @@ SCOPE_RULES: tuple[tuple[re.Pattern[str], str, str | None], ...] = tuple(
         # keys. Administrative datasets are refused to keys by the query engine itself (query/context.py).
         (r"^/insights/(query|compare|items)$", "statistics:read", "statistics:read"),
         (r"^/insights(/|$)", "statistics:read", None),
+        # Phase 44: Sonara Visualizer, read-only for keys: presets, collections, colors and stored analysis
+        (r"^/visualizer/(presets|collections|palette|analysis)(/|$)", "visualizer:read", None),
         # Phase 41: Sonara Time Machine, read-only for keys (anything that changes it needs a signed-in session)
         (r"^/timemachine(/|$)", "statistics:read", None),
         (r"^/(playlists|playlist-folders|smart-playlists|people)(/|$)", "playlists:read", "playlists:write"),

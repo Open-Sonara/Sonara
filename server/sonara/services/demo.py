@@ -37,13 +37,13 @@ GUEST_KIND = "demo"
 ROLE_CODE = "demo"
 # What a guest may do through permissions. Everything else that needs no permission but would let a visitor
 # affect other people or the operator is refused per feature (RESTRICTED) for guests.
-GUEST_PERMISSIONS = ("library.view", "library.stream", "playlists.create", "imports.create")
+GUEST_PERMISSIONS = ("library.view", "library.stream", "playlists.create", "imports.create", "visualizer.use")
 RESTRICTED: dict[str, str] = {
-    "uploads": "Uploading files (playlist covers)",
+    "uploads": "Uploading files (playlist covers, visualizer presets and their pictures)",
     "file_downloads": "Offline downloads (streaming works) and file locations in playlist exports",
     "acquisition": "Finding and requesting music from download sources",
     "outbound": "Subscriptions, feeds, YouTube imports and webhooks (addresses Sonara would contact for you)",
-    "public_sharing": "Sharing playlists with other people, public profiles and widgets",
+    "public_sharing": "Sharing playlists and visualizer presets with other people, public profiles, widgets and overlays",
     "account": "Passwords, email, two-step sign-in, linked accounts (Spotify, TIDAL, ListenBrainz, Last.fm, "
     "single sign-on) and API keys",
     "paid_services": "Paid recognition services (recognition modules still work)",
@@ -53,6 +53,7 @@ RESTRICTED: dict[str, str] = {
     "importing or exporting data",
     "vault": "Sonara Vault: backups, recovery points, the recycle bin, revision history and restores",
     "insights": "Sonara Insights: saving filters, dashboards and reports, exporting, sharing and connecting scrobbling",
+    "lights": "Lights that follow the visualizer",
 }
 
 

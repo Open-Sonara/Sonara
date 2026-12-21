@@ -36,6 +36,9 @@ FONTS = ("system", "serif", "mono", "rounded")
 AREAS = ("main", "sidebar", "player", "panel", "login")  # where background images go ("background" = main)
 # "<module id>:<component id>": a custom component (MODULES.md) of a module the theme requires
 COMPONENT_REF = r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+:[a-z0-9][a-z0-9_.-]{0,39}$"
+# a preset that comes with Sonara, or the package id of a template (Phase 44)
+VISUALIZER_PRESET = r"^(?:builtin:[a-z0-9][a-z0-9_-]{0,39}|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+)$"
+VISUALIZER_SINCE = (1, 16, 0)
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 # (foreground token, background token, minimum ratio)
 CHECKS: tuple[tuple[str, str, float], ...] = (
@@ -162,6 +165,11 @@ class NowPlaying(_Part):
     background: Literal["none", "artwork_blur", "glow"] = "none"
     artwork_component: str | None = Field(default=None, pattern=COMPONENT_REF)  # an artwork component
     visualizer: str | None = Field(default=None, pattern=COMPONENT_REF)  # a visualizer component
+    # Phase 44 (Sonara Visualizer): what its pictures begin with, until the person chose something of their own. The
+    # preset: one that comes with Sonara (builtin:aurora), or the id of a visualizer_preset template in ``suggests``
+    visualizer_preset: str | None = Field(default=None, max_length=64, pattern=VISUALIZER_PRESET)
+    visualizer_palette: Literal["preset", "artwork", "theme"] | None = None
+    visualizer_transition: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,39}$")
 
 
 class Sidebar(_Part):
@@ -328,6 +336,19 @@ class ThemeManifest(BaseModel):
                 raise ValueError(f"components.{where} uses a module the theme doesn't list in requires")
         if self.components.background.style == "image" and self.images.background is None:
             raise ValueError('components.background.style "image" needs images.background')
+        shown = self.components.now_playing
+        preset = shown.visualizer_preset
+        if preset and not preset.startswith("builtin:") and preset not in {s.id for s in self.suggests}:
+            raise ValueError(
+                "components.now_playing.visualizer_preset names a template that isn't in suggests"
+            )
+        if any((preset, shown.visualizer_palette, shown.visualizer_transition)) and (
+            mf.parse_version(self.minimum_sonara_version) < VISUALIZER_SINCE
+        ):
+            since = ".".join(str(part) for part in VISUALIZER_SINCE)
+            raise ValueError(
+                f"components.now_playing.visualizer_… need minimum_sonara_version {since} or later"
+            )
         return self
 
 

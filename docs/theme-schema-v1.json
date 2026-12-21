@@ -453,6 +453,50 @@
           ],
           "default": null,
           "title": "Visualizer"
+        },
+        "visualizer_preset": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^(?:builtin:[a-z0-9][a-z0-9_-]{0,39}|[a-z0-9][a-z0-9-]*(?:\\.[a-z0-9][a-z0-9-]*)+)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visualizer Preset"
+        },
+        "visualizer_palette": {
+          "anyOf": [
+            {
+              "enum": [
+                "preset",
+                "artwork",
+                "theme"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visualizer Palette"
+        },
+        "visualizer_transition": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visualizer Transition"
         }
       },
       "title": "NowPlaying",

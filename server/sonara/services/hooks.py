@@ -66,7 +66,8 @@ _lock = threading.Lock()
 USER_PERMISSIONS = {"library:read": "library.view", "downloads:read": "acquisition.request",
                     "users:read": "users.manage", "events:subscribe": "system.manage",
                     "playlists:read": "library.view", "playback:read": "library.stream",
-                    "statistics:read": "library.stream", "notifications:read": "library.view"}  # fmt: skip
+                    "statistics:read": "library.stream", "notifications:read": "library.view",
+                    "visualizer:read": "library.stream"}  # fmt: skip
 # What a person needs for some system events besides the module permission's (event webhooks, personal and shared
 # workflows): Sonara Quality's events describe what only quality.use may see. Modules keep their own grants.
 EVENT_PERMISSIONS: dict[str, tuple[str, ...]] = {

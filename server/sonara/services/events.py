@@ -70,6 +70,12 @@ TYPES = (
     "insights.updated", "insights.aggregation_completed", "insights.milestone_reached", "insights.dashboard_updated",
     "insights.report_started", "insights.report_completed", "insights.report_failed", "insights.export_completed",
     "insights.threshold_reached", "insights.job_updated",
+    # Phase 44 (Sonara Visualizer): a picture started, stopped or changed on one of a person's devices, their settings and
+    # presets changed, a display came or went, stored analysis is ready; to that person only
+    # (services/visualizer/events.py). What moves with the music goes over /ws/visualizer, never through here
+    "visualizer.started", "visualizer.stopped", "visualizer.preset.changed", "visualizer.palette.changed",
+    "visualizer.settings.updated", "visualizer.session.updated", "visualizer.companion.connected",
+    "visualizer.companion.disconnected", "visualizer.error", "visualizer.analysis.ready",
 )  # fmt: skip
 # The scope an API key needs per channel. SESSION_ONLY: no key scope grants it (signed-in sessions only).
 SESSION_ONLY = "session"
@@ -85,7 +91,9 @@ CHANNEL_SCOPES = {"playback": "playback:read", "library": "library:read", "playl
                   # Phase 42: nor Sonara Blend's (keys read Blends, they don't follow people)
                   "blend": SESSION_ONLY,
                   # Phase 43: nor Sonara Insights (keys ask questions, they don't follow people)
-                  "insights": SESSION_ONLY}  # fmt: skip
+                  "insights": SESSION_ONLY,
+                  # Phase 44: what the picture does, for displays and hardware people build themselves
+                  "visualizer": "visualizer:read"}  # fmt: skip
 _CHANNEL = "events:"
 _SEQ = "events:seq:"
 _LOG = "events:log:"

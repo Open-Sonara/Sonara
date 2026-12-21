@@ -28,6 +28,7 @@ from sonara.services.insights import registry as insights_registry
 from sonara.services.modules.manifest import HOOK_EVENTS
 from sonara.services.timemachine import registry as timemachine_registry
 from sonara.services.vault import registry as vault_registry
+from sonara.services.visualizer import registry as visualizer_registry
 from sonara.services.watch import collaborations
 
 if TYPE_CHECKING:
@@ -229,6 +230,7 @@ VAULT = "Vault"  # Phase 40
 TIME_MACHINE = "Time Machine"  # Phase 41
 BLEND = "Blend"  # Phase 42
 INSIGHTS = "Insights"  # Phase 43
+VISUALIZER = "Visualizer"  # Phase 44
 # the roles a credit watch can follow (watch.collaborations.ROLES), so the collaboration trigger never lists fewer
 _CREDIT_ROLES = ", ".join(collaborations.ROLES[:-1]) + f" or {collaborations.ROLES[-1]}"
 
@@ -788,6 +790,17 @@ for _insights_event in insights_registry.EVENTS.values():
         INSIGHTS,
         dict(_insights_event.payload),
         _insights_event.description,
+    )
+
+
+# Phase 44 (Sonara Visualizer): the 6 visualizer.* events, described once in the Visualizer's registry
+for _visualizer_event in visualizer_registry.EVENTS.values():
+    describe_event(
+        _visualizer_event.name,
+        _visualizer_event.label,
+        VISUALIZER,
+        dict(_visualizer_event.payload),
+        _visualizer_event.description,
     )
 
 

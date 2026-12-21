@@ -431,6 +431,10 @@ def describe() -> dict[str, Any]:
         # insights:extend). Sonara calls POST /sonara/v1/insights/<key>/<operation> from background jobs and keeps the
         # answers; one that doesn't fit is dropped whole, and what was known before stays.
         "insights_extensions": _insights_extensions(),
+        # Sonara Visualizer (Phase 44): presets a module brings along and files it reads (manifest
+        # "visualizer_extensions"; permission visualizer:extend). A preset is data that Sonara checks; it holds no code
+        # but shader text for the graphics driver.
+        "visualizer_extensions": _visualizer_extensions(),
         "block_types": [_literal(b, "type")[0] for b in blocks],
         "badge_tones": _literal(ext.Badge, "tone"),
         "theme_colors": sorted(mf.THEME_COLORS),
@@ -582,6 +586,36 @@ def _blend_extensions() -> dict[str, Any]:
         "way and the Blend shows that the extension didn't answer",
         "privacy": "only participants who allow extensions are sent, and only what their other choices allow; no names, "
         "accounts, roles, titles or numbers of plays, and not which Blend it is",
+    }  # fmt: skip
+
+
+def _visualizer_extensions() -> dict[str, Any]:
+    from sonara.services.visualizer import documents, registry
+
+    low, high, usual = mf.VISUALIZER_TIMEOUT_MS
+    return {
+        "needs": mf.VISUALIZER_PERMISSION,
+        "minimum_sonara_version": ".".join(str(part) for part in mf.VISUALIZER_SINCE),
+        "keys": list(mf.VISUALIZER_EXTENSION_KEYS),
+        "key_pattern": mf.VISUALIZER_EXTENSION_KEY,
+        "max_extensions": mf.MAX_VISUALIZER_EXTENSIONS,
+        "document": {"format": documents.FORMAT, "version": documents.VERSION,
+                     "schema": "docs/visualizer-preset-schema-v1.json in the Sonara repository"},
+        "kinds": {
+            "presets": {
+                "files": "JSON files of the manifest's assets, one preset document each, pictures inside",
+                "max_files": mf.MAX_VISUALIZER_PRESETS, "static_modules": True,
+                "checked": "when the module is turned on or updated; one that doesn't fit is left out and said so",
+            },
+            "importer": {
+                "operation": mf.VISUALIZER_KINDS["importer"], "path": "/sonara/v1/visualizer/{key}/import",
+                "request": ["version", "name", "text"], "response": ["document", "notes"],
+                "suffix_pattern": mf.VISUALIZER_FILE_SUFFIX, "max_suffixes": mf.MAX_VISUALIZER_SUFFIXES,
+                "max_text_bytes": registry.MAX_SOURCE_TEXT, "max_json_response_bytes": registry.BODY_IMPORT,
+                "timeout_ms": {"minimum": low, "maximum": high, "default": usual},
+                "asked": "once per file somebody chooses; the answer is checked like any import before it's shown",
+            },
+        },
     }  # fmt: skip
 
 

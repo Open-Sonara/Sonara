@@ -109,6 +109,12 @@ PERMISSIONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
                         "widgets, reports, export formats and what a storage provider charged. Sonara asks from "
                         "background jobs and keeps the answers. What is about a person is asked only after they turn "
                         "that extension on, with the totals they choose, never single plays.", (), ()),
+    "visualizer:read": ("Follow what the Visualizer hears and shows (levels, frequency bands, beats, colors, the preset), "
+                        "for lights, displays and other hardware. Never the sound itself, and only for people who "
+                        "share their listening with modules.", ("library.stream",), ("visualizer:read",)),
+    "visualizer:extend": ("Add to the Visualizer (the manifest's visualizer_extensions): presets it brings along, and "
+                          "reading preset files of other programs. Presets are data: Sonara checks each one, and the "
+                          "module's own code never runs in the page.", (), ()),
 }  # fmt: skip
 # Scopes only modules' service keys get (personal API keys can't use the endpoints behind them).
 MODULE_ONLY_SCOPES = ("analysis:write", "automation:events", "versions:write")
@@ -327,6 +333,14 @@ HOOK_EVENTS: dict[str, tuple[str, str]] = {
     "insights.report_failed": ("user", "statistics:read"),
     "insights.export_ready": ("user", "statistics:read"),
     "insights.completeness_dropped": ("system", "events:subscribe"),
+    # Phase 44 (Sonara Visualizer, services/visualizer/registry.py EVENTS): about one person's own devices; ids,
+    # preset references, codes and counts only. Never per beat: that is what /ws/visualizer is for.
+    "visualizer.started": ("user", "visualizer:read"),
+    "visualizer.stopped": ("user", "visualizer:read"),
+    "visualizer.preset.changed": ("user", "visualizer:read"),
+    "visualizer.companion.connected": ("user", "visualizer:read"),
+    "visualizer.companion.disconnected": ("user", "visualizer:read"),
+    "visualizer.error": ("user", "visualizer:read"),
 }
 
 THEME_COLORS = frozenset({"background", "surface", "surface_alt", "text", "text_muted", "accent", "accent_text",
@@ -374,7 +388,7 @@ SOURCE_ONLY_GROUPS = ("rewind_cards",)
 STATIC_FORBIDDEN = ("entrypoint", "events", "provider", "config_schema", "frontend.context_actions",
                     "frontend.page_actions", "frontend.import_providers", "frontend.seek_bar_markers",
                     "frontend.settings_panels", "automation")  # fmt: skip
-STATIC_PERMISSIONS = ("ui:custom_code",)
+STATIC_PERMISSIONS = ("ui:custom_code", "visualizer:extend")
 COMPONENT_HEIGHT = (40, 1200, 160)  # minimum, maximum, default (embeds)
 REFRESH_S = (30, 86400, 300)  # minimum, maximum, default
 ASSET_PATH = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,80}){0,3}$"
@@ -495,6 +509,22 @@ INSIGHTS_REFRESH_HOURS = (1, 720, 24)  # minimum, maximum, default
 INSIGHTS_FIRST_DAYS = (1, 3650, 365)  # how far back a metric is asked the first time
 INSIGHTS_TIMEOUT_MS = (500, 10_000, 5_000)
 MAX_INSIGHTS_EXTENSIONS, MAX_INSIGHTS_EXTENSION_FIELDS = 16, 10
+
+# Sonara Visualizer (Phase 44): the manifest's "visualizer_extensions", what the module adds to it (permission
+# visualizer:extend). "presets": preset files among the module's assets, checked when it's turned on and listed like
+# installed ones; also for static modules. "importer": Sonara calls POST /sonara/v1/visualizer/<key>/import, signed, once
+# per file somebody gives it, and checks the preset that comes back like any other. Neither runs in the page.
+VISUALIZER_PERMISSION = "visualizer:extend"
+# minimum_sonara_version of a module with visualizer_extensions: older servers refuse the manifest
+VISUALIZER_SINCE = (1, 16, 0)
+VISUALIZER_EXTENSION_KEY = r"^[a-z][a-z0-9_]{1,31}$"
+VISUALIZER_KINDS: dict[str, str | None] = {
+    "presets": None,
+    "importer": "import",
+}  # kind → the operation Sonara calls
+VISUALIZER_FILE_SUFFIX = r"^\.[a-z0-9]{1,12}$"
+VISUALIZER_TIMEOUT_MS = (500, 30_000, 10_000)
+MAX_VISUALIZER_EXTENSIONS, MAX_VISUALIZER_PRESETS, MAX_VISUALIZER_SUFFIXES = 8, 50, 8
 
 
 class _Strict(BaseModel):
@@ -1110,6 +1140,41 @@ class InsightsExtensionSpec(_Strict):
 INSIGHTS_EXTENSION_KEYS = tuple(InsightsExtensionSpec.model_fields)
 
 
+class VisualizerExtensionSpec(_Strict):
+    """Something the module adds to the Visualizer: ``presets``, preset files among its assets (``files``), or an
+    ``importer`` for files of another program (``suffixes``: which)."""
+
+    key: str = Field(pattern=VISUALIZER_EXTENSION_KEY)
+    kind: Literal["presets", "importer"]
+    label: str = Field(min_length=1, max_length=60)
+    description: str | None = Field(default=None, max_length=300)
+    files: list[str] = Field(
+        default_factory=list, max_length=MAX_VISUALIZER_PRESETS
+    )  # presets: paths in assets
+    suffixes: list[str] = Field(default_factory=list, max_length=MAX_VISUALIZER_SUFFIXES)  # importer: ".milk"
+    timeout_ms: int = Field(
+        default=VISUALIZER_TIMEOUT_MS[2], ge=VISUALIZER_TIMEOUT_MS[0], le=VISUALIZER_TIMEOUT_MS[1]
+    )
+
+    @model_validator(mode="after")
+    def _fits(self) -> VisualizerExtensionSpec:
+        needed, other = ("files", "suffixes") if self.kind == "presets" else ("suffixes", "files")
+        if not getattr(self, needed):
+            raise ValueError(f"{self.kind} extensions name their {needed}")
+        if getattr(self, other):
+            raise ValueError(f"{other} means nothing for {self.kind} extensions")
+        if len(set(getattr(self, needed))) != len(getattr(self, needed)):
+            raise ValueError(f"{needed} names something twice")
+        if any(not re.fullmatch(ASSET_PATH, f) or not f.endswith(".json") for f in self.files):
+            raise ValueError("files are .json files of the module's assets")
+        if any(not re.fullmatch(VISUALIZER_FILE_SUFFIX, s) for s in self.suffixes):
+            raise ValueError("suffixes look like .milk")
+        return self
+
+
+VISUALIZER_EXTENSION_KEYS = tuple(VisualizerExtensionSpec.model_fields)
+
+
 class Automation(_Strict):
     triggers: list[AutomationTrigger] = Field(default_factory=list, max_length=MAX_AUTOMATION_TRIGGERS)
     actions: list[AutomationAction] = Field(default_factory=list, max_length=MAX_AUTOMATION_ACTIONS)
@@ -1164,6 +1229,9 @@ class Manifest(_Strict):
     insights_extensions: list[InsightsExtensionSpec] = Field(
         default_factory=list, max_length=MAX_INSIGHTS_EXTENSIONS
     )  # Phase 43
+    visualizer_extensions: list[VisualizerExtensionSpec] = Field(
+        default_factory=list, max_length=MAX_VISUALIZER_EXTENSIONS
+    )  # Phase 44
 
     @field_validator("id")
     @classmethod
@@ -1248,7 +1316,30 @@ class Manifest(_Strict):
         self._migration_adapters()
         self._blend_extensions()
         self._insights_extensions()
+        self._visualizer_extensions()
         return self
+
+    def _visualizer_extensions(self) -> None:
+        """visualizer_extensions and the visualizer:extend permission go together. A static module can bring presets, but
+        has no service that could read files."""
+        if not self.visualizer_extensions:
+            if VISUALIZER_PERMISSION in self.permissions:
+                raise ValueError(f"permissions: {VISUALIZER_PERMISSION} needs visualizer_extensions")
+            return
+        if VISUALIZER_PERMISSION not in self.permissions:
+            raise ValueError(f"visualizer_extensions need the {VISUALIZER_PERMISSION} permission")
+        if len({e.key for e in self.visualizer_extensions}) != len(self.visualizer_extensions):
+            raise ValueError("visualizer_extensions: a key is used twice")
+        assets = {a.path for a in self.assets.files} if self.assets else set()
+        for extension in self.visualizer_extensions:
+            if extension.kind == "importer" and self.runtime == "static":
+                raise ValueError("visualizer_extensions: a static module has no service to read files")
+            missing = [f for f in extension.files if f not in assets]
+            if missing:
+                raise ValueError(f"visualizer_extensions.{extension.key}: {missing[0]} isn't in assets.files")
+        if parse_version(self.minimum_sonara_version) < VISUALIZER_SINCE:
+            since = ".".join(str(part) for part in VISUALIZER_SINCE)
+            raise ValueError(f"visualizer_extensions need minimum_sonara_version {since} or later")
 
     def _insights_extensions(self) -> None:
         """insights_extensions and the insights:extend permission go together, and the module names every other

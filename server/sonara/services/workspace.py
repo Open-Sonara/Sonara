@@ -53,7 +53,9 @@ MAX_DIVIDERS = 100
 KEY = re.compile(
     r"^(?:liked|wishlist|(?:playlist|folder|album|artist|genre|divider|collection|blend):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
     r"[0-9a-f]{4}-"
-    r"[0-9a-f]{12}|page:[a-z0-9-]{1,40}|module:[a-z0-9._-]{1,64}:[a-z0-9._-]{1,40})$"
+    # a Visualizer preset is named by a reference, not by an id alone (Phase 44): "visualizer:builtin:aurora"
+    r"[0-9a-f]{12}|visualizer:(?:builtin:[a-z0-9][a-z0-9_-]{0,39}|preset:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})|"
+    r"page:[a-z0-9-]{1,40}|module:[a-z0-9._-]{1,64}:[a-z0-9._-]{1,40})$"
 )
 FILTERS = ("all", "playlists", "albums", "artists", "genres", "folders", "downloads", "smart")
 SORTS = ("custom", "recent_played", "recent_added", "alphabetical", "creator", "most_played")
@@ -104,6 +106,14 @@ DESTINATIONS: tuple[Destination, ...] = (
         "library",
         "library.stream",
         "Playlists made from the music several people like.",
+    ),
+    # Phase 44: hidden while the Visualizer is off for the server or the person (destinations(user, db))
+    Destination(
+        "visualizer",
+        "Visualizer",
+        "library",
+        "library.stream",
+        "Pictures that move with the music: presets, collections, rules and displays.",
     ),
     Destination("genres", "Genres", "library", "library.view"),
     Destination("smart-playlists", "Smart playlists", "library", "playlists.create"),
@@ -207,14 +217,16 @@ _DESTINATIONS = {d.id: d for d in DESTINATIONS}
 
 
 def destinations(user: User, db: Session | None = None) -> list[Destination]:
-    """The pages ``user`` may open; with ``db``, Time Machine is left out while it's off for the server or them,
-    Blends while they're off for the server, and Insights is called Statistics while it's off for the server or
-    them."""
+    """The pages ``user`` may open; with ``db``, Time Machine and the Visualizer are left out while they're off for the
+    server or them, Blends while they're off for the server, and Insights is called Statistics while it's off for the
+    server or them."""
     found = [d for d in DESTINATIONS if d.permission is None or user.has_permission(d.permission)]
     if db is not None and not _time_machine_on(db, user):
         found = [d for d in found if d.id != "time-machine"]
     if db is not None and not _blends_on(db):
         found = [d for d in found if d.id != "blends"]
+    if db is not None and not _visualizer_on(db, user):
+        found = [d for d in found if d.id != "visualizer"]
     if db is not None and not insights_on(db, user):
         statistics = Destination("statistics", "Statistics", "library", "library.stream")
         found = [statistics if d.id == "statistics" else d for d in found]
@@ -232,6 +244,12 @@ def insights_on(db: Session, user: User) -> bool:
     from sonara.services.insights import config, preferences
 
     return config.enabled(db) and preferences.get(db, user).enabled
+
+
+def _visualizer_on(db: Session, user: User) -> bool:
+    from sonara.services.visualizer import preferences
+
+    return preferences.available(db, user)
 
 
 def _blends_on(db: Session) -> bool:
@@ -642,7 +660,7 @@ def _changed(db: Session, user: User, what: str) -> None:
 class Item:
     key: str
     # liked | playlist | smart_playlist | blend | folder | album | artist | genre | collection | page | module |
-    # wishlist | divider
+    # visualizer | wishlist | divider
     kind: str
     title: str
     id: uuid.UUID | None = None
@@ -763,6 +781,21 @@ def _blend_items(db: Session, user: User, rows: dict[str, UserSidebarItem]) -> l
                           folder_id=row.folder_id if row is not None else None, added_at=blend.created_at,
                           actions=[*play, "pin", "move", "remove", "open"], _default=4000 + n))  # fmt: skip
     return items
+
+
+def _visualizer_items(db: Session, user: User, rows: dict[str, UserSidebarItem]) -> list[Item]:
+    """The Visualizer presets somebody added (Phase 44). One that is gone or no longer shared is kept but not shown."""
+    if not rows or not _visualizer_on(db, user):
+        return []
+    from sonara.services.visualizer import presets
+
+    found = presets.brief(db, user, [key.partition(":")[2] for key in rows])
+    return [
+        Item(key=f"visualizer:{b.ref}", kind="visualizer", id=b.id, title=b.name, subtitle="Visualizer preset",
+             description=b.description or None, artwork_url=b.preview_url, added_at=rows[f"visualizer:{b.ref}"].created_at,
+             actions=["pin", "remove", "open"], _default=8800 + n)
+        for n, b in enumerate(sorted(found.values(), key=lambda b: b.name.casefold()))
+    ]  # fmt: skip
 
 
 def _collect(db: Session, user: User) -> list[Item]:
@@ -900,6 +933,10 @@ def _collect(db: Session, user: User) -> list[Item]:
                               subtitle="Collection", description=collection.description, artwork_url=collection.artwork_url,
                               added_at=collection_keys[collection.id].created_at, actions=["pin", "remove", "open"],
                               _default=8500 + n))  # fmt: skip
+
+    items += _visualizer_items(
+        db, user, {k: r for k, r in rows.items() if k.startswith("visualizer:") and r.added}
+    )
 
     from sonara.models import WishlistItem
 
@@ -1234,6 +1271,14 @@ def add(db: Session, user: User, key: str) -> None:
         collection = db.get(Collection, _key_id(key))
         if collection is None or collection_access.access(db, user, collection) is None:
             raise NotFound("Collection not found.")
+        row = _row(db, user, key)
+        row.added, row.hidden = True, False
+    elif kind == "visualizer":  # Phase 44
+        from sonara.services.visualizer import presets
+
+        ref = key.partition(":")[2]
+        if not _visualizer_on(db, user) or ref not in presets.brief(db, user, [ref]):
+            raise NotFound("Preset not found.")
         row = _row(db, user, key)
         row.added, row.hidden = True, False
     elif kind == "module":
