@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRightLeft, AudioWaveform, BarChart3, Blend, DatabaseBackup, Gift, History, Hourglass, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Workflow, Wrench } from "lucide-react";
+import { ArrowRightLeft, AudioWaveform, BarChart3, Blend, DatabaseBackup, Gift, History, Hourglass, Library, LibraryBig, LogOut, Radar, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Tags, UserRound, Waves, Workflow, Wrench } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -31,6 +31,8 @@ const LIBRARY_PAGES: { href: string; label: string; icon: typeof Library; permis
   { href: "/time-machine", label: "Time Machine", icon: Hourglass, permission: "library.stream" },
   // Phase 42: Sonara Blend (pinnable as the page destination "blends")
   { href: "/blends", label: "Blends", icon: Blend, permission: "library.stream" },
+  // Phase 44: Sonara Visualizer, while it's on for the server and for you (pinnable as the page destination "visualizer")
+  { href: "/visualizer", label: "Visualizer", icon: Waves, permission: "library.stream" },
   { href: "/genres", label: "Genres", icon: Tags, permission: "library.view" },
   { href: "/smart-playlists", label: "Smart playlists", icon: Sparkles, permission: "playlists.create" },
   // Phase 35: Sonara Collections (pinnable as the page destination "collections")
@@ -74,10 +76,10 @@ function FlowMenuItem() {
 }
 
 export function UserMenu() {
-  const { user, signOut } = useAuth();
+  const { user, features, signOut } = useAuth();
   const statistics = useStatisticsPlace();
   if (!user) return null;
-  const pages = LIBRARY_PAGES.map((p) => (p.href === "/insights" ? { ...p, ...statistics } : p));
+  const pages = LIBRARY_PAGES.filter((p) => p.href !== "/visualizer" || features?.visualizer).map((p) => (p.href === "/insights" ? { ...p, ...statistics } : p));
   const name = user.display_name || user.username;
   return (
     <DropdownMenu>

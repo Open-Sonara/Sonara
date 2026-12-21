@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { insightsPageBuilt } from "@/lib/insights/nav";
-import { appliedLink, describeBlendCover, describeCard, describeInboxRules, describeInsightsFile, describeLayout, describeWidget, parseKindFilter, templateKindLabel } from "./templates";
+import { appliedLink, describeBlendCover, describeCard, describeInboxRules, describeInsightsFile, describeLayout, describeVisualizerPreset, describeWidget, parseKindFilter, templateKindLabel } from "./templates";
 
 describe("templates", () => {
   it("names the kinds and reads the kind filter", () => {
@@ -12,6 +12,8 @@ describe("templates", () => {
     expect(parseKindFilter("blend_artwork")).toBe("blend_artwork");
     expect(templateKindLabel("insights_report")).toBe("Insights report");
     expect(parseKindFilter("insights_card")).toBe("insights_card");
+    expect(templateKindLabel("visualizer_preset")).toBe("Visualizer preset");
+    expect(parseKindFilter("visualizer_preset")).toBe("visualizer_preset");
     expect(templateKindLabel("something_new")).toBe("Something new");
     expect(parseKindFilter("layout")).toBe("layout");
     expect(parseKindFilter("nope")).toBe("all");
@@ -42,6 +44,22 @@ describe("templates", () => {
     expect(describeWidget({ options: {} })).toEqual([{ label: "Allowed sites", value: "Any site" }]);
     expect(describeInboxRules({ rules: [{ name: "Podcasts", field: "genre", operator: "contains", value: "podcast" }] })).toEqual(["Podcasts: genre contains “podcast”"]);
     expect(describeInboxRules({})).toEqual([]);
+  });
+
+  it("describes a visualizer preset without its document", () => {
+    const content = { meta: { name: "Reef", description: "Slow waves", author: "Kim", license: "CC0-1.0", tags: ["calm", "sea"] }, accessibility: { flashing: "none", motion: "low" }, scene: { layers: [{}, {}] } };
+    expect(describeVisualizerPreset(content)).toEqual([
+      { label: "Description", value: "Slow waves" },
+      { label: "By", value: "Kim" },
+      { label: "License", value: "CC0-1.0" },
+      { label: "Tags", value: "calm, sea" },
+      { label: "Layers", value: "2" },
+      { label: "Movement", value: "Calm. Doesn’t flash" },
+    ]);
+    expect(describeVisualizerPreset({})).toEqual([
+      { label: "Layers", value: "0" },
+      { label: "Movement", value: "Not said" },
+    ]);
   });
 
   it("describes a Blend cover design", () => {
@@ -108,5 +126,8 @@ describe("templates", () => {
     const card = appliedLink({ kind: "insights_card", name: "Night" });
     expect(card.message).toBe("Added the card design “Night”. Choose it when you make a statistics card.");
     expect(card.href).toBe(insightsPageBuilt("shared") ? "/insights/shared" : "/insights");
+    const preset = { kind: "visualizer_preset", name: "Reef", preset_ref: "preset:0f0e0d0c-0b0a-4908-8706-050403020100" };
+    expect(appliedLink(preset)).toEqual({ href: `/visualizer?preset=${encodeURIComponent(preset.preset_ref)}`, label: "Open the preset", message: "The preset “Reef” is in your visualizer presets." });
+    expect(appliedLink({ ...preset, lost: ["scene.speed"] }).message).toContain("One change of yours doesn’t fit this version and was left out.");
   });
 });

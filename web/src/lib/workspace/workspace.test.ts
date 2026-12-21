@@ -186,6 +186,7 @@ describe("destinations", () => {
     expect(destinationRoute("admin-backups")).toBe("/vault");
     expect(destinationRoute("vault")).toBe("/vault");
     expect(destinationRoute("time-machine")).toBe("/time-machine");
+    expect(destinationRoute("visualizer")).toBe("/visualizer");
     expect(destinationRoute("versions")).toBe("/versions");
     expect(destinationRoute("version-review")).toBe("/library/version-review");
     expect(destinationRoute("tracks")).toBe("/library?tab=tracks");
@@ -200,6 +201,10 @@ describe("destinations", () => {
     expect(destinationRoute("compilations")).toBe("/compilations");
     expect(entryHref({ kind: "wishlist", id: null, destination: null, key: "wishlist" })).toBe("/wishlist");
     expect(destinationRoute("settings-event-webhooks")).toBe("/settings/developer#event-webhooks");
+    const preset = { kind: "visualizer", id: null, destination: null };
+    expect(entryHref({ ...preset, key: "visualizer:builtin:aurora" })).toBe("/visualizer?preset=builtin%3Aaurora");
+    expect(entryHref({ ...preset, key: "visualizer:something" })).toBeNull();
+    expect(entryHref(preset)).toBeNull();
   });
 });
 

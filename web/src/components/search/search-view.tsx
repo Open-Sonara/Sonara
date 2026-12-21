@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blend, ChartColumn, Clock, Disc3, FileText, Hash, ListMusic, Mic2, Music, Search, SearchX, Smile, Sparkles, Tags, X } from "lucide-react";
+import { Blend, ChartColumn, Clock, Disc3, FileText, Hash, ListMusic, Mic2, Music, Search, SearchX, Smile, Sparkles, Tags, Waves, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -19,6 +19,7 @@ import { insightsPageBuilt } from "@/lib/insights/nav";
 import { useCanCreatePlaylists } from "@/lib/library/use-playlists";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/lib/utils/use-debounced-value";
+import { presetHref } from "@/lib/viz-app/nav";
 import { ModuleSlot } from "@/components/modules/slots";
 import { TopResult } from "./top-result";
 
@@ -236,7 +237,8 @@ export function SearchView() {
   const ex = extras.data && extras.data.query === q ? extras.data : undefined;
   const dashboards = insightsPageBuilt("dashboards") ? (ex?.insights_dashboards ?? []) : [];
   const reports = insightsPageBuilt("reports") ? (ex?.insights_reports ?? []) : [];
-  const hasExtras = Boolean(ex && (ex.interpretation || ex.playlists.length || ex.genres.length || ex.moods.length || ex.tags.length || ex.blends?.length || dashboards.length || reports.length));
+  const presets = (ex?.visualizer_presets ?? []).map((p) => ({ id: p.ref, name: p.name }));
+  const hasExtras = Boolean(ex && (ex.interpretation || ex.playlists.length || ex.genres.length || ex.moods.length || ex.tags.length || ex.blends?.length || dashboards.length || reports.length || presets.length));
   const empty = data && data.tracks.length === 0 && data.albums.length === 0 && data.artists.length === 0 && !hasExtras;
   const interpreted = Boolean(ex?.interpretation);
 
@@ -390,6 +392,11 @@ export function SearchView() {
               {reports.length > 0 && (
                 <Group title="Insights reports">
                   <ChipLinks items={reports} icon={FileText} hrefFor={(id) => `/insights/reports/${id}`} label="Insights reports" />
+                </Group>
+              )}
+              {presets.length > 0 && (
+                <Group title="Visualizer presets">
+                  <ChipLinks items={presets} icon={Waves} hrefFor={presetHref} label="Visualizer presets" />
                 </Group>
               )}
               {ex && ex.genres.length > 0 && (

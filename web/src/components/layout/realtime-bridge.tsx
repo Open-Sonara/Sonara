@@ -16,6 +16,7 @@ import { qualityEventHandler } from "@/lib/quality/realtime";
 import { RealtimeClient, type RealtimeEvent } from "@/lib/realtime/client";
 import { timeMachineEventHandler } from "@/lib/timemachine/realtime";
 import { vaultEventHandler } from "@/lib/vault/realtime";
+import { visualizerEventHandler } from "@/lib/viz-app/realtime";
 import { watchEventHandler } from "@/lib/watch/realtime";
 
 export const NOW_PLAYING_KEY = ["me", "now-playing"] as const;
@@ -38,7 +39,7 @@ export function RealtimeBridge() {
 
   useEffect(() => {
     if (!userId) return;
-    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration", canVault && "vault", canStream && "timemachine", canStream && "blend", canStream && "insights"].filter(
+    const channels = ["workspace", canStream && "playback", canView && "library", canView && "playlist", canDownload && "download", canCollect && "collection", canQuality && "quality", canStream && "watch", canMigrate && "migration", canVault && "vault", canStream && "timemachine", canStream && "blend", canStream && "insights", canStream && "visualizer"].filter(
       (c): c is string => Boolean(c),
     );
     // Phase 35: collection snapshots refresh the affected queries in batches; a reconnect refetches them all.
@@ -57,6 +58,8 @@ export function RealtimeBridge() {
     const blends = blendEventHandler(queryClient);
     // Phase 43: Sonara Insights (newer numbers, achievements, reports, exports, jobs); owner only, session-only channel.
     const insights = insightsEventHandler(queryClient);
+    // Phase 44: Sonara Visualizer (settings, presets, what is connected); owner only. Nothing per beat comes this way.
+    const visualizer = visualizerEventHandler(queryClient);
     if (channels.length === 0) return;
     const refreshAll = () => {
       void queryClient.invalidateQueries({ queryKey: NOW_PLAYING_KEY });
@@ -70,6 +73,7 @@ export function RealtimeBridge() {
       if (canStream) timeMachine.resync();
       if (canStream) blends.resync();
       if (canStream) insights.resync();
+      if (canStream) visualizer.resync();
     };
     const client = new RealtimeClient(channels, {
       onSnapshot: (message) => {
@@ -97,6 +101,7 @@ export function RealtimeBridge() {
         else if (type.startsWith("timemachine.")) timeMachine.handle(event);
         else if (type.startsWith("blend.")) blends.handle(event);
         else if (type.startsWith("insights.")) insights.handle(event);
+        else if (type.startsWith("visualizer.")) visualizer.handle(event);
       },
     });
     client.start();
@@ -110,6 +115,7 @@ export function RealtimeBridge() {
       timeMachine.stop();
       blends.stop();
       insights.stop();
+      visualizer.stop();
     };
   }, [userId, canStream, canView, canDownload, canCollect, canQuality, canMigrate, canVault, queryClient]);
 

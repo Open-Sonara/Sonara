@@ -1,5 +1,6 @@
 import type { Destination, LibraryEntry, LibraryFilter, LibraryMove, LibrarySort, WorkspaceLayout } from "@/lib/api/types";
 import { moduleKeyHref } from "@/lib/modules/modules";
+import { presetHref, readPresetRef } from "@/lib/viz-app/nav";
 
 // --- the library tree ---------------------------------------------------------------------------------------------
 
@@ -169,7 +170,7 @@ export function lengthLabel(ms: number): string {
   return h > 0 ? `${h} h ${minutes % 60} min` : `${minutes} min`;
 }
 
-const KIND_LABELS: Record<string, string> = { divider: "Divider", liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", blend: "Blend", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist" };
+const KIND_LABELS: Record<string, string> = { divider: "Divider", liked: "Playlist", playlist: "Playlist", smart_playlist: "Smart playlist", blend: "Blend", folder: "Folder", album: "Album", artist: "Artist", genre: "Genre", page: "Shortcut", wishlist: "Wishlist", visualizer: "Visualizer preset" };
 
 /** The second line of an entry: its kind, then the server's subtitle (without saying the kind twice). */
 export function entrySubtitle(e: Pick<LibraryEntry, "kind" | "subtitle" | "creator">): string {
@@ -247,6 +248,8 @@ export const DESTINATION_ROUTES: Record<string, string> = {
   // Phase 43: Sonara Insights (the server calls it Statistics while Insights is off, and `/insights` then goes to `/stats`)
   statistics: "/insights",
   rewind: "/rewind",
+  // Phase 44: Sonara Visualizer (hidden by the server while it's off for the server or the person)
+  visualizer: "/visualizer",
   genres: "/genres",
   "smart-playlists": "/smart-playlists",
   imports: "/imports",
@@ -321,6 +324,11 @@ export function entryHref(e: Pick<LibraryEntry, "kind" | "id" | "destination"> &
       return "/wishlist";
     case "collection": // Phase 35: a collection pinned from its page
       return e.id ? `/collections/${e.id}` : null;
+    case "visualizer": {
+      // Phase 44: a pinned preset. Its key names it ("visualizer:builtin:aurora"); one of Sonara's own has no id.
+      const ref = readPresetRef(e.key?.slice("visualizer:".length));
+      return ref ? presetHref(ref) : null;
+    }
     default:
       return null;
   }

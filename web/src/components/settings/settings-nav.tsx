@@ -45,6 +45,7 @@ import {
   Tags,
   UserRound,
   Users,
+  Waves,
   Workflow,
   Wrench,
   type LucideIcon,
@@ -57,6 +58,7 @@ import { useGuestDemo } from "@/lib/auth/use-demo";
 import { blendPageBuilt } from "@/lib/blend/nav";
 import { insightsPageBuilt } from "@/lib/insights/nav";
 import { migrationSettingsAvailable } from "@/lib/migration/nav";
+import { VIZ_SERVER_SETTINGS, VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
 import { timeMachinePageBuilt } from "@/lib/timemachine/nav";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/states";
@@ -98,6 +100,8 @@ export const ACCOUNT_SECTIONS: SettingsSection[] = [
   { href: "/settings/privacy", label: "Privacy", icon: Shield },
   // Phase 43: your Insights preferences; administrators find the `insights` settings group on the same page
   { href: "/insights/settings", label: "Insights", icon: ChartColumn, permission: "library.stream", available: insightsPageBuilt("settings") },
+  // Phase 44: your settings are in the Visualizer's center (listed once U1's page works)
+  { href: VIZ_SETTINGS, label: "Visualizer", icon: Waves, permission: "library.stream", available: vizBuilt("settings") },
   { href: "/settings/sessions", label: "Sessions", icon: MonitorSmartphone },
   { href: "/settings/integrations", label: "Integrations", icon: Plug },
   { href: "/settings/videos", label: "Videos", icon: Clapperboard, permission: "library.stream" },
@@ -130,6 +134,8 @@ export const ADMIN_SECTIONS: SettingsSection[] = [
   { href: "/blends/settings", label: "Blend", icon: Blend, permission: "system.manage", available: blendPageBuilt("settings") },
   // Phase 41: the `timemachine` settings group lives in the Time Machine center's settings
   { href: "/time-machine/settings", label: "Time Machine", icon: Hourglass, permission: "system.manage", available: timeMachinePageBuilt("settings") },
+  // Phase 44: the `visualizer` settings group
+  { href: VIZ_SERVER_SETTINGS, label: "Visualizer", icon: Waves, permission: "system.manage" },
   { href: "/settings/subscriptions", label: "Subscriptions", icon: Rss, permission: "system.manage" },
   { href: "/settings/server", label: "Server settings", icon: Server, permission: "system.manage" },
   { href: "/settings/modules", label: "Modules", icon: Puzzle, permission: "system.manage" },

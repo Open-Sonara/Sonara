@@ -1,7 +1,8 @@
 import type { Permission, TemplateApplyResult } from "@/lib/api/types";
 import { INSIGHTS_HOME, insightsPageBuilt } from "@/lib/insights/nav";
+import { presetHref, VIZ_HOME } from "@/lib/viz-app/nav";
 
-export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork", "insights_dashboard", "insights_report", "insights_card"] as const;
+export const TEMPLATE_KINDS = ["layout", "smart_playlist", "widget", "organization", "inbox_rules", "collection_profile", "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork", "insights_dashboard", "insights_report", "insights_card", "visualizer_preset"] as const;
 
 export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   layout: "Layout",
@@ -18,6 +19,7 @@ export const TEMPLATE_KIND_LABELS: Record<string, string> = {
   insights_dashboard: "Insights dashboard",
   insights_report: "Insights report",
   insights_card: "Statistics card",
+  visualizer_preset: "Visualizer preset",
 };
 
 /** Plural headings for the kind filter. */
@@ -37,6 +39,7 @@ export const TEMPLATE_KIND_FILTERS: { value: string; label: string }[] = [
   { value: "insights_dashboard", label: "Insights dashboards" },
   { value: "insights_report", label: "Insights reports" },
   { value: "insights_card", label: "Statistics cards" },
+  { value: "visualizer_preset", label: "Visualizer presets" },
 ];
 
 export function templateKindLabel(kind: string): string {
@@ -59,6 +62,7 @@ export const TEMPLATE_PERMISSIONS: Record<string, Permission | null> = {
   insights_dashboard: "insights.use",
   insights_report: "insights.use",
   insights_card: "insights.use",
+  visualizer_preset: "visualizer.use",
 };
 
 /** What applying a template of this kind creates. */
@@ -77,6 +81,7 @@ export const TEMPLATE_CREATES: Record<string, string> = {
   insights_dashboard: "Applying adds the dashboard to yours. It shows your own numbers; what it names that isn’t in your library is listed on it.",
   insights_report: "Applying adds the report to yours, switched off. Nothing is made until you turn it on or run it.",
   insights_card: "Applying keeps the design with your statistics card designs. Nothing is drawn or shared until you make a card with it.",
+  visualizer_preset: "Applying adds the preset to your visualizer presets. Nobody else sees it until you share it. If you have an older version of it, that one is updated and keeps what you changed.",
 };
 
 export function parseKindFilter(value: string | null): string {
@@ -202,6 +207,25 @@ export function describeCard(content: Record<string, unknown>): { label: string;
   ];
 }
 
+const FLASHING: Record<string, string> = { none: "Doesn’t flash", mild: "May flash a little", strong: "Flashes strongly" };
+const MOTION: Record<string, string> = { still: "Still", low: "Calm", medium: "Lively", high: "Fast" };
+
+/** A visualizer preset (Phase 44, `services/visualizer/documents.py`) in words: the file is the preset's document. */
+export function describeVisualizerPreset(content: Record<string, unknown>): { label: string; value: string }[] {
+  const meta = record(content.meta);
+  const said = record(content.accessibility);
+  const layers = record(content.scene).layers;
+  const tags = Array.isArray(meta.tags) ? meta.tags.map(String) : [];
+  return [
+    ...(meta.description ? [{ label: "Description", value: String(meta.description) }] : []),
+    ...(meta.author ? [{ label: "By", value: String(meta.author) }] : []),
+    ...(meta.license ? [{ label: "License", value: String(meta.license) }] : []),
+    ...(tags.length ? [{ label: "Tags", value: tags.join(", ") }] : []),
+    { label: "Layers", value: String(Array.isArray(layers) ? layers.length : 0) },
+    { label: "Movement", value: [MOTION[String(said.motion)], FLASHING[String(said.flashing)]].filter(Boolean).join(". ") || "Not said" },
+  ];
+}
+
 /** Where to find what applying created, and how to say it. */
 export function appliedLink(result: TemplateApplyResult): { href: string; label: string; message: string } {
   const name = result.name ? `“${result.name}”` : "it";
@@ -242,6 +266,11 @@ export function appliedLink(result: TemplateApplyResult): { href: string; label:
       return insightsLink("reports", result.report_id, "Open the report", `Added the report ${name}, switched off. Run it, or turn its schedule on.${unmatched(result)}`);
     case "insights_card":
       return insightsLink("shared", undefined, "Make a card", `Added the card design ${name}. Choose it when you make a statistics card.`);
+    case "visualizer_preset": {
+      const lost = result.lost?.length ?? 0;
+      const left = lost ? ` ${lost === 1 ? "One change of yours doesn’t" : `${lost} changes of yours don’t`} fit this version and ${lost === 1 ? "was" : "were"} left out.` : "";
+      return { href: result.preset_ref ? presetHref(result.preset_ref) : VIZ_HOME, label: "Open the preset", message: `The preset ${name} is in your visualizer presets.${left}` };
+    }
     default:
       return { href: "/templates", label: "Back to templates", message: "Applied." };
   }

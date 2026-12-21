@@ -54,6 +54,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { PresetPicture } from "@/components/visualizer/preset-picture";
 import { playlistsApi, workspaceApi } from "@/lib/api/endpoints";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
@@ -110,6 +111,7 @@ const REMOVE_TEXT: Record<string, string> = {
   artist: "The artist is unsaved. Their music stays in the library.",
   genre: "The genre shortcut is removed.",
   page: "The shortcut is removed. The page stays where it was.",
+  visualizer: "The preset is removed from Your Library. It isn’t deleted.",
 };
 
 function removeText(entry: LibraryEntry): string {
@@ -128,6 +130,7 @@ export function useInvalidateLibrary() {
 function EntryArt({ entry, size }: { entry: LibraryEntry; size: "sm" | "md" | "lg" }) {
   const box = size === "lg" ? "aspect-square w-full" : size === "md" ? "size-12" : "size-9";
   const Icon = (KIND_ICON as Record<string, typeof Heart>)[entry.kind];
+  if (entry.kind === "visualizer") return <PresetPicture url={entry.artwork_url} sizes={size === "lg" ? "160px" : "48px"} className={cn("rounded-md", box)} />;
   if (Icon && !entry.artwork_url && entry.cover_urls.length === 0) {
     return (
       <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-md", box, entry.kind === "liked" ? "bg-gradient-to-br from-brand to-brand/50 text-brand-foreground" : "bg-muted text-muted-foreground")}>

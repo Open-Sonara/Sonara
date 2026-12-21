@@ -28,6 +28,7 @@ import {
   appliedLink,
   describeBlendCover,
   describeCard,
+  describeVisualizerPreset,
   describeInboxRules,
   describeInsightsFile,
   describeLayout,
@@ -105,6 +106,8 @@ function ContentPreview({ detail }: { detail: TemplateDetail }) {
       return <Rows rows={describeInsightsFile(content)} />;
     case "insights_card":
       return <Rows rows={describeCard(content)} />;
+    case "visualizer_preset":
+      return <Rows rows={describeVisualizerPreset(content)} />;
     default:
       return <pre className="max-h-64 overflow-auto rounded-lg border bg-background/60 p-2 font-mono text-xs">{JSON.stringify(content, null, 2)}</pre>;
   }
