@@ -28,7 +28,7 @@ from sonara.core.security import (
 )
 from sonara.core.timeutil import utcnow
 from sonara.models import AuthSession, Invite, MigrationSourceMapping, User
-from sonara.services import accounts, audit
+from sonara.services import accounts, audit, connections
 from sonara.services.permissions import SELF_REGISTRATION_ROLES
 from sonara.services.settings import AccountSettings, SetupState, get_group
 
@@ -98,6 +98,7 @@ def resolve_session(db: Session, token: str, *, ip_address: str | None = None) -
 def rotate_session(
     db: Session, current: AuthSession, *, user_agent: str | None, ip_address: str | None
 ) -> IssuedSession:
+    # Its open connections aren't told: they end within a minute, when the browser has its new cookie
     current.revoked_at = utcnow()
     issued = create_session(
         db, current.user, user_agent=user_agent, ip_address=ip_address, persistent=current.persistent
@@ -111,6 +112,7 @@ def revoke_session(db: Session, session: AuthSession) -> None:
     if session.revoked_at is None:
         session.revoked_at = utcnow()
         db.flush()
+        connections.recheck(db, session.user_id)
 
 
 def revoke_user_sessions(
@@ -125,6 +127,7 @@ def revoke_user_sessions(
         stmt = stmt.where(AuthSession.id != except_session_id)
     result = db.execute(stmt.execution_options(synchronize_session=False))
     db.expire_all()
+    connections.recheck(db, user_id)
     return int(getattr(result, "rowcount", 0) or 0)
 
 

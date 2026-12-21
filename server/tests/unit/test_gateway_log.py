@@ -19,19 +19,20 @@ def test_secrets_in_the_address_are_not_logged() -> None:
     block = _log_block()
     assert "format filter {" in block
     hidden = set(re.findall(r"^\s+replace (\S+) REDACTED$", block, re.MULTILINE))
-    # Subsonic sign-in (services/subsonic/auth.py), storage events, signed links, sign-in answers.
-    assert {"p", "t", "s", "apiKey", "token", "sig", "code", "state"} <= hidden
+    # Subsonic sign-in (services/subsonic/auth.py), storage events, signed links, sign-in answers, widgets (/api/v1/events).
+    assert {"p", "t", "s", "apiKey", "token", "sig", "code", "state", "widget"} <= hidden
 
 
 def test_secrets_in_headers_are_not_logged() -> None:
     """Caddy hides Cookie and Authorization by itself; these it doesn't know."""
     from sonara.api.v1.blends_guests import GuestToken
     from sonara.services.insights import links
+    from sonara.services.visualizer import overlays
 
     (_, header) = get_args(GuestToken)
     hidden = set(re.findall(r"^\s+request>headers>(\S+) delete$", _log_block(), re.MULTILINE))
     assert {"X-Csrf-Token", header.alias, "Referer"} <= hidden and header.alias == "X-Blend-Guest"
-    assert links.HEADER in hidden
+    assert {links.HEADER, overlays.HEADER} <= hidden
 
 
 def test_every_log_goes_through_the_filter() -> None:

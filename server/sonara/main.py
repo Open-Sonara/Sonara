@@ -16,6 +16,7 @@ from sonara.api.connect_ws import router as connect_router
 from sonara.api.events_api import router as events_router
 from sonara.api.subsonic import router as subsonic_router
 from sonara.api.v1 import router as v1_router
+from sonara.api.visualizer_ws import router as visualizer_socket_router
 from sonara.core import garbage
 from sonara.core.config import get_settings
 from sonara.core.errors import install_error_handlers
@@ -106,6 +107,7 @@ def create_app() -> FastAPI:
 
     app.include_router(v1_router)
     app.include_router(connect_router)  # /ws/connect
+    app.include_router(visualizer_socket_router)  # /ws/visualizer
     app.include_router(events_router)  # /api/v1/ws and /api/v1/events
     app.include_router(subsonic_router)  # /rest (Subsonic apps, Phase 39)
     return app

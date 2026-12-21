@@ -96,6 +96,10 @@ def cmd_api(args: argparse.Namespace) -> int:
         access_log=False,
         log_config=None,
         timeout_graceful_shutdown=20,
+        # Sockets: no message is larger than a preset that isn't saved yet, and what is sent many times a second to several
+        # screens isn't worth packing again for each of them
+        ws_max_size=256 * 1024,
+        ws_per_message_deflate=False,
     )
     return 0
 

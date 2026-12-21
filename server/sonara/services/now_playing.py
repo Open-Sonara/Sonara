@@ -26,7 +26,7 @@ from sonara.core.crypto import derive_key
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import Album, Artist, Device, ListeningEvent, PublicProfile, Track, User
-from sonara.services import connect, imported_history, private_sessions
+from sonara.services import connect, events, imported_history, private_sessions
 from sonara.services.library.catalog import role_ids
 
 if TYPE_CHECKING:
@@ -77,6 +77,13 @@ def update_profile(db: Session, user: User, values: dict[str, Any]) -> PublicPro
         )  # Phase 42: Blends leave these plays out
     row.updated_at = utcnow()
     db.flush()
+    if values.keys() - {"handle", "statistics"}:
+        from sonara.services.visualizer import live
+
+        # Whoever shows what this person plays asks again: their own pages, widgets on other websites, overlays
+        events.after_commit(db, [user.id], "playback.visibility_changed", {"private": private_session(row)},
+                            to_modules=False)  # fmt: skip
+        live.recheck(db, user.id)
     if {"hidden_artist_ids", "private_minutes"} & values.keys():
         from sonara.services.blend import taste
 
@@ -161,14 +168,16 @@ def track_json(db: Session, track: Track, *, public: bool) -> dict[str, Any]:
 
 
 def _hidden(db: Session, track: Track, row: PublicProfile | None) -> bool:
+    if row is None:
+        return False
+    return bool(row.hide_explicit and track.explicit) or by_hidden_artist(db, track, row)
+
+
+def by_hidden_artist(db: Session, track: Track, row: PublicProfile) -> bool:
     """The rule of the statistics others see (``insights.outside``): a hidden artist's own tracks, those they are a guest on
     or that count for them, and those on their albums."""
     from sonara.services import statistics
 
-    if row is None:
-        return False
-    if row.hide_explicit and track.explicit:
-        return True
     hidden = set(row.hidden_artist_ids or [])
     if not hidden:
         return False
@@ -181,6 +190,19 @@ def _hidden(db: Session, track: Track, row: PublicProfile | None) -> bool:
         return True
     credited = statistics.credited_artists(select(Track.id).where(Track.id == track.id))
     return not hidden.isdisjoint(db.scalars(select(credited.c.artist_id)))
+
+
+def from_hidden_playlist(
+    state: dict[str, Any] | None, track_id: uuid.UUID, row: PublicProfile
+) -> bool | None:
+    """Whether what plays was started from a playlist this person hides. ``state``: what their player told Sonara Connect;
+    None when that isn't about this track (yet)."""
+    hidden = {str(p) for p in row.hidden_playlist_ids or []}
+    if not hidden:
+        return False
+    if state is None or state.get("track_id") != str(track_id):
+        return None
+    return state.get("source_kind") == "playlist" and state.get("source_ref") in hidden
 
 
 def hidden_publicly(db: Session, track: Track, row: PublicProfile | None) -> bool:
@@ -210,6 +232,8 @@ def now_playing(db: Session, user: User, *, public: bool, row: PublicProfile | N
         return nothing
     track = db.get(Track, uuid.UUID(state["track_id"]))
     if track is None or (public and _hidden(db, track, row)):
+        return nothing
+    if public and row is not None and from_hidden_playlist(state, track.id, row):
         return nothing
     position = int(state.get("position_ms") or 0)
     playback: dict[str, Any] = {

@@ -239,10 +239,12 @@ def _forget_insights_settings() -> None:
 
 @pytest.fixture(autouse=True)
 def _forget_visualizer_settings() -> None:
-    """The ``visualizer`` settings group is cached per process for 5 s; a test that changes it mustn't leak."""
-    from sonara.services.visualizer import config
+    """The ``visualizer`` settings group is cached per process for 5 s; a test that changes it mustn't leak. Nor who was
+    connected to ``/ws/visualizer``."""
+    from sonara.services.visualizer import config, live
 
     config.invalidate()
+    live.hub.reset()
 
 
 @pytest.fixture(autouse=True)

@@ -45,7 +45,7 @@ from sonara.models import (
     User,
     UserPreferences,
 )
-from sonara.services import audit, hooks
+from sonara.services import audit, connections, hooks
 from sonara.services.modules import client
 from sonara.services.modules import manifest as mf
 
@@ -277,6 +277,7 @@ def _sync_account(db: Session, module: Module) -> str:
         db.flush()
         module.service_user_id = user.id
     user.is_active, user.display_name, user.roles = module.status == "enabled", module.name[:64], [role]
+    connections.recheck(db, user.id)
     for key in db.scalars(select(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None))):
         key.revoked_at = utcnow()  # a fresh key for every change of grants
     db.flush()
@@ -373,6 +374,7 @@ def disable(db: Session, user: User | None, module: Module, *, reason: str | Non
         account = db.get(User, module.service_user_id)
         if account is not None:
             account.is_active = False  # its API key stops working at once
+            connections.recheck(db, account.id)
     db.flush()
     hooks.forget_targets()
     from sonara.providers.catalog import registry
