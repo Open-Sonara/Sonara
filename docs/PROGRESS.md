@@ -745,7 +745,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44e: the engine — analysis behind the player's bus, scenes, drawing with WebGL 2, Canvas 2D and as a light version, quality, safety | 🚧 | |
 | 44f: foundation — migration 0115 (presets, marks, collections, rules, timelines, pictures, settings per device, usage, lights), documents checked against the engine's catalog with how much they flash and move worked out, settings for the server, a person and a device, presets with marks, the registries others fill (events, permissions, scopes, templates, themes, module extensions, merges, Vault, tick), the center's frame with a first preset list | ✅ | `visualizer.use`; `system.manage` for the server's settings and lights. The center lists only what works (`lib/viz-app/built/u*.ts`), and `GET /visualizer/capabilities` names only what a part of the server provides |
 | 44v1: spectrum, waveform, spectrogram, meters, light version | ⬜ | |
-| 44v2: particles, geometry, fluid | ⬜ | |
+| 44v2: particles, geometry, fluid | ✅ | Layers `particles` (CPU simulation drawn instanced in WebGL 2 or as sprites in Canvas 2D: emitters, bursts, currents, a center, collisions, trails, eight shapes, ready-made connections), `shapes` (outlines, stars, flowers, arcs, lines, repeats, ripples on beats, morphing, shaking with the waveform) and `fluid` (stable fluids in WebGL 2, a gradient where WebGL is drawn by the processor); presets Stardust, Pulse, Nebula, Sakura and Fluid; vitest `particles.test.ts`, `shapes.test.ts`, `fluid.test.ts` |
 | 44v3: shaders, effects, transitions, shader formats of others, safety | ⬜ | |
 | 44v4: three-dimensional scenes | ⬜ | |
 | 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
