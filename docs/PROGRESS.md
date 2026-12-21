@@ -748,7 +748,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44v2: particles, geometry, fluid | ⬜ | |
 | 44v3: shaders, effects, transitions, shader formats of others, safety | ⬜ | |
 | 44v4: three-dimensional scenes | ⬜ | |
-| 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
+| 44v5: covers, palettes, text, lyrics, video, pictures | ✅ | Layers `artwork` (square, circle, record label, record in its sleeve, CD; ring, glow, mirror image, pieces; changes by fading, flipping, sliding, in pieces; a cover drawn for songs without one), `backdrop`, `text`, `track-info`, `clock`, `image`, `lyrics` (scrolling, karaoke, line by line, floating, large words, subtitles, in space; pages without timing; right-to-left, Chinese and Japanese; estimated words only when asked and marked; credit), `video` (the page's own file video; never over an embed); presets Halo, Vinyl, Karaoke, Cinema; `lib/viz-app/{palette,media,dress}.ts`, `lib/videos/video-picture.ts`, 25 genres by name. Vitest `layers/media.test.ts` (64 runs on both backends), `layers/shared/shared.test.ts`, `viz-app/{palette,media,dress}.test.ts`, `videos/video-picture.test.ts` |
 | 44v6: MilkDrop and Butterchurn presets | ⬜ | |
 | 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ⬜ | |
 | 44s2: prepared analyses, palettes, timelines | ⬜ | |
