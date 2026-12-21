@@ -89,12 +89,19 @@ export async function measure(scope: GlScope, key: string, ready: () => void, dr
   }
 
   let perPixel = 0;
+  // More than once: a card that was asleep needs a moment to wake up, and the first round makes room for passes.
+  const round = (width: number, height: number) => Math.max(0, Math.min(run(draw), run(draw), run(draw)) - Math.min(run(clear), run(clear))) / (width * height);
   for (const [width, height] of SIZES) {
     if (scope.disposed || context.lost) return 0;
     scope.resize(target, width, height);
-    // More than once: a card that was asleep needs a moment to wake up, and the first round makes room for passes.
-    const took = Math.min(run(draw), run(draw), run(draw)) - Math.min(run(clear), run(clear));
-    perPixel = Math.max(0, took) / (width * height);
+    perPixel = round(width, height);
+    // Heavy? Once more a little later: the card may have been busy with something else (another tab, a closed scene),
+    // and what is measured now stays for the whole visit.
+    if (perPixel * 1280 * 720 > 4) {
+      await pause(60);
+      if (scope.disposed || context.lost) return 0;
+      perPixel = Math.min(perPixel, round(width, height));
+    }
     const next = SIZES[SIZES.findIndex((s) => s[0] === width) + 1];
     if (!next || perPixel * next[0] * next[1] > 6) break;
     // The picture that runs meanwhile gets its turn.

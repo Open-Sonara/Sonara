@@ -36,9 +36,9 @@ export const shader: LayerEntry = {
     help: "A picture written as GLSL code",
     group: "shader",
     backends: ["webgl2"],
-    // Nobody can tell what code does; authors say it in the preset.
+    // Nobody can tell what code does; authors say it in the preset. That it moves at all is all one can assume.
     flashing: "none",
-    motion: "medium",
+    motion: "low",
     cost: 30,
     coverage: 1,
     params: PARAMS,
