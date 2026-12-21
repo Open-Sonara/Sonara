@@ -493,7 +493,7 @@ class Reader {
   /** Places where a variable is declared, not changed. */
   private readonly declared = new Set<number>();
   private readonly known = new Map<string, ShaderCost>();
-  private readonly running = new Set<string>();
+  private readonly running = new Set<Func>();
   private readonly counted = new Map<number, string>();
   private visits = 0;
 
@@ -657,8 +657,10 @@ class Reader {
       return READS.test(name) ? { rounds: 0, reads: 1, work: 8, size: 1 } : { rounds: 0, reads: 0, work: HEAVY.test(name) ? 6 : 2, size: 1 };
     }
     const most = NOTHING();
-    for (const func of found) {
-      if (args.length !== func.params.length && found.length > 1 && found.some((f) => f.params.length === args.length)) continue;
+    // Which of several with the same name is meant depends on types, which aren't followed here: not one that is running.
+    const others = found.filter((f) => !this.running.has(f));
+    for (const func of others.length ? others : found) {
+      if (args.length !== func.params.length && found.length > 1 && others.some((f) => f.params.length === args.length)) continue;
       const cost = this.body(func, args, line);
       if (cost.work >= most.work) Object.assign(most, cost);
     }
@@ -673,13 +675,13 @@ class Reader {
     const key = `${func.open}:${JSON.stringify([...scope.values.values()].map(([a, b]) => [String(a), String(b)]))}`;
     const known = this.known.get(key);
     if (known) return known;
-    if (this.running.has(func.name)) {
+    if (this.running.has(func)) {
       this.say(line, "recursion", `“${func.name}” calls itself; a shader can’t do that.`);
       return NOTHING();
     }
-    this.running.add(func.name);
+    this.running.add(func);
     const cost = this.block(func.open + 1, func.close, scope, func);
-    this.running.delete(func.name);
+    this.running.delete(func);
     this.known.set(key, cost);
     return cost;
   }
@@ -727,13 +729,17 @@ class Reader {
       this.expression(i + 2, pair[i + 1], scope, cost);
       const then = pair[i + 1] + 1;
       const end = this.after(then);
-      const a = this.block(then, Math.min(end, to), scope, func);
+      // "if (PASSINDEX == 0)" with a fixed number: what never runs costs nothing.
+      const [least, most] = this.sum(i + 2, pair[i + 1], scope);
+      const never = least === 0 && most === 0;
+      const always = least > 0 || most < 0;
+      const a = never ? NOTHING() : this.block(then, Math.min(end, to), scope, func);
       if (list[end]?.text !== "else") {
         add(cost, a);
         return end;
       }
       const last = this.after(end + 1);
-      const b = this.block(end + 1, Math.min(last, to), scope, func);
+      const b = always ? NOTHING() : this.block(end + 1, Math.min(last, to), scope, func);
       const size = a.size + b.size;
       add(cost, a.work >= b.work ? { ...a, size } : { ...b, size });
       return last;

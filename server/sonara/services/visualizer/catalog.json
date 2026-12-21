@@ -829,7 +829,7 @@
           "key": "code",
           "label": "Code",
           "type": "code",
-          "default": "// Rings that follow the bass. u_p1: how many, u_p2: how soft.\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float rings = 0.5 + 0.5 * cos(r * mix(8.0, 60.0, u_p1) - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(rings, mix(12.0, 1.5, u_p2)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
+          "default": "// Rings that follow the bass. The two values appear as controls.\nuniform float rings;    // \"How many rings\" 8..60 = 34\nuniform float softness; // \"Softness\" 0..1 = 0.5\n\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float ring = 0.5 + 0.5 * cos(r * rings - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(ring, mix(12.0, 1.5, softness)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
           "language": "glsl"
         },
         {
@@ -936,6 +936,54 @@
           "advanced": true
         },
         {
+          "key": "p9",
+          "label": "Value 9",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "advanced": true
+        },
+        {
+          "key": "p10",
+          "label": "Value 10",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "advanced": true
+        },
+        {
+          "key": "p11",
+          "label": "Value 11",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "advanced": true
+        },
+        {
+          "key": "p12",
+          "label": "Value 12",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3,
+          "advanced": true
+        },
+        {
           "key": "color_a",
           "label": "Color A",
           "type": "color",
@@ -946,6 +994,20 @@
           "label": "Color B",
           "type": "color",
           "default": "palette:1"
+        },
+        {
+          "key": "color_c",
+          "label": "Color C",
+          "type": "color",
+          "default": "palette:2",
+          "advanced": true
+        },
+        {
+          "key": "color_d",
+          "label": "Color D",
+          "type": "color",
+          "default": "palette:text",
+          "advanced": true
         },
         {
           "key": "colors",
@@ -973,6 +1035,13 @@
         {
           "key": "image",
           "label": "Image",
+          "type": "image",
+          "default": "",
+          "advanced": true
+        },
+        {
+          "key": "image_b",
+          "label": "Image B",
           "type": "image",
           "default": "",
           "advanced": true

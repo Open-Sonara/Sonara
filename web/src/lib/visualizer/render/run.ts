@@ -15,7 +15,7 @@ import { addNeeds, mergeNeeds, sourceById } from "../scene/sources";
 import { TimelineRunner, type ChoiceTarget, type TimelineSink } from "../scene/timeline";
 import type { Backend, PresetDocument, Scene, TimelineDocument } from "../scene/types";
 import type { GlContext } from "./gl/context";
-import { ShaderError } from "./gl/program";
+import { Refusal, ShaderError } from "./gl/program";
 import { ContextLost } from "./gl/programs";
 import { type GlScope, ScopeClosed } from "./gl/scope";
 import type { GlTexture } from "./gl/targets";
@@ -460,6 +460,7 @@ export function easeFlow(flow: number, playing: boolean, dt: number): number {
 
 function problemOf(error: unknown, path: string, label: string): StageProblem {
   if (error instanceof ShaderError) return { code: "shader", path, message: `The code of “${label}” has a mistake: ${error.message}`, lines: error.lines };
+  if (error instanceof Refusal) return { code: "layer_failed", path, message: `“${label}” was left out: ${error.message}` };
   // What an exception says goes to nobody's screen as it is: only that it happened, and where.
   return { code: "layer_failed", path, message: `“${label}” stopped with an error and was left out.` };
 }

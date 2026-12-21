@@ -121,6 +121,7 @@ describe("what it costs", () => {
   it("only counts what runs", () => {
     expect(checkShader(draw("sum = 1.0;", "float unused(vec2 p) { while (true) {} return 0.0; }")).issues).toEqual([]);
     expect(checkShader(draw("#ifdef SLOW\nwhile (true) {}\n#else\nsum = 1.0;\n#endif")).issues).toEqual([]);
+    expect(checkShader(draw("if (PASS == 1) { while (true) {} } else if (PASS == 0) sum += texture(a, uv).r; else sum += fbm(uv);"), { defines: { PASS: 0 } })).toMatchObject({ issues: [], cost: { reads: 1 } });
     expect(codes(draw("#if QUALITY > 1\nwhile (true) {}\n#endif"), { defines: { QUALITY: 2 } })).toEqual(["5 endless"]);
   });
 });
@@ -129,6 +130,7 @@ describe("what isn't possible", () => {
   it("names it and its line", () => {
     expect(codes("#version 300 es\n#extension GL_OES_standard_derivatives : enable\nvec4 draw(vec2 uv) { return vec4(0.0); }")).toEqual(["1 directive", "2 directive"]);
     expect(codes("float f(float x) { return g(x); }\nfloat g(float x) { return f(x); }\nvec4 draw(vec2 uv) { return vec4(f(1.0)); }")).toEqual([expect.stringContaining("recursion")]);
+    expect(codes("float f(float x) { return x; }\nfloat f(vec2 x) { return f(x.x) + f(x.y); }\nvec4 draw(vec2 uv) { return vec4(f(uv)); }")).toEqual([]);
     expect(codes("vec4 draw(vec2 uv) {\n  return vec4(0.0;\n}")).toEqual(["2 brackets"]);
     expect(codes("vec4 draw(vec2 uv) { return vec4(0.0);")).toEqual(["1 brackets"]);
   });

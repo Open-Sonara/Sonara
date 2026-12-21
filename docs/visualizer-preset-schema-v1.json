@@ -1822,7 +1822,7 @@
                 "properties": {
                   "code": {
                     "title": "Code",
-                    "default": "// Rings that follow the bass. u_p1: how many, u_p2: how soft.\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float rings = 0.5 + 0.5 * cos(r * mix(8.0, 60.0, u_p1) - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(rings, mix(12.0, 1.5, u_p2)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
+                    "default": "// Rings that follow the bass. The two values appear as controls.\nuniform float rings;    // \"How many rings\" 8..60 = 34\nuniform float softness; // \"Softness\" 0..1 = 0.5\n\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float ring = 0.5 + 0.5 * cos(r * rings - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(ring, mix(12.0, 1.5, softness)) * (1.0 - smoothstep(0.1, 1.4, r));\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
                     "type": "string",
                     "maxLength": 65536
                   },
@@ -1889,6 +1889,34 @@
                     "minimum": 0,
                     "maximum": 1
                   },
+                  "p9": {
+                    "title": "Value 9",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "p10": {
+                    "title": "Value 10",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "p11": {
+                    "title": "Value 11",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "p12": {
+                    "title": "Value 12",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
                   "color_a": {
                     "title": "Color A",
                     "default": "palette:0",
@@ -1897,6 +1925,16 @@
                   "color_b": {
                     "title": "Color B",
                     "default": "palette:1",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "color_c": {
+                    "title": "Color C",
+                    "default": "palette:2",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "color_d": {
+                    "title": "Color D",
+                    "default": "palette:text",
                     "$ref": "#/$defs/Color"
                   },
                   "colors": {
@@ -1923,6 +1961,12 @@
                   },
                   "image": {
                     "title": "Image",
+                    "default": "",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "image_b": {
+                    "title": "Image B",
                     "default": "",
                     "type": "string",
                     "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
