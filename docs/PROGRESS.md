@@ -750,7 +750,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44v4: three-dimensional scenes | ⬜ | |
 | 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
 | 44v6: MilkDrop and Butterchurn presets | ⬜ | |
-| 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ⬜ | |
+| 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ✅ | Server side: files and copies of presets (other programs' files kept as they are), pictures (WebP, ≤ 2048 px, previews), collections with `resolved`, rules and `POST /visualizer/pick` (measured on 100,000 tracks: 5–7 ms median, 11–12 queries with rules asking every field), installed presets and collections that keep the person's changes over updates (migration 0116), numbers of use, recycle bin, revisions and single restores. The pages are 44u2 |
 | 44s2: prepared analyses, palettes, timelines | ⬜ | |
 | 44s3: the live socket, displays, overlays, readers | ⬜ | |
 | 44s4: lights | ⬜ | |

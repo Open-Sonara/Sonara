@@ -1958,15 +1958,16 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 | `insights_report` | the file of a report (`format: "sonara-insights"`, `kind: "report"`) | one of your Insights reports with its schedule, turned off until you turn it on, with the same review | `insights.use` |
 | `insights_card` | a design for statistics cards (`format: "sonara.insights_card"`): layout, colors and text as data, never pictures, addresses or code | one of your card designs, to choose when you make a card | `insights.use` |
 | `visualizer_preset` | a preset of the Visualizer (`format: "sonara.visualizer.preset"`, Phase 44): what is drawn, as data; its only code is shader text for the browser's graphics driver | one of your presets, or its update: what you changed on an installed one stays | `visualizer.use` |
+| `visualizer_collection` | a collection of Visualizer presets (`content`: the file of `GET /visualizer/collections/{id}/export`, Phase 44), presets inside | one of your collections with its presets, or their update; it plays nowhere by itself | `visualizer.use` |
 
 A template may carry up to 10 `tags` (1–40 characters each); the registry lists them as the entry's `categories`. Workflow template entries may also carry `requires: { permissions, modules }`.
 
 **From the Sonara registry** (`SONARA_REGISTRY_URL`, see [Modules](#modules-)):
-- `GET /registry` (`library.view`) → `{ configured, server_version, themes: [Entry & { installed_version, update_available }], templates: [Entry & { kind }] }` — entries as in the module directories, with releases and `problems`.
+- `GET /registry` (`library.view`) → `{ configured, server_version, themes: [Entry & { installed_version, update_available }], templates: [Entry & { kind, installed_version, update_available }] }` — entries as in the module directories, with releases and `problems`. Of the templates only Visualizer presets and collections stay connected to what they made: `installed_version` is the one the person asking has. Their entries may carry `visualizer: { category, flashing, motion, backends, presets }`, what the directory says.
 - `GET /registry/themes/{id}/preview?version=` (`system.manage`) → `{ id, name, version, official, manifest_sha256, components, contrast, requires: [{ id, minimum_version, status, installed_version, in_registry, name, registry_version, official }], suggests }` — the release, downloaded and checked, not installed.
 - `POST /registry/themes/{id}/install { version?, with_requirements? }` (`system.manage`) → `{ action, theme, modules }` — the release manifest is downloaded and checked (checksum; signature for official entries, which must have one), validated and installed (`409` when that version is installed). With `with_requirements`, the modules it requires that aren't here (or are too old) are installed from the registry first: `modules: [{ id, action (installed | updated | already_installed | not_in_registry), status, version?, needs_review? }]`. Their permissions still wait for review, and they still have to be enabled.
-- `GET /registry/templates/{id}?version=` (`library.view`) → the template (`{ id, kind, name, version, content, … }`) plus `{ official, can_apply, manifest_sha256 }` — what applying would create.
-- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template`, `added`, `workflow_id` with `review`, `collection_id` or `profile_id` with `name` and `review`, `plan_id` with `name`, `policy_id` with `name` and `review`, `design_id` with `name`, `dashboard_id` or `report_id` with `name` and `review`, or `preset_id`, `preset_ref`, `name` and `lost`: what you changed before and no longer fits the new version); `403` without the kind's permission, `409 insights_disabled` or `visualizer_disabled` (`details.reason` `server` or `person`) for the kinds of Insights and the Visualizer while that is off. Content is validated with the same rules as Sonara's own forms.
+- `GET /registry/templates/{id}?version=` (`library.view`) → the template (`{ id, kind, name, version, content, … }`) plus `{ official, can_apply, manifest_sha256, visualizer }` — what applying would create. `visualizer` (null for other kinds), worked out from the file: `{ flashing, motion, requirements, presets, builtin, device_types, notes }` for a collection, `{ category, flashing, motion, requirements }` for a preset.
+- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template`, `added`, `workflow_id` with `review`, `collection_id` or `profile_id` with `name` and `review`, `plan_id` with `name`, `policy_id` with `name` and `review`, `design_id` with `name`, `dashboard_id` or `report_id` with `name` and `review`, or `preset_id`, `preset_ref`, `name` and `lost`: what you changed before and no longer fits the new version; `collection_id`, `name`, `presets`, `lost` and `notes` for a Visualizer collection); `403` without the kind's permission, `409 insights_disabled` or `visualizer_disabled` (`details.reason` `server` or `person`) for the kinds of Insights and the Visualizer while that is off. Content is validated with the same rules as Sonara's own forms.
 
 **For everyone:**
 - `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health, runtime }, sidebar, settings_panels, dashboard_cards, context_actions, page_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes, slots, seek_bar_markers, components }] }`.
@@ -6018,7 +6019,7 @@ Sonara Visualizer (Phase 44) shows pictures that follow the music. The browser d
 {
   "enabled": true,
   "start_preset": null,
-  "palette": { "source": "preset", "colors": [], "behavior": "fixed", "locked": false },
+  "palette": { "source": "preset", "colors": [], "behavior": "fixed", "locked": false, "look": "normal" },
   "keep_choice": "song",
   "rules_enabled": true,
   "rotation_collection": null,
@@ -6032,7 +6033,7 @@ Sonara Visualizer (Phase 44) shows pictures that follow the music. The browser d
 ```
 
   - `start_preset` and `rotation_collection` have to be something you can use (422). Null: the preset used last, else `default_preset`.
-  - `palette.source`: `preset`, `artwork`, `playlist`, `theme`, `genre`, `time`, `procedural` or `custom` (with 2 to 6 `colors`); `behavior`: `fixed`, `rotate`, `beat`. `locked`: neither a preset nor a rule changes the colors.
+  - `palette.source`: `preset`, `artwork`, `playlist`, `theme`, `genre`, `time`, `procedural` or `custom` (with 2 to 6 `colors`); `behavior`: `fixed`, `rotate`, `beat`. `locked`: neither a preset nor a rule changes the colors. `look`: `normal`, `monochrome` (all colors as shades of one) or `high_contrast`, whatever the source.
   - `keep_choice`: how long a preset chosen by hand wins over rules and rotation: `song`, `session`, `always`. `track_info`: `always`, `change` (for a moment when the song changes), `off`.
   - `lyrics.style`: `line`, `words`, `scroll`; `size` 0.5–2.5; `position` `top`, `middle`, `bottom`.
   - `safety.flashing`: `standard` keeps below three flashes a second, `reduced` also softens beats, `full` is only followed on a device where strong effects were accepted; `motion`: `standard`, `reduced`; `brightness` 0.1–1, `contrast` 0.5–1.5, `intensity` 0–1, `speed` 0.1–2. They hold for every picture, also recordings and displays.
@@ -6067,7 +6068,64 @@ A document is refused (422, a path and a sentence per problem) when something ha
 
 **How much it flashes and moves** can be said higher than it is, never lower. `flashing` is the highest of its visible layers and effects; every connection from a beat, an onset or anything with an attack under 80 ms adds how much of the picture's brightness it moves, and 25 % together make it `mild`, 60 % `strong`. `motion` is the highest of its layers and effects, one more above a speed of 1.5 or with a shaking camera. Presets marked `strong` are never started by a rule, a rotation, a workflow, a display or a theme on a device where nobody accepted strong effects.
 
-<!-- Builder S1: collections, rules, pictures, import, export, copies, updates, usage -->
+### Files and copies of presets
+
+- `POST /visualizer/presets/check` body `{ document }` → `{ name, description, author, license, category, tags, flashing, motion, requirements, notes }`: what a file is, worked out from it; nothing is kept. A file is at most 3 MB with its pictures. A file that can't be used: 422 with paths that start with `document.`.
+- `POST /visualizer/presets/import` body `{ document, name?, source_format?, source_text? }` (`visualizer.use`) → **201** `{ preset, notes }`. Pictures inside (`assets`) become the person's pictures (below), counted against `max_images`. A file of another program (MilkDrop, Butterchurn, Shadertoy, ISF) is turned into a document by the page, which sends the original text along: `source_format` `milkdrop`, `butterchurn`, `shadertoy` or `isf` with `source_text` (at most 512 KB), both or none. It's kept as it is, never in logs, events or search; `preset.source_format` says it's there.
+- `GET /visualizer/presets/{ref}/export` → the file, as a download (`<name>.sonara-visualizer.json`): names and numbers, never ids or anything about the account; pictures inside as `assets`, `meta.based_on`, author and license kept. `?format=original` → the other program's file byte for byte (404 when it has none).
+- `POST /visualizer/presets/{ref}/copy` body `{ name? }` (`visualizer.use`) → **201** `{ preset, notes }`: of any preset one can see, built-in and shared ones too. Without a name "<name> (copy)". A copy keeps the license and the values given to the controls, has no author and `based_on` names the one it was made from; its pictures are copied with it.
+
+### Pictures
+
+- `POST /visualizer/images` (`visualizer.use`, `multipart/form-data`: `file` JPEG, PNG, WebP or GIF of at most 8 MB, `kind` `texture` or `preview`) → **201** `{ id, asset, kind, url, width, height, bytes, used, created_at }`. The type is read from the file, not its name; it's kept as WebP without what a camera noted in it, at most 2048 px (a preview 640 px). 409 with `details.reason: "limit"` at `max_images` (textures; previews don't count; 0: this server takes none). Demo guests: 403 `demo_restricted`.
+- `GET /visualizer/images?kind=` → `{ items, limit, textures, bytes }`, newest first. `GET /visualizer/images/{id}` → the picture (`ETag`, `private, max-age=3600`): one's own, and those of presets shared with everyone here. `DELETE /visualizer/images/{id}` → 204; 409 `in_use` with `details.presets` while one of their presets draws with it.
+- A document names a picture `asset:<id>`. `PATCH /visualizer/presets/{ref}` takes `preview_image_id` (null: none); `preview_url` then points to that picture.
+- Pictures nothing uses go after a day. They are kept in the backup and go with the account.
+
+### Collections
+
+A collection is a list of presets that plays in turn ("rotation"), on some devices or with a theme.
+
+- `GET /visualizer/collections?q=&origin=mine|shared&limit=&cursor=` → `{ items: [VisualizerCollection], next_cursor }`, changed last first. `GET /visualizer/collections/{id}` adds `config`, `presets` (those this person can see, by ref), `missing` (the refs of the rest), `hidden_from_others` (private presets in a shared collection of one's own) and `changes`.
+- `POST /visualizer/collections` body `{ name, description?, config? }` (`visualizer.use`) → **201**. `PATCH /visualizer/collections/{id}` body `{ version, name?, description?, config?, visibility?, rotation? }`: `config` is replaced as a whole; 409 `version` and `not_yours` as for presets. `rotation: true` makes it `settings.rotation_collection` (`false` takes it back). `DELETE` → 204, to the recycle bin; its presets stay.
+- `config` = `{ items: [{ ref, weight (1–10) }] (at most 200, each preset once), order (sequential | random | weighted), switch: { on (track | time | beat | quiet), seconds (10–3600), beats (4–1024) }, transition: { type, duration (≤ 10) } | null, devices, device_types, themes }`. `devices` (the person's own), `device_types` and `themes` (theme ids, or `default` for Sonara's own look) say where it plays by itself. New refs must name presets the person can see (422 with the path); refs already in it may be gone.
+- `GET /visualizer/collections/{id}/resolved?device_id=` → `{ id, name, version, order, switch, transition, items: [{ ref, name, category, flashing, motion, preview_url, weight, version, requirements }], skipped: [{ ref, name, reason }] }`: what a player keeps and plays from (also offline); which one comes next is the player's. `skipped[].reason`: `missing` (gone or no longer shared), `left_out` (`marks.skip_rotation`), `category` (switched off) or `strong` (strong effects aren't allowed on that device).
+- `POST /visualizer/collections/{id}/copy` body `{ name? }` → **201**: the presets the person can see, playing nowhere by itself. `GET /visualizer/collections/{id}/export` → the file (`sonara.visualizer.collection`) with its own presets inside and built-in ones by id; 409 `too_large` over 60 of its own presets or when it doesn't fit into 3 MB. `POST /visualizer/collections/import` body `{ collection, name? }` → **201** `{ collection, notes }`: presets one has already (the same document) aren't made twice, what can't be used is left out with a note.
+
+### Rules
+
+Rules choose what shows by what plays, where and when. The first that fits, in their order, decides.
+
+- `GET /visualizer/rules?field=&id=` → `{ items: [VisualizerRule] }`; with `field` and `id` only those that ask for that thing (for the page of a playlist, Blend, artist …). `GET /visualizer/rules/fields` → `{ fields: [{ field, label, help, kind, ops, needs_song, of, unit, min, max, choices }], limits }`.
+- `POST /visualizer/rules` body `{ conditions, action, name?, enabled?, first? }` (`visualizer.use`) → **201**. `GET`, `PATCH` (`{ conditions?, action?, name?, enabled? }`, each replaced as a whole) and `DELETE /visualizer/rules/{id}`. `PUT /visualizer/rules/order` body `{ ids }` → `{ items }` (those not named come behind). At most 200 rules.
+- `conditions`: `{ all: […] }` or `{ any: […] }` of `{ field, op, value }` and groups, 3 levels deep, 20 conditions, 50 values. Fields: `track`, `artist`, `album`, `genre` (sub-genres count), `mood`, `playlist`, `blend`, `era` (while played from it), `collection` (its songs, or played from it), `device` (ids; `is`, `is_not`) · `version`, `decade`, `weekday`, `device_type`, `theme`, `screen` (choices) · `bpm`, `energy`, `year` (`at_least`, `at_most`, `between`) · `has_video`, `has_synced_lyrics` (`is` true or false) · `time` (`between` `["22:00", "06:00"]`, the person's own time zone). `{ all: [] }` always fits. What isn't known doesn't fit, and while nothing plays no condition about a song fits. New conditions must name things that exist and that the person can see (422 with a sentence that says what to change); things already in a rule may be gone.
+- `action` (at least one): `preset` or `collection`, `palette` (with `colors` for `custom`), `intensity` 0–1, `brightness` 0.1–1, `mode` (`video` or `ambient`).
+- **VisualizerRule** = `{ id, name, enabled, position, conditions, action, when, then, names, preset, collection, problem, created_at, updated_at }`. `when` and `then` are sentences; `names` the names of the ids in it (an id without a name is gone). `problem`: `missing`, `category` or `unreadable`: such a rule is passed over. Without a name a rule is called after its conditions, also after they change.
+- `POST /visualizer/rules/test` body: a moment (below), with `rule: { conditions, action? }` for one that isn't saved → `{ items: [{ id, name, enabled, fits, wins, skipped, conditions: [{ says, fits, known }] }] }`: every rule, condition by condition, nothing kept.
+
+### What shows now
+
+- `POST /visualizer/pick` body `{ track_id?, context?: { type, id }, device_id?, device_type?, theme?, screen?, timezone?, time?, weekday? }` → `{ preset | collection, by, reason, rule, palette, palette_from, intensity, brightness, mode, transition, skipped }`. Asked once when a song starts; playback never waits for it. `by`: `rule`, `placed` (a collection for this device, kind of device or theme), `rotation`, `device`, `start`, `theme`, `last` or `default`; `reason` is the sentence for "Why this one?". `rule` is set whenever one fits, also when it only changes colors or strength. `palette`, `intensity` and `brightness` never go above the person's `safety`, and locked colors stay. `skipped`: `{ by, reason (missing | category | strong | empty), name, ref, rule_id }`.
+- Nothing chosen by itself (rules, collections, rotation, themes) has strong flashing on a device where strong effects weren't accepted, or is of a kind the person switched off.
+
+### Installed presets and collections
+
+Templates of the kinds `visualizer_preset` and `visualizer_collection` (see [Themes and templates](#themes-and-templates-)) stay connected to what they made: what the person changes stays on top of a newer version.
+
+- `GET /visualizer/packages` → `{ items: [{ package, version, update, kind, name, ids: { preset_ref?, collection_id? }, changed }] }`. `update`: a newer version the registry offered at its last look (nobody is asked for a list).
+- `POST /visualizer/packages/check` body `{ template }` → `{ id, kind, name, version, author, license, description, tags, facts, installed_version }`. `POST /visualizer/packages/install` body `{ template, name? }` (`visualizer.use`) → **201** `{ id, version, kind, name, preset_ref, collection_id, timeline_id, overlay_id, lost }`: from a file instead of the registry. 409 `other_kind` for a template of something else. `DELETE /visualizer/packages/{id}` → 204: what it made goes to the recycle bin.
+- `POST /visualizer/presets/{ref}/update` and `POST /visualizer/collections/{id}/update` body `{ version?, dry_run? }` → `{ preset | collection, previous_version, version, changes, lost, dry_run }`: without `version` the newest this server can use; `dry_run` keeps nothing. `changes`: `[{ path, code (added | removed | changed | moved), label }]`; `lost`: changes of the person's that don't fit the new version. 409 `not_installed`, `part_of_collection` (updated with its collection), `module`.
+- `POST /visualizer/presets/{ref}/reset` body `{ version?, paths? }` → `{ preset, notes }`: back to what was published, or only those paths; `version` is the preset's as the page saw it (409 `version`). `POST /visualizer/collections/{id}/reset` body `{ version? }` → the collection.
+- A preset's `package` = `{ id, version, update, part_of_collection }`; its detail has `changes` (what the person changed, in words).
+- `GET /visualizer/capabilities` has `theme` `{ theme, preset, suggested, palette, transition }`: what the look in use says about the Visualizer; `suggested` is a preset template it names that isn't installed.
+
+### What was used
+
+- `POST /visualizer/presets/{ref}/used` body `{ starts (0–100, default 1), seconds (0–86400) }` → `{ marks, counted }`: when a preset starts, and when it ends or once a minute. "Last used" is always kept; numbers per day only after `privacy.usage: true`, never in a private session.
+- `GET /visualizer/usage?days=30` (1–366) → `{ available, enabled, since, until, first_day, presets: [{ ref, name, preview_url, starts, seconds }], days: [{ day, starts, seconds }] }`, in the person's own days. `DELETE /visualizer/usage?recent=` → `{ deleted }`; `recent=true` also forgets "last used". Both work while the Visualizer is off.
+- Switching `privacy.usage` off deletes the numbers. `available: false`: the server counts nothing (`usage_statistics`); what was counted stays until it is deleted. Days older than a year go by themselves.
+
+**Recycle bin and backups.** Deleted presets and collections go to the recycle bin (`visualizer_preset`, `visualizer_collection`) with their pictures; earlier versions are in the version history, and single ones can be restored from a backup (Recovery Explorer kinds `visualizer_presets` and `visualizer_collections`). A restored document is checked again; one this version can't use stays in the bin (`invalid_document`). The account export has presets with what they were installed from and the original text of imported files.
 
 <!-- Builder S2: prepared analyses, palettes, timelines -->
 
