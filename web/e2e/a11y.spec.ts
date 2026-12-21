@@ -91,6 +91,7 @@ for (const theme of ["dark", "light"] as const) {
             await expect(page.getByTestId("viz-opened").getByTestId("viz-preset")).toBeVisible();
             await expect(page.getByTestId("viz-presets").getByTestId("viz-preset").first()).toBeVisible();
           });
+          await visit("/visualizer/settings", "visualizer settings", async () => void (await expect(page.getByTestId("viz-flashing")).toBeVisible()));
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
@@ -367,6 +368,27 @@ for (const theme of ["dark", "light"] as const) {
           await audit(page, "full-screen lyrics", findings);
           await full.getByRole("button", { name: "Queue" }).click();
           await audit(page, "full-screen queue", findings);
+          // Phase 44: the Visualizer in the player: the view in place of the artwork, its Adjust menu, immersive and ambient.
+          const vizToggle = full.getByTestId("fullscreen-visualizer-toggle");
+          if (await vizToggle.isVisible()) {
+            await vizToggle.click();
+            await expect(full.getByTestId("viz-preset-menu")).not.toContainText("Starting…", { timeout: 20_000 });
+            await audit(page, "visualizer: view", findings);
+            await full.getByTestId("viz-adjust-toggle").click();
+            await expect(page.getByTestId("viz-adjust")).toBeVisible();
+            await audit(page, "visualizer: adjust", findings);
+            await page.keyboard.press("Escape");
+            await full.getByTestId("viz-open-immersive").click();
+            await expect(page.getByTestId("viz-immersive")).toBeVisible();
+            await audit(page, "visualizer: immersive", findings);
+            await page.keyboard.press("Escape");
+            await full.getByTestId("viz-open-ambient").click();
+            await expect(page.getByTestId("viz-ambient-clock")).toBeVisible();
+            await audit(page, "visualizer: ambient", findings);
+            await page.keyboard.press("Escape");
+            await expect(full.getByTestId("viz-view")).toBeVisible();
+            await vizToggle.click();
+          }
           const pause = full.getByTestId("player-play-pause");
           if (await pause.isVisible()) {
             if ((await pause.getAttribute("aria-label")) === "Pause") await pause.click();
