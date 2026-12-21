@@ -1349,7 +1349,17 @@
             "type": {
               "enum": [
                 "cut",
-                "crossfade"
+                "crossfade",
+                "black",
+                "color",
+                "blur",
+                "dissolve",
+                "luminance",
+                "circle",
+                "blinds",
+                "diagonal",
+                "artwork",
+                "particles"
               ]
             },
             "duration": {
@@ -1987,7 +1997,21 @@
       "properties": {
         "type": {
           "enum": [
-            "bloom"
+            "bloom",
+            "light_rays",
+            "edge_glow",
+            "color_grade",
+            "hue_shift",
+            "vignette",
+            "posterize",
+            "blur",
+            "chromatic",
+            "mirror",
+            "kaleidoscope",
+            "feedback",
+            "crt",
+            "pixelate",
+            "grain"
           ]
         },
         "enabled": {
@@ -2037,6 +2061,721 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "light_rays"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Light rays",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "length": {
+                    "title": "Length",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "threshold": {
+                    "title": "Only what is brighter than",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "x": {
+                    "title": "Source, sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "y": {
+                    "title": "Source, up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "edge_glow"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Outlines",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "width": {
+                    "title": "Width",
+                    "default": 2,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 8
+                  },
+                  "keep": {
+                    "title": "Picture between the lines",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "palette": {
+                    "title": "Colors of the palette",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "color_grade"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Colors",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 2
+                  },
+                  "contrast": {
+                    "title": "Contrast",
+                    "default": 1.1,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 2
+                  },
+                  "saturation": {
+                    "title": "Saturation",
+                    "default": 1.15,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "warmth": {
+                    "title": "Warmth",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "fade": {
+                    "title": "Pale blacks",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "tone": {
+                    "title": "Tone",
+                    "default": "palette:0",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "tone_amount": {
+                    "title": "Strength of the tone",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "hue_shift"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Hue shift",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shift": {
+                    "title": "Turn the colors",
+                    "description": "1 is once around, back to where they were",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "speed": {
+                    "title": "Turns per minute",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "vignette"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Dark edges",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "size": {
+                    "title": "Free center",
+                    "default": 0.55,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "round": {
+                    "title": "Round instead of along the edges",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "color": {
+                    "title": "Color",
+                    "default": "#000000",
+                    "$ref": "#/$defs/Color"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "posterize"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Posterize",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "steps": {
+                    "title": "Steps",
+                    "default": 5,
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 16
+                  },
+                  "dots": {
+                    "title": "Dots between the steps",
+                    "default": 0.25,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "palette": {
+                    "title": "Colors of the palette",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "blur"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Blur",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "where": {
+                    "title": "Where",
+                    "default": "all",
+                    "enum": [
+                      "all",
+                      "edges",
+                      "ends"
+                    ]
+                  },
+                  "focus": {
+                    "title": "Sharp part",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "chromatic"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Color fringes",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "direction": {
+                    "title": "Direction",
+                    "default": "edges",
+                    "enum": [
+                      "edges",
+                      "sideways"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mirror"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Mirror",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "title": "What is repeated",
+                    "default": "left",
+                    "enum": [
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "four"
+                    ]
+                  },
+                  "shift": {
+                    "title": "Move the picture",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -0.5,
+                    "maximum": 0.5
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "kaleidoscope"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Kaleidoscope",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "segments": {
+                    "title": "Slices",
+                    "default": 6,
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 24
+                  },
+                  "angle": {
+                    "title": "Turn",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "speed": {
+                    "title": "Turns per minute",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": -10,
+                    "maximum": 10
+                  },
+                  "zoom": {
+                    "title": "Size",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 4
+                  },
+                  "x": {
+                    "title": "Sideways",
+                    "description": "Where the slice is taken from",
+                    "default": 0.2,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "y": {
+                    "title": "Up and down",
+                    "default": 0.1,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "feedback"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Echo",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "length": {
+                    "title": "How long it stays",
+                    "default": 1.2,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 8
+                  },
+                  "zoom": {
+                    "title": "Grows",
+                    "default": 0.12,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "turn": {
+                    "title": "Turns",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "rise": {
+                    "title": "Rises",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors change",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "mode": {
+                    "title": "Kind",
+                    "default": "light",
+                    "enum": [
+                      "light",
+                      "veil"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "crt"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Tube screen",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "curve": {
+                    "title": "Curved glass",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "lines": {
+                    "title": "Lines",
+                    "default": 0.45,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "rows": {
+                    "title": "Number of lines",
+                    "default": 240,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 540
+                  },
+                  "mask": {
+                    "title": "Color stripes",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "bleed": {
+                    "title": "Soft sideways",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "edges": {
+                    "title": "Dark edges",
+                    "default": 0.35,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pixelate"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Pixels",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "size": {
+                    "title": "Size",
+                    "description": "Of the picture’s height",
+                    "default": 2.5,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 12
+                  },
+                  "shape": {
+                    "title": "Shape",
+                    "default": "square",
+                    "enum": [
+                      "square",
+                      "dot"
+                    ]
+                  },
+                  "gap": {
+                    "title": "Gap",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.8
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "grain"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Film grain",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "title": "Strength",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 1.5,
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 6
                   }
                 }
               }

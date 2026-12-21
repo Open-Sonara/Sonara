@@ -12,6 +12,14 @@ export const BUILTIN: readonly BuiltinEntry[] = [
   { id: "aurora", load: () => import("./aurora") },
   { id: "spectrum", load: () => import("./spectrum") },
   { id: "minimal", load: () => import("./minimal") },
+  // Built from shaders (V3)
+  { id: "genesis", load: () => import("./genesis") },
+  { id: "ocean", load: () => import("./ocean") },
+  { id: "prism", load: () => import("./prism") },
+  { id: "eclipse", load: () => import("./eclipse") },
+  { id: "tunnel", load: () => import("./tunnel") },
+  { id: "kaleidoscope", load: () => import("./kaleidoscope") },
+  { id: "ambient", load: () => import("./ambient") },
 ];
 
 export const DEFAULT_PRESET = "aurora";

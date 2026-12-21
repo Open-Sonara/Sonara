@@ -428,6 +428,106 @@
       ],
       "flashing": "none",
       "motion": "still"
+    },
+    {
+      "id": "black",
+      "label": "Through black",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still"
+    },
+    {
+      "id": "color",
+      "label": "Through a color",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still"
+    },
+    {
+      "id": "blur",
+      "label": "Out of focus",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still"
+    },
+    {
+      "id": "dissolve",
+      "label": "Dissolve",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still"
+    },
+    {
+      "id": "luminance",
+      "label": "Light first",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still"
+    },
+    {
+      "id": "circle",
+      "label": "Circle",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low"
+    },
+    {
+      "id": "blinds",
+      "label": "Blinds",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low"
+    },
+    {
+      "id": "diagonal",
+      "label": "Diagonal",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low"
+    },
+    {
+      "id": "artwork",
+      "label": "Through the cover",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low"
+    },
+    {
+      "id": "particles",
+      "label": "Pieces",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium"
     }
   ],
   "layers": [
@@ -821,7 +921,7 @@
         "webgl2"
       ],
       "flashing": "none",
-      "motion": "medium",
+      "motion": "low",
       "cost": 30,
       "coverage": 1,
       "params": [
@@ -1096,6 +1196,817 @@
           "max": 1,
           "step": 0.01,
           "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "light_rays",
+      "label": "Light rays",
+      "help": "Bright parts throw rays, as the sun through clouds",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 10,
+      "params": [
+        {
+          "key": "amount",
+          "label": "Strength",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.5
+        },
+        {
+          "key": "length",
+          "label": "Length",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        },
+        {
+          "key": "threshold",
+          "label": "Only what is brighter than",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.2
+        },
+        {
+          "key": "x",
+          "label": "Source, sideways",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true
+        },
+        {
+          "key": "y",
+          "label": "Source, up and down",
+          "type": "number",
+          "default": 0,
+          "min": -1.5,
+          "max": 1.5,
+          "step": 0.1,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "edge_glow",
+      "label": "Outlines",
+      "help": "Edges light up like neon tubes",
+      "backends": [
+        "webgl2"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 6,
+      "params": [
+        {
+          "key": "amount",
+          "label": "Strength",
+          "type": "number",
+          "default": 0.8,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.4
+        },
+        {
+          "key": "width",
+          "label": "Width",
+          "type": "number",
+          "default": 2,
+          "min": 0.5,
+          "max": 8,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "px"
+        },
+        {
+          "key": "keep",
+          "label": "Picture between the lines",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.6
+        },
+        {
+          "key": "palette",
+          "label": "Colors of the palette",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "color_grade",
+      "label": "Colors",
+      "help": "Brightness, contrast, saturation and tone",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 3,
+      "params": [
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0.3,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 1
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "type": "number",
+          "default": 1.1,
+          "min": 0.5,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.4
+        },
+        {
+          "key": "saturation",
+          "label": "Saturation",
+          "type": "number",
+          "default": 1.15,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "type": "number",
+          "default": 0,
+          "min": -1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "fade",
+          "label": "Pale blacks",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15
+        },
+        {
+          "key": "tone",
+          "label": "Tone",
+          "type": "color",
+          "default": "palette:0"
+        },
+        {
+          "key": "tone_amount",
+          "label": "Strength of the tone",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        }
+      ]
+    },
+    {
+      "type": "hue_shift",
+      "label": "Hue shift",
+      "help": "Other colors, just as light and as strong",
+      "backends": [
+        "webgl2"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 4,
+      "params": [
+        {
+          "key": "shift",
+          "label": "Turn the colors",
+          "type": "number",
+          "default": 0.1,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "1 is once around, back to where they were"
+        },
+        {
+          "key": "speed",
+          "label": "Turns per minute",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "vignette",
+      "label": "Dark edges",
+      "help": "The picture fades toward its edges",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 2,
+      "params": [
+        {
+          "key": "amount",
+          "label": "Strength",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        },
+        {
+          "key": "size",
+          "label": "Free center",
+          "type": "number",
+          "default": 0.55,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "round",
+          "label": "Round instead of along the edges",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "advanced": true
+        },
+        {
+          "key": "color",
+          "label": "Color",
+          "type": "color",
+          "default": "#000000"
+        }
+      ]
+    },
+    {
+      "type": "posterize",
+      "label": "Posterize",
+      "help": "A few steps of brightness, as on a printed poster",
+      "backends": [
+        "webgl2"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 3,
+      "params": [
+        {
+          "key": "steps",
+          "label": "Steps",
+          "type": "integer",
+          "default": 5,
+          "min": 2,
+          "max": 16,
+          "step": 1,
+          "flash": 0.3
+        },
+        {
+          "key": "dots",
+          "label": "Dots between the steps",
+          "type": "number",
+          "default": 0.25,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "palette",
+          "label": "Colors of the palette",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "blur",
+      "label": "Blur",
+      "help": "Soft all over, or only toward the edges",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 8,
+      "params": [
+        {
+          "key": "amount",
+          "label": "Strength",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "where",
+          "label": "Where",
+          "type": "choice",
+          "default": "all",
+          "choices": [
+            {
+              "value": "all",
+              "label": "Everywhere"
+            },
+            {
+              "value": "edges",
+              "label": "Around the center"
+            },
+            {
+              "value": "ends",
+              "label": "Top and bottom"
+            }
+          ]
+        },
+        {
+          "key": "focus",
+          "label": "Sharp part",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "where",
+            "values": [
+              "edges",
+              "ends"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "type": "chromatic",
+      "label": "Color fringes",
+      "help": "Red and blue drift apart, as in a cheap lens",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 5,
+      "params": [
+        {
+          "key": "amount",
+          "label": "Strength",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "direction",
+          "label": "Direction",
+          "type": "choice",
+          "default": "edges",
+          "choices": [
+            {
+              "value": "edges",
+              "label": "Toward the edges"
+            },
+            {
+              "value": "sideways",
+              "label": "Sideways"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "mirror",
+      "label": "Mirror",
+      "help": "One part of the picture, repeated",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 2,
+      "params": [
+        {
+          "key": "mode",
+          "label": "What is repeated",
+          "type": "choice",
+          "default": "left",
+          "choices": [
+            {
+              "value": "left",
+              "label": "The left half"
+            },
+            {
+              "value": "right",
+              "label": "The right half"
+            },
+            {
+              "value": "top",
+              "label": "The upper half"
+            },
+            {
+              "value": "bottom",
+              "label": "The lower half"
+            },
+            {
+              "value": "four",
+              "label": "A quarter"
+            }
+          ]
+        },
+        {
+          "key": "shift",
+          "label": "Move the picture",
+          "type": "number",
+          "default": 0,
+          "min": -0.5,
+          "max": 0.5,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "kaleidoscope",
+      "label": "Kaleidoscope",
+      "help": "A slice of the picture, mirrored around the center",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 4,
+      "params": [
+        {
+          "key": "segments",
+          "label": "Slices",
+          "type": "integer",
+          "default": 6,
+          "min": 2,
+          "max": 24,
+          "step": 1
+        },
+        {
+          "key": "angle",
+          "label": "Turn",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "speed",
+          "label": "Turns per minute",
+          "type": "number",
+          "default": 0.5,
+          "min": -10,
+          "max": 10,
+          "step": 0.1,
+          "animatable": true
+        },
+        {
+          "key": "zoom",
+          "label": "Size",
+          "type": "number",
+          "default": 1,
+          "min": 0.3,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "x",
+          "label": "Sideways",
+          "type": "number",
+          "default": 0.2,
+          "min": -1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Where the slice is taken from"
+        },
+        {
+          "key": "y",
+          "label": "Up and down",
+          "type": "number",
+          "default": 0.1,
+          "min": -1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "feedback",
+      "label": "Echo",
+      "help": "What was there a moment ago stays and drifts away",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 6,
+      "params": [
+        {
+          "key": "length",
+          "label": "How long it stays",
+          "type": "number",
+          "default": 1.2,
+          "min": 0.05,
+          "max": 8,
+          "step": 0.05,
+          "animatable": true,
+          "unit": "s",
+          "flash": 0.2
+        },
+        {
+          "key": "zoom",
+          "label": "Grows",
+          "type": "number",
+          "default": 0.12,
+          "min": -1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "turn",
+          "label": "Turns",
+          "type": "number",
+          "default": 0,
+          "min": -90,
+          "max": 90,
+          "step": 1,
+          "animatable": true,
+          "unit": "°/s"
+        },
+        {
+          "key": "rise",
+          "label": "Rises",
+          "type": "number",
+          "default": 0,
+          "min": -1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "colors",
+          "label": "Colors change",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "mode",
+          "label": "Kind",
+          "type": "choice",
+          "default": "light",
+          "choices": [
+            {
+              "value": "light",
+              "label": "Light stays"
+            },
+            {
+              "value": "veil",
+              "label": "Everything stays"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "crt",
+      "label": "Tube screen",
+      "help": "Lines, color stripes and the curved glass of an old television",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 6,
+      "params": [
+        {
+          "key": "curve",
+          "label": "Curved glass",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "lines",
+          "label": "Lines",
+          "type": "number",
+          "default": 0.45,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        },
+        {
+          "key": "rows",
+          "label": "Number of lines",
+          "type": "integer",
+          "default": 240,
+          "min": 100,
+          "max": 540,
+          "step": 10
+        },
+        {
+          "key": "mask",
+          "label": "Color stripes",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        },
+        {
+          "key": "bleed",
+          "label": "Soft sideways",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "edges",
+          "label": "Dark edges",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        }
+      ]
+    },
+    {
+      "type": "pixelate",
+      "label": "Pixels",
+      "help": "Coarse squares or dots",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 3,
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 2.5,
+          "min": 0.5,
+          "max": 12,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "%",
+          "help": "Of the picture’s height"
+        },
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "choice",
+          "default": "square",
+          "choices": [
+            {
+              "value": "square",
+              "label": "Squares"
+            },
+            {
+              "value": "dot",
+              "label": "Dots"
+            }
+          ]
+        },
+        {
+          "key": "gap",
+          "label": "Gap",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 0.8,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.4
+        }
+      ]
+    },
+    {
+      "type": "grain",
+      "label": "Film grain",
+      "help": "Fine noise that moves, as on film",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 2,
+      "params": [
+        {
+          "key": "amount",
+          "label": "Strength",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 1.5,
+          "min": 1,
+          "max": 6,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "px"
         }
       ]
     }
@@ -2528,6 +3439,125 @@
         "webgl2",
         "canvas2d",
         "lite"
+      ]
+    },
+    {
+      "id": "genesis",
+      "name": "Genesis",
+      "description": "A fractal that keeps growing into new forms. The bass lets it breathe, bright sounds add fine light.",
+      "category": "fractal",
+      "tags": [
+        "fractal",
+        "slow",
+        "deep"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "ocean",
+      "name": "Ocean",
+      "description": "The sea under a low light. The swell follows the bass, glitter on the water follows the high notes.",
+      "category": "ambient",
+      "tags": [
+        "calm",
+        "water",
+        "landscape"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "prism",
+      "name": "Prism",
+      "description": "Facets of glass bend soft light into its colors. The bass spreads them apart, high notes catch on the edges.",
+      "category": "abstract",
+      "tags": [
+        "glass",
+        "colorful",
+        "slow"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "eclipse",
+      "name": "Eclipse",
+      "description": "A dark moon before the sun's corona. The rays around it are the music's spectrum, the bass makes the corona wider.",
+      "category": "circular",
+      "tags": [
+        "space",
+        "spectrum",
+        "cover"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "tunnel",
+      "name": "Tunnel",
+      "description": "Flying down a tunnel. Rings of light pass by with the bass, the seams of the walls carry the spectrum.",
+      "category": "tunnel",
+      "tags": [
+        "motion",
+        "spectrum",
+        "neon"
+      ],
+      "flashing": "mild",
+      "motion": "high",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "kaleidoscope",
+      "name": "Kaleidoscope",
+      "description": "The cover, or flowing color without one, folded between mirrors. The bass pushes the pattern outwards.",
+      "category": "kaleidoscope",
+      "tags": [
+        "symmetry",
+        "cover",
+        "colorful"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient",
+      "description": "Soft lights in the palette's colors that wander slowly and melt into each other. The music only lets them breathe.",
+      "category": "ambient",
+      "tags": [
+        "calm",
+        "background",
+        "soft"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
       ]
     }
   ]
