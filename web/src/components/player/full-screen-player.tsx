@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/utils/use-media-query";
 import { DevicePicker, RemoteBanner } from "@/components/connect/device-picker";
 import { VideoToggle } from "@/components/videos/video-toggle";
+import { VisualizerToggle } from "@/components/visualizer/player/viz-toggle";
+import { VizView } from "@/components/visualizer/player/viz-view";
+import { useVizPlayer } from "@/lib/viz-app/player";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
 import { useUiStore } from "@/stores/ui-store";
 import { NowPlayingArtwork, VisualizerComponent } from "@/components/modules/component-targets";
@@ -30,6 +33,8 @@ export function FullScreenPlayer() {
   // seek bar, previous, play/pause and next at the bottom. Wider, they sit beside the controls.
   const wide = useMediaQuery("(min-width: 64rem)");
   const strip = showQueue && !wide;
+  // Phase 44: the Visualizer's view takes the artwork's place.
+  const picture = useVizPlayer((s) => s.mode === "view");
 
   return (
     <DialogPrimitive.Root open={open && Boolean(track)} onOpenChange={setOpen}>
@@ -40,6 +45,7 @@ export function FullScreenPlayer() {
             "data-open:animate-in data-open:fade-in-0 data-open:slide-in-from-bottom-4 data-closed:animate-out data-closed:fade-out-0 duration-200",
           )}
           aria-describedby={undefined}
+          data-viz-host
         >
           <div
             aria-hidden
@@ -55,11 +61,12 @@ export function FullScreenPlayer() {
                 <ChevronDown className="size-5" aria-hidden />
               </button>
             </DialogPrimitive.Close>
-            <DialogPrimitive.Title className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+            <DialogPrimitive.Title className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground max-[25rem]:sr-only">
               Now playing
             </DialogPrimitive.Title>
             <div className="flex items-center gap-1">
               <VideoToggle className="size-9" />
+              <VisualizerToggle size="md" testId="fullscreen-visualizer-toggle" place="view" />
               <DevicePicker size="md" />
               <SoundMenu size="md" />
               <PlayerButton label="Lyrics" pressed={side === "lyrics"} onClick={() => setSide((v) => (v === "lyrics" ? null : "lyrics"))} size="md" testId="fullscreen-lyrics-toggle">
@@ -75,7 +82,11 @@ export function FullScreenPlayer() {
             <div className="relative mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-6 overflow-y-auto px-5 pb-8 sm:px-8 lg:flex-row lg:items-center lg:gap-12" data-np-panel style={nowPlayingArtStyle(track.artwork_url)}>
               {!strip && (
                 <div className="flex flex-1 flex-col justify-center gap-6">
-                  <NowPlayingArtwork track={track} className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]" rounded="rounded-2xl" sizes="420px" remote={Boolean(remote)} />
+                  {picture ? (
+                    <VizView className="aspect-square w-full" />
+                  ) : (
+                    <NowPlayingArtwork track={track} className="mx-auto aspect-square w-full max-w-[min(26rem,70vh)]" rounded="rounded-2xl" sizes="420px" remote={Boolean(remote)} />
+                  )}
                   <VisualizerComponent className="mx-auto h-24 max-w-[26rem]" />
                   {/* One column no wider than the screen: a long title truncates instead of widening the controls. */}
                   <div className="mx-auto grid w-full max-w-[26rem] grid-cols-[minmax(0,1fr)] gap-5">
