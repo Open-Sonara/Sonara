@@ -269,6 +269,23 @@ describe("the server", () => {
     expect(await screen.findByTestId("server-caches")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Change the limit/ })).toBeNull();
   });
+
+  it("tells how pictures of the Visualizer did, or why there is nothing to tell", async () => {
+    show(<ServerInsights />);
+    const numbers = await screen.findByTestId("visualizer-numbers");
+    for (const [label, value] of [["Opened", "40"], ["Problems per 100", "10"], ["Couldn’t be drawn", "1"], ["Too slow", "2"]]) {
+      expect(numbers).toHaveTextContent(label);
+      expect(numbers).toHaveTextContent(value);
+    }
+    expect(screen.getByTestId("server-visualizer-by")).toHaveTextContent("Sonara Desktop");
+    cleanup();
+    const answer = loose(copy("/server"));
+    answer.visualizer = { status: "empty", message: "The Visualizer is off on this server.", as_of: null, data: null };
+    w3.page.mockResolvedValue(answer);
+    show(<ServerInsights />);
+    expect(await screen.findByTestId("server-visualizer")).toHaveTextContent("The Visualizer is off on this server.");
+    expect(screen.queryByTestId("server-visualizer-by")).toBeNull();
+  });
 });
 
 describe("devices", () => {

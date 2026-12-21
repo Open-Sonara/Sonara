@@ -125,6 +125,15 @@ export const DETAIL_SETS = {
     time: true,
     good: { task_failures: "down", task_success_rate: "up", task_retries: "down" },
   },
+  visualizer: {
+    homes: ["server"],
+    dataset: "server",
+    label: "Visualizer",
+    metrics: ["visualizer_starts", "visualizer_errors", "visualizer_stops", "visualizer_lost", "visualizer_fallbacks", "visualizer_problems_per_100"],
+    by: ["client", "drawing"],
+    time: true,
+    good: { visualizer_errors: "down", visualizer_stops: "down", visualizer_lost: "down", visualizer_fallbacks: "down", visualizer_problems_per_100: "down" },
+  },
   queues: { homes: ["server"], dataset: "server", label: "Queues", metrics: ["queue_average", "queue_peak"], by: ["queue"], time: true },
   device_plays: {
     homes: ["devices"],

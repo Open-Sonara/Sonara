@@ -76,6 +76,9 @@ _add("server_conversions", "Conversions", "stat", "server", ["transcodes", "tran
 _add("playback_quality", "How well playback works", "table", "server", ["starts", "start_time", "stalls_per_100", "errors_per_100"],
         ["client"], "How fast songs start and how often they stop or fail, by kind of player.")  # fmt: skip
 
+_add("server_visualizer", "The Visualizer's failures", "table", "server", ["visualizer_starts", "visualizer_errors", "visualizer_stops",
+        "visualizer_problems_per_100"], ["client"], "How often pictures of the Visualizer failed or were too slow, by kind of player.")  # fmt: skip
+
 # --- one's own devices ---
 _add("devices_listening", "Listening by device", "bar", "devices", ["listened_ms"], ["device"],
         "How long you listened on each of your devices and apps.", group="listening", limit=10)  # fmt: skip

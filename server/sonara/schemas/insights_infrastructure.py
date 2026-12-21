@@ -596,6 +596,15 @@ class ServerCache(Schema):
     enabled: bool
 
 
+class ServerVisualizer(Schema):
+    """Pictures of the Visualizer (Phase 44) that failed, were too slow or got lost, as devices reported them."""
+
+    total: InsightsResult
+    over_time: InsightsResult
+    by_drawing: InsightsResult
+    by_client: InsightsResult
+
+
 class ServerPageOut(InsightsPageOut):
     health: InsightsSection[list[ServerPart]]
     streams: InsightsSection[ServerStreams]
@@ -603,3 +612,4 @@ class ServerPageOut(InsightsPageOut):
     tasks: InsightsSection[ServerTasks]
     queues: InsightsSection[ServerQueues]
     caches: InsightsSection[list[ServerCache]]
+    visualizer: InsightsSection[ServerVisualizer]

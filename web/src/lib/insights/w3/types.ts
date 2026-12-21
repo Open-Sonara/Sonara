@@ -442,6 +442,8 @@ export interface ServerPage extends InsightsPageBase {
   tasks: InsightsSection<Answers<"total" | "over_time" | "by_task" | "slowest"> & { failing_now: { task: string; label: string; last_run_at: ISODateTime | null }[] }>;
   queues: InsightsSection<Answers<"by_queue" | "over_time"> & { now: { queue: string; label: string; waiting: number }[] }>;
   caches: InsightsSection<{ key: string; label: string; files: number; bytes: number; limit_bytes: number; percent: number | null; enabled: boolean }[]>;
+  /** Phase 44: pictures of the Visualizer that failed, were too slow or got lost. */
+  visualizer: InsightsSection<Answers<"total" | "over_time" | "by_drawing" | "by_client">>;
 }
 
 export interface DeviceUse {

@@ -2,7 +2,8 @@
 
 /**
  * Sonara Insights (Phase 43), `/insights/server`: whether this server keeps up: its parts, how many streams it serves at the
- * same time, conversions, background work, queues and caches. About the machine, never about who listens to what.
+ * same time, conversions, background work, queues, caches and the Visualizer’s failures. About the machine, never about who
+ * listens to what.
  */
 import { UsageBar } from "@/components/settings/storage/storage-parts";
 import { HealthBadge } from "@/components/ui/health-badge";
@@ -39,6 +40,7 @@ export function ServerInsights() {
           <Tasks {...context} />
           <Queues {...context} />
           <Caches {...context} />
+          <Visualizer {...context} />
         </>
       )}
     </PeriodPage>
@@ -278,5 +280,59 @@ function Caches({ data, retry }: Context) {
         </ul>
       )}
     </SectionPart>
+  );
+}
+
+const PICTURES = { visualizer_starts: "Opened", visualizer_errors: "Couldn’t be drawn", visualizer_stops: "Too slow", visualizer_lost: "Graphics lost", visualizer_fallbacks: "Drawn a simpler way", visualizer_problems_per_100: "Problems per 100" };
+const FEWER = { visualizer_errors: "down", visualizer_stops: "down", visualizer_lost: "down", visualizer_problems_per_100: "down" } as const;
+const FAILED = ["visualizer_starts", "visualizer_errors", "visualizer_stops", "visualizer_lost"];
+
+/** Sonara Visualizer (Phase 44): pictures that failed on people's devices. Which preset it was, only they see. */
+function Visualizer({ data, retry, details }: Context) {
+  return (
+    <>
+      <SectionPart
+        title="Visualizer"
+        testId="server-visualizer"
+        description="Pictures that couldn’t be drawn, were too slow or got lost, as people’s devices reported them."
+        section={data.visualizer}
+        name="the Visualizer’s failures"
+        onRetry={retry}
+      >
+        {({ total, over_time }) => (
+          <>
+            <KeyNumbers
+              testId="visualizer-numbers"
+              again
+              items={numbersOf(total, ["visualizer_starts", "visualizer_problems_per_100", "visualizer_errors", "visualizer_stops"], {
+                labels: PICTURES,
+                good: FEWER,
+                href: (m) => (m === "visualizer_starts" ? details.href("visualizer", null, { all: true }) : null),
+              })}
+            />
+            <Warnings result={total} />
+            <CourseChart result={withMetrics(over_time, FAILED, PICTURES)} param="pictures" title={(m) => `${m} over time`} height={220} />
+          </>
+        )}
+      </SectionPart>
+      {data.visualizer.data && (
+        <Ways<Data<"visualizer">>
+          title="Where pictures fail"
+          testId="server-visualizer-by"
+          section={data.visualizer}
+          name="where pictures fail"
+          onRetry={retry}
+          param="where"
+          metric="visualizer_starts"
+          type="table"
+          ways={[
+            { value: "client", label: "App", result: (d) => withMetrics(d.by_client, FAILED, PICTURES) },
+            { value: "drawing", label: "Drawn with", result: (d) => withMetrics(d.by_drawing, [...FAILED, "visualizer_fallbacks"], PICTURES) },
+          ]}
+          chartTitle={(w) => (w.value === "client" ? "Pictures by app" : "Pictures by the way they were drawn")}
+          open={{ of: "visualizer", home: "server" }}
+        />
+      )}
+    </>
   );
 }

@@ -25,6 +25,7 @@ What a metric can say
     ``playback_start``   client, delivery, network                    plays that started, and the time until sound
     ``playback_stall``   client, delivery, network                    interruptions, and how long they took
     ``playback_error``   client, delivery, code                       plays that failed
+    ``visualizer``       event, backend, client                       pictures that were opened, failed or were too slow
     ``streams``          scope (``all``, ``remote``)                  samples, once a minute: ``sum_ms`` / ``count`` is
                                                                       the average number of streams, ``max_ms`` the peak
     ``queue_depth``      queue                                        samples, once a minute, of the tasks waiting

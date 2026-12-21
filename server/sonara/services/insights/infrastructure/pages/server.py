@@ -1,5 +1,5 @@
-"""The server (58.45): streams at the same time, conversions, background work, queues and caches. Numbers about the machine,
-never about who listens to what."""
+"""The server (58.45): streams at the same time, conversions, background work, queues, caches and the Visualizer's failures.
+Numbers about the machine, never about who listens to what."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sonara.core.redis import get_redis
 from sonara.models import ScheduledTask
 from sonara.services.insights.infrastructure.pages.bandwidth import conversions
-from sonara.services.insights.infrastructure.sections import Page
+from sonara.services.insights.infrastructure.sections import Nothing, Page, known
 from sonara.services.insights.infrastructure.server import task_label
 from sonara.services.insights.query import Period
 from sonara.services.insights.query.context import Context
@@ -19,6 +19,8 @@ from sonara.services.insights.query.schema import Compare
 __all__ = ["page"]
 
 TASKS = ["tasks", "task_failures", "task_retries", "task_success_rate", "task_time"]
+VISUALIZER = ["visualizer_starts", "visualizer_errors", "visualizer_stops", "visualizer_lost", "visualizer_fallbacks",
+              "visualizer_problems_per_100"]  # fmt: skip
 
 
 def page(ctx: Context, period: Period, compare: Compare | None) -> dict[str, Any]:
@@ -29,6 +31,7 @@ def page(ctx: Context, period: Period, compare: Compare | None) -> dict[str, Any
     found.add("tasks", lambda: _tasks(ctx, found))
     found.add("queues", lambda: _queues(found))
     found.add("caches", lambda: _caches(ctx), fresh_s=300)
+    found.add("visualizer", lambda: _visualizer(ctx, found))
     return found.out()
 
 
@@ -85,6 +88,25 @@ def _queues(page: Page) -> dict[str, Any]:
         "now": [{"queue": q, "label": q.capitalize(), "waiting": int(redis.llen(q) or 0)} for q in QUEUES],
         "by_queue": page.ask("server", metrics, ["queue"], limit=50),
         "over_time": page.ask("server", metrics, [page.grain]),
+    }
+
+
+def _visualizer(ctx: Context, page: Page) -> dict[str, Any]:
+    """Pictures that failed, were too slow or got lost, as devices reported them. Which presets, only people see for
+    themselves."""
+    from sonara.services.visualizer import config
+
+    found = page.ask("server", VISUALIZER, compare=True)
+    if not known(found):
+        on = config.enabled(ctx.db)
+        raise Nothing(
+            "No Visualizer was opened in this period." if on else "The Visualizer is off on this server."
+        )
+    return {
+        "total": found,
+        "over_time": page.ask("server", ["visualizer_starts", *VISUALIZER[1:4]], [page.grain]),
+        "by_drawing": page.ask("server", VISUALIZER, ["drawing"]),
+        "by_client": page.ask("server", VISUALIZER, ["client"]),
     }
 
 
