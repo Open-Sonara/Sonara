@@ -2943,5 +2943,276 @@
         "default": 0.5
       }
     ]
+  },
+  "feedback": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Feedback",
+      "description": "Rings of light that turn slowly into a vortex of their own trails. The bass lets them breathe, the sound itself shapes their edge.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "abstract",
+      "tags": [
+        "calm",
+        "trails",
+        "milkdrop"
+      ]
+    },
+    "accessibility": {
+      "flashing": "mild",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "milk",
+          "type": "milkdrop",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "preset": "MILKDROP_PRESET_VERSION=201\nPSVERSION=2\nPSVERSION_WARP=0\nPSVERSION_COMP=2\n[preset00]\nfDecay=0.972\nfGammaAdj=1.5\nbTexWrap=0\nnWaveMode=0\nfWaveAlpha=0\nzoom=1.005\nwarp=0.12\nfWarpScale=1.6\nfWarpAnimSpeed=0.5\nob_size=0\nib_size=0\nwavecode_0_enabled=1\nwavecode_0_samples=360\nwavecode_0_bDrawThick=1\nwavecode_0_bAdditive=1\nwavecode_0_smoothing=0.7\nwavecode_0_a=0.5\nwave_0_per_frame1=t1 = 0.17 + 0.035*min(bass_att, 2);\nwave_0_per_frame2=r = 0.62 + 0.3*sin(time*0.13); g = 0.5 + 0.3*sin(time*0.17 + 2); b = 0.7 + 0.28*sin(time*0.11 + 4);\nwave_0_per_point1=turn = sample*6.28318; k = t1*(1 + 0.1*value1);\nwave_0_per_point2=x = 0.5 + k*cos(turn)/aspecty; y = 0.5 + k*sin(turn)/aspectx;\nwavecode_1_enabled=1\nwavecode_1_samples=240\nwavecode_1_bAdditive=1\nwavecode_1_a=0.3\nwave_1_per_frame1=t2 = time*0.21; t3 = time*0.17; t4 = 0.3 + 0.04*min(mid_att, 2);\nwave_1_per_point1=turn = sample*6.28318; x = 0.5 + t4*sin(turn*2 + t2)/aspecty; y = 0.5 + t4*sin(turn*3 + t3)/aspectx;\nwave_1_per_point2=r = 0.35 + 0.45*sample; g = 0.45; b = 1 - 0.45*sample;\nper_frame_1=rot = 0.003 + 0.004*sin(time*0.07);\nper_frame_2=zoom = 1.003 + 0.004*min(mid_att, 2);\nper_pixel_1=rot = rot + 0.006*(1 - min(rad, 1));\nper_pixel_2=zoom = zoom + 0.005*rad*sin(ang*2 + time*0.15);\ncomp_1=`shader_body\ncomp_2=`{\ncomp_3=`    float3 glow = GetBlur1(uv) * 0.8 + GetBlur2(uv) * 0.5;\ncomp_4=`    ret = (GetPixel(uv) * 1.3 + glow) * (0.9 + 0.2 * hue_shader);\ncomp_5=`    ret = 1 - exp(-ret * 1.4);\ncomp_6=`}\n",
+            "speed": 1,
+            "reaction": 1,
+            "brightness": 1,
+            "tint": 0.55,
+            "picture_1": "artwork",
+            "picture_2": "artwork",
+            "picture_3": "artwork",
+            "picture_4": "artwork"
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#4fd1c5",
+          "#7f5af0",
+          "#f25f8a",
+          "#ffd166"
+        ],
+        "background": "#05060d",
+        "text": "#f4f5ff",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "movement",
+        "label": "Movement",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.milk.params.speed",
+            "min": 0.25,
+            "max": 1.75
+          }
+        ],
+        "default": 0.5
+      },
+      {
+        "id": "reaction-to-the-music",
+        "label": "Reaction to the music",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.milk.params.reaction",
+            "min": 0,
+            "max": 2
+          }
+        ],
+        "default": 0.5
+      },
+      {
+        "id": "brightness",
+        "label": "Brightness",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.milk.params.brightness",
+            "min": 0.4,
+            "max": 1.6
+          }
+        ],
+        "default": 0.5
+      },
+      {
+        "id": "colors-of-the-palette",
+        "label": "Colors of the palette",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.milk.params.tint",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.55
+      }
+    ],
+    "fallback": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "ground",
+          "type": "gradient",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "shape": "radial",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:bg"
+              }
+            ],
+            "brightness": 0.35,
+            "angle": 90,
+            "scale": 1,
+            "spread": 0.4,
+            "speed": 0.2
+          }
+        },
+        {
+          "id": "lines",
+          "type": "spectrum",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 0.6,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "bars",
+            "layout": "vertical",
+            "bars": 48,
+            "gap": 0.6,
+            "rounding": 1,
+            "height": 0.45,
+            "base": "center",
+            "blocks": 24,
+            "unlit": 0.08,
+            "thickness": 5,
+            "fill": 0.5,
+            "glow": 0.4,
+            "mirror": "none",
+            "stereo": "mix",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "color_by": "bar",
+            "fade": 0,
+            "reflection": 0,
+            "peaks": false,
+            "peak_color": "palette:text",
+            "peak_hold": 0.5,
+            "peak_fall": 1.4,
+            "trails": 0,
+            "radius": 0.4,
+            "arc": 360,
+            "spin": 0,
+            "range": {
+              "from": 30,
+              "to": 16000
+            },
+            "scale": "log",
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.25,
+            "fall": 0.8,
+            "smoothing": 0.02,
+            "blend": 0,
+            "ranges": false,
+            "r1": {
+              "from": 30,
+              "to": 150
+            },
+            "r1_color": "palette:0",
+            "r1_gain": 1,
+            "r2": {
+              "from": 150,
+              "to": 700
+            },
+            "r2_color": "palette:1",
+            "r2_gain": 1,
+            "r3": {
+              "from": 700,
+              "to": 4000
+            },
+            "r3_color": "palette:2",
+            "r3_gain": 1,
+            "r4": {
+              "from": 4000,
+              "to": 16000
+            },
+            "r4_color": "palette:3",
+            "r4_gain": 1
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#4cc9f0",
+          "#4361ee",
+          "#9b5de5",
+          "#f15bb5"
+        ],
+        "background": "#07080d",
+        "text": "#f4f5fb",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    }
   }
 }

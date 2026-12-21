@@ -61,6 +61,10 @@ export class Program {
     this.gl.useProgram(this.handle);
     return this;
   }
+  /** The texture unit of a sampler, or −1: for what `t` can't bind (3D textures, sampler objects). */
+  unit(name: string): number {
+    return this.uniforms.get(name)?.unit ?? -1;
+  }
   has(name: string): boolean {
     return this.uniforms.has(name);
   }

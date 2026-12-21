@@ -11,6 +11,7 @@ import { gradient } from "./gradient/spec";
 import { image } from "./image/spec";
 import { lyrics } from "./lyrics/spec";
 import { meters } from "./meters/spec";
+import { milkdrop } from "./milkdrop/spec";
 import { shader } from "./shader/spec";
 import { spectrogram } from "./spectrogram/spec";
 import { spectrum } from "./spectrum/spec";
@@ -53,4 +54,5 @@ export const LAYERS: readonly LayerEntry[] = [
   video,
 
   // MilkDrop
+  milkdrop,
 ];

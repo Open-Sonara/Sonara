@@ -21,6 +21,7 @@ export const BUILTIN: readonly BuiltinEntry[] = [
   { id: "spectrogram", load: () => import("./spectrogram") },
   { id: "vu-meters", load: () => import("./vu-meters") },
   { id: "retro-crt", load: () => import("./retro-crt") },
+  { id: "feedback", load: () => import("./feedback") },
 ];
 
 export const DEFAULT_PRESET = "aurora";

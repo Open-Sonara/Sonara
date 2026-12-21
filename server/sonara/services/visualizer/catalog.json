@@ -4197,6 +4197,106 @@
           ]
         }
       ]
+    },
+    {
+      "type": "milkdrop",
+      "label": "MilkDrop preset",
+      "help": "A picture that is made from the last one, written in the language of MilkDrop presets",
+      "group": "shader",
+      "backends": [
+        "webgl2"
+      ],
+      "flashing": "mild",
+      "motion": "medium",
+      "cost": 40,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "preset",
+          "label": "Preset",
+          "type": "code",
+          "default": "MILKDROP_PRESET_VERSION=201\nfDecay=0.965\nfGammaAdj=1.6\nbTexWrap=0\nnWaveMode=0\nbAdditiveWaves=1\nfWaveAlpha=0.9\nfWaveScale=1.2\nfWaveParam=-0.2\nwarp=0.3\nper_frame_1=wave_r=.55+.45*sin(time*.71);\nper_frame_2=wave_g=.55+.45*sin(time*.53+2);\nper_frame_3=wave_b=.55+.45*sin(time*.61+4);\nper_frame_4=rot=.02*sin(time*.23);\nper_frame_5=zoom=1.012+.012*bass_att;\nper_pixel_1=zoom=zoom+.02*sin(ang*3+time*.4);\n",
+          "language": "milk"
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "type": "number",
+          "default": 1,
+          "min": 0.1,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "reaction",
+          "label": "Reaction to the music",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.5
+        },
+        {
+          "key": "tint",
+          "label": "Colors of the palette",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "picture_1",
+          "label": "Picture 1",
+          "type": "image",
+          "default": "artwork",
+          "advanced": true,
+          "help": "In place of a file the preset asks for"
+        },
+        {
+          "key": "picture_2",
+          "label": "Picture 2",
+          "type": "image",
+          "default": "artwork",
+          "advanced": true,
+          "help": "In place of a file the preset asks for"
+        },
+        {
+          "key": "picture_3",
+          "label": "Picture 3",
+          "type": "image",
+          "default": "artwork",
+          "advanced": true,
+          "help": "In place of a file the preset asks for"
+        },
+        {
+          "key": "picture_4",
+          "label": "Picture 4",
+          "type": "image",
+          "default": "artwork",
+          "advanced": true,
+          "help": "In place of a file the preset asks for"
+        }
+      ],
+      "rebuild": [
+        "preset"
+      ]
     }
   ],
   "effects": [
@@ -5824,6 +5924,23 @@
         "wave"
       ],
       "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "feedback",
+      "name": "Feedback",
+      "description": "Rings of light that turn slowly into a vortex of their own trails. The bass lets them breathe, the sound itself shapes their edge.",
+      "category": "abstract",
+      "tags": [
+        "calm",
+        "trails",
+        "milkdrop"
+      ],
+      "flashing": "mild",
       "motion": "medium",
       "backends": [
         "webgl2",
