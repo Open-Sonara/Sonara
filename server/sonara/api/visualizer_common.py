@@ -71,10 +71,8 @@ OFF_SERVER = "The Visualizer is turned off on this server."
 OFF_PERSON = "You turned the Visualizer off. You can turn it on again in your settings."
 MAX_DEPTH = 40  # of objects and lists in a body; a real document has about ten
 
-# Strings are taken out whole (a broken one to its end), so brackets inside them don't count
-_STRINGS = re.compile(
-    rb'"(?:[^"\\]++|\\.)*+"?', re.DOTALL
-)  # an unclosed string runs to the end, as for the parser
+# Strings are taken out whole, so brackets inside them don't count; an unclosed one runs to the end, as for the parser
+_STRINGS = re.compile(rb'"(?:[^"\\]++|\\.)*+"?', re.DOTALL)
 _NOT_BRACKETS = bytes(code for code in range(256) if code not in b"[]{}")
 _LIMIT = "_visualizer_body_limit"
 
