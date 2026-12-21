@@ -21,7 +21,8 @@ export type DemoFeature =
   | "shared_changes"
   | "automations"
   | "migration"
-  | "vault";
+  | "vault"
+  | "lights";
 
 /** The demo state for a signed-in guest; null for everyone else (demo mode off, or the operator's own accounts). */
 export function guestDemo(features: MeResponse["features"] | null | undefined): DemoFeatures | null {

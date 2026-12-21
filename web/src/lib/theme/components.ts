@@ -13,7 +13,7 @@ import { FONT_STACKS } from "./themes";
 export const SONARA_COMPONENTS: ThemeComponents = {
   seek_bar: { style: "plain", bars: 100, gap: 1, rounded: true, component: null, fallback: "plain" },
   player_bar: { layout: "standard", artwork: "rounded", background: "solid" },
-  now_playing: { artwork: "rounded", chips: true, background: "none", artwork_component: null, visualizer: null },
+  now_playing: { artwork: "rounded", chips: true, background: "none", artwork_component: null, visualizer: null, visualizer_preset: null, visualizer_palette: null, visualizer_transition: null },
   sidebar: { style: "solid", active: "tint", icons: true },
   cards: { artwork_radius: null, artists: "circle", shadow: "none", hover: "lift", titles: "below" },
   buttons: { shape: "rounded", style: "solid" },

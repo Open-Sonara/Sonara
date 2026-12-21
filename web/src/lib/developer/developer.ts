@@ -15,6 +15,7 @@ export const SCOPES: { value: string; label: string; description: string }[] = [
   { value: "library:scan", label: "Scan the library", description: "Start library scans and follow their progress (needs a role that may scan)." },
   { value: "inbox:write", label: "Upload to the Inbox", description: "Hand audio files to the Inbox, which sorts them into the library (needs a role that may upload)." },
   { value: "flow:run", label: "Run workflows", description: "Start your Sonara Flow workflows that have a manual trigger (POST /flow/workflows/{id}/run); needs the Use Flow permission." },
+  { value: "visualizer:read", label: "Read the visualizer", description: "Visualizer presets, collections and palettes, and the levels and beats of what you play. Never the music itself." },
 ];
 
 export function scopeLabel(scope: string): string {

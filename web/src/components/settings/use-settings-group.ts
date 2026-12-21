@@ -39,6 +39,7 @@ export const SETTINGS_GROUP_LABELS: Record<AnySettingsGroup, string> = {
   storage_background: "Background transfer settings",
   storage_streaming: "Streaming settings",
   subsonic: "Subsonic app settings",
+  visualizer: "Visualizer settings",
 };
 
 /**
