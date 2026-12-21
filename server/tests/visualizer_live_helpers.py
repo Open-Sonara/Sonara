@@ -4,6 +4,8 @@
   position=…)``, ``.palette(["#1f7a6d"])``, ``.preset("builtin:aurora")``, ``.frame(bass=0.8, beats=3)``, ``.gone()``;
   ``.wanted`` is what was asked of it last. Usable with ``with``.
 * ``encoded(bass=0.8, bands=[…], beats=…)``: the parts of a frame as a page sends them.
+* ``Studio(app, client, db)``: a server with Ana, who has two devices and two songs, and Ben. ``.plays(track)``,
+  ``.display()``, ``.overlay(options)``, ``.shows(overlay)``, ``.reads(key)``.
 * ``Wire``: a socket of the test client: ``.say(…)``, ``.next("state")`` (skips others), ``.quiet()``, ``.closed()``.
 """
 
@@ -19,14 +21,19 @@ from contextlib import AbstractContextManager
 from queue import Empty, Queue
 from typing import Any
 
+from sqlalchemy.orm import Session
 from starlette.testclient import TestClient, WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
+from sonara.models import Device, Track
+from sonara.services import connect
 from sonara.services.visualizer import live
 from sonara.services.visualizer.live import messages as m
 from sonara.services.visualizer.live.hub import Hub, Page
+from tests import visualizer_helpers as v
+from tests.helpers import ApiClient, complete_setup
 
-__all__ = ["FakeSource", "Wire", "encoded", "eventually"]
+__all__ = ["FakeSource", "Studio", "Wire", "encoded", "eventually", "token_of"]
 
 
 def _byte(value: float) -> int:
@@ -190,3 +197,73 @@ class Wire:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+class Studio:
+    """A set-up server with Ana and Ben, Ana's laptop and phone, and two songs with covers."""
+
+    def __init__(self, app: Any, client: TestClient, db: Session) -> None:
+        self.app, self.db = app, db
+        self.admin = complete_setup(client)
+        self.ana, self.ben = v.make_user(db, "ana"), v.make_user(db, "ben")
+        self.api, self.ben_api = v.as_user(app, "ana"), v.as_user(app, "ben")
+        self.laptop, self.phone = (v.make_device(db, self.ana, n) for n in ("Laptop", "Phone"))
+        self.tune, self.other = v.covered_song(db, "Night Drive"), v.covered_song(db, "Morning")
+
+    def plays(self, track: Track | None = None, device: Device | None = None, **state: Any) -> FakeSource:
+        """A device of Ana plays, with its page connected."""
+        device = device or self.laptop
+        connect.mark_online(self.ana.id, device.id, "c")
+        connect.set_active(self.ana.id, device.id)
+        source = FakeSource(self.ana.id, device.id)
+        source.state((track or self.tune).id, **state)
+        return source
+
+    def reports(self, track: Track, device: Device | None = None, **more: Any) -> None:
+        """A device tells Sonara Connect what it plays, as every player does."""
+        device = device or self.laptop
+        connect.mark_online(self.ana.id, device.id, "c")
+        connect.set_active(self.ana.id, device.id)
+        state = {"track_id": str(track.id), "position_ms": 5000, "duration_ms": 200_000, "playing": True}
+        connect.save_state(self.ana.id, device.id, {**state, **more})
+        live.hub.reported(self.ana.id)
+
+    def display(self, name: str = "TV", ident: uuid.UUID | None = None, api: ApiClient | None = None,
+                **hello: Any) -> Wire:  # fmt: skip
+        """Another screen of Ana's (or of whoever ``api`` is)."""
+        return Wire(
+            (api or self.api).client, role="display", id=str(ident or uuid.uuid4()), name=name, **hello
+        )
+
+    def overlay(self, options: dict[str, Any] | None = None, name: str = "Stream") -> dict[str, Any]:
+        made = self.api.post(f"{v.API}/overlays", json={"name": name, "options": options or {}})
+        assert made.status_code == 201, made.text
+        found: dict[str, Any] = made.json()
+        return found
+
+    def _anybody(self) -> TestClient:
+        return TestClient(self.app, base_url="http://testserver")
+
+    def shows(self, overlay: dict[str, Any], ident: uuid.UUID | None = None) -> Wire:
+        """The overlay's page, in a browser nobody is signed in to."""
+        return Wire(self._anybody(), role="overlay", id=str(ident or uuid.uuid4()), token=token_of(overlay))
+
+    def opens(self, overlay: dict[str, Any] | str, path: str = "", **params: Any) -> Any:
+        """GET of ``/public/visualizer/overlay…`` with its token."""
+        token = overlay if isinstance(overlay, str) else token_of(overlay)
+        with self._anybody() as browser:
+            return browser.get(f"/api/v1/public/visualizer/overlay{path}", params=params,
+                               headers={"X-Visualizer-Overlay": token})  # fmt: skip
+
+    def key(self, *scopes: str) -> str:
+        made = v.api_key(self.api, *(scopes or ("visualizer:read", "playback:read")))
+        return made["Authorization"].removeprefix("Bearer ")
+
+    def reads(self, key: str, **hello: Any) -> Wire:
+        """A program with a key."""
+        return Wire(self._anybody(), role="reader", key=key, **hello)
+
+
+def token_of(overlay: dict[str, Any]) -> str:
+    """The secret in an overlay's address."""
+    return str(overlay["path"]).split("#")[1]

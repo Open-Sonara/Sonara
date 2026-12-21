@@ -114,6 +114,7 @@ from sonara.api.v1 import (
     visualizer_lights,
     visualizer_live,
     visualizer_presets,
+    visualizer_public,
     visualizer_rules,
     visualizer_timelines,
     visualizer_usage,
@@ -267,6 +268,7 @@ for module in (
     visualizer_timelines,
     visualizer_analysis,
     visualizer_live,
+    visualizer_public,
     visualizer_lights,
     visualizer,
 ):

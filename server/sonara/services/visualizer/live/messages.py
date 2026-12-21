@@ -194,7 +194,7 @@ def hello(raw: dict[str, Any]) -> Hello:
     out = Hello(role=role, id=own or uuid.uuid4(), session=session, streams=streams(raw.get("streams")))
     out.hz, out.max_bytes_per_s = pace(raw)
     out.name = label(raw.get("name"))
-    out.client = one_of(raw.get("client"), ("web", "desktop", "module"), "other")
+    out.client = one_of(raw.get("client", "web"), ("web", "desktop", "module"), "other")
     if role == SOURCE:
         out.device_id = ident(raw.get("device_id"))
         if out.device_id is None:

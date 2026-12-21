@@ -32,6 +32,7 @@ from sonara.services.visualizer import documents, live
 from sonara.services.visualizer.live import access, reports
 from sonara.services.visualizer.live import messages as m
 from sonara.services.visualizer.live.hub import Close, Connection, Page, Receiver
+from sonara.services.visualizer.live.world import tell
 
 router = APIRouter()
 
@@ -39,6 +40,7 @@ PER_IP = 120  # connections a minute from one address
 MAX_WAITING = 20  # connections from one address that haven't said who they are
 WINDOW_S, MAX_MESSAGES, FLOOD_MESSAGES, FLOOD_FRAMES = 10.0, 60, 300, 1000
 MAX_REPORTS = 30  # a minute, of one player
+PALETTE_S = 10.0  # other colors are told to the person's other pages at most this often
 _waiting: Counter[str] = Counter()
 
 Handler = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
@@ -250,6 +252,7 @@ class _Player(_Socket):
         self.handlers |= {"state": self._state, "preset": self._preset, "palette": self._palette,
                           "companions": self._companions, "report": self._report}  # fmt: skip
         self._reports: list[float] = []
+        self._colored: tuple[str | None, float] = (None, 0.0)
 
     async def begin(self) -> bool:
         rights = await run_in_threadpool(access.review, self.who, None, looking=False)
@@ -286,7 +289,13 @@ class _Player(_Socket):
             await self._told(m.report({"event": "ended"}))
 
     async def _palette(self, message: dict[str, Any]) -> None:
-        live.hub.say(self.conn, "palette", m.palette(message))
+        palette, now = m.palette(message), time.monotonic()
+        live.hub.say(self.conn, "palette", palette)
+        # Pages that don't follow it hear that much: not every step of a palette that moves
+        if palette["source"] != self._colored[0] or now - self._colored[1] >= PALETTE_S:
+            self._colored = (palette["source"], now)
+            payload = {"device_id": self.conn.device_id, "source": palette["source"]}
+            await run_in_threadpool(tell, self.who.user_id, "visualizer.palette.changed", payload)
 
     async def _companions(self, message: dict[str, Any]) -> None:
         live.hub.say(self.conn, "companions", m.companions(message.get("items")))

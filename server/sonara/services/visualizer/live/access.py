@@ -290,11 +290,8 @@ def _hidden_from_overlays(db: Session, user: User, track: Track, options: overla
 
 def _names(db: Session, track: Track) -> tuple[list[str], Album | None]:
     ids = role_ids(track, "primary")
-    names = (
-        dict(db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(ids))).tuples().all())
-        if ids
-        else {}
-    )
+    rows = db.execute(select(Artist.id, Artist.name).where(Artist.id.in_(ids))).all() if ids else []
+    names = {row.id: row.name for row in rows}
     album = db.scalar(select(Album).where(Album.id == track.album_id)) if track.album_id else None
     return [names[i] for i in ids if i in names], album
 

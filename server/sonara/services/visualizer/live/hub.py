@@ -968,17 +968,17 @@ class Hub:
             live = {d for d in map(m.ident, records) if d is not None}
             live |= {k[1] for k, p in self._players.items() if k[0] == user_id and p.page is not None}
             followers = list(self._followers.get(user_id, ()))
-            pick = self._pick(user_id, world, records, live, followers)
+            pick, items = self._pick(user_id, world, records, live, followers), self._sessions(world, live)
             for follower in followers:
-                wanted = follower.chosen if follower.chosen is not None else pick
+                if isinstance(follower, Receiver):
+                    follower.on_sessions(items)
+                # one that is gone, or was never theirs, isn't replaced by another: they didn't choose that one
+                chosen = follower.chosen if follower.chosen in world.devices else None
+                wanted = pick if follower.chosen is None else chosen
                 self._attach(follower, wanted, user_id)
             for key, player in list(self._players.items()):
                 if key[0] == user_id:
                     self._update(player, world, records.get(str(key[1])))
-            items = self._sessions(world, live)
-            for follower in followers:
-                if isinstance(follower, Receiver):
-                    follower.on_sessions(items)
             for key, player in list(self._players.items()):
                 if key[0] == user_id:
                     self._want(player)
@@ -1145,7 +1145,9 @@ class Hub:
         """What somebody would see who began to follow now (reads the database and Redis)."""
         world, records = self.outside.world(user_id), self._fresh(self._live_key(user_id))
         live = {d for d in map(m.ident, records) if d is not None}
-        device_id = chosen or self._pick(user_id, world, records, live, [])
+        device_id = self._pick(user_id, world, records, live, []) if chosen is None else chosen
+        if chosen is not None and chosen not in world.devices:
+            return Playing(None)
         record = records.get(str(device_id)) if device_id is not None else None
         if record is not None:
             return Playing(device_id, record.get("state"), record.get("palette"), record.get("preset"))
@@ -1157,6 +1159,26 @@ class Hub:
         targets = [i for i in self.displays(user_id) if i.role == m.DISPLAY and ident in (None, i.id)]
         self._pass(user_id, targets, {"type": "command", **message})
         return len(targets)
+
+    def steer(self, user_id: uuid.UUID, ident: uuid.UUID, changes: dict[str, Any]) -> None:
+        """Let a display follow another player (``session``: a device or None) or call it something else (``name``), wherever
+        it's connected. It's told as well, so it still knows when it connects again."""
+        value = {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in changes.items()}
+        self._steer(user_id, str(ident), value)
+        self._control("steer", user_id, id=str(ident), changes=value)
+
+    def _steer(self, user_id: uuid.UUID, ident: str, changes: dict[str, Any]) -> None:
+        with self._lock:
+            hit = [f for f in self._followers.get(user_id, ())
+                   if isinstance(f, Receiver) and f.role == m.DISPLAY and str(f.id) == ident]  # fmt: skip
+        for receiver in hit:
+            if changes.get("name"):
+                receiver.name = str(changes["name"])
+            if "session" in changes:
+                receiver.chosen = m.ident(changes["session"])
+                self.refresh_soon(user_id)
+            self._later(lambda receiver=receiver: self._note(receiver))  # type: ignore[misc]
+            self.outside.changed(user_id)
 
     def cut(self, user_id: uuid.UUID, ident: uuid.UUID | None = None, *, credential: str | None = None,
             code: int = m.CUT_OFF, reason: str = "cut_off") -> int:  # fmt: skip
@@ -1271,6 +1293,8 @@ class Hub:
             self._cut(user_id, list(message["ids"]), int(message["code"]), str(message["reason"]))
         elif what == "deliver":
             self._deliver(user_id, list(message["ids"]), dict(message["message"]))
+        elif what == "steer":
+            self._steer(user_id, str(message["id"]), dict(message["changes"]))
         elif what == "replace":
             self._replace(user_id, str(message["role"]), str(message["id"]), str(message["conn"]))
         elif what in ("page", "want"):
