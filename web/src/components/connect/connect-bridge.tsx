@@ -16,6 +16,7 @@ import { isApiError } from "@/lib/api/errors";
 import { currentPlayId, expectPlay, handOverPlay } from "@/lib/player/play-reporting";
 import { flushQueueSync, reloadServerQueue, queueSyncVersion } from "@/lib/player/queue-sync-controller";
 import { AUTOPLAY_BLOCKED_EVENT, playableFormats } from "@/lib/player/sound";
+import { runVizCommand } from "@/lib/viz-app/commands";
 import type { PlaySourceKind, RepeatMode } from "@/lib/player/types";
 import { applyLiveNotification } from "@/components/notifications/use-notifications";
 import { useConnectStore } from "@/stores/connect-store";
@@ -199,6 +200,10 @@ function handleEvent(client: ConnectClient, event: ServerEvent, queryClient: Que
       break;
     case "command":
       if (client.isPlaybackTab()) executeCommand(event.action, event.value);
+      break;
+    case "visualizer":
+      // A workflow's command for the Visualizer (Phase 44): the tab that plays does it and says what became of it.
+      if (client.isPlaybackTab()) void runVizCommand(event).then((result) => client.send({ type: "visualizer", id: event.id, result }));
       break;
     case "state":
       if (client.isPlaybackTab()) followRemoteQueue(event.state);

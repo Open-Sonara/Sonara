@@ -153,7 +153,11 @@ export type FlowFieldType =
   | "blend"
   /** Sonara Insights (Phase 43): one of the person's own reports or dashboards. */
   | "insights_report"
-  | "insights_dashboard";
+  | "insights_dashboard"
+  /** Sonara Visualizer (Phase 44): a preset's reference (`builtin:…`, `preset:…`), a collection of presets, lights. */
+  | "visualizer_preset"
+  | "visualizer_collection"
+  | "visualizer_light";
 
 /** Someone to choose in step settings (`GET /flow/people`). */
 export interface FlowPerson {

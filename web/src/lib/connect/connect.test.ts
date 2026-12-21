@@ -44,6 +44,7 @@ describe("Connect protocol helpers", () => {
 
   it("parses known events only", () => {
     expect(parseServerEvent('{"type":"active","device_id":"d"}')).toEqual({ type: "active", device_id: "d" });
+    expect(parseServerEvent('{"type":"visualizer","id":"a","by":"flow","action":"stop"}')).toMatchObject({ type: "visualizer", action: "stop" });
     expect(parseServerEvent('{"type":"nope"}')).toBeNull();
     expect(parseServerEvent("not json")).toBeNull();
     expect(parseServerEvent(42)).toBeNull();

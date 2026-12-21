@@ -37,6 +37,9 @@ const ENTITY_TYPES = new Set([
   "blend",
   "insights_report",
   "insights_dashboard",
+  "visualizer_preset",
+  "visualizer_collection",
+  "visualizer_light",
   "users",
 ]);
 
