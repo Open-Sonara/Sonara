@@ -439,3 +439,23 @@ export class FeatureExtractor {
     frame.centroid += (target - frame.centroid) * glide(dt, 0.08);
   }
 }
+
+/**
+ * Where to start drawing a waveform so that it stands still instead of running through the picture: just before it
+ * rises through zero, taking the steepest rise in the part that can be skipped. `length` samples follow the result.
+ */
+export function findTrigger(wave: Float32Array, length: number): number {
+  const latest = wave.length - length - 1;
+  let best = Math.max(0, latest);
+  let rise = 0;
+  for (let i = latest; i > 0; i -= 1) {
+    if (wave[i - 1] >= 0 || wave[i] < 0) continue;
+    // Over a few samples: noise crosses zero everywhere, the main wave does it slowly but far.
+    const height = wave[Math.min(wave.length - 1, i + 12)] - wave[Math.max(0, i - 12)];
+    if (height > rise * 1.05) {
+      rise = height;
+      best = i;
+    }
+  }
+  return best;
+}

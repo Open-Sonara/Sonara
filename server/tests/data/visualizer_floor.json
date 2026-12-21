@@ -1,0 +1,297 @@
+{
+  "about": "The accessibility floor of a preset (web/src/lib/visualizer/scene/floor.ts, sonara/services/visualizer): both sides must agree with every case. The catalog here is made up, so real layers can change without touching this file.",
+  "catalog": {
+    "layers": [
+      {
+        "type": "field",
+        "flashing": "none",
+        "motion": "low",
+        "coverage": 1,
+        "params": [
+          {
+            "key": "brightness",
+            "type": "number",
+            "min": 0,
+            "max": 1,
+            "default": 0.8,
+            "animatable": true,
+            "flash": 1
+          },
+          {
+            "key": "angle",
+            "type": "number",
+            "min": 0,
+            "max": 360,
+            "default": 0,
+            "animatable": true
+          },
+          {
+            "key": "size",
+            "type": "number",
+            "min": 0,
+            "max": 200,
+            "default": 50,
+            "animatable": true,
+            "flash": 0.5
+          },
+          {
+            "key": "tint",
+            "type": "color",
+            "default": "palette:0"
+          }
+        ]
+      },
+      {
+        "type": "bars",
+        "flashing": "none",
+        "motion": "medium",
+        "coverage": 0.4,
+        "params": [
+          {
+            "key": "height",
+            "type": "number",
+            "min": 0,
+            "max": 1,
+            "default": 0.7,
+            "animatable": true,
+            "flash": 0.4
+          }
+        ]
+      },
+      {
+        "type": "rush",
+        "flashing": "none",
+        "motion": "high",
+        "coverage": 1,
+        "params": []
+      },
+      {
+        "type": "blinker",
+        "flashing": "strong",
+        "motion": "still",
+        "coverage": 1,
+        "params": []
+      },
+      {
+        "type": "flicker",
+        "flashing": "mild",
+        "motion": "still",
+        "coverage": 1,
+        "params": []
+      }
+    ],
+    "effects": [
+      {
+        "type": "glow",
+        "flashing": "none",
+        "motion": "still",
+        "params": [
+          {
+            "key": "amount",
+            "type": "number",
+            "min": 0,
+            "max": 2,
+            "default": 0.6,
+            "animatable": true,
+            "flash": 0.5
+          }
+        ]
+      },
+      {
+        "type": "jolt",
+        "flashing": "mild",
+        "motion": "medium",
+        "params": []
+      }
+    ],
+    "layer": [
+      {
+        "key": "visible",
+        "type": "boolean",
+        "default": true,
+        "animatable": true,
+        "flash": 0.6
+      },
+      {
+        "key": "opacity",
+        "type": "number",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "animatable": true,
+        "flash": 1
+      }
+    ],
+    "transform": [
+      {
+        "key": "x",
+        "type": "number",
+        "min": -1.5,
+        "max": 1.5,
+        "default": 0,
+        "animatable": true
+      },
+      {
+        "key": "y",
+        "type": "number",
+        "min": -1.5,
+        "max": 1.5,
+        "default": 0,
+        "animatable": true
+      },
+      {
+        "key": "scale",
+        "type": "number",
+        "min": 0.05,
+        "max": 4,
+        "default": 1,
+        "animatable": true,
+        "flash": 0.3
+      },
+      {
+        "key": "stretch",
+        "type": "number",
+        "min": 0.25,
+        "max": 4,
+        "default": 1,
+        "animatable": true
+      },
+      {
+        "key": "rotation",
+        "type": "number",
+        "min": -360,
+        "max": 360,
+        "default": 0,
+        "animatable": true
+      }
+    ],
+    "camera": [
+      {
+        "key": "shake",
+        "type": "number",
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "animatable": true
+      },
+      {
+        "key": "fov",
+        "type": "number",
+        "min": 20,
+        "max": 110,
+        "default": 60,
+        "animatable": true
+      }
+    ],
+    "background": [
+      {
+        "key": "color",
+        "type": "color",
+        "default": "palette:bg"
+      }
+    ],
+    "scene": [
+      {
+        "key": "speed",
+        "type": "number",
+        "min": 0.1,
+        "max": 3,
+        "default": 1,
+        "animatable": true
+      }
+    ],
+    "palette": {
+      "params": [
+        {
+          "key": "shift",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "animatable": true,
+          "flash": 0.15
+        }
+      ]
+    },
+    "sources": [
+      {
+        "id": "bass",
+        "kind": "level"
+      },
+      {
+        "id": "beat",
+        "kind": "event"
+      },
+      {
+        "id": "onset",
+        "kind": "event"
+      },
+      {
+        "id": "balance",
+        "kind": "signed"
+      }
+    ],
+    "nodes": [
+      {
+        "type": "source",
+        "group": "sound"
+      },
+      {
+        "type": "smooth",
+        "group": "math"
+      },
+      {
+        "type": "output",
+        "group": "output"
+      },
+      {
+        "type": "output_color",
+        "group": "output"
+      }
+    ]
+  },
+  "cases": [
+    {"name": "nothing in it", "scene": {"background": {"color": "palette:bg"}, "layers": [], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "none", "motion": "still"},
+    {"name": "one calm layer", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "the highest motion counts", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}, {"id": "b", "type": "bars", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"height": 0.7}}, {"id": "c", "type": "rush", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "none", "motion": "high"},
+    {"name": "hidden layers don't count", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}, {"id": "c", "type": "rush", "visible": false, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}, {"id": "d", "type": "blinker", "visible": false, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "a layer that flashes by itself", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}, {"id": "d", "type": "blinker", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "strong", "motion": "low"},
+    {"name": "an effect that flashes a little", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [{"type": "jolt", "enabled": true, "params": {}}], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "mild", "motion": "medium"},
+    {"name": "an effect that is off", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [{"type": "jolt", "enabled": false, "params": {}}], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "an effect on a layer", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}, "effects": [{"type": "jolt", "enabled": true, "params": {}}]}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "mild", "motion": "medium"},
+    {"name": "an effect on a hidden layer", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}, {"id": "b", "type": "field", "visible": false, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}, "effects": [{"type": "jolt", "enabled": true, "params": {}}]}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "a slow connection adds nothing", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "bass", "target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 80, "release": 300}], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "a quick connection over the whole range", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "bass", "target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 79, "release": 300}], "speed": 1}, "flashing": "strong", "motion": "low"},
+    {"name": "a beat is quick whatever its attack", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 500, "release": 300}], "speed": 1}, "flashing": "strong", "motion": "low"},
+    {"name": "a beat over a part of the range", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.6, "max": 0.9, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "a beat over a small part", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.6, "max": 0.8, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "downwards counts like upwards", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.9, "max": 0.6, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "small ones add up", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.6, "max": 0.8, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}, {"id": "m", "enabled": true, "source": "onset", "target": "layers.a.params.size", "mode": "set", "min": 50, "max": 100, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "a switched-off connection", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": false, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 0, "release": 300}], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "no flash value: nothing", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.angle", "mode": "set", "min": 0, "max": 360, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "exactly 0.25 is mild", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.25, "max": 0.5, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "exactly 0.6 is strong", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.2, "max": 0.8, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "strong", "motion": "low"},
+    {"name": "the layer's opacity weighs", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 0.5, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "opacity itself, weighed by what the layer covers", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "b", "type": "bars", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.b.opacity", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "medium"},
+    {"name": "opacity of a full layer", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 0.2, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.opacity", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "strong", "motion": "low"},
+    {"name": "size, weighed by what the layer covers", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "b", "type": "bars", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.b.transform.scale", "mode": "set", "min": 0.05, "max": 4, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "none", "motion": "medium"},
+    {"name": "switching a layer on and off with the beat", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": false, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.visible", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "strong", "motion": "still"},
+    {"name": "added: the distance counts", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "add", "min": -0.15, "max": 0.15, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "multiplied: weighed by the value in the preset", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.size", "mode": "multiply", "min": 1, "max": 3, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "multiplied: a small value stays small", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.1, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "multiply", "min": 1, "max": 3, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "multiplied: never more than the range", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 1, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "multiply", "min": 0, "max": 100, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "strong", "motion": "low"},
+    {"name": "an effect's parameter", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [{"type": "glow", "enabled": true, "params": {"amount": 0.5}}], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "effects.0.amount", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "mild", "motion": "low"},
+    {"name": "turning the palette", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "palette.shift", "mode": "set", "min": 0, "max": 1, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1}, "flashing": "none", "motion": "low"},
+    {"name": "fast", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1.6}, "flashing": "none", "motion": "medium"},
+    {"name": "1.5 is not yet fast", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1.5}, "flashing": "none", "motion": "low"},
+    {"name": "fast can't be more than high", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "c", "type": "rush", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 3}, "flashing": "none", "motion": "high"},
+    {"name": "a shaking camera", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "bass", "target": "camera.shake", "mode": "set", "min": 0, "max": 0.5, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1, "camera": {"shake": 0, "fov": 60}}, "flashing": "none", "motion": "medium"},
+    {"name": "fast and shaking is still one step", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "bass", "target": "camera.shake", "mode": "set", "min": 0, "max": 0.5, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 2, "camera": {"shake": 0, "fov": 60}}, "flashing": "none", "motion": "medium"},
+    {"name": "the graph: straight from the sound", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1, "graph": {"nodes": [{"id": "in", "type": "source", "x": 0, "y": 0, "params": {"source": "bass"}}, {"id": "out", "type": "output", "x": 0, "y": 0, "params": {"target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1}}], "edges": [{"from": "in.value", "to": "out.value"}]}}, "flashing": "strong", "motion": "low"},
+    {"name": "the graph: smoothed enough", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1, "graph": {"nodes": [{"id": "in", "type": "source", "x": 0, "y": 0, "params": {"source": "bass"}}, {"id": "soft", "type": "smooth", "x": 0, "y": 0, "params": {"attack": 80, "release": 300}}, {"id": "out", "type": "output", "x": 0, "y": 0, "params": {"target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1}}], "edges": [{"from": "in.value", "to": "soft.value"}, {"from": "soft.value", "to": "out.value"}]}}, "flashing": "none", "motion": "low"},
+    {"name": "the graph: smoothed too little", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1, "graph": {"nodes": [{"id": "in", "type": "source", "x": 0, "y": 0, "params": {"source": "bass"}}, {"id": "soft", "type": "smooth", "x": 0, "y": 0, "params": {"attack": 40, "release": 300}}, {"id": "out", "type": "output", "x": 0, "y": 0, "params": {"target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1}}], "edges": [{"from": "in.value", "to": "soft.value"}, {"from": "soft.value", "to": "out.value"}]}}, "flashing": "strong", "motion": "low"},
+    {"name": "the graph: an output without a connection", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1, "graph": {"nodes": [{"id": "in", "type": "source", "x": 0, "y": 0, "params": {"source": "bass"}}, {"id": "out", "type": "output", "x": 0, "y": 0, "params": {"target": "layers.a.params.brightness", "mode": "set", "min": 0, "max": 1}}], "edges": []}}, "flashing": "none", "motion": "low"},
+    {"name": "the graph shakes the camera", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [], "speed": 1, "graph": {"nodes": [{"id": "in", "type": "source", "x": 0, "y": 0, "params": {"source": "bass"}}, {"id": "soft", "type": "smooth", "x": 0, "y": 0, "params": {"attack": 200, "release": 300}}, {"id": "out", "type": "output", "x": 0, "y": 0, "params": {"target": "camera.shake", "mode": "set", "min": 0, "max": 1}}], "edges": [{"from": "in.value", "to": "soft.value"}, {"from": "soft.value", "to": "out.value"}]}, "camera": {"shake": 0, "fov": 60}}, "flashing": "none", "motion": "medium"},
+    {"name": "a mapping and the graph add up", "scene": {"background": {"color": "palette:bg"}, "layers": [{"id": "a", "type": "field", "visible": true, "opacity": 1, "blend": "normal", "transform": {"x": 0, "y": 0, "scale": 1, "stretch": 1, "rotation": 0}, "params": {"brightness": 0.8, "angle": 0, "size": 50, "tint": "palette:0"}}], "effects": [], "palette": {"shift": 0, "speed": 0.3}, "mappings": [{"id": "m", "enabled": true, "source": "beat", "target": "layers.a.params.brightness", "mode": "set", "min": 0.6, "max": 0.8, "sensitivity": 1, "threshold": 0, "invert": false, "curve": "linear", "attack": 120, "release": 300}], "speed": 1, "graph": {"nodes": [{"id": "in", "type": "source", "x": 0, "y": 0, "params": {"source": "bass"}}, {"id": "out", "type": "output", "x": 0, "y": 0, "params": {"target": "layers.a.params.brightness", "mode": "set", "min": 0.6, "max": 0.7}}], "edges": [{"from": "in.value", "to": "out.value"}]}}, "flashing": "mild", "motion": "low"}
+  ]
+}
