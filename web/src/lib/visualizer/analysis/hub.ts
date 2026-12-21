@@ -5,8 +5,9 @@
 import { createSignal, FeatureExtractor, type Signal } from "./features";
 import { createFrame, sizeFrame, type AnalysisFrame, type Basis } from "./frame";
 import { FrameRing } from "./ring";
-import type { AnalysisNeeds, AnalysisSource, Clock, FrameSource, ResolvedNeeds, SignalSource, SourceId } from "./sources/types";
+import type { AnalysisNeeds, AnalysisSource, Clock, FrameSource, ResolvedNeeds, SignalSource, SourceId, WhyCode } from "./sources/types";
 import { TEMPO_LOCK, TempoTracker } from "./tempo";
+import { explain, type Why } from "./why";
 
 /** Pausing: values fall to zero over this many seconds, then nothing moves. */
 export const PAUSE_DECAY_S = 0.6;
@@ -24,8 +25,9 @@ export interface HubStatus {
   source: SourceId | null;
   basis: Basis;
   beatBasis: Basis;
-  /** Why there's no live analysis, when there isn't. */
+  /** Why there's no live analysis, when there isn't: a sentence, and a code that travels to displays. */
   reason: string | null;
+  code: WhyCode | null;
   /** Live analysis runs but has heard nothing for a while. */
   silent: boolean;
   /** How much later than analysed the picture is shown, and whether an earlier picture was asked for than possible. */
@@ -44,7 +46,6 @@ export interface HubOptions {
 }
 
 const SILENT_CLOCK: Clock = { position: () => null, duration: () => 0, playing: () => false, rate: () => 1, trackId: () => null };
-const ELSEWHERE = "The sound doesn’t come from Sonara’s player, so it can’t be analysed here.";
 
 function scaleList(list: Float32Array, k: number): void {
   for (let i = 0; i < list.length; i += 1) list[i] *= k;
@@ -70,6 +71,9 @@ export class AnalysisHub {
   private level = 0;
   private lastPosition: number | null = null;
   private silentFor = 0;
+  /** The source has nothing for this moment (another song, past what was analysed). */
+  private empty = false;
+  private away = false;
   private gapFor = 0;
   private handover = 0;
   private probeIn = 0;
@@ -155,17 +159,30 @@ export class AnalysisHub {
 
   status(): HubStatus {
     const source = this.active;
-    const live = this.sources.find((s) => s.id === "live");
+    const why = this.why();
     const delay = source?.delay?.() ?? { ms: Math.max(0, this.offsetMs), clamped: this.offsetMs < 0 };
     return {
       source: source?.id ?? null,
-      basis: source?.basis ?? "none",
-      beatBasis: this.beatBasis(source),
-      reason: source?.id === "live" ? null : this.audible() ? (live?.state().reason ?? null) : ELSEWHERE,
+      basis: why.basis,
+      beatBasis: this.empty ? "none" : this.beatBasis(source),
+      reason: why.because,
+      code: why.code,
       silent: source?.id === "live" && this.silentFor > SILENT_S,
       delayMs: delay.ms,
       delayClamped: delay.clamped,
     };
+  }
+
+  /** For the sentence beside the picture: what it follows, and why that isn't the sound itself. */
+  why(): Why {
+    const source = this.active;
+    const live = this.sources.find((s) => s.id === "live");
+    const state = live?.state();
+    let code: WhyCode | null = null;
+    if (!this.audible()) code = this.clock.elsewhere?.() ?? "elsewhere";
+    else if (this.silentFor > SILENT_S) code = "silent";
+    else if (source?.id !== "live") code = state && !state.ready ? (state.code ?? "other") : null;
+    return explain(source?.id ?? null, this.empty ? "none" : (source?.basis ?? "none"), code, state?.reason ?? null);
   }
 
   /** The frame for this moment. Every caller with the same `now` gets the same frame; it's computed once. */
@@ -206,7 +223,7 @@ export class AnalysisHub {
   // -------------------------------------------------------------------------------------------------------------------
 
   private audible(): boolean {
-    return this.clock.audible?.() !== false;
+    return this.clock.audible?.() !== false && !this.clock.elsewhere?.();
   }
 
   /** Position, track and state from the player's clock; notices seeks and track changes. */
@@ -216,6 +233,12 @@ export class AnalysisHub {
     const playing = this.clock.playing() && position !== null;
     frame.duration = this.clock.duration() || 0;
     frame.rate = this.clock.rate() || 1;
+    const away = !this.audible();
+    if (away !== this.away) {
+      // The same song went on elsewhere, or came back.
+      this.away = away;
+      this.choose();
+    }
     if (trackId !== frame.trackId) {
       const handedOver = frame.trackId !== null && frame.playing && playing;
       frame.trackId = trackId;
@@ -242,7 +265,8 @@ export class AnalysisHub {
     this.extractor.reset();
     this.tempo.reset();
     this.handover = 0;
-    this.silentFor = 0;
+    // Where nothing arrived before the seek nothing will arrive after it: the stored analysis stays until `probe` hears something.
+    if (this.silentFor <= SILENT_S) this.silentFor = 0;
     this.gapFor = 0;
     const frame = this.current;
     frame.bpm = null;
@@ -260,6 +284,10 @@ export class AnalysisHub {
       ok = source.kind === "signal" ? this.fromSignal(source, frame, dt, step) : this.fromFrame(source, frame, now, dt);
     } catch {
       ok = false;
+    }
+    if (this.empty === ok) {
+      this.empty = !ok;
+      this.publish();
     }
     frame.basis = ok ? source.basis : "none";
     frame.beatBasis = ok ? this.beatBasis(source) : "none";
@@ -400,20 +428,24 @@ export class AnalysisHub {
 
   private resolve(): void {
     let any = false;
-    const next: ResolvedNeeds = { fftSize: 0, stereo: false, tempo: false, rate: 0 };
+    const next: ResolvedNeeds = { fftSize: 0, stereo: false, tempo: false, rate: 0, smoothing: 0 };
     for (const needs of this.consumers.values()) {
       if (!(needs.spectrum || needs.waveform || needs.stereo || needs.tempo || needs.levels)) continue;
       any = true;
       next.fftSize = Math.max(next.fftSize, needs.fftSize ?? 2048);
       next.rate = Math.max(next.rate, needs.rate ?? 60);
+      next.smoothing = Math.max(next.smoothing, needs.smoothing ?? 1);
       next.stereo ||= needs.stereo === true;
       next.tempo ||= needs.tempo === true;
     }
     next.fftSize = Math.max(512, Math.min(16_384, 2 ** Math.round(Math.log2(next.fftSize || 2048))));
     next.rate = Math.max(5, Math.min(240, next.rate));
+    next.smoothing = Math.max(0.2, Math.min(5, next.smoothing || 1));
+    this.extractor.smoothing = next.smoothing;
     const old = this.resolved;
     if (any && old && old.fftSize === next.fftSize && old.stereo === next.stereo && old.tempo === next.tempo) {
       old.rate = next.rate;
+      old.smoothing = next.smoothing;
       return;
     }
     this.resolved = any ? next : null;
@@ -447,6 +479,7 @@ export class AnalysisHub {
     if (wanted !== this.active) {
       if (this.active !== null) this.tempo.reset();
       this.active = wanted;
+      this.empty = false;
       this.signal = null;
       this.ring = null;
     }

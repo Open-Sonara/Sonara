@@ -7,11 +7,12 @@
  */
 export { AnalysisHub, MAX_OFFSET_MS, type HubOptions, type HubStatus, type Subscription } from "./analysis/hub";
 export type { AnalysisFrame, Basis } from "./analysis/frame";
-export type { AnalysisNeeds, AnalysisSource, Clock, SourceId } from "./analysis/sources/types";
+export type { AnalysisNeeds, AnalysisSource, Clock, SourceId, WhyCode } from "./analysis/sources/types";
+export { explain, type Why } from "./analysis/why";
 export { createDemoSource } from "./analysis/sources/demo";
 export { createLiveSource } from "./analysis/sources/live";
 export { createStoredSource } from "./analysis/sources/stored";
-export { createRemoteSource } from "./analysis/sources/remote";
+export { createFollowClock, createRemoteSource, type Playback } from "./analysis/sources/remote";
 
 export { createStage, NO_MEDIA, Stage, type ShowOptions, type ShowResult, type StageEnv, type StageOptions, type StageState, type StageStats, type StageStatus } from "./render/stage";
 export { capabilities, suggestedProfile, type Capabilities } from "./render/capabilities";

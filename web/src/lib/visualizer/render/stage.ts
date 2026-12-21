@@ -20,7 +20,7 @@ import { DEFAULT_TRANSITION } from "../transitions/index";
 import { backendOrder, capabilities, type Capabilities } from "./capabilities";
 import { captureSize, toPng, type CaptureOptions } from "./capture";
 import type { Compositor, Drawing, FrameInput } from "./compositor";
-import { pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
+import { analysisOf, pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
 import { easeFlow, NothingToShow, SceneRun, type StepInput } from "./run";
 import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, type SafetySettings } from "./safety";
 import { type Ticker, type Ticking, windowTicker } from "./ticker";
@@ -737,7 +737,8 @@ export class Stage {
     const run = this.next ?? this.current;
     if (!run) return;
     const lite = this.compositor?.backend === "lite";
-    const needs = { ...(lite ? { spectrum: true, levels: true } : run.needs), fftSize: this.quality.fftSize, rate: Math.min(this.quality.analysisRate, lite ? 30 : Infinity) };
+    const analysis = analysisOf(this.quality);
+    const needs = { ...(lite ? { spectrum: true, levels: true } : run.needs), ...analysis, rate: Math.min(analysis.rate, lite ? 30 : Infinity) };
     if (this.sub) this.sub.setNeeds(needs);
     else this.sub = this.hub.subscribe(needs);
   }

@@ -24,6 +24,8 @@ export interface FrameMessage<B = Bytes | string> {
   type: "frame";
   /** Counts up; a receiver drops what isn't newer. */
   n: number;
+  /** When it was made, milliseconds of a clock both sides know (the server's), so that a receiver can even out the way. */
+  at?: number;
   /** Position in the track, seconds, when the frame was made. */
   p: number;
   playing: boolean;
@@ -88,6 +90,7 @@ export function parseFrame(data: unknown): FrameMessage<Bytes> | null {
   const raw = data as Partial<FrameMessage>;
   if (raw.type !== "frame" || !finite(raw.n) || !finite(raw.p)) return null;
   const message: FrameMessage<Bytes> = { type: "frame", n: raw.n, p: Math.max(0, raw.p), playing: raw.playing === true, basis: basisOf(raw.basis) };
+  if (finite(raw.at)) message.at = raw.at;
   const lv = bytesOf(raw.lv, LEVEL_KEYS.length);
   const bd = bytesOf(raw.bd, BANDS);
   const wf = bytesOf(raw.wf, WAVE_POINTS);
@@ -100,30 +103,39 @@ export function parseFrame(data: unknown): FrameMessage<Bytes> | null {
 
 /** Writes a message into a frame (levels, bands, a coarse waveform, tempo). */
 export function applyFrame(message: FrameMessage<Bytes>, frame: AnalysisFrame): void {
-  const { lv, bd, wf, bt } = message;
+  blendFrames(message, message, 0, frame);
+}
+
+const mix = (a: Bytes, b: Bytes, i: number, t: number) => (a[i] + (b[i] - a[i]) * t) / 255;
+const mixAround = (a: Bytes, b: Bytes, i: number, t: number) => unsigned(a[i] + (b[i] - a[i]) * t);
+
+/** The moment between two messages: `t` 0 is all `a`, 1 all `b`. What can't be mixed (waveform, tempo) comes from `a`. */
+export function blendFrames(a: FrameMessage<Bytes>, b: FrameMessage<Bytes>, t: number, frame: AnalysisFrame): void {
+  const { lv, bd, wf, bt } = a;
   if (lv) {
-    frame.bass = frame.bassRaw = lv[0] / 255;
-    frame.mid = frame.midRaw = lv[1] / 255;
-    frame.treble = frame.trebleRaw = lv[2] / 255;
-    frame.energy = lv[3] / 255;
-    frame.rms = lv[4] / 255;
-    frame.peak = lv[5] / 255;
-    frame.flux = lv[6] / 255;
-    frame.centroid = lv[7] / 255;
-    frame.width = lv[8] / 255;
-    frame.balance = unsigned(lv[9]);
-    frame.lift = unsigned(lv[10]);
+    const to = b.lv ?? lv;
+    frame.bass = frame.bassRaw = mix(lv, to, 0, t);
+    frame.mid = frame.midRaw = mix(lv, to, 1, t);
+    frame.treble = frame.trebleRaw = mix(lv, to, 2, t);
+    frame.energy = mix(lv, to, 3, t);
+    frame.rms = mix(lv, to, 4, t);
+    frame.peak = mix(lv, to, 5, t);
+    frame.flux = mix(lv, to, 6, t);
+    frame.centroid = mix(lv, to, 7, t);
+    frame.width = mix(lv, to, 8, t);
+    frame.balance = mixAround(lv, to, 9, t);
+    frame.lift = mixAround(lv, to, 10, t);
     frame.loudness = lv[11] ? (lv[11] / 255) * 70 - 70 : null;
   }
-  if (bd) for (let i = 0; i < BANDS; i += 1) frame.bands[i] = bd[i] / 255;
+  if (bd) for (let i = 0; i < BANDS; i += 1) frame.bands[i] = mix(bd, b.bd ?? bd, i, t);
   frame.hasWaveform = Boolean(wf);
   if (wf && frame.waveform.length) {
     const step = WAVE_POINTS / frame.waveform.length;
     for (let i = 0; i < frame.waveform.length; i += 1) {
       const at = i * step;
       const j = Math.floor(at);
-      const a = unsigned(wf[j]);
-      frame.waveform[i] = a + (unsigned(wf[Math.min(WAVE_POINTS - 1, j + 1)]) - a) * (at - j);
+      const from = unsigned(wf[j]);
+      frame.waveform[i] = from + (unsigned(wf[Math.min(WAVE_POINTS - 1, j + 1)]) - from) * (at - j);
     }
   }
   if (bt) {
@@ -144,32 +156,42 @@ export interface StoredAnalysis<B = Bytes> {
   /** Values per second (20). */
   fps: number;
   frames: number;
-  /** What the envelope covers when the file is longer than the server analyses. */
+  /** Up to here there is an analysis; less than the song when it's longer than the server analyses. */
   covers_ms: number;
   /** `frames × 16`: log bands 30 Hz–16 kHz on the scale of `AnalysisFrame.spectrum` (−90…−10 dB, unweighted). */
   bands: B;
-  /** `frames` each: rms, balance (around 128), flux, centroid. */
+  /** `frames` each. Rms and the largest sample as square roots (quiet music would have five steps otherwise). */
   levels: B;
+  peaks?: B;
+  /** Balance (around 128), width, flux, centroid. */
   balance: B;
+  width?: B;
   flux: B;
   centroid: B;
-  /** LUFS as `(lufs + 70) / 70`, 0 = silence. */
+  /** LUFS as `(lufs + 70) / 70`, 0 = unknown. */
   loudness: B;
-  /** Seconds. */
+  /** Seconds, ascending. */
   onsets: number[];
+  /** One per onset: 255 = as strong as this song's strongest. */
+  onset_levels?: B;
   /** Beat times (seconds) of the estimated grid, empty without a confident tempo. */
   beats: number[];
   bpm: number | null;
   bpm_confidence: number;
-  sections: { start: number; end: number; kind: string; energy: number }[];
+  sections: { start: number; end: number; kind: string; energy: number; confidence?: number }[];
 }
 
 const MAX_STORED_FRAMES = 20 * 60 * 90;
+const STORED_FORMAT = "sonara.visualizer.analysis";
+/** The shape this file reads. A newer one may mean something else by the same names. */
+const STORED_VERSION = 1;
 
 /** Checks and decodes a stored analysis. Null when it can't be used. */
 export function parseStored(data: unknown): StoredAnalysis | null {
   if (!data || typeof data !== "object") return null;
-  const raw = data as Partial<StoredAnalysis<unknown>>;
+  const raw = data as Partial<StoredAnalysis<unknown>> & { format?: unknown };
+  if (raw.format !== undefined && raw.format !== STORED_FORMAT) return null;
+  if (finite(raw.version) && raw.version > STORED_VERSION) return null;
   if (!finite(raw.fps) || raw.fps < 1 || raw.fps > 120 || !finite(raw.frames) || raw.frames < 1 || raw.frames > MAX_STORED_FRAMES) return null;
   const frames = Math.floor(raw.frames);
   const bands = bytesOf(raw.bands, frames * STORED_BANDS);
@@ -183,6 +205,11 @@ export function parseStored(data: unknown): StoredAnalysis | null {
           .slice(0, 100_000)
           .sort((a, b) => a - b)
       : [];
+  const peaks = bytesOf(raw.peaks, frames);
+  const width = bytesOf(raw.width, frames);
+  const onsets = times(raw.onsets);
+  // Strengths belong to the onsets in their order: with one missing or moved they'd say something about another.
+  const onsetLevels = Array.isArray(raw.onsets) && raw.onsets.every((t, i) => t === onsets[i]) ? bytesOf(raw.onset_levels, onsets.length) : null;
   return {
     version: finite(raw.version) ? raw.version : 0,
     fps: raw.fps,
@@ -190,11 +217,14 @@ export function parseStored(data: unknown): StoredAnalysis | null {
     covers_ms: finite(raw.covers_ms) ? raw.covers_ms : (frames / raw.fps) * 1000,
     bands,
     levels,
+    ...(peaks && { peaks }),
+    ...(width && { width }),
     balance: bytesOf(raw.balance, frames) ?? fill(128),
     flux: bytesOf(raw.flux, frames) ?? fill(0),
     centroid: bytesOf(raw.centroid, frames) ?? fill(0),
     loudness: bytesOf(raw.loudness, frames) ?? fill(0),
-    onsets: times(raw.onsets),
+    onsets,
+    ...(onsetLevels && { onset_levels: onsetLevels }),
     beats: times(raw.beats),
     bpm: finite(raw.bpm) && raw.bpm > 0 ? raw.bpm : null,
     bpm_confidence: finite(raw.bpm_confidence) ? Math.max(0, Math.min(1, raw.bpm_confidence)) : 0,
@@ -202,7 +232,7 @@ export function parseStored(data: unknown): StoredAnalysis | null {
       ? raw.sections
           .filter((s) => Boolean(s) && finite(s.start) && finite(s.end) && typeof s.kind === "string")
           .slice(0, 200)
-          .map((s) => ({ start: s.start, end: s.end, kind: s.kind.slice(0, 40), energy: finite(s.energy) ? s.energy : 0 }))
+          .map((s) => ({ start: s.start, end: s.end, kind: s.kind.slice(0, 40), energy: finite(s.energy) ? s.energy : 0, ...(finite(s.confidence) && { confidence: s.confidence }) }))
       : [],
   };
 }

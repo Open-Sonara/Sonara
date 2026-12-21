@@ -293,13 +293,13 @@ describe("the hub", () => {
 
   it("delays what can't delay itself", () => {
     const clock = new ManualClock();
-    const remote = createRemoteSource();
+    let now = 0;
+    const remote = createRemoteSource({ now: () => now });
     const hub = new AnalysisHub({ clock, sources: [remote] });
     hub.subscribe(ALL);
     const loud = { ...createFrame(512), bass: 1, basis: "measured" as const, playing: true };
     remote.push(encodeFrame({ ...loud, bass: 0, seq: 1 }, { levels: true, bands: true, beats: true }));
     hub.setOffset(200);
-    let now = 0;
     const step = () => {
       now += 1000 / 60;
       clock.time += 1 / 60;
@@ -374,5 +374,42 @@ describe("on the wire", () => {
     for (const t of beats) expect((t * 2) % 1).toBeLessThan(0.05);
     expect(hub.frame(now).section?.kind).toBe("section");
     expect(hub.frame(now).beatBasis).toBe("estimated");
+  });
+});
+
+describe("loudness against known tones", () => {
+  // EBU Tech 3341: a 1 kHz sine at −23 dBFS on both channels reads −23 LUFS. Elsewhere the K weighting counts:
+  // +4 dB for high tones, less for very low ones (100 Hz: -1.2 dB), and -0.7 for all, which 1 kHz makes up for.
+  it.each([
+    [1000, -23, -23],
+    [1000, -36, -36],
+    [100, -20, -21.9],
+    [10_000, -23, -19.7],
+  ])("a %i Hz tone at %i dBFS reads %f LUFS", (hz, dbfs, lufs) => {
+    for (const fftSize of [2048, 8192]) {
+      const level = 10 ** (dbfs / 20);
+      const frame = rig(sine(hz, level), { ...ALL, fftSize }).run(4);
+      expect(Math.abs(frame.loudness! - lufs)).toBeLessThan(0.5);
+    }
+  });
+
+  it("counts one channel half", () => {
+    const both = rig(sine(1000, 0.1)).run(4).loudness!;
+    const one = rig(sine(1000, 0.1, 0)).run(4).loudness!;
+    expect(both - one).toBeCloseTo(3, 1);
+  });
+});
+
+describe("calmer values for few frames a second", () => {
+  it("falls slower with more smoothing, the same at every frame rate", () => {
+    const burst = pcmOf((t) => (t < 1 ? 0.5 * Math.sin(2 * Math.PI * 1000 * t) : 0));
+    const left = (fps: number, smoothing: number) => {
+      const r = rig(burst, { ...ALL, fftSize: 2048, smoothing }, fps);
+      r.run(1);
+      const from = Math.max(...r.run(0.1).bands);
+      return Math.max(...r.run(0.2).bands) / from;
+    };
+    expect(left(60, 2)).toBeGreaterThan(left(60, 1) * 1.5);
+    expect(left(30, 1)).toBeCloseTo(left(120, 1), 1);
   });
 });
