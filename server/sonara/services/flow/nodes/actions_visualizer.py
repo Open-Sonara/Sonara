@@ -438,15 +438,16 @@ class ChangeDisplays(_Visualizer):
     type = "action.visualizer.display"
     label = "Change displays"
     description = (
-        "Changes the displays that are connected right now: another preset, less light, or ending them. It fails when no "
-        "display is connected, unless the step says to go on."
+        "Changes the displays that are connected right now: a preset of their own, the player's again, less light, or ending "
+        "them. It fails when no display is connected, unless the step says to go on."
     )
     icon = "monitor"
     permission = registry.USE
     needs = "displays"
     fields = (
         Field("do", "What", "select", default="preset", expressions=False,
-              options=(Option("preset", "Show a preset"), Option("look", "Set the brightness"),
+              options=(Option("preset", "Show a preset"), Option("follow", "Show what the player shows again"),
+                       Option("look", "Set the brightness"),
                        Option("stop", "Disconnect them"))),
         Field("preset", "Preset", "visualizer_preset", show_if={"field": "do", "equals": "preset"},
               help="Presets with strong flashing never start on displays by themselves."),
@@ -466,6 +467,8 @@ class ChangeDisplays(_Visualizer):
             return _body("stop")
         if action == "look":
             return _body("look", brightness=_percent(config, "brightness") or 0.5)
+        if action == "follow":
+            return {"action": "preset", "preset": None}
         found = _preset(ctx, user, config, None)
         if found is None:
             raise StepError("config_invalid", "Choose a preset.", retry=False)
@@ -474,7 +477,7 @@ class ChangeDisplays(_Visualizer):
     def describe(self, ctx: RunContext, config: dict[str, Any]) -> str:
         user = self.user(ctx, config)
         what = {"preset": f"Show {_preset_name(ctx, user, config)} on", "look": "Set the brightness of",
-                "stop": "Disconnect"}[str(config.get("do") or "preset")]  # fmt: skip
+                "follow": "Show what the player shows on", "stop": "Disconnect"}[str(config.get("do") or "preset")]  # fmt: skip
         whose = f" that follow {_device_label(ctx, user, config)}" if config.get("device_id") else ""
         return f"{what} the connected displays{whose}"
 

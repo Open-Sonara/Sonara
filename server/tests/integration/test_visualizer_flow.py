@@ -8,6 +8,7 @@ import threading
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
+from importlib.util import find_spec
 from typing import Any
 
 import pytest
@@ -329,6 +330,8 @@ def test_lights_and_displays_when_they_are(
     dim = one_action(world.ana, dispatched, "action.visualizer.display", do="look", brightness=30)
     assert dim["output"] == {"done": True, "displays": 1}
     assert calls[-1][1] == {"action": "look", "brightness": 0.3}
+    assert one_action(world.ana, dispatched, "action.visualizer.display", do="follow")["state"] == "completed"
+    assert calls[-1][1] == {"action": "preset", "preset": None}
     none = one_action(world.ana, dispatched, "action.visualizer.display", do="stop", device_id=world.tv)
     _failed(none, "visualizer_no_display")
     strong = _strong(world.db, world.ana_user)
@@ -336,6 +339,49 @@ def test_lights_and_displays_when_they_are(
         one_action(world.ana, dispatched, "action.visualizer.display", preset=strong), "visualizer_strong"
     )
     assert players.told == []
+
+
+@pytest.mark.skipif(find_spec("sonara.services.visualizer.live") is None, reason="nothing is live here")
+def test_displays_that_are_really_connected(world: World, dispatched: list[Any]) -> None:
+    """From the step to the screen, and conditions about what a player shows."""
+    from sonara.services.visualizer import live
+    from tests.visualizer_live_helpers import FakeSource, Wire, eventually
+
+    track = v.covered_song(world.db, "Low Tide")
+    ana_id, tv, phone = world.ana_user.id, uuid.UUID(world.tv), uuid.UUID(world.phone)
+    connect.mark_online(ana_id, tv, "tv")
+    connect.set_active(ana_id, tv)
+
+    def change(**config: Any) -> dict[str, Any]:
+        return one_action(world.ana, dispatched, "action.visualizer.display", **config)
+
+    try:
+        with FakeSource(ana_id, phone) as closed, FakeSource(ana_id, tv) as source:
+            closed.state(track.id, mode="off")
+            source.state(track.id, mode="ambient")
+            source.preset("builtin:aurora")
+            open_now = eventually(lambda: flow_links.current(ana_id))
+            assert (open_now["device_id"], open_now["mode"]) == (world.tv, "ambient")
+            assert eventually(
+                lambda: (flow_links.current(ana_id) or {}).get("preset_ref") == "builtin:aurora"
+            )
+            assert flow_links.current(ana_id, phone) is None  # connected, and nothing is open there
+            assert flow_links.current(world.ben_user.id) is None
+            _failed(change(preset="builtin:aurora"), "visualizer_no_display")
+            with Wire(world.ana.client, role="display", id=str(uuid.uuid4()), name="Hall") as hall:
+                hall.next("session")
+                assert eventually(lambda: live.hub.displays(ana_id))
+                assert change(preset="builtin:aurora")["output"] == {"done": True, "displays": 1}
+                assert hall.next("command")["ref"] == "builtin:aurora"
+                change(do="look", brightness=30)
+                assert hall.next("command") == {"type": "command", "action": "brightness", "value": 0.3}
+                change(do="follow")
+                assert hall.next("command")["ref"] is None
+                _failed(change(do="stop", device_id=world.phone), "visualizer_no_display")
+                assert change(do="stop")["output"] == {"done": True, "displays": 1}
+                assert hall.closed() == live.messages.CUT_OFF
+    finally:
+        live.hub.reset()
 
 
 # --- answers ----------------------------------------------------------------------------------------------------------

@@ -6,15 +6,15 @@ A part connects itself, in its own module::
     def _for_flow(db: Session, user: User, *, on: bool, light_id: uuid.UUID | None, device_id: uuid.UUID | None) -> dict:
         ...
 
-Until it does, the actions and condition fields that need it say that they aren't available, and a workflow that has
+``flow_live`` does it for all three. Until a part is connected, the actions and condition fields that need it say that they aren't available, and a workflow that has
 one anyway fails at that step with ``not_available``: nothing here pretends to work.
 
 The parts and how they are called:
 
 * ``sessions(user_id, device_id=None) -> list[dict]``: the players of a person whose Visualizer is open, the one used last
   first: ``{"device_id", "preset_ref", "mode", "backend"}`` (``None`` where it isn't known).
-* ``displays(db, user, command, *, device_id=None) -> int``: hand a command (``commands.clean``: ``preset``, ``look`` or
-  ``stop``) to the displays that follow the person's players, or only the player ``device_id``; how many were told.
+* ``displays(db, user, command, *, device_id=None) -> int``: hand a command (``commands.clean``: ``preset``, ``look`` with
+  ``brightness``, or ``stop``; ``preset`` None: what the player shows) to the displays that follow the person's players, or only the player ``device_id``; how many were told.
 * ``lights(db, user, *, on, light_id=None, device_id=None) -> dict``: start or end the lights with what the person plays (on
   that player), all they may use or one; ids, codes and counts for the step's output. Raises Sonara's own errors
   (``sonara.core.errors``) for what they may not do.

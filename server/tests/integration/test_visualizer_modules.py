@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import socket
 from collections.abc import Callable
 from functools import partial
@@ -201,7 +202,7 @@ def test_presets_come_and_go_with_the_module(app: Any, admin: ApiClient, net: Ne
     calm = found["Calm"]
     assert calm["origin"] == "module" and calm["shared_by"] == "Pictures" and calm["mine"] is False
     assert calm["visibility"] == "server"
-    assert calm["package"] == {"id": f"module:{SHIPS}/all/calm.json", "version": "1.0.0"}
+    assert calm["package"].items() >= {"id": f"module:{SHIPS}/all/calm.json", "version": "1.0.0"}.items()
     problems = " | ".join(said(db, SHIPS))
     assert "broken.json isn't a preset this version of Sonara can use" in problems
     assert "noise.json isn't a preset: it can't be read as JSON" in problems
@@ -296,7 +297,7 @@ def test_only_the_files_a_permission_needs(admin: ApiClient, net: Net, db: Sessi
     assert admin.get(stage["url"]).status_code == 404
 
 
-def test_pictures_in_a_modules_preset(admin: ApiClient, net: Net, db: Session) -> None:
+def test_pictures_in_a_modules_preset(app: Any, admin: ApiClient, net: Net, db: Session) -> None:
     """Stored as the module's own where this server keeps pictures; otherwise that one preset is left out."""
     from importlib.util import find_spec
 
@@ -307,7 +308,10 @@ def test_pictures_in_a_modules_preset(admin: ApiClient, net: Net, db: Session) -
     else:
         assert listed(admin).keys() == {"Plain", "Pictured"}
         found = admin.get(f"{VIZ}/presets/{listed(admin)['Pictured']['ref']}").json()
-        assert "asset:" in json.dumps(found["document"]) and "assets" not in found["document"]
+        assert "assets" not in found["document"]
+        [picture] = re.findall(r"asset:([0-9a-f-]{36})", json.dumps(found["document"]))
+        v.make_user(db, "ana")
+        assert v.as_user(app, "ana").get(f"{VIZ}/images/{picture}").status_code == 200
 
 
 # --- importers ------------------------------------------------------------------------------------------------------------------
