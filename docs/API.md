@@ -6071,7 +6071,86 @@ A document is refused (422, a path and a sentence per problem) when something ha
 
 <!-- Builder S2: prepared analyses, palettes, timelines -->
 
-<!-- Builder S3: /ws/visualizer, sessions, displays, overlays -->
+### Live: other screens, overlays and programs
+
+What plays on one of your players can be followed live by **displays** (your other screens, signed in), **overlays** (pages for streaming software, opened by a secret address) and **programs** with a key (lights, LED strips, desk lamps). They get the state of the player, its preset and colors, and analysis of the sound (levels, bands, beats, waveform) as it is heard. A player sends only when somebody follows it, only what they asked for, at most `max_hz` (30) times a second, and nothing of it can stop or delay the music. Server settings `displays`, `overlays`, `external_streams` and `max_hz`; the person's `privacy.displays`, `privacy.overlays` and `privacy.waveform_to_apps`. In recovery mode overlays and programs are off. After a restore every overlay's address is taken back (`state: "revoked"`, `reason: "recovery"`): `rotate` gives a new one.
+
+**Who is held back.** While a private session runs, nothing about the music reaches overlays and programs: they get `"state": null` and nothing else, the connection stays open and goes on by itself afterwards. The same for overlays during a hidden artist or playlist, an explicit track when their options say `hide_explicit`, and for both a track the account may not see. Nobody is told which. Your own displays are never held. The event `playback.visibility_changed` `{ private }` (channel `playback`, your own pages only, never modules) says when that changes.
+
+#### `/ws/visualizer`
+
+One WebSocket for everybody; the first message is a `hello` within 5 s (else close 4408), JSON text, `type` first. Unknown types are answered with `error` `unknown_type`; unknown keys are ignored. 8 KB per message (a `preset` with its document 64 KB), at most 60 messages in 10 s besides frames (far more: 1008). Credentials never stand in the address; cookies only count from Sonara's own origin.
+
+| `role` | Who | Needs |
+|---|---|---|
+| `source` | a player page of yours, `device_id` one of your devices | signed in, `library.stream` |
+| `display` | another screen | signed in, `visualizer.use` (demo guests too), `displays`, your `privacy.displays` |
+| `overlay` | `token: "viz_…"` in the hello | `overlays`, the owner's `privacy.overlays`, not in recovery mode |
+| `reader` | `Authorization: Bearer snr_…` or `key` in the hello, scope `visualizer:read` | `external_streams`, not in recovery mode; a module's key also names `user_id` (somebody who shares with modules) |
+
+```json
+{"type":"hello","version":1,"role":"display","id":"6f1d…","name":"Living room TV","session":null,"streams":["state","preset","palette","levels","bands","beats"],"hz":20}
+{"type":"hello","version":1,"role":"reader","key":"snr_…","name":"Desk lamp","session":null,"streams":["state","levels","beats"],"hz":10,"max_bytes_per_s":16384}
+```
+
+`id` is a UUID the page keeps, so a reconnect is the same receiver (a second connection with it replaces the first: 4409). `session`: a device id, or null for whatever plays (the device Connect calls active, else the one heard last); one that isn't yours (any more) means following nobody. `streams` any of `state`, `preset`, `palette`, `levels`, `bands`, `beats`, `waveform` (default all but `waveform`; `waveform` for displays, for programs only with `privacy.waveform_to_apps`, never for overlays; an overlay has `preset` only when its options follow the player's preset). `hz` 1–`max_hz`; `max_bytes_per_s` 1024–262144 (65536). 5 displays, 5 overlays and 5 programs per person (4429). The answer, then `sessions` (not for overlays), `session`, `state`, `preset`, `palette`:
+
+```json
+{"type":"hello","version":1,"role":"display","id":"c369…","server_time":1797888392095,"streams":["beats","levels","palette","preset","state"],"denied":[],"hz":20,"max_bytes_per_s":65536,"ping_s":20}
+{"type":"sessions","items":[{"session":"01a2…","name":"Laptop","device_type":"browser","online":true,"active":true,"live":true}]}
+{"type":"session","session":"01a2…","name":"Laptop","device_type":"browser","live":true}
+{"type":"state","state":{"track_id":"01a2…","position":63.42,"duration":200,"playing":true,"rate":1,"at":1797888391157,"basis":"measured","reason":null,"mode":"view"},
+ "track":{"id":"01a2…","title":"Night Drive","artists":["Artist"],"album":"Night Drive album","artwork_id":"01a2…","explicit":false}}
+{"type":"preset","ref":"builtin:aurora","controls":{"amount":0.4},"document":null}
+{"type":"palette","colors":["#1f7a6d","#59c9a5"],"source":"artwork"}
+{"type":"frame","n":1,"at":1797888393129,"p":63.453,"playing":true,"basis":"measured","lv":"zAAAAAAAAAAAgIAA","bt":[3,0,0,204,0]}
+```
+
+- `state`: `at` is the server's clock (ms); position now = `position + (playing ? rate × (now − at) / 1000 : 0)`, at most `duration`. `basis`: what the player's own picture rests on (`measured`, `stored`, `estimated`, `none`); `reason` why it isn't live (`embed`, `device`, `elsewhere`, `ios`, `no_web_audio`, `not_started`, `silent`, `failed`, `other`). `live: false` in `session`: the player's page isn't connected, so there are no frames, only what it tells Connect. Overlays get `track_id: null`, `duration: 0` unless progress or lyrics are shown, and `track: { key, …what their options show, artwork: true|false }`. Programs get titles, artists, album, cover and explicit only when the key also has `playback:read` (else `track: { id }`).
+- `frame`: `n` counts up (a much smaller one: the page started again), `p` the position it was heard at. `lv` 12 bytes (bass, mid, treble, energy, rms, peak, flux, centroid, width, balance and lift around 128, loudness (lufs + 70) / 70 with 0 unknown), `bd` 32 bands 30 Hz–16 kHz, `wf` 256 samples around 128, each base64; `bt` = beats so far, onsets so far, tempo × 10 (0 unknown), confidence and phase 0–255. Beats and tempo are estimates. A receiver with `beats` but no other sound stream gets `{"type":"beat","p","at","bpm","confidence","estimated":true}` instead. Newest wins: a slow receiver gets the newest of everything, never a queue; drop a frame whose `at` is more than 1 s behind the newest, and when frames come later than 1 s for a while, ask for fewer.
+- `command` (displays): `{"action":"preset","ref":"builtin:pulse"|null}`, `name`, `brightness` (`value` 0.05–1), `reload`, `follow` (`session`). `overlay` `{"action":"reload"}`: its owner changed it, load `GET /public/visualizer/overlay` again.
+- Receiver → server: `follow` `{session|null}` (displays, programs; unknown: `error` `unknown_session`), `subscribe` `{streams, hz, max_bytes_per_s}` → `subscribed` (an overlay only less than its options), `status` `{preset_ref, basis}` (what a display shows), `report` (below), `ping` `{t}` → `pong` `{t, server}` for the clock offset (`server − (t + received) / 2` of the quickest round trip).
+- A player (`source`, `client`: `web`, `desktop`, `module`) gets `hello` with `session`, `max_hz`, and `{"type":"wanted","hz":20,"streams":["beats","levels"],"receivers":1}` whenever that changes (`hz` 0: no frames). It sends `state` (at every change and every 10 s while playing), `preset` (`document` only when it isn't saved), `palette`, `frame` (only what is wanted; more than 30 a second are dropped), `companions` (displays in its own browser), `report`. `relay` `{to, message}` is for displays in its browser. It's asked to connect by the realtime event `visualizer.session.updated` `{ what: "wanted", device_id, receivers }`.
+- `bye` `{reason}` comes before a close when there is time: `unauthenticated`, `revoked`, `signed_out`, `scope`, `user_id`, `permission`, `off`, `maintenance`, `demo`, `not_shared`, `unknown_device`, `replaced`, `cut_off`, `too_many`, `no_hello`, `bad_hello`. Keys, sessions, permissions, switches and private sessions are looked at again every 60 s and at once when they change; a key that is revoked ends its connections (also those of `/api/v1/ws` and the event stream).
+
+| Close | Meaning | Try again |
+|---|---|---|
+| 4400 | the first message wasn't a valid hello | no |
+| 4401 | not signed in, the key or the address doesn't work (any more) | no (a signed-in page once, after 1 s) |
+| 4403 | not allowed (permission, scope, demo, not shared with modules) | no |
+| 4404 | `device_id` isn't one of your devices | no |
+| 4408 | no hello within 5 s | yes |
+| 4409 | replaced by a newer connection with the same `id` | no |
+| 4410 | cut off by you (Displays page): stays away until it connects again | no |
+| 4423 | switched off now (server, person, recovery mode) | every 60 s |
+| 4429 | too many | after 30 s |
+| 1008 | flood | yes |
+
+Otherwise after 1, 2, 4 … 30 s with up to 30 % at random. The web app's side is `web/src/lib/viz-app/live/`.
+
+#### Players and what follows them
+
+- `GET /visualizer/sessions` → `{ players: [{ session, name, device_type, online, active, live, playing, track_id, basis, mode, preset_ref, followers }], companions: [{ id, role (display | overlay | reader), name, session, automatic, same_browser, since, preset_ref, basis, streams, hz, overlay_id, api_key_id }], limits: { display, overlay, reader }, server_time }`. Your own only, also for an administrator.
+- `PATCH /visualizer/sessions/{id}` (`visualizer.use`) body any of `{ name (1–60), session (a device id | null), preset_ref (one you can use | null: the player's), brightness (0.05–1), reload (true) }` → 204; for displays only (404 `That display isn't connected any more.`), 422 for values out of range.
+- `DELETE /visualizer/sessions/{id}` → 204: ends one display, overlay or program (it gets `bye` `cut_off` and 4410). `DELETE /visualizer/sessions` → `{ "ended": 3 }`.
+- `POST /visualizer/sessions/report` body `{ device_id, client (web | desktop | module), event (started | ended | preset | fallback | slow | error | context_lost), preset_ref?, previous_preset_ref?, mode? (view | immersive | ambient), backend? (webgl2 | canvas2d | lite), cause? (person | rule | rotation | flow | theme | timeline | fallback), code? ([a-z0-9_]{1,40}), seconds? }` → 204, the same as `report` over the socket, for a page without one. Unknown fields 422; a device that isn't yours 404. 60 a minute. Codes only, never text. `started`, `ended`, `preset` (with `cause: "person"`), `slow` and `error` become the events `visualizer.started`, `visualizer.stopped`, `visualizer.preset.changed` and `visualizer.error` (`slow`: code `too_slow`); `started`, `fallback`, `slow`, `error` and `context_lost` are counted in the metric `visualizer` (with `usage_statistics`). A player gone for 20 s counts as `ended`; these events go out also during a private session (device and preset only).
+
+#### Overlays
+
+An overlay is a page for streaming software (OBS, Streamlabs) at `/overlay#viz_…`: the secret is in the fragment, so it never reaches a server log; the page sends it in the header `X-Visualizer-Overlay` and in its socket's hello. The gateway leaves the header out of its log.
+
+- `GET /visualizer/overlays` → `{ items: [Overlay], limit: 20 }`, newest first; also while the Visualizer is off.
+- `POST /visualizer/overlays` (`visualizer.use`, not demo guests: 403 `demo_restricted`) body `{ name?, options? }` → **201** Overlay. 409 `conflict` at 20; 422 with a path per problem (`options.fps` …); 413 above 32 KB.
+- `GET /visualizer/overlays/{id}`, `PATCH` body `{ name?, options? }` (`options` replaces all of them) → Overlay; `POST /visualizer/overlays/{id}/rotate` → Overlay with a new address, the old one stops at once (its page gets 4401); `DELETE` → 204. Another person's: 404.
+
+**Overlay** = `{ id, name, state (active | off | revoked), reason (server | person | permission | recovery | null), options, path ("/overlay#viz_…"), url (with the server's public address, else null), connected, created_at, last_used_on }`. **options** = `{ version: 1, width (160–3840, 1920), height (90–2160, 1080), fps (10–60, 30), quality (low | balanced | high), transparent (true), background ("#000000"), preset (a reference you can use | null: the player's), controls, elements: [{ id, kind (visual | track | artwork | progress | spectrum | lyrics), x, y, width, height (percent), opacity, visible, style: { align, size, color, background, background_opacity, radius, animation (none | fade | slide), lyrics (line | words | scroll) } }] (at most 12), show: { title, artist, album, artwork, progress, lyrics }, palette (player | preset | custom), colors, font (system | serif | rounded | mono), player (a device id | null), hide_explicit, when_idle (hide | visual) }`. Templates of the kind `visualizer_overlay` hold `{ options }`.
+
+**The overlay's page**, without an account, header `X-Visualizer-Overlay`, 240 requests a minute per address, `Cache-Control: no-store`; a token that doesn't exist, was taken back, or whose overlay is off is the same 404 (`This overlay doesn't exist, or it's switched off.`):
+
+- `GET /public/visualizer/overlay` → `{ id, name, options, preset: { ref, name, flashing, motion, document, controls }, safety, state, track, palette, server_time }`: what to draw, the owner's safety settings, and what plays now (held as above).
+- `GET /public/visualizer/overlay/artwork?key=&size=512` (64–1024) → the cover of what plays, when `show.artwork`; `key` is `track.key` of the state (another track's: 404).
+- `GET /public/visualizer/overlay/images/{image_id}` → a picture its preset uses.
+- `GET /public/visualizer/overlay/lyrics?key=` → `{ key, synced, word_synced, lines, plain, offset_ms, source, source_url }` when `show.lyrics` and there are any.
 
 <!-- Builder S4: lights -->
 
