@@ -37,7 +37,7 @@ const WITHOUT: Record<string, [calls: number, why: string]> = {
 };
 
 /** Pages of the app that play nothing themselves: what is played there comes from the player, a sidebar or a dialog. */
-const SILENT_PAGES = ["/administration", "/flow", "/notifications", "/settings", "/templates", "/vault"];
+const SILENT_PAGES = ["/administration", "/flow", "/notifications", "/settings", "/templates", "/vault", "/visualizer"];
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
