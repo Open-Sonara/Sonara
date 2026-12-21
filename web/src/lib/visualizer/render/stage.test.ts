@@ -134,6 +134,19 @@ describe("the stage", () => {
     expect(b.stage.status.state).toBe("running");
   });
 
+  it("keeps moving while somebody drags a control", async () => {
+    const { lookup, seen } = probe();
+    const b = bench({ lookup });
+    await b.stage.show(doc([PROBE]));
+    b.frames(30);
+    const { time } = seen.last!;
+    for (let i = 0; i < 60; i += 1) {
+      b.stage.set("layers.p.params.size", i / 60);
+      b.frames(1);
+    }
+    expect(seen.last!.time - time).toBeGreaterThan(0.95);
+  });
+
   it("takes a broken layer out and goes on with the others", async () => {
     const { lookup } = probe({
       onUpdate: () => {
@@ -212,6 +225,16 @@ describe("the stage", () => {
     b.frames(3);
   });
 
+  it("shows the lightweight picture when a preset can't do without WebGL", async () => {
+    const b = bench();
+    await b.stage.show(doc([{ id: "s", type: "shader" }]), { ref: "preset:code" });
+    b.frames(2);
+    await b.stage.setBackend("canvas2d");
+    expect(b.stage.status).toMatchObject({ state: "stopped", backend: "lite", ref: "preset:code", reason: "“Shader” needs WebGL 2 and was left out." });
+    await b.stage.setBackend("auto");
+    expect(b.stage.status).toMatchObject({ state: "running", backend: "webgl2", ref: "preset:code" });
+  });
+
   it("works without float textures", async () => {
     canvases.restore();
     canvases = fakeCanvases({ noFloat: true });
@@ -246,6 +269,14 @@ describe("the stage", () => {
     await b.stage.capture({ width: 1920, height: 1080, transparent: true }).catch(() => undefined);
     b.frames(3);
     expect(b.stage.stats()).toMatchObject({ width: 640, height: 360 });
+    const drawn = async (without?: string[]) => {
+      const before = canvases.gl.at(-1)!.draws;
+      await b.stage.capture({ width: 320, height: 180, without }).catch(() => undefined);
+      return canvases.gl.at(-1)!.draws - before;
+    };
+    // Without its only layer there is less to draw.
+    expect(await drawn(["aurora"])).toBeLessThan(await drawn(["lyrics", "video"]));
+    expect(await drawn(["shader"])).toBe(await drawn(["aurora"]));
     expect(b.stage.status.problems).toEqual([]);
   });
 });
@@ -341,6 +372,14 @@ describe("what the person allows", () => {
     expect(wild.seen.last!.time).toBe(time);
     expect(w.stage.status.state).toBe("still");
     expect(w.asked).toBe(0);
+    // Allowed again, and taken back.
+    w.stage.setSafety(DEFAULT_SAFETY);
+    w.frames(30);
+    expect(w.stage.status.state).toBe("running");
+    expect(wild.seen.last!.time).toBeGreaterThan(time);
+    w.stage.setSafety(calm);
+    w.frames(300);
+    expect(w.stage.status.state).toBe("still");
     // Chosen on purpose: slowly.
     await w.stage.show(doc([PROBE]), { deliberate: true });
     w.frames(90);

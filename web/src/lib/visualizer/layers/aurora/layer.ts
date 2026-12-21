@@ -57,7 +57,7 @@ vec4 draw(vec2 uv) {
   }
   light *= 6.4 / steps * (0.6 + 0.7 * u_height);
   vec4 before = texture(uCurtains, uv);
-  float keep = before.a < 0.5 ? 0.0 : exp(-max(uDelta, 0.008) * 7.0);
+  float keep = before.a < 0.5 ? 0.0 : exp(-max(uDelta, 0.008) * 5.5);
   return vec4(mix(light, before.rgb, keep), 1.0);
 }
 `;
@@ -72,7 +72,7 @@ float star(vec2 p, float size) {
   vec2 at = 0.2 + 0.6 * hash2(cell + 7.0);
   float bright = pow(hash(cell + 3.0), 6.0) + 0.12;
   float twinkle = 0.75 + 0.25 * sin(uPhase * (1.0 + 2.0 * r.y) + r.y * 40.0);
-  return bright * twinkle * smoothstep(size, 0.0, length(fract(p) - at));
+  return bright * twinkle * (1.0 - smoothstep(0.0, size, length(fract(p) - at)));
 }
 
 /** The tops of a forest: narrow triangles of different heights, never in a row, 0–1. */
@@ -128,17 +128,17 @@ vec4 draw(vec2 uv) {
 
   vec3 dark = uBackground.rgb * 0.35 + glow * 0.025;
   vec3 distant = uBackground.rgb * 0.95 + haze * 0.1 + glow * 0.05;
-  float mountains = smoothstep(px, -px, uv.y - back);
+  float mountains = 1.0 - smoothstep(-px, px, uv.y - back);
   if (!below) {
     // A little lighter towards their foot, where the mist is.
     c = mix(c, distant * mix(1.5, 0.8, clamp((uv.y - line) / 0.08, 0.0, 1.0)), mountains);
-    c = mix(c, dark * 0.5, smoothstep(px, -px, uv.y - front));
+    c = mix(c, dark * 0.5, 1.0 - smoothstep(-px, px, uv.y - front));
   } else if (u_water > 0.5) {
     // The hills' mirror image, then the water itself: darker towards the viewer, and a bright line at the shore.
     float mirrored = depth * line * 1.15 + ripple * 0.03 * (0.15 + depth);
     float hill = back - line, wood = front - line;
-    c = mix(c, distant * 0.75, smoothstep(hill + 0.008, hill - 0.004, mirrored));
-    c = mix(c, dark * 0.5, smoothstep(wood + 0.005, wood - 0.003, mirrored));
+    c = mix(c, distant * 0.75, 1.0 - smoothstep(hill - 0.004, hill + 0.008, mirrored));
+    c = mix(c, dark * 0.5, 1.0 - smoothstep(wood - 0.003, wood + 0.005, mirrored));
     c = c * mix(0.72, 0.34, sqrt(depth)) + uBackground.rgb * 0.14;
     c += haze * 0.22 * exp(-depth * line * 260.0) * (0.6 + ripple);
   } else c = dark * mix(0.9, 0.35, depth) + haze * 0.1 * exp(-depth * 3.0);

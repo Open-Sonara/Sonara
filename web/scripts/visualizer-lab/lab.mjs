@@ -31,6 +31,8 @@ const HELP = `node scripts/visualizer-lab/lab.mjs <what> [options]
   --at 2,5,9                 seconds into the signal
   --size 1280x720            CSS pixels
   --quality high             battery | minimal | low | balanced | high | ultra
+  --cover sunset             sunset | light | dark | none
+  --palette artwork          artwork | theme | genre | time | procedural | playlist instead of the preset's colors
   --set path=value           changes a value after the start; may be given several times
   --flashing full            reduced | standard | full;  --motion reduced;  --intensity 0.5
   --transparent              no background (shown on a checkerboard)
@@ -103,7 +105,8 @@ export async function openLab({ software = false, size = { width: 1280, height: 
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   page.on("console", (message) => {
-    if (["error", "warning"].includes(message.type())) errors.push(message.text());
+    // Reading a picture back makes the card wait; that is what the lab is for.
+    if (["error", "warning"].includes(message.type()) && !message.text().includes("GPU stall due to ReadPixels")) errors.push(message.text());
   });
   await page.route("**/*", (route) => {
     const name = new URL(route.request().url()).pathname.replace(/^\/lab\/?/, "");
@@ -161,6 +164,7 @@ async function main() {
   if (what === "help") return console.log(HELP);
   if (what === "size") return size();
   if (!["shot", "sheet", "bench", "previews"].includes(what)) throw new Error(`"${what}"? Try "help".`);
+  if (options.cover && !["sunset", "light", "dark", "none"].includes(options.cover)) throw new Error(`There is no cover "${options.cover}": sunset, light, dark or none.`);
 
   const [width, height] = (options.size ?? (what === "sheet" || what === "previews" ? "960x540" : "1280x720")).split("x").map(Number);
   const signal = options.signal ?? "demo";
@@ -178,6 +182,8 @@ async function main() {
     signal: signalFile ? "/lab/signal" : signal,
     profile: options.quality ?? "high",
     transparent,
+    cover: options.cover,
+    palette: options.palette,
     set: options.set,
     safety: { ...(options.flashing && { flashing: options.flashing }), ...(options.motion && { motion: options.motion }), ...(options.intensity && { intensity: Number(options.intensity) }) },
   };

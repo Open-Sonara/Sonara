@@ -157,10 +157,15 @@ export class FlashLimiter {
     }
   }
 
-  /** The mean over each cell's neighborhood (the first CELLS values of `from`), cut at the picture's edge. */
+  /**
+   * The mean over each cell's neighborhood (the first CELLS values of `from`). At the picture's edge the neighborhood
+   * moves inside instead of getting smaller: a few cells there aren't a large area.
+   */
   private average(from: Float32Array, to: Float32Array): void {
     const { sums } = this;
     const w = GRID_W + 1;
+    const wide = 2 * FLASH.reachX + 1;
+    const high = 2 * FLASH.reachY + 1;
     for (let y = 0; y < GRID_H; y += 1) {
       let row = 0;
       for (let x = 0; x < GRID_W; x += 1) {
@@ -169,12 +174,12 @@ export class FlashLimiter {
       }
     }
     for (let y = 0; y < GRID_H; y += 1) {
-      const y0 = Math.max(0, y - FLASH.reachY);
-      const y1 = Math.min(GRID_H, y + FLASH.reachY + 1);
+      const y0 = Math.max(0, Math.min(GRID_H - high, y - FLASH.reachY));
+      const y1 = y0 + high;
       for (let x = 0; x < GRID_W; x += 1) {
-        const x0 = Math.max(0, x - FLASH.reachX);
-        const x1 = Math.min(GRID_W, x + FLASH.reachX + 1);
-        to[y * GRID_W + x] = (sums[y1 * w + x1] - sums[y0 * w + x1] - sums[y1 * w + x0] + sums[y0 * w + x0]) / ((y1 - y0) * (x1 - x0));
+        const x0 = Math.max(0, Math.min(GRID_W - wide, x - FLASH.reachX));
+        const x1 = x0 + wide;
+        to[y * GRID_W + x] = (sums[y1 * w + x1] - sums[y0 * w + x1] - sums[y1 * w + x0] + sums[y0 * w + x0]) / (high * wide);
       }
     }
   }

@@ -3,7 +3,7 @@ import type { AnalysisFrame } from "../analysis/frame";
 import type { Backend } from "../scene/types";
 import type { GlContext } from "./gl/context";
 import type { QualitySettings } from "./quality";
-import type { SceneRun, Surface } from "./run";
+import type { RunLayer, SceneRun, Surface } from "./run";
 import type { SafetySettings } from "./safety";
 import type { StageMedia, TransitionModule } from "./types";
 
@@ -14,8 +14,10 @@ export interface FrameInput {
   media: StageMedia;
   quality: QualitySettings;
   safety: SafetySettings;
-  /** No background: what lies under the canvas shows through. */
+  /** No background color and no layers of the group "background": what lies under the canvas shows through. */
   transparent: boolean;
+  /** Groups or types of layers that aren't drawn (saved pictures). */
+  without?: readonly string[];
 }
 
 /** What to draw: one preset, or two on the way from one to the other. */
@@ -41,6 +43,13 @@ export interface Compositor {
   /** One picture in any size as RGBA rows from the top, or null where there are no pixels (lite). */
   read(drawing: Drawing, input: FrameInput, width: number, height: number): Uint8ClampedArray<ArrayBuffer> | null;
   dispose(): void;
+}
+
+/** Whether a layer is drawn now: not when it's hidden or left out, and no backdrops in a transparent picture. */
+export function visible(run: SceneRun, layer: RunLayer, input: FrameInput): boolean {
+  const { group, type } = layer.live.entry.spec;
+  const { without } = input;
+  return run.shown(layer) && !(input.transparent && group === "background") && !(without && (without.includes(group) || without.includes(type)));
 }
 
 export function newSurface(): Surface | null {

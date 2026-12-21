@@ -10,13 +10,12 @@ uniform sampler2D uPicture;
 uniform float uBrightness, uContrast;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-/** What the person set, and colors above 1 pulled towards white instead of cut off channel by channel. */
+/** What the person set. What a channel has above 1 goes to the others too: strong light turns white, not yellow or cyan. */
 vec4 adjusted(vec2 uv) {
   vec4 c = max(texture(uPicture, uv), 0.0);
   float a = min(1.0, c.a);
   vec3 rgb = max((c.rgb - 0.5 * a) * uContrast + 0.5 * a, 0.0) * uBrightness;
-  float m = max(rgb.r, max(rgb.g, rgb.b));
-  if (m > 1.0) rgb = mix(rgb / m, vec3(1.0), 1.0 - exp(-(m - 1.0) * 0.55));
+  rgb = min(min(rgb, 1.0) + dot(max(rgb - 1.0, 0.0), vec3(0.22)), 1.0);
   return vec4(rgb, max(a, max(rgb.r, max(rgb.g, rgb.b))));
 }
 `;
@@ -74,16 +73,19 @@ vec4 draw(vec2 uv) {
   vec2 now = vec2(texelFetch(uCells, at, 0).r, texelFetch(uCells, at + ivec2(GRID.x, 0), 0).r);
   if (uFresh > 0.5) return vec4(0.0, now, 0.0);
   vec4 before = texelFetch(uBefore, at, 0);
-  float hot = 0.0, count = 0.0, areaNow = 0.0, areaBefore = 0.0;
-  for (int y = max(0, at.y - REACH.y); y <= min(GRID.y - 1, at.y + REACH.y); y++) for (int x = max(0, at.x - REACH.x); x <= min(GRID.x - 1, at.x + REACH.x); x++) {
+  float hot = 0.0, areaNow = 0.0, areaBefore = 0.0;
+  // At the edge the neighborhood moves inside instead of getting smaller.
+  ivec2 size = 2 * REACH + 1;
+  ivec2 first = clamp(at - REACH, ivec2(0), GRID - size);
+  for (int y = first.y; y < first.y + size.y; y++) for (int x = first.x; x < first.x + size.x; x++) {
     float heat = max(texelFetch(uHeat, ivec2(x, y), 0).z, texelFetch(uHeat, ivec2(x + GRID.x, y), 0).z);
     hot += heat > HOT ? 1.0 : 0.0;
-    count += 1.0;
     if (uReduced > 0.5) {
       areaNow += texelFetch(uCells, ivec2(x, y), 0).r;
       areaBefore += texelFetch(uBefore, ivec2(x, y), 0).y;
     }
   }
+  float count = float(size.x * size.y);
   float held = hot / count >= AREA ? HOLD : max(0.0, before.w - uStep);
   float keep = min(1.0, held / RELEASE) * max(excess(before.y, now.x), excess(before.z, now.y));
   if (uReduced > 0.5) keep = max(keep, excess(areaBefore / count, areaNow / count));

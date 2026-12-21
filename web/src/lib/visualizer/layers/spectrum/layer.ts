@@ -15,6 +15,8 @@ class Bars implements LayerInstance {
   private map: BandMap | null = null;
   private range: unknown = null;
   private still = 0;
+  /** Corners, reused: top left, top right, bottom right, bottom left. */
+  private readonly corners = [0, 0, 0, 0];
 
   constructor(private readonly env: LayerEnv<P>) {}
 
@@ -57,7 +59,7 @@ class Bars implements LayerInstance {
 
   draw2d(ctx: CanvasRenderingContext2D, { width, height }: Size): void {
     const { params } = this.env;
-    const { levels } = this;
+    const { levels, corners } = this;
     const n = levels.length;
     const step = width / n;
     const bar = Math.max(1, step * (1 - params.num("gap")));
@@ -74,7 +76,9 @@ class Bars implements LayerInstance {
       const y = centered ? (height - h) / 2 : height - h;
       const r = Math.min(round, h / 2);
       ctx.beginPath();
-      if (r > 0.75) ctx.roundRect(x, y, bar, h, centered ? r : [r, r, 0, 0]);
+      corners[0] = corners[1] = r;
+      corners[2] = corners[3] = centered ? r : 0;
+      if (r > 0.75) ctx.roundRect(x, y, bar, h, corners);
       else ctx.rect(x, y, bar, h);
       ctx.fill();
     }

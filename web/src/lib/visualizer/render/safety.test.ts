@@ -64,6 +64,8 @@ describe("flash limiter", () => {
 
   it("only cares about areas that are large enough", () => {
     expect(run(blink(10), { inside: (x, y) => x === 10 && y < 6 }).kept).toBe(0);
+    // The same few cells in the middle and in a corner: the edge doesn't make them more.
+    for (const [left, top] of [[14, 8], [0, 0], [GRID_W - 3, GRID_H - 4]]) expect(run(blink(10), { inside: (x, y) => x >= left && x < left + 3 && y >= top && y < top + 4 }).kept).toBe(0);
     const third = run(blink(10), { inside: (x, y) => x < 8 && y < 8 });
     expect(flashes(third.shown)).toBeLessThanOrEqual(3);
   });
