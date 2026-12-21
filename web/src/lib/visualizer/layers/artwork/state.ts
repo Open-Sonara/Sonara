@@ -1,7 +1,7 @@
 /** Everything about the cover that moves, worked out once per frame; gl.ts and flat.ts only draw it. */
 import { applyBandMap, createBandMap, glide, type BandMap } from "../../analysis/features";
 import type { AnalysisFrame } from "../../analysis/frame";
-import type { LayerEnv, UpdateContext } from "../../render/types";
+import type { LayerEnv, Space, UpdateContext } from "../../render/types";
 import { CoverTurn } from "../shared/cover";
 import { newRegion, regionOf, unitOf } from "../shared/place";
 import type { PlaneAt } from "../shared/plane";
@@ -31,6 +31,8 @@ export class ArtworkState {
   /** For the pieces: the 32 bands. */
   readonly bands = new Drops(32, 0.9);
   readonly at: PlaneAt = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, scale: 1 };
+  /** The camera of a scene with 3D layers, so the cover stands in that space. */
+  space: Space | undefined;
   style: Style = "square";
   change = "fade";
   /** Radians. */
@@ -55,6 +57,7 @@ export class ArtworkState {
   update(ctx: UpdateContext): void {
     const { params } = this.env;
     const { frame, dt, size, motion } = ctx;
+    this.space = ctx.space;
     this.style = params.str("style") as Style;
     this.change = params.str("change");
     this.shown = params.str("when") === "always" || ctx.media.video === null;

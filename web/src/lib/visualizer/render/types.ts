@@ -86,6 +86,8 @@ export interface UpdateContext {
   onset: boolean;
   palette: PaletteState;
   camera: ParamReader<typeof CAMERA_PARAMS>;
+  /** The scene's camera, moved for this frame: in scenes with a layer of the group "3d", in every backend. */
+  space?: Space;
   size: Size;
   /** May change at any time (the person, or the adaptive scaler). */
   quality: QualitySettings;
@@ -191,4 +193,38 @@ export interface StageProblem {
   message: string;
   /** Compiler messages by line of the person's code, for "shader". */
   lines?: { line: number; message: string }[];
+}
+
+/** Where a flat thing lies in space: picture units (1 = half the picture's height), z toward the viewer, degrees. */
+/** Where a flat thing (text, a cover) stands in space. */
+export interface PlaneAt {
+  /** Its middle, in halves of the picture's height from the center: x to the right, y up, z towards the viewer. */
+  x: number;
+  y: number;
+  z: number;
+  /** Degrees: around the plane's own y axis, then x (+ brings its top toward the viewer), after z (turned like a wheel). */
+  yaw: number;
+  pitch: number;
+  roll: number;
+  scale: number;
+}
+
+/** The camera of a scene with 3D layers (`render/gl3d/camera.ts`). Its arrays are rewritten every frame: read, don't keep. */
+export interface Space {
+  /**
+   * Column-major 4×4 from a plane's own units to clip space. At z = 0 without angles it is exactly as large as in 2D,
+   * whatever the field of view. It follows the camera's small turns (sway, shake, pointer, bank), not its orbit or
+   * flight, so text on it stays readable.
+   */
+  plane(out: Float32Array, at: PlaneAt): Float32Array;
+  /** World → camera, camera → clip, both together. World: y up, units of the camera's distance / 6. */
+  readonly view: Float32Array;
+  readonly projection: Float32Array;
+  readonly viewProjection: Float32Array;
+  readonly eye: Float32Array;
+  readonly forward: Float32Array;
+  /** Vertical, degrees: the scene's on wide pictures, wider on tall ones (the scene's is that of the shorter side). */
+  readonly fov: number;
+  /** World units flown since the start; never jumps. */
+  readonly travel: number;
 }

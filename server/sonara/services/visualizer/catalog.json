@@ -4158,6 +4158,738 @@
       ]
     },
     {
+      "type": "terrain",
+      "label": "Landscape",
+      "help": "Land that comes toward you, shaped by the music",
+      "group": "3d",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 35,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "style",
+          "label": "Drawn as",
+          "type": "choice",
+          "default": "lines",
+          "choices": [
+            {
+              "value": "lines",
+              "label": "Lines"
+            },
+            {
+              "value": "land",
+              "label": "Land"
+            },
+            {
+              "value": "points",
+              "label": "Points"
+            }
+          ]
+        },
+        {
+          "key": "colors",
+          "label": "Colors, low to high",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ]
+        },
+        {
+          "key": "sky",
+          "label": "Sky, horizon to top",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:3"
+            },
+            {
+              "at": 1,
+              "color": "palette:bg"
+            }
+          ]
+        },
+        {
+          "key": "mountains",
+          "label": "Mountains",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "music",
+          "label": "Shaped by the music",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Each moment's frequencies become a ridge that comes closer"
+        },
+        {
+          "key": "speed",
+          "label": "Land moves",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 3,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "glow",
+          "label": "Glow",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        },
+        {
+          "key": "sun",
+          "label": "Sun",
+          "type": "number",
+          "default": 0.7,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.2
+        },
+        {
+          "key": "water",
+          "label": "Water",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "0 = none"
+        }
+      ]
+    },
+    {
+      "type": "city",
+      "label": "City",
+      "help": "Streets and towers at night; windows light up with the music",
+      "group": "3d",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 40,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "colors",
+          "label": "Neon colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ]
+        },
+        {
+          "key": "windows",
+          "label": "Windows",
+          "type": "color",
+          "default": "palette:text"
+        },
+        {
+          "key": "sky",
+          "label": "Sky, horizon to top",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:bg"
+            }
+          ]
+        },
+        {
+          "key": "height",
+          "label": "Towers",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "lit",
+          "label": "Lit windows",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.2
+        },
+        {
+          "key": "music",
+          "label": "Windows follow the music",
+          "type": "number",
+          "default": 0.7,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "neon",
+          "label": "Neon",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.2
+        },
+        {
+          "key": "traffic",
+          "label": "Traffic",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "rain",
+          "label": "Rain",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "fog",
+          "label": "Fog",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "tunnel",
+      "label": "Tunnel in 3D",
+      "help": "A tube that bends ahead; its walls and rings follow the music. Best with the camera following a curve",
+      "group": "3d",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 30,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ]
+        },
+        {
+          "key": "texture",
+          "label": "Walls",
+          "type": "choice",
+          "default": "noise",
+          "choices": [
+            {
+              "value": "noise",
+              "label": "Flowing"
+            },
+            {
+              "value": "bands",
+              "label": "Bands of color"
+            },
+            {
+              "value": "cover",
+              "label": "The cover"
+            }
+          ]
+        },
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "choice",
+          "default": "round",
+          "choices": [
+            {
+              "value": "round",
+              "label": "Round"
+            },
+            {
+              "value": "hexagon",
+              "label": "Six sides"
+            },
+            {
+              "value": "square",
+              "label": "Square"
+            }
+          ]
+        },
+        {
+          "key": "width",
+          "label": "Width",
+          "type": "number",
+          "default": 1,
+          "min": 0.5,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "rings",
+          "label": "Rings of light",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.25
+        },
+        {
+          "key": "music",
+          "label": "Walls follow the music",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "twist",
+          "label": "Twist",
+          "type": "number",
+          "default": 0.2,
+          "min": -1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "objects",
+      "label": "Solids",
+      "help": "Balls, boxes, rings or stars in space, moved by the music",
+      "group": "3d",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 20,
+      "coverage": 0.5,
+      "params": [
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "choice",
+          "default": "sphere",
+          "choices": [
+            {
+              "value": "sphere",
+              "label": "Ball"
+            },
+            {
+              "value": "box",
+              "label": "Box"
+            },
+            {
+              "value": "torus",
+              "label": "Ring"
+            },
+            {
+              "value": "prism",
+              "label": "Prism"
+            },
+            {
+              "value": "star",
+              "label": "Star"
+            }
+          ]
+        },
+        {
+          "key": "arrangement",
+          "label": "Arranged",
+          "type": "choice",
+          "default": "ring",
+          "choices": [
+            {
+              "value": "single",
+              "label": "One"
+            },
+            {
+              "value": "ring",
+              "label": "In a ring"
+            },
+            {
+              "value": "sphere",
+              "label": "As a ball"
+            },
+            {
+              "value": "helix",
+              "label": "As a spiral"
+            },
+            {
+              "value": "grid",
+              "label": "On a grid"
+            }
+          ]
+        },
+        {
+          "key": "count",
+          "label": "How many",
+          "type": "integer",
+          "default": 24,
+          "min": 2,
+          "max": 200,
+          "step": 1,
+          "show_if": {
+            "key": "arrangement",
+            "values": [
+              "ring",
+              "sphere",
+              "helix",
+              "grid"
+            ]
+          }
+        },
+        {
+          "key": "middle",
+          "label": "A large one in the middle",
+          "type": "boolean",
+          "default": false,
+          "show_if": {
+            "key": "arrangement",
+            "values": [
+              "ring",
+              "sphere",
+              "helix"
+            ]
+          }
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 1,
+          "min": 0.2,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "unit": "×",
+          "flash": 0.2
+        },
+        {
+          "key": "react",
+          "label": "Moved by",
+          "type": "choice",
+          "default": "spectrum",
+          "choices": [
+            {
+              "value": "spectrum",
+              "label": "The frequencies"
+            },
+            {
+              "value": "waveform",
+              "label": "The waveform"
+            },
+            {
+              "value": "none",
+              "label": "Nothing"
+            }
+          ]
+        },
+        {
+          "key": "amount",
+          "label": "How much",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15
+        },
+        {
+          "key": "material",
+          "label": "Surface",
+          "type": "choice",
+          "default": "glossy",
+          "choices": [
+            {
+              "value": "matte",
+              "label": "Matte"
+            },
+            {
+              "value": "glossy",
+              "label": "Glossy"
+            },
+            {
+              "value": "metal",
+              "label": "Metal"
+            },
+            {
+              "value": "glass",
+              "label": "Glass"
+            },
+            {
+              "value": "glow",
+              "label": "Glowing"
+            }
+          ]
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ]
+        },
+        {
+          "key": "spin",
+          "label": "Turning",
+          "type": "number",
+          "default": 0.3,
+          "min": -2,
+          "max": 2,
+          "step": 0.1,
+          "animatable": true
+        },
+        {
+          "key": "cover",
+          "label": "The cover on them",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "key": "floor",
+          "label": "Floor with shadow",
+          "type": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "type": "particles3d",
+      "label": "Particles in space",
+      "help": "Specks of light around the camera, in a ball, a spiral or a fountain",
+      "group": "3d",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 15,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "choice",
+          "default": "field",
+          "choices": [
+            {
+              "value": "field",
+              "label": "All around"
+            },
+            {
+              "value": "sphere",
+              "label": "A ball"
+            },
+            {
+              "value": "disc",
+              "label": "A turning spiral"
+            },
+            {
+              "value": "fountain",
+              "label": "A fountain"
+            }
+          ]
+        },
+        {
+          "key": "count",
+          "label": "How many",
+          "type": "integer",
+          "default": 6000,
+          "min": 100,
+          "max": 60000,
+          "step": 1,
+          "help": "Fewer at lower quality"
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 1,
+          "min": 0.2,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×",
+          "flash": 0.2
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ]
+        },
+        {
+          "key": "spread",
+          "label": "Spread",
+          "type": "number",
+          "default": 1,
+          "min": 0.3,
+          "max": 3,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "speed",
+          "label": "Movement",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 3,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "react",
+          "label": "Moved by the music",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        },
+        {
+          "key": "twinkle",
+          "label": "Twinkle",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0.1,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.3
+        }
+      ]
+    },
+    {
       "type": "artwork",
       "label": "Cover",
       "help": "The song’s cover as a picture, a record or a CD, with light and a spectrum around it",
@@ -7942,6 +8674,14 @@
         {
           "value": "fly",
           "label": "Flies forward"
+        },
+        {
+          "value": "curve",
+          "label": "Follows a curve"
+        },
+        {
+          "value": "dolly",
+          "label": "Moves in and out"
         }
       ]
     },
@@ -8009,6 +8749,44 @@
       "step": 0.01,
       "animatable": true,
       "help": "Off with reduced motion"
+    },
+    {
+      "key": "sway",
+      "label": "Sway",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "animatable": true
+    },
+    {
+      "key": "tilt",
+      "label": "Look up or down",
+      "type": "number",
+      "default": 0,
+      "min": -45,
+      "max": 45,
+      "step": 1,
+      "animatable": true,
+      "unit": "°"
+    },
+    {
+      "key": "look",
+      "label": "Look with the pointer",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "key": "ease",
+      "label": "Smooth changes",
+      "type": "number",
+      "default": 0.8,
+      "min": 0,
+      "max": 3,
+      "step": 0.1,
+      "animatable": false,
+      "unit": "s"
     }
   ],
   "palette": {
@@ -8502,6 +9280,57 @@
         "calm",
         "background",
         "soft"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "horizon",
+      "name": "Horizon",
+      "description": "A glowing grid of land flies toward a setting sun. Each moment of the song becomes a ridge along the valley, the bass at its walls, and the grid shines brighter with the high notes.",
+      "category": "space",
+      "tags": [
+        "retro",
+        "landscape",
+        "3d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "neon-city",
+      "name": "Neon City",
+      "description": "A slow flight down a rainy avenue at night. Windows light up with the frequencies they belong to, the neon swells with the middle of the song, and traffic streams past below.",
+      "category": "space",
+      "tags": [
+        "city",
+        "night",
+        "3d"
+      ],
+      "flashing": "none",
+      "motion": "high",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "orrery",
+      "name": "Orrery",
+      "description": "Glossy moons circle a soft ball over a dark mirror. The ball swells with the low, middle and high sounds, and each moon grows with its own range of frequencies.",
+      "category": "space",
+      "tags": [
+        "objects",
+        "calm",
+        "3d"
       ],
       "flashing": "none",
       "motion": "low",

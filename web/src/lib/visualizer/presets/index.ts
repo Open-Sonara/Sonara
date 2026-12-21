@@ -34,6 +34,9 @@ export const BUILTIN: readonly BuiltinEntry[] = [
   { id: "tunnel", load: () => import("./tunnel") },
   { id: "kaleidoscope", load: () => import("./kaleidoscope") },
   { id: "ambient", load: () => import("./ambient") },
+  { id: "horizon", load: () => import("./horizon") },
+  { id: "neon-city", load: () => import("./neon-city") },
+  { id: "orrery", load: () => import("./orrery") },
 ];
 
 export const DEFAULT_PRESET = "aurora";

@@ -20,6 +20,7 @@ import { ContextLost } from "./gl/programs";
 import { type GlScope, ScopeClosed } from "./gl/scope";
 import type { GlTexture } from "./gl/targets";
 import { SceneUniforms } from "./gl/uniforms";
+import type { CameraRig } from "./gl3d/camera";
 import type { QualitySettings } from "./quality";
 import type { EffectInstance, LayerInstance, Size, StageMedia, StageProblem, UpdateContext } from "./types";
 
@@ -114,6 +115,9 @@ export class SceneRun {
   private written: Slot[] = [];
   private readonly sink: TimelineSink;
   private readonly timelineSlots = new Map<string, Slot | null>();
+  /** The camera for 3D layers: loaded with the first scene that has one. */
+  private rig: CameraRig | null = null;
+  private spatial = false;
 
   private constructor(
     private options: RunOptions,
@@ -186,6 +190,11 @@ export class SceneRun {
     const problems: StageProblem[] = [];
     const say = (problem: StageProblem) => void problems.push(problem);
     const made: { dispose(): void }[] = [];
+    const spatial = live.layers.some((l) => l.entry.spec.group === "3d");
+    if (spatial && !this.rig) {
+      const { CameraRig } = await import("./gl3d/camera");
+      this.rig = new CameraRig(seedOf(this.options.doc.meta.name));
+    }
 
     const keptLayers = new Map<RunLayer, RunLayer>();
     const layers = await Promise.all(
@@ -291,6 +300,7 @@ export class SceneRun {
     }
     live.commit();
     this.live = live;
+    this.spatial = spatial;
     this.layers = present;
     this.effects = effects;
     for (const layer of present) {
@@ -367,6 +377,7 @@ export class SceneRun {
     ctx.wall = real;
     ctx.time = this.time;
     ctx.camera = this.live.camera;
+    ctx.space = this.spatial && this.rig ? this.rig.step(ctx) : undefined;
     for (let i = 0; i < this.layers.length; i += 1) {
       const layer = this.layers[i];
       if (!this.needed(layer)) continue;

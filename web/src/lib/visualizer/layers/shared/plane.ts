@@ -1,16 +1,10 @@
-/** A flat thing in space, seen through a camera that stands still in front of the picture. */
+/**
+ * A flat thing in space, seen through a camera that stands still in front of the picture. In a scene with 3D layers
+ * use `ctx.space.plane` instead, which sees it through that scene's camera.
+ */
+import type { PlaneAt } from "../../render/types";
 
-export interface PlaneAt {
-  /** Its middle, in halves of the picture's height from the center: x to the right, y up, z towards the viewer. */
-  x: number;
-  y: number;
-  z: number;
-  /** Degrees: turned to its side, tipped backwards, turned like a wheel. */
-  yaw: number;
-  pitch: number;
-  roll: number;
-  scale: number;
-}
+export type { PlaneAt };
 
 /** How far away the camera stands, in the same units. What lies at z = 0 is drawn as large as it is. */
 export const CAMERA = 3.4;
