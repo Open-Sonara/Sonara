@@ -172,8 +172,12 @@ const NOTHING = new Float32Array(0);
 interface Shown {
   doc: PresetDocument;
   ref: string | null;
+  deliberate: boolean;
   still: boolean;
 }
+
+/** Somebody wants no motion, and this preset has a lot of it that nobody asked for. */
+const standsStill = (doc: PresetDocument, safety: SafetySettings, deliberate: boolean) => safety.motion === "reduced" && doc.accessibility.motion === "high" && !deliberate;
 
 export class Stage {
   private readonly env: StageEnv;
@@ -324,9 +328,10 @@ export class Stage {
           run.dispose();
           return { shown: false, superseded: true, notes, problems };
         }
-        const still = this.safety.motion === "reduced" && doc.accessibility.motion === "high" && !options.deliberate;
+        const deliberate = options.deliberate ?? false;
+        const still = standsStill(doc, this.safety, deliberate);
         await this.bring(run, still, options.transition ?? doc.scene.transition ?? DEFAULT_TRANSITION);
-        this.shown = { doc, ref, still };
+        this.shown = { doc, ref, deliberate, still };
         this.problems = problems;
         this.scaler.reset();
         this.applyQuality();
@@ -409,7 +414,7 @@ export class Stage {
   setSafety(safety: SafetySettings): void {
     const before = this.safety;
     this.safety = this.input.safety = safety;
-    if (this.shown?.still && safety.motion !== "reduced") this.shown = { ...this.shown, still: false };
+    if (this.shown) this.shown = { ...this.shown, still: standsStill(this.shown.doc, safety, this.shown.deliberate) };
     if (before.brightness !== safety.brightness && this.compositor?.backend === "lite") this.compositor.reset();
     this.changed();
   }
@@ -644,7 +649,10 @@ export class Stage {
     await this.work;
     if (this.disposed) return;
     this.close();
-    if (shown) await this.show(this.shown?.doc ?? shown.doc, { ref: shown.ref ?? undefined, transition: { type: "cut", duration: 0 }, deliberate: !shown.still });
+    if (!shown) return;
+    const { shown: worked, superseded, error } = await this.show(this.shown?.doc ?? shown.doc, { ref: shown.ref ?? undefined, transition: { type: "cut", duration: 0 }, deliberate: shown.deliberate });
+    // What only WebGL can draw, without WebGL: the lightweight picture rather than nothing.
+    if (!worked && !superseded && !this.disposed) await this.giveUp(error?.message ?? "The preset couldn’t be started.");
   }
 
   // Presets ----------------------------------------------------------------------------------------------------------
@@ -818,7 +826,7 @@ export class Stage {
     this.flow = easeFlow(this.flow, frame.playing && !still, dt);
     this.settled += dt;
     this.age += dt;
-    if (this.state === "paused" && frame.playing && !still) this.say("running", null);
+    if ((this.state === "paused" || this.state === "still") && frame.playing && !still) this.say("running", null);
 
     const reduced = safety.motion === "reduced";
     step.dt = dt;

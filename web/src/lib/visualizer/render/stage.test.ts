@@ -225,6 +225,16 @@ describe("the stage", () => {
     b.frames(3);
   });
 
+  it("shows the lightweight picture when a preset can't do without WebGL", async () => {
+    const b = bench();
+    await b.stage.show(doc([{ id: "s", type: "shader" }]), { ref: "preset:code" });
+    b.frames(2);
+    await b.stage.setBackend("canvas2d");
+    expect(b.stage.status).toMatchObject({ state: "stopped", backend: "lite", ref: "preset:code", reason: "“Shader” needs WebGL 2 and was left out." });
+    await b.stage.setBackend("auto");
+    expect(b.stage.status).toMatchObject({ state: "running", backend: "webgl2", ref: "preset:code" });
+  });
+
   it("works without float textures", async () => {
     canvases.restore();
     canvases = fakeCanvases({ noFloat: true });
@@ -354,6 +364,14 @@ describe("what the person allows", () => {
     expect(wild.seen.last!.time).toBe(time);
     expect(w.stage.status.state).toBe("still");
     expect(w.asked).toBe(0);
+    // Allowed again, and taken back.
+    w.stage.setSafety(DEFAULT_SAFETY);
+    w.frames(30);
+    expect(w.stage.status.state).toBe("running");
+    expect(wild.seen.last!.time).toBeGreaterThan(time);
+    w.stage.setSafety(calm);
+    w.frames(300);
+    expect(w.stage.status.state).toBe("still");
     // Chosen on purpose: slowly.
     await w.stage.show(doc([PROBE]), { deliberate: true });
     w.frames(90);
