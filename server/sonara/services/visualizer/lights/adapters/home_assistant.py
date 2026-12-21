@@ -101,8 +101,9 @@ class HomeAssistant(Adapter):
     async def _read_zones(self) -> None:
         wanted = dict.fromkeys(t for z in self.link.zones for t in z.targets if ENTITY.fullmatch(t))
         self._states = {}
+        everything = await self._all_states() if len(wanted) > 8 else None
         for entity in wanted:
-            state = await self._state_of(entity)
+            state = everything.get(entity) if everything is not None else await self._state_of(entity)
             if (
                 state is not None
                 and state.get("state") in ("on", "off")
@@ -126,6 +127,21 @@ class HomeAssistant(Adapter):
                         _Call(zone.id, group, has_color, sent_at=before.sent_at if before else -1e9)
                     )
 
+    async def _all_states(self) -> dict[str, dict[str, Any]]:
+        """Every light Home Assistant knows."""
+        assert self._http is not None
+        states = await self._http.get("/api/states", max_bytes=MAX_STATES)
+        if not isinstance(states, list):
+            raise LightError("bad_answer")
+        found = {}
+        for state in states:
+            entity = state.get("entity_id") if isinstance(state, dict) else None
+            if isinstance(entity, str) and ENTITY.fullmatch(entity):
+                attributes = state.get("attributes")
+                attributes = attributes if isinstance(attributes, dict) else {}
+                found[entity] = {"state": state.get("state"), "attributes": attributes}
+        return found
+
     async def _state_of(self, entity: str) -> dict[str, Any] | None:
         assert self._http is not None
         status, data = await self._http.ask("GET", f"/api/states/{entity}")
@@ -138,17 +154,9 @@ class HomeAssistant(Adapter):
         return {"state": data.get("state"), "attributes": attributes if isinstance(attributes, dict) else {}}
 
     async def probe(self) -> Found:
-        assert self._http is not None
-        states = await self._http.get("/api/states", max_bytes=MAX_STATES)
-        if not isinstance(states, list):
-            raise LightError("bad_answer")
         targets, only_on_off = [], 0
-        for state in states:
-            entity = state.get("entity_id") if isinstance(state, dict) else None
-            if not isinstance(entity, str) or not ENTITY.fullmatch(entity):
-                continue
-            attributes = state.get("attributes")
-            attributes = attributes if isinstance(attributes, dict) else {}
+        for entity, state in (await self._all_states()).items():
+            attributes = state["attributes"]
             modes = _modes(attributes)
             if not modes & DIM_MODES:
                 only_on_off += 1

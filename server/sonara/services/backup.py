@@ -137,7 +137,14 @@ AFTER_RESTORE: dict[str, dict[str, str]] = {
     "insights_profiles": {"visibility": "'private'"},
     "timemachine_shares": {"revoked_at": "coalesce(revoked_at, now())", "snapshot": "'{}'::jsonb"},
     "insights_report_runs": {"data": "data - 'others'"},
-    "visualizer_lights": {"checked_at": "NULL", "enabled": "false", "status": "'unchecked'", "failures": "0"},
+    "visualizer_lights": {
+        "checked_at": "NULL",
+        "enabled": "false",
+        "status": "'unchecked'",
+        "failures": "0",
+        "snapshot": "NULL",
+        "snapshot_at": "NULL",
+    },
     "public_profiles": {"statistics": "false", "history": "false"},
 }
 
