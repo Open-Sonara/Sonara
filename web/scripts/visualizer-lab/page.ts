@@ -42,6 +42,8 @@ interface Open {
   set?: Record<string, ParamValue>;
   /** Real time with the browser's own frames, for measuring. */
   live?: boolean;
+  /** Seen by others (a display): the limiter stays on. */
+  shared?: boolean;
 }
 
 type CoverId = "sunset" | "light" | "dark" | "none";
@@ -238,6 +240,7 @@ const byHand = new Ticker({
 });
 
 let stage: Stage | null = null;
+let recording: MediaStream | null = null;
 let clock = new ManualClock();
 let started = 0;
 
@@ -270,6 +273,7 @@ const lab = {
       adaptive: false,
       backend: options.backend,
       transparent: options.transparent,
+      shared: options.shared,
       safety: { ...DEFAULT_SAFETY, ...options.safety },
       media: { ...sampleMedia(options.cover ?? "sunset", options.lyrics), video: options.video ? await sampleVideo() : null },
       palette: options.palette ? { ...DEFAULT_PALETTE, source: options.palette } : null,
@@ -312,6 +316,14 @@ const lab = {
     stage!.setPaletteInputs(sampleColors(cover));
     stage!.setMedia(sampleMedia(cover, undefined, 2));
   },
+  /** How much of the picture the WebGL limiter holds back now, 0–1. */
+  held: () => (stage as unknown as { compositor?: { held?(): number } } | null)?.compositor?.held?.() ?? 0,
+  /** Records the canvas as a stream, or stops: what a clip would get. True when the browser could. */
+  record(on: boolean) {
+    for (const track of recording?.getTracks() ?? []) track.stop();
+    recording = on ? (stage?.stream(30) ?? null) : null;
+    return recording !== null;
+  },
   pause: (paused: boolean) => void (clock.isPlaying = !paused),
   stats: () => stage?.stats(),
   status: () => stage?.status,
@@ -347,10 +359,12 @@ const lab = {
    * picture. "hot" is the share of the time in which it would step in.
    */
   async flashes(seconds: number) {
-    const small = Object.assign(document.createElement("canvas"), { width: GRID_W * 4, height: GRID_H * 4 });
+    // The limiter's own grid: cellsOf reads one pixel per cell.
+    const small = Object.assign(document.createElement("canvas"), { width: GRID_W, height: GRID_H });
     const ctx = small.getContext("2d", { willReadFrequently: true })!;
+    ctx.imageSmoothingQuality = "medium";
     const limiter = new FlashLimiter();
-    const cells = new Float32Array(GRID_W * GRID_H * 2);
+    const cells = new Float32Array(GRID_W * GRID_H * 3);
     let hot = 0;
     const fps = 30;
     const frames = seconds * fps;
@@ -399,6 +413,7 @@ const lab = {
   },
 
   close() {
+    lab.record(false);
     const before = objects.made - objects.freed;
     const live = stage?.stats().objects ?? 0;
     const gl = (stage as unknown as { compositor?: { gl?: { live: number } | null } } | null)?.compositor?.gl ?? null;

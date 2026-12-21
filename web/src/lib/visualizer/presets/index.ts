@@ -27,6 +27,13 @@ export const BUILTIN: readonly BuiltinEntry[] = [
   { id: "vu-meters", load: () => import("./vu-meters") },
   { id: "retro-crt", load: () => import("./retro-crt") },
   { id: "feedback", load: () => import("./feedback") },
+  { id: "genesis", load: () => import("./genesis") },
+  { id: "ocean", load: () => import("./ocean") },
+  { id: "prism", load: () => import("./prism") },
+  { id: "eclipse", load: () => import("./eclipse") },
+  { id: "tunnel", load: () => import("./tunnel") },
+  { id: "kaleidoscope", load: () => import("./kaleidoscope") },
+  { id: "ambient", load: () => import("./ambient") },
 ];
 
 export const DEFAULT_PRESET = "aurora";

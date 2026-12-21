@@ -2,21 +2,25 @@ import { definePreset, move } from "./define";
 
 /**
  * Clouds of gas far away: soft glow and finer wisps of noise bent by noise, thicker towards the middle, colored by how
- * dense they are, with dark lanes of dust in front. u_p1: glow, u_p2: size, u_p3: dust lanes, u_p4: drift.
+ * dense they are, with dark lanes of dust in front.
  */
-const CLOUDS = `vec4 draw(vec2 uv) {
-  vec2 p = centered(uv) * mix(1.1, 0.5, u_p2);
-  float t = uPhase * (0.008 + 0.04 * u_p4);
+const CLOUDS = `uniform float gas_glow;   // "Glow of the gas" 0..1 = 0.45
+uniform float gas_size;   // "Size of the clouds" 0..1 = 0.5
+uniform float dust_lanes; // "Dark lanes" 0..1 = 0.55
+uniform float gas_drift;  // "Drift" 0..1 = 0.4
+vec4 draw(vec2 uv) {
+  vec2 p = centered(uv) * mix(1.1, 0.5, gas_size);
+  float t = uPhase * (0.008 + 0.04 * gas_drift);
   vec2 q = vec2(fbm(p + vec2(t, -0.7 * t)), fbm(p + vec2(5.2 - 0.5 * t, 1.3 + t))) - 0.5;
   vec2 w = p + 1.1 * q;
   float d = fbm(w * 1.5 + vec2(1.7, 9.2));
   float glow = smoothstep(0.4, 0.85, d);
   float wisps = smoothstep(0.55, 0.95, fbm(w * 3.4 + q * 2.5 + 4.0));
-  float middle = smoothstep(1.25, 0.15, length(p * vec2(0.75, 1.15) / mix(1.1, 0.5, u_p2) + q * 0.7));
+  float middle = smoothstep(1.25, 0.15, length(p * vec2(0.75, 1.15) / mix(1.1, 0.5, gas_size) + q * 0.7));
   vec3 tint = pick(u_colors, clamp(d * 1.4 - 0.35 + q.x * 0.8, 0.0, 1.0)).rgb;
-  vec3 c = tint * (glow * 0.8 + wisps * wisps * 1.6) * middle * (0.5 + 1.3 * u_p1);
+  vec3 c = tint * (glow * 0.8 + wisps * wisps * 1.6) * middle * (0.5 + 1.3 * gas_glow);
   float lanes = smoothstep(0.52, 0.8, fbm(w * 2.4 + 11.0 - q));
-  c *= 1.0 - lanes * u_p3 * 0.8;
+  c *= 1.0 - lanes * dust_lanes * 0.8;
   return vec4(c + uBackground.rgb + grain() / 255.0, 1.0);
 }`;
 

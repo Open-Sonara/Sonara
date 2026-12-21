@@ -7,7 +7,7 @@ import type { Mask } from "../scene/types";
 import { newSurface, sizeSurface, type Compositor, type Drawing, type FrameInput, visible } from "./compositor";
 import type { RunEffect, RunLayer, SceneRun, Surface } from "./run";
 import { cellsOf, FlashLimiter, GRID_H, GRID_W, type SafetySettings } from "./safety";
-import type { Size, StageMedia, TransitionModule } from "./types";
+import type { Size, StageMedia, TransitionModule, TransitionScene } from "./types";
 
 const OPERATION = new Map<string, GlobalCompositeOperation>(BLENDS.map((b) => [b.id, b.canvas]));
 
@@ -44,6 +44,8 @@ export class Canvas2dCompositor implements Compositor {
   private frozen: Surface | null = null;
   private frozenOf: SceneRun | null = null;
   private transition: TransitionModule | null = null;
+  private readonly transitionScene: TransitionScene = { palette: null as unknown as TransitionScene["palette"], artwork: null, seed: 0 };
+  private seeded: SceneRun | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const view = canvas.getContext("2d");
@@ -96,7 +98,12 @@ export class Canvas2dCompositor implements Compositor {
     }
     const to = this.scene(next, input, width, height);
     const out = this.take(width, height);
-    transition.module.draw2d(out.ctx, from.canvas, to.canvas, transition.progress, sizeOf(width, height, 1));
+    const scene = this.transitionScene;
+    scene.palette = next.palette;
+    scene.artwork = input.media.artwork;
+    if (this.seeded !== next) scene.seed = (scene.seed + 0.618034) % 1;
+    this.seeded = next;
+    transition.module.draw2d(out.ctx, from.canvas, to.canvas, transition.progress, sizeOf(width, height, 1), scene);
     if (from !== this.frozen) this.give(from);
     this.give(to);
     return out;
@@ -317,8 +324,8 @@ function adjust(ctx: CanvasRenderingContext2D, safety: SafetySettings, width: nu
 
 /** Brightness, contrast and the flash limiter, then onto the visible canvas. */
 class Final2d {
-  private readonly limiter = new FlashLimiter();
-  private readonly cells = new Float32Array(GRID_W * GRID_H * 2);
+  private readonly limiter = new FlashLimiter(true);
+  private readonly cells = new Float32Array(GRID_W * GRID_H * 3);
   private probe: Surface | null = null;
   private keep: Surface | null = null;
   private last: Surface | null = null;
@@ -346,7 +353,7 @@ class Final2d {
     const small = fresh(this.probe, GRID_W, GRID_H);
     small.imageSmoothingQuality = "medium";
     small.drawImage(picture.canvas, 0, 0, GRID_W, GRID_H);
-    limiter.step(cellsOf(small.getImageData(0, 0, GRID_W, GRID_H).data, this.cells), dt, safety.flashing);
+    limiter.step(cellsOf(small.getImageData(0, 0, GRID_W, GRID_H).data, this.cells, true), dt, safety.flashing);
     if (limiter.active && this.hasLast) this.hold(view, width, height);
     if (limiter.warm || limiter.active || safety.flashing === "reduced") {
       const w = Math.max(1, width >> 1);
@@ -362,7 +369,8 @@ class Final2d {
     this.keep ??= surface();
     const keep = fresh(this.keep, GRID_W, GRID_H);
     const mask = keep.createImageData(GRID_W, GRID_H);
-    for (let i = 0; i < GRID_W * GRID_H; i += 1) mask.data[i * 4 + 3] = this.limiter.keep[i] * 255;
+    // Scaled up smoothly: the widened values, so that no part of a cell keeps less than it needs.
+    for (let i = 0; i < GRID_W * GRID_H; i += 1) mask.data[i * 4 + 3] = Math.ceil(this.limiter.wide[i] * 255);
     keep.putImageData(mask, 0, 0);
     this.held ??= surface();
     const w = this.last!.canvas.width;

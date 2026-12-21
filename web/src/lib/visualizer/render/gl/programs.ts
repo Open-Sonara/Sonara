@@ -33,7 +33,7 @@ export class ProgramCache {
   constructor(private readonly context: GlContext) {}
 
   async get(body: string, options: ProgramOptions): Promise<Program> {
-    const key = JSON.stringify([body, options.before, options.defines, options.raw, options.vertex, options.varyings]);
+    const key = JSON.stringify([body, options.before, options.defines, options.raw, options.main, options.vertex, options.varyings]);
     let entry = this.entries.get(key);
     if (!entry) {
       entry = { key, ready: this.build(body, options), program: null, users: 0, freed: 0 };
@@ -107,6 +107,6 @@ export class ProgramCache {
     const log = said || logOf(vertex) || gl.getProgramInfoLog(handle) || "The shader couldn’t be linked.";
     forget();
     gl.deleteProgram(handle);
-    throw new ShaderError(parseErrors(log, said ? headerLines : 0, body.split("\n").length), options.label ?? "");
+    throw new ShaderError(parseErrors(log, said ? headerLines : (options.vertexLines ?? 0), body.split("\n").length), options.label ?? "");
   }
 }

@@ -10,6 +10,8 @@ import { formatsOf, type GlTexture, type PingPong, type RenderTarget, type Targe
 export interface ProgramOptions extends FragmentOptions {
   /** A vertex shader of its own (from `vertexSource`), instead of the full-screen triangle. */
   vertex?: string;
+  /** Lines before the part of it that a person wrote (`headerLines` of `vertexSource`), for messages. */
+  vertexLines?: number;
   /** Outputs of the vertex shader to keep (transform feedback). */
   varyings?: string[];
   /** For messages. */
@@ -246,7 +248,9 @@ export class GlScope {
         return b;
       },
       swap() {
-        [a, b] = [b, a];
+        const was = a;
+        a = b;
+        b = was;
       },
     };
   }

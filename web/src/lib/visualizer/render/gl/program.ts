@@ -18,6 +18,14 @@ export class ShaderError extends Error {
   }
 }
 
+/** Something can't be shown here for a reason people should read. Never put an exception's own text into it. */
+export class Refusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Refusal";
+  }
+}
+
 interface Uniform {
   location: WebGLUniformLocation;
   /** For samplers. */
@@ -81,6 +89,12 @@ export class Program {
   i(name: string, x: number): this {
     const u = this.uniforms.get(name);
     if (u) this.gl.uniform1i(u.location, x);
+    return this;
+  }
+  /** Two whole numbers. */
+  i2(name: string, x: number, y: number): this {
+    const u = this.uniforms.get(name);
+    if (u) this.gl.uniform2i(u.location, x, y);
     return this;
   }
   /** An array of vectors with `size` numbers each. */

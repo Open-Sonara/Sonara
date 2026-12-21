@@ -5,4 +5,7 @@ export const PREVIEW_AT = {
   karaoke: 5,
   resonance: 50,
   spectrogram: 50,
+  // Built from shaders (V3)
+  genesis: 52,
+  eclipse: 40,
 };

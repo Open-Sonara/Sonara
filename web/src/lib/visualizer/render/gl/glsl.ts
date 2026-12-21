@@ -139,6 +139,8 @@ export interface FragmentOptions {
   defines?: Record<string, string | number>;
   /** Raw: the body has its own `main`, outputs and only gets the header it asks for. */
   raw?: boolean;
+  /** What stands after the body instead of the usual `main` (a raw body has none by itself). */
+  main?: string;
 }
 
 export interface BuiltSource {
@@ -156,7 +158,7 @@ export function fragmentSource(body: string, options: FragmentOptions = {}): Bui
     .join("");
   const uniforms = "uniform vec2 uResolution;\nuniform sampler2D uAudio, uPaletteMap, uArtwork, uNoise;\n";
   const head = `${PRECISION}${defines}${options.raw ? "" : `${FRAME_BLOCK}${uniforms}in vec2 vUv;\nout vec4 fragColor;\n${HELPERS}${FRAGMENT_HELPERS}`}${options.before ?? ""}\n`;
-  const main = options.raw ? "" : "\nvoid main() { fragColor = draw(vUv); }\n";
+  const main = options.main ?? (options.raw ? "" : "\nvoid main() { fragColor = draw(vUv); }\n");
   return { source: `${head}${body}${main}`, headerLines: countLines(head) };
 }
 
