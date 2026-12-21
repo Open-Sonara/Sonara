@@ -5586,7 +5586,7 @@ Seven pages about the server and one about one's own devices. All are `GET`, all
 | `GET /insights/optimization` (no parameters) | `storage.manage` or `quality.manage` | `report` |
 | `GET /insights/acquisition` | `acquisition.manage` (everybody's) or `acquisition.request` (one's own) | `scope`: `everyone` or `own`; `downloads`, `sources`, `failures`, `formats`, `pending`, `upgrades` (needs `quality.use` too), `matching`, `unplayed`, `earlier` |
 | `GET /insights/automation` | `flow.manage` (all) or `flow.use` (one's own and shared workflows) | `scope`; `runs`, `workflows`, `steps`, `recent`, `effects` |
-| `GET /insights/server` | `system.view` | `health`, `streams`, `conversions`, `tasks`, `queues`, `caches` |
+| `GET /insights/server` | `system.view` | `health`, `streams`, `conversions`, `tasks`, `queues`, `caches`, `visualizer` |
 | `GET /insights/devices` | `library.stream` | `devices`, `listening`, `traffic`, `limits`: only ever one's own |
 
 **Parameters**: `period` (a preset such as `last_30`, the default, or a Time Machine period such as `year:2026` or `month:2026-03`) or `from` and `to` (days, both included), and `compare=previous|year_before`. 422 for a period that makes no sense, also for both kinds at once. A page counts as one question for the rate limit.
@@ -5612,9 +5612,10 @@ Most fields of `data` are whole `InsightsResult`s, so they can go straight into 
 | `acquisition` (downloads) | `acquisition.manage` or `acquisition.request` | `requested`, `completed`, `failed`, `skipped`, `cancelled`, `retries`, `success_rate`\* (completed of completed and failed; not by `codec` or `quality`, which only files that arrived have), `average_time`\*, `received_bytes` | `day`, `week`, `month`, `provider`, `module`, `media`, `origin`, `failure`, `codec`, `quality`, `person` (`acquisition.manage`); filter `track` |
 | `flow` (finished runs) | `flow.manage` or `flow.use` | `runs`, `completed`, `partial`, `failures`, `cancelled`, `skipped`, `success_rate`\*, `average_time`\*, `longest_time`\* | `day`, `week`, `month`, `workflow`, `trigger`, `state` |
 | `flow_steps` | `flow.manage` | `steps`, `failed_steps`, `failure_rate`\*, `step_time`\*, `retries` | `day`, `week`, `month`, `node`, `error` |
-| `server` | `system.view` | streams (`streams_average`\*, `streams_peak`\*), conversions (`transcodes`, `transcode_failures`, `transcode_hits`, `transcode_hit_rate`\*, `transcode_success_rate`\*, `transcode_time`\*), tasks (`tasks`, `task_failures`, `task_retries`, `task_success_rate`\*, `task_time`\*), queues (`queue_average`\*, `queue_peak`\*), requests (`stream_requests`, `range_requests`), playback (`starts`, `start_time`\*, `stalls`, `stall_time`, `stalls_per_100`\*, `errors`, `errors_per_100`\*) | `day`, `week`, `month`, and what belongs to each: `scope`, `codec`, `conversion`, `task`, `queue`, `media`, `client`, `delivery`, `network`, `error` |
+| `server` | `system.view` | streams (`streams_average`\*, `streams_peak`\*), conversions (`transcodes`, `transcode_failures`, `transcode_hits`, `transcode_hit_rate`\*, `transcode_success_rate`\*, `transcode_time`\*), tasks (`tasks`, `task_failures`, `task_retries`, `task_success_rate`\*, `task_time`\*), queues (`queue_average`\*, `queue_peak`\*), requests (`stream_requests`, `range_requests`), playback (`starts`, `start_time`\*, `stalls`, `stall_time`, `stalls_per_100`\*, `errors`, `errors_per_100`\*), the Visualizer (`visualizer_starts`, `visualizer_errors`, `visualizer_stops`, `visualizer_lost`, `visualizer_fallbacks`, `visualizer_problems_per_100`\*) | `day`, `week`, `month`, and what belongs to each: `scope`, `codec`, `conversion`, `task`, `queue`, `media`, `client`, `delivery`, `network`, `error`, `drawing` |
 | `devices` (one's plays; has tracks behind its rows) | `library.stream` | `listened_ms`, `plays`, `completed`, `skips`, `converted_plays`\* and `lossless_plays`\* (of the plays whose quality is known) | `day`, `week`, `month`, `device`, `type`, `group`, `quality` (`lossless`, `lossy`, `transcoded`), `source` (what started the play), `network` |
 | `device_traffic` (what one's devices received) | `library.stream` | `bytes`, `converted_share`\*, `remote_share`\* | `day`, `week`, `month`, `device`, `type`, `group`, `media`, `purpose`, `network` |
+| `visualizer_usage` (the presets one watched; only offered to people who switched `privacy.usage` on in the Visualizer's settings, while the server's `usage_statistics` is on) | `library.stream` | `shown_ms`, `opened`, `presets`\* | `day`, `week`, `month`, `preset` |
 
 Combinations that can't be counted answer 422 and say what to change: metrics of `server` from different groups, costs in two currencies without the filter `currency`, a person together with a song. Locations, providers, people and workflows are called by their names; paths, buckets, addresses, regions and the names people gave their devices are never in an answer about the server.
 
@@ -5651,7 +5652,7 @@ Combinations that can't be counted answer 422 and say what to change: metrics of
 
 **Automation.** `runs`: `{ total, times, over_time, by_trigger }`. `workflows`: `{ most_runs, most_failures }`. `steps`: `by_step` and `by_error` for `flow.manage`, otherwise `failing: [{ node, label, steps, failed, failure_rate }]`. `recent`: `[{ id, workflow_id, workflow, state, reason, started_by, test, started_at, finished_at, running_ms }]`, which open in Flow. `effects`: `{ downloads, downloads_completed, downloads_failed, downloaded_bytes, storage_jobs, storage_files, storage_bytes, quality_jobs }`, of the downloads and jobs still listed. Time saved isn't estimated: nothing says how long something takes by hand.
 
-**Server.** `health`: `[{ key: database | redis | workers | scheduler, label, status: ok | degraded | down, detail, latency_ms, last_heartbeat_at }]`. `streams`: `{ now: { streams, remote }, total, over_time, by_scope }`. `conversions`: as on Bandwidth. `tasks`: `{ total, over_time, by_task, slowest, failing_now: [{ task, label, last_run_at }] }`. `queues`: `{ now: [{ queue, label, waiting }], by_queue, over_time }`. `caches`: `[{ key: conversions | remote, label, files, bytes, limit_bytes, percent, enabled }]`.
+**Server.** `health`: `[{ key: database | redis | workers | scheduler, label, status: ok | degraded | down, detail, latency_ms, last_heartbeat_at }]`. `streams`: `{ now: { streams, remote }, total, over_time, by_scope }`. `conversions`: as on Bandwidth. `tasks`: `{ total, over_time, by_task, slowest, failing_now: [{ task, label, last_run_at }] }`. `queues`: `{ now: [{ queue, label, waiting }], by_queue, over_time }`. `caches`: `[{ key: conversions | remote, label, files, bytes, limit_bytes, percent, enabled }]`. `visualizer`: `{ total, over_time, by_drawing, by_client }`, the [Visualizer](#visualizer-librarystream)'s pictures that failed, were too slow or got lost, as players reported them; it names no preset and no person.
 
 **Devices.** `devices`: `{ items, more, sign_ins }`. An item:
 
@@ -5666,7 +5667,7 @@ Combinations that can't be counted answer 422 and say what to change: metrics of
 
 `type`: a device's own (`browser`, `desktop`, `mobile`, `tablet`, `tv`, `speaker`, `other`), `external` (an app that signs in with an app password), `removed`, `import` (an import named it) or null. `key` is the id of the `device` in the datasets' rows: `d:` a device, `l:` and `c:` what a play says when its device is gone or never was one, `s:` an app password or key. `sign_ins`: `[{ key, name, app, last_used_at }]`. `listening`: `{ total, over_time (by `type`), by_device, by_type, by_group, by_quality, by_source, by_network }`. `traffic`: `{ total, over_time, by_device, by_type, by_media }`; data sent to an external app is under its password or key, its plays are under the app's name. `limits`: `device_unknown` (`percent` of the plays), `playback_not_per_device` (interruptions and errors are counted for the whole server only), `not_counted`, `external_apps`.
 
-**Ready-made widgets** of these areas: `storage_size`, `storage_by_kind`, `storage_by_place`, `storage_over_time`, `storage_growth`, `traffic_total`, `traffic_over_time`, `traffic_by_way`, `traffic_by_network`, `traffic_by_person`, `costs_total`, `costs_over_time`, `costs_by_kind`, `cache_hit_rate`, `downloads_total`, `downloads_over_time`, `downloads_by_provider`, `flow_total`, `flow_by_workflow`, `flow_failing_steps`, `server_streams`, `server_tasks`, `server_failing_tasks`, `server_conversions`, `playback_quality`, `devices_listening`, `devices_quality`, `devices_sources`, `devices_traffic`.
+**Ready-made widgets** of these areas: `storage_size`, `storage_by_kind`, `storage_by_place`, `storage_over_time`, `storage_growth`, `traffic_total`, `traffic_over_time`, `traffic_by_way`, `traffic_by_network`, `traffic_by_person`, `costs_total`, `costs_over_time`, `costs_by_kind`, `cache_hit_rate`, `downloads_total`, `downloads_over_time`, `downloads_by_provider`, `flow_total`, `flow_by_workflow`, `flow_failing_steps`, `server_streams`, `server_tasks`, `server_failing_tasks`, `server_conversions`, `playback_quality`, `devices_listening`, `devices_quality`, `devices_sources`, `devices_traffic`, `server_visualizer`, `visualizer_watched`, `visualizer_time`.
 
 ### Dashboards, reports, exports and playlists
 
@@ -6093,7 +6094,7 @@ Actions act for the workflow's owner (system workflows name the person), on that
 | `action.visualizer.palette` | where the colors come from: `source` (`preset`, `artwork`, `theme`, `genre`, `time`, `procedural`, `custom` with `colors`), `behavior` |
 | `action.visualizer.look` | `intensity`, `brightness`, `speed` in percent, at least one |
 | `action.visualizer.quality` | `profile`: `battery`, `minimal`, `low`, `balanced`, `high`, `ultra` |
-| `action.visualizer.display` | the displays that are connected: `do` `preset`, `look` or `stop` |
+| `action.visualizer.display` | the displays that are connected: `do` `preset`, `follow` (what the player shows again), `look` (`brightness`) or `stop` (disconnects them) |
 | `action.visualizer.lights_on` · `.lights_off` | the lights the person may use, with what plays |
 
 Colors, look and quality hold while the Visualizer is open; no setting changes. A step succeeds when the device says that it does it; `on_miss: "continue"` goes on otherwise. The output is `{ done, result, device_id, device, … }`. A step fails with `device_offline`, `visualizer_no_answer`, `visualizer_off`, `visualizer_not_open`, `visualizer_unavailable`, `visualizer_not_found`, `visualizer_failed` (what the device answered), `visualizer_disabled` (off for the server or the person), `visualizer_strong` (strong flashing isn't allowed on that device: `strong_allowed` in its settings), `visualizer_kind_off` (a category the person switched off), `visualizer_no_display`, `lights_disabled` or `not_available` (the server has no such part). Nodes that can't work say so in `GET /flow/nodes` (`available`, `unavailable_reason`).
@@ -6108,7 +6109,40 @@ Colors, look and quality hold while the Visualizer is open; no setting changes. 
 
 **No circles.** What a workflow's command causes on the device (`visualizer.started`, `.stopped`, `.preset.changed`, for 30 seconds also `.error`) counts as that workflow's doing: workflows don't start from it unless they allow events of other workflows (`chain_events`), and a workflow never starts itself.
 
-<!-- Builder S5: modules, neighbors -->
+### Presets, files and visualizers of modules
+
+A module with the permission `visualizer:extend` (Sonara 1.16.0 or later) adds to the Visualizer in its manifest section `visualizer_extensions: [{ key, kind, label, description?, files | suffixes, timeout_ms }]`; the contract is in `docs/module-protocol-v1.json`, `visualizer_extensions`.
+
+- **`presets`**: up to 30 preset files among the module's assets. They are checked when the module is turned on or updated, like any import, and one that doesn't fit is left out, with a line in the module's log that says why. The others are in `GET /visualizer/presets` for everyone, with `origin: "module"` and `package: { id: "module:<module id>/<key>/<file>", version }` (the module's version), change with the module's updates and go away while it is off. They are never code of the module: a preset is data.
+- **`importer`**: the module turns a file of another program into a preset. Sonara sends it the file's name and text and nothing else, `POST /sonara/v1/visualizer/{key}/import { version, name, text }`, and checks the `document` in the answer.
+- **Module visualizers**: a [component](#modules-) with the target `visualizer` (`ui:custom_code`) that fills the stage in its sandboxed frame instead of a preset.
+
+Routes:
+
+- `GET /visualizer/modules` → `{ importers: [{ module_id, module_name, key, label, description, suffixes: [".milk"], healthy }], visualizers: [{ ref: "<module id>:<component id>", module_id, module_name, component_id, title, description, hears (analysis | spectrum | null), url, capabilities }] }`. `importers` is empty without `visualizer.use`. `healthy` false: the module didn't answer the last health check. `url` and `capabilities` are those of `GET /modules/extensions`.
+- `POST /visualizer/modules/{module_id}/{key}/import` body `{ name, text }` (`visualizer.use`, 30 an hour, not for demo guests) → `{ module_id, module_name, document, name, category, flashing, motion, requirements, notes: [{ path, code, message }], said: [sentence] }`. Nothing is saved: keep it with `POST /visualizer/presets/import`. `notes` is what Sonara changed about the document, `said` what the module says it couldn't take over. **404** for a module that is off or has no such importer, **422** for an ending it doesn't read or a file it refuses (with its sentence), **424** `module_unavailable` when it doesn't answer in time or its answer isn't a preset.
+
+**What a component hears.** With the capability `audio.analysis` the page sends the component's frame up to 60 `analysis` messages a second, from the same analysis the Visualizer draws from:
+
+```js
+{ type: "analysis", seq: 5121, track_id: "uuid", position_ms: 61240, playing: true,
+  basis: "measured",                    // or estimated, stored, none
+  beat_basis: "estimated", reason: null,
+  bands: Float32Array(32),              // 30 Hz to 16 kHz, 0 to 1
+  waveform: Float32Array(512), left: Float32Array(512), right: Float32Array(512),   // null when there are none
+  levels: { bass, mid, treble, energy, rms, peak, flux, centroid, loudness, balance, width },
+  beat: { count: 128, onsets: 301, bpm: 124, confidence: 0.8, phase: 0.42 } }       // count and onsets only go up
+```
+
+They come while something plays and the frame can be seen, and for a moment after a pause. When there is nothing to analyse, `basis` is `none` with the reason as a sentence in `reason`, once; every other field is null. The numbers are never made up, and the sound itself is never sent. As with `audio.spectrum`, which stays as it was, such a component can't use `module.actions` unless the module may read playback and the listener shares their listening with modules.
+
+### The Visualizer of a playlist, Collection, Blend, era or chapter
+
+What is used while something plays, and colors that fit it, for the page of that thing. `{kind}`: `playlist`, `collection`, `blend`, `era` or `chapter` (of [Time Machine](#time-machine--librarystream)). Only things you can see (404), and `era` and `chapter` only while Time Machine is on for you (409 `timemachine_disabled`).
+
+- `GET /visualizer/for/{kind}/{id}` → `{ kind, id, name, rules_available, rule: { id, name, enabled, action, then, preset, preset_preview_url, collection, problem } | null, other_rules, colors: { basis, primary, vivid, palette } | null }`. `rule`: your rule that says nothing but "this plays"; `then` is its action in words, `preset` and `collection` are names, `problem` why it is passed over (`missing`, `category`, `unreadable`). `other_rules`: how many more of your rules name this. `colors.basis`: `artwork` (its own picture), `covers` (the albums in it; of an era or a chapter those you played most then) or `none`.
+- `PUT` body `{ action, enabled (true) }` (`visualizer.use`) → the same. `action` as in `/visualizer/rules`. It makes the rule, before your others, or changes the one that is there. Nobody else sees it, also when the thing is shared.
+- `DELETE` → 204. Your other rules stay. It works for things that are gone, too; 404 when there was no rule.
 
 ## Planned endpoints
 
