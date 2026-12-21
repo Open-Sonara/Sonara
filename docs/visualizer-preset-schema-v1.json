@@ -1384,6 +1384,7 @@
           "enum": [
             "gradient",
             "spectrum",
+            "particles",
             "aurora",
             "shader"
           ]
@@ -1690,6 +1691,352 @@
                     "type": "number",
                     "minimum": 0.05,
                     "maximum": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "particles"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Particles",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "title": "Most at once",
+                    "description": "Fewer on weaker devices",
+                    "default": 3000,
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 32768
+                  },
+                  "rate": {
+                    "title": "Flow",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "burst": {
+                    "title": "Bursts",
+                    "description": "Many at once, for a moment",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "sparks": {
+                    "title": "Sparks",
+                    "description": "Small ones that don't last",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "life": {
+                    "title": "Lifetime",
+                    "default": 4,
+                    "type": "number",
+                    "minimum": 0.2,
+                    "maximum": 20
+                  },
+                  "life_varies": {
+                    "title": "Lifetime varies",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "emitter": {
+                    "title": "From",
+                    "default": "area",
+                    "enum": [
+                      "point",
+                      "line",
+                      "ring",
+                      "area",
+                      "cover",
+                      "edge"
+                    ]
+                  },
+                  "side": {
+                    "title": "Which edge",
+                    "default": "top",
+                    "enum": [
+                      "top",
+                      "bottom",
+                      "left",
+                      "right",
+                      "around"
+                    ]
+                  },
+                  "x": {
+                    "title": "Sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "y": {
+                    "title": "Up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "extent": {
+                    "title": "Width",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "angle": {
+                    "title": "Angle of the line",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "speed": {
+                    "title": "Speed",
+                    "default": 0.15,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "direction": {
+                    "title": "Direction",
+                    "description": "0 is up",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "spread": {
+                    "title": "Spread",
+                    "default": 360,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "outward": {
+                    "title": "Away from where they start",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "gravity": {
+                    "title": "Gravity",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "wind": {
+                    "title": "Wind",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "drag": {
+                    "title": "Air",
+                    "description": "How closely they follow the air",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "turbulence": {
+                    "title": "Turbulence",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "eddies": {
+                    "title": "Size of the eddies",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 4
+                  },
+                  "edges": {
+                    "title": "At the edges",
+                    "default": "leave",
+                    "enum": [
+                      "leave",
+                      "bounce",
+                      "wrap"
+                    ]
+                  },
+                  "pointer": {
+                    "title": "The pointer pushes them",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "attract": {
+                    "title": "Pull",
+                    "description": "To the center; below 0 away",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "swirl": {
+                    "title": "Swirl",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "cx": {
+                    "title": "Center sideways",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "cy": {
+                    "title": "Center up and down",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -1.5,
+                    "maximum": 1.5
+                  },
+                  "obstacle": {
+                    "title": "Circle in the way",
+                    "description": "Its size; 0 is none",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1.5
+                  },
+                  "shape": {
+                    "title": "Shape",
+                    "default": "dot",
+                    "enum": [
+                      "dot",
+                      "ring",
+                      "spark",
+                      "petal",
+                      "snow",
+                      "star",
+                      "image",
+                      "cover"
+                    ]
+                  },
+                  "image": {
+                    "title": "Image",
+                    "default": "",
+                    "type": "string",
+                    "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 0.8,
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 10
+                  },
+                  "variety": {
+                    "title": "Size varies",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "size_end": {
+                    "title": "Size at the end",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "streak": {
+                    "title": "Streaks",
+                    "description": "Longer the faster they go",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "trails": {
+                    "title": "Trails",
+                    "description": "Light left behind (WebGL)",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "tumble": {
+                    "title": "Tumbling",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "color_by": {
+                    "title": "Colors run",
+                    "default": "life",
+                    "enum": [
+                      "life",
+                      "each",
+                      "cover"
+                    ]
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "mix": {
+                    "title": "Together",
+                    "default": "light",
+                    "enum": [
+                      "light",
+                      "paint"
+                    ]
                   }
                 }
               }

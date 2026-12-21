@@ -23,6 +23,28 @@ export interface LayerSpec<P extends ParamList = ParamList> {
   params: P;
   /** Parameters that need a new instance when edited (code, what is loaded). Others are read every frame. */
   rebuild?: readonly string[];
+  /** Ready-made connections an editor offers as switches ("Bass → size"); see links.ts. */
+  links?: readonly LayerLink[];
+}
+
+/** One switch: ordinary connections from the music to parameters of this layer. */
+export interface LayerLink {
+  id: string;
+  label: string;
+  mappings: readonly LinkMapping[];
+}
+
+export interface LinkMapping {
+  source: string;
+  /** A parameter of the layer. */
+  param: string;
+  min: number;
+  max: number;
+  mode?: "set" | "add" | "multiply";
+  attack?: number;
+  release?: number;
+  curve?: string;
+  threshold?: number;
 }
 
 export interface LayerEntry {

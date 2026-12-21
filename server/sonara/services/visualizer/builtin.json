@@ -575,5 +575,370 @@
         ]
       }
     ]
+  },
+  "stardust": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Stardust",
+      "description": "Fine dust of light drifting in slow currents, with soft motes close by. The bass makes the grains larger, bright sounds strike small sparks.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "particles",
+      "tags": [
+        "calm",
+        "space",
+        "glow"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "low"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "type": "gradient",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "shape": "clouds",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:bg"
+              },
+              {
+                "at": 0.45,
+                "color": "#120f33"
+              },
+              {
+                "at": 0.75,
+                "color": "#0a2036"
+              },
+              {
+                "at": 1,
+                "color": "#22103a"
+              }
+            ],
+            "brightness": 0.75,
+            "angle": 90,
+            "scale": 1.1,
+            "spread": 0.1,
+            "speed": 0.12
+          }
+        },
+        {
+          "id": "dust",
+          "type": "particles",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "count": 8000,
+            "rate": 0.95,
+            "burst": 0,
+            "sparks": 0,
+            "life": 9,
+            "life_varies": 0.5,
+            "emitter": "area",
+            "side": "top",
+            "x": 0,
+            "y": 0,
+            "extent": 1.1,
+            "angle": 0,
+            "speed": 0.02,
+            "direction": 0,
+            "spread": 360,
+            "outward": false,
+            "gravity": 0,
+            "wind": 0,
+            "drag": 0.8,
+            "turbulence": 0.28,
+            "eddies": 1.4,
+            "edges": "leave",
+            "pointer": false,
+            "attract": 0,
+            "swirl": 0.08,
+            "cx": 0,
+            "cy": 0,
+            "obstacle": 0,
+            "shape": "dot",
+            "image": "",
+            "size": 0.2,
+            "variety": 0.7,
+            "size_end": 0.6,
+            "streak": 0,
+            "trails": 0.18,
+            "tumble": 0,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "color_by": "each",
+            "brightness": 0.85,
+            "glow": 0.35,
+            "mix": "light"
+          }
+        },
+        {
+          "id": "motes",
+          "type": "particles",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "count": 240,
+            "rate": 0.9,
+            "burst": 0,
+            "sparks": 0,
+            "life": 11,
+            "life_varies": 0.5,
+            "emitter": "area",
+            "side": "top",
+            "x": 0,
+            "y": 0,
+            "extent": 1.15,
+            "angle": 0,
+            "speed": 0.025,
+            "direction": 0,
+            "spread": 360,
+            "outward": false,
+            "gravity": 0,
+            "wind": 0,
+            "drag": 0.6,
+            "turbulence": 0.18,
+            "eddies": 2.2,
+            "edges": "leave",
+            "pointer": false,
+            "attract": 0,
+            "swirl": 0,
+            "cx": 0,
+            "cy": 0,
+            "obstacle": 0,
+            "shape": "dot",
+            "image": "",
+            "size": 1.7,
+            "variety": 0.6,
+            "size_end": 1,
+            "streak": 0,
+            "trails": 0,
+            "tumble": 0,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "color_by": "each",
+            "brightness": 0.28,
+            "glow": 1,
+            "mix": "light"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "type": "bloom",
+          "enabled": true,
+          "params": {
+            "amount": 0.6,
+            "threshold": 0.3,
+            "radius": 0.7
+          }
+        }
+      ],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#62c6ff",
+          "#b47cff",
+          "#ff9d6e",
+          "#5ff0c4"
+        ],
+        "background": "#04050d",
+        "text": "#eef2ff",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [
+        {
+          "id": "m1",
+          "enabled": true,
+          "source": "bass",
+          "target": "layers.dust.params.size",
+          "mode": "multiply",
+          "min": 1,
+          "max": 1.7,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 90,
+          "release": 450
+        },
+        {
+          "id": "m2",
+          "enabled": true,
+          "source": "bass",
+          "target": "layers.motes.params.size",
+          "mode": "multiply",
+          "min": 1,
+          "max": 1.25,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 120,
+          "release": 600
+        },
+        {
+          "id": "m3",
+          "enabled": true,
+          "source": "treble",
+          "target": "layers.dust.params.sparks",
+          "mode": "set",
+          "min": 0,
+          "max": 0.5,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 60,
+          "release": 250
+        },
+        {
+          "id": "m4",
+          "enabled": true,
+          "source": "energy",
+          "target": "layers.dust.params.turbulence",
+          "mode": "set",
+          "min": 0.22,
+          "max": 0.55,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 600,
+          "release": 2000
+        }
+      ],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "how-much-dust",
+        "label": "How much dust",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.dust.params.count",
+            "min": 2000,
+            "max": 20000
+          }
+        ],
+        "default": 0.333333
+      },
+      {
+        "id": "currents",
+        "label": "Currents",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.dust.params.turbulence",
+            "min": 0,
+            "max": 1.2
+          }
+        ],
+        "default": 0.233333
+      },
+      {
+        "id": "size",
+        "label": "Size",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.dust.params.size",
+            "min": 0.08,
+            "max": 0.8
+          }
+        ],
+        "default": 0.166667
+      },
+      {
+        "id": "trails",
+        "label": "Trails",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.dust.params.trails",
+            "min": 0,
+            "max": 0.9
+          }
+        ],
+        "default": 0.2
+      },
+      {
+        "id": "glow",
+        "label": "Glow",
+        "type": "number",
+        "targets": [
+          {
+            "path": "effects.0.amount",
+            "min": 0,
+            "max": 1.2
+          }
+        ],
+        "default": 0.5
+      }
+    ]
   }
 }
