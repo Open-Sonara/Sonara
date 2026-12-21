@@ -47,7 +47,8 @@ class _Part(BaseModel):
 
 
 class Palette(_Part):
-    """Where colors come from. ``locked``: neither a preset nor a rule changes them. ``colors``: with ``custom``."""
+    """Where colors come from. ``locked``: neither a preset nor a rule changes them. ``colors``: with ``custom``.
+    ``look``: all colors as shades of one, or with the strongest contrast, whatever the source (for people who need it)."""
 
     source: Literal["preset", "artwork", "playlist", "theme", "custom", "genre", "time", "procedural"] = (
         "preset"
@@ -55,6 +56,7 @@ class Palette(_Part):
     colors: list[Hex] = Field(default_factory=list, max_length=6)
     behavior: Literal["fixed", "rotate", "beat"] = "fixed"
     locked: bool = False
+    look: Literal["normal", "monochrome", "high_contrast"] = "normal"
 
 
 class Lyrics(_Part):

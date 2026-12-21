@@ -46,6 +46,8 @@ export interface VizPalette {
   behavior: "fixed" | "rotate" | "beat";
   /** Neither a preset nor a rule changes the colors. */
   locked: boolean;
+  /** All colors as shades of one, or with the strongest contrast, whatever the source. */
+  look: "normal" | "monochrome" | "high_contrast";
 }
 
 export interface VizLyrics {

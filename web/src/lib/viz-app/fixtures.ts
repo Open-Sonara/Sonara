@@ -9,7 +9,7 @@ export function vizSettings(over: Partial<VizSettings> = {}): VizSettings {
   return {
     enabled: true,
     start_preset: null,
-    palette: { source: "preset", colors: [], behavior: "fixed", locked: false },
+    palette: { source: "preset", colors: [], behavior: "fixed", locked: false, look: "normal" },
     keep_choice: "song",
     rules_enabled: true,
     rotation_collection: null,
