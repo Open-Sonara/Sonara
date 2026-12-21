@@ -3,10 +3,11 @@
  * Bundled and opened by lab.mjs; not part of the app.
  */
 import { AnalysisHub } from "@/lib/visualizer/analysis/hub";
-import { createDemoSource } from "@/lib/visualizer/analysis/sources/demo";
+import { DEMO_BPM, DEMO_SECONDS, demoPcm } from "@/lib/visualizer/analysis/sources/demo";
 import { createPcmSource, type Pcm } from "@/lib/visualizer/analysis/sources/pcm";
+import { createStoredSource } from "@/lib/visualizer/analysis/sources/stored";
 import type { AnalysisSource } from "@/lib/visualizer/analysis/sources/types";
-import { clicks, ManualClock, silence, sweep } from "@/lib/visualizer/analysis/testing";
+import { clicks, ManualClock, MATERIAL, silence, storedOf, sweep } from "@/lib/visualizer/analysis/testing";
 import { BUILTIN, loadBuiltin } from "@/lib/visualizer/presets/index";
 import type { ProfileId } from "@/lib/visualizer/render/quality";
 import { cellsOf, DEFAULT_SAFETY, FlashLimiter, GRID_H, GRID_W, type SafetySettings } from "@/lib/visualizer/render/safety";
@@ -23,6 +24,8 @@ interface Open {
   preset: unknown;
   backend: Backend | "auto";
   signal: string;
+  /** The signal as the server's analysis of a file: 16 bands, no waveform, one channel. */
+  stored?: boolean;
   profile: ProfileId;
   safety?: Partial<SafetySettings>;
   transparent?: boolean;
@@ -171,11 +174,15 @@ function sampleColors(cover: CoverId): PaletteInputs {
   };
 }
 
-async function sourceOf(signal: string): Promise<AnalysisSource> {
-  if (signal === "demo") return createDemoSource();
-  if (signal === "silence") return createPcmSource(silence(), "simulated");
-  if (signal === "sweep") return createPcmSource(sweep(), "simulated");
-  if (signal === "clicks") return createPcmSource(clicks(128), "simulated");
+const gridOf = (bpm: number) => Array.from({ length: Math.floor((DEMO_SECONDS * bpm) / 60) }, (_, i) => (i * 60) / bpm);
+
+/** Sound to look at, with its beats where they're known. */
+async function soundOf(signal: string): Promise<{ pcm: Pcm; beats?: number[]; bpm?: number | null }> {
+  if (signal === "demo") return { pcm: demoPcm, beats: gridOf(DEMO_BPM), bpm: DEMO_BPM };
+  if (signal === "silence") return { pcm: silence() };
+  if (signal === "sweep") return { pcm: sweep() };
+  if (signal === "clicks") return { pcm: clicks(128), beats: gridOf(128), bpm: 128 };
+  if (signal in MATERIAL) return MATERIAL[signal](DEMO_SECONDS);
   const response = await fetch(signal);
   const decoded = await new OfflineAudioContext(2, 1, 44_100).decodeAudioData(await response.arrayBuffer());
   const left = decoded.getChannelData(0);
@@ -189,7 +196,17 @@ async function sourceOf(signal: string): Promise<AnalysisSource> {
       }
     },
   };
-  return createPcmSource(pcm, "measured");
+  return { pcm };
+}
+
+/** "nothing": music plays, and there is no analysis of it. */
+async function sourcesOf(signal: string, stored: boolean): Promise<AnalysisSource[]> {
+  if (signal === "nothing") return [];
+  const sound = await soundOf(signal);
+  if (!stored) return [createPcmSource(sound.pcm, "simulated", "live")];
+  const source = createStoredSource();
+  source.setAnalysis("track", storedOf(sound.pcm, DEMO_SECONDS, sound));
+  return [source];
 }
 
 /** Counts what WebGL really has, not what the engine believes. */
@@ -228,6 +245,7 @@ const box = document.getElementById("stage")!;
 
 const lab = {
   presets: BUILTIN.map((entry) => entry.id),
+  signals: ["demo", "silence", "nothing", "sweep", "clicks", ...Object.keys(MATERIAL)],
 
   async open(options: Open) {
     lab.close();
@@ -238,8 +256,7 @@ const lab = {
       started = performance.now() - clock.time * 1000;
       clock.position = () => (performance.now() - started) / 1000;
     }
-    const hub = new AnalysisHub({ clock, sources: [await sourceOf(options.signal)] });
-    hub.force("demo");
+    const hub = new AnalysisHub({ clock, sources: await sourcesOf(options.signal, options.stored === true) });
     const env: Partial<StageEnv> = {
       ticker: options.live ? windowTicker() : byHand,
       watchdog: new Watchdog({ get: () => null, set: () => undefined, remove: () => undefined, keys: () => [] }),
@@ -303,6 +320,7 @@ const lab = {
   async cost(frames: number, fps: number) {
     let ms = 0;
     let worst = 0;
+    let worstAt = 0;
     for (let i = 0; i < frames; i += 1) {
       now += 1000 / fps;
       clock.time += 1 / fps;
@@ -312,10 +330,10 @@ const lab = {
       for (const callback of callbacks) callback(now);
       const took = performance.now() - begin;
       ms += took;
-      worst = Math.max(worst, took);
+      if (took > worst) [worst, worstAt] = [took, clock.time];
       if (i % 20 === 19) await new Promise((done) => setTimeout(done, 0));
     }
-    return { msPerFrame: ms / frames, worstMs: worst };
+    return { msPerFrame: ms / frames, worstMs: worst, worstAt };
   },
 
   /** Real frames for some seconds: rate, main thread, graphics card. */

@@ -17,10 +17,10 @@ import { cleanValue, type ParamValue } from "../scene/schema";
 import type { ChoiceTarget } from "../scene/timeline";
 import type { Backend, Note, PaletteSpec, PresetDocument, TimelineDocument, TransitionSpec } from "../scene/types";
 import { DEFAULT_TRANSITION } from "../transitions/index";
-import { backendOrder, capabilities, type Capabilities } from "./capabilities";
+import { backendOrder, capabilities, LITE_REASONS, liteReason, type Capabilities } from "./capabilities";
 import { captureSize, toPng, type CaptureOptions } from "./capture";
 import type { Compositor, Drawing, FrameInput } from "./compositor";
-import { pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
+import { analysisOf, pictureSize, qualityOf, QualityScaler, type ProfileId, type QualitySettings } from "./quality";
 import { easeFlow, NothingToShow, SceneRun, type StepInput } from "./run";
 import { CALM_MS, DEFAULT_SAFETY, REDUCED_MOTION, REDUCED_SPEED, type SafetySettings } from "./safety";
 import { type Ticker, type Ticking, windowTicker } from "./ticker";
@@ -61,6 +61,8 @@ export interface StageStatus {
   problems: readonly StageProblem[];
   /** For "stopped", and when a preset couldn't be shown: a sentence for people. */
   reason: string | null;
+  /** Why the lightweight picture runs although nothing went wrong (Battery saver, no graphics card), or null. */
+  lite: string | null;
 }
 
 export interface StageStats {
@@ -251,6 +253,9 @@ export class Stage {
   private problems: StageProblem[] = [];
   private state: StageState = "empty";
   private reason: string | null = null;
+  /** For Battery saver, which draws the lightweight picture. */
+  private battery: boolean;
+  private liteText: string | null = null;
 
   constructor(
     container: HTMLElement | null,
@@ -263,6 +268,7 @@ export class Stage {
     this.media = { ...NO_MEDIA, ...options.media };
     this.safety = options.safety ?? DEFAULT_SAFETY;
     this.base = this.quality = settingsOf(options.quality ?? "balanced");
+    this.battery = options.quality === "battery";
     this.adaptive = options.adaptive ?? true;
     this.preferred = options.backend ?? "auto";
     this.transparent = options.transparent ?? false;
@@ -303,7 +309,7 @@ export class Stage {
     return this.compositor?.canvas ?? null;
   }
   get status(): StageStatus {
-    return { state: this.state, backend: this.compositor?.backend ?? null, ref: this.shown?.ref ?? null, name: this.shown?.doc.meta.name ?? null, problems: this.problems, reason: this.reason };
+    return { state: this.state, backend: this.compositor?.backend ?? null, ref: this.shown?.ref ?? null, name: this.shown?.doc.meta.name ?? null, problems: this.problems, reason: this.reason, lite: this.compositor?.backend === "lite" && !this.strained ? this.liteText : null };
   }
 
   /** Shows a preset (any value: it is checked first). Resolves when it is on screen or can't be. Never rejects. */
@@ -407,6 +413,12 @@ export class Stage {
     this.base = typeof quality === "string" ? qualityOf(quality, custom) : { ...quality };
     this.scaler.reset();
     this.applyQuality();
+    const battery = quality === "battery";
+    if (battery === this.battery) return;
+    this.battery = battery;
+    const caps = this.env.capabilities();
+    // Into or out of the lightweight picture, when it's the way of drawing that changes.
+    if (this.compositor && (this.compositor.backend === "lite") !== (liteReason(caps, this.preferred, battery) !== null) && !this.strained) void this.rebuild();
   }
   setAdaptive(adaptive: boolean): void {
     this.adaptive = adaptive;
@@ -589,7 +601,10 @@ export class Stage {
   /** The best way of drawing that works here. */
   private async open(): Promise<Compositor> {
     if (this.compositor) return this.compositor;
-    const order: Backend[] = this.strained ? ["lite"] : backendOrder(this.env.capabilities(), this.preferred).filter((b) => !this.unusable.has(b));
+    const caps = this.env.capabilities();
+    const lite = liteReason(caps, this.preferred, this.battery);
+    this.liteText = lite && LITE_REASONS[lite];
+    const order: Backend[] = this.strained || lite ? ["lite"] : backendOrder(caps, this.preferred).filter((b) => !this.unusable.has(b));
     for (const backend of order) {
       let compositor: Compositor | null = null;
       try {
@@ -739,7 +754,8 @@ export class Stage {
     const run = this.next ?? this.current;
     if (!run) return;
     const lite = this.compositor?.backend === "lite";
-    const needs = { ...(lite ? { spectrum: true, levels: true } : run.needs), fftSize: this.quality.fftSize, rate: Math.min(this.quality.analysisRate, lite ? 30 : Infinity) };
+    const analysis = analysisOf(this.quality);
+    const needs = { ...(lite ? { spectrum: true, levels: true } : run.needs), ...analysis, rate: Math.min(analysis.rate, lite ? 30 : Infinity) };
     if (this.sub) this.sub.setNeeds(needs);
     else this.sub = this.hub.subscribe(needs);
   }

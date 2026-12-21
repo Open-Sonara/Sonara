@@ -224,7 +224,7 @@
     "version": 1,
     "meta": {
       "name": "Spectrum",
-      "description": "One bar for each range of frequencies, low notes on the left, high ones on the right, over a soft glow.",
+      "description": "One bar for each range of frequencies, low notes on the left, high ones on the right, mirrored in a dark floor. Peaks stay for a moment before they fall.",
       "author": "Sonara",
       "version": "1.0.0",
       "license": "AGPL-3.0-or-later",
@@ -283,17 +283,26 @@
           "blend": "normal",
           "transform": {
             "x": 0,
-            "y": 0.12,
+            "y": 0.1,
             "scale": 0.92,
             "stretch": 1,
             "rotation": 0
           },
           "params": {
+            "style": "bars",
+            "layout": "vertical",
             "bars": 72,
             "gap": 0.34,
             "rounding": 1,
-            "height": 0.72,
+            "height": 0.62,
             "base": "bottom",
+            "blocks": 24,
+            "unlit": 0.08,
+            "thickness": 5,
+            "fill": 0.5,
+            "glow": 0.4,
+            "mirror": "none",
+            "stereo": "mix",
             "colors": [
               {
                 "at": 0,
@@ -313,11 +322,52 @@
               }
             ],
             "color_by": "bar",
+            "fade": 0.25,
+            "reflection": 0.32,
+            "peaks": true,
+            "peak_color": "palette:text",
+            "peak_hold": 0.4,
+            "peak_fall": 1.4,
+            "trails": 0,
+            "radius": 0.4,
+            "arc": 360,
+            "spin": 0,
             "range": {
               "from": 30,
               "to": 16000
             },
-            "fall": 0.8
+            "scale": "log",
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.25,
+            "fall": 0.8,
+            "smoothing": 0.02,
+            "blend": 0,
+            "ranges": false,
+            "r1": {
+              "from": 30,
+              "to": 150
+            },
+            "r1_color": "palette:0",
+            "r1_gain": 1,
+            "r2": {
+              "from": 150,
+              "to": 700
+            },
+            "r2_color": "palette:1",
+            "r2_gain": 1,
+            "r3": {
+              "from": 700,
+              "to": 4000
+            },
+            "r3_color": "palette:2",
+            "r3_gain": 1,
+            "r4": {
+              "from": 4000,
+              "to": 16000
+            },
+            "r4_color": "palette:3",
+            "r4_gain": 1
           }
         }
       ],
@@ -408,15 +458,28 @@
         "default": 1
       },
       {
-        "id": "they-stand",
-        "label": "They stand",
-        "type": "choice",
+        "id": "reflection",
+        "label": "Reflection",
+        "type": "number",
         "targets": [
           {
-            "path": "layers.bars.params.base"
+            "path": "layers.bars.params.reflection",
+            "min": 0,
+            "max": 0.8
           }
         ],
-        "default": "bottom"
+        "default": 0.4
+      },
+      {
+        "id": "peaks-stay-for-a-moment",
+        "label": "Peaks stay for a moment",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.bars.params.peaks"
+          }
+        ],
+        "default": true
       },
       {
         "id": "glow",
@@ -472,11 +535,20 @@
             "rotation": 0
           },
           "params": {
+            "style": "bars",
+            "layout": "vertical",
             "bars": 40,
             "gap": 0.72,
             "rounding": 1,
             "height": 0.5,
             "base": "center",
+            "blocks": 24,
+            "unlit": 0.08,
+            "thickness": 5,
+            "fill": 0.5,
+            "glow": 0.4,
+            "mirror": "none",
+            "stereo": "mix",
             "colors": [
               {
                 "at": 0,
@@ -488,11 +560,52 @@
               }
             ],
             "color_by": "bar",
+            "fade": 0,
+            "reflection": 0,
+            "peaks": false,
+            "peak_color": "palette:text",
+            "peak_hold": 0.5,
+            "peak_fall": 1.4,
+            "trails": 0,
+            "radius": 0.4,
+            "arc": 360,
+            "spin": 0,
             "range": {
               "from": 30,
               "to": 16000
             },
-            "fall": 1.1
+            "scale": "log",
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.25,
+            "fall": 1.1,
+            "smoothing": 0.02,
+            "blend": 0,
+            "ranges": false,
+            "r1": {
+              "from": 30,
+              "to": 150
+            },
+            "r1_color": "palette:0",
+            "r1_gain": 1,
+            "r2": {
+              "from": 150,
+              "to": 700
+            },
+            "r2_color": "palette:1",
+            "r2_gain": 1,
+            "r3": {
+              "from": 700,
+              "to": 4000
+            },
+            "r3_color": "palette:2",
+            "r3_gain": 1,
+            "r4": {
+              "from": 4000,
+              "to": 16000
+            },
+            "r4_color": "palette:3",
+            "r4_gain": 1
           }
         }
       ],
@@ -1316,11 +1429,20 @@
             "rotation": 0
           },
           "params": {
+            "style": "bars",
+            "layout": "vertical",
             "bars": 120,
             "gap": 0.5,
             "rounding": 1,
             "height": 0.2,
             "base": "bottom",
+            "blocks": 24,
+            "unlit": 0.08,
+            "thickness": 5,
+            "fill": 0.5,
+            "glow": 0.4,
+            "mirror": "none",
+            "stereo": "mix",
             "colors": [
               {
                 "at": 0,
@@ -1336,11 +1458,52 @@
               }
             ],
             "color_by": "bar",
+            "fade": 0,
+            "reflection": 0,
+            "peaks": false,
+            "peak_color": "palette:text",
+            "peak_hold": 0.5,
+            "peak_fall": 1.4,
+            "trails": 0,
+            "radius": 0.4,
+            "arc": 360,
+            "spin": 0,
             "range": {
               "from": 30,
               "to": 16000
             },
-            "fall": 1.1
+            "scale": "log",
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.25,
+            "fall": 1.1,
+            "smoothing": 0.02,
+            "blend": 0,
+            "ranges": false,
+            "r1": {
+              "from": 30,
+              "to": 150
+            },
+            "r1_color": "palette:0",
+            "r1_gain": 1,
+            "r2": {
+              "from": 150,
+              "to": 700
+            },
+            "r2_color": "palette:1",
+            "r2_gain": 1,
+            "r3": {
+              "from": 700,
+              "to": 4000
+            },
+            "r3_color": "palette:2",
+            "r3_gain": 1,
+            "r4": {
+              "from": 4000,
+              "to": 16000
+            },
+            "r4_color": "palette:3",
+            "r4_gain": 1
           }
         },
         {
@@ -1579,6 +1742,1205 @@
           }
         ],
         "default": "change"
+      }
+    ]
+  },
+  "resonance": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Resonance",
+      "description": "The sound as a ring that rings: the wave runs around a circle, the frequencies stand around it, and every note that is held draws a ring of its own.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "circular",
+      "tags": [
+        "circle",
+        "rings",
+        "calm"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "rings",
+          "type": "spectrogram",
+          "visible": true,
+          "opacity": 0.5,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "layout": "ring",
+            "seconds": 20,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:bg"
+              },
+              {
+                "at": 0.45,
+                "color": "palette:2"
+              },
+              {
+                "at": 0.8,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:0"
+              }
+            ],
+            "contrast": 1.8,
+            "brightness": 0.9,
+            "clear": true,
+            "radius": 0.5,
+            "labels": false,
+            "range": {
+              "from": 60,
+              "to": 8000
+            },
+            "scale": "log",
+            "rows": 256,
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.35
+          }
+        },
+        {
+          "id": "spectrum",
+          "type": "spectrum",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 180
+          },
+          "params": {
+            "style": "bars",
+            "layout": "circle",
+            "bars": 120,
+            "gap": 0.5,
+            "rounding": 1,
+            "height": 0.26,
+            "base": "bottom",
+            "blocks": 24,
+            "unlit": 0.08,
+            "thickness": 5,
+            "fill": 0.5,
+            "glow": 0.4,
+            "mirror": "middle",
+            "stereo": "mix",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:3"
+              }
+            ],
+            "color_by": "bar",
+            "fade": 0,
+            "reflection": 0,
+            "peaks": false,
+            "peak_color": "palette:text",
+            "peak_hold": 0.5,
+            "peak_fall": 1.4,
+            "trails": 0,
+            "radius": 0.36,
+            "arc": 360,
+            "spin": 0,
+            "range": {
+              "from": 30,
+              "to": 16000
+            },
+            "scale": "log",
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.25,
+            "fall": 0.8,
+            "smoothing": 0.04,
+            "blend": 0,
+            "ranges": false,
+            "r1": {
+              "from": 30,
+              "to": 150
+            },
+            "r1_color": "palette:0",
+            "r1_gain": 1,
+            "r2": {
+              "from": 150,
+              "to": 700
+            },
+            "r2_color": "palette:1",
+            "r2_gain": 1,
+            "r3": {
+              "from": 700,
+              "to": 4000
+            },
+            "r3_color": "palette:2",
+            "r3_gain": 1,
+            "r4": {
+              "from": 4000,
+              "to": 16000
+            },
+            "r4_color": "palette:3",
+            "r4_gain": 1
+          }
+        },
+        {
+          "id": "wave",
+          "type": "waveform",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "layout": "circle",
+            "style": "line",
+            "stereo": "mix",
+            "height": 0.2,
+            "thickness": 2.5,
+            "dots": 96,
+            "upright": true,
+            "grid": 0,
+            "glow": 0.7,
+            "beam": true,
+            "afterglow": 0.55,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:text"
+              },
+              {
+                "at": 1,
+                "color": "palette:3"
+              }
+            ],
+            "color_by": "along",
+            "radius": 0.27,
+            "spin": 1.5,
+            "span": 22,
+            "trigger": true,
+            "auto": true,
+            "smooth": 0.1
+          }
+        }
+      ],
+      "effects": [
+        {
+          "type": "bloom",
+          "enabled": true,
+          "params": {
+            "amount": 0.5,
+            "threshold": 0.3,
+            "radius": 0.7
+          }
+        }
+      ],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#7cf2e0",
+          "#5aa8ff",
+          "#a77bff",
+          "#ff8fc8"
+        ],
+        "background": "#05060d",
+        "text": "#eef4ff",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [
+        {
+          "id": "m1",
+          "enabled": true,
+          "source": "bass",
+          "target": "layers.spectrum.params.radius",
+          "mode": "set",
+          "min": 0.35,
+          "max": 0.38,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 120,
+          "release": 500
+        },
+        {
+          "id": "m2",
+          "enabled": true,
+          "source": "energy",
+          "target": "layers.rings.opacity",
+          "mode": "set",
+          "min": 0.4,
+          "max": 0.62,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 300,
+          "release": 1500
+        }
+      ],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "rings",
+        "label": "Rings",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.rings.opacity",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.5
+      },
+      {
+        "id": "afterglow",
+        "label": "Afterglow",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.wave.params.afterglow",
+            "min": 0,
+            "max": 0.9
+          }
+        ],
+        "default": 0.611111
+      },
+      {
+        "id": "size",
+        "label": "Size",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.spectrum.transform.scale",
+            "min": 0.5,
+            "max": 1.4
+          },
+          {
+            "path": "layers.wave.transform.scale",
+            "min": 0.5,
+            "max": 1.4
+          }
+        ],
+        "default": 0.555556
+      },
+      {
+        "id": "turns",
+        "label": "Turns",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.wave.params.spin",
+            "min": -12,
+            "max": 12
+          }
+        ],
+        "default": 0.5625
+      },
+      {
+        "id": "glow",
+        "label": "Glow",
+        "type": "number",
+        "targets": [
+          {
+            "path": "effects.0.amount",
+            "min": 0,
+            "max": 1.2
+          }
+        ],
+        "default": 0.416667
+      }
+    ]
+  },
+  "oscilloscope": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Oscilloscope",
+      "description": "The wave of the sound on the glass of an oscilloscope. It stands still where it repeats; left against right draws the figures of the stereo picture.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "oscilloscope",
+      "tags": [
+        "wave",
+        "lab",
+        "lines"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "scope",
+          "type": "waveform",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "layout": "line",
+            "style": "line",
+            "stereo": "mix",
+            "height": 0.42,
+            "thickness": 3,
+            "dots": 96,
+            "upright": true,
+            "grid": 0.6,
+            "glow": 0.6,
+            "beam": true,
+            "afterglow": 0.35,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:0"
+              }
+            ],
+            "color_by": "along",
+            "radius": 0.5,
+            "spin": 0,
+            "span": 22,
+            "trigger": true,
+            "auto": true,
+            "smooth": 0.1
+          }
+        }
+      ],
+      "effects": [
+        {
+          "type": "bloom",
+          "enabled": true,
+          "params": {
+            "amount": 0.45,
+            "threshold": 0.3,
+            "radius": 0.5
+          }
+        }
+      ],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#4ff3d2",
+          "#9af7ff",
+          "#2f9cff"
+        ],
+        "background": "#03090c",
+        "text": "#e8fbff",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "drawn",
+        "label": "Drawn",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.scope.params.layout"
+          }
+        ],
+        "default": "line"
+      },
+      {
+        "id": "afterglow",
+        "label": "Afterglow",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.scope.params.afterglow",
+            "min": 0,
+            "max": 0.9
+          }
+        ],
+        "default": 0.388889
+      },
+      {
+        "id": "shows",
+        "label": "Shows",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.scope.params.span",
+            "min": 4,
+            "max": 42
+          }
+        ],
+        "default": 0.473684
+      },
+      {
+        "id": "grid",
+        "label": "Grid",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.scope.params.grid",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.6
+      },
+      {
+        "id": "color",
+        "label": "Color",
+        "type": "gradient",
+        "targets": [
+          {
+            "path": "layers.scope.params.colors"
+          }
+        ],
+        "default": [
+          {
+            "at": 0,
+            "color": "palette:0"
+          },
+          {
+            "at": 0.5,
+            "color": "palette:1"
+          },
+          {
+            "at": 1,
+            "color": "palette:0"
+          }
+        ]
+      }
+    ]
+  },
+  "spectrogram": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Spectrogram",
+      "description": "Every frequency over the last seconds, low notes at the bottom: drums leave upright lines, voices and instruments leave their harmonics as stripes.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "spectrogram",
+      "tags": [
+        "analysis",
+        "history",
+        "heat"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "field",
+          "type": "gradient",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "shape": "clouds",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:bg"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "brightness": 0.22,
+            "angle": 90,
+            "scale": 1,
+            "spread": 0.35,
+            "speed": 0.25
+          }
+        },
+        {
+          "id": "history",
+          "type": "spectrogram",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "layout": "left",
+            "seconds": 12,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:bg"
+              },
+              {
+                "at": 0.3,
+                "color": "palette:2"
+              },
+              {
+                "at": 0.62,
+                "color": "palette:1"
+              },
+              {
+                "at": 0.85,
+                "color": "palette:0"
+              },
+              {
+                "at": 1,
+                "color": "palette:3"
+              }
+            ],
+            "contrast": 1.4,
+            "brightness": 1,
+            "clear": true,
+            "radius": 0.22,
+            "labels": true,
+            "range": {
+              "from": 40,
+              "to": 14000
+            },
+            "scale": "log",
+            "rows": 256,
+            "sensitivity": -6,
+            "tilt": 1.5,
+            "floor": 0.3
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#ffd36b",
+          "#f0566a",
+          "#6a2fb0",
+          "#fff6dc"
+        ],
+        "background": "#05040a",
+        "text": "#f6f1ff",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "layout",
+        "label": "Layout",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.history.params.layout"
+          }
+        ],
+        "default": "left"
+      },
+      {
+        "id": "shows-the-last",
+        "label": "Shows the last",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.history.params.seconds",
+            "min": 3,
+            "max": 30
+          }
+        ],
+        "default": 0.333333
+      },
+      {
+        "id": "contrast",
+        "label": "Contrast",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.history.params.contrast",
+            "min": 0.5,
+            "max": 3
+          }
+        ],
+        "default": 0.36
+      },
+      {
+        "id": "frequencies-on-the-edge",
+        "label": "Frequencies on the edge",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.history.params.labels"
+          }
+        ],
+        "default": true
+      },
+      {
+        "id": "spread",
+        "label": "Spread",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.history.params.scale"
+          }
+        ],
+        "default": "log"
+      }
+    ]
+  },
+  "vu-meters": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "VU Meters",
+      "description": "Two lit needle meters, left and right, that move as slowly as real ones, with peak meters beneath them.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "meters",
+      "tags": [
+        "meters",
+        "studio",
+        "calm"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "room",
+          "type": "gradient",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "shape": "clouds",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:bg"
+              },
+              {
+                "at": 1,
+                "color": "palette:0"
+              }
+            ],
+            "brightness": 0.2,
+            "angle": 90,
+            "scale": 1,
+            "spread": 0.22,
+            "speed": 0.15
+          }
+        },
+        {
+          "id": "needles",
+          "type": "meters",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0.1,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "kind": "needle",
+            "channels": "both",
+            "upright": false,
+            "thickness": 0.09,
+            "blocks": 48,
+            "unlit": 0.1,
+            "labels": true,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "zone": "#d8402c",
+            "face": "#f1dfae",
+            "ink": "#2b2016",
+            "needle": "#1d1512",
+            "frame": "#17181c",
+            "lamp": 0.85,
+            "auto": false,
+            "reference": -12,
+            "hold": 1.2,
+            "fall": 12
+          }
+        },
+        {
+          "id": "peaks",
+          "type": "meters",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": -0.72,
+            "scale": 0.7,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "kind": "peaks",
+            "channels": "both",
+            "upright": false,
+            "thickness": 0.018,
+            "blocks": 0,
+            "unlit": 0.12,
+            "labels": true,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 1,
+                "color": "palette:1"
+              }
+            ],
+            "zone": "palette:2",
+            "face": "#f1dfae",
+            "ink": "#2b2016",
+            "needle": "#1d1512",
+            "frame": "#17181c",
+            "lamp": 0.8,
+            "auto": false,
+            "reference": -12,
+            "hold": 1.2,
+            "fall": 12
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#ffb347",
+          "#ffd98a",
+          "#e2553a"
+        ],
+        "background": "#0d0b0a",
+        "text": "#f4e8d6",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "vu-is-at",
+        "label": "0 VU is at",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.needles.params.reference",
+            "min": -24,
+            "max": -6
+          }
+        ],
+        "default": 0.666667
+      },
+      {
+        "id": "set-to-the-level-of-the-song",
+        "label": "Set to the level of the song",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.needles.params.auto"
+          }
+        ],
+        "default": false
+      },
+      {
+        "id": "light-behind-the-face",
+        "label": "Light behind the face",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.needles.params.lamp",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.85
+      },
+      {
+        "id": "face",
+        "label": "Face",
+        "type": "color",
+        "targets": [
+          {
+            "path": "layers.needles.params.face"
+          }
+        ],
+        "default": "#f1dfae"
+      },
+      {
+        "id": "peak-meters",
+        "label": "Peak meters",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.peaks.opacity",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 1
+      }
+    ]
+  },
+  "retro-crt": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Retro CRT",
+      "description": "A green wave on an old measuring screen, with the light it leaves behind and a row of level lamps below.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "retro",
+      "tags": [
+        "retro",
+        "green",
+        "wave"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "trace",
+          "type": "waveform",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0.12,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "layout": "line",
+            "style": "line",
+            "stereo": "mix",
+            "height": 0.5,
+            "thickness": 3.5,
+            "dots": 96,
+            "upright": true,
+            "grid": 0.45,
+            "glow": 0.8,
+            "beam": true,
+            "afterglow": 0.6,
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:0"
+              }
+            ],
+            "color_by": "along",
+            "radius": 0.5,
+            "spin": 0,
+            "span": 22,
+            "trigger": true,
+            "auto": true,
+            "smooth": 0.25
+          }
+        },
+        {
+          "id": "lamps",
+          "type": "spectrum",
+          "visible": true,
+          "opacity": 0.85,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": -0.06,
+            "scale": 0.86,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "blocks",
+            "layout": "vertical",
+            "bars": 32,
+            "gap": 0.3,
+            "rounding": 0.2,
+            "height": 0.2,
+            "base": "bottom",
+            "blocks": 10,
+            "unlit": 0.12,
+            "thickness": 5,
+            "fill": 0.5,
+            "glow": 0.4,
+            "mirror": "none",
+            "stereo": "mix",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:2"
+              },
+              {
+                "at": 1,
+                "color": "palette:0"
+              }
+            ],
+            "color_by": "height",
+            "fade": 0,
+            "reflection": 0,
+            "peaks": false,
+            "peak_color": "palette:text",
+            "peak_hold": 0.5,
+            "peak_fall": 1.4,
+            "trails": 0,
+            "radius": 0.4,
+            "arc": 360,
+            "spin": 0,
+            "range": {
+              "from": 30,
+              "to": 16000
+            },
+            "scale": "log",
+            "sensitivity": 0,
+            "tilt": 3,
+            "floor": 0.25,
+            "fall": 0.8,
+            "smoothing": 0.02,
+            "blend": 0,
+            "ranges": false,
+            "r1": {
+              "from": 30,
+              "to": 150
+            },
+            "r1_color": "palette:0",
+            "r1_gain": 1,
+            "r2": {
+              "from": 150,
+              "to": 700
+            },
+            "r2_color": "palette:1",
+            "r2_gain": 1,
+            "r3": {
+              "from": 700,
+              "to": 4000
+            },
+            "r3_color": "palette:2",
+            "r3_gain": 1,
+            "r4": {
+              "from": 4000,
+              "to": 16000
+            },
+            "r4_color": "palette:3",
+            "r4_gain": 1
+          }
+        }
+      ],
+      "effects": [
+        {
+          "type": "bloom",
+          "enabled": true,
+          "params": {
+            "amount": 0.6,
+            "threshold": 0.25,
+            "radius": 0.6
+          }
+        }
+      ],
+      "palette": {
+        "source": "preset",
+        "colors": [
+          "#5dff9a",
+          "#b6ffcf",
+          "#1f9e57"
+        ],
+        "background": "#020803",
+        "text": "#c8ffd9",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "afterglow",
+        "label": "Afterglow",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.trace.params.afterglow",
+            "min": 0,
+            "max": 0.9
+          }
+        ],
+        "default": 0.666667
+      },
+      {
+        "id": "grid",
+        "label": "Grid",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.trace.params.grid",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.45
+      },
+      {
+        "id": "level-lamps",
+        "label": "Level lamps",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.lamps.opacity",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.85
+      },
+      {
+        "id": "glow",
+        "label": "Glow",
+        "type": "number",
+        "targets": [
+          {
+            "path": "effects.0.amount",
+            "min": 0,
+            "max": 1.2
+          }
+        ],
+        "default": 0.5
       }
     ]
   }

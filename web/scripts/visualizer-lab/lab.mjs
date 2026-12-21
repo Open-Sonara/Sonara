@@ -27,7 +27,9 @@ const HELP = `node scripts/visualizer-lab/lab.mjs <what> [options]
   --preset aurora,spectrum   built-in presets (default: all; "shot" needs one or --file)
   --file x.json              a preset from a file; --file and --preset may be mixed
   --backend webgl2           webgl2 | canvas2d | lite, several with commas (default webgl2)
-  --signal demo              demo | silence | sweep | clicks | <audio file> (default: the made-up song)
+  --signal demo              demo | silence | nothing (no analysis) | sweep | clicks | floor, waltz, ambient … (the
+                             pieces of analysis/testing.ts) | <audio file> (default: the made-up song)
+  --stored                   the signal as the server's analysis of a file: no waveform, one channel
   --at 2,5,9                 seconds into the signal
   --size 1280x720            CSS pixels
   --quality high             battery | minimal | low | balanced | high | ultra
@@ -181,18 +183,22 @@ async function main() {
 
   const [width, height] = (options.size ?? (what === "sheet" || what === "previews" ? "960x540" : "1280x720")).split("x").map(Number);
   const signal = options.signal ?? "demo";
-  const signalFile = ["demo", "silence", "sweep", "clicks"].includes(signal) ? null : path.resolve(signal);
-  if (signalFile && !existsSync(signalFile)) throw new Error(`There is no file ${signalFile}`);
+  const signalFile = existsSync(signal) ? path.resolve(signal) : null;
   const transparent = options.transparent === "true";
   const lab = await openLab({ software: options.software === "true", size: { width, height }, signalFile, transparent });
   const { page, errors } = lab;
   const out = path.resolve(options.out ?? "visualizer-lab-out");
-  const all = await page.evaluate(() => window.lab.presets);
+  const { presets: all, signals } = await page.evaluate(() => ({ presets: window.lab.presets, signals: window.lab.signals }));
+  if (!signalFile && !signals.includes(signal)) {
+    await lab.browser.close();
+    throw new Error(`There is no file "${signal}". Signals: ${signals.join(", ")}`);
+  }
   const presets = listed(options.preset === "all" ? undefined : options.preset, options.file ? [] : all).map((id) => ({ name: id, preset: id }));
   for (const file of listed(options.file, [])) presets.push({ name: path.basename(file, ".json"), preset: JSON.parse(readFileSync(file, "utf8")) });
   const backends = listed(options.backend, ["webgl2"]);
   const base = {
     signal: signalFile ? "/lab/signal" : signal,
+    stored: options.stored === "true",
     profile: options.quality ?? "high",
     transparent,
     cover: options.cover,
@@ -292,7 +298,7 @@ async function main() {
             left: `${closed.left} / ${closed.after}`,
             "limiter on": `${Math.round(flashes.hot * 100)} %`,
           };
-          if (options.where === "true") console.log(`${preset.name} ${backend} allocates in`, allocated.where);
+          if (options.where === "true") console.log(`${preset.name} ${backend} allocates in`, allocated.where, `worst frame at ${cost.worstAt.toFixed(2)} s`);
           if (closed.left || flashes.hot > 0) bad = true;
         }
       console.table(rows);

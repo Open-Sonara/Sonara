@@ -6,7 +6,7 @@
  * The delay makes up for `outputLatency` (the analysers hear the sound before the loudspeaker does, much earlier with
  * Bluetooth) plus the device's own correction.
  */
-import { analysisSource, analysisSupport, onAnalysisSource, type AnalysisTap } from "@/lib/player/analysis-tap";
+import { analysisSource, analysisSupport, NO_SOUND_PROCESSING, NO_WEB_AUDIO, onAnalysisSource, type AnalysisTap } from "@/lib/player/analysis-tap";
 import type { Signal } from "../features";
 import type { ResolvedNeeds, SignalSource, SourceState } from "./types";
 
@@ -128,8 +128,10 @@ export function createLiveSource(): SignalSource {
     },
     state(): SourceState {
       const support = analysisSupport();
-      if (failure) return { ready: false, reason: failure };
-      return { ready: support.state === "ready", reason: support.reason };
+      if (failure) return { ready: false, reason: failure, code: "failed" };
+      if (support.state === "ready") return { ready: true, reason: null };
+      const code = support.state === "pending" ? "not_started" : support.reason === NO_SOUND_PROCESSING ? "ios" : support.reason === NO_WEB_AUDIO ? "no_web_audio" : "failed";
+      return { ready: false, reason: support.reason, code };
     },
     onsetSize: (wanted) => (wanted.tempo && wanted.fftSize > ONSET_FFT * 2 ? ONSET_FFT : null),
     open(next) {

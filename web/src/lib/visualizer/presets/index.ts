@@ -16,6 +16,11 @@ export const BUILTIN: readonly BuiltinEntry[] = [
   { id: "vinyl", load: () => import("./vinyl") },
   { id: "karaoke", load: () => import("./karaoke") },
   { id: "cinema", load: () => import("./cinema") },
+  { id: "resonance", load: () => import("./resonance") },
+  { id: "oscilloscope", load: () => import("./oscilloscope") },
+  { id: "spectrogram", load: () => import("./spectrogram") },
+  { id: "vu-meters", load: () => import("./vu-meters") },
+  { id: "retro-crt", load: () => import("./retro-crt") },
 ];
 
 export const DEFAULT_PRESET = "aurora";

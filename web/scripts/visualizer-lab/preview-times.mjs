@@ -3,4 +3,6 @@ export const PREVIEW_AT = {
   aurora: 45,
   // Two lines, one of them half sung.
   karaoke: 5,
+  resonance: 50,
+  spectrogram: 50,
 };

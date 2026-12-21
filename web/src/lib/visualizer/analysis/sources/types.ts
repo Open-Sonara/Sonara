@@ -14,6 +14,8 @@ export interface Clock {
    * analysis would show silence, which isn't what is heard. Default true.
    */
   audible?(): boolean;
+  /** Where the sound is when it isn't here; anything but null counts as not audible. For the sentence people see. */
+  elsewhere?(): "embed" | "device" | null;
 }
 
 /** What a consumer reads. Nothing set means it doesn't react to sound at all, and no analysis runs for it. */
@@ -30,6 +32,8 @@ export interface AnalysisNeeds {
   fftSize?: number;
   /** Analyses per second. */
   rate?: number;
+  /** How calmly values fall: 1 = normal, 2 = twice as long. In time, so it looks the same at every frame rate. */
+  smoothing?: number;
 }
 
 export interface ResolvedNeeds {
@@ -37,14 +41,19 @@ export interface ResolvedNeeds {
   stereo: boolean;
   tempo: boolean;
   rate: number;
+  smoothing: number;
 }
 
 export type SourceId = "live" | "remote" | "stored" | "demo";
+
+/** Why there's no live analysis. The same words travel to displays (`reason` of a player's state). */
+export type WhyCode = "embed" | "device" | "elsewhere" | "ios" | "no_web_audio" | "not_started" | "silent" | "failed" | "other";
 
 export interface SourceState {
   ready: boolean;
   /** Why it isn't, for people. */
   reason: string | null;
+  code?: WhyCode;
 }
 
 interface SourceBase {

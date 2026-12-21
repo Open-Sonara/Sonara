@@ -111,6 +111,21 @@ Layers that show text and covers build on `layers/shared/`:
 | `plane.ts` | A flat thing in space seen by a camera in front of the picture (lyrics "in space") |
 
 `ctx.wall` is real time, also while the picture stands still (text that comes and goes); `ctx.dt` stops. A stage at rest looks every 400 ms whether the position moved (a seek while paused) or a layer's `outdated()` says it shows something that isn't true any more (a clock), and draws once.
+### Bars, lines and meters
+
+`layers/shared/` is the kit of the spectrum and waveform layers, for any layer that draws bars or lines: `shapes.ts` describes them as lists of numbers (`Boxes`, `Path`, `Ground`), `shapes-gl.ts` and `shapes-2d.ts` draw the same lists, so both backends look alike. `afterglow.ts` keeps a fading picture (`Afterglow` with a float target, `Afterglow2d` on a canvas, where eight bits leave a faint veil at long afterglows). `layers/spectrogram/history.ts` keeps the last seconds of a spectrum as a texture of columns, written one column at a time with `GlScope.patch`. `shapes-2d.ts` hands the canvas whole quarter pixels (a number that isn't whole becomes an object on its way into the canvas, in every call) and draws the glow of a long line with at most 240 points; where the quality has no effects (Minimal), 2D layers leave out glow and reflections, which cost most on a processor.
+
+Frequency ranges: a mapping with the source `band` reads its own range in Hz. `scene/ranges.ts` gives editors a layer's ranges (`rangesOf`: a spectrum's whole range and its colored ranges, or the usual ones) and makes a connection from one of them to a number (`connect`).
+
+Meters (`layers/meters/`) keep to their standards: a VU needle reaches 99 % of a step in 300 ms and overshoots by 1–1.5 %, the peak meter falls by so many dB a second, 0 dBFS is a full-scale sine. Numbers are only written where they are true: with "Set to the level of the song" the VU scale has none. Without the waveform (stored or remote analysis) left and right are worked out from level, balance and width.
+
+## Where the analysis comes from
+
+The hub tries `live`, then `remote`, then `stored`; `demo` only when forced. A source that gives nothing (a video plays elsewhere, iOS without Web Audio, a context that never started, or all zeros for two seconds while music plays) gives way to the next, and `hub.why()` (`analysis/why.ts`) says why in a sentence with a code. Smoothing is by time, not by frames: the same at 24 and 144 frames a second, and `analysisOf(quality)` gives each profile its FFT size, rate and smoothing.
+
+## The lightweight picture
+
+`render/lite.ts` has no canvas: the cover, the title and 24 bars that change only their CSS transform, over a gradient of the preset's colors that turns slowly. With the backend "auto" it is chosen for Battery saver and where neither WebGL 2 nor WebGL works on a graphics card (`liteReason`); `stage.status.lite` then says why. A backend the person chose is always tried first.
 
 ## Add a preset
 
@@ -162,8 +177,12 @@ node scripts/visualizer-lab/lab.mjs shot --preset aurora --at 5,9,30 --size 360x
 node scripts/visualizer-lab/lab.mjs sheet --cover light --palette artwork
 node scripts/visualizer-lab/lab.mjs bench --backend webgl2,canvas2d --quality balanced --where
 node scripts/visualizer-lab/lab.mjs shot --file x.json --signal silence --set layers.a.params.size=0.9
+node scripts/visualizer-lab/lab.mjs sheet --preset spectrum --signal nothing --stored
 ```
 
+`--signal` takes the made-up song (default), `silence`, `nothing` (no analysis at all), `sweep`, `clicks`, the pieces of `analysis/testing.ts` (`floor`, `waltz`, `ambient` …) or an audio file; `--stored` turns it into the server's analysis of a file, without waveform and stereo.
+
 Pictures go to `visualizer-lab-out/` (not in git). `--software` draws on the processor, as a computer without a graphics card does. `--lyrics words|lines|plain|rtl|cjk|gaps|estimated|none` chooses the sample song's words, `--video` gives it a made-up video, `--change 8 --next dark` starts the next song at second 8 with a dark cover.
+
 
 Tests use strict stand-ins for the contexts (`render/testing.ts`): a NaN, a texture read while it's drawn into, or an object that is not freed fails them. `new StageBench()` is a stage on a clock the test moves.

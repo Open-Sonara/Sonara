@@ -663,7 +663,7 @@
     {
       "type": "spectrum",
       "label": "Spectrum",
-      "help": "One bar per range of frequencies",
+      "help": "How loud each range of frequencies is: bars, blocks, a line or an area",
       "group": "spectrum",
       "backends": [
         "webgl2",
@@ -676,13 +676,60 @@
       "coverage": 0.4,
       "params": [
         {
+          "key": "style",
+          "label": "Drawn as",
+          "type": "choice",
+          "default": "bars",
+          "choices": [
+            {
+              "value": "bars",
+              "label": "Bars"
+            },
+            {
+              "value": "blocks",
+              "label": "Blocks"
+            },
+            {
+              "value": "line",
+              "label": "Line"
+            },
+            {
+              "value": "area",
+              "label": "Area"
+            }
+          ],
+          "group": "Shape"
+        },
+        {
+          "key": "layout",
+          "label": "Layout",
+          "type": "choice",
+          "default": "vertical",
+          "choices": [
+            {
+              "value": "vertical",
+              "label": "Upright"
+            },
+            {
+              "value": "horizontal",
+              "label": "Sideways"
+            },
+            {
+              "value": "circle",
+              "label": "In a circle"
+            }
+          ],
+          "group": "Shape"
+        },
+        {
           "key": "bars",
           "label": "Bars",
           "type": "integer",
           "default": 64,
           "min": 8,
           "max": 256,
-          "step": 1
+          "step": 1,
+          "group": "Shape"
         },
         {
           "key": "gap",
@@ -693,7 +740,8 @@
           "max": 0.9,
           "step": 0.01,
           "animatable": true,
-          "flash": 0.1
+          "flash": 0.1,
+          "group": "Shape"
         },
         {
           "key": "rounding",
@@ -703,7 +751,8 @@
           "min": 0,
           "max": 1,
           "step": 0.01,
-          "animatable": true
+          "animatable": true,
+          "group": "Shape"
         },
         {
           "key": "height",
@@ -714,7 +763,8 @@
           "max": 1,
           "step": 0.01,
           "animatable": true,
-          "flash": 0.4
+          "flash": 0.4,
+          "group": "Shape"
         },
         {
           "key": "base",
@@ -729,8 +779,150 @@
             {
               "value": "center",
               "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "At the top"
             }
-          ]
+          ],
+          "group": "Shape"
+        },
+        {
+          "key": "blocks",
+          "label": "Blocks",
+          "type": "integer",
+          "default": 24,
+          "min": 4,
+          "max": 64,
+          "step": 1,
+          "group": "Shape",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "blocks"
+            ]
+          },
+          "help": "In a bar at full height"
+        },
+        {
+          "key": "unlit",
+          "label": "Unlit blocks",
+          "type": "number",
+          "default": 0.08,
+          "min": 0,
+          "max": 0.5,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "blocks"
+            ]
+          }
+        },
+        {
+          "key": "thickness",
+          "label": "Line width",
+          "type": "number",
+          "default": 5,
+          "min": 0,
+          "max": 40,
+          "step": 0.5,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "line",
+              "area"
+            ]
+          },
+          "help": "In thousandths of the picture’s height"
+        },
+        {
+          "key": "fill",
+          "label": "Surface under the line",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "line",
+              "area"
+            ]
+          },
+          "flash": 0.2
+        },
+        {
+          "key": "glow",
+          "label": "Glow of the line",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "line",
+              "area"
+            ]
+          },
+          "flash": 0.1
+        },
+        {
+          "key": "mirror",
+          "label": "Mirrored",
+          "type": "choice",
+          "default": "none",
+          "choices": [
+            {
+              "value": "none",
+              "label": "No"
+            },
+            {
+              "value": "middle",
+              "label": "Low notes in the middle"
+            },
+            {
+              "value": "edges",
+              "label": "Low notes at the edges"
+            }
+          ],
+          "group": "Shape"
+        },
+        {
+          "key": "stereo",
+          "label": "Left and right",
+          "type": "choice",
+          "default": "mix",
+          "choices": [
+            {
+              "value": "mix",
+              "label": "Together"
+            },
+            {
+              "value": "side",
+              "label": "Side by side"
+            },
+            {
+              "value": "mirror",
+              "label": "Mirrored"
+            },
+            {
+              "value": "opposite",
+              "label": "Back to back"
+            }
+          ],
+          "group": "Shape"
         },
         {
           "key": "colors",
@@ -749,7 +941,8 @@
               "at": 1,
               "color": "palette:2"
             }
-          ]
+          ],
+          "group": "Colors"
         },
         {
           "key": "color_by",
@@ -759,13 +952,168 @@
           "choices": [
             {
               "value": "bar",
-              "label": "From left to right"
+              "label": "From low to high notes"
             },
             {
               "value": "level",
               "label": "With the level"
+            },
+            {
+              "value": "height",
+              "label": "Along the height"
             }
-          ]
+          ],
+          "group": "Colors"
+        },
+        {
+          "key": "fade",
+          "label": "Fades towards the foot",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Colors"
+        },
+        {
+          "key": "reflection",
+          "label": "Reflection",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Colors",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "vertical"
+            ]
+          }
+        },
+        {
+          "key": "peaks",
+          "label": "Peaks stay for a moment",
+          "type": "boolean",
+          "default": false,
+          "group": "Peaks"
+        },
+        {
+          "key": "peak_color",
+          "label": "Color of the peaks",
+          "type": "color",
+          "default": "palette:text",
+          "group": "Peaks",
+          "show_if": {
+            "key": "peaks",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "peak_hold",
+          "label": "They stay",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Peaks",
+          "show_if": {
+            "key": "peaks",
+            "values": [
+              true
+            ]
+          },
+          "unit": "s"
+        },
+        {
+          "key": "peak_fall",
+          "label": "They fall in",
+          "type": "number",
+          "default": 1.4,
+          "min": 0.1,
+          "max": 6,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Peaks",
+          "show_if": {
+            "key": "peaks",
+            "values": [
+              true
+            ]
+          },
+          "unit": "s"
+        },
+        {
+          "key": "trails",
+          "label": "Trails",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Peaks",
+          "help": "A faint copy that falls more slowly"
+        },
+        {
+          "key": "radius",
+          "label": "Size of the circle",
+          "type": "number",
+          "default": 0.4,
+          "min": 0.05,
+          "max": 0.95,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Circle",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "circle"
+            ]
+          },
+          "flash": 0.1
+        },
+        {
+          "key": "arc",
+          "label": "Part of the circle",
+          "type": "number",
+          "default": 360,
+          "min": 30,
+          "max": 360,
+          "step": 5,
+          "animatable": true,
+          "group": "Circle",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "circle"
+            ]
+          },
+          "unit": "°"
+        },
+        {
+          "key": "spin",
+          "label": "Turns",
+          "type": "number",
+          "default": 0,
+          "min": -20,
+          "max": 20,
+          "step": 0.5,
+          "animatable": true,
+          "group": "Circle",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "circle"
+            ]
+          },
+          "unit": "/min"
         },
         {
           "key": "range",
@@ -775,6 +1123,68 @@
             "from": 30,
             "to": 16000
           },
+          "group": "Reaction",
+          "advanced": true
+        },
+        {
+          "key": "scale",
+          "label": "Spread",
+          "type": "choice",
+          "default": "log",
+          "choices": [
+            {
+              "value": "log",
+              "label": "By octave"
+            },
+            {
+              "value": "bark",
+              "label": "As the ear divides them"
+            },
+            {
+              "value": "linear",
+              "label": "By Hz"
+            }
+          ],
+          "group": "Reaction",
+          "advanced": true
+        },
+        {
+          "key": "sensitivity",
+          "label": "Sensitivity",
+          "type": "number",
+          "default": 0,
+          "min": -24,
+          "max": 24,
+          "step": 1,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "dB",
+          "flash": 0.3
+        },
+        {
+          "key": "tilt",
+          "label": "More of the high notes",
+          "type": "number",
+          "default": 3,
+          "min": 0,
+          "max": 9,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "dB/oct"
+        },
+        {
+          "key": "floor",
+          "label": "Hides quiet sounds",
+          "type": "number",
+          "default": 0.25,
+          "min": 0,
+          "max": 0.8,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Reaction",
           "advanced": true
         },
         {
@@ -786,8 +1196,1114 @@
           "max": 3,
           "step": 0.1,
           "animatable": false,
-          "unit": "s",
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "s"
+        },
+        {
+          "key": "smoothing",
+          "label": "Smoothing",
+          "type": "number",
+          "default": 0.02,
+          "min": 0,
+          "max": 0.5,
+          "step": 0.01,
+          "animatable": false,
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "s"
+        },
+        {
+          "key": "blend",
+          "label": "Flows into its neighbors",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Reaction",
           "advanced": true
+        },
+        {
+          "key": "ranges",
+          "label": "Colors and strength per range",
+          "type": "boolean",
+          "default": false,
+          "group": "Frequency ranges",
+          "advanced": true
+        },
+        {
+          "key": "r1",
+          "label": "Range 1",
+          "type": "band",
+          "default": {
+            "from": 30,
+            "to": 150
+          },
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r1_color",
+          "label": "Its color",
+          "type": "color",
+          "default": "palette:0",
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r1_gain",
+          "label": "Its strength",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          },
+          "unit": "×"
+        },
+        {
+          "key": "r2",
+          "label": "Range 2",
+          "type": "band",
+          "default": {
+            "from": 150,
+            "to": 700
+          },
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r2_color",
+          "label": "Its color",
+          "type": "color",
+          "default": "palette:1",
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r2_gain",
+          "label": "Its strength",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          },
+          "unit": "×"
+        },
+        {
+          "key": "r3",
+          "label": "Range 3",
+          "type": "band",
+          "default": {
+            "from": 700,
+            "to": 4000
+          },
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r3_color",
+          "label": "Its color",
+          "type": "color",
+          "default": "palette:2",
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r3_gain",
+          "label": "Its strength",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          },
+          "unit": "×"
+        },
+        {
+          "key": "r4",
+          "label": "Range 4",
+          "type": "band",
+          "default": {
+            "from": 4000,
+            "to": 16000
+          },
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r4_color",
+          "label": "Its color",
+          "type": "color",
+          "default": "palette:3",
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          }
+        },
+        {
+          "key": "r4_gain",
+          "label": "Its strength",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Frequency ranges",
+          "advanced": true,
+          "show_if": {
+            "key": "ranges",
+            "values": [
+              true
+            ]
+          },
+          "unit": "×"
+        }
+      ]
+    },
+    {
+      "type": "waveform",
+      "label": "Waveform",
+      "help": "The shape of the sound itself, as on an oscilloscope",
+      "group": "waveform",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 10,
+      "coverage": 0.3,
+      "params": [
+        {
+          "key": "layout",
+          "label": "Layout",
+          "type": "choice",
+          "default": "line",
+          "choices": [
+            {
+              "value": "line",
+              "label": "Across"
+            },
+            {
+              "value": "circle",
+              "label": "In a circle"
+            },
+            {
+              "value": "xy",
+              "label": "Left against right (X/Y)"
+            }
+          ],
+          "group": "Shape"
+        },
+        {
+          "key": "style",
+          "label": "Drawn as",
+          "type": "choice",
+          "default": "line",
+          "choices": [
+            {
+              "value": "line",
+              "label": "Line"
+            },
+            {
+              "value": "filled",
+              "label": "Filled"
+            },
+            {
+              "value": "mirrored",
+              "label": "Mirrored"
+            },
+            {
+              "value": "dots",
+              "label": "Dots"
+            }
+          ],
+          "group": "Shape",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "line",
+              "circle"
+            ]
+          }
+        },
+        {
+          "key": "stereo",
+          "label": "Left and right",
+          "type": "choice",
+          "default": "mix",
+          "choices": [
+            {
+              "value": "mix",
+              "label": "Together"
+            },
+            {
+              "value": "lanes",
+              "label": "One above the other"
+            },
+            {
+              "value": "overlay",
+              "label": "On top of each other"
+            }
+          ],
+          "group": "Shape",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "line",
+              "circle"
+            ]
+          }
+        },
+        {
+          "key": "height",
+          "label": "Height",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15,
+          "group": "Shape"
+        },
+        {
+          "key": "thickness",
+          "label": "Line width",
+          "type": "number",
+          "default": 4,
+          "min": 0.5,
+          "max": 40,
+          "step": 0.5,
+          "animatable": true,
+          "group": "Shape",
+          "help": "In thousandths of the picture’s height"
+        },
+        {
+          "key": "dots",
+          "label": "Dots",
+          "type": "integer",
+          "default": 96,
+          "min": 16,
+          "max": 256,
+          "step": 1,
+          "group": "Shape",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "dots"
+            ]
+          }
+        },
+        {
+          "key": "upright",
+          "label": "Mono stands upright",
+          "type": "boolean",
+          "default": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "xy"
+            ]
+          }
+        },
+        {
+          "key": "grid",
+          "label": "Grid",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "line",
+              "xy"
+            ]
+          },
+          "help": "Divisions as on the glass of an oscilloscope"
+        },
+        {
+          "key": "glow",
+          "label": "Glow",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1,
+          "group": "Light"
+        },
+        {
+          "key": "beam",
+          "label": "Like an electron beam",
+          "type": "boolean",
+          "default": false,
+          "group": "Light",
+          "help": "Brighter where the line moves slowly"
+        },
+        {
+          "key": "afterglow",
+          "label": "Afterglow",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Light"
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ],
+          "group": "Light"
+        },
+        {
+          "key": "color_by",
+          "label": "Colors run",
+          "type": "choice",
+          "default": "along",
+          "choices": [
+            {
+              "value": "along",
+              "label": "Along the line"
+            },
+            {
+              "value": "height",
+              "label": "With the height"
+            }
+          ],
+          "group": "Light"
+        },
+        {
+          "key": "radius",
+          "label": "Size of the circle",
+          "type": "number",
+          "default": 0.5,
+          "min": 0.05,
+          "max": 0.95,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Circle",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "circle"
+            ]
+          },
+          "flash": 0.05
+        },
+        {
+          "key": "spin",
+          "label": "Turns",
+          "type": "number",
+          "default": 0,
+          "min": -20,
+          "max": 20,
+          "step": 0.5,
+          "animatable": true,
+          "group": "Circle",
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "circle"
+            ]
+          },
+          "unit": "/min"
+        },
+        {
+          "key": "span",
+          "label": "Shows",
+          "type": "number",
+          "default": 22,
+          "min": 4,
+          "max": 42,
+          "step": 1,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "ms"
+        },
+        {
+          "key": "trigger",
+          "label": "Stands still",
+          "type": "boolean",
+          "default": true,
+          "group": "Reaction",
+          "advanced": true,
+          "help": "Starts each picture where the wave rises"
+        },
+        {
+          "key": "auto",
+          "label": "Quiet songs as large as loud ones",
+          "type": "boolean",
+          "default": true,
+          "group": "Reaction",
+          "advanced": true
+        },
+        {
+          "key": "smooth",
+          "label": "Smooths the line",
+          "type": "number",
+          "default": 0.1,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true
+        }
+      ]
+    },
+    {
+      "type": "spectrogram",
+      "label": "Spectrogram",
+      "help": "All frequencies over the last seconds: every sound leaves its trace",
+      "group": "spectrum",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 10,
+      "coverage": 0.8,
+      "params": [
+        {
+          "key": "layout",
+          "label": "Layout",
+          "type": "choice",
+          "default": "left",
+          "choices": [
+            {
+              "value": "left",
+              "label": "Flows to the left"
+            },
+            {
+              "value": "down",
+              "label": "Falls down"
+            },
+            {
+              "value": "ring",
+              "label": "Turns like a record"
+            },
+            {
+              "value": "tunnel",
+              "label": "Flows out of the center"
+            }
+          ]
+        },
+        {
+          "key": "seconds",
+          "label": "Shows the last",
+          "type": "number",
+          "default": 10,
+          "min": 2,
+          "max": 60,
+          "step": 1,
+          "animatable": false,
+          "unit": "s"
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:bg"
+            },
+            {
+              "at": 0.333333,
+              "color": "palette:1"
+            },
+            {
+              "at": 0.666667,
+              "color": "palette:0"
+            },
+            {
+              "at": 1,
+              "color": "palette:text"
+            }
+          ],
+          "help": "From quiet to loud"
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "type": "number",
+          "default": 1.3,
+          "min": 0.3,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "flash": 0.2
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.6
+        },
+        {
+          "key": "clear",
+          "label": "See-through where it’s quiet",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "radius",
+          "label": "Size of the hole",
+          "type": "number",
+          "default": 0.22,
+          "min": 0.02,
+          "max": 0.8,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "ring",
+              "tunnel"
+            ]
+          }
+        },
+        {
+          "key": "labels",
+          "label": "Frequencies on the edge",
+          "type": "boolean",
+          "default": false,
+          "show_if": {
+            "key": "layout",
+            "values": [
+              "left",
+              "down"
+            ]
+          }
+        },
+        {
+          "key": "range",
+          "label": "Frequencies",
+          "type": "band",
+          "default": {
+            "from": 40,
+            "to": 14000
+          },
+          "group": "Reaction",
+          "advanced": true
+        },
+        {
+          "key": "scale",
+          "label": "Spread",
+          "type": "choice",
+          "default": "log",
+          "choices": [
+            {
+              "value": "log",
+              "label": "By octave"
+            },
+            {
+              "value": "bark",
+              "label": "As the ear divides them"
+            },
+            {
+              "value": "linear",
+              "label": "By Hz"
+            }
+          ],
+          "group": "Reaction",
+          "advanced": true
+        },
+        {
+          "key": "rows",
+          "label": "Steps of frequency",
+          "type": "integer",
+          "default": 256,
+          "min": 32,
+          "max": 512,
+          "step": 1,
+          "group": "Reaction",
+          "advanced": true,
+          "animatable": false
+        },
+        {
+          "key": "sensitivity",
+          "label": "Sensitivity",
+          "type": "number",
+          "default": 0,
+          "min": -24,
+          "max": 24,
+          "step": 1,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "dB"
+        },
+        {
+          "key": "tilt",
+          "label": "More of the high notes",
+          "type": "number",
+          "default": 3,
+          "min": 0,
+          "max": 9,
+          "step": 0.1,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true,
+          "unit": "dB/oct"
+        },
+        {
+          "key": "floor",
+          "label": "Hides quiet sounds",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 0.8,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Reaction",
+          "advanced": true
+        }
+      ]
+    },
+    {
+      "type": "meters",
+      "label": "Meters",
+      "help": "Level meters like in a studio, with their real speed and scale",
+      "group": "spectrum",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 8,
+      "coverage": 0.5,
+      "params": [
+        {
+          "key": "kind",
+          "label": "Shows",
+          "type": "choice",
+          "default": "needle",
+          "choices": [
+            {
+              "value": "needle",
+              "label": "Volume with a needle (VU)"
+            },
+            {
+              "value": "bar",
+              "label": "Volume as a bar (VU)"
+            },
+            {
+              "value": "peaks",
+              "label": "Peaks (PPM)"
+            },
+            {
+              "value": "loudness",
+              "label": "Loudness (LUFS)"
+            },
+            {
+              "value": "correlation",
+              "label": "How alike left and right are"
+            },
+            {
+              "value": "balance",
+              "label": "Which side is louder"
+            }
+          ],
+          "group": "Shape"
+        },
+        {
+          "key": "channels",
+          "label": "Left and right",
+          "type": "choice",
+          "default": "both",
+          "choices": [
+            {
+              "value": "both",
+              "label": "Each its own"
+            },
+            {
+              "value": "mix",
+              "label": "Together"
+            }
+          ],
+          "group": "Shape",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle",
+              "bar",
+              "peaks"
+            ]
+          }
+        },
+        {
+          "key": "upright",
+          "label": "Stands upright",
+          "type": "boolean",
+          "default": false,
+          "group": "Shape",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "bar",
+              "peaks",
+              "loudness",
+              "correlation",
+              "balance"
+            ]
+          }
+        },
+        {
+          "key": "thickness",
+          "label": "Thickness",
+          "type": "number",
+          "default": 0.09,
+          "min": 0.01,
+          "max": 0.4,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "bar",
+              "peaks",
+              "loudness",
+              "correlation",
+              "balance"
+            ]
+          }
+        },
+        {
+          "key": "blocks",
+          "label": "Blocks",
+          "type": "integer",
+          "default": 48,
+          "min": 0,
+          "max": 120,
+          "step": 1,
+          "group": "Shape",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "bar",
+              "peaks",
+              "loudness",
+              "correlation",
+              "balance"
+            ]
+          },
+          "help": "0: one piece"
+        },
+        {
+          "key": "unlit",
+          "label": "Unlit part",
+          "type": "number",
+          "default": 0.1,
+          "min": 0,
+          "max": 0.5,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Shape",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "bar",
+              "peaks",
+              "loudness",
+              "correlation",
+              "balance"
+            ]
+          },
+          "flash": 0.1
+        },
+        {
+          "key": "labels",
+          "label": "Scale and numbers",
+          "type": "boolean",
+          "default": true,
+          "group": "Shape"
+        },
+        {
+          "key": "colors",
+          "label": "Colors",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ],
+          "group": "Colors",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "bar",
+              "peaks",
+              "loudness",
+              "correlation",
+              "balance"
+            ]
+          }
+        },
+        {
+          "key": "zone",
+          "label": "Color of the loud end",
+          "type": "color",
+          "default": "#d8402c",
+          "group": "Colors"
+        },
+        {
+          "key": "face",
+          "label": "Face",
+          "type": "color",
+          "default": "#f1dfae",
+          "group": "Instrument",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle"
+            ]
+          }
+        },
+        {
+          "key": "ink",
+          "label": "Writing",
+          "type": "color",
+          "default": "#2b2016",
+          "group": "Instrument",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle"
+            ]
+          },
+          "help": "Darkened or lightened when it can’t be read on the face"
+        },
+        {
+          "key": "needle",
+          "label": "Needle",
+          "type": "color",
+          "default": "#1d1512",
+          "group": "Instrument",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle"
+            ]
+          }
+        },
+        {
+          "key": "frame",
+          "label": "Frame",
+          "type": "color",
+          "default": "#17181c",
+          "group": "Instrument",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle"
+            ]
+          }
+        },
+        {
+          "key": "lamp",
+          "label": "Light behind the face",
+          "type": "number",
+          "default": 0.8,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "group": "Instrument",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle"
+            ]
+          },
+          "flash": 0.35
+        },
+        {
+          "key": "auto",
+          "label": "Set to the level of the song",
+          "type": "boolean",
+          "default": false,
+          "group": "Reaction",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle",
+              "bar"
+            ]
+          },
+          "help": "Quiet songs move it as far as loud ones. The scale then has no numbers: they would be wrong."
+        },
+        {
+          "key": "reference",
+          "label": "0 VU is at",
+          "type": "number",
+          "default": -12,
+          "min": -30,
+          "max": 0,
+          "step": 1,
+          "animatable": false,
+          "group": "Reaction",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "needle",
+              "bar"
+            ]
+          },
+          "unit": "dBFS"
+        },
+        {
+          "key": "hold",
+          "label": "Peaks stay",
+          "type": "number",
+          "default": 1.2,
+          "min": 0,
+          "max": 5,
+          "step": 0.1,
+          "animatable": false,
+          "group": "Reaction",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "bar",
+              "peaks"
+            ]
+          },
+          "unit": "s"
+        },
+        {
+          "key": "fall",
+          "label": "Falls by",
+          "type": "number",
+          "default": 12,
+          "min": 4,
+          "max": 60,
+          "step": 1,
+          "animatable": false,
+          "group": "Reaction",
+          "show_if": {
+            "key": "kind",
+            "values": [
+              "peaks"
+            ]
+          },
+          "unit": "dB/s"
         }
       ]
     },
@@ -4130,7 +5646,7 @@
     {
       "id": "spectrum",
       "name": "Spectrum",
-      "description": "One bar for each range of frequencies, low notes on the left, high ones on the right, over a soft glow.",
+      "description": "One bar for each range of frequencies, low notes on the left, high ones on the right, mirrored in a dark floor. Peaks stay for a moment before they fall.",
       "category": "spectrum",
       "tags": [
         "bars",
@@ -4221,6 +5737,91 @@
         "video",
         "cover",
         "dark"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "resonance",
+      "name": "Resonance",
+      "description": "The sound as a ring that rings: the wave runs around a circle, the frequencies stand around it, and every note that is held draws a ring of its own.",
+      "category": "circular",
+      "tags": [
+        "circle",
+        "rings",
+        "calm"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "oscilloscope",
+      "name": "Oscilloscope",
+      "description": "The wave of the sound on the glass of an oscilloscope. It stands still where it repeats; left against right draws the figures of the stereo picture.",
+      "category": "oscilloscope",
+      "tags": [
+        "wave",
+        "lab",
+        "lines"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "spectrogram",
+      "name": "Spectrogram",
+      "description": "Every frequency over the last seconds, low notes at the bottom: drums leave upright lines, voices and instruments leave their harmonics as stripes.",
+      "category": "spectrogram",
+      "tags": [
+        "analysis",
+        "history",
+        "heat"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "vu-meters",
+      "name": "VU Meters",
+      "description": "Two lit needle meters, left and right, that move as slowly as real ones, with peak meters beneath them.",
+      "category": "meters",
+      "tags": [
+        "meters",
+        "studio",
+        "calm"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "retro-crt",
+      "name": "Retro CRT",
+      "description": "A green wave on an old measuring screen, with the light it leaves behind and a row of level lamps below.",
+      "category": "retro",
+      "tags": [
+        "retro",
+        "green",
+        "wave"
       ],
       "flashing": "none",
       "motion": "medium",
