@@ -78,7 +78,8 @@ export const isWritable = (node: Node): boolean =>
 
 export const seq = (list: Node[]): Node => (list.length === 1 ? list[0] : { k: "seq", list });
 
-const children = (node: Node): Node[] => {
+/** What a node is made of. */
+export const children = (node: Node): Node[] => {
   switch (node.k) {
     case "num":
     case "var":

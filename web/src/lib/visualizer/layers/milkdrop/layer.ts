@@ -196,7 +196,7 @@ class Milkdrop implements LayerInstance {
   ) {
     const scope = (this.scope = env.gl!);
     const size = this.innerSize(env.size.width, env.size.height);
-    this.scene = new MilkScene(preset, { seed: env.seed, size, mesh: meshOf(env.quality.detail3d), onError });
+    this.scene = new MilkScene(preset, { seed: env.seed, size, mesh: meshOf(env.quality.detail3d), smooth: env.quality.detail3d >= 0.4, onError });
     this.wantsSpectrum = this.scene.readsSpectrum;
     this.samplers = new Samplers(scope);
     this.main = scope.pingPong({ ...size, format: "rgb10a2" });

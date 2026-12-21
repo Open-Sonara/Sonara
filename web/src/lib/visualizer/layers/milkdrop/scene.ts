@@ -42,6 +42,8 @@ export interface SceneOptions {
   size: SceneSize;
   /** Fields of the mesh in both directions. */
   mesh: { x: number; y: number };
+  /** Waves get a point between each two, so corners are round (twice the lines to draw). Default: yes. */
+  smooth?: boolean;
   onError?(part: string, message: string): void;
 }
 
@@ -111,8 +113,16 @@ const unit = (x: number): number => (x > 0 ? (x < 1 ? x : 1) : 0);
 /**
  * Where a point of the picture comes from in the last one, in texture coordinates (y down). `x`, `y` in −1…1 (y up),
  * `m` the ten numbers of `MOTION` from `at` on. The vertex shader (WARP in shaders.ts) does the same for the mesh.
+ * `io`: x, y in, u, v out; `frame`: warp time, warp scale, aspect x, aspect y. (Arrays, since numbers given one by one
+ * would be wrapped into objects for each point.)
  */
-export function warpedPoint(x: number, y: number, m: ArrayLike<number>, at: number, time: number, scale: number, aspectX: number, aspectY: number, out: { u: number; v: number }): void {
+export function warpedPoint(io: Float64Array, m: ArrayLike<number>, at: number, frame: Float64Array): void {
+  const x = io[0];
+  const y = io[1];
+  const time = frame[0];
+  const scale = frame[1];
+  const aspectX = frame[2];
+  const aspectY = frame[3];
   const zoom = Math.max(1e-4, m[at]);
   const zoomexp = Math.max(1e-4, m[at + 1]);
   const warp = m[at + 3];
@@ -142,8 +152,8 @@ export function warpedPoint(x: number, y: number, m: ArrayLike<number>, at: numb
   const s = Math.sin(m[at + 2]);
   u = du * c - dv * s + cx - m[at + 6];
   v = du * s + dv * c + cy - m[at + 7];
-  out.u = (u - 0.5) / aspectX + 0.5;
-  out.v = (v - 0.5) / aspectY + 0.5;
+  io[0] = (u - 0.5) / aspectX + 0.5;
+  io[1] = (v - 0.5) / aspectY + 0.5;
 }
 
 export class MilkScene {
@@ -187,13 +197,22 @@ export class MilkScene {
   private readonly fineColors = new Float32Array(MOST_POINTS * 8);
   private readonly left = new Float32Array(WAVE);
   private readonly right = new Float32Array(WAVE);
-  private readonly point = { u: 0, v: 0 };
+  /** Shapes' texture coordinates, two colors for their fill, ends of motion vectors, a point for `warpedPoint`. */
+  private readonly us = new Float32Array(MOST_POINTS);
+  private readonly vs = new Float32Array(MOST_POINTS);
+  private readonly tint = new Float32Array(8);
+  private readonly endX = new Float32Array(2 * 64 * 48);
+  private readonly endY = new Float32Array(2 * 64 * 48);
+  private readonly io = new Float64Array(2);
+  private readonly warpFrame = new Float64Array(4);
   private started = false;
+  private readonly smooth: boolean;
 
   constructor(preset: MilkPreset, options: SceneOptions) {
     this.preset = preset;
     this.size = options.size;
     this.mesh = { ...options.mesh };
+    this.smooth = options.smooth ?? true;
     this.machine = new Machine(options.seed);
     this.wraps = preset.format === "milk";
     const block = (pool: Pool, code: Code, part: string): Block | null => {
@@ -348,6 +367,8 @@ export class MilkScene {
 
     this.bend();
     this.geometry.reset();
+    const one = this.lineWidth();
+    this.geometry.pens(one, one * 2, this.size.width, this.size.height);
     this.vectors();
     this.onLast = this.geometry.split();
     for (const shape of this.shapes) this.shape(shape);
@@ -397,17 +418,16 @@ export class MilkScene {
     }
   }
 
-  /** Where the mesh takes a point from (that of the nearest vertex). x, y in −1…1. */
-  private flow(x: number, y: number): { u: number; v: number } {
-    const { motion, mesh, preset, point } = this;
+  /** Where the mesh takes the point in `io` from (that of the nearest vertex): x, y in −1…1 → u, v. */
+  private flow(io: Float64Array): void {
+    const { motion, mesh } = this;
     let at = 0;
     if (!this.even) {
-      const i = Math.max(0, Math.min(mesh.x, Math.round((x * 0.5 + 0.5) * mesh.x)));
-      const j = Math.max(0, Math.min(mesh.y, Math.round((0.5 - y * 0.5) * mesh.y)));
+      const i = Math.max(0, Math.min(mesh.x, Math.round((io[0] * 0.5 + 0.5) * mesh.x)));
+      const j = Math.max(0, Math.min(mesh.y, Math.round((0.5 - io[1] * 0.5) * mesh.y)));
       at = (j * (mesh.x + 1) + i) * MOTION_COUNT;
     }
-    warpedPoint(x, y, motion, at, this.time * preset.values.warp_speed, preset.values.warp_scale, this.aspectX, this.aspectY, point);
-    return point;
+    warpedPoint(io, motion, at, this.warpFrame);
   }
 
   /** Short lines that show where things move. */
@@ -416,42 +436,49 @@ export class MilkScene {
     const wide = this.value("mv_x");
     const high = this.value("mv_y");
     if (!(a > 0.001) || wide < 1 || high < 1) return;
-    const { geometry, xs, ys, size } = this;
+    const { geometry, size, endX, endY, io, warpFrame, preset } = this;
     const nx = Math.min(64, Math.floor(wide));
     const ny = Math.min(48, Math.floor(high));
     const shiftX = this.value("mv_dx");
     const shiftY = this.value("mv_dy");
     const length = this.value("mv_l");
+    warpFrame[0] = this.time * preset.values.warp_speed;
+    warpFrame[1] = preset.values.warp_scale;
+    warpFrame[2] = this.aspectX;
+    warpFrame[3] = this.aspectY;
     geometry.start(false);
     geometry.color(unit(this.value("mv_r")), unit(this.value("mv_g")), unit(this.value("mv_b")), unit(a));
-    const thin = this.lineWidth(false);
+    geometry.thick(false);
+    let n = 0;
     for (let j = 0; j < ny; j += 1)
       for (let i = 0; i < nx; i += 1) {
         const x = ((i + 0.25) / (nx + wide - Math.floor(wide) - 0.5) - shiftX) * 2 - 1;
         const y = 1 - ((j + 0.25) / (ny + high - Math.floor(high) - 0.5) + shiftY) * 2;
         if (!(x > -1 && x < 1 && y > -1 && y < 1)) continue;
-        const from = this.flow(x, y);
-        let dx = (from.u * 2 - 1 - x) * length;
-        const dy = (1 - from.v * 2 - y) * length;
+        io[0] = x;
+        io[1] = y;
+        this.flow(io);
+        let dx = (io[0] * 2 - 1 - x) * length;
+        const dy = (1 - io[1] * 2 - y) * length;
         // Where nothing moves, a dot.
         if (Math.abs(dx) * size.width + Math.abs(dy) * size.height < 2) dx = 2 / size.width;
-        xs[0] = x;
-        ys[0] = y;
-        xs[1] = x + dx;
-        ys[1] = y + dy;
-        geometry.line(xs, ys, 2, false, thin, size.width, size.height);
+        endX[n] = x;
+        endY[n] = y;
+        endX[n + 1] = x + dx;
+        endY[n + 1] = y + dy;
+        n += 2;
       }
+    for (let k = 0; k < n; k += 2) geometry.line(endX, endY, 2, false, null, k);
   }
 
-  /** In pixels. Presets were made on pictures of about 768 lines, where a line is one pixel. */
-  private lineWidth(thick: boolean): number {
-    const one = Math.max(1, Math.min(this.size.width, this.size.height) / 720);
-    return thick ? one * 2 : one;
+  /** Of a thin line, in pixels (thick ones are twice that). Presets were made on pictures of about 768 lines, where a line is one pixel. */
+  private lineWidth(): number {
+    return Math.max(1, Math.min(this.size.width, this.size.height) / 720);
   }
 
   private shape(shape: ShapeRun): void {
     const { pool, frame, at, source } = shape;
-    const { geometry, size, aspectX, aspectY, wraps, machine, xs, ys } = this;
+    const { geometry, aspectX, aspectY, wraps, machine, xs, ys, us, vs, tint } = this;
     const s = pool.slots;
     const count = Math.max(1, Math.min(1024, source.values.num_inst));
     for (let instance = 0; instance < count; instance += 1) {
@@ -476,33 +503,43 @@ export class MilkScene {
         const kind = Math.abs(s[at.textured]) >= 0.5 ? TEXTURED : FILL;
         const texTurn = s[at.tex_ang] + Math.PI / 4;
         const texZoom = 0.5 / (Math.abs(s[at.tex_zoom]) < 1e-4 ? 1e-4 : s[at.tex_zoom]);
-        const r = wrapped(s[at.r], wraps);
-        const g = wrapped(s[at.g], wraps);
-        const b = wrapped(s[at.b], wraps);
-        const r2 = wrapped(s[at.r2], wraps);
-        const g2 = wrapped(s[at.g2], wraps);
-        const b2 = wrapped(s[at.b2], wraps);
-        geometry.start(additive);
-        for (let i = 0; i < sides; i += 1) {
-          geometry.color(r, g, b, inner);
-          geometry.vertex(x, y, 0.5, 0.5, kind);
-          geometry.color(r2, g2, b2, outer);
-          for (let k = i; k < i + 2; k += 1) {
-            const a = (k / sides) * TAU;
-            geometry.vertex(x + wide * Math.cos(a + turn), y + high * Math.sin(a + turn), 0.5 + texZoom * Math.cos(a + texTurn) * aspectY, 0.5 - texZoom * Math.sin(a + texTurn) * aspectX, kind);
-          }
+        tint[0] = wrapped(s[at.r], wraps);
+        tint[1] = wrapped(s[at.g], wraps);
+        tint[2] = wrapped(s[at.b], wraps);
+        tint[3] = inner;
+        tint[4] = wrapped(s[at.r2], wraps);
+        tint[5] = wrapped(s[at.g2], wraps);
+        tint[6] = wrapped(s[at.b2], wraps);
+        tint[7] = outer;
+        for (let k = 0; k <= sides; k += 1) {
+          const a = (k / sides) * TAU;
+          xs[k] = x + wide * Math.cos(a + turn);
+          ys[k] = y + high * Math.sin(a + turn);
+          us[k] = 0.5 + texZoom * Math.cos(a + texTurn) * aspectY;
+          vs[k] = 0.5 - texZoom * Math.sin(a + texTurn) * aspectX;
         }
+        xs[sides + 1] = x;
+        ys[sides + 1] = y;
+        us[sides + 1] = 0.5;
+        vs[sides + 1] = 0.5;
+        geometry.start(additive);
+        geometry.fan(xs, ys, us, vs, sides, kind, tint);
       }
       const border = wrapped(s[at.border_a], wraps);
       if (!(border > 0)) continue;
       geometry.start(additive);
-      geometry.color(wrapped(s[at.border_r], wraps), wrapped(s[at.border_g], wraps), wrapped(s[at.border_b], wraps), border);
+      tint[0] = wrapped(s[at.border_r], wraps);
+      tint[1] = wrapped(s[at.border_g], wraps);
+      tint[2] = wrapped(s[at.border_b], wraps);
+      tint[3] = border;
+      geometry.colorOf(tint, 0);
       for (let i = 0; i < sides; i += 1) {
         const a = (i / sides) * TAU + turn;
         xs[i] = x + wide * Math.cos(a);
         ys[i] = y + high * Math.sin(a);
       }
-      geometry.line(xs, ys, sides, true, this.lineWidth(Math.abs(s[at.thick]) >= 0.5), size.width, size.height);
+      geometry.thick(Math.abs(s[at.thick]) >= 0.5);
+      geometry.line(xs, ys, sides, true);
     }
   }
 
@@ -563,17 +600,12 @@ export class MilkScene {
 
   /** What stands in `xs` and `ys`, as a line or as dots. */
   private draw(count: number, dots: boolean, thick: boolean, closed: boolean, colored: boolean): void {
-    const { geometry, xs, ys, colors, size } = this;
-    const width = this.lineWidth(thick);
-    if (!dots) {
-      const n = this.refine(count, colored);
-      geometry.line(this.fineX, this.fineY, n, closed, width, size.width, size.height, colored ? this.fineColors : null);
-      return;
-    }
-    for (let i = 0; i < count; i += 1) {
-      if (colored) geometry.color(colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2], colors[i * 4 + 3]);
-      geometry.dot(xs[i], ys[i], width, size.width, size.height);
-    }
+    const { geometry, xs, ys, colors } = this;
+    geometry.thick(thick);
+    if (dots) return geometry.dots(xs, ys, count, colored ? colors : null);
+    if (!this.smooth) return geometry.line(xs, ys, count, closed, colored ? colors : null);
+    const n = this.refine(count, colored);
+    geometry.line(this.fineX, this.fineY, n, closed, colored ? this.fineColors : null);
   }
 
   /** Puts a point between each two, on a curve through its four neighbors: corners get round. */

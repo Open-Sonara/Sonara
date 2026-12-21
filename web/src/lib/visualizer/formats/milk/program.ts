@@ -3,9 +3,7 @@
  * is ever run as JavaScript. Three things keep a wrong or hostile preset harmless: a budget of steps per frame, buffers
  * that only take memory where they're written (and only so much), and results that are always finite numbers.
  */
-import { type FunctionName, type Node, walk } from "./tree";
-
-export type Run = () => number;
+import { type Binary, children, type FunctionName, type Node, walk } from "./tree";
 
 /** Steps all equations of a preset may take in one frame. A step is about 2 nanoseconds on a desktop. */
 export const FRAME_BUDGET = 3_000_000;
@@ -99,7 +97,7 @@ export class Pool {
   readonly buffer: MemoryBuffer;
   private readonly at = new Map<string, number>();
   private readonly constants = new Map<number, number>();
-  private readonly blocks: { tree: Node; block: { run: Run; cost: number } }[] = [];
+  private readonly blocks: { tree: Node; block: { run: () => void; cost: number } }[] = [];
 
   constructor(
     readonly machine: Machine,
@@ -128,7 +126,7 @@ export class Pool {
       names.add(node.name);
       if (!REGISTER.test(node.name)) this.slot(node.name);
     });
-    const block = { run: (() => 0) as Run, cost: costOf(tree) };
+    const block = { run: (): void => {}, cost: costOf(tree) };
     this.blocks.push({ tree, block });
     const { machine } = this;
     return {
@@ -149,10 +147,13 @@ export class Pool {
       walk(tree, (node) => {
         if (node.k === "num" && !this.constants.has(node.v)) this.constants.set(node.v, this.at.size + this.constants.size);
       });
-    this.slots = new Float64Array(this.at.size + this.constants.size);
+    // A first round only counts the places that operations need; the functions of the second keep the array.
+    const count = new Compiler(this.machine, this.buffer, this.slots, this.at, this.constants);
+    for (const { tree } of this.blocks) count.block(tree);
+    this.slots = new Float64Array(count.end);
     for (const [value, at] of this.constants) this.slots[at] = value;
     const compiler = new Compiler(this.machine, this.buffer, this.slots, this.at, this.constants);
-    for (const { tree, block } of this.blocks) block.run = compiler.fn(tree);
+    for (const { tree, block } of this.blocks) block.run = compiler.block(tree);
     return this;
   }
 }
@@ -171,51 +172,6 @@ const SLOW = new Set<FunctionName>(["sin", "cos", "tan", "asin", "acos", "atan",
 const tame = (x: number): number => (x - x === 0 ? x : 0);
 
 const whole = Math.trunc;
-const MATH: Record<FunctionName, (a: number, b: number) => number> = {
-  sin: Math.sin,
-  cos: Math.cos,
-  tan: Math.tan,
-  asin: (a) => tame(Math.asin(a)),
-  acos: (a) => tame(Math.acos(a)),
-  atan: Math.atan,
-  atan2: Math.atan2,
-  sqr: (a) => a * a,
-  sqrt: (a) => Math.sqrt(Math.abs(a)),
-  invsqrt: (a) => (a === 0 ? 0 : 1 / Math.sqrt(Math.abs(a))),
-  pow: (a, b) => tame(Math.pow(a, b)),
-  exp: (a) => tame(Math.exp(a)),
-  log: (a) => tame(Math.log(a)),
-  log10: (a) => tame(Math.log10(a)),
-  abs: Math.abs,
-  sign: (a) => (a > 0 ? 1 : a < 0 ? -1 : 0),
-  min: (a, b) => (a < b ? a : b),
-  max: (a, b) => (a > b ? a : b),
-  floor: Math.floor,
-  ceil: Math.ceil,
-  int: whole,
-  sigmoid: (a, b) => {
-    const t = 1 + Math.exp(-a * b);
-    return t > NEAR ? 1 / t : 0;
-  },
-  fmod: (a, b) => (b === 0 ? 0 : a % b),
-  mod: (a, b) => {
-    const x = Math.floor(a);
-    const y = Math.floor(b);
-    return y === 0 ? 0 : x % y;
-  },
-  band: (a, b) => (Math.abs(a) > NEAR && Math.abs(b) > NEAR ? 1 : 0),
-  bor: (a, b) => (Math.abs(a) > NEAR || Math.abs(b) > NEAR ? 1 : 0),
-  bnot: (a) => (Math.abs(a) < NEAR ? 1 : 0),
-  equal: (a, b) => (Math.abs(a - b) < NEAR ? 1 : 0),
-  above: (a, b) => (a > b ? 1 : 0),
-  below: (a, b) => (a < b ? 1 : 0),
-  freembuf: (a) => a,
-  // These need the machine; the compiler has its own functions for them.
-  rand: () => 0,
-  random: () => 0,
-  memcpy: () => 0,
-  memset: () => 0,
-};
 
 /** For everything where being fast doesn't matter as much as for + − × ÷. */
 export function calculate(op: string, a: number, b: number): number {
@@ -252,108 +208,380 @@ export function calculate(op: string, a: number, b: number): number {
       return a >= b ? 1 : 0;
   }
 }
-export { MATH, tame };
+export { tame };
+
+/** A piece of work that leaves its value in the array. */
+type Step = () => void;
+type Test = () => boolean;
+/** Once `run` (if there is one) has run, the value stands at `at`. */
+interface Part {
+  readonly run: Step | null;
+  readonly at: number;
+}
+const NOTHING: Step = () => {};
+const both = (a: Step | null, b: Step | null): Step | null =>
+  a && b
+    ? () => {
+        a();
+        b();
+      }
+    : (a ?? b);
 
 /**
- * Tree → functions. Variables and constants stand in the same array, so most operations read two places of it directly
- * instead of calling two functions: that is what makes per-vertex equations fast enough.
+ * One function per function of the language, each with a call of its own: a call shared by all of them would see every
+ * function, and the numbers would then be wrapped into objects on the way (garbage, every frame).
+ */
+type One = (s: Float64Array, o: number, i: number, before: Step) => Step;
+type Two = (s: Float64Array, o: number, i: number, j: number, before: Step) => Step;
+const ONE: Partial<Record<FunctionName, One>> = {
+  sin: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.sin(s[i]);
+  },
+  cos: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.cos(s[i]);
+  },
+  tan: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.tan(s[i]);
+  },
+  asin: (s, o, i, before) => () => {
+    before();
+    s[o] = tame(Math.asin(s[i]));
+  },
+  acos: (s, o, i, before) => () => {
+    before();
+    s[o] = tame(Math.acos(s[i]));
+  },
+  atan: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.atan(s[i]);
+  },
+  sqr: (s, o, i, before) => () => {
+    before();
+    s[o] = s[i] * s[i];
+  },
+  sqrt: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.sqrt(Math.abs(s[i]));
+  },
+  invsqrt: (s, o, i, before) => () => {
+    before();
+    const x = s[i];
+    s[o] = x === 0 ? 0 : 1 / Math.sqrt(Math.abs(x));
+  },
+  exp: (s, o, i, before) => () => {
+    before();
+    s[o] = tame(Math.exp(s[i]));
+  },
+  log: (s, o, i, before) => () => {
+    before();
+    s[o] = tame(Math.log(s[i]));
+  },
+  log10: (s, o, i, before) => () => {
+    before();
+    s[o] = tame(Math.log10(s[i]));
+  },
+  abs: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.abs(s[i]);
+  },
+  sign: (s, o, i, before) => () => {
+    before();
+    const x = s[i];
+    s[o] = x > 0 ? 1 : x < 0 ? -1 : 0;
+  },
+  floor: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.floor(s[i]);
+  },
+  ceil: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.ceil(s[i]);
+  },
+  int: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.trunc(s[i]);
+  },
+  bnot: (s, o, i, before) => () => {
+    before();
+    s[o] = Math.abs(s[i]) < NEAR ? 1 : 0;
+  },
+  freembuf: (s, o, i, before) => () => {
+    before();
+    s[o] = s[i];
+  },
+};
+const TWO: Partial<Record<FunctionName | Binary, Two>> = {
+  atan2: (s, o, i, j, before) => () => {
+    before();
+    s[o] = Math.atan2(s[i], s[j]);
+  },
+  pow: (s, o, i, j, before) => () => {
+    before();
+    s[o] = tame(Math.pow(s[i], s[j]));
+  },
+  "^": (s, o, i, j, before) => () => {
+    before();
+    s[o] = tame(Math.pow(s[i], s[j]));
+  },
+  min: (s, o, i, j, before) => () => {
+    before();
+    s[o] = s[i] < s[j] ? s[i] : s[j];
+  },
+  max: (s, o, i, j, before) => () => {
+    before();
+    s[o] = s[i] > s[j] ? s[i] : s[j];
+  },
+  sigmoid: (s, o, i, j, before) => () => {
+    before();
+    const t = 1 + Math.exp(-s[i] * s[j]);
+    s[o] = t > NEAR ? 1 / t : 0;
+  },
+  fmod: (s, o, i, j, before) => () => {
+    before();
+    const y = s[j];
+    s[o] = y === 0 ? 0 : s[i] % y;
+  },
+  mod: (s, o, i, j, before) => () => {
+    before();
+    const y = Math.floor(s[j]);
+    s[o] = y === 0 ? 0 : Math.floor(s[i]) % y;
+  },
+  "%": (s, o, i, j, before) => () => {
+    before();
+    const y = whole(s[j]);
+    s[o] = y === 0 ? 0 : whole(s[i]) % y;
+  },
+  "|": (s, o, i, j, before) => () => {
+    before();
+    s[o] = whole(s[i]) | whole(s[j]);
+  },
+  "&": (s, o, i, j, before) => () => {
+    before();
+    s[o] = whole(s[i]) & whole(s[j]);
+  },
+  band: (s, o, i, j, before) => () => {
+    before();
+    s[o] = Math.abs(s[i]) > NEAR && Math.abs(s[j]) > NEAR ? 1 : 0;
+  },
+  bor: (s, o, i, j, before) => () => {
+    before();
+    s[o] = Math.abs(s[i]) > NEAR || Math.abs(s[j]) > NEAR ? 1 : 0;
+  },
+  equal: (s, o, i, j, before) => () => {
+    before();
+    s[o] = Math.abs(s[i] - s[j]) < NEAR ? 1 : 0;
+  },
+  above: (s, o, i, j, before) => () => {
+    before();
+    s[o] = s[i] > s[j] ? 1 : 0;
+  },
+  below: (s, o, i, j, before) => () => {
+    before();
+    s[o] = s[i] < s[j] ? 1 : 0;
+  },
+};
+const LOGIC = new Set<Binary>(["&&", "||", "<", ">", "<=", ">=", "==", "!="]);
+
+/**
+ * Tree → functions. Variables, constants and what lies between (one place for each operation) stand in the same array:
+ * a function writes its result there instead of returning it, so no number is ever wrapped, and most operations read
+ * two places of it directly instead of calling two functions. That makes per-vertex equations fast and leaves no garbage.
  */
 class Compiler {
+  /** The next free place. */
+  end: number;
+  /** A place that stays 0. */
+  private readonly zero: number;
+  private readonly vars: number;
+  private readonly writing = new Map<Node, boolean>();
+
   constructor(
     private readonly machine: Machine,
     private readonly buffer: MemoryBuffer,
     private readonly s: Float64Array,
     private readonly at: ReadonlyMap<string, number>,
     private readonly constants: ReadonlyMap<number, number>,
-  ) {}
-
-  /** The place of something that just stands in the array, or −1. */
-  private leaf(node: Node): number {
-    if (node.k === "num") return this.constants.get(node.v)!;
-    if (node.k === "var" && !REGISTER.test(node.name)) return this.at.get(node.name)!;
-    return -1;
+  ) {
+    this.vars = at.size;
+    this.end = at.size + constants.size;
+    this.zero = this.place();
   }
 
-  fn(node: Node): Run {
+  block(tree: Node): Step {
+    return this.part(tree).run ?? NOTHING;
+  }
+
+  private place(): number {
+    return this.end++;
+  }
+
+  /** Whether running a node can change a variable or a buffer. */
+  private writes(node: Node): boolean {
+    let known = this.writing.get(node);
+    if (known === undefined) {
+      known = node.k === "set" || (node.k === "call" && (node.f === "memset" || node.f === "memcpy")) || children(node).some((n) => this.writes(n));
+      this.writing.set(node, known);
+    }
+    return known;
+  }
+
+  /** A part whose value is a variable is read before what comes after it could change that variable. */
+  private kept(part: Part, changed: boolean): Part {
+    if (part.at >= this.vars || !changed) return part;
+    const { s } = this;
+    const from = part.at;
+    const o = this.place();
+    const before = part.run ?? NOTHING;
+    return {
+      run: () => {
+        before();
+        s[o] = s[from];
+      },
+      at: o,
+    };
+  }
+
+  /** Parts that run one after the other, left to right. */
+  private parts(nodes: readonly Node[]): Part[] {
+    const list = nodes.map((n) => this.part(n));
+    return list.map((p, k) => this.kept(p, nodes.slice(k + 1).some((n) => this.writes(n))));
+  }
+
+  private chain(parts: readonly Part[]): Step | null {
+    const runs = parts.flatMap((p) => (p.run ? [p.run] : []));
+    if (runs.length <= 2) return both(runs[0] ?? null, runs[1] ?? null);
+    const n = runs.length;
+    return () => {
+      for (let k = 0; k < n; k += 1) runs[k]();
+    };
+  }
+
+  private part(node: Node): Part {
     const { s, machine } = this;
-    const leaf = this.leaf(node);
-    if (leaf >= 0) return () => s[leaf];
     switch (node.k) {
       case "num":
-        return () => node.v;
+        return { run: null, at: this.constants.get(node.v)! };
       case "var": {
+        if (!REGISTER.test(node.name)) return { run: null, at: this.at.get(node.name)! };
         const { registers } = machine;
-        const i = Number(node.name.slice(3));
-        return () => registers[i];
+        const r = Number(node.name.slice(3));
+        const o = this.place();
+        return {
+          run: () => {
+            s[o] = registers[r];
+          },
+          at: o,
+        };
       }
       case "mem": {
         const buffer = node.shared ? machine.shared : this.buffer;
-        const at = this.fn(node.at);
-        return () => buffer.get(at());
+        const index = this.part(node.at);
+        const i = index.at;
+        const before = index.run ?? NOTHING;
+        const o = this.place();
+        return {
+          run: () => {
+            before();
+            s[o] = buffer.get(s[i]);
+          },
+          at: o,
+        };
       }
       case "neg": {
-        const i = this.leaf(node.a);
-        if (i >= 0) return () => -s[i];
-        const a = this.fn(node.a);
-        return () => -a();
+        const a = this.part(node.a);
+        const i = a.at;
+        const before = a.run;
+        const o = this.place();
+        return {
+          run: before
+            ? () => {
+                before();
+                s[o] = -s[i];
+              }
+            : () => {
+                s[o] = -s[i];
+              },
+          at: o,
+        };
       }
       case "not": {
-        const a = this.test(node.a);
-        return () => (a() ? 0 : 1);
+        const test = this.test(node.a);
+        const o = this.place();
+        return {
+          run: () => {
+            s[o] = test() ? 0 : 1;
+          },
+          at: o,
+        };
       }
       case "bin":
         return this.binary(node);
-      case "set":
-        return this.write(node.to, node.op, this.fn(node.b), this.leaf(node.b));
+      case "set": {
+        const value = this.part(node.b);
+        return this.write(node.to, node.op, value, this.writes(node.b));
+      }
       case "if": {
         const test = this.test(node.test);
-        const yes = this.fn(node.yes);
-        const no = this.fn(node.no);
-        return () => (test() ? yes() : no());
+        return this.either(test, this.part(node.yes), this.part(node.no));
       }
       case "seq": {
-        const list = node.list.map((n) => this.fn(n));
-        const last = list.length - 1;
-        if (last < 0) return () => 0;
-        if (last === 1) {
-          const [a, b] = list;
-          return () => (a(), b());
-        }
-        const all = list.slice(0, last);
-        const end = list[last];
-        return () => {
-          for (let i = 0; i < last; i += 1) all[i]();
-          return end();
-        };
+        if (node.list.length === 0) return { run: null, at: this.zero };
+        const list = node.list.map((n) => this.part(n));
+        return { run: this.chain(list), at: list[list.length - 1].at };
       }
       case "loop": {
-        const count = this.fn(node.count);
-        const body = this.fn(node.body);
+        const count = this.part(node.count);
+        const body = this.part(node.body);
         const cost = costOf(node.body) + 2;
-        return () => {
-          let n = Math.min(MOST_ROUNDS, Math.floor(count() + NEAR));
-          let value = 0;
-          for (; n > 0 && machine.left > 0; n -= 1) {
-            machine.left -= cost;
-            value = body();
-          }
-          return value;
+        const c = count.at;
+        const b = body.at;
+        const first = count.run ?? NOTHING;
+        const each = body.run ?? NOTHING;
+        const o = this.place();
+        return {
+          run: () => {
+            first();
+            let n = Math.min(MOST_ROUNDS, Math.floor(s[c] + NEAR));
+            s[o] = 0;
+            for (; n > 0 && machine.left > 0; n -= 1) {
+              machine.left -= cost;
+              each();
+              s[o] = s[b];
+            }
+          },
+          at: o,
         };
       }
       case "while": {
         const test = node.test ? this.test(node.test) : null;
-        const body = this.fn(node.body);
-        const after = node.after ? this.fn(node.after) : null;
+        const body = this.part(node.body);
+        const after = node.after ? this.part(node.after).run : null;
         const cost = costOf(node.body) + (node.test ? costOf(node.test) : 0) + (node.after ? costOf(node.after) : 0) + 2;
-        return () => {
-          for (let n = 0; n < MOST_ROUNDS && machine.left > 0; n += 1) {
-            machine.left -= cost;
-            if (test && !test()) break;
-            const value = body();
-            if (!test && Math.abs(value) < NEAR) break;
-            after?.();
-          }
-          return 0;
+        const each = body.run ?? NOTHING;
+        const then = after ?? NOTHING;
+        const b = body.at;
+        return {
+          run: test
+            ? () => {
+                for (let n = 0; n < MOST_ROUNDS && machine.left > 0; n += 1) {
+                  machine.left -= cost;
+                  if (!test()) break;
+                  each();
+                  then();
+                }
+              }
+            : () => {
+                for (let n = 0; n < MOST_ROUNDS && machine.left > 0; n += 1) {
+                  machine.left -= cost;
+                  each();
+                  if (Math.abs(s[b]) < NEAR) break;
+                  then();
+                }
+              },
+          at: this.zero,
         };
       }
       case "call":
@@ -361,8 +589,29 @@ class Compiler {
     }
   }
 
+  private either(test: Test, yes: Part, no: Part): Part {
+    const { s } = this;
+    const y = yes.at;
+    const n = no.at;
+    const ifYes = yes.run ?? NOTHING;
+    const ifNo = no.run ?? NOTHING;
+    const o = this.place();
+    return {
+      run: () => {
+        if (test()) {
+          ifYes();
+          s[o] = s[y];
+        } else {
+          ifNo();
+          s[o] = s[n];
+        }
+      },
+      at: o,
+    };
+  }
+
   /** A yes or no, without the detour over 1 and 0. */
-  private test(node: Node): () => boolean {
+  private test(node: Node): Test {
     const { s } = this;
     const compare = node.k === "bin" ? { op: node.op as string, a: node.a, b: node.b } : node.k === "call" && (node.f === "above" || node.f === "below" || node.f === "equal") ? { op: { above: ">", below: "<", equal: "==" }[node.f], a: node.args[0], b: node.args[1] } : null;
     if (compare) {
@@ -373,172 +622,280 @@ class Compiler {
         return op === "&&" ? () => a() && b() : () => a() || b();
       }
       if (["<", ">", "<=", ">=", "==", "!="].includes(op)) {
-        const i = this.leaf(compare.a);
-        const j = this.leaf(compare.b);
-        if (i >= 0 && j >= 0) {
+        const [a, b] = this.parts([compare.a, compare.b]);
+        const i = a.at;
+        const j = b.at;
+        const before = both(a.run, b.run);
+        if (!before) {
           if (op === ">") return () => s[i] > s[j];
           if (op === "<") return () => s[i] < s[j];
+          if (op === ">=") return () => s[i] >= s[j];
+          if (op === "<=") return () => s[i] <= s[j];
+          if (op === "==") return () => Math.abs(s[i] - s[j]) < NEAR;
+          return () => !(Math.abs(s[i] - s[j]) < NEAR);
         }
-        const a = this.fn(compare.a);
-        const b = this.fn(compare.b);
-        if (op === ">") return () => a() > b();
-        if (op === "<") return () => a() < b();
-        if (op === ">=") return () => a() >= b();
-        if (op === "<=") return () => a() <= b();
-        if (op === "==") return () => Math.abs(a() - b()) < NEAR;
-        return () => !(Math.abs(a() - b()) < NEAR);
+        if (op === ">") return () => (before(), s[i] > s[j]);
+        if (op === "<") return () => (before(), s[i] < s[j]);
+        if (op === ">=") return () => (before(), s[i] >= s[j]);
+        if (op === "<=") return () => (before(), s[i] <= s[j]);
+        if (op === "==") return () => (before(), Math.abs(s[i] - s[j]) < NEAR);
+        return () => (before(), !(Math.abs(s[i] - s[j]) < NEAR));
       }
     }
     if (node.k === "not") {
       const a = this.test(node.a);
       return () => !a();
     }
-    const a = this.fn(node);
-    return () => Math.abs(a()) > NEAR;
+    const a = this.part(node);
+    const i = a.at;
+    const before = a.run;
+    return before ? () => (before(), Math.abs(s[i]) > NEAR) : () => Math.abs(s[i]) > NEAR;
   }
 
-  private binary(node: Node & { k: "bin" }): Run {
+  private binary(node: Node & { k: "bin" }): Part {
     const { s } = this;
-    const { op } = node;
-    if (op === "&&" || op === "||" || op === "<" || op === ">" || op === "<=" || op === ">=" || op === "==" || op === "!=") {
+    if (LOGIC.has(node.op)) {
       const test = this.test(node);
-      return () => (test() ? 1 : 0);
-    }
-    const i = this.leaf(node.a);
-    const j = this.leaf(node.b);
-    const a = i < 0 ? this.fn(node.a) : null;
-    const b = j < 0 ? this.fn(node.b) : null;
-    if (op === "+") {
-      if (a) return b ? () => a() + b() : () => a() + s[j];
-      return b ? () => s[i] + b() : () => s[i] + s[j];
-    }
-    if (op === "-") {
-      if (a) return b ? () => a() - b() : () => a() - s[j];
-      return b ? () => s[i] - b() : () => s[i] - s[j];
-    }
-    if (op === "*") {
-      if (a) return b ? () => a() * b() : () => a() * s[j];
-      return b ? () => s[i] * b() : () => s[i] * s[j];
-    }
-    const first = a ?? (() => s[i]);
-    const second = b ?? (() => s[j]);
-    if (op === "/")
-      return () => {
-        const x = first();
-        const y = second();
-        return y === 0 ? 0 : x / y;
+      const o = this.place();
+      return {
+        run: () => {
+          s[o] = test() ? 1 : 0;
+        },
+        at: o,
       };
-    return () => calculate(op, first(), second());
+    }
+    const [a, b] = this.parts([node.a, node.b]);
+    return this.arithmetic(node.op, a, b);
   }
 
-  /** Writes a variable or an entry of a buffer; `op` changes what's there. */
-  private write(to: Node, op: string | null, value: Run, from = -1): Run {
+  /** + − × ÷ with a function for each case, since they're most of all work; the rest through the table. */
+  private arithmetic(op: Binary, a: Part, b: Part): Part {
+    const { s } = this;
+    const i = a.at;
+    const j = b.at;
+    const x = a.run;
+    const y = b.run;
+    const o = this.place();
+    const run = (): Step => {
+      if (op === "+") {
+        if (x && y)
+          return () => {
+            x();
+            y();
+            s[o] = s[i] + s[j];
+          };
+        if (x)
+          return () => {
+            x();
+            s[o] = s[i] + s[j];
+          };
+        if (y)
+          return () => {
+            y();
+            s[o] = s[i] + s[j];
+          };
+        return () => {
+          s[o] = s[i] + s[j];
+        };
+      }
+      if (op === "-") {
+        if (x && y)
+          return () => {
+            x();
+            y();
+            s[o] = s[i] - s[j];
+          };
+        if (x)
+          return () => {
+            x();
+            s[o] = s[i] - s[j];
+          };
+        if (y)
+          return () => {
+            y();
+            s[o] = s[i] - s[j];
+          };
+        return () => {
+          s[o] = s[i] - s[j];
+        };
+      }
+      if (op === "*") {
+        if (x && y)
+          return () => {
+            x();
+            y();
+            s[o] = s[i] * s[j];
+          };
+        if (x)
+          return () => {
+            x();
+            s[o] = s[i] * s[j];
+          };
+        if (y)
+          return () => {
+            y();
+            s[o] = s[i] * s[j];
+          };
+        return () => {
+          s[o] = s[i] * s[j];
+        };
+      }
+      const before = both(x, y) ?? NOTHING;
+      if (op === "/")
+        return () => {
+          before();
+          const d = s[j];
+          s[o] = d === 0 ? 0 : s[i] / d;
+        };
+      return TWO[op]!(s, o, i, j, before);
+    };
+    return { run: run(), at: o };
+  }
+
+  /** Writes a variable or an entry of a buffer; `op` changes what's there. `changes`: whether `value` writes, too. */
+  private write(to: Node, op: Binary | null, value: Part, changes: boolean): Part {
     const { s, machine } = this;
     switch (to.k) {
       case "var": {
-        const array = REGISTER.test(to.name) ? machine.registers : s;
-        const i = array === s ? this.at.get(to.name)! : Number(to.name.slice(3));
-        if (op === null) {
-          if (from >= 0) return () => (array[i] = s[from]);
-          return () => {
-            const x = value();
-            return (array[i] = x - x === 0 ? x : 0);
+        const result = op === null ? value : this.arithmetic(op, this.kept(this.part(to), changes), value);
+        const v = result.at;
+        const before = result.run ?? NOTHING;
+        if (REGISTER.test(to.name)) {
+          const { registers } = machine;
+          const r = Number(to.name.slice(3));
+          const o = this.place();
+          return {
+            run: () => {
+              before();
+              const n = s[v];
+              s[o] = registers[r] = n - n === 0 ? n : 0;
+            },
+            at: o,
           };
         }
-        if (op === "+")
-          return () => {
-            const x = array[i] + value();
-            return (array[i] = x - x === 0 ? x : 0);
+        const i = this.at.get(to.name)!;
+        if (!result.run)
+          return {
+            run: () => {
+              s[i] = s[v];
+            },
+            at: i,
           };
-        return () => (array[i] = tame(calculate(op, array[i], value())));
+        return {
+          run: () => {
+            before();
+            const n = s[v];
+            s[i] = n - n === 0 ? n : 0;
+          },
+          at: i,
+        };
       }
       case "mem": {
         const buffer = to.shared ? machine.shared : this.buffer;
-        const at = this.fn(to.at);
-        return () => {
-          const i = at();
-          const x = tame(op === null ? value() : calculate(op, buffer.get(i), value()));
-          buffer.set(i, x);
-          return x;
+        const index = this.kept(this.part(to.at), changes);
+        const i = index.at;
+        const v = value.at;
+        const before = both(index.run, value.run) ?? NOTHING;
+        const o = this.place();
+        if (op === null)
+          return {
+            run: () => {
+              before();
+              const x = tame(s[v]);
+              buffer.set(s[i], x);
+              s[o] = x;
+            },
+            at: o,
+          };
+        return {
+          run: () => {
+            before();
+            const at = s[i];
+            const x = tame(calculate(op, buffer.get(at), s[v]));
+            buffer.set(at, x);
+            s[o] = x;
+          },
+          at: o,
         };
       }
-      case "if": {
-        const test = this.test(to.test);
-        const yes = this.write(to.yes, op, value);
-        const no = this.write(to.no, op, value);
-        return () => (test() ? yes() : no());
-      }
+      case "if":
+        return this.either(this.test(to.test), this.write(to.yes, op, value, changes), this.write(to.no, op, value, changes));
       case "seq": {
-        const before = to.list.slice(0, -1).map((n) => this.fn(n));
-        const last = this.write(to.list[to.list.length - 1], op, value);
-        return () => {
-          for (const run of before) run();
-          return last();
-        };
+        const list = to.list.slice(0, -1).map((n) => this.part(n));
+        const last = this.write(to.list[to.list.length - 1], op, value, changes);
+        return { run: this.chain([...list, last]), at: last.at };
       }
       case "set": {
-        const first = this.fn(to);
-        const then = this.write(to.to, op, value);
-        return () => (first(), then());
+        const first = this.part(to);
+        const then = this.write(to.to, op, value, changes);
+        return { run: this.chain([first, then]), at: then.at };
       }
       default:
         return value;
     }
   }
 
-  private call(f: FunctionName, args: Node[]): Run {
+  private call(f: FunctionName, args: Node[]): Part {
     const { s, machine, buffer } = this;
-    const a = this.fn(args[0]);
-    const i = this.leaf(args[0]);
-    switch (f) {
-      case "rand":
-        return () => Math.floor(machine.random() * Math.max(1, Math.floor(a())));
-      case "random":
-        return () => machine.random() * Math.max(1, a());
-      case "memset": {
-        const value = this.fn(args[1]);
-        const count = this.fn(args[2]);
-        return () => {
-          const at = a();
-          const x = tame(value());
-          const n = Math.min(MOST_ROUNDS, Math.floor(count()));
-          for (let k = 0; k < n && machine.left > 0; k += 1) {
-            machine.left -= 3;
-            buffer.set(at + k, x);
-          }
-          return at;
+    if (f === "memset" || f === "memcpy") {
+      const list = this.parts(args);
+      const [a, b, c] = list.map((p) => p.at);
+      const before = this.chain(list) ?? NOTHING;
+      const o = this.place();
+      if (f === "memset")
+        return {
+          run: () => {
+            before();
+            const at = s[a];
+            const x = tame(s[b]);
+            const n = Math.min(MOST_ROUNDS, Math.floor(s[c]));
+            for (let k = 0; k < n && machine.left > 0; k += 1) {
+              machine.left -= 3;
+              buffer.set(at + k, x);
+            }
+            s[o] = at;
+          },
+          at: o,
         };
-      }
-      case "memcpy": {
-        const source = this.fn(args[1]);
-        const count = this.fn(args[2]);
-        return () => {
-          const to = a();
-          const from = source();
-          const n = Math.min(MOST_ROUNDS, Math.floor(count()));
+      return {
+        run: () => {
+          before();
+          const to = s[a];
+          const from = s[b];
+          const n = Math.min(MOST_ROUNDS, Math.floor(s[c]));
           const back = from < to;
           for (let k = 0; k < n && machine.left > 0; k += 1) {
             machine.left -= 5;
             const at = back ? n - 1 - k : k;
             buffer.set(to + at, buffer.get(from + at));
           }
-          return to;
-        };
-      }
-      // The two most used ones, without a call through the table.
-      case "sin":
-        return i >= 0 ? () => Math.sin(s[i]) : () => Math.sin(a());
-      case "cos":
-        return i >= 0 ? () => Math.cos(s[i]) : () => Math.cos(a());
-      case "sqr":
-        return () => {
-          const x = a();
-          return x * x;
-        };
+          s[o] = to;
+        },
+        at: o,
+      };
     }
-    const math = MATH[f];
-    if (args.length === 1) return () => math(a(), 0);
-    const b = this.fn(args[1]);
-    return () => math(a(), b());
+    const second = args[1];
+    const [a, b] = second ? this.parts([args[0], second]) : [this.part(args[0]), { run: null, at: this.zero }];
+    const i = a.at;
+    const o = this.place();
+    if (f === "rand" || f === "random") {
+      const before = a.run ?? NOTHING;
+      return {
+        run:
+          f === "rand"
+            ? () => {
+                before();
+                s[o] = Math.floor(machine.random() * Math.max(1, Math.floor(s[i])));
+              }
+            : () => {
+                before();
+                s[o] = machine.random() * Math.max(1, s[i]);
+              },
+        at: o,
+      };
+    }
+    const one = ONE[f];
+    if (one) return { run: one(s, o, i, a.run ?? NOTHING), at: o };
+    return { run: TWO[f]!(s, o, i, b.at, both(a.run, b.run) ?? NOTHING), at: o };
   }
 }
