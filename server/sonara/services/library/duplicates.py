@@ -765,6 +765,10 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
         "UPDATE favorites SET entity_id = :t WHERE entity_type = 'track' AND entity_id = :s",
         "INSERT INTO user_ratings (user_id, track_id, rating, updated_at)"
         " SELECT user_id, :t, rating, updated_at FROM user_ratings WHERE track_id = :s ON CONFLICT DO NOTHING",
+        # the song's own EQ, unless the person has one for the copy that stays
+        "INSERT INTO track_eq (user_id, track_id, mode, preamp_db, bands, created_at, updated_at)"
+        " SELECT user_id, :t, mode, preamp_db, bands, created_at, updated_at FROM track_eq WHERE track_id = :s"
+        " ON CONFLICT DO NOTHING",
         "INSERT INTO user_track_statistics (user_id, track_id, play_count, complete_count, partial_count,"
         " skip_count, total_listened_ms, last_played_at, imported_play_count, imported_listened_ms)"
         " SELECT user_id, :t, play_count, complete_count, partial_count, skip_count, total_listened_ms,"
@@ -805,6 +809,9 @@ def merge_track_into(db: Session, source_id: uuid.UUID, target_id: uuid.UUID, *,
     from sonara.services.insights import merges as insights_merges
 
     insights_merges.merged(db, "track", source_id, target_id)  # Phase 43: saved filters, dashboards, reports
+    from sonara.services.visualizer import merges as visualizer_merges
+
+    visualizer_merges.merged(db, "track", source_id, target_id)  # Phase 44: rules and timelines
     from sonara.services import acquisition_log
 
     acquisition_log.move_track(db, source_id, target_id)  # Phase 43: where its files came from

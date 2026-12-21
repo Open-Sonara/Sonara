@@ -1920,6 +1920,9 @@ def merge_compositions(db: Session, user: User, source: Composition, target: Com
     from sonara.services.insights import merges as insights_merges
 
     insights_merges.merged(db, "work", source.id, target.id)  # Phase 43: saved filters, dashboards, reports
+    from sonara.services.visualizer import merges as visualizer_merges
+
+    visualizer_merges.merged(db, "work", source.id, target.id)  # Phase 44: rules and timelines
     db.delete(source)
     db.flush()
     if work is not None and target.musicbrainz_work_id is None:

@@ -953,6 +953,9 @@ def _merge_album_into(db: Session, source: Album, target: Album) -> list[uuid.UU
     from sonara.services.insights import merges as insights_merges
 
     insights_merges.merged(db, "album", source.id, target.id)  # Phase 43: saved filters, dashboards, reports
+    from sonara.services.visualizer import merges as visualizer_merges
+
+    visualizer_merges.merged(db, "album", source.id, target.id)  # Phase 44: rules and timelines
     history.drop_locks(db, "album", source.id)
     db.delete(source)
     db.flush()
@@ -1073,6 +1076,9 @@ def merge_artists(
         insights_merges.merged(
             db, "artist", source.id, target.id
         )  # Phase 43: saved filters, dashboards, reports
+        from sonara.services.visualizer import merges as visualizer_merges
+
+        visualizer_merges.merged(db, "artist", source.id, target.id)  # Phase 44: rules and timelines
         history.drop_locks(db, "artist", source.id)
         db.flush()
         db.delete(source)

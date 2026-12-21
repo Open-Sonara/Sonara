@@ -543,6 +543,9 @@ def merge_genres(db: Session, target: Genre, source_ids: Sequence[uuid.UUID]) ->
         insights_merges.merged(
             db, "genre", source.id, target.id
         )  # Phase 43: saved filters, dashboards, reports
+        from sonara.services.visualizer import merges as visualizer_merges
+
+        visualizer_merges.merged(db, "genre", source.id, target.id)  # Phase 44: rules and timelines
         db.delete(source)
     db.flush()
     target.needs_review = False
