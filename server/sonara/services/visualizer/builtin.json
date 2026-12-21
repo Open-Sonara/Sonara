@@ -575,5 +575,1011 @@
         ]
       }
     ]
+  },
+  "halo": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Halo",
+      "description": "The cover in a ring of light. The ring is the spectrum, low sounds at the bottom and high ones at the top, and the whole room takes the cover’s colors.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "artwork",
+      "tags": [
+        "cover",
+        "spectrum",
+        "circle"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "room",
+          "type": "backdrop",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "blur": 0.85,
+            "flow": 0.6,
+            "drift": 0.5,
+            "zoom": 1.3,
+            "brightness": 0.24,
+            "saturation": 1.1,
+            "tint": 0,
+            "vignette": 0.6,
+            "react": 0.5
+          }
+        },
+        {
+          "id": "cover",
+          "type": "artwork",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0.12,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "circle",
+            "place": "center",
+            "size": 0.52,
+            "rounding": 0.08,
+            "change": "flip",
+            "turn": 3,
+            "pulse": 0.45,
+            "tilt": 0.2,
+            "pieces": 1,
+            "lift": 0.5,
+            "ring": "bars",
+            "ring_length": 0.6,
+            "ring_colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "glow": 0.8,
+            "reflection": 0,
+            "label": 0.38,
+            "disc": "#0d0d10",
+            "shine": 1,
+            "arm": false,
+            "still": false,
+            "when": "always"
+          }
+        },
+        {
+          "id": "song",
+          "type": "track-info",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "place": "bottom",
+            "size": 0.042,
+            "when": "always",
+            "stay": 8,
+            "cover": false,
+            "album": false,
+            "progress": false,
+            "font": "heading",
+            "color": "palette:text",
+            "shadow": 0.5,
+            "plate": 0
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "artwork",
+        "colors": [
+          "#ff9a76",
+          "#ff5c8a",
+          "#a05cff",
+          "#5c8aff"
+        ],
+        "background": "#0c0812",
+        "text": "#fff4f7",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "the-cover-as",
+        "label": "The cover as",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.cover.params.style"
+          }
+        ],
+        "default": "circle"
+      },
+      {
+        "id": "around-it",
+        "label": "Around it",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.cover.params.ring"
+          }
+        ],
+        "default": "bars"
+      },
+      {
+        "id": "length-of-the-bars",
+        "label": "Length of the bars",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.cover.params.ring_length",
+            "min": 0.1,
+            "max": 0.8
+          }
+        ],
+        "default": 0.714286
+      },
+      {
+        "id": "light",
+        "label": "Light",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.cover.params.glow",
+            "min": 0,
+            "max": 1
+          },
+          {
+            "path": "layers.room.params.brightness",
+            "min": 0.05,
+            "max": 0.55
+          }
+        ],
+        "default": 0.8
+      },
+      {
+        "id": "beats-with-the-bass",
+        "label": "Beats with the bass",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.cover.params.pulse",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.45
+      },
+      {
+        "id": "title-and-artists",
+        "label": "Title and artists",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.song.visible"
+          }
+        ],
+        "default": true
+      }
+    ]
+  },
+  "vinyl": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Vinyl",
+      "description": "The song as a record: the cover is its label, and the tone arm moves inwards as the song goes on. Loud moments put more light on the grooves.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "artwork",
+      "tags": [
+        "record",
+        "cover",
+        "calm"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "room",
+          "type": "backdrop",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "blur": 0.95,
+            "flow": 0.35,
+            "drift": 0.3,
+            "zoom": 1.3,
+            "brightness": 0.36,
+            "saturation": 1.1,
+            "tint": 0,
+            "vignette": 0.75,
+            "react": 0.2
+          }
+        },
+        {
+          "id": "record",
+          "type": "artwork",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0.02,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "vinyl",
+            "place": "start",
+            "size": 1.04,
+            "rounding": 0.08,
+            "change": "flip",
+            "turn": 33.3,
+            "pulse": 0.12,
+            "tilt": 0.22,
+            "pieces": 1,
+            "lift": 0.5,
+            "ring": "none",
+            "ring_length": 0.3,
+            "ring_colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "glow": 0.3,
+            "reflection": 0,
+            "label": 0.4,
+            "disc": "#0d0d10",
+            "shine": 1,
+            "arm": true,
+            "still": false,
+            "when": "always"
+          }
+        },
+        {
+          "id": "song",
+          "type": "track-info",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "place": "end",
+            "size": 0.085,
+            "when": "always",
+            "stay": 8,
+            "cover": false,
+            "album": true,
+            "progress": true,
+            "font": "heading",
+            "color": "palette:text",
+            "shadow": 0.5,
+            "plate": 0
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "artwork",
+        "colors": [
+          "#f2b880",
+          "#c96f4a",
+          "#7d4e57",
+          "#5b6c8f"
+        ],
+        "background": "#120d10",
+        "text": "#fff6ec",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [
+        {
+          "id": "m1",
+          "enabled": true,
+          "source": "energy",
+          "target": "layers.record.params.shine",
+          "mode": "set",
+          "min": 0.65,
+          "max": 1.35,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 180,
+          "release": 700
+        }
+      ],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "the-cover-as",
+        "label": "The cover as",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.record.params.style"
+          }
+        ],
+        "default": "vinyl"
+      },
+      {
+        "id": "turns-per-minute",
+        "label": "Turns per minute",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.record.params.turn",
+            "min": 0,
+            "max": 60
+          }
+        ],
+        "default": 0.555
+      },
+      {
+        "id": "tone-arm",
+        "label": "Tone arm",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.record.params.arm"
+          }
+        ],
+        "default": true
+      },
+      {
+        "id": "size-of-the-label",
+        "label": "Size of the label",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.record.params.label",
+            "min": 0.25,
+            "max": 1
+          }
+        ],
+        "default": 0.2
+      },
+      {
+        "id": "light-in-the-room",
+        "label": "Light in the room",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.room.params.brightness",
+            "min": 0.05,
+            "max": 0.7
+          },
+          {
+            "path": "layers.record.params.glow",
+            "min": 0,
+            "max": 0.7
+          }
+        ],
+        "default": 0.476923
+      },
+      {
+        "id": "title-and-artists",
+        "label": "Title and artists",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.song.visible"
+          }
+        ],
+        "default": true
+      }
+    ]
+  },
+  "karaoke": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Karaoke",
+      "description": "The words, large and in time, two lines at once so there is time to read ahead. Dots count the seconds until singing starts again. Songs without lyrics show their title.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "lyrics",
+      "tags": [
+        "lyrics",
+        "sing along",
+        "party"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "low"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "backdrop",
+          "type": "backdrop",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "blur": 0.9,
+            "flow": 0.7,
+            "drift": 0.5,
+            "zoom": 1.3,
+            "brightness": 0.3,
+            "saturation": 1.1,
+            "tint": 0,
+            "vignette": 0.5,
+            "react": 0.4
+          }
+        },
+        {
+          "id": "words",
+          "type": "lyrics",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "karaoke",
+            "place": "center",
+            "size": 0.115,
+            "font": "heading",
+            "weight": 700,
+            "color": "palette:text",
+            "dim": 0.62,
+            "highlight": "palette:0",
+            "glow": 0.35,
+            "offset": 0,
+            "shadow": 0.55,
+            "plate": 0,
+            "without": "title"
+          }
+        },
+        {
+          "id": "song",
+          "type": "track-info",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "place": "top_left",
+            "size": 0.042,
+            "when": "change",
+            "stay": 10,
+            "cover": true,
+            "album": true,
+            "progress": false,
+            "font": "heading",
+            "color": "palette:text",
+            "shadow": 0.5,
+            "plate": 0
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "artwork",
+        "colors": [
+          "#ffd166",
+          "#ef476f",
+          "#06d6a0",
+          "#118ab2"
+        ],
+        "background": "#0b0a14",
+        "text": "#ffffff",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "lyrics-as",
+        "label": "Lyrics as",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.words.params.style"
+          }
+        ],
+        "default": "karaoke"
+      },
+      {
+        "id": "size",
+        "label": "Size",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.words.params.size",
+            "min": 0.06,
+            "max": 0.18
+          }
+        ],
+        "default": 0.458333
+      },
+      {
+        "id": "color-of-what-s-sung",
+        "label": "Color of what’s sung",
+        "type": "color",
+        "targets": [
+          {
+            "path": "layers.words.params.highlight"
+          }
+        ],
+        "default": "palette:0"
+      },
+      {
+        "id": "lines-to-come",
+        "label": "Lines to come",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.words.params.dim",
+            "min": 0.25,
+            "max": 1
+          }
+        ],
+        "default": 0.493333
+      },
+      {
+        "id": "background",
+        "label": "Background",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.backdrop.params.brightness",
+            "min": 0,
+            "max": 0.6
+          }
+        ],
+        "default": 0.5
+      },
+      {
+        "id": "later",
+        "label": "Later",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.words.params.offset",
+            "min": -2,
+            "max": 2
+          }
+        ],
+        "default": 0.5
+      }
+    ]
+  },
+  "cinema": {
+    "format": "sonara.visualizer.preset",
+    "version": 1,
+    "meta": {
+      "name": "Cinema",
+      "description": "The song’s music video on a dark wall, its colors on the wall around it and the spectrum along the floor. Songs without a video show their cover instead.",
+      "author": "Sonara",
+      "version": "1.0.0",
+      "license": "AGPL-3.0-or-later",
+      "category": "video",
+      "tags": [
+        "video",
+        "cover",
+        "dark"
+      ]
+    },
+    "accessibility": {
+      "flashing": "none",
+      "motion": "medium"
+    },
+    "scene": {
+      "background": {
+        "color": "palette:bg"
+      },
+      "layers": [
+        {
+          "id": "wall",
+          "type": "backdrop",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "blur": 1,
+            "flow": 0.3,
+            "drift": 0.2,
+            "zoom": 1.3,
+            "brightness": 0.13,
+            "saturation": 1.1,
+            "tint": 0,
+            "vignette": 0.9,
+            "react": 0.3
+          }
+        },
+        {
+          "id": "bars",
+          "type": "spectrum",
+          "visible": true,
+          "opacity": 0.8,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "bars": 120,
+            "gap": 0.5,
+            "rounding": 1,
+            "height": 0.2,
+            "base": "bottom",
+            "colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "color_by": "bar",
+            "range": {
+              "from": 30,
+              "to": 16000
+            },
+            "fall": 1.1
+          }
+        },
+        {
+          "id": "video",
+          "type": "video",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0.07,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "fit": "whole",
+            "place": "center",
+            "size": 0.8,
+            "rounding": 0.05,
+            "around": 0.85,
+            "feather": 0,
+            "zoom": 1,
+            "brightness": 1,
+            "contrast": 1,
+            "saturation": 1,
+            "tint": 0,
+            "without": "nothing"
+          }
+        },
+        {
+          "id": "cover",
+          "type": "artwork",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0.07,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "square",
+            "place": "center",
+            "size": 0.66,
+            "rounding": 0.06,
+            "change": "flip",
+            "turn": 33.3,
+            "pulse": 0.2,
+            "tilt": 0.25,
+            "pieces": 1,
+            "lift": 0.5,
+            "ring": "none",
+            "ring_length": 0.3,
+            "ring_colors": [
+              {
+                "at": 0,
+                "color": "palette:0"
+              },
+              {
+                "at": 0.5,
+                "color": "palette:1"
+              },
+              {
+                "at": 1,
+                "color": "palette:2"
+              }
+            ],
+            "glow": 0.7,
+            "reflection": 0,
+            "label": 0.38,
+            "disc": "#0d0d10",
+            "shine": 1,
+            "arm": false,
+            "still": false,
+            "when": "no_video"
+          }
+        },
+        {
+          "id": "song",
+          "type": "track-info",
+          "visible": true,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "place": "top_left",
+            "size": 0.045,
+            "when": "change",
+            "stay": 12,
+            "cover": false,
+            "album": false,
+            "progress": false,
+            "font": "heading",
+            "color": "palette:text",
+            "shadow": 0.5,
+            "plate": 0
+          }
+        },
+        {
+          "id": "subtitles",
+          "type": "lyrics",
+          "visible": false,
+          "opacity": 1,
+          "blend": "normal",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "stretch": 1,
+            "rotation": 0
+          },
+          "params": {
+            "style": "subtitle",
+            "place": "bottom",
+            "size": 0.075,
+            "font": "heading",
+            "weight": 700,
+            "color": "palette:text",
+            "dim": 0.38,
+            "highlight": "palette:text",
+            "glow": 0.25,
+            "offset": 0,
+            "shadow": 0,
+            "plate": 0.6,
+            "without": "nothing"
+          }
+        }
+      ],
+      "effects": [],
+      "palette": {
+        "source": "artwork",
+        "colors": [
+          "#6ea8ff",
+          "#8f7bff",
+          "#e07bc7"
+        ],
+        "background": "#07080c",
+        "text": "#f4f5fa",
+        "behavior": "fixed",
+        "speed": 0.3,
+        "shift": 0,
+        "monochrome": false,
+        "contrast": "normal"
+      },
+      "mappings": [
+        {
+          "id": "m1",
+          "enabled": true,
+          "source": "bass",
+          "target": "layers.video.params.around",
+          "mode": "set",
+          "min": 0.6,
+          "max": 0.95,
+          "sensitivity": 1,
+          "threshold": 0,
+          "invert": false,
+          "curve": "linear",
+          "attack": 120,
+          "release": 600
+        }
+      ],
+      "speed": 1
+    },
+    "controls": [
+      {
+        "id": "size-of-the-video",
+        "label": "Size of the video",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.video.params.size",
+            "min": 0.5,
+            "max": 1
+          },
+          {
+            "path": "layers.cover.params.size",
+            "min": 0.4,
+            "max": 0.9
+          }
+        ],
+        "default": 0.6
+      },
+      {
+        "id": "spectrum-below-it",
+        "label": "Spectrum below it",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.bars.opacity",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "default": 0.8
+      },
+      {
+        "id": "light-on-the-wall",
+        "label": "Light on the wall",
+        "type": "number",
+        "targets": [
+          {
+            "path": "layers.wall.params.brightness",
+            "min": 0,
+            "max": 0.45
+          }
+        ],
+        "default": 0.288889
+      },
+      {
+        "id": "subtitles",
+        "label": "Subtitles",
+        "type": "boolean",
+        "targets": [
+          {
+            "path": "layers.subtitles.visible"
+          }
+        ],
+        "default": false
+      },
+      {
+        "id": "title-and-artists",
+        "label": "Title and artists",
+        "type": "choice",
+        "targets": [
+          {
+            "path": "layers.song.params.when"
+          }
+        ],
+        "default": "change"
+      }
+    ]
   }
 }

@@ -22,17 +22,30 @@ export interface Size {
   ratio: number;
 }
 
-/** One line of synced lyrics; the app's own shape (`LyricsLine`) fits. */
+/** One line of synced lyrics. The app makes it from its own (`stageLyrics` in lib/viz-app/media.ts). */
 export interface MediaLyricsLine {
   start_ms: number;
   end_ms?: number | null;
   text: string;
+  /** Their texts join into the line's: each has the space that follows it. */
   words?: { start_ms: number; end_ms?: number | null; text: string }[] | null;
+  /** The words' times are a guess the person asked for; the picture says so. */
+  estimated?: boolean;
+}
+
+/** Parts of the picture, 0–0.45 from each side, that the page covers (a notch, its controls). */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
 }
 
 /** What the app shows the engine. The engine fetches nothing by itself. */
 export interface StageMedia {
   track: { id: string; title: string; artist: string; album: string | null; durationS: number; year?: number | null; genre?: string | null } | null;
+  /** What plays after it. */
+  next: { title: string; artist: string } | null;
   /** The cover, decoded; null = none. The app keeps it alive until it gives another. */
   artwork: ImageBitmap | HTMLImageElement | HTMLCanvasElement | null;
   /** The same as an address of this app, for the lite renderer. */
@@ -41,8 +54,10 @@ export interface StageMedia {
   lyrics: { synced: boolean; lines: MediaLyricsLine[]; plain: string | null; offsetMs: number; credit: string | null } | null;
   /** The page's own <video> while it plays the song's video. Read only: never play, pause, seek or move it. */
   video: HTMLVideoElement | null;
-  /** Families of the theme, for text. */
+  /** Families of the theme, for text: real names (a canvas doesn't know `var(…)`). Give a new object once a font has loaded. */
   fonts: { display: string; body: string };
+  /** Text, covers and videos stay out of these; backgrounds don't. */
+  insets: Insets;
   /** An image of the preset (`asset:<id>`), decoded, or null. */
   image(id: string): Promise<ImageBitmap | null>;
 }
@@ -62,6 +77,8 @@ export interface UpdateContext {
   frame: AnalysisFrame;
   /** Visual seconds since the last frame (0 while standing still, 0.1 at most). Use it, not a clock. */
   dt: number;
+  /** Real seconds since the last frame, also while the picture stands still: for text and covers that come and go. */
+  wall: number;
   /** Visual seconds since the preset started: slower with reduced motion, still after a pause. */
   time: number;
   /** Since this stage's last frame. Use these, not `frame.beat`: a stage may draw less often than the analysis runs. */
@@ -110,6 +127,8 @@ export interface LayerInstance {
   target?: { scale?: number; depth?: boolean; samples?: number };
   /** The picture's size changed. Keep what a simulation has built up. */
   resize?(size: Size): void;
+  /** Asked now and then while playback is paused and nothing is drawn: true = draw me again (a clock). */
+  outdated?(): boolean;
   dispose(): void;
 }
 

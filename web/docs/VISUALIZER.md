@@ -94,6 +94,24 @@ An effect is the same in `effects/<type>/{spec,effect}.ts`. A transition is a GL
 - `animatable: false`: connections can't move it.
 - `show_if`, `advanced`, `group`: for editors.
 
+## The song, its words and its pictures
+
+What a page shows besides the sound goes in through `stage.setMedia(partial)`: `track`, `next` (the song after it), `artwork` (decoded; same address, same object), `artworkUrl`, `lyrics`, `video` (the page's own `<video>`, read only), `fonts` (real family lists), `insets` (shares of the picture the page covers: text, covers and videos keep out, backgrounds don't) and `image(id)`. The pages make them with `lib/viz-app/media.ts` (`stageLyrics`, `stageFonts`, `besideVideo`, `ambientInsets`), `palette.ts` (`personPalette`, `paletteInputs`, `coverColors`, `lockPalette`), `dress.ts` (the person's title, lyrics and still covers on any preset) and `lib/videos/video-picture.ts` (which video the page shows; an embedded player never gets a picture over it).
+
+Layers that show text and covers build on `layers/shared/`:
+
+| | |
+|---|---|
+| `place.ts` | Regions for the places of `scene/words.ts`, without the insets; halves side by side or one above the other |
+| `type.ts` | Setting text in rows for any script: even rows, right-to-left runs, Chinese and Japanese between characters, where each word stands |
+| `words.ts`, `painter.ts` | A text drawn once in white, then moved, colored, filled word by word, blurred or lit, the same in both backends (`paintedLayer`) |
+| `ink.ts` | Colors of text that can be read on the palette's ground (`readable`), sung words that stand out (`apart`), `Seen` to notice changes without allocating |
+| `cover.ts` | Covers as textures shared per context, soft copies, `exposure` so light and dark covers end up equally bright, `CoverTurn` for changes |
+| `fallback-cover.ts` | A calm picture for songs without a cover, always the same for the same song, without letters |
+| `plane.ts` | A flat thing in space seen by a camera in front of the picture (lyrics "in space") |
+
+`ctx.wall` is real time, also while the picture stands still (text that comes and goes); `ctx.dt` stops. A stage at rest looks every 400 ms whether the position moved (a seek while paused) or a layer's `outdated()` says it shows something that isn't true any more (a clock), and draws once.
+
 ## Add a preset
 
 `presets/<id>.ts` with `export default definePreset({ … })`, one line in `presets/index.ts`, then the export and `lab.mjs previews --preset <id>` for its picture in `public/visualizer/`. Only write what differs from the defaults. A test fails when `normalize` has to correct anything, when it has fewer than 3 or more than 6 controls, or when it is `strong`.
@@ -146,6 +164,6 @@ node scripts/visualizer-lab/lab.mjs bench --backend webgl2,canvas2d --quality ba
 node scripts/visualizer-lab/lab.mjs shot --file x.json --signal silence --set layers.a.params.size=0.9
 ```
 
-Pictures go to `visualizer-lab-out/` (not in git). `--software` draws on the processor, as a computer without a graphics card does.
+Pictures go to `visualizer-lab-out/` (not in git). `--software` draws on the processor, as a computer without a graphics card does. `--lyrics words|lines|plain|rtl|cjk|gaps|estimated|none` chooses the sample song's words, `--video` gives it a made-up video, `--change 8 --next dark` starts the next song at second 8 with a dark cover.
 
 Tests use strict stand-ins for the contexts (`render/testing.ts`): a NaN, a texture read while it's drawn into, or an object that is not freed fails them. `new StageBench()` is a stage on a clock the test moves.

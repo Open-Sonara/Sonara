@@ -139,6 +139,10 @@ export class AnalysisHub {
   get playing(): boolean {
     return this.clock.playing();
   }
+  /** Where the player is now, in seconds; null = nothing loaded. */
+  get position(): number | null {
+    return this.clock.position();
+  }
 
   /** Nothing changes any more: paused (or stopped) and decayed. */
   get idle(): boolean {
