@@ -317,6 +317,17 @@ from sonara.models.videos import (
     VideoPlay,
     VideoPreferences,
 )
+from sonara.models.visualizer import (
+    VisualizerCollection,
+    VisualizerDeviceSettings,
+    VisualizerImage,
+    VisualizerLight,
+    VisualizerMark,
+    VisualizerPreset,
+    VisualizerRule,
+    VisualizerTimeline,
+    VisualizerUsage,
+)
 from sonara.models.watch import (
     CatalogChangeEvent,
     MonitoringProviderUsage,
@@ -640,6 +651,15 @@ __all__ = [
     "VideoPlay",
     "VideoPreferences",
     "VirtualTrack",
+    "VisualizerCollection",
+    "VisualizerDeviceSettings",
+    "VisualizerImage",
+    "VisualizerLight",
+    "VisualizerMark",
+    "VisualizerPreset",
+    "VisualizerRule",
+    "VisualizerTimeline",
+    "VisualizerUsage",
     "WatchCalendarFeed",
     "WatchInboxState",
     "WatchNotificationLedger",

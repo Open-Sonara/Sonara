@@ -14,10 +14,10 @@ from sonara.db.base import Base, CreatedAt, UUIDPrimaryKey
 
 API_SCOPES = ("playback:read", "playback:write", "library:read", "library:write", "playlists:read",
               "playlists:write", "statistics:read", "downloads:read", "downloads:write", "imports:write",
-              "library:scan", "inbox:write", "flow:run")  # fmt: skip
+              "library:scan", "inbox:write", "flow:run", "visualizer:read")  # fmt: skip
 
 
-WIDGET_KINDS = ("now_playing", "insights_card")
+WIDGET_KINDS = ("now_playing", "insights_card", "visualizer_overlay")
 
 
 class ApiKey(UUIDPrimaryKey, CreatedAt, Base):
@@ -42,7 +42,8 @@ class ApiKey(UUIDPrimaryKey, CreatedAt, Base):
 
 class WidgetToken(UUIDPrimaryKey, CreatedAt, Base):
     """A public identifier for one embeddable widget: Now Playing, or a statistics card (``kind``, migration 0103). It
-    can only read what the user made public, and nothing once ``expires_at`` has passed (null: until it's revoked)."""
+    can only read what the user made public, and nothing once ``expires_at`` has passed (null: until it's revoked).
+    ``visualizer_overlay`` (migration 0115) is the Visualizer's page for OBS: it shows only what its options name."""
 
     __tablename__ = "widget_tokens"
 

@@ -101,11 +101,13 @@ OPERATION_ORIGINS = ("request", "task", "flow", "migration", "cli", "system")
 
 SNAPSHOT_OWNERS = ("operation", "recycle_bin", "revision", "restore_safety")
 REVISION_ENTITIES = ("playlist", "smart_playlist", "playlist_folder", "flow_workflow", "settings",
-                     "collection_profile", "quality_profile", "storage_rule", "module_config", "theme", "collection")  # fmt: skip
+                     "collection_profile", "quality_profile", "storage_rule", "module_config", "theme", "collection",
+                     "visualizer_preset", "visualizer_collection")  # fmt: skip
 REVISION_SOURCES = ("user", "system", "flow", "migration", "restore", "import")
 BIN_ENTITIES = ("track", "album", "artist", "audio_file", "playlist", "playlist_folder", "collection",
                 "collection_profile", "quality_profile", "flow_workflow", "tag", "genre", "followed_artist",
-                "source_subscription", "blend", "insights_dashboard", "insights_report")  # fmt: skip
+                "source_subscription", "blend", "insights_dashboard", "insights_report", "visualizer_preset",
+                "visualizer_collection")  # fmt: skip
 BIN_STATES = ("trashed", "restored", "purged", "expired")
 DELETION_KINDS = ("user", "listening_history", "watch_data", "entity_purge", "track_purge", "file_purge",
                   "timemachine_data", "blend_membership", "blend_data", "insights_data",

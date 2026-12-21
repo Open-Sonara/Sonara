@@ -51,6 +51,8 @@ PERMISSIONS: Final[dict[str, str]] = {
     "restore tests, protection rules and permanent deletion (Sonara Vault).",
     "blend.use": "Create and run Blends and invite people to them (Sonara Blend).",
     "insights.use": "Create dashboards, reports and exports and share statistics (Sonara Insights).",
+    "visualizer.use": "Create, import and share visualizer presets, make overlays and displays, and use lights that are "
+    "open to you (Sonara Visualizer).",
 }
 
 _ALL = tuple(PERMISSIONS)
@@ -78,6 +80,7 @@ _LIBRARY_MANAGER = (
     "vault.restore",
     "blend.use",
     "insights.use",
+    "visualizer.use",
 )
 _USER = (
     "library.view",
@@ -92,6 +95,7 @@ _USER = (
     "vault.use",
     "blend.use",
     "insights.use",
+    "visualizer.use",
 )
 _RESTRICTED = ("library.view", "library.stream")
 

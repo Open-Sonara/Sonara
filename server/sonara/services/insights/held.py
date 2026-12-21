@@ -114,6 +114,14 @@ TABLES: dict[str, Held] = {h.table: h for h in (
     _h("user_discovery_preferences", THEIRS, "choices.discover"),
     _h("eq_presets", THEIRS, "equalizer"),
     _h("track_eq", THEIRS, "equalizer"),
+    _h("visualizer_presets", THEIRS, "visualizer.presets"),
+    _h("visualizer_marks", THEIRS, "visualizer.favorites_and_controls"),
+    _h("visualizer_collections", THEIRS, "visualizer.collections"),
+    _h("visualizer_rules", THEIRS, "visualizer.rules"),
+    _h("visualizer_timelines", THEIRS, "visualizer.timelines"),
+    _h("visualizer_images", THEIRS, "visualizer.pictures", leave=("sha256",)),
+    _h("visualizer_device_settings", THEIRS, "visualizer.devices"),
+    _h("visualizer_usage", NOTHING, "visualizer.usage"),
     # --- music ---
     _h("favorites", THEIRS, "favorites"),
     _h("user_ratings", THEIRS, "ratings"),
@@ -263,6 +271,8 @@ SECTIONS: dict[str, str] = {
     "transfers": "What you streamed and downloaded per day, in bytes.",
     "downloads": "The music you asked Sonara to get, and what became of it.",
     "equalizer": "Your equalizer presets and the settings of single songs.",
+    "visualizer": "Your visualizer presets, collections, rules and timelines, which pictures you uploaded (by id), what you marked, "
+                  "the settings per device, and how often you used which preset if you turned that on.",
     "watch": "Artists you follow, what you monitor, reminders, calendar feeds and the history of it.",
     "time_machine": "Memories, life chapters, listening eras, images (by id), shares and soundtracks.",
     "blends": "The Blends you are in: what you share there, votes, notes, suggestions and your taste as it's stored.",
