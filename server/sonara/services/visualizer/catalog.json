@@ -9,14 +9,14 @@
   "nodes": 64,
   "edges": 128,
   "controls": 12,
+  "control_targets": 8,
   "assets": 4,
   "asset_bytes": 1500000,
+  "asset_pixels": 2048,
   "document_bytes": 262144,
   "code_bytes": 65536,
   "code_total_bytes": 131072,
   "name": 100,
-  "asset_pixels": 2048,
-  "control_targets": 8,
   "description": 1000,
   "author": 100,
   "license": 60,
@@ -144,16 +144,16 @@
    "label": "Bass",
    "kind": "level",
    "needs": [
-    "spectrum"
+    "levels"
    ],
    "estimated": false
   },
   {
    "id": "mid",
-   "label": "Mids",
+   "label": "Middle",
    "kind": "level",
    "needs": [
-    "spectrum"
+    "levels"
    ],
    "estimated": false
   },
@@ -162,18 +162,19 @@
    "label": "Treble",
    "kind": "level",
    "needs": [
-    "spectrum"
+    "levels"
    ],
    "estimated": false
   },
   {
    "id": "energy",
-   "label": "Energy",
+   "label": "Overall level",
    "kind": "level",
    "needs": [
     "levels"
    ],
-   "estimated": false
+   "estimated": false,
+   "help": "How loud it is, compared with the rest of this song"
   },
   {
    "id": "band",
@@ -183,6 +184,54 @@
     "spectrum"
    ],
    "estimated": false
+  },
+  {
+   "id": "peak",
+   "label": "Peak",
+   "kind": "level",
+   "needs": [
+    "levels"
+   ],
+   "estimated": false
+  },
+  {
+   "id": "loudness",
+   "label": "Loudness",
+   "kind": "level",
+   "needs": [
+    "levels"
+   ],
+   "estimated": true,
+   "help": "Over 3 seconds: follows quiet and loud parts, not single notes"
+  },
+  {
+   "id": "dynamics",
+   "label": "Dynamics",
+   "kind": "level",
+   "needs": [
+    "levels"
+   ],
+   "estimated": false,
+   "help": "How far peaks stand out"
+  },
+  {
+   "id": "centroid",
+   "label": "Brightness of the sound",
+   "kind": "level",
+   "needs": [
+    "levels"
+   ],
+   "estimated": false
+  },
+  {
+   "id": "flux",
+   "label": "Change",
+   "kind": "level",
+   "needs": [
+    "tempo"
+   ],
+   "estimated": false,
+   "help": "How much new sound comes in"
   },
   {
    "id": "beat",
@@ -195,21 +244,64 @@
   },
   {
    "id": "onset",
-   "label": "Onset",
+   "label": "New note or drum",
    "kind": "event",
    "needs": [
-    "spectrum"
+    "tempo"
    ],
    "estimated": true
   },
   {
+   "id": "beat_phase",
+   "label": "Between two beats",
+   "kind": "level",
+   "needs": [
+    "tempo"
+   ],
+   "estimated": true
+  },
+  {
+   "id": "tempo",
+   "label": "Tempo",
+   "kind": "level",
+   "needs": [
+    "tempo"
+   ],
+   "estimated": true,
+   "help": "60 to 200 BPM"
+  },
+  {
    "id": "balance",
-   "label": "Balance",
+   "label": "Left and right",
    "kind": "signed",
    "needs": [
     "stereo"
    ],
    "estimated": false
+  },
+  {
+   "id": "width",
+   "label": "Stereo width",
+   "kind": "level",
+   "needs": [
+    "stereo"
+   ],
+   "estimated": false
+  },
+  {
+   "id": "position",
+   "label": "Place in the song",
+   "kind": "level",
+   "needs": [],
+   "estimated": false
+  },
+  {
+   "id": "wave",
+   "label": "Slow wave (not the music)",
+   "kind": "level",
+   "needs": [],
+   "estimated": false,
+   "help": "Goes up and down every 12 seconds"
   }
  ],
  "blends": [
@@ -219,7 +311,7 @@
   },
   {
    "id": "add",
-   "label": "Add"
+   "label": "Add light"
   },
   {
    "id": "screen",
@@ -228,6 +320,38 @@
   {
    "id": "multiply",
    "label": "Multiply"
+  },
+  {
+   "id": "overlay",
+   "label": "Overlay"
+  },
+  {
+   "id": "soft_light",
+   "label": "Soft light"
+  },
+  {
+   "id": "hard_light",
+   "label": "Hard light"
+  },
+  {
+   "id": "lighten",
+   "label": "Lighten"
+  },
+  {
+   "id": "darken",
+   "label": "Darken"
+  },
+  {
+   "id": "color_dodge",
+   "label": "Dodge"
+  },
+  {
+   "id": "difference",
+   "label": "Difference"
+  },
+  {
+   "id": "exclusion",
+   "label": "Exclusion"
   }
  ],
  "masks": [
@@ -286,32 +410,61 @@
   {
    "id": "cut",
    "label": "Cut",
-   "motion": "still",
-   "flashing": "none"
-  },
-  {
-   "id": "crossfade",
-   "label": "Crossfade",
-   "motion": "still",
-   "flashing": "none"
-  }
- ],
- "layers": [
-  {
-   "type": "gradient",
-   "label": "Gradient",
-   "group": "background",
-   "help": "Two or more colors flowing into each other.",
    "backends": [
     "webgl2",
     "canvas2d",
     "lite"
    ],
    "flashing": "none",
+   "motion": "still"
+  },
+  {
+   "id": "crossfade",
+   "label": "Crossfade",
+   "backends": [
+    "webgl2",
+    "canvas2d",
+    "lite"
+   ],
+   "flashing": "none",
+   "motion": "still"
+  }
+ ],
+ "layers": [
+  {
+   "type": "gradient",
+   "label": "Color field",
+   "help": "Soft colors that drift slowly. Good as the lowest layer",
+   "group": "background",
+   "backends": [
+    "webgl2",
+    "canvas2d"
+   ],
+   "flashing": "none",
    "motion": "low",
-   "cost": 4,
+   "cost": 8,
    "coverage": 1,
    "params": [
+    {
+     "key": "shape",
+     "label": "Shape",
+     "type": "choice",
+     "default": "clouds",
+     "choices": [
+      {
+       "value": "clouds",
+       "label": "Soft clouds"
+      },
+      {
+       "value": "linear",
+       "label": "From side to side"
+      },
+      {
+       "value": "radial",
+       "label": "From the center"
+      }
+     ]
+    },
     {
      "key": "colors",
      "label": "Colors",
@@ -319,6 +472,10 @@
      "default": [
       {
        "at": 0,
+       "color": "palette:bg"
+      },
+      {
+       "at": 0.5,
        "color": "palette:0"
       },
       {
@@ -326,29 +483,6 @@
        "color": "palette:1"
       }
      ]
-    },
-    {
-     "key": "angle",
-     "label": "Angle",
-     "type": "number",
-     "default": 90,
-     "min": 0,
-     "max": 360,
-     "step": 1,
-     "animatable": true,
-     "unit": "°",
-     "flash": 0
-    },
-    {
-     "key": "drift",
-     "label": "Drift",
-     "type": "number",
-     "default": 0.2,
-     "min": 0,
-     "max": 1,
-     "step": 0.01,
-     "animatable": true,
-     "flash": 0
     },
     {
      "key": "brightness",
@@ -360,21 +494,73 @@
      "step": 0.01,
      "animatable": true,
      "flash": 1
+    },
+    {
+     "key": "angle",
+     "label": "Direction",
+     "type": "number",
+     "default": 90,
+     "min": 0,
+     "max": 360,
+     "step": 1,
+     "animatable": true,
+     "unit": "°",
+     "show_if": {
+      "key": "shape",
+      "values": [
+       "linear"
+      ]
+     }
+    },
+    {
+     "key": "scale",
+     "label": "Size of the shapes",
+     "type": "number",
+     "default": 1,
+     "min": 0.3,
+     "max": 3,
+     "step": 0.1,
+     "animatable": true,
+     "unit": "×",
+     "flash": 0.15
+    },
+    {
+     "key": "spread",
+     "label": "Mix of the colors",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.4,
+     "help": "Low keeps more of the first color"
+    },
+    {
+     "key": "speed",
+     "label": "Movement",
+     "type": "number",
+     "default": 0.3,
+     "min": 0,
+     "max": 2,
+     "step": 0.01,
+     "animatable": true,
+     "unit": "×"
     }
    ]
   },
   {
    "type": "spectrum",
    "label": "Spectrum",
+   "help": "One bar per range of frequencies",
    "group": "spectrum",
-   "help": "One bar per range of frequencies.",
    "backends": [
     "webgl2",
     "canvas2d",
     "lite"
    ],
    "flashing": "none",
-   "motion": "low",
+   "motion": "medium",
    "cost": 10,
    "coverage": 0.4,
    "params": [
@@ -382,55 +568,93 @@
      "key": "bars",
      "label": "Bars",
      "type": "integer",
-     "default": 48,
+     "default": 64,
      "min": 8,
      "max": 256,
-     "step": 1,
-     "animatable": false
+     "step": 1
     },
     {
      "key": "gap",
-     "label": "Gap",
+     "label": "Space between them",
      "type": "number",
-     "default": 0.25,
+     "default": 0.35,
      "min": 0,
      "max": 0.9,
      "step": 0.01,
      "animatable": true,
-     "flash": 0.05
+     "flash": 0.1
+    },
+    {
+     "key": "rounding",
+     "label": "Rounded ends",
+     "type": "number",
+     "default": 1,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true
     },
     {
      "key": "height",
      "label": "Height",
      "type": "number",
-     "default": 0.6,
-     "min": 0.05,
+     "default": 0.7,
+     "min": 0,
      "max": 1,
      "step": 0.01,
      "animatable": true,
-     "flash": 0.3
+     "flash": 0.4
     },
     {
-     "key": "shape",
-     "label": "Shape",
+     "key": "base",
+     "label": "They stand",
      "type": "choice",
-     "default": "rounded",
+     "default": "bottom",
      "choices": [
       {
-       "value": "rounded",
-       "label": "Rounded"
+       "value": "bottom",
+       "label": "At the bottom"
       },
       {
-       "value": "square",
-       "label": "Square"
+       "value": "center",
+       "label": "In the middle"
       }
      ]
     },
     {
-     "key": "mirror",
-     "label": "Mirror",
-     "type": "boolean",
-     "default": false
+     "key": "colors",
+     "label": "Colors",
+     "type": "gradient",
+     "default": [
+      {
+       "at": 0,
+       "color": "palette:0"
+      },
+      {
+       "at": 0.5,
+       "color": "palette:1"
+      },
+      {
+       "at": 1,
+       "color": "palette:2"
+      }
+     ]
+    },
+    {
+     "key": "color_by",
+     "label": "Colors run",
+     "type": "choice",
+     "default": "bar",
+     "choices": [
+      {
+       "value": "bar",
+       "label": "From left to right"
+      },
+      {
+       "value": "level",
+       "label": "With the level"
+      }
+     ]
     },
     {
      "key": "range",
@@ -440,69 +664,60 @@
       "from": 30,
       "to": 16000
      },
-     "min": 20,
-     "max": 20000,
-     "unit": "Hz"
+     "advanced": true
     },
     {
-     "key": "color",
-     "label": "Color",
-     "type": "color",
-     "default": "palette:1"
+     "key": "fall",
+     "label": "Falls back in",
+     "type": "number",
+     "default": 0.8,
+     "min": 0.05,
+     "max": 3,
+     "step": 0.1,
+     "animatable": false,
+     "unit": "s",
+     "advanced": true
     }
    ]
   },
   {
-   "type": "shader",
-   "label": "Shader",
+   "type": "aurora",
+   "label": "Northern lights",
+   "help": "Curtains of light over a dark landscape",
    "group": "shader",
-   "help": "A picture computed for every pixel.",
    "backends": [
-    "webgl2"
+    "webgl2",
+    "canvas2d"
    ],
    "flashing": "none",
-   "motion": "medium",
-   "cost": 40,
-   "coverage": 1,
+   "motion": "low",
+   "cost": 45,
+   "coverage": 0.8,
    "params": [
     {
-     "key": "program",
-     "label": "Program",
-     "type": "choice",
-     "default": "aurora",
-     "choices": [
+     "key": "colors",
+     "label": "Colors, from low to high",
+     "type": "gradient",
+     "default": [
       {
-       "value": "aurora",
-       "label": "Aurora"
+       "at": 0,
+       "color": "palette:0"
       },
       {
-       "value": "custom",
-       "label": "Your own"
+       "at": 0.5,
+       "color": "palette:1"
+      },
+      {
+       "at": 1,
+       "color": "palette:2"
       }
      ]
     },
     {
-     "key": "code",
-     "label": "Code",
-     "type": "code",
-     "default": ""
-    },
-    {
-     "key": "detail",
-     "label": "Detail",
+     "key": "brightness",
+     "label": "Brightness",
      "type": "number",
-     "default": 0.5,
-     "min": 0,
-     "max": 1,
-     "step": 0.01,
-     "animatable": true,
-     "flash": 0.1
-    },
-    {
-     "key": "glow",
-     "label": "Glow",
-     "type": "number",
-     "default": 0.5,
+     "default": 0.6,
      "min": 0,
      "max": 1,
      "step": 0.01,
@@ -510,51 +725,261 @@
      "flash": 0.6
     },
     {
-     "key": "image",
-     "label": "Picture",
-     "type": "image",
-     "default": ""
+     "key": "height",
+     "label": "Height of the lights",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.25
+    },
+    {
+     "key": "folds",
+     "label": "Folds",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "help": "How much the curtains wind"
+    },
+    {
+     "key": "rays",
+     "label": "Rays",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "help": "Fine upright streaks"
+    },
+    {
+     "key": "density",
+     "label": "How many",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3
+    },
+    {
+     "key": "speed",
+     "label": "Movement",
+     "type": "number",
+     "default": 1,
+     "min": 0,
+     "max": 3,
+     "step": 0.1,
+     "animatable": true,
+     "unit": "×"
+    },
+    {
+     "key": "horizon",
+     "label": "Horizon",
+     "type": "number",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 0.6,
+     "step": 0.01,
+     "animatable": false,
+     "help": "Share of the picture under it",
+     "group": "Landscape"
+    },
+    {
+     "key": "stars",
+     "label": "Stars",
+     "type": "number",
+     "default": 0.6,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "group": "Landscape"
+    },
+    {
+     "key": "water",
+     "label": "Water in front",
+     "type": "boolean",
+     "default": true,
+     "group": "Landscape",
+     "help": "Mirrors the lights; off = a plain"
     }
    ]
   },
   {
-   "type": "text",
-   "label": "Text",
-   "group": "text",
-   "help": "Words you write, or about the song.",
+   "type": "shader",
+   "label": "Shader",
+   "help": "A picture written as GLSL code",
+   "group": "shader",
    "backends": [
-    "webgl2",
-    "canvas2d",
-    "lite"
+    "webgl2"
    ],
    "flashing": "none",
-   "motion": "still",
-   "cost": 2,
-   "coverage": 0.1,
+   "motion": "medium",
+   "cost": 30,
+   "coverage": 1,
    "params": [
     {
-     "key": "text",
-     "label": "Text",
-     "type": "text",
-     "default": "{title}"
+     "key": "code",
+     "label": "Code",
+     "type": "code",
+     "default": "// Rings that follow the bass. u_p1: how many, u_p2: how soft.\nvec4 draw(vec2 uv) {\n  vec2 p = centered(uv);\n  float r = length(p);\n  float angle = atan(p.y, p.x) / TAU + 0.5;\n\n  float level = spectrum(abs(angle * 2.0 - 1.0));\n  float rings = 0.5 + 0.5 * cos(r * mix(8.0, 60.0, u_p1) - uPhase * 2.0 - uBass * 3.0);\n  float light = pow(rings, mix(12.0, 1.5, u_p2)) * smoothstep(1.4, 0.1, r);\n  light *= 0.35 + 0.65 * level;\n\n  vec3 color = palette(r * 0.6 + angle * 0.2) * light;\n  return vec4(color + grain() / 255.0, clamp(light, 0.0, 1.0));\n}\n",
+     "language": "glsl"
     },
     {
-     "key": "size",
-     "label": "Size",
+     "key": "speed",
+     "label": "Speed",
      "type": "number",
-     "default": 0.08,
-     "min": 0.02,
-     "max": 0.5,
+     "default": 1,
+     "min": 0,
+     "max": 3,
+     "step": 0.1,
+     "animatable": true,
+     "unit": "×"
+    },
+    {
+     "key": "p1",
+     "label": "Value 1",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
      "step": 0.01,
      "animatable": true,
-     "flash": 0.05
+     "flash": 0.3
     },
     {
-     "key": "color",
-     "label": "Color",
+     "key": "p2",
+     "label": "Value 2",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3
+    },
+    {
+     "key": "p3",
+     "label": "Value 3",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3
+    },
+    {
+     "key": "p4",
+     "label": "Value 4",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3
+    },
+    {
+     "key": "p5",
+     "label": "Value 5",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3,
+     "advanced": true
+    },
+    {
+     "key": "p6",
+     "label": "Value 6",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3,
+     "advanced": true
+    },
+    {
+     "key": "p7",
+     "label": "Value 7",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3,
+     "advanced": true
+    },
+    {
+     "key": "p8",
+     "label": "Value 8",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": true,
+     "flash": 0.3,
+     "advanced": true
+    },
+    {
+     "key": "color_a",
+     "label": "Color A",
      "type": "color",
-     "default": "palette:text"
+     "default": "palette:0"
+    },
+    {
+     "key": "color_b",
+     "label": "Color B",
+     "type": "color",
+     "default": "palette:1"
+    },
+    {
+     "key": "colors",
+     "label": "Colors",
+     "type": "gradient",
+     "default": [
+      {
+       "at": 0,
+       "color": "palette:bg"
+      },
+      {
+       "at": 0.333333,
+       "color": "palette:0"
+      },
+      {
+       "at": 0.666667,
+       "color": "palette:1"
+      },
+      {
+       "at": 1,
+       "color": "palette:2"
+      }
+     ]
+    },
+    {
+     "key": "image",
+     "label": "Image",
+     "type": "image",
+     "default": "",
+     "advanced": true
     }
+   ],
+   "rebuild": [
+    "code"
    ]
   }
  ],
@@ -562,18 +987,20 @@
   {
    "type": "bloom",
    "label": "Glow",
+   "help": "Bright parts shine onto what is around them",
    "backends": [
-    "webgl2"
+    "webgl2",
+    "canvas2d"
    ],
    "flashing": "none",
    "motion": "still",
-   "cost": 8,
+   "cost": 10,
    "params": [
     {
-     "key": "strength",
+     "key": "amount",
      "label": "Strength",
      "type": "number",
-     "default": 0.5,
+     "default": 0.6,
      "min": 0,
      "max": 2,
      "step": 0.01,
@@ -582,38 +1009,24 @@
     },
     {
      "key": "threshold",
-     "label": "From",
+     "label": "Only what is brighter than",
      "type": "number",
-     "default": 0.6,
+     "default": 0.45,
      "min": 0,
      "max": 1,
      "step": 0.01,
      "animatable": true,
      "flash": 0.2
-    }
-   ]
-  },
-  {
-   "type": "strobe",
-   "label": "Strobe",
-   "backends": [
-    "webgl2",
-    "canvas2d"
-   ],
-   "flashing": "strong",
-   "motion": "still",
-   "cost": 1,
-   "params": [
+    },
     {
-     "key": "strength",
-     "label": "Strength",
+     "key": "radius",
+     "label": "Reach",
      "type": "number",
-     "default": 0.5,
+     "default": 0.6,
      "min": 0,
      "max": 1,
      "step": 0.01,
-     "animatable": true,
-     "flash": 1
+     "animatable": true
     }
    ]
   }
@@ -623,6 +1036,7 @@
    "type": "source",
    "label": "Sound",
    "group": "sound",
+   "help": "One number about the music",
    "inputs": [],
    "outputs": [
     {
@@ -644,7 +1058,7 @@
       },
       {
        "value": "mid",
-       "label": "Mids"
+       "label": "Middle"
       },
       {
        "value": "treble",
@@ -652,9 +1066,276 @@
       },
       {
        "value": "energy",
-       "label": "Energy"
+       "label": "Overall level"
+      },
+      {
+       "value": "peak",
+       "label": "Peak"
+      },
+      {
+       "value": "loudness",
+       "label": "Loudness"
+      },
+      {
+       "value": "dynamics",
+       "label": "Dynamics"
+      },
+      {
+       "value": "centroid",
+       "label": "Brightness of the sound"
+      },
+      {
+       "value": "flux",
+       "label": "Change"
+      },
+      {
+       "value": "beat",
+       "label": "Beat"
+      },
+      {
+       "value": "onset",
+       "label": "New note or drum"
+      },
+      {
+       "value": "beat_phase",
+       "label": "Between two beats"
+      },
+      {
+       "value": "tempo",
+       "label": "Tempo"
+      },
+      {
+       "value": "balance",
+       "label": "Left and right"
+      },
+      {
+       "value": "width",
+       "label": "Stereo width"
+      },
+      {
+       "value": "position",
+       "label": "Place in the song"
+      },
+      {
+       "value": "wave",
+       "label": "Slow wave (not the music)"
       }
      ]
+    }
+   ]
+  },
+  {
+   "type": "band",
+   "label": "Frequency range",
+   "group": "sound",
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "range",
+     "label": "Range",
+     "type": "band",
+     "default": {
+      "from": 60,
+      "to": 120
+     }
+    }
+   ]
+  },
+  {
+   "type": "beat",
+   "label": "Beat",
+   "group": "sound",
+   "help": "Estimated from the music",
+   "event": true,
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "beat",
+     "label": "Beat",
+     "type": "trigger"
+    },
+    {
+     "id": "pulse",
+     "label": "Pulse",
+     "type": "number"
+    },
+    {
+     "id": "phase",
+     "label": "Between beats",
+     "type": "number"
+    }
+   ],
+   "params": []
+  },
+  {
+   "type": "onset",
+   "label": "New note or drum",
+   "group": "sound",
+   "help": "Estimated from the music",
+   "event": true,
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "onset",
+     "label": "Onset",
+     "type": "trigger"
+    },
+    {
+     "id": "pulse",
+     "label": "Pulse",
+     "type": "number"
+    }
+   ],
+   "params": []
+  },
+  {
+   "type": "time",
+   "label": "Time",
+   "group": "time",
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "seconds",
+     "label": "Seconds",
+     "type": "number"
+    },
+    {
+     "id": "cycle",
+     "label": "0 to 1, again and again",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "speed",
+     "label": "Speed",
+     "type": "number",
+     "default": 1,
+     "min": 0,
+     "max": 10,
+     "step": 0.1,
+     "animatable": false
+    },
+    {
+     "key": "period",
+     "label": "Seconds per round",
+     "type": "number",
+     "default": 8,
+     "min": 0.5,
+     "max": 600,
+     "step": 0.5,
+     "animatable": false,
+     "unit": "s"
+    }
+   ]
+  },
+  {
+   "type": "oscillator",
+   "label": "Oscillator",
+   "group": "time",
+   "help": "At most twice a second: faster would flash",
+   "inputs": [
+    {
+     "id": "rate",
+     "label": "Per second",
+     "type": "number",
+     "default": 0.25
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "shape",
+     "label": "Shape",
+     "type": "choice",
+     "default": "sine",
+     "choices": [
+      {
+       "value": "sine",
+       "label": "Sine"
+      },
+      {
+       "value": "triangle",
+       "label": "Triangle"
+      },
+      {
+       "value": "saw",
+       "label": "Rising"
+      },
+      {
+       "value": "square",
+       "label": "On and off"
+      }
+     ]
+    },
+    {
+     "key": "rate",
+     "label": "Per second",
+     "type": "number",
+     "default": 0.25,
+     "min": 0,
+     "max": 2,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "offset",
+     "label": "Start",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "noise",
+   "label": "Wandering",
+   "group": "time",
+   "help": "A value that drifts without a pattern",
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "speed",
+     "label": "Speed",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 5,
+     "step": 0.1,
+     "animatable": false
+    },
+    {
+     "key": "seed",
+     "label": "Variant",
+     "type": "number",
+     "default": 1,
+     "min": 1,
+     "max": 100,
+     "step": 1,
+     "animatable": false
     }
    ]
   },
@@ -679,48 +1360,310 @@
    "outputs": [
     {
      "id": "value",
-     "label": "Result",
+     "label": "Value",
      "type": "number"
     }
    ],
    "params": [
     {
-     "key": "operation",
+     "key": "op",
      "label": "Operation",
      "type": "choice",
      "default": "multiply",
      "choices": [
       {
        "value": "add",
-       "label": "Add"
+       "label": "A + B"
+      },
+      {
+       "value": "subtract",
+       "label": "A − B"
       },
       {
        "value": "multiply",
-       "label": "Multiply"
+       "label": "A × B"
+      },
+      {
+       "value": "divide",
+       "label": "A ÷ B"
+      },
+      {
+       "value": "min",
+       "label": "The smaller"
+      },
+      {
+       "value": "max",
+       "label": "The larger"
+      },
+      {
+       "value": "power",
+       "label": "A to the power of B"
+      },
+      {
+       "value": "modulo",
+       "label": "Rest of A ÷ B"
+      },
+      {
+       "value": "average",
+       "label": "Average"
+      },
+      {
+       "value": "difference",
+       "label": "Distance"
       }
      ]
+    },
+    {
+     "key": "a",
+     "label": "A",
+     "type": "number",
+     "default": 0,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "b",
+     "label": "B",
+     "type": "number",
+     "default": 1,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
     }
    ]
   },
   {
-   "type": "beat",
-   "label": "Beat",
-   "group": "sound",
-   "event": true,
-   "inputs": [],
-   "outputs": [
+   "type": "mix",
+   "label": "Mix",
+   "group": "math",
+   "inputs": [
     {
-     "id": "beat",
-     "label": "Beat",
-     "type": "trigger"
+     "id": "a",
+     "label": "A",
+     "type": "number",
+     "default": 0
     },
     {
-     "id": "pulse",
-     "label": "Pulse",
+     "id": "b",
+     "label": "B",
+     "type": "number",
+     "default": 1
+    },
+    {
+     "id": "amount",
+     "label": "Amount",
+     "type": "number",
+     "default": 0.5
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
      "type": "number"
     }
    ],
-   "params": []
+   "params": [
+    {
+     "key": "a",
+     "label": "A",
+     "type": "number",
+     "default": 0,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "b",
+     "label": "B",
+     "type": "number",
+     "default": 1,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "amount",
+     "label": "Amount",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "clamp",
+   "label": "Limit",
+   "group": "math",
+   "inputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number",
+     "default": 0
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "min",
+     "label": "At least",
+     "type": "number",
+     "default": 0,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "max",
+     "label": "At most",
+     "type": "number",
+     "default": 1,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "remap",
+   "label": "Change range",
+   "group": "math",
+   "inputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number",
+     "default": 0
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "in_min",
+     "label": "From",
+     "type": "number",
+     "default": 0,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "in_max",
+     "label": "to",
+     "type": "number",
+     "default": 1,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "out_min",
+     "label": "becomes",
+     "type": "number",
+     "default": 0,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "out_max",
+     "label": "to",
+     "type": "number",
+     "default": 1,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "limit",
+     "label": "Stay inside",
+     "type": "boolean",
+     "default": true
+    }
+   ]
+  },
+  {
+   "type": "switch",
+   "label": "Switch",
+   "group": "math",
+   "help": "B while the first input is above one half",
+   "event": true,
+   "inputs": [
+    {
+     "id": "condition",
+     "label": "When",
+     "type": "number",
+     "default": 0
+    },
+    {
+     "id": "a",
+     "label": "A",
+     "type": "number",
+     "default": 0
+    },
+    {
+     "id": "b",
+     "label": "B",
+     "type": "number",
+     "default": 1
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "a",
+     "label": "A",
+     "type": "number",
+     "default": 0,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "b",
+     "label": "B",
+     "type": "number",
+     "default": 1,
+     "min": -1000,
+     "max": 1000,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
   },
   {
    "type": "smooth",
@@ -767,6 +1710,207 @@
    ]
   },
   {
+   "type": "threshold",
+   "label": "Threshold",
+   "group": "shape",
+   "event": true,
+   "inputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number",
+     "default": 0
+    }
+   ],
+   "outputs": [
+    {
+     "id": "rise",
+     "label": "Goes above",
+     "type": "trigger"
+    },
+    {
+     "id": "gate",
+     "label": "Is above",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "level",
+     "label": "Level",
+     "type": "number",
+     "default": 0.6,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "gap",
+     "label": "Has to fall by",
+     "type": "number",
+     "default": 0.1,
+     "min": 0,
+     "max": 0.5,
+     "step": 0.01,
+     "animatable": false,
+     "advanced": true
+    }
+   ]
+  },
+  {
+   "type": "trigger",
+   "label": "Envelope",
+   "group": "shape",
+   "help": "Each trigger: up, hold, down",
+   "event": true,
+   "inputs": [
+    {
+     "id": "trigger",
+     "label": "Trigger",
+     "type": "trigger"
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "attack",
+     "label": "Up",
+     "type": "number",
+     "default": 60,
+     "min": 0,
+     "max": 5000,
+     "step": 10,
+     "animatable": false,
+     "unit": "ms"
+    },
+    {
+     "key": "hold",
+     "label": "Hold",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 5000,
+     "step": 10,
+     "animatable": false,
+     "unit": "ms"
+    },
+    {
+     "key": "release",
+     "label": "Down",
+     "type": "number",
+     "default": 400,
+     "min": 0,
+     "max": 5000,
+     "step": 10,
+     "animatable": false,
+     "unit": "ms"
+    }
+   ]
+  },
+  {
+   "type": "counter",
+   "label": "Counter",
+   "group": "shape",
+   "help": "Counts triggers from 0 and starts over",
+   "event": true,
+   "inputs": [
+    {
+     "id": "trigger",
+     "label": "Trigger",
+     "type": "trigger"
+    }
+   ],
+   "outputs": [
+    {
+     "id": "count",
+     "label": "Count",
+     "type": "number"
+    },
+    {
+     "id": "part",
+     "label": "0 to 1",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "steps",
+     "label": "Steps",
+     "type": "number",
+     "default": 4,
+     "min": 2,
+     "max": 64,
+     "step": 1,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "curve",
+   "label": "Curve",
+   "group": "shape",
+   "inputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number",
+     "default": 0
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "curve",
+     "label": "Curve",
+     "type": "choice",
+     "default": "ease",
+     "choices": [
+      {
+       "value": "linear",
+       "label": "Linear"
+      },
+      {
+       "value": "ease",
+       "label": "Soft start and end"
+      },
+      {
+       "value": "square",
+       "label": "Quiet stays quiet"
+      },
+      {
+       "value": "sqrt",
+       "label": "Quiet counts more"
+      },
+      {
+       "value": "exp",
+       "label": "Only the loudest"
+      },
+      {
+       "value": "smoothstep",
+       "label": "Soft switch"
+      },
+      {
+       "value": "step",
+       "label": "On or off"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "type": "color",
    "label": "Color",
    "group": "color",
@@ -788,9 +1932,135 @@
    ]
   },
   {
+   "type": "gradient",
+   "label": "From a gradient",
+   "group": "color",
+   "inputs": [
+    {
+     "id": "place",
+     "label": "Place",
+     "type": "number",
+     "default": 0.5
+    }
+   ],
+   "outputs": [
+    {
+     "id": "color",
+     "label": "Color",
+     "type": "color"
+    }
+   ],
+   "params": [
+    {
+     "key": "colors",
+     "label": "Gradient",
+     "type": "gradient",
+     "default": [
+      {
+       "at": 0,
+       "color": "palette:0"
+      },
+      {
+       "at": 0.5,
+       "color": "palette:1"
+      },
+      {
+       "at": 1,
+       "color": "palette:2"
+      }
+     ]
+    },
+    {
+     "key": "place",
+     "label": "Place",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "palette",
+   "label": "From the palette",
+   "group": "color",
+   "inputs": [
+    {
+     "id": "place",
+     "label": "Place",
+     "type": "number",
+     "default": 0
+    }
+   ],
+   "outputs": [
+    {
+     "id": "color",
+     "label": "Color",
+     "type": "color"
+    }
+   ],
+   "params": [
+    {
+     "key": "place",
+     "label": "Place",
+     "type": "number",
+     "default": 0,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "mix_color",
+   "label": "Mix colors",
+   "group": "color",
+   "inputs": [
+    {
+     "id": "a",
+     "label": "A",
+     "type": "color"
+    },
+    {
+     "id": "b",
+     "label": "B",
+     "type": "color"
+    },
+    {
+     "id": "amount",
+     "label": "Amount",
+     "type": "number",
+     "default": 0.5
+    }
+   ],
+   "outputs": [
+    {
+     "id": "color",
+     "label": "Color",
+     "type": "color"
+    }
+   ],
+   "params": [
+    {
+     "key": "amount",
+     "label": "Amount",
+     "type": "number",
+     "default": 0.5,
+     "min": 0,
+     "max": 1,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
    "type": "output",
    "label": "Moves",
    "group": "output",
+   "help": "0 to 1 becomes the range below. Editors show it as an input of the layer it moves",
    "inputs": [
     {
      "id": "value",
@@ -873,6 +2143,108 @@
    ]
   }
  ],
+ "layer": [
+  {
+   "key": "visible",
+   "label": "Show",
+   "type": "boolean",
+   "default": true,
+   "animatable": true,
+   "flash": 0.6
+  },
+  {
+   "key": "opacity",
+   "label": "Opacity",
+   "type": "number",
+   "default": 1,
+   "min": 0,
+   "max": 1,
+   "step": 0.01,
+   "animatable": true,
+   "flash": 1
+  }
+ ],
+ "transform": [
+  {
+   "key": "x",
+   "label": "Sideways",
+   "type": "number",
+   "default": 0,
+   "min": -1.5,
+   "max": 1.5,
+   "step": 0.1,
+   "animatable": true,
+   "help": "0 is the center, 1 the right edge"
+  },
+  {
+   "key": "y",
+   "label": "Up and down",
+   "type": "number",
+   "default": 0,
+   "min": -1.5,
+   "max": 1.5,
+   "step": 0.1,
+   "animatable": true,
+   "help": "0 is the center, 1 the top edge"
+  },
+  {
+   "key": "scale",
+   "label": "Size",
+   "type": "number",
+   "default": 1,
+   "min": 0.05,
+   "max": 4,
+   "step": 0.1,
+   "animatable": true,
+   "unit": "×",
+   "flash": 0.3
+  },
+  {
+   "key": "stretch",
+   "label": "Width against height",
+   "type": "number",
+   "default": 1,
+   "min": 0.25,
+   "max": 4,
+   "step": 0.1,
+   "animatable": true,
+   "unit": "×",
+   "advanced": true
+  },
+  {
+   "key": "rotation",
+   "label": "Rotation",
+   "type": "number",
+   "default": 0,
+   "min": -360,
+   "max": 360,
+   "step": 1,
+   "animatable": true,
+   "unit": "°"
+  }
+ ],
+ "background": [
+  {
+   "key": "color",
+   "label": "Background",
+   "type": "color",
+   "default": "palette:bg",
+   "help": "“Transparent” shows what lies under the picture"
+  }
+ ],
+ "scene": [
+  {
+   "key": "speed",
+   "label": "Speed",
+   "type": "number",
+   "default": 1,
+   "min": 0.1,
+   "max": 3,
+   "step": 0.1,
+   "animatable": true,
+   "unit": "×"
+  }
+ ],
  "camera": [
   {
    "key": "mode",
@@ -916,7 +2288,7 @@
    "default": 1,
    "min": 0.2,
    "max": 5,
-   "step": 0.01,
+   "step": 0.1,
    "animatable": true,
    "unit": "×"
   },
@@ -927,7 +2299,7 @@
    "default": 0.2,
    "min": -1,
    "max": 2,
-   "step": 0.01,
+   "step": 0.1,
    "animatable": true
   },
   {
@@ -962,70 +2334,6 @@
    "step": 0.01,
    "animatable": true,
    "help": "Off with reduced motion"
-  }
- ],
- "transform": [
-  {
-   "key": "x",
-   "label": "Sideways",
-   "type": "number",
-   "default": 0,
-   "min": -1.5,
-   "max": 1.5,
-   "step": 0.01,
-   "animatable": true
-  },
-  {
-   "key": "y",
-   "label": "Up and down",
-   "type": "number",
-   "default": 0,
-   "min": -1.5,
-   "max": 1.5,
-   "step": 0.01,
-   "animatable": true
-  },
-  {
-   "key": "scale",
-   "label": "Size",
-   "type": "number",
-   "default": 1,
-   "min": 0.05,
-   "max": 4,
-   "step": 0.01,
-   "animatable": true,
-   "flash": 0.3,
-   "unit": "×"
-  },
-  {
-   "key": "stretch",
-   "label": "Width against height",
-   "type": "number",
-   "default": 1,
-   "min": 0.25,
-   "max": 4,
-   "step": 0.01,
-   "animatable": true,
-   "unit": "×"
-  },
-  {
-   "key": "rotation",
-   "label": "Rotation",
-   "type": "number",
-   "default": 0,
-   "min": -360,
-   "max": 360,
-   "step": 1,
-   "animatable": true,
-   "unit": "°"
-  }
- ],
- "background": [
-  {
-   "key": "color",
-   "label": "Background",
-   "type": "color",
-   "default": "palette:bg"
   }
  ],
  "palette": {
@@ -1076,52 +2384,77 @@
     "id": "beat",
     "label": "Move on with the beat"
    }
+  ],
+  "params": [
+   {
+    "key": "shift",
+    "label": "Turn the colors",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "step": 0.01,
+    "animatable": true,
+    "flash": 0.15
+   },
+   {
+    "key": "speed",
+    "label": "How fast the colors move",
+    "type": "number",
+    "default": 0.3,
+    "min": 0,
+    "max": 1,
+    "step": 0.01,
+    "animatable": false
+   }
   ]
  },
  "builtin": [
   {
    "id": "aurora",
    "name": "Aurora",
-   "description": "Curtains of light over a dark sky. Bass moves them, treble lights them up.",
-   "category": "shader",
+   "description": "Northern lights over a still lake. The bass lifts the curtains, the voices bend them, bright sounds light up their rays.",
+   "category": "ambient",
    "tags": [
     "calm",
+    "landscape",
     "night"
    ],
    "flashing": "none",
-   "motion": "medium",
+   "motion": "low",
    "backends": [
-    "webgl2"
+    "webgl2",
+    "canvas2d"
    ]
   },
   {
    "id": "spectrum",
    "name": "Spectrum",
-   "description": "Rounded bars from the lowest notes on the left to the highest on the right.",
+   "description": "One bar for each range of frequencies, low notes on the left, high ones on the right, over a soft glow.",
    "category": "spectrum",
    "tags": [
     "bars",
     "classic"
    ],
    "flashing": "none",
-   "motion": "low",
+   "motion": "medium",
    "backends": [
     "webgl2",
-    "canvas2d",
-    "lite"
+    "canvas2d"
    ]
   },
   {
    "id": "minimal",
    "name": "Minimal",
-   "description": "The title and a quiet line of bars. For when the music should be alone.",
-   "category": "ambient",
+   "description": "A row of thin lines in one color that breathes with the music. Easy on the eyes and on the device.",
+   "category": "spectrum",
    "tags": [
     "calm",
-    "text"
+    "simple",
+    "light"
    ],
    "flashing": "none",
-   "motion": "low",
+   "motion": "medium",
    "backends": [
     "webgl2",
     "canvas2d",

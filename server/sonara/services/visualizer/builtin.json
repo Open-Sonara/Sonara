@@ -4,132 +4,15 @@
   "version": 1,
   "meta": {
    "name": "Aurora",
-   "description": "Curtains of light over a dark sky. Bass moves them, treble lights them up.",
+   "description": "Northern lights over a still lake. The bass lifts the curtains, the voices bend them, bright sounds light up their rays.",
    "author": "Sonara",
    "version": "1.0.0",
    "license": "AGPL-3.0-or-later",
-   "category": "shader",
+   "category": "ambient",
    "tags": [
     "calm",
+    "landscape",
     "night"
-   ]
-  },
-  "accessibility": {
-   "flashing": "none",
-   "motion": "medium"
-  },
-  "scene": {
-   "background": {
-    "color": "palette:bg"
-   },
-   "layers": [
-    {
-     "id": "sky",
-     "type": "gradient",
-     "visible": true,
-     "opacity": 1,
-     "blend": "normal",
-     "transform": {
-      "x": 0,
-      "y": 0,
-      "scale": 1,
-      "stretch": 1,
-      "rotation": 0
-     },
-     "params": {
-      "brightness": 0.5
-     }
-    },
-    {
-     "id": "curtains",
-     "type": "shader",
-     "visible": true,
-     "opacity": 1,
-     "blend": "screen",
-     "transform": {
-      "x": 0,
-      "y": 0,
-      "scale": 1,
-      "stretch": 1,
-      "rotation": 0
-     },
-     "params": {
-      "program": "aurora",
-      "detail": 0.6
-     }
-    }
-   ],
-   "effects": [
-    {
-     "type": "bloom",
-     "enabled": true,
-     "params": {
-      "strength": 0.6
-     }
-    }
-   ],
-   "palette": {
-    "source": "preset",
-    "colors": [
-     "#071324",
-     "#1f7a6d",
-     "#59c9a5",
-     "#8f6fd6"
-    ],
-    "background": "#07080d",
-    "text": "#f4f5fb",
-    "behavior": "fixed",
-    "speed": 0.3,
-    "shift": 0,
-    "monochrome": false,
-    "contrast": "normal"
-   },
-   "mappings": [
-    {
-     "id": "m1",
-     "enabled": true,
-     "source": "bass",
-     "target": "layers.curtains.params.detail",
-     "mode": "set",
-     "min": 0.4,
-     "max": 0.8,
-     "sensitivity": 1,
-     "threshold": 0,
-     "invert": false,
-     "curve": "ease",
-     "attack": 300,
-     "release": 900
-    }
-   ],
-   "speed": 1
-  },
-  "controls": [
-   {
-    "id": "detail",
-    "label": "Detail",
-    "type": "number",
-    "targets": [
-     {
-      "path": "layers.curtains.params.detail"
-     }
-    ],
-    "default": 0.6
-   }
-  ]
- },
- "spectrum": {
-  "format": "sonara.visualizer.preset",
-  "version": 1,
-  "meta": {
-   "name": "Spectrum",
-   "description": "Rounded bars from the lowest notes on the left to the highest on the right.",
-   "author": "Sonara",
-   "version": "1.0.0",
-   "license": "AGPL-3.0-or-later",
-   "category": "spectrum",
-   "tags": [
-    "bars",
-    "classic"
    ]
   },
   "accessibility": {
@@ -142,7 +25,226 @@
    },
    "layers": [
     {
-     "id": "back",
+     "id": "sky",
+     "type": "aurora",
+     "visible": true,
+     "opacity": 1,
+     "blend": "normal",
+     "transform": {
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "colors": [
+       {
+        "at": 0,
+        "color": "palette:0"
+       },
+       {
+        "at": 0.3,
+        "color": "palette:0"
+       },
+       {
+        "at": 0.5,
+        "color": "palette:1"
+       },
+       {
+        "at": 0.78,
+        "color": "palette:2"
+       },
+       {
+        "at": 1,
+        "color": "palette:3"
+       }
+      ],
+      "brightness": 0.6,
+      "height": 0.5,
+      "folds": 0.5,
+      "rays": 0.5,
+      "density": 0.5,
+      "speed": 1,
+      "horizon": 0.3,
+      "stars": 0.6,
+      "water": true
+     }
+    }
+   ],
+   "effects": [],
+   "palette": {
+    "source": "preset",
+    "colors": [
+     "#35f0a0",
+     "#2bb8d6",
+     "#7b5cf5",
+     "#e0529c"
+    ],
+    "background": "#060a1a",
+    "text": "#eaf6ff",
+    "behavior": "fixed",
+    "speed": 0.3,
+    "shift": 0,
+    "monochrome": false,
+    "contrast": "normal"
+   },
+   "mappings": [
+    {
+     "id": "m1",
+     "enabled": true,
+     "source": "bass",
+     "target": "layers.sky.params.height",
+     "mode": "set",
+     "min": 0.28,
+     "max": 0.85,
+     "sensitivity": 1,
+     "threshold": 0,
+     "invert": false,
+     "curve": "linear",
+     "attack": 160,
+     "release": 900
+    },
+    {
+     "id": "m2",
+     "enabled": true,
+     "source": "energy",
+     "target": "layers.sky.params.brightness",
+     "mode": "set",
+     "min": 0.42,
+     "max": 0.88,
+     "sensitivity": 1,
+     "threshold": 0,
+     "invert": false,
+     "curve": "linear",
+     "attack": 220,
+     "release": 1200
+    },
+    {
+     "id": "m3",
+     "enabled": true,
+     "source": "mid",
+     "target": "layers.sky.params.folds",
+     "mode": "set",
+     "min": 0.35,
+     "max": 0.65,
+     "sensitivity": 1,
+     "threshold": 0,
+     "invert": false,
+     "curve": "linear",
+     "attack": 1200,
+     "release": 3000
+    },
+    {
+     "id": "m4",
+     "enabled": true,
+     "source": "treble",
+     "target": "layers.sky.params.rays",
+     "mode": "set",
+     "min": 0.3,
+     "max": 0.9,
+     "sensitivity": 1,
+     "threshold": 0,
+     "invert": false,
+     "curve": "linear",
+     "attack": 120,
+     "release": 500
+    }
+   ],
+   "speed": 1
+  },
+  "controls": [
+   {
+    "id": "how-many-lights",
+    "label": "How many lights",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.sky.params.density",
+      "min": 0.1,
+      "max": 1
+     }
+    ],
+    "default": 0.444444
+   },
+   {
+    "id": "movement",
+    "label": "Movement",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.sky.params.speed",
+      "min": 0,
+      "max": 2.5
+     }
+    ],
+    "default": 0.4
+   },
+   {
+    "id": "stars",
+    "label": "Stars",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.sky.params.stars",
+      "min": 0,
+      "max": 1
+     }
+    ],
+    "default": 0.6
+   },
+   {
+    "id": "horizon",
+    "label": "Horizon",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.sky.params.horizon",
+      "min": 0.05,
+      "max": 0.55
+     }
+    ],
+    "default": 0.5
+   },
+   {
+    "id": "water-in-front",
+    "label": "Water in front",
+    "type": "boolean",
+    "targets": [
+     {
+      "path": "layers.sky.params.water"
+     }
+    ],
+    "default": true
+   }
+  ]
+ },
+ "spectrum": {
+  "format": "sonara.visualizer.preset",
+  "version": 1,
+  "meta": {
+   "name": "Spectrum",
+   "description": "One bar for each range of frequencies, low notes on the left, high ones on the right, over a soft glow.",
+   "author": "Sonara",
+   "version": "1.0.0",
+   "license": "AGPL-3.0-or-later",
+   "category": "spectrum",
+   "tags": [
+    "bars",
+    "classic"
+   ]
+  },
+  "accessibility": {
+   "flashing": "none",
+   "motion": "medium"
+  },
+  "scene": {
+   "background": {
+    "color": "palette:bg"
+   },
+   "layers": [
+    {
+     "id": "ground",
      "type": "gradient",
      "visible": true,
      "opacity": 1,
@@ -155,7 +257,22 @@
       "rotation": 0
      },
      "params": {
-      "brightness": 0.3
+      "shape": "linear",
+      "colors": [
+       {
+        "at": 0,
+        "color": "palette:bg"
+       },
+       {
+        "at": 1,
+        "color": "palette:1"
+       }
+      ],
+      "brightness": 0.3,
+      "angle": 270,
+      "scale": 1,
+      "spread": 0.16,
+      "speed": 0.2
      }
     },
     {
@@ -166,27 +283,65 @@
      "blend": "normal",
      "transform": {
       "x": 0,
-      "y": 0,
-      "scale": 1,
+      "y": 0.12,
+      "scale": 0.92,
       "stretch": 1,
       "rotation": 0
      },
      "params": {
-      "bars": 64,
-      "gap": 0.3
+      "bars": 72,
+      "gap": 0.34,
+      "rounding": 1,
+      "height": 0.72,
+      "base": "bottom",
+      "colors": [
+       {
+        "at": 0,
+        "color": "palette:0"
+       },
+       {
+        "at": 0.35,
+        "color": "palette:1"
+       },
+       {
+        "at": 0.7,
+        "color": "palette:2"
+       },
+       {
+        "at": 1,
+        "color": "palette:3"
+       }
+      ],
+      "color_by": "bar",
+      "range": {
+       "from": 30,
+       "to": 16000
+      },
+      "fall": 0.8
      }
     }
    ],
-   "effects": [],
+   "effects": [
+    {
+     "type": "bloom",
+     "enabled": true,
+     "params": {
+      "amount": 0.55,
+      "threshold": 0.35,
+      "radius": 0.6
+     }
+    }
+   ],
    "palette": {
     "source": "preset",
     "colors": [
-     "#101418",
-     "#4aa3ff",
-     "#9be7ff"
+     "#2dd4f0",
+     "#5b7cfa",
+     "#b45cf0",
+     "#ff6aa9"
     ],
-    "background": "#07080d",
-    "text": "#f4f5fb",
+    "background": "#080a14",
+    "text": "#f3f5ff",
     "behavior": "fixed",
     "speed": 0.3,
     "shift": 0,
@@ -197,17 +352,17 @@
     {
      "id": "m1",
      "enabled": true,
-     "source": "energy",
-     "target": "layers.bars.params.height",
+     "source": "bass",
+     "target": "layers.ground.params.brightness",
      "mode": "set",
-     "min": 0.45,
-     "max": 0.75,
+     "min": 0.2,
+     "max": 0.5,
      "sensitivity": 1,
      "threshold": 0,
      "invert": false,
-     "curve": "ease",
-     "attack": 120,
-     "release": 400
+     "curve": "linear",
+     "attack": 90,
+     "release": 600
     }
    ],
    "speed": 1
@@ -221,21 +376,60 @@
      {
       "path": "layers.bars.params.bars",
       "min": 16,
-      "max": 112
+      "max": 160
      }
     ],
-    "default": 0.5
+    "default": 0.388889
    },
    {
-    "id": "mirror",
-    "label": "Mirrored",
-    "type": "boolean",
+    "id": "space-between-them",
+    "label": "Space between them",
+    "type": "number",
     "targets": [
      {
-      "path": "layers.bars.params.mirror"
+      "path": "layers.bars.params.gap",
+      "min": 0,
+      "max": 0.8
      }
     ],
-    "default": false
+    "default": 0.425
+   },
+   {
+    "id": "rounded-ends",
+    "label": "Rounded ends",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.bars.params.rounding",
+      "min": 0,
+      "max": 1
+     }
+    ],
+    "default": 1
+   },
+   {
+    "id": "they-stand",
+    "label": "They stand",
+    "type": "choice",
+    "targets": [
+     {
+      "path": "layers.bars.params.base"
+     }
+    ],
+    "default": "bottom"
+   },
+   {
+    "id": "glow",
+    "label": "Glow",
+    "type": "number",
+    "targets": [
+     {
+      "path": "effects.0.amount",
+      "min": 0,
+      "max": 1.2
+     }
+    ],
+    "default": 0.458333
    }
   ]
  },
@@ -244,19 +438,20 @@
   "version": 1,
   "meta": {
    "name": "Minimal",
-   "description": "The title and a quiet line of bars. For when the music should be alone.",
+   "description": "A row of thin lines in one color that breathes with the music. Easy on the eyes and on the device.",
    "author": "Sonara",
    "version": "1.0.0",
    "license": "AGPL-3.0-or-later",
-   "category": "ambient",
+   "category": "spectrum",
    "tags": [
     "calm",
-    "text"
+    "simple",
+    "light"
    ]
   },
   "accessibility": {
    "flashing": "none",
-   "motion": "low"
+   "motion": "medium"
   },
   "scene": {
    "background": {
@@ -264,39 +459,40 @@
    },
    "layers": [
     {
-     "id": "title",
-     "type": "text",
+     "id": "lines",
+     "type": "spectrum",
      "visible": true,
-     "opacity": 1,
+     "opacity": 0.92,
      "blend": "normal",
      "transform": {
       "x": 0,
       "y": 0,
-      "scale": 1,
+      "scale": 0.7,
       "stretch": 1,
       "rotation": 0
      },
      "params": {
-      "text": "{title}",
-      "size": 0.07
-     }
-    },
-    {
-     "id": "line",
-     "type": "spectrum",
-     "visible": true,
-     "opacity": 1,
-     "blend": "normal",
-     "transform": {
-      "x": 0,
-      "y": -0.6,
-      "scale": 0.5,
-      "stretch": 1,
-      "rotation": 0
-     },
-     "params": {
-      "bars": 24,
-      "height": 0.12
+      "bars": 40,
+      "gap": 0.72,
+      "rounding": 1,
+      "height": 0.5,
+      "base": "center",
+      "colors": [
+       {
+        "at": 0,
+        "color": "palette:0"
+       },
+       {
+        "at": 1,
+        "color": "palette:1"
+       }
+      ],
+      "color_by": "bar",
+      "range": {
+       "from": 30,
+       "to": 16000
+      },
+      "fall": 1.1
      }
     }
    ],
@@ -304,11 +500,11 @@
    "palette": {
     "source": "preset",
     "colors": [
-     "#0e0e10",
-     "#d7d7dc"
+     "#f2f3f7",
+     "#8d93a8"
     ],
-    "background": "#07080d",
-    "text": "#f4f5fb",
+    "background": "#0b0c10",
+    "text": "#f2f3f7",
     "behavior": "fixed",
     "speed": 0.3,
     "shift": 0,
@@ -318,6 +514,66 @@
    "mappings": [],
    "speed": 1
   },
-  "controls": []
+  "controls": [
+   {
+    "id": "lines",
+    "label": "Lines",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.lines.params.bars",
+      "min": 12,
+      "max": 96
+     }
+    ],
+    "default": 0.333333
+   },
+   {
+    "id": "height",
+    "label": "Height",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.lines.params.height",
+      "min": 0.15,
+      "max": 0.9
+     }
+    ],
+    "default": 0.466667
+   },
+   {
+    "id": "size",
+    "label": "Size",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.lines.transform.scale",
+      "min": 0.3,
+      "max": 1
+     }
+    ],
+    "default": 0.571429
+   },
+   {
+    "id": "color",
+    "label": "Color",
+    "type": "gradient",
+    "targets": [
+     {
+      "path": "layers.lines.params.colors"
+     }
+    ],
+    "default": [
+     {
+      "at": 0,
+      "color": "palette:0"
+     },
+     {
+      "at": 1,
+      "color": "palette:1"
+     }
+    ]
+   }
+  ]
  }
 }
