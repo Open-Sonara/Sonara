@@ -8,5 +8,6 @@ export const BUILT = {
   presets: true,
   /** `/visualizer/collections` and `/visualizer/collections/[id]`. */
   collections: true,
-  rules: false,
+  /** `/visualizer/rules`. */
+  rules: true,
 };
