@@ -2,7 +2,8 @@
 
 /**
  * Sonara Visualizer (Phase 44): what the view and immersive share: the keys (decisions §13), lyrics on or off for this
- * picture, next and previous preset, and intensity and brightness (the person's own, saved: the same as in the settings).
+ * picture, next and previous preset, intensity and brightness (the person’s own, saved: the same as in the settings), and the
+ * preset’s own controls.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -117,4 +118,21 @@ export function useVizKeys(where: "view" | "immersive", extra: { onFullscreen?: 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [where]);
+}
+
+/** The preset's own controls that do something in the picture drawn now, and moving them (the session keeps them). */
+export function useVizQuick() {
+  const quick = useVizPlayer((s) => s.quick);
+  const set = useCallback((id: string, value: number | boolean | string) => {
+    void loadVizSession()
+      .then(({ vizSession }) => vizSession().setControl(id, value))
+      .catch(() => undefined);
+  }, []);
+  const reset = useCallback(() => {
+    void loadVizSession()
+      .then(({ vizSession }) => vizSession().resetControls())
+      .catch(() => undefined);
+  }, []);
+  const changed = quick.some((c) => (c.type === "number" ? Math.abs(Number(c.value) - Number(c.initial)) > 0.005 : c.value !== c.initial));
+  return { quick, set, reset, changed };
 }

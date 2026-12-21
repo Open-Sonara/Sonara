@@ -14,6 +14,10 @@ interface FakeStage {
   disposed: boolean;
   fail: Set<string>;
   onStatus: (status: FakeStage["status"]) => void;
+  /** The controls that do something now (all of the document's when null). */
+  only: string[] | null;
+  moved: [string, unknown][];
+  readonly controls: string[];
 }
 
 const made = vi.hoisted(() => ({ stages: [] as unknown[] }));
@@ -32,6 +36,15 @@ vi.mock("@/lib/visualizer/render/stage", () => ({
       disposed: false,
       fail: new Set(),
       onStatus: options.onStatus,
+      only: null,
+      moved: [],
+      get controls() {
+        return stage.only ?? ((stage.document as { controls?: { id: string }[] } | null)?.controls ?? []).map((c) => c.id);
+      },
+      setControl: (id: string, value: unknown) => {
+        stage.moved.push([id, value]);
+        return true;
+      },
       async show(doc: unknown, opts: { ref: string; deliberate?: boolean }) {
         if (stage.fail.has(opts.ref)) return { shown: false, superseded: false, error: { code: "bad_shader", message: "The shader didn’t compile." }, notes: [], problems: [] };
         stage.document = doc;
@@ -79,6 +92,11 @@ const server = vi.hoisted(() => ({
   usage: vi.fn(),
   forgetUsage: vi.fn(),
 }));
+const marks = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock("./api", async (original) => {
+  const real = await original<typeof import("./api")>();
+  return { ...real, vizApi: { ...real.vizApi, mark: marks } };
+});
 vi.mock("./player-api", async (original) => ({ ...(await original<typeof import("./player-api")>()), playerApi: server }));
 // jsdom can't read colors off a canvas: the theme's colors aren't what is tested here.
 vi.mock("./palette", async (original) => ({ ...(await original<typeof import("./palette")>()), themeColors: () => null, coverColors: () => [] }));
@@ -230,6 +248,41 @@ describe("the player's picture", () => {
     expect(live.liveReport).toHaveBeenCalledWith(expect.objectContaining({ event: "fallback", backend: "lite" }));
     s.element.dispatchEvent(new Event("webglcontextlost"));
     expect(live.liveReport).toHaveBeenCalledWith(expect.objectContaining({ event: "context_lost" }));
+  });
+
+  it("offers the preset's controls that do something in the picture drawn now, moves them and keeps them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      server.pick.mockResolvedValue(picked("builtin:aurora"));
+      const session = start();
+      session.place(document.createElement("div"), "view");
+      await until(() => stage()?.shows.length === 1);
+      const quick = useVizPlayer.getState().quick;
+      expect(quick.length).toBeGreaterThan(1);
+      const number = quick.find((c) => c.type === "number")!;
+      expect(number.value).toBeGreaterThanOrEqual(0);
+      expect(number.value).toBeLessThanOrEqual(1);
+      expect(session.setControl(number.id, 0.9)).toBe(true);
+      expect(session.setControl("not-a-control", 1)).toBe(false);
+      expect(stage().moved).toEqual([[number.id, 0.9]]);
+      live.livePreset.mockClear();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(marks).toHaveBeenCalledWith("builtin:aurora", { controls: { [number.id]: 0.9 } });
+      expect(live.livePreset).toHaveBeenLastCalledWith("builtin:aurora", { [number.id]: 0.9 });
+      // A simpler scene without WebGL 2 moves fewer of them; the lightweight picture none.
+      const s = stage();
+      s.only = [quick[0].id];
+      s.onStatus({ ...s.status, backend: "canvas2d" });
+      expect(useVizPlayer.getState().quick.map((c) => c.id)).toEqual([quick[0].id]);
+      s.only = [];
+      s.onStatus({ ...s.status, backend: "lite" });
+      expect(useVizPlayer.getState().quick).toEqual([]);
+      await session.resetControls();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(marks).toHaveBeenLastCalledWith("builtin:aurora", { controls: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the person's limits: reduced motion, no unlimited flashing without consent, calmer in ambient", async () => {

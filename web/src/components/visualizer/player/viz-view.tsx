@@ -5,7 +5,7 @@
  * the preset (a menu to choose another), immersive and ambient, and "About this picture". The queue and the lyrics stay
  * beside it as they are beside the artwork.
  */
-import { ChevronDown, Info, Maximize, MoonStar } from "lucide-react";
+import { ChevronDown, Info, Maximize, MoonStar, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { useReducedMotion } from "@/lib/timemachine/motion";
 import { cn } from "@/lib/utils";
 import { VIZ_SETTINGS, vizBuilt } from "@/lib/viz-app/nav";
 import { openViz, useVizPlayer } from "@/lib/viz-app/player";
+import { VizAdjust } from "./viz-adjust";
 import { retryShown, VizChip } from "./viz-chip";
 import { useVizKeys } from "./viz-controls";
 import { VizInfo } from "./viz-info";
@@ -98,6 +99,9 @@ export function VizStatusLine({ dark = false, className }: { dark?: boolean; cla
   );
 }
 
+const ICON_BUTTON =
+  "grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[state=open]:bg-accent data-[state=open]:text-foreground";
+
 export function VizView({ className }: { className?: string }) {
   const shown = useVizPlayer((s) => s.shown);
   const stage = useVizPlayer((s) => s.stage);
@@ -127,14 +131,20 @@ export function VizView({ className }: { className?: string }) {
           </PopoverContent>
         </Popover>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" aria-label="Adjust the picture" className={ICON_BUTTON} data-testid="viz-adjust-toggle">
+                <SlidersHorizontal className="size-4" aria-hidden />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto">
+              <VizAdjust />
+            </PopoverContent>
+          </Popover>
+          {/* U5's "Open on another screen" and "Lights" go here. */}
           <Popover open={infoOpen} onOpenChange={setInfoOpen}>
             <PopoverTrigger asChild>
-              <button
-                type="button"
-                aria-label="About this picture"
-                className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[state=open]:bg-accent data-[state=open]:text-foreground"
-                data-testid="viz-info-toggle"
-              >
+              <button type="button" aria-label="About this picture" className={ICON_BUTTON} data-testid="viz-info-toggle">
                 <Info className="size-4" aria-hidden />
               </button>
             </PopoverTrigger>

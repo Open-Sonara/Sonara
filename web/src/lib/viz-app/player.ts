@@ -57,6 +57,21 @@ export interface VizStageState {
   reason: string | null;
 }
 
+/**
+ * One of the preset's own controls that moves something in the picture drawn now (a simpler scene without WebGL 2 has
+ * fewer, the lightweight picture none). Numbers go from 0 to 1.
+ */
+export interface VizQuickControl {
+  id: string;
+  label: string;
+  help: string | null;
+  type: "number" | "boolean" | "choice" | "color";
+  value: number | boolean | string;
+  /** The default: the value as the preset was written. */
+  initial: number | boolean | string;
+  choices: { value: string; label: string }[];
+}
+
 /** A preset the person chose that needs a yes first (strong flashing on a device where nobody allowed it). */
 export interface VizConsent {
   ref: PresetRef;
@@ -90,6 +105,8 @@ export interface VizPlayerState {
   wantsLyrics: boolean;
   /** How many places on the page show the picture now (`VizSurface`): the page feeds the session while there are any. */
   hosts: number;
+  /** The preset's controls that do something in the picture as drawn now. */
+  quick: VizQuickControl[];
 }
 
 const INITIAL: VizPlayerState = {
@@ -108,6 +125,7 @@ const INITIAL: VizPlayerState = {
   lyrics: null,
   wantsLyrics: false,
   hosts: 0,
+  quick: [],
 };
 
 export const useVizPlayer = create<VizPlayerState>()(() => ({ ...INITIAL }));

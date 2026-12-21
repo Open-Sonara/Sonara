@@ -14,12 +14,12 @@ import { PlayerButton, SeekBar, TransportControls } from "@/components/player/pl
 import { QueueList } from "@/components/player/queue-list";
 import { useDisplayedTrack } from "@/components/connect/use-remote";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Slider } from "@/components/ui/slider";
 import { artistNames } from "@/lib/player/types";
 import { cn } from "@/lib/utils";
 import { closeViz, useVizPlayer } from "@/lib/viz-app/player";
 import { VizChip } from "./viz-chip";
-import { stepPreset, useVizKeys, useVizLook, useVizLyrics } from "./viz-controls";
+import { VizAdjust } from "./viz-adjust";
+import { stepPreset, useVizKeys, useVizLyrics } from "./viz-controls";
 import { VizInfo } from "./viz-info";
 import { VizPresetStrip } from "./viz-presets";
 import { VizSurface } from "./viz-surface";
@@ -53,45 +53,6 @@ export function useBrowserFullscreen() {
 }
 
 const dark = "rounded-full bg-black/45 text-white backdrop-blur-sm hover:bg-black/65 hover:text-white";
-
-function Look() {
-  const look = useVizLook();
-  return (
-    <div className="grid gap-4" data-testid="viz-look">
-      <label className="grid gap-2 text-sm">
-        <span className="flex justify-between">
-          <span>Intensity</span>
-          <span className="tabular-nums text-muted-foreground">{Math.round(look.intensity * 100)} %</span>
-        </span>
-        <Slider
-          min={0}
-          max={1}
-          step={0.05}
-          value={[look.intensity]}
-          disabled={!look.ready}
-          onValueChange={([v]) => look.set({ intensity: v })}
-          thumbProps={{ "aria-label": "Intensity", "aria-valuetext": `${Math.round(look.intensity * 100)} percent` }}
-        />
-      </label>
-      <label className="grid gap-2 text-sm">
-        <span className="flex justify-between">
-          <span>Brightness</span>
-          <span className="tabular-nums text-muted-foreground">{Math.round(look.brightness * 100)} %</span>
-        </span>
-        <Slider
-          min={0.1}
-          max={1}
-          step={0.05}
-          value={[look.brightness]}
-          disabled={!look.ready}
-          onValueChange={([v]) => look.set({ brightness: v })}
-          thumbProps={{ "aria-label": "Brightness", "aria-valuetext": `${Math.round(look.brightness * 100)} percent` }}
-        />
-      </label>
-      <p className="text-xs text-muted-foreground">Saved as your own: they hold for every picture, also in the settings.</p>
-    </div>
-  );
-}
 
 export function VizImmersive() {
   const { track } = useDisplayedTrack();
@@ -265,14 +226,15 @@ export function VizImmersive() {
                   </PlayerButton>
                   <Popover open={menu} onOpenChange={setMenu}>
                     <PopoverTrigger asChild>
-                      <button type="button" aria-label="Intensity and brightness" className={cn("grid size-9 place-items-center outline-none focus-visible:ring-2 focus-visible:ring-white min-[1920px]:size-12", dark)} data-testid="viz-look-toggle">
+                      <button type="button" aria-label="Adjust the picture" className={cn("grid size-9 place-items-center outline-none focus-visible:ring-2 focus-visible:ring-white min-[1920px]:size-12", dark)} data-testid="viz-look-toggle">
                         <SlidersHorizontal className="size-4 min-[1920px]:size-6" aria-hidden />
                       </button>
                     </PopoverTrigger>
-                    <PopoverContent side="top" align="end" className="w-64">
-                      <Look />
+                    <PopoverContent side="top" align="end" className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto">
+                      <VizAdjust />
                     </PopoverContent>
                   </Popover>
+                  {/* U5's "Open on another screen" and "Lights" go here, beside the view's. */}
                   <PlayerButton label="About this picture" tooltip="About this picture (I)" pressed={panel === "info"} onClick={() => setPanel((p) => (p === "info" ? null : "info"))} size="md" className={iconButton} testId="viz-immersive-info">
                     <Info className="size-4" aria-hidden />
                   </PlayerButton>

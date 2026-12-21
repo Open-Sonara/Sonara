@@ -25,7 +25,8 @@ import { createStage, NO_MEDIA, type Stage, type StageStatus } from "@/lib/visua
 import type { Insets, StageMedia } from "@/lib/visualizer/render/types";
 import { Watchdog } from "@/lib/visualizer/render/watchdog";
 import { CATALOG } from "@/lib/visualizer/scene/catalog";
-import { applyControls } from "@/lib/visualizer/scene/controls";
+import { applyControls, controlValue } from "@/lib/visualizer/scene/controls";
+import { targetIn } from "@/lib/visualizer/scene/live";
 import { resolvePalette } from "@/lib/visualizer/scene/palette";
 import type { ParamValue } from "@/lib/visualizer/scene/schema";
 import type { PaletteSpec, PresetDocument, TransitionSpec } from "@/lib/visualizer/scene/types";
@@ -40,7 +41,7 @@ import type { Report } from "./live/protocol";
 import { stageFonts, stageLyrics } from "./media";
 import { type CoverColors, coverColors, paletteInputs, personPalette, themeColors } from "./palette";
 import { isAnalysis, isPending, type PickAnswer, playerApi, type ResolvedCollection, type VizCapabilitiesAnswer } from "./player-api";
-import { resetVizStatus, useVizPlayer, type VizBasis, type VizCause, type VizPlace } from "./player";
+import { resetVizStatus, useVizPlayer, type VizBasis, type VizCause, type VizPlace, type VizQuickControl } from "./player";
 import type { PresetRef, VizDeviceSettings, VizPreset, VizPresetDetail, VizQuality, VizSettings } from "./types";
 
 // --- what the page tells the session ----------------------------------------------------------------------------------
@@ -125,6 +126,8 @@ interface LoadedPreset {
 }
 
 const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+/** A control's value is kept this long after the last move. */
+const CONTROLS_SAVE_MS = 800;
 const LAST_KEY = "sonara.visualizer.last";
 const HELD_KEY = "sonara.visualizer.held";
 const DOC_KEY = "sonara.visualizer.last-document";
@@ -193,6 +196,7 @@ export class PlayerSession {
   private shownCause: VizCause = "fallback";
   private showing = 0;
   private readonly documents = new Map<PresetRef, LoadedPreset>();
+  private readonly controlsToSave = new Map<PresetRef, { values: Record<string, ParamValue> | null; timer: ReturnType<typeof setTimeout> | null }>();
 
   private colors: { trackId: string; colors: CoverColors | null } | null = null;
   private artwork: { url: string; image: HTMLImageElement | null } | null = null;
@@ -331,6 +335,34 @@ export class PlayerSession {
   }
 
   /** Presets that stopped three times on this device (safe mode), the latest first. Also in `useVizPlayer().blocked`. */
+  /**
+   * Moves one of the preset's own controls (`useVizPlayer().quick`): the picture changes at once, other devices follow,
+   * and it is kept as the person's value of that control (the preset's marks) a moment later.
+   */
+  setControl(id: string, value: ParamValue): boolean {
+    const { stage, shown } = this;
+    if (!stage || !shown || !useVizPlayer.getState().quick.some((c) => c.id === id)) return false;
+    const changed = quiet(() => stage.setControl(id, value), false);
+    shown.controls = { ...shown.controls, [id]: value };
+    this.publishControls();
+    this.saveControls(shown.ref, { [id]: value });
+    return changed;
+  }
+
+  /** The preset's controls back as it was written. */
+  async resetControls(): Promise<void> {
+    const { stage, shown } = this;
+    if (!stage || !shown || !Object.keys(shown.controls).length) return;
+    shown.controls = {};
+    try {
+      await stage.update(this.dressed(shown));
+    } catch {
+      // The picture as it was; the music never hears of it.
+    }
+    this.publishControls();
+    this.saveControls(shown.ref, null);
+  }
+
   blockedPresets(): PresetRef[] {
     this.publishBlocked();
     return useVizPlayer.getState().blocked;
@@ -738,6 +770,7 @@ export class PlayerSession {
       this.report({ event: "started", preset_ref: ref, mode: this.mode, backend, cause: options.cause });
     } else if (previous && previous.ref !== ref) this.report({ event: "preset", preset_ref: ref, previous_preset_ref: previous.ref, cause: options.cause, backend });
     if (result.problems.length) useVizPlayer.setState({ notice: result.problems[0].message });
+    this.publishControls();
     return "done";
   }
 
@@ -759,6 +792,7 @@ export class PlayerSession {
     if (!stage || !shown) return;
     await stage.update(this.dressed(shown));
     useVizPlayer.setState({ wantsLyrics: this.wantsLyrics() });
+    this.publishControls();
   }
 
   private wantsLyrics(): boolean {
@@ -1024,6 +1058,8 @@ export class PlayerSession {
       if (status.backend && this.lastBackend && order.indexOf(status.backend) > order.indexOf(this.lastBackend as string))
         this.report({ event: "fallback", preset_ref: status.ref, backend: status.backend });
       if (status.backend) this.lastBackend = status.backend;
+      // A simpler scene (or the lightweight picture) has fewer controls that do something.
+      this.publishControls();
       if (status.state === "stopped" && before?.state !== "stopped") {
         const ref = status.ref;
         const slow = ref !== null && this.watchdog.strikes(ref) > this.strikesBefore;
@@ -1082,6 +1118,43 @@ export class PlayerSession {
   private publishStage(): void {
     const stage = this.stage;
     if (stage) useVizPlayer.setState({ stage: { state: stage.status.state, backend: stage.status.backend, reason: stage.status.reason } });
+  }
+
+  /** The preset's controls that move something in the picture as drawn now, for the player's quick controls. */
+  private publishControls(): void {
+    const { stage, shown } = this;
+    const quick = quiet((): VizQuickControl[] => {
+      const doc = stage?.document;
+      if (!stage || !shown || !doc) return [];
+      const live = new Set(stage.controls);
+      const out: VizQuickControl[] = [];
+      for (const control of doc.controls) {
+        if (!live.has(control.id) || (control.type !== "number" && control.type !== "boolean" && control.type !== "choice" && control.type !== "color")) continue;
+        const value = controlValue(doc.scene, control, CATALOG) ?? control.default;
+        const spec = control.targets[0] ? targetIn(doc.scene, control.targets[0].path, CATALOG)?.spec : undefined;
+        const choices = spec?.type === "choice" ? spec.choices.map((c) => ({ value: c.value, label: c.label })) : [];
+        if (control.type === "choice" && !choices.length) continue;
+        if (typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") continue;
+        const initial = control.default;
+        out.push({ id: control.id, label: control.label, help: control.help ?? null, type: control.type, value, initial: typeof initial === "number" || typeof initial === "boolean" || typeof initial === "string" ? initial : value, choices });
+      }
+      return out;
+    }, []);
+    const before = useVizPlayer.getState().quick;
+    if (JSON.stringify(before) !== JSON.stringify(quick)) useVizPlayer.setState({ quick });
+  }
+
+  /** Keeps the person's values of a preset's controls on the server and tells other devices, a moment after the last move. */
+  private saveControls(ref: PresetRef, values: Record<string, ParamValue> | null): void {
+    const pending = this.controlsToSave.get(ref) ?? { values: {}, timer: null };
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.values = values === null ? null : { ...(pending.values ?? {}), ...values };
+    pending.timer = setTimeout(() => {
+      this.controlsToSave.delete(ref);
+      if (this.shown?.ref === ref) quiet(() => livePreset(ref, liveControls(this.shown!.controls)), undefined);
+      void vizApi.mark(ref, { controls: pending.values }).catch(() => undefined);
+    }, CONTROLS_SAVE_MS);
+    this.controlsToSave.set(ref, pending);
   }
 
   private publishBlocked(): void {
