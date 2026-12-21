@@ -191,7 +191,8 @@ def test_two_changes_that_make_no_preset_together(db: Session, ana: User) -> Non
 def test_who_can_install_what(db: Session, ana: User, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValidationFailed):
         templates.validate(_package(v.HOSTILE["a layer nobody has"]))
-    with pytest.raises(ValidationFailed, match="can't install these yet"):
+    # Every kind of the Visualizer is installable now; an overlay's file is checked as an overlay.
+    with pytest.raises(ValidationFailed, match="has to be an object"):
         templates.validate(_package(document(), kind="visualizer_overlay"))
     manifest = templates.validate(_package(document("Night")))
     with pytest.raises(Forbidden):

@@ -311,7 +311,7 @@ def test_trying_an_update_leaves_nothing_behind(
     ref = world.apply(DUSK)["preset_ref"]
     reg.publish(package(DUSK, "2.0.0", v.with_picture(document("Dusk"))))
     sent: list[Any] = []
-    monkeypatch.setattr(events, "publish", lambda *what: sent.append(what))
+    monkeypatch.setattr(events, "publish", lambda *what, **how: sent.append(what))
     tried = _ok(world.ana.post(f"{API}/presets/{ref}/update", json={"dry_run": True}))
     assert sent == []
     assert tried["preset"]["document"]["assets"][0]["data"]  # it comes along: it has no address yet

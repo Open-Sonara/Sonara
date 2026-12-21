@@ -264,7 +264,8 @@ def test_from_the_registry(world: World) -> None:
                     "track_id": str(world.song.id), "needs_check": False}  # fmt: skip
     seen = get(world.ana, row.id)
     assert seen["origin"] == "template"
-    assert seen["package"] == {"id": "io.github.someone.night-drive", "version": "1.0.0"}
+    assert seen["package"] == {"id": "io.github.someone.night-drive", "version": "1.0.0", "update": None,
+                               "part_of_collection": False}  # fmt: skip
     assert playing(world.ana, world.song)[0]["plays"] == str(row.id)
     # a newer version takes its place; the name it has here and the switch stay
     renamed = change(world.ana, seen, name="Mine", enabled=False)
