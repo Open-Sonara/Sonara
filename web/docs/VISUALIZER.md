@@ -119,6 +119,17 @@ These names are part of the preset format: presets with code of their own rely o
 
 Colors are mixed as sRGB, premultiplied, in 16-bit float targets, with grain in the last pass against bands. Palettes and gradients are interpolated in OKLab. Positions run −1…1 from the center with y up; rotation is clockwise in degrees.
 
+## 3D
+
+A layer with `group: "3d"` in its spec gives the scene a camera: `render/gl3d/camera.ts` is loaded with the first such layer, and from then on every layer's `ctx.space` (`Space` in `render/types.ts`) holds view, projection, eye and field of view of the frame. Without one `ctx.space` is `undefined`.
+
+- **World**: y up, the camera looks along −z, one unit is the camera's distance / 6. Everything is drawn into the layer's own target with `target.depth: true`; layers don't share depth.
+- **Camera** (`scene.camera`, keys in `CAMERA_PARAMS`): `still`, `sway`, `orbit`, `fly` (7 units a second at speed 1), `curve` (`curveAt`, the same in GLSL as `CURVE_GLSL`), `dolly`; `fov` (of the shorter side, so tall pictures see as much across as wide ones see up), `distance`, `height`, `turn`, `tilt`, `speed`, `sway`, `shake`, `look` (pointer), `ease` (seconds every change glides). A new mode crossfades from where the camera is. Reduced motion: shake off, sway × 0.15, movement × 0.15² on top of the slower time, so the camera all but stands.
+- **Text and pictures in space**: `ctx.space.plane(out, { x, y, z, yaw, pitch, roll, scale })` gives the matrix for a flat thing in picture units (1 = half the picture's height). At z = 0 without angles it is exactly where the 2D picture would be. It follows only the camera's small turns, so what is on it stays readable.
+- **Kit** (`render/gl3d/`): `math.ts` (matrices into arrays you keep, `project`, `approach`, `drift`, `hash2` = GLSL `hash(vec2)`, `memo`/`renew` for cache checks without keys), `mesh.ts` (grid, box, sphere, torus, extrude, polygon; `segmentsFor(detail3d, …)`), `gpu.ts` (attribute locations, instances, `uploadMesh`, `drawMesh`, `solid`/`glowing` states), `light.ts` (`LIGHT_GLSL`: sun, sky and ground light, four point lights, GGX, fog into the environment, `rayAt`, `environment`; `Lights` fills it from the palette), `history.ts` (the spectrum of the last 128 moments as a texture).
+- **Layers**: `terrain` (lines, land or points, the music's history as ridges, sun, water), `city`, `tunnel` (a tube along the curve), `objects` (solids in arrangements with materials, cover and floor), `particles3d` (up to 60 000, shared with the quality's particle budget). Each has a Canvas 2D version that keeps its idea and uses the same camera.
+- **Scale with** `ctx.quality.detail3d` (segments, rows, passes) and `ctx.quality.particles`; turn multisampling on with `target.samples` only from Balanced up.
+
 ## Safety
 
 - The flash limiter (`render/safety.ts`, `safety-gl.ts`) measures 32 × 18 areas. Where a larger area changes its brightness (or turns red) by 0.1 or more, back and forth, about three times a second, it lets the brightness change slowly only. `full` turns it off, on a person's own device and after a warning.

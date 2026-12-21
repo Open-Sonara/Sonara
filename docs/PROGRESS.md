@@ -747,7 +747,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44v1: spectrum, waveform, spectrogram, meters, light version | ⬜ | |
 | 44v2: particles, geometry, fluid | ⬜ | |
 | 44v3: shaders, effects, transitions, shader formats of others, safety | ⬜ | |
-| 44v4: three-dimensional scenes | ⬜ | |
+| 44v4: three-dimensional scenes | ✅ | A 3D kit of the engine's own on WebGL 2 (`render/gl3d/`: matrices, meshes, instancing, light with GGX and fog, spectrum history, the camera); the camera of a scene (`scene.camera`: still, sway, orbit, fly, follow a curve, in and out; field of view of the shorter side, height, distance, speed, sway, tilt, shake off with reduced motion, pointer look, eased changes) and `ctx.space` with planes for text in space; layers `terrain`, `city`, `tunnel`, `objects`, `particles3d`, each also in Canvas 2D with the same camera; presets Horizon, Neon City, Orrery (V3's Tunnel stays the tunnel preset). Vitest `render/gl3d/gl3d.test.ts`, `layers/space.test.ts` (48 scenes on both backends, nothing left after `dispose`); `lab.mjs` bench: under 1 ms a frame in Balanced, limiter 0 % also with a light cover's palette |
 | 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
 | 44v6: MilkDrop and Butterchurn presets | ⬜ | |
 | 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ⬜ | |
