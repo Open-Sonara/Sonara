@@ -32,6 +32,9 @@ const HELP = `node scripts/visualizer-lab/lab.mjs <what> [options]
   --size 1280x720            CSS pixels
   --quality high             battery | minimal | low | balanced | high | ultra
   --cover sunset             sunset | light | dark | none
+  --lyrics words             words | lines | plain | rtl | cjk | gaps | estimated | none
+  --video                    the song has a video (a made-up one)
+  --change 8                 the next song begins at this second; --next dark gives it that cover
   --palette artwork          artwork | theme | genre | time | procedural | playlist instead of the preset's colors
   --set path=value           changes a value after the start; may be given several times
   --flashing full            reduced | standard | full;  --motion reduced;  --intensity 0.5
@@ -126,8 +129,18 @@ export async function openLab({ software = false, size = { width: 1280, height: 
   return { browser, page, errors };
 }
 
+/** Goes there; on the way, at `change.at`, the next song begins. */
+async function moveTo(page, from, to, change = null) {
+  if (change && change.at >= from && change.at < to) {
+    await move(page, from, change.at);
+    await page.evaluate((cover) => window.lab.song(cover), change.cover);
+    return move(page, change.at, to);
+  }
+  return move(page, from, to);
+}
+
 /** To a second of the signal: quickly, and the last stretch at 60 frames per second. */
-async function moveTo(page, from, to) {
+async function move(page, from, to) {
   const slow = Math.min(2.5, to - from);
   if (to - from > slow) await page.evaluate((s) => window.lab.advance(s, 30), to - from - slow);
   if (slow > 0) await page.evaluate((s) => window.lab.advance(s, 60), slow);
@@ -183,10 +196,13 @@ async function main() {
     profile: options.quality ?? "high",
     transparent,
     cover: options.cover,
+    lyrics: options.lyrics,
+    video: options.video === "true",
     palette: options.palette,
     set: options.set,
     safety: { ...(options.flashing && { flashing: options.flashing }), ...(options.motion && { motion: options.motion }), ...(options.intensity && { intensity: Number(options.intensity) }) },
   };
+  const change = options.change ? { at: Number(options.change), cover: options.next ?? "dark" } : null;
   let bad = false;
 
   const open = async (preset, backend, extra = {}) => {
@@ -207,7 +223,7 @@ async function main() {
           await open(preset, backend);
           let time = 0;
           for (const second of at) {
-            await moveTo(page, time, second);
+            await moveTo(page, time, second, change);
             time = second;
             const file = path.join(out, `${preset.name}-${backend}-${second}.png`);
             await page.screenshot({ path: file, clip: { x: 0, y: 0, width, height } });
@@ -224,7 +240,7 @@ async function main() {
           let time = 0;
           const pictures = [];
           for (const second of at) {
-            await moveTo(page, time, second);
+            await moveTo(page, time, second, change);
             time = second;
             pictures.push((await page.screenshot({ type: "jpeg", quality: 90, clip: { x: 0, y: 0, width, height } })).toString("base64"));
           }

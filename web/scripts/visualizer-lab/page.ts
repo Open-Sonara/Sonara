@@ -27,6 +27,10 @@ interface Open {
   safety?: Partial<SafetySettings>;
   transparent?: boolean;
   cover?: CoverId;
+  /** What there is to read: "words" (default), "lines", "plain", "rtl", "cjk", "gaps", "estimated", "none". */
+  lyrics?: string;
+  /** With a moving picture as the song's video. */
+  video?: boolean;
   /** Colors from there instead of the preset's: "artwork", "theme", "genre" … */
   palette?: string;
   /** Playback position to start at. */
@@ -71,21 +75,85 @@ function sampleCover(id: Exclude<CoverId, "none">): HTMLCanvasElement {
   return canvas;
 }
 
-function sampleMedia(cover: CoverId): Partial<StageMedia> {
-  const words = "The lines in this song were written for the lab so there is something to read while a picture is made".split(" ");
-  const lines = Array.from({ length: 30 }, (_, i) => {
-    const text = Array.from({ length: 6 }, (_, k) => words[(i * 6 + k) % words.length]).join(" ");
-    const start = 1000 + i * 2000;
-    const each = 1800 / 6;
-    return { start_ms: start, end_ms: start + 1900, text, words: text.split(" ").map((word, k) => ({ start_ms: start + k * each, end_ms: start + (k + 1) * each, text: word })) };
+/** Lines written for the lab: nobody's song. */
+const TEXTS: Record<string, string[]> = {
+  latin: [
+    "Slow light is falling on the harbor",
+    "every window keeps a little of the sun",
+    "I count the boats until they're only colors",
+    "and I hum along",
+    "Hold on to the evening, hold on to the sound",
+    "we could stay until the last lamp's going down and nobody is left around",
+    "Oh",
+    "the water knows the way",
+  ],
+  rtl: ["אור איטי נופל על הנמל", "כל חלון שומר מעט מן השמש", "أعدّ القوارب حتى تصير ألوانا", "ונשארים עד שהערב Sonara נרדם"],
+  cjk: ["ゆっくりと光が港に落ちていく", "窓はどれも少しだけ太陽を覚えている、ずっと。", "我数着船只，直到它们只剩下颜色", "저녁을 붙잡고 소리를 붙잡아"],
+};
+
+function sampleLyrics(kind: string): StageMedia["lyrics"] {
+  if (kind === "none") return null;
+  const texts = TEXTS[kind] ?? TEXTS.latin;
+  if (kind === "plain") return { synced: false, lines: [], plain: [...texts, "", ...texts.map((t) => t), "", ...texts].join("\n"), offsetMs: 0, credit: "Lyrics: Sonara lab" };
+  const lines = Array.from({ length: 24 }, (_, i) => {
+    const text = texts[i % texts.length];
+    // "gaps": ten quiet seconds after every fourth line.
+    const start = 1000 + i * 2600 + (kind === "gaps" ? Math.floor(i / 4) * 10_000 : 0);
+    const parts = kind === "cjk" ? [...text] : text.split(/(?<= )/);
+    const letters = parts.reduce((sum, p) => sum + p.length, 0);
+    let at = start;
+    const words = parts.map((part) => {
+      const from = at;
+      at += (2200 * part.length) / letters;
+      return { start_ms: from, end_ms: at - 20, text: part };
+    });
+    return { start_ms: start, end_ms: start + 2300, text, words: kind === "lines" ? null : words, estimated: kind === "estimated" };
   });
+  return { synced: true, lines, plain: null, offsetMs: 0, credit: "Lyrics: Sonara lab" };
+}
+
+/** A video from a canvas: the lab's own, so nothing has to be loaded. */
+async function sampleVideo(): Promise<HTMLVideoElement> {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 960, height: 540 });
+  const ctx = canvas.getContext("2d")!;
+  const paint = () => {
+    const t = clock.time;
+    const sky = ctx.createLinearGradient(0, 0, 0, 540);
+    sky.addColorStop(0, "#0b2a4a");
+    sky.addColorStop(0.55, "#c2543a");
+    sky.addColorStop(0.56, "#1c3d4d");
+    sky.addColorStop(1, "#071521");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 960, 540);
+    ctx.fillStyle = "#ffd9a0";
+    ctx.beginPath();
+    ctx.arc(480 + 260 * Math.sin(t * 0.2), 250, 60, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#0a0f18";
+    for (let i = 0; i < 9; i += 1) ctx.fillRect(((i * 137 + t * 30) % 1100) - 90, 300 - (i % 4) * 34, 62, 300);
+    setTimeout(paint, 33);
+  };
+  paint();
+  const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, srcObject: canvas.captureStream(30) });
+  await video.play();
+  await new Promise((done) => setTimeout(done, 200));
+  return video;
+}
+
+const FAMILY = "system-ui, sans-serif";
+
+function sampleMedia(cover: CoverId, lyrics = "words", number = 1): Partial<StageMedia> {
   const artwork = cover === "none" ? null : sampleCover(cover);
   return {
-    track: { id: "lab", title: "Sample song", artist: "Sonara lab", album: "Test pictures", durationS: 64, year: 2026, genre: "Electronic" },
+    track:
+      number === 1
+        ? { id: "lab", title: "Sample song", artist: "Sonara lab", album: "Test pictures", durationS: 64, year: 2026, genre: "Electronic" }
+        : { id: `lab-${number}`, title: "A second song with a longer name", artist: "Sonara lab & friends", album: "More test pictures", durationS: 64, year: 2024, genre: "Jazz" },
+    next: number === 1 ? { title: "A second song with a longer name", artist: "Sonara lab & friends" } : null,
     artwork,
     artworkUrl: artwork?.toDataURL("image/jpeg", 0.8) ?? null,
-    lyrics: { synced: true, lines, plain: null, offsetMs: 0, credit: null },
-    fonts: { display: "system-ui, sans-serif", body: "system-ui, sans-serif" },
+    lyrics: sampleLyrics(lyrics),
+    fonts: { display: FAMILY, body: FAMILY },
     // Whatever image a preset asks for.
     image: () => createImageBitmap(sampleCover("sunset")),
   };
@@ -186,7 +254,7 @@ const lab = {
       backend: options.backend,
       transparent: options.transparent,
       safety: { ...DEFAULT_SAFETY, ...options.safety },
-      media: sampleMedia(options.cover ?? "sunset"),
+      media: { ...sampleMedia(options.cover ?? "sunset", options.lyrics), video: options.video ? await sampleVideo() : null },
       palette: options.palette ? { ...DEFAULT_PALETTE, source: options.palette } : null,
       paletteInputs: sampleColors(options.cover ?? "sunset"),
       onStatus: (status) => {
@@ -222,6 +290,11 @@ const lab = {
     return stage!.show(doc, { transition });
   },
   set: (path: string, value: ParamValue) => stage!.set(path, value),
+  /** The next song begins: another title, cover and colors. */
+  song(cover: CoverId) {
+    stage!.setPaletteInputs(sampleColors(cover));
+    stage!.setMedia(sampleMedia(cover, undefined, 2));
+  },
   pause: (paused: boolean) => void (clock.isPlaying = !paused),
   stats: () => stage?.stats(),
   status: () => stage?.status,
