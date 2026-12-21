@@ -5,12 +5,21 @@
 import type { LayerEntry } from "../scene/definitions";
 import { aurora } from "./aurora/spec";
 import { gradient } from "./gradient/spec";
+import { lyrics } from "./lyrics/spec";
 import { shader } from "./shader/spec";
 import { spectrum } from "./spectrum/spec";
+import { artwork } from "./artwork/spec";
+import { backdrop } from "./backdrop/spec";
+import { clock } from "./clock/spec";
+import { image } from "./image/spec";
+import { text } from "./text/spec";
+import { trackInfo } from "./track-info/spec";
+import { video } from "./video/spec";
 
 export const LAYERS: readonly LayerEntry[] = [
   // Background
   gradient,
+  backdrop,
   // Spectrum and waveform
   spectrum,
   // Particles
@@ -25,10 +34,17 @@ export const LAYERS: readonly LayerEntry[] = [
   // 3D
 
   // Artwork
+  artwork,
+  image,
 
   // Text and lyrics
+  text,
+  trackInfo,
+  clock,
+  lyrics,
 
   // Video
+  video,
 
   // MilkDrop
 ];
