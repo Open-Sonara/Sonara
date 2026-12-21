@@ -16,7 +16,7 @@ Catalog records the index understands (other keys are kept in ``data`` and shown
 * albums: ``artist_id`` (or ``album_artist_id``).
 
 Kinds (``k`` aliases in :data:`KIND_ALIASES`): artists, albums, tracks, playlists, folders, collections, workflows,
-blends, dashboards, reports, profiles, settings, users; a ``counts`` record goes to ``meta``.
+blends, dashboards, reports, visualizer_presets, visualizer_collections, profiles, settings, users; a ``counts`` record goes to ``meta``.
 """
 
 from __future__ import annotations
@@ -39,11 +39,13 @@ from sonara.services.vault import jobs, paths, restore_points
 
 logger = logging.getLogger("sonara.vault.restore")
 
-INDEX_VERSION = 3  # 2: Blends (Phase 42); 3: Insights' dashboards and reports (Phase 43)
+# 2: Blends (Phase 42); 3: Insights' dashboards and reports (Phase 43); 4: the Visualizer's presets and collections (Phase 44)
+INDEX_VERSION = 4
 BATCH = 1000
 KINDS = ("artists", "albums", "tracks", "playlists", "folders", "collections", "workflows", "blends", "dashboards",
-         "reports", "profiles", "settings", "users")  # fmt: skip
-PERSONAL_KINDS = ("playlists", "folders", "collections", "workflows", "blends", "dashboards", "reports")
+         "reports", "visualizer_presets", "visualizer_collections", "profiles", "settings", "users")  # fmt: skip
+PERSONAL_KINDS = ("playlists", "folders", "collections", "workflows", "blends", "dashboards", "reports",
+                  "visualizer_presets", "visualizer_collections")  # fmt: skip
 LIBRARY_KINDS = ("artists", "albums", "tracks")
 KIND_ALIASES = {
     "artist": "artists", "artists": "artists",
@@ -56,6 +58,8 @@ KIND_ALIASES = {
     "blend": "blends", "blends": "blends",
     "insights_dashboard": "dashboards", "dashboards": "dashboards",
     "insights_report": "reports", "reports": "reports",
+    "visualizer_preset": "visualizer_presets", "visualizer_presets": "visualizer_presets",
+    "visualizer_collection": "visualizer_collections", "visualizer_collections": "visualizer_collections",
     "quality_profile": "profiles", "collection_profile": "profiles", "monitoring_profile": "profiles",
     "profile": "profiles", "profiles": "profiles",
     "settings": "settings", "settings_group": "settings", "setting": "settings",
@@ -65,6 +69,7 @@ KIND_ALIASES = {
 ENTITY_TYPES = {"artists": "artist", "albums": "album", "tracks": "track", "playlists": "playlist",
                 "folders": "playlist_folder", "collections": "collection", "workflows": "flow_workflow",
                 "blends": "blend", "dashboards": "insights_dashboard", "reports": "insights_report",
+                "visualizer_presets": "visualizer_preset", "visualizer_collections": "visualizer_collection",
                 "settings": "settings", "users": "user"}  # fmt: skip
 
 _SCHEMA = """

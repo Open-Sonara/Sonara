@@ -7,7 +7,7 @@ inside the database dump's ``REPEATABLE READ`` transaction, so they describe the
   (``owner_id``, name, kind, ``folder_id``, entries as ``[track id | null, title, artist]``), ``playlist_folder``,
   ``user`` (id, username, kind, active — never an email or a password hash), ``collection``, ``flow_workflow``,
   ``blend`` (name, type and status, not who is in it), ``insights_dashboard``, ``insights_report`` (name, whose, when it
-  was made), ``quality_profile``, ``collection_profile`` (each with ``owner_id``), ``settings`` (scrubbed values), and a final
+  was made), ``visualizer_preset``, ``visualizer_collection`` (name and whose), ``quality_profile``, ``collection_profile`` (each with ``owner_id``), ``settings`` (scrubbed values), and a final
   ``counts`` line. Ids keep their column names so a restore's Explorer can apply restrictions without the database.
   Streamed (``yield_per``), bounded memory.
 * Configuration (``<work>/config.json``, a ``config`` object): settings groups scrubbed with the migration bundle's
@@ -129,6 +129,9 @@ _QUERIES: tuple[tuple[str, str], ...] = (
     ("insights_dashboard", "SELECT id, user_id AS owner_id, name, created_at FROM insights_dashboards ORDER BY id"),
     ("insights_report", "SELECT id, user_id AS owner_id, name, scope, enabled, created_at FROM insights_reports "
                         "ORDER BY id"),
+    ("visualizer_preset", "SELECT id, user_id AS owner_id, name, category AS kind, created_at FROM visualizer_presets "
+                          "ORDER BY id"),
+    ("visualizer_collection", "SELECT id, user_id AS owner_id, name, created_at FROM visualizer_collections ORDER BY id"),
     ("collection_profile", "SELECT id, owner_id, name, scope FROM collection_profiles ORDER BY id"),
 )  # fmt: skip
 

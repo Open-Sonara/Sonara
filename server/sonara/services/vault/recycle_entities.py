@@ -1,6 +1,6 @@
 """The recycle bin's entity types kept as rowgraph snapshots (owner: recycle builder, decisions §12): playlists,
 playlist folders, collections, collection and quality profiles, Flow workflows, tags, genres, followed artists,
-source subscriptions, Blends, and Insights' dashboards and reports. Recordings, albums, artists and audio files are soft-deleted instead (``recycle.py``).
+source subscriptions, Blends, Insights' dashboards and reports, and the Visualizer's presets and collections. Recordings, albums, artists and audio files are soft-deleted instead (``recycle.py``).
 
 Each :class:`EntitySpec` says what the snapshot holds (the root table and the tables left out), whose entry it is
 (the owner; null for things everyone shares), what the detail shows about its original relationships, how the owning
@@ -35,6 +35,8 @@ from sonara.models import (
     Tag,
     User,
     VaultRecycleBin,
+    VisualizerCollection,
+    VisualizerPreset,
 )
 from sonara.services.vault import rowgraph
 
@@ -406,6 +408,41 @@ def _insights_delete(db: Session, actor: User, entity_id: uuid.UUID, *, report: 
     (reports if report else dashboards).delete(Context(db, actor), entity_id)
 
 
+# --- the Visualizer's presets and collections (Phase 44) ----------------------------------------------------------
+
+
+def _visualizer_owner(row: VisualizerPreset | VisualizerCollection) -> uuid.UUID | None:
+    return row.user_id
+
+
+def _visualizer_relationships(db: Session, row: VisualizerPreset | VisualizerCollection) -> dict[str, Any]:
+    from sonara.services.visualizer import vault as visualizer_vault
+
+    return visualizer_vault.relationships(db, row)
+
+
+def _visualizer_before(db: Session, entry: VaultRecycleBin, snapshot: rowgraph.Snapshot) -> None:
+    from sonara.services.visualizer import vault as visualizer_vault
+
+    visualizer_vault.before_bin_restore(db, entry, snapshot)
+
+
+def _visualizer_after(db: Session, entry: VaultRecycleBin, row: Any, actor: User | None) -> None:
+    from sonara.services.visualizer import vault as visualizer_vault
+
+    visualizer_vault.after_bin_restore(db, entry, row, actor)
+
+
+def _visualizer_delete(db: Session, actor: User, entity_id: uuid.UUID, *, preset: bool) -> None:
+    from sonara.services.visualizer import collections, presets, refs
+
+    _need(actor, "visualizer.use")
+    if preset:
+        presets.delete(db, actor, refs.to_row(entity_id))
+    else:
+        collections.delete(db, actor, entity_id)
+
+
 # As ``services/blend/vault.SKIP`` and ``COUNTED`` (a unit test compares them; importing Blend here would go in circles).
 _BLEND_SKIP = ("blend_jobs", "blend_invitations", "blend_guests")
 _BLEND_COUNTED = (
@@ -455,6 +492,14 @@ ENTITIES: dict[str, EntitySpec] = {
                    relationships=_insights_relationships, before_restore=_insights_before,
                    after_restore=_insights_after,
                    delete=lambda db, actor, i: _insights_delete(db, actor, i, report=True)),
+        EntitySpec("visualizer_preset", VisualizerPreset, "preset", copyable=True, owner=_visualizer_owner,
+                   relationships=_visualizer_relationships, before_restore=_visualizer_before,
+                   after_restore=_visualizer_after,
+                   delete=lambda db, actor, i: _visualizer_delete(db, actor, i, preset=True)),
+        EntitySpec("visualizer_collection", VisualizerCollection, "collection of presets", copyable=True,
+                   owner=_visualizer_owner, relationships=_visualizer_relationships,
+                   before_restore=_visualizer_before, after_restore=_visualizer_after,
+                   delete=lambda db, actor, i: _visualizer_delete(db, actor, i, preset=False)),
     )
 }  # fmt: skip
 

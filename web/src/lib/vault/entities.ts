@@ -24,6 +24,8 @@ export const BIN_ENTITY_TYPES = [
   "blend",
   "insights_dashboard",
   "insights_report",
+  "visualizer_preset",
+  "visualizer_collection",
 ] as const;
 export type BinEntityType = (typeof BIN_ENTITY_TYPES)[number];
 
@@ -39,6 +41,8 @@ export const REVISION_ENTITY_TYPES = [
   "storage_rule",
   "module_config",
   "theme",
+  "visualizer_preset",
+  "visualizer_collection",
 ] as const;
 export type RevisionEntityType = (typeof REVISION_ENTITY_TYPES)[number];
 
@@ -65,6 +69,8 @@ const NOUNS: Record<string, string> = {
   blend: "Blend",
   insights_dashboard: "dashboard",
   insights_report: "report",
+  visualizer_preset: "Visualizer preset",
+  visualizer_collection: "Visualizer collection",
   settings: "settings group",
   storage_rule: "storage rule",
   module_config: "module settings",
