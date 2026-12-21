@@ -47,6 +47,18 @@ class VisualizerLimits(Schema):
     document: dict[str, int]
 
 
+class VisualizerThemeOut(Schema):
+    """What the theme this person uses says about the Visualizer; it counts where they set nothing themselves. ``theme`` null:
+    Sonara's own look. ``suggested``: a preset template the theme names that they haven't installed. ``palette``: where colors
+    come from. ``transition``: one of the engine's."""
+
+    theme: str | None
+    preset: str | None
+    suggested: str | None
+    palette: Literal["preset", "artwork", "theme"] | None
+    transition: str | None
+
+
 class VisualizerCapabilities(Schema):
     stored_analysis: bool
     displays: bool
@@ -60,6 +72,7 @@ class VisualizerCapabilities(Schema):
     default_preset: str
     categories: list[VisualizerCategoryOut]
     limits: VisualizerLimits
+    theme: VisualizerThemeOut
 
 
 # --- settings -------------------------------------------------------------------------------------------------------------
@@ -95,10 +108,32 @@ class VisualizerMarksOut(Schema):
 
 
 class VisualizerPackageOut(Schema):
-    """Where an installed preset comes from."""
+    """Where an installed preset or collection comes from. ``update``: a newer version there is. ``part_of_collection``: it
+    came with a collection and is updated with it."""
 
     id: str
     version: str | None
+    update: str | None = None
+    part_of_collection: bool = False
+
+
+class VisualizerChangeOut(Schema):
+    """Something that is different, in words (``label``: "Bars: Gap"). ``code`` ``lost``: a change that no longer fits."""
+
+    path: str
+    code: Literal["added", "removed", "changed", "moved", "lost"]
+    label: str
+
+
+class VisualizerPresetBrief(Schema):
+    """What other lists show of a preset."""
+
+    ref: str
+    name: str
+    category: str
+    flashing: Flashing
+    motion: Motion
+    preview_url: str | None
 
 
 class VisualizerPresetOut(Schema):
@@ -135,10 +170,12 @@ class VisualizerPresetPage(Schema):
 
 
 class VisualizerPresetDetail(VisualizerPresetOut):
-    """``document``: what is drawn. ``changed``: the paths this person changed on an installed one."""
+    """``document``: what is drawn. ``changed``: the paths this person changed on an installed one, ``changes`` the same in
+    words."""
 
     document: dict[str, Any]
     changed: list[str]
+    changes: list[VisualizerChangeOut]
 
 
 class VisualizerNoteOut(Schema):
@@ -161,7 +198,8 @@ class VisualizerPresetCreate(Written):
 
 class VisualizerPresetUpdate(Written):
     """``version``: the one the change was made from (409 when somebody saved in between). ``name``, ``description``,
-    ``category`` and ``tags`` change the document's own. ``visibility`` ``server``: others here can use and copy it."""
+    ``category`` and ``tags`` change the document's own. ``visibility`` ``server``: others here can use and copy it.
+    ``preview_image_id``: a picture of the kind ``preview`` that lists show it by, null for none."""
 
     version: int = Field(ge=1)
     document: dict[str, Any] | None = None
@@ -170,6 +208,7 @@ class VisualizerPresetUpdate(Written):
     category: str | None = Field(default=None, max_length=40)
     tags: list[str] | None = Field(default=None, max_length=50)
     visibility: Visibility | None = None
+    preview_image_id: uuid.UUID | None = None
 
 
 class VisualizerMarksIn(Written):

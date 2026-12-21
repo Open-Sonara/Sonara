@@ -6,7 +6,8 @@ owner changes one; anybody who sees one can mark it (:func:`mark`): a favorite, 
 controls. Marks aren't part of the preset, so they work for built-in and shared ones too and never reach its owner.
 
 **What is stored** went through ``documents.check``. Its pictures have to be the person's own (:func:`check_images`).
-``version`` guards edits: whoever saves says which version they started from (409 when there is a newer one).
+``version`` guards edits: whoever saves says which version they started from (409 when there is a newer one). The state
+before a change is kept as a revision, and a deleted preset goes to the recycle bin (``vault``).
 
 ``ref`` is a text everywhere (``refs``); a preset nobody can see any more answers 404, whoever asks.
 """
@@ -22,7 +23,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from sonara.core.errors import BadRequest, Conflict, NotFound, ValidationFailed
 from sonara.core.pagination import decode_cursor, encode_cursor
@@ -59,8 +60,10 @@ __all__ = [
     "lock_person",
     "mark",
     "marks_of",
+    "own",
     "preview_url",
     "readable",
+    "short",
     "told",
     "update",
     "visible",
@@ -149,6 +152,8 @@ class Query:
     )  # categories left out (filled in by ``listing``)
 
 
+# Lists that show a name and a picture leave the documents in the database: 200 of them can be 50 MB
+LIGHT = (defer(VisualizerPreset.document), defer(VisualizerPreset.base), defer(VisualizerPreset.source_text))
 LIST_ORIGINS = ("builtin", "mine", "shared", *ORIGINS)
 
 
@@ -232,12 +237,14 @@ def brief(db: Session, user: User, names: Collection[str]) -> dict[str, Brief]:
             found.append(Found(name, entry=entry))
     if wanted:
         ids = [i for i in map(refs.preset_id, wanted) if i is not None]
-        rows = db.scalars(select(VisualizerPreset).where(in_values(VisualizerPreset.id, ids), visible(user)))
+        stmt = select(VisualizerPreset).where(in_values(VisualizerPreset.id, ids), visible(user))
+        rows = db.scalars(stmt.options(*LIGHT))
         found += [Found(refs.to_row(r.id), row=r) for r in rows]
-    return {f.ref: _brief(f) for f in found}
+    return {f.ref: short(f) for f in found}
 
 
-def _brief(found: Found) -> Brief:
+def short(found: Found) -> Brief:
+    """What other lists show of it, without its document."""
     entry, row = found.entry or {}, found.row
     return Brief(
         ref=found.ref,
@@ -471,7 +478,8 @@ def create(
     )
     if have >= most:
         raise Conflict(
-            f"You can keep {most} presets. Delete one you no longer need.", details={"limit": most}
+            f"You can keep {most} presets. Delete one you no longer need.",
+            details={"limit": most, "reason": "limit"},
         )
     row = VisualizerPreset(user_id=user.id, origin=origin, visibility=visibility, **columns)
     fill(row, checked)
@@ -481,7 +489,7 @@ def create(
     return row, checked.notes
 
 
-def _own(db: Session, user: User, ref: str) -> VisualizerPreset:
+def own(db: Session, user: User, ref: str) -> VisualizerPreset:
     """The person's own preset, locked. Conflict for a built-in or shared one: it can be copied."""
     found = get(db, user, ref)
     if found.row is None or found.row.user_id != user.id:
@@ -490,6 +498,12 @@ def _own(db: Session, user: User, ref: str) -> VisualizerPreset:
         )
     db.refresh(found.row, with_for_update=True)
     return found.row
+
+
+def current(row: VisualizerPreset, version: int | None) -> None:
+    """Conflict when somebody saved since ``version`` (None: whoever asks doesn't mind)."""
+    if version is not None and row.version != version:
+        raise Conflict(CHANGED, details={"current_version": row.version, "reason": "version"})
 
 
 def update(
@@ -507,9 +521,10 @@ def update(
     """Change what is given. ``version``: the one it was made from. ``meta``: single fields of the document's ``meta`` (its
     name, description, category, tags), for a change without sending the whole document. An installed preset remembers
     what is different from the published one (``overrides``)."""
-    row = _own(db, user, ref)
-    if row.version != version:
-        raise Conflict(CHANGED, details={"current_version": row.version, "reason": "version"})
+    from sonara.services.visualizer import vault
+
+    row = own(db, user, ref)
+    current(row, version)
     notes: list[documents.Note] = []
     if document is not None or meta:
         raw = document if document is not None else row.document
@@ -517,6 +532,8 @@ def update(
             raw = {**raw, "meta": {**(raw.get("meta") if isinstance(raw.get("meta"), dict) else {}), **meta}}  # type: ignore[dict-item]
         checked = documents.check(raw)
         check_images(db, user, checked.document)
+        if checked.document != row.document:
+            vault.captured(db, user, row)
         fill(row, checked)
         notes = checked.notes
         if row.base is not None:
@@ -539,8 +556,11 @@ def update(
 
 
 def delete(db: Session, user: User, ref: str) -> None:
-    """Delete one of the person's own presets. Collections and rules that name it skip it."""
-    row = _own(db, user, ref)
+    """Put one of the person's own presets in the recycle bin. Collections and rules that name it skip it until it's back."""
+    from sonara.services.vault import recycle
+
+    row = own(db, user, ref)
+    recycle.bin_delete(db, "visualizer_preset", row, actor_id=user.id)
     db.delete(row)
     db.flush()
     told(db, user.id, "presets", preset_ref=ref)

@@ -98,9 +98,9 @@ def delete_theme(theme_id: str, db: DB, user: Admin, ip: ClientIP) -> Response:
 
 
 @router.get("/registry")
-def catalog(db: DB, _: Viewer) -> dict[str, Any]:
+def catalog(db: DB, user: Viewer) -> dict[str, Any]:
     """Themes and templates in the Sonara registry (modules: GET /modules/registry)."""
-    return registry.catalog(db, registry.fetch_all())
+    return registry.catalog(db, registry.fetch_all(), user)
 
 
 @router.get("/registry/themes/{theme_id}/preview")
@@ -125,7 +125,8 @@ def get_template(template_id: str, db: DB, user: Viewer, version: str | None = N
     """A template release, downloaded and checked: what applying it would create."""
     manifest, found = registry.template(template_id, version)
     return {**manifest.model_dump(mode="json"), "official": bool(found["entry"]["official"]),
-            "can_apply": templates.can_apply(user, manifest.kind), "manifest_sha256": found["digest"]}  # fmt: skip
+            "can_apply": templates.can_apply(user, manifest.kind), "manifest_sha256": found["digest"],
+            "visualizer": templates.facts(manifest)}  # fmt: skip
 
 
 @router.post("/registry/templates/{template_id}/apply", status_code=status.HTTP_201_CREATED)

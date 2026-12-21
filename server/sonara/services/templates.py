@@ -174,6 +174,16 @@ def validate(data: Any) -> TemplateManifest:
     return manifest
 
 
+def facts(manifest: TemplateManifest) -> dict[str, Any] | None:
+    """What somebody wants to know of a template of Sonara Visualizer before installing it: how much it flashes and moves and
+    what a browser needs, worked out from the file. None for other kinds."""
+    if not manifest.kind.startswith("visualizer_"):
+        return None
+    from sonara.services.visualizer import templates as visualizer_templates
+
+    return visualizer_templates.facts(manifest.kind, manifest.content)
+
+
 def can_apply(user: User, kind: str) -> bool:
     permission = PERMISSIONS[kind]
     return permission is None or user.has_permission(permission)
@@ -245,7 +255,7 @@ def apply(db: Session, user: User, manifest: TemplateManifest, *, name: str | No
         from sonara.services.visualizer import templates as visualizer_templates
 
         return visualizer_templates.apply(db, user, manifest.kind, content, name=title, ref=manifest.id,
-                                          version=manifest.version)  # fmt: skip
+                                          version=manifest.version, published=manifest.name)  # fmt: skip
     if manifest.kind == "layout":
         from sonara.services import workspace
 

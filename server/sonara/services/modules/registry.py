@@ -160,12 +160,24 @@ class TemplateRequires(_Open):
                 if mf.ID.fullmatch(str(m.get("id")))]  # fmt: skip
 
 
+class TemplateVisualizer(_Open):
+    """What the directory says of a preset or collection of Sonara Visualizer, for a list: how much it flashes and moves and
+    what a browser needs. Worked out again from the file before anybody installs it (``GET /registry/templates/{id}``)."""
+
+    category: str | None = Field(default=None, max_length=40)
+    flashing: Literal["none", "mild", "strong"] | None = None
+    motion: Literal["still", "low", "medium", "high"] | None = None
+    backends: list[str] = Field(default_factory=list, max_length=10)
+    presets: int | None = Field(default=None, ge=0, le=1000)
+
+
 class TemplateEntry(ThemeEntry):
     kind: Literal["layout", "smart_playlist", "widget", "organization", "inbox_rules", "workflow", "collection_profile",
                   "collection", "quality_profile", "migration_plan", "backup_policy", "blend_artwork",
                   "insights_dashboard", "insights_report", "insights_card", "visualizer_preset",
                   "visualizer_collection", "visualizer_timeline", "visualizer_overlay"]  # fmt: skip
     requires: TemplateRequires | None = None  # workflow templates
+    visualizer: TemplateVisualizer | None = None  # Phase 44
 
 
 MODELS: dict[str, type[Entry]] = {"module": Entry, "theme": ThemeEntry, "template": TemplateEntry}
@@ -387,6 +399,19 @@ def fetch(kind: Kind, *, force: bool = False) -> dict[str, Any]:
              "fetched_at": datetime.now(UTC).isoformat(), "error": None, **parsed, "_ts": time.time()}  # fmt: skip
     cache.set(cache_key, json.dumps(state), ex=CACHE_S * 4)
     return state
+
+
+def cached() -> dict[Kind, dict[str, Any]]:
+    """The directories as they were fetched last, without asking anybody: only those that were read and are still
+    configured. For lists that say whether something installed has a newer version."""
+    cache, found = get_redis(), {}
+    for kind in KINDS:
+        url = configured_url(kind)
+        raw = cache.get(f"{CACHE_KEY}:{kind}") if url is not None else None
+        state = json.loads(raw) if raw else None
+        if state and state.get("url") == url:
+            found[kind] = state
+    return found
 
 
 def fetch_all(*, force: bool = False) -> dict[Kind, dict[str, Any]]:
@@ -620,16 +645,19 @@ def _listed(entry: dict[str, Any], installed_version: str | None = None) -> dict
             "installed_version": installed_version, "update_available": update}  # fmt: skip
 
 
-def catalog(db: Session, states: dict[Kind, dict[str, Any]]) -> dict[str, Any]:
-    """Themes and templates in the registry, with what is installed here."""
+def catalog(db: Session, states: dict[Kind, dict[str, Any]], user: User | None = None) -> dict[str, Any]:
+    """Themes and templates in the registry, with what is installed here: themes for everybody, and of the templates
+    those that stay connected to what they made (``user``'s presets and collections of Sonara Visualizer)."""
     from sonara.models import Theme
+    from sonara.services.visualizer import packages
 
     installed = {t.id: t.version for t in db.scalars(select(Theme))}
+    made = {i.package: i.version for i in packages.installed(db, user)} if user is not None else {}
     return {
         "configured": any(s["configured"] for s in states.values()),
         "server_version": __version__,
         "themes": [_listed(e, installed.get(e["id"])) for e in entries(states, "themes")],
-        "templates": [_listed(e) for e in entries(states, "templates")],
+        "templates": [_listed(e, made.get(e["id"])) for e in entries(states, "templates")],
     }
 
 
