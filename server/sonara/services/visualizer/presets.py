@@ -289,10 +289,11 @@ def _row_filters(user: User, query: Query) -> list[ColumnElement[bool]]:
     if query.origin == "mine":
         found.append(model.user_id == user.id)
     elif query.origin == "shared":
-        found.append(model.user_id != user.id)
+        found += [model.user_id != user.id, model.origin != "module"]
     elif query.origin is not None:
         found.append(model.origin == query.origin)
-        found.append(model.user_id == user.id)
+        if query.origin != "module":  # those belong to the module (``extensions``), for everybody here
+            found.append(model.user_id == user.id)
     if query.q.strip():
         like = _like(query.q.strip())
         words = (model.name, model.description, model.author)

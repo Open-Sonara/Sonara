@@ -84,7 +84,7 @@ def call(db: Session, module: Module, method: str, path: str, body: dict[str, An
          kind: str = "call", timeout: float = 5.0, user_id: uuid.UUID | None = None,
          require_enabled: bool = True, max_bytes: int = MAX_BYTES) -> dict[str, Any]:  # fmt: skip
     """Call ``<entrypoint>/sonara/v1<path>`` and return its JSON object, or raise :class:`ModuleCallError`.
-    ``max_bytes`` caps the answer (never above :data:`MAX_BYTES`)."""
+    ``max_bytes`` caps the answer."""
     if require_enabled and module.status != "enabled":
         raise ModuleCallError("disabled", f"{module.name} is not enabled.")
     if not module.entrypoint:
@@ -107,7 +107,7 @@ def call(db: Session, module: Module, method: str, path: str, body: dict[str, An
     try:
         response = outbound.send(method, str(module.entrypoint) + full_path, content=payload if body is not None else None,
                                  headers=headers, allow_private=True, allow_http=True, timeout=timeout,
-                                 max_bytes=min(max_bytes, MAX_BYTES))  # fmt: skip
+                                 max_bytes=max_bytes)  # fmt: skip
     except httpx.TimeoutException as exc:
         _failed(db, module, kind, "timeout", f"{method} {path}: no answer within {timeout:g} s", started)
         raise ModuleCallError("timeout", f"{module.name} did not answer in time.") from exc

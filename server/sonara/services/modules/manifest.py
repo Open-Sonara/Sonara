@@ -370,10 +370,13 @@ SLOTS: dict[str, tuple[str | None, str | None]] = {
 }
 # Custom components (ui:custom_code): what each can be used for, and what it may ask the web app for.
 COMPONENT_TARGETS = ("embed", "seek_bar", "visualizer", "artwork", "background")
-COMPONENT_CAPABILITIES = ("playback.state", "playback.control", "track.waveform", "audio.spectrum", "navigate",
-                          "module.actions", "storage")  # fmt: skip
+COMPONENT_CAPABILITIES = ("playback.state", "playback.control", "track.waveform", "audio.spectrum", "audio.analysis",
+                          "navigate", "module.actions", "storage")  # fmt: skip
 # Capabilities that hand the component what someone is listening to (see extensions.effective_capabilities).
-LISTENING_CAPABILITIES = frozenset({"playback.state", "track.waveform", "audio.spectrum"})
+LISTENING_CAPABILITIES = frozenset({"playback.state", "track.waveform", "audio.spectrum", "audio.analysis"})
+# Capabilities that only fit some targets. audio.analysis (Phase 44): what the Visualizer's own analysis hears, up to 60
+# times a second, for components that draw it; a seek bar has audio.spectrum.
+CAPABILITY_TARGETS = {"audio.analysis": frozenset({"visualizer"})}
 ASSET_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
@@ -515,7 +518,7 @@ MAX_INSIGHTS_EXTENSIONS, MAX_INSIGHTS_EXTENSION_FIELDS = 16, 10
 # installed ones; also for static modules. "importer": Sonara calls POST /sonara/v1/visualizer/<key>/import, signed, once
 # per file somebody gives it, and checks the preset that comes back like any other. Neither runs in the page.
 VISUALIZER_PERMISSION = "visualizer:extend"
-# minimum_sonara_version of a module with visualizer_extensions: older servers refuse the manifest
+# minimum_sonara_version of a module with visualizer_extensions or audio.analysis: older servers refuse the manifest
 VISUALIZER_SINCE = (1, 16, 0)
 VISUALIZER_EXTENSION_KEY = r"^[a-z][a-z0-9_]{1,31}$"
 VISUALIZER_KINDS: dict[str, str | None] = {
@@ -524,7 +527,8 @@ VISUALIZER_KINDS: dict[str, str | None] = {
 }  # kind → the operation Sonara calls
 VISUALIZER_FILE_SUFFIX = r"^\.[a-z0-9]{1,12}$"
 VISUALIZER_TIMEOUT_MS = (500, 30_000, 10_000)
-MAX_VISUALIZER_EXTENSIONS, MAX_VISUALIZER_PRESETS, MAX_VISUALIZER_SUFFIXES = 8, 50, 8
+# presets are files among the assets, so there can't be more of them than of those
+MAX_VISUALIZER_EXTENSIONS, MAX_VISUALIZER_PRESETS, MAX_VISUALIZER_SUFFIXES = 8, MAX_ASSET_FILES, 8
 
 
 class _Strict(BaseModel):
@@ -1337,9 +1341,12 @@ class Manifest(_Strict):
             missing = [f for f in extension.files if f not in assets]
             if missing:
                 raise ValueError(f"visualizer_extensions.{extension.key}: {missing[0]} isn't in assets.files")
+        self._since_visualizer("visualizer_extensions need")
+
+    def _since_visualizer(self, what: str) -> None:
         if parse_version(self.minimum_sonara_version) < VISUALIZER_SINCE:
             since = ".".join(str(part) for part in VISUALIZER_SINCE)
-            raise ValueError(f"visualizer_extensions need minimum_sonara_version {since} or later")
+            raise ValueError(f"{what} minimum_sonara_version {since} or later")
 
     def _insights_extensions(self) -> None:
         """insights_extensions and the insights:extend permission go together, and the module names every other
@@ -1479,6 +1486,13 @@ class Manifest(_Strict):
                 raise ValueError(
                     f"frontend.components.{component.id}: module.actions needs frontend.page_actions"
                 )
+            for capability in component.capabilities:
+                fits = CAPABILITY_TARGETS.get(capability)
+                if fits is not None and component.target not in fits:
+                    raise ValueError(f"frontend.components.{component.id}: {capability} is only for components with the "
+                                     f"target {' or '.join(sorted(fits))}")  # fmt: skip
+        if any("audio.analysis" in c.capabilities for c in f.components):
+            self._since_visualizer("components with audio.analysis need")
         for group in (*CONTENT_GROUPS, *SOURCE_ONLY_GROUPS):
             for item in getattr(f, group):
                 if item.component is None:

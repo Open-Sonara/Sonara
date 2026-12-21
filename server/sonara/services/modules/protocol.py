@@ -125,6 +125,9 @@ def describe() -> dict[str, Any]:
             "targets": list(mf.COMPONENT_TARGETS),
             "capabilities": list(mf.COMPONENT_CAPABILITIES),
             "listening_capabilities": sorted(mf.LISTENING_CAPABILITIES),
+            # capabilities that only components of these targets may ask for
+            "capability_targets": {c: sorted(t) for c, t in sorted(mf.CAPABILITY_TARGETS.items())},
+            "analysis": _component_analysis(),
             "bridge_protocol": 1,
             "asset_types": sorted(mf.ASSET_TYPES),
             "asset_content_types": dict(sorted(mf.ASSET_TYPES.items())),
@@ -589,8 +592,29 @@ def _blend_extensions() -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _component_analysis() -> dict[str, Any]:
+    """What a component with ``audio.analysis`` gets (Phase 44; the web app's ``lib/modules/analysis-feed.ts``)."""
+    return {
+        "needs": "audio.analysis", "message": "analysis", "max_per_second": 60, "transferred": True,
+        "minimum_sonara_version": ".".join(str(part) for part in mf.VISUALIZER_SINCE),
+        "sent": "while something plays and the frame can be seen, and for 0.6 seconds after a pause while the values fall to zero; "
+        "while another device plays, from the song's stored analysis when there is one",
+        "fields": ["seq", "track_id", "position_ms", "playing", "basis", "beat_basis", "reason", "bands", "waveform",
+                   "left", "right", "levels", "beat"],
+        "basis": ["measured", "estimated", "stored", "none"],
+        "no_analysis": "basis none, with the reason as a sentence: once, and again when that changes; every other field is null",
+        "arrays": {"bands": {"type": "Float32Array", "length": 32, "range": [0, 1], "scale": "log, 30 Hz to 16 kHz"},
+                   **{k: {"type": "Float32Array", "length": 512, "range": [-1, 1]}
+                      for k in ("waveform", "left", "right")}},
+        "null_when_unknown": ["waveform", "left", "right", "levels.loudness", "levels.balance", "levels.width", "beat.bpm"],
+        "levels": ["bass", "mid", "treble", "energy", "rms", "peak", "flux", "centroid", "loudness", "balance", "width"],
+        "beat": ["count", "onsets", "bpm", "confidence", "phase"],
+    }  # fmt: skip
+
+
 def _visualizer_extensions() -> dict[str, Any]:
     from sonara.services.visualizer import documents, registry
+    from sonara.services.visualizer import extensions as vx
 
     low, high, usual = mf.VISUALIZER_TIMEOUT_MS
     return {
@@ -609,7 +633,10 @@ def _visualizer_extensions() -> dict[str, Any]:
             },
             "importer": {
                 "operation": mf.VISUALIZER_KINDS["importer"], "path": "/sonara/v1/visualizer/{key}/import",
-                "request": ["version", "name", "text"], "response": ["document", "notes"],
+                "request": ["version", "name", "text"], "response": ["document", "notes", "error"], "version": vx.VERSION,
+                "notes": "what the file has that a preset can't have, a sentence each",
+                "max_notes": vx.MAX_NOTES, "max_note_characters": vx.NOTE_LENGTH,
+                "error": "instead of a document: why this file can't be read, a sentence for the person",
                 "suffix_pattern": mf.VISUALIZER_FILE_SUFFIX, "max_suffixes": mf.MAX_VISUALIZER_SUFFIXES,
                 "max_text_bytes": registry.MAX_SOURCE_TEXT, "max_json_response_bytes": registry.BODY_IMPORT,
                 "timeout_ms": {"minimum": low, "maximum": high, "default": usual},

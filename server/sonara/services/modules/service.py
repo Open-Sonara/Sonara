@@ -206,6 +206,7 @@ def decide(
     hooks.forget_targets()
     _storage_changed(db, module)  # granting or revoking storage:adapter
     _versions_changed(db, module.id)  # granting or revoking versions:write
+    _presets_changed(db, module)  # granting or revoking visualizer:extend
     return permissions(db, module.id)
 
 
@@ -218,6 +219,15 @@ def _versions_changed(db: Session, module_id: str) -> None:
     for problem in module_types.sync(db, module_id):
         if module is not None:
             client.record(db, module, "lifecycle", "error", problem)
+
+
+def _presets_changed(db: Session, module: Module) -> None:
+    """Sonara Visualizer (Phase 44): the presets the module brings along follow its state; those that don't fit are
+    noted in its log."""
+    from sonara.services.visualizer import extensions
+
+    for problem in extensions.sync(db, module):
+        client.record(db, module, "lifecycle", "error", problem)
 
 
 def _storage_changed(db: Session, module: Module) -> None:
@@ -350,6 +360,7 @@ def enable(db: Session, user: User, module: Module) -> str | None:
     check_health(db, module)
     _storage_changed(db, module)
     _versions_changed(db, module.id)
+    _presets_changed(db, module)
     client.record(db, module, "lifecycle", "ok", "enabled")
     audit.record(db, "module.enable", actor=user, target_type="module", details={"module": module.id})
     return warning
@@ -372,6 +383,7 @@ def disable(db: Session, user: User | None, module: Module, *, reason: str | Non
                     require_enabled=False)  # fmt: skip
     _storage_changed(db, module)  # its storage locations become unavailable (never missing)
     _versions_changed(db, module.id)  # its version types are kept but inactive
+    _presets_changed(db, module)  # its presets are kept but nobody sees them
     client.record(db, module, "lifecycle", "ok", f"disabled{f': {reason}' if reason else ''}")
     audit.record(db, "module.disable", actor=user, target_type="module", details={"module": module.id})
 
@@ -493,6 +505,7 @@ def reload(db: Session, user: User, module: Module) -> dict[str, Any]:
     warning = _push(db, module) if module.status == "enabled" else None
     if module.status == "enabled":
         warning = _sync_assets(db, module, force=True) or warning
+        _presets_changed(db, module)
     health = check_health(db, module)
     if module.manifest_url:
         try:
@@ -529,6 +542,7 @@ def update(
         _sync_assets(db, module)
     _storage_changed(db, module)  # declared storage capabilities follow the new manifest
     _versions_changed(db, module.id)  # declared version types follow the new manifest
+    _presets_changed(db, module)  # and the presets it brings along
     client.record(db, module, "lifecycle", "ok", f"updated {previous} → {manifest.version}")
     audit.record(db, "module.update", actor=user, target_type="module",
                  details={"module": module.id, "from": previous, "to": manifest.version})  # fmt: skip
