@@ -125,7 +125,7 @@ export function VizAmbient() {
 
   const shift = ambient.shift ? ambientInsets(now) : undefined;
   const nudge = shift ? { transform: `translate(${((shift.left - shift.right) * 100).toFixed(2)}vw, ${((shift.top - shift.bottom) * 100).toFixed(2)}vh)` } : undefined;
-  const time = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const text = dimmed ? "text-white/45" : "text-white/80";
 
   return (

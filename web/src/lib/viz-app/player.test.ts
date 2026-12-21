@@ -161,6 +161,14 @@ describe("opening and closing", () => {
     expect(useUiStore.getState().fullScreenPlayerOpen).toBe(false);
   });
 
+  it("brings the artwork back from the full-screen player's own button, and the player stays", () => {
+    toggleViz("view");
+    expect(useUiStore.getState().fullScreenPlayerOpen).toBe(true);
+    toggleViz("view", { keepPlayer: true });
+    expect(useVizPlayer.getState().mode).toBeNull();
+    expect(useUiStore.getState().fullScreenPlayerOpen).toBe(true);
+  });
+
   it("leaves the full-screen player open when somebody was in it already", () => {
     useUiStore.getState().setFullScreenPlayerOpen(true);
     toggleViz("view");

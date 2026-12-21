@@ -326,7 +326,7 @@ function SafetySection({ settings }: { settings: VizSettings }) {
         title="Reduced motion"
         description={
           systemReduced
-            ? "Your device asks for reduced motion, so pictures already move slowly and calmly here."
+            ? "Your device asks for reduced motion, so pictures already move slowly and don’t flash here."
             : "Pictures move slowly, nothing shakes, and presets change by fading. Your device’s own setting counts too."
         }
         control={(c) => <Switch {...c} checked={safety.motion === "reduced" || systemReduced} disabled={systemReduced} onCheckedChange={(on) => apply({ safety: { motion: on ? "reduced" : "standard" } })} />}

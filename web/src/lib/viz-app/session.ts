@@ -223,7 +223,8 @@ export class PlayerSession {
     this.stops.push(
       useVizPlayer.subscribe((s, prev) => {
         if (s.mode !== prev.mode) this.modeChanged(s.mode);
-        if (s.lyrics !== prev.lyrics) void this.redress();
+        // Ambient shows the song under its clock: the preset's own title steps back there.
+        if (s.lyrics !== prev.lyrics || (s.mode !== prev.mode && (s.mode === "ambient" || prev.mode === "ambient"))) void this.redress();
       }),
       onVideoPicture((picture) => this.stage?.setMedia({ video: stageVideo(picture) })),
     );
@@ -781,6 +782,7 @@ export class PlayerSession {
     if (!settings) return lyricsOverride === false ? withoutLyrics(doc) : doc;
     const wishes = wishesOf(settings);
     if (lyricsOverride !== null && wishes.lyrics) wishes.lyrics = { ...wishes.lyrics, on: lyricsOverride };
+    if (this.mode === "ambient") wishes.trackInfo = "off";
     const dressed = dress(doc, wishes);
     // "Lyrics off" for this picture also hides a preset's own lyrics.
     return lyricsOverride === false ? withoutLyrics(dressed) : dressed;
@@ -981,8 +983,9 @@ export class PlayerSession {
       const ambient = this.mode === "ambient";
       const safety: SafetySettings = {
         ...own,
-        // "full" turns the flash limiter off: only where somebody accepted the warning on this device.
-        flashing: own.flashing === "full" && !device.strong_allowed ? "standard" : own.flashing,
+        // "full" turns the flash limiter off: only where somebody accepted the warning on this device. A device that asks
+        // for reduced motion gets reduced flashing too (large areas only change slowly).
+        flashing: reducedMotion ? "reduced" : own.flashing === "full" && !device.strong_allowed ? "standard" : own.flashing,
         motion: reducedMotion ? "reduced" : own.motion,
         // A rule or a workflow can make it calmer, never stronger than the person allows.
         intensity: Math.min(own.intensity, pick?.intensity ?? 1, look?.intensity ?? 1),

@@ -24,7 +24,8 @@ export function useVizToggle(place?: VizPlace) {
   const openAs = place ?? settings.open_as;
   // The view lives in the full-screen player, which needs a song; immersive and ambient also rest without one.
   const disabled = mode === null && openAs === "view" && !localQueue && !track;
-  return { available, pressed: mode !== null, disabled, toggle: () => toggleViz(openAs) };
+  // In the full-screen player (`place` given) the button brings the artwork back and the player stays.
+  return { available, pressed: mode !== null, disabled, toggle: () => toggleViz(openAs, { keepPlayer: place !== undefined }) };
 }
 
 /** The Visualizer's button. In the full-screen player it shows the picture in place of the artwork (`place="view"`). */

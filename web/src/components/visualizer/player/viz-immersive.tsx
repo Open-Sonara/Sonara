@@ -6,7 +6,7 @@
  * a move, a touch or a key. They stay while one of them has the keyboard's focus or a menu is open. Television layout from
  * 1920 px. Escape leaves the browser's full screen first, then immersive (`fullscreenchange`, VW39).
  */
-import { ChevronLeft, ChevronRight, Info, ListMusic, Maximize, MicVocal, Minimize, SlidersHorizontal, X, GalleryHorizontal } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info, ListMusic, Maximize, MicVocal, Minimize, SunMedium, X, GalleryHorizontal } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Artwork } from "@/components/player/artwork";
@@ -67,6 +67,19 @@ export function VizImmersive() {
   const [menu, setMenu] = useState(false);
   const [awake, setAwake] = useState(true);
   const controls = useRef<HTMLDivElement>(null);
+  const topBar = useRef<HTMLDivElement>(null);
+  const bottomBar = useRef<HTMLDivElement>(null);
+  // What the controls cover, measured: text and covers of the preset keep out of it while they show.
+  const [room, setRoom] = useState({ top: 88, bottom: 200 });
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    // The gradients' see-through part isn't counted.
+    const measure = () => setRoom({ top: Math.max(0, (topBar.current?.offsetHeight ?? 112) - 24), bottom: Math.max(0, (bottomBar.current?.offsetHeight ?? 224) - 24) });
+    const observer = new ResizeObserver(measure);
+    if (topBar.current) observer.observe(topBar.current);
+    if (bottomBar.current) observer.observe(bottomBar.current);
+    return () => observer.disconnect();
+  }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const entered = useRef(false);
 
@@ -150,7 +163,7 @@ export function VizImmersive() {
             {track ? `${track.title} by ${artistNames(track)}. ` : ""}
             {stage?.state === "stopped" ? "A lighter picture runs." : shown ? `Preset ${shown.name}.` : ""}
           </p>
-          <VizSurface place="immersive" className="absolute inset-0" insets={visible ? { top: 88, right: 0, bottom: 200, left: 0 } : undefined} />
+          <VizSurface place="immersive" className="absolute inset-0" insets={visible ? { top: room.top, right: 0, bottom: room.bottom, left: 0 } : undefined} />
 
           <div
             ref={controls}
@@ -159,7 +172,7 @@ export function VizImmersive() {
             data-visible={visible || undefined}
           >
             {/* Top: leave, what plays, what the picture rests on, full screen. */}
-            <div className="flex items-start gap-3 bg-gradient-to-b from-black/70 to-transparent px-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-10 min-[1920px]:px-12 min-[1920px]:pt-10">
+            <div ref={topBar} className="flex items-start gap-3 bg-gradient-to-b from-black/70 to-transparent px-[max(1rem,env(safe-area-inset-left))] pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-10 min-[1920px]:px-12 min-[1920px]:pt-10">
               <PlayerButton label={from === "view" ? "Leave immersive" : "Close the visualizer"} onClick={() => closeViz()} size="md" className={iconButton} testId="viz-immersive-close">
                 <X className="size-5" aria-hidden />
               </PlayerButton>
@@ -170,6 +183,10 @@ export function VizImmersive() {
                     {track?.title ?? "Nothing plays"}
                   </p>
                   {track && <p className="truncate text-sm text-white/80 min-[1920px]:text-xl">{artistNames(track)}</p>}
+                  {/* Narrow screens: what the picture rests on, under the song (beside it there is no room). */}
+                  <span className="mt-1.5 flex sm:hidden">
+                    <VizChip dark />
+                  </span>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -188,7 +205,7 @@ export function VizImmersive() {
               </div>
             </div>
 
-            <div className="grid gap-3 bg-gradient-to-t from-black/75 via-black/45 to-transparent px-[max(1rem,env(safe-area-inset-left))] pt-12 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] min-[1920px]:gap-5 min-[1920px]:px-12 min-[1920px]:pb-10">
+            <div ref={bottomBar} className="grid gap-3 bg-gradient-to-t from-black/75 via-black/45 to-transparent px-[max(1rem,env(safe-area-inset-left))] pt-12 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] min-[1920px]:gap-5 min-[1920px]:px-12 min-[1920px]:pb-10">
               <VizStatusLine dark />
               <VizFirstHint dark className="max-w-md" />
               {strip && <VizPresetStrip />}
@@ -227,7 +244,7 @@ export function VizImmersive() {
                   <Popover open={menu} onOpenChange={setMenu}>
                     <PopoverTrigger asChild>
                       <button type="button" aria-label="Adjust the picture" className={cn("grid size-9 place-items-center outline-none focus-visible:ring-2 focus-visible:ring-white min-[1920px]:size-12", dark)} data-testid="viz-look-toggle">
-                        <SlidersHorizontal className="size-4 min-[1920px]:size-6" aria-hidden />
+                        <SunMedium className="size-4 min-[1920px]:size-6" aria-hidden />
                       </button>
                     </PopoverTrigger>
                     <PopoverContent side="top" align="end" className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto">

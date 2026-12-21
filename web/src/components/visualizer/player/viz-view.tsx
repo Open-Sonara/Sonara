@@ -5,7 +5,7 @@
  * the preset (a menu to choose another), immersive and ambient, and "About this picture". The queue and the lyrics stay
  * beside it as they are beside the artwork.
  */
-import { ChevronDown, Info, Maximize, MoonStar, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Info, Maximize, MoonStar, SunMedium } from "lucide-react";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
@@ -55,13 +55,13 @@ export function VizFirstHint({ dark = false, className }: { dark?: boolean; clas
   return (
     <section
       aria-label="About the visualizer"
-      className={cn("grid gap-2 rounded-xl border p-3 text-sm", dark ? "border-white/20 bg-black/70 text-white" : "border-border bg-card", className)}
+      className={cn("grid gap-2 rounded-xl border p-2.5 text-sm", dark ? "border-white/20 bg-black/75 text-white" : "border-border bg-card", className)}
       data-testid="viz-hint"
     >
       <p>
-        The picture follows the music as it plays. It never changes the sound: when it can’t keep up, it gets simpler or stops, and the music goes on.
+        The picture follows the music and never changes it: when it can’t keep up, it gets simpler and the music plays on.
+        {reduced && " Your device asks for reduced motion, so pictures move slowly and don’t flash."}
       </p>
-      {reduced && <p className={dark ? "text-white/80" : "text-muted-foreground"}>Your device asks for reduced motion, so pictures move slowly and nothing flashes.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant={dark ? "secondary" : "outline"} onClick={dismissVizHint}>
           Got it
@@ -134,7 +134,7 @@ export function VizView({ className }: { className?: string }) {
           <Popover>
             <PopoverTrigger asChild>
               <button type="button" aria-label="Adjust the picture" className={ICON_BUTTON} data-testid="viz-adjust-toggle">
-                <SlidersHorizontal className="size-4" aria-hidden />
+                <SunMedium className="size-4" aria-hidden />
               </button>
             </PopoverTrigger>
             <PopoverContent align="end" className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto">

@@ -180,8 +180,11 @@ export function openViz(place: VizPlace = "view", options: OpenOptions = {}): vo
   if (options.preset) void chooseVizPreset(options.preset, options.cause ?? "person");
 }
 
-/** Closes the picture. From immersive or ambient that were opened in the view: back to the view. */
-export function closeViz(options: { all?: boolean } = {}): void {
+/**
+ * Closes the picture. From immersive or ambient that were opened in the view: back to the view. The full-screen player
+ * closes with the view when the view opened it, unless `keepPlayer` (its own header's button brings the artwork back).
+ */
+export function closeViz(options: { all?: boolean; keepPlayer?: boolean } = {}): void {
   const { mode, from } = useVizPlayer.getState();
   if (mode === null) return;
   if (!options.all && mode !== "view" && from === "view") {
@@ -191,13 +194,13 @@ export function closeViz(options: { all?: boolean } = {}): void {
   }
   useVizPlayer.setState({ mode: null, from: null, needsClick: false });
   // The artwork comes back where somebody was in the full-screen player already; the bar's button and V close it again.
-  if (mode === "view" && openedPlayer && useUiStore.getState().fullScreenPlayerOpen) useUiStore.getState().setFullScreenPlayerOpen(false);
+  if (mode === "view" && openedPlayer && !options.keepPlayer && useUiStore.getState().fullScreenPlayerOpen) useUiStore.getState().setFullScreenPlayerOpen(false);
   openedPlayer = false;
 }
 
 /** The player's button and V: open in the place this device opens it, or close. */
-export function toggleViz(place: VizPlace = "view"): void {
-  if (useVizPlayer.getState().mode !== null) closeViz({ all: true });
+export function toggleViz(place: VizPlace = "view", options: { keepPlayer?: boolean } = {}): void {
+  if (useVizPlayer.getState().mode !== null) closeViz({ all: true, keepPlayer: options.keepPlayer });
   else openViz(place);
 }
 

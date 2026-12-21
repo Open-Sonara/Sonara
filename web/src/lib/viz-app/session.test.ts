@@ -291,7 +291,9 @@ describe("the player's picture", () => {
     session.update({ settings: { ...settings, safety: { ...settings.safety, flashing: "full", intensity: 0.8 } }, reducedMotion: true });
     session.place(document.createElement("div"), "view");
     await until(() => stage()?.shows.length === 1);
-    expect(stage().safety.at(-1)).toMatchObject({ flashing: "standard", motion: "reduced", intensity: 0.8 });
+    expect(stage().safety.at(-1)).toMatchObject({ flashing: "reduced", motion: "reduced", intensity: 0.8 });
+    session.update({ reducedMotion: false });
+    expect(stage().safety.at(-1)).toMatchObject({ flashing: "standard", motion: "standard" });
     session.update({ device: { ...DEVICE_DEFAULTS, strong_allowed: true, profile: "ultra" } });
     expect(stage().safety.at(-1)).toMatchObject({ flashing: "full" });
     expect(stage().quality.at(-1)).toBe("ultra");
