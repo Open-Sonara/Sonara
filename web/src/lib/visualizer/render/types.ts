@@ -151,7 +151,17 @@ export interface TransitionModule {
    * uniforms and helpers. At t = 0 it must equal `from`, at t = 1 `to`.
    */
   fragment: string;
-  draw2d(ctx: CanvasRenderingContext2D, from: HTMLCanvasElement, to: HTMLCanvasElement, t: number, size: Size): void;
+  /** `t` is eased already. Leaves the context as it found it (transform, alpha, operation). */
+  draw2d(ctx: CanvasRenderingContext2D, from: HTMLCanvasElement, to: HTMLCanvasElement, t: number, size: Size, scene: TransitionScene): void;
+}
+
+/** What a transition in Canvas 2D may use besides the two pictures (in WebGL: the standard uniforms of the next preset). */
+export interface TransitionScene {
+  /** The next preset's colors. */
+  palette: PaletteState;
+  artwork: StageMedia["artwork"];
+  /** 0–1, another one for every change. */
+  seed: number;
 }
 
 /** Something about the picture that the person should know. */

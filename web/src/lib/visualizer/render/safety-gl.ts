@@ -24,11 +24,22 @@ const define = (name: string, value: number) => `const float ${name} = ${value.t
 const NUMBERS = `
 const ivec2 GRID = ivec2(${GRID_W}, ${GRID_H});
 const ivec2 REACH = ivec2(${FLASH.reachX}, ${FLASH.reachY});
-${define("CHANGE", FLASH.change)}${define("DARKER", FLASH.darker)}${define("COOLING", FLASH.cooling)}${define("HOT", FLASH.hot)}${define("AREA", FLASH.area)}${define("RATE", FLASH.rate)}${define("HOLD", FLASH.hold)}${define("RELEASE", FLASH.release)}
+${define("CHANGE", FLASH.change)}${define("DARKER", FLASH.darker)}${define("COOLING", FLASH.cooling)}${define("HOT", FLASH.hot)}${define("AREA", FLASH.area)}${define("RATE", FLASH.rate)}${define("CALM", FLASH.calm)}${define("HOLD", FLASH.hold)}${define("RELEASE", FLASH.release)}
 uniform float uStep;
+/** How much of "from" has to stay so that the mix is no further than "most" from it (linear light: exact). */
+float excess(float from, float to, float most) { float d = abs(to - from); return d > most ? (d - most) / d : 0.0; }
+/** The same for red, which is cut off at 0 only now: a mix that stays below 0 isn't red at all. */
+float redExcess(float from, float to, float most) {
+  float goal = max(from, 0.0) + (to > from ? most : -most);
+  if (to > from) return to > goal ? (to - goal) / (to - from) : 0.0;
+  return goal > 0.0 && to < goal ? (goal - to) / (from - to) : 0.0;
+}
 `;
 
-/** 64 × 18: the left half holds each cell's luminance, the right half its red signal. 8 × 8 looks per cell. */
+/**
+ * 64 × 18: the left half holds each cell's luminance, the right half its red signal (as redSignal in safety.ts) before
+ * it is cut off at 0: the red of a mix is then the mix of the two. 8 × 8 looks per cell.
+ */
 const MEASURE = `
 vec4 draw(vec2 uv) {
   ivec2 at = ivec2(gl_FragCoord.xy);
@@ -37,7 +48,7 @@ vec4 draw(vec2 uv) {
   vec3 sum = vec3(0.0);
   for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) sum += toLinear(adjusted((cell + (vec2(x, y) + 0.5) / 8.0) / vec2(GRID)).rgb);
   sum /= 64.0;
-  float signal = red ? (sum.r > 0.0 && sum.r >= 0.8 * (sum.r + sum.g + sum.b) ? max(0.0, sum.r - sum.g - sum.b) * 1.6 : 0.0) : dot(sum, vec3(0.2126, 0.7152, 0.0722));
+  float signal = red ? (sum.r - sum.g - sum.b) * 1.6 : dot(sum, vec3(0.2126, 0.7152, 0.0722));
   return vec4(signal, 0.0, 0.0, 1.0);
 }
 `;
@@ -48,13 +59,16 @@ uniform sampler2D uCells, uBefore;
 uniform float uFresh;
 vec4 draw(vec2 uv) {
   ivec2 at = ivec2(gl_FragCoord.xy);
+  bool red = at.x >= GRID.x;
   float now = texelFetch(uCells, at, 0).r;
+  // Red counts however light the darker side is.
+  if (red) now = max(now, 0.0);
   if (uFresh > 0.5) return vec4(now, 0.0, 0.0, 1.0);
   vec4 s = texelFetch(uBefore, at, 0);
   float ref = s.x, direction = s.y, heat = s.z * exp(-uStep / COOLING);
   if (direction > 0.0 && now > ref) ref = now;
   else if (direction < 0.0 && now < ref) ref = now;
-  else if (abs(now - ref) >= CHANGE && min(now, ref) < DARKER) {
+  else if (abs(now - ref) >= CHANGE && (red || min(now, ref) < DARKER)) {
     direction = now > ref ? 1.0 : -1.0;
     ref = now;
     heat += 1.0;
@@ -63,33 +77,62 @@ vec4 draw(vec2 uv) {
 }
 `;
 
+/** With "reduced": how much of the last output each cell's neighborhood needs to keep to change only calmly. */
+const CALMED = `
+uniform sampler2D uCells, uBefore;
+vec4 draw(vec2 uv) {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  vec2 now = vec2(0.0), before = vec2(0.0);
+  // At the edge the neighborhood moves inside instead of getting smaller.
+  ivec2 size = 2 * REACH + 1;
+  ivec2 first = clamp(at - REACH, ivec2(0), GRID - size);
+  for (int y = first.y; y < first.y + size.y; y++) for (int x = first.x; x < first.x + size.x; x++) {
+    now += vec2(texelFetch(uCells, ivec2(x, y), 0).r, texelFetch(uCells, ivec2(x + GRID.x, y), 0).r);
+    before += texelFetch(uBefore, ivec2(x, y), 0).yz;
+  }
+  now /= float(size.x * size.y);
+  before /= float(size.x * size.y);
+  float most = CALM * uStep;
+  return vec4(max(excess(before.x, now.x, most), redExcess(before.y, now.y, most)), 0.0, 0.0, 1.0);
+}
+`;
+
 /** Per cell: how much of the last output stays, that output's luminance and red signal, seconds left to hold. */
 const DECIDE = `
-uniform sampler2D uCells, uHeat, uBefore;
+uniform sampler2D uCells, uHeat, uBefore, uCalm;
 uniform float uFresh, uReduced;
-float excess(float from, float to) { float d = abs(to - from), most = RATE * uStep; return d > most ? (d - most) / d : 0.0; }
 vec4 draw(vec2 uv) {
   ivec2 at = ivec2(gl_FragCoord.xy);
   vec2 now = vec2(texelFetch(uCells, at, 0).r, texelFetch(uCells, at + ivec2(GRID.x, 0), 0).r);
   if (uFresh > 0.5) return vec4(0.0, now, 0.0);
   vec4 before = texelFetch(uBefore, at, 0);
-  float hot = 0.0, areaNow = 0.0, areaBefore = 0.0;
-  // At the edge the neighborhood moves inside instead of getting smaller.
+  float hot = 0.0, calm = 0.0;
   ivec2 size = 2 * REACH + 1;
   ivec2 first = clamp(at - REACH, ivec2(0), GRID - size);
   for (int y = first.y; y < first.y + size.y; y++) for (int x = first.x; x < first.x + size.x; x++) {
     float heat = max(texelFetch(uHeat, ivec2(x, y), 0).z, texelFetch(uHeat, ivec2(x + GRID.x, y), 0).z);
     hot += heat > HOT ? 1.0 : 0.0;
-    if (uReduced > 0.5) {
-      areaNow += texelFetch(uCells, ivec2(x, y), 0).r;
-      areaBefore += texelFetch(uBefore, ivec2(x, y), 0).y;
-    }
+    // Reduced: what the strictest neighborhood this cell is in needs (the edge of a large area would go faster).
+    if (uReduced > 0.5) calm = max(calm, texelFetch(uCalm, ivec2(x, y), 0).r);
   }
-  float count = float(size.x * size.y);
-  float held = hot / count >= AREA ? HOLD : max(0.0, before.w - uStep);
-  float keep = min(1.0, held / RELEASE) * max(excess(before.y, now.x), excess(before.z, now.y));
-  if (uReduced > 0.5) keep = max(keep, excess(areaBefore / count, areaNow / count));
+  float held = hot / float(size.x * size.y) >= AREA ? HOLD : max(0.0, before.w - uStep);
+  float most = RATE * uStep;
+  float keep = max(calm, min(1.0, held / RELEASE) * max(excess(before.y, now.x, most), redExcess(before.z, now.y, most)));
   return vec4(keep, mix(now, before.yz, keep), held);
+}
+`;
+
+/**
+ * Each cell's keep, the largest of its own and its neighbors': the picture reads it between the cells, and there it is
+ * then never less than either cell needs (or the edge of a held area would let half a cell flash).
+ */
+const WIDEN = `
+uniform sampler2D uKeep;
+vec4 draw(vec2 uv) {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  float most = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) most = max(most, texelFetch(uKeep, clamp(at + ivec2(x, y), ivec2(0), GRID - 1), 0).r);
+  return vec4(most, 0.0, 0.0, 1.0);
 }
 `;
 
@@ -117,11 +160,15 @@ export class FinalPass {
   private readonly scope: GlScope;
   private measure!: Program;
   private detect!: Program;
+  private calmed!: Program;
   private decide!: Program;
+  private widen!: Program;
   private final!: Program;
   private readonly cells: RenderTarget;
   private readonly heat: PingPong;
+  private readonly calm: RenderTarget;
   private readonly keep: PingPong;
+  private readonly wide: RenderTarget;
   private last: PingPong | null = null;
   private fresh = true;
 
@@ -130,14 +177,16 @@ export class FinalPass {
     const grid = { height: GRID_H, format: "rgba16f", filter: "nearest" } as const;
     this.cells = this.scope.target({ ...grid, width: CELLS_W });
     this.heat = this.scope.pingPong({ ...grid, width: CELLS_W });
+    this.calm = this.scope.target({ ...grid, width: GRID_W });
+    this.keep = this.scope.pingPong({ ...grid, width: GRID_W });
     // Linear: the picture reads it between the cells, so held areas have soft borders.
-    this.keep = this.scope.pingPong({ ...grid, width: GRID_W, filter: "linear" });
+    this.wide = this.scope.target({ ...grid, width: GRID_W, filter: "linear" });
   }
 
   static async create(context: GlContext): Promise<FinalPass> {
     const pass = new FinalPass(context);
     const before = `${COMMON}${NUMBERS}`;
-    [pass.measure, pass.detect, pass.decide, pass.final] = await Promise.all([MEASURE, DETECT, DECIDE, FINAL].map((body) => pass.scope.program(body, { before, label: "safety" })));
+    [pass.measure, pass.detect, pass.calmed, pass.decide, pass.widen, pass.final] = await Promise.all([MEASURE, DETECT, CALMED, DECIDE, WIDEN, FINAL].map((body) => pass.scope.program(body, { before, label: "safety" })));
     return pass;
   }
 
@@ -152,7 +201,7 @@ export class FinalPass {
 
   /** From the finished scene to the canvas (`output` null) or into a target. */
   run(picture: GlTexture, width: number, height: number, safety: SafetySettings, dt: number, output: RenderTarget | null = null): void {
-    const { scope, cells, heat, keep } = this;
+    const { scope, cells, heat, calm, keep } = this;
     const limited = safety.flashing !== "full" && !output;
     if (limited) {
       const w = Math.max(1, width >> 1);
@@ -169,15 +218,22 @@ export class FinalPass {
       this.detect.use().t("uCells", cells.texture).t("uBefore", heat.read.texture).f("uFresh", fresh).f("uStep", dt);
       scope.draw(this.detect, heat.write);
       heat.swap();
-      this.decide.use().t("uCells", cells.texture).t("uHeat", heat.read.texture).t("uBefore", keep.read.texture);
-      this.decide.f("uFresh", fresh).f("uStep", dt).f("uReduced", safety.flashing === "reduced" ? 1 : 0);
+      const reduced = safety.flashing === "reduced";
+      if (reduced) {
+        this.calmed.use().t("uCells", cells.texture).t("uBefore", keep.read.texture).f("uStep", dt);
+        scope.draw(this.calmed, calm);
+      }
+      this.decide.use().t("uCells", cells.texture).t("uHeat", heat.read.texture).t("uBefore", keep.read.texture).t("uCalm", calm.texture);
+      this.decide.f("uFresh", fresh).f("uStep", dt).f("uReduced", reduced ? 1 : 0);
       scope.draw(this.decide, keep.write);
       keep.swap();
+      this.widen.use().t("uKeep", keep.read.texture);
+      scope.draw(this.widen, this.wide);
       this.fresh = false;
     }
     const { gl } = this.context;
     this.set(this.final, picture, safety, dt).f("uLimited", limited ? 1 : 0);
-    if (limited) this.final.t("uKeep", keep.read.texture).t("uLast", this.last!.read.texture);
+    if (limited) this.final.t("uKeep", this.wide.texture).t("uLast", this.last!.read.texture);
     this.final.f("uGrain", 1 / 255);
     if (output) return scope.draw(this.final, output);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
