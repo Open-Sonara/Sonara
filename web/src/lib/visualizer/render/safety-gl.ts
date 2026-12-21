@@ -73,16 +73,19 @@ vec4 draw(vec2 uv) {
   vec2 now = vec2(texelFetch(uCells, at, 0).r, texelFetch(uCells, at + ivec2(GRID.x, 0), 0).r);
   if (uFresh > 0.5) return vec4(0.0, now, 0.0);
   vec4 before = texelFetch(uBefore, at, 0);
-  float hot = 0.0, count = 0.0, areaNow = 0.0, areaBefore = 0.0;
-  for (int y = max(0, at.y - REACH.y); y <= min(GRID.y - 1, at.y + REACH.y); y++) for (int x = max(0, at.x - REACH.x); x <= min(GRID.x - 1, at.x + REACH.x); x++) {
+  float hot = 0.0, areaNow = 0.0, areaBefore = 0.0;
+  // At the edge the neighborhood moves inside instead of getting smaller.
+  ivec2 size = 2 * REACH + 1;
+  ivec2 first = clamp(at - REACH, ivec2(0), GRID - size);
+  for (int y = first.y; y < first.y + size.y; y++) for (int x = first.x; x < first.x + size.x; x++) {
     float heat = max(texelFetch(uHeat, ivec2(x, y), 0).z, texelFetch(uHeat, ivec2(x + GRID.x, y), 0).z);
     hot += heat > HOT ? 1.0 : 0.0;
-    count += 1.0;
     if (uReduced > 0.5) {
       areaNow += texelFetch(uCells, ivec2(x, y), 0).r;
       areaBefore += texelFetch(uBefore, ivec2(x, y), 0).y;
     }
   }
+  float count = float(size.x * size.y);
   float held = hot / count >= AREA ? HOLD : max(0.0, before.w - uStep);
   float keep = min(1.0, held / RELEASE) * max(excess(before.y, now.x), excess(before.z, now.y));
   if (uReduced > 0.5) keep = max(keep, excess(areaBefore / count, areaNow / count));
