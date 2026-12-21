@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import time
 from typing import Any
 
 import numpy as np
@@ -233,7 +232,7 @@ class Wled(Adapter):
 
     async def _apply_live(self, frame: Frame) -> float:
         assert self._udp is not None
-        now = time.monotonic()
+        now = self.clock()
         self._look(now)
         leds = np.zeros((self._leds, 3), dtype=np.uint8)
         for zone in self.link.zones:
@@ -301,7 +300,7 @@ class Wled(Adapter):
                 if segment is not None:
                     one, level = shade.one()
                     wanted.append((segment, color.srgb_bytes(one), level))
-        now = time.monotonic()
+        now = self.clock()
         data = repr([(s.number, rgb, round(level, 2)) for s, rgb, level in wanted]).encode()
         if self._last is not None and self._last[0] == data and now - self._last[1] < CHECK_EVERY_S:
             return self.interval_s

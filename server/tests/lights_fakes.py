@@ -6,6 +6,8 @@ documentation or source code; no real device was ever asked. They note every req
 * ``lights_net``: the fixture that keeps every test off the network. Devices are entered with a private address (``lights_net.add(device)``
   returns it); ``services/visualizer/lights/network.redirect`` then leads to the stand-in. An address nobody added fails the test.
 * ``Wled``, ``HomeAssistant``, ``HueBridge`` (with its own certificate authority), ``OpenRgb``.
+* ``Clock``: time that moves only when the test says so, for adapters and stand-ins, so a pace is the same on a slow machine.
+* ``wait_for`` and ``seen`` wait for something to happen (30 s at most): a test waits for what it needs, never for a number of seconds.
 """
 
 from __future__ import annotations
@@ -112,6 +114,7 @@ class HttpDevice:
         self.location = ""
         self.hang = False
         self.gone = False  # closes every connection without a word
+        self.clock: Callable[[], float] = time.monotonic  # what ``Request.at`` is measured by
         self._over = threading.Event()
         outer = self
 
@@ -126,7 +129,7 @@ class HttpDevice:
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 body = json.loads(raw) if raw else None
                 headers = {k.lower(): v for k, v in self.headers.items()}
-                request = Request(self.command, self.path, headers, body, time.monotonic())
+                request = Request(self.command, self.path, headers, body, outer.clock())
                 outer.requests.append(request)
                 if outer.hang:
                     outer._over.wait(30)
@@ -227,7 +230,7 @@ class Wled(HttpDevice):
 
     @property
     def live(self) -> bool:
-        return time.monotonic() < self.live_until
+        return self.clock() < self.live_until
 
     def _listen(self, udp: socket.socket, take: Callable[[bytes], None]) -> None:
         while not self._over.is_set():
@@ -269,9 +272,9 @@ class Wled(HttpDevice):
     def _show(self, offset: int, colors: bytes, seconds: float, *, push: bool = True) -> None:
         self.leds[offset : offset + len(colors)] = colors
         assert len(self.leds) == self.count * 3, "colors beyond the end of the strip"
-        self.live_until = time.monotonic() + seconds
+        self.live_until = self.clock() + seconds
         if push:
-            self.shown.append((time.monotonic(), bytes(self.leds)))
+            self.shown.append((self.clock(), bytes(self.leds)))
 
     def answer(self, request: Request) -> tuple[int, Any]:
         if (request.method, request.path) == ("GET", "/json/info"):
@@ -733,7 +736,23 @@ class OpenRgb:
         return [(device, body) for _, i, device, body in self.packets if i == ident]
 
 
-def wait_for(check: Callable[[], Any], seconds: float = 5.0) -> Any:
+class Clock:
+    """Time that moves only when a test says so: give it to an adapter (``lamp.clock``) and to a stand-in (``device.clock``), and
+    what is measured about the pace no longer depends on how fast the machine is."""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> float:
+        """To the microsecond, so that ten steps of 0.1 seconds are a second and not a hair less."""
+        self.now = round(self.now + seconds, 6)
+        return self.now
+
+
+def wait_for(check: Callable[[], Any], seconds: float = 30.0) -> Any:
     """Waits until ``check()`` is true and returns what it returned."""
     until = time.monotonic() + seconds
     while True:
@@ -744,7 +763,7 @@ def wait_for(check: Callable[[], Any], seconds: float = 5.0) -> Any:
         time.sleep(0.01)
 
 
-async def seen(check: Callable[[], Any], seconds: float = 5.0) -> Any:
+async def seen(check: Callable[[], Any], seconds: float = 30.0) -> Any:
     """The same in an event loop, which goes on meanwhile."""
     until = time.monotonic() + seconds
     while True:

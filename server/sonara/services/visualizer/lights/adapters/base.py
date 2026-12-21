@@ -13,7 +13,9 @@ written to a device's permanent memory; a lamp that can only be on or off isn't 
 from __future__ import annotations
 
 import asyncio
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -136,12 +138,14 @@ class Link:
 
 
 class Adapter(ABC):
-    """See the module docstring. ``interval_s``: how often it takes something new at best."""
+    """See the module docstring. ``interval_s``: how often it takes something new at best. ``clock``: the steady clock every pace is
+    measured by (a test drives one of its own, so the pace doesn't depend on how fast the machine is)."""
 
     interval_s: float = 1.0
 
     def __init__(self, link: Link) -> None:
         self.link = link
+        self.clock: Callable[[], float] = time.monotonic
         self._levels: dict[str, float] = {}  # what each lamp or group was told last, or had before
 
     async def pinned(self) -> network.Pinned:

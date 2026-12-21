@@ -1,12 +1,17 @@
 """Somebody's lights from "on" to "off" (Phase 44, lights): where the sound comes from, what a pause does, who fails how often,
 and that the lamps are always put back. The device is a stand-in (``tests/lights_fakes.py``), the player too (``tests/lights_music.py``);
-the database is a dictionary here."""
+the database is a dictionary here.
+
+What is said about pace, brightness and back-off doesn't depend on how fast the machine is: "moment by moment" tests call the
+session's own step with times of their own (``Session.picture``), the back-off is counted, not waited for, and tests that run the
+real loop wait for what they need and say little about how much of it arrived."""
 
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
-import time
+import math
 import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
@@ -16,7 +21,7 @@ import pytest
 
 from sonara.core.errors import Conflict
 from sonara.services.visualizer.lights import network, session
-from sonara.services.visualizer.lights.adapters.base import Link, Snapshot, Zone
+from sonara.services.visualizer.lights.adapters.base import Frame, Link, Snapshot, Zone
 from sonara.services.visualizer.lights.feed import Feed
 from sonara.services.visualizer.lights.options import LightChoices, LightConfig, LightZone
 from sonara.services.visualizer.lights.session import Session
@@ -31,7 +36,7 @@ class Desk:
 
     def __init__(self) -> None:
         self.kept: dict[uuid.UUID, Snapshot] = {}
-        self.outcomes: list[tuple[str | None, int, bool]] = []
+        self.outcomes: list[tuple[uuid.UUID, str | None, int, bool]] = []
         self.taken: set[uuid.UUID] = set()  # by somebody else
         self.holding: set[uuid.UUID] = set()
         self.not_back: list[uuid.UUID] = []
@@ -45,7 +50,7 @@ class Desk:
         self.kept.pop(light_id, None)
 
     async def outcome(self, light_id: uuid.UUID, code: str | None, failures: int, *, paused: bool) -> None:
-        self.outcomes.append((code, failures, paused))
+        self.outcomes.append((light_id, code, failures, paused))
 
     async def plan(self, request: Request) -> Plan:
         assert self.next_plan is not None
@@ -98,19 +103,56 @@ class Evening:
 
     async def off(self, reason: str = "stopped") -> str:
         self.session.end(reason)
-        return await asyncio.wait_for(self.task, 20)
+        return await asyncio.wait_for(self.task, 60)
+
+    async def ended(self) -> str:
+        return await asyncio.wait_for(self.task, 60)
 
     def light(self, number: int = 0) -> dict[str, Any]:
         lights = self.session.doc()["lights"]
         return dict(lights[number]) if len(lights) > number else {"status": ""}  # it doesn't know them yet
 
-    async def until(self, status: str, seconds: float = 6.0) -> dict[str, Any]:
-        await seen(lambda: self.light()["status"] == status, seconds)
-        return self.light()
+    async def until(self, status: str, number: int = 0) -> dict[str, Any]:
+        await seen(lambda: self.light(number)["status"] == status)
+        return self.light(number)
 
 
 def run(what: Coroutine[Any, Any, None]) -> None:
-    asyncio.run(asyncio.wait_for(what, 40))
+    asyncio.run(asyncio.wait_for(what, 180))
+
+
+def moments(seconds: float, *, every: float = 0.04, then: dict[float, Callable[[Player], None]] | None = None,
+            gentle: bool = False, analyses: Analyses | None = None, bases: list[str] | None = None,
+            **choices: Any) -> list[tuple[float, Frame]]:  # fmt: skip
+    """A session that doesn't run: its step is called every ``every`` seconds of a clock of the test's own, for ``seconds``, with
+    a player on the same clock. ``then``: what the player does at a time. ``bases``: filled with what each step went by. Nothing
+    is sent anywhere."""
+    clock, ahead = fakes.Clock(), sorted((then or {}).items())
+    player = Player(
+        clock=clock, quiet=choices.pop("quiet_player", False), live=choices.pop("live_player", True)
+    )
+    one = lamp("192.168.7.250")
+
+    async def go() -> list[tuple[float, Frame]]:
+        user = uuid.uuid4()
+        feed = Feed(user, player, analyses or Analyses())
+        steps = Session(Request(user), Plan(LightChoices(**choices), gentle, (one,)), feed, Desk())
+        seen: list[tuple[float, Frame]] = []
+        for n in range(1, round(seconds / every) + 1):
+            clock.advance(every)
+            while ahead and ahead[0][0] <= n * every + 1e-9:
+                ahead.pop(0)[1](player)
+            await feed.refresh()
+            seen.append((n * every, steps.picture(clock.now)[one.id]))
+            if bases is not None:
+                bases.append(feed.basis)
+        return seen
+
+    return asyncio.run(go())
+
+
+def levels(frames: list[tuple[float, Frame]], begin: float = 0.0, end: float = math.inf) -> list[float]:
+    return [frame.zones["z1"].level for at, frame in frames if begin <= at < end]
 
 
 @pytest.fixture
@@ -125,21 +167,22 @@ def brisk(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_lights_follow_the_player_and_go_back(lights_net: Net, brisk: None) -> None:
+    """The real loop, with a real device stand-in: what it shows and how many pictures arrive depend on the machine, so this only says
+    that some came, never too bright, and that everything goes back."""
     strip = fakes.Wled((20,))
     ip = lights_net.add(strip)
     before = json.loads(json.dumps(strip.state))
 
     async def go() -> None:
         async with Evening(lamp(ip), react="beat") as evening:
-            await seen(lambda: len(strip.shown) > 40)
+            light_id = evening.plan.lamps[0].id
+            await seen(lambda: len(strip.shown) >= 10)
+            await evening.until("on")
             now = evening.session.doc()
             assert (now["state"], now["basis"], now["follows"]) == ("playing", "live", "any")
             assert now["device_id"] == str(evening.player.session)
-            assert now["lights"] == [
-                {"id": str(evening.plan.lamps[0].id), "status": "on", "code": None, "message": None}
-            ]
-            await seen(lambda: evening.desk.outcomes)
-            assert evening.desk.outcomes == [(None, 0, False)]  # noted once, not at every color
+            await seen(lambda: (light_id, None, 0, False) in evening.desk.outcomes)
+            assert len(evening.desk.outcomes) < len(strip.shown)  # noted when it changes, not at every color
             assert await evening.off() == "stopped"
             assert evening.session.put_back
             assert evening.player.closed == 1
@@ -148,10 +191,57 @@ def test_lights_follow_the_player_and_go_back(lights_net: Net, brisk: None) -> N
         await seen(lambda: not strip.live)
         assert strip.state == before  # live colors never touch what it is set to
         brightest = [max(colors) for _, colors in strip.shown]
-        assert max(brightest) > min(brightest) + 40  # it did something
+        assert len(set(brightest)) > 1  # it did something
         assert max(brightest) <= round(255 * 0.8**2)  # never brighter than the administrator said
 
     run(go())
+
+
+# --- moment by moment -----------------------------------------------------------------------------------------------------
+
+
+def test_moment_by_moment_the_lights_follow_the_beat() -> None:
+    frames = moments(6, react="beat", intensity=0.8)
+    shown = levels(frames, 1.0)
+    assert max(shown) - min(shown) > 0.1  # it follows the music
+    assert max(levels(frames)) <= 0.7 + 1e-9  # the person's brightness, under the administrator's 0.8
+    rises = [
+        at
+        for (at, a), (_, b) in itertools.pairwise(frames)
+        if b.zones["z1"].level - a.zones["z1"].level > 0.08
+    ]
+    pulses = [at for n, at in enumerate(rises) if n == 0 or at - rises[n - 1] > 0.1]
+    assert 4 <= len(pulses) <= 6 / 0.79 + 1  # a pulse with the beat (two a second), at most one every 0.79 s
+    for begin in range(6):
+        assert len([at for at in pulses if begin <= at < begin + 1]) <= 3
+    assert {(f.transition_ms, f.max_step) for _, f in frames} == {(0, 1.0)}
+
+
+def test_moment_by_moment_gentle_lights() -> None:
+    """Reduced flashing: a quarter at most in 400 ms, every command with a fade of 400 ms, no pulses."""
+    frames = moments(6, react="beat", intensity=0.8, gentle=True)
+    shown = levels(frames)
+    assert all(abs(b - a) <= 0.25 / 0.4 * 0.04 + 1e-9 for a, b in itertools.pairwise(shown))
+    assert {(f.transition_ms, f.max_step) for _, f in frames} == {(400, 0.25)}
+    assert max(shown[25:]) - min(shown[25:]) > 0.01  # still not dead
+
+
+@pytest.mark.parametrize("on_pause", ["dim", "hold"])
+def test_moment_by_moment_a_pause_dims_or_holds(on_pause: str) -> None:
+    frames = moments(8, react="calm", quiet_player=True, on_pause=on_pause, then={3.0: Player.pause})
+    playing, paused = levels(frames, 2.5, 3.0)[-1], levels(frames, 7.5)[-1]
+    if on_pause == "dim":
+        assert paused < playing * 0.5
+    else:
+        assert abs(paused - playing) < 0.02
+        colors = {f.zones["z1"].colors for at, f in frames if at >= 3.1}
+        assert len(colors) == 1  # held as it was
+
+
+def test_moment_by_moment_quiet() -> None:
+    loud, quiet = levels(moments(4, react="energy"), 2.0), levels(moments(4, react="energy", quiet=True), 2.0)
+    assert max(quiet) <= 0.7 * 0.4 + 1e-9 < min(loud)
+    assert {f.transition_ms for _, f in moments(1, quiet=True)} == {2000}
 
 
 def test_calm_segments_are_written_back(lights_net: Net, brisk: None) -> None:
@@ -192,24 +282,15 @@ def test_without_frames_the_stored_analysis_is_followed(lights_net: Net, brisk: 
     run(go())
 
 
-def test_without_anything_only_calm_colors(lights_net: Net, brisk: None) -> None:
+def test_without_anything_only_calm_colors() -> None:
     """Nothing is made up about a sound nobody knows: no change of brightness, and the status says so."""
-    strip = fakes.Wled((10,))
-    ip = lights_net.add(strip)
-    player = Player(live=False)
-
-    async def go() -> None:
-        async with Evening(lamp(ip), player=player, react="beat") as evening:
-            await seen(lambda: len(strip.shown) > 20)
-            assert evening.session.doc()["basis"] == "calm"
-            await asyncio.sleep(1)
-            begin = len(strip.shown)
-            await asyncio.sleep(1)
-            peaks = [max(colors) for _, colors in strip.shown[begin:]]
-            assert max(peaks) - min(peaks) < 12
-            assert evening.analyses.asked == [player.track]  # once: there will be none
-
-    run(go())
+    analyses, bases = Analyses(), list[str]()
+    frames = moments(6, react="beat", live_player=False, analyses=analyses, bases=bases)
+    assert all(b >= a for a, b in itertools.pairwise(levels(frames)))  # it fades in and stays: no pulse
+    shown = levels(frames, 4.0)
+    assert max(shown) - min(shown) < 12 / 255
+    assert set(bases) == {"calm"}
+    assert len(analyses.asked) == 1  # once: there will be none
 
 
 def test_made_up_motion_of_a_preset_is_not_the_sound(lights_net: Net, brisk: None) -> None:
@@ -225,29 +306,6 @@ def test_made_up_motion_of_a_preset_is_not_the_sound(lights_net: Net, brisk: Non
 
 
 # --- pauses and ends ------------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("on_pause", ["dim", "hold"])
-def test_a_pause_dims_or_holds(
-    lights_net: Net, brisk: None, monkeypatch: pytest.MonkeyPatch, on_pause: str
-) -> None:
-    monkeypatch.setattr(session, "IDLE_S", 60)
-    strip = fakes.Wled((10,))
-    ip = lights_net.add(strip)
-
-    async def go() -> None:
-        async with Evening(lamp(ip), player=Player(quiet=True), on_pause=on_pause, react="calm") as evening:
-            await evening.until("on")
-            await asyncio.sleep(1.5)
-            playing = max(strip.shown[-1][1])
-            evening.player.pause()
-            await seen(lambda: evening.session.doc()["state"] == "paused")
-            await asyncio.sleep(2.5)
-            assert strip.live  # it's still Sonara's
-            paused = max(strip.shown[-1][1])
-            assert paused < playing * 0.5 if on_pause == "dim" else abs(paused - playing) < 20
-
-    run(go())
 
 
 def test_a_pause_can_put_everything_back_until_it_goes_on(
@@ -286,7 +344,7 @@ def test_it_ends_without_its_player(lights_net: Net, brisk: None) -> None:
         async with Evening(lamp(ip)) as evening:
             await evening.until("on")
             evening.player.leave()
-            assert await asyncio.wait_for(evening.task, 5) == "player_gone"
+            assert await evening.ended() == "player_gone"
             await seen(lambda: not strip.live)
 
     run(go())
@@ -295,7 +353,7 @@ def test_it_ends_without_its_player(lights_net: Net, brisk: None) -> None:
 def test_a_player_that_comes_back_in_time_goes_on(
     lights_net: Net, brisk: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(session, "GONE_S", 3.0)
+    monkeypatch.setattr(session, "GONE_S", 20.0)
     ip = lights_net.add(fakes.Wled((20,)))
 
     async def go() -> None:
@@ -304,9 +362,8 @@ def test_a_player_that_comes_back_in_time_goes_on(
             evening.player.leave()
             await asyncio.sleep(0.5)
             evening.player.come_back()
-            await asyncio.sleep(0.3)
+            await seen(lambda: evening.session.doc()["state"] == "playing")
             assert not evening.task.done()
-            assert evening.session.doc()["state"] == "playing"
 
     run(go())
 
@@ -318,7 +375,7 @@ def test_it_ends_when_nothing_plays_for_long(lights_net: Net, brisk: None) -> No
         async with Evening(lamp(ip)) as evening:
             await evening.until("on")
             evening.player.pause()
-            assert await asyncio.wait_for(evening.task, 5) == "idle"
+            assert await evening.ended() == "idle"
 
     run(go())
 
@@ -334,7 +391,7 @@ def test_it_ends_when_it_is_not_allowed_any_more(lights_net: Net, brisk: None) -
         async with Evening(lamp(ip)) as evening:
             await evening.until("on")
             evening.desk.next_plan = off
-            assert await asyncio.wait_for(evening.task, 5) == "lights_off"
+            assert await evening.ended() == "lights_off"
             await seen(lambda: not strip.live)
 
     run(go())
@@ -349,8 +406,8 @@ def test_a_mistake_in_a_session_puts_the_lamps_back(
     async def go() -> None:
         async with Evening(lamp(ip)) as evening:
             await evening.until("on")
-            monkeypatch.setattr(evening.session, "_show", lambda *_: 1 / 0)
-            assert await asyncio.wait_for(evening.task, 5) == "failed"
+            monkeypatch.setattr(evening.session, "picture", lambda *_: 1 / 0)
+            assert await evening.ended() == "failed"
             await seen(lambda: not strip.live)
 
     run(go())
@@ -362,34 +419,37 @@ def test_a_mistake_in_a_session_puts_the_lamps_back(
 def test_a_device_that_fails_is_left_alone_longer_and_longer(
     lights_net: Net, brisk: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    waits: list[float] = []
+    """How long a device is left alone is noted, not waited for: the driver's sleep only writes it down."""
+    waits: dict[uuid.UUID, list[float]] = {}
     sleep = session.Driver._sleep
 
     async def note(self: session.Driver, seconds: float | None) -> None:
         if seconds is not None:
-            waits.append(seconds)
-            seconds = 0.02
+            waits.setdefault(self.lamp.id, []).append(seconds)
+            seconds = 0.01
         await sleep(self, seconds)
 
     monkeypatch.setattr(session.Driver, "_sleep", note)
     strip, other = fakes.Wled((20,)), fakes.Wled((20,), udpport=21325)
     strip.fail = (500, None)
-    ip, fine = lights_net.add(strip), lights_net.add(other)
+    bad, good = lamp(lights_net.add(strip)), lamp(lights_net.add(other))
 
     async def go() -> None:
-        async with Evening(lamp(ip), lamp(fine)) as evening:
-            await seen(lambda: evening.light(0)["status"] == "paused")
-            assert evening.light(1)["status"] == "on"  # the other one doesn't mind
-            await seen(lambda: len(waits) > 7)
-            assert waits[:7] == [1, 2, 4, 8, 0.6, 0.6, 0.6]
-            codes = [o for o in evening.desk.outcomes if o[0]]
-            assert [paused for _, _, paused in codes] == [
-                False,
-                True,
-            ]  # written down when it changes, not every time
+        async with Evening(bad, good) as evening:
+            await seen(lambda: len(waits.get(bad.id, [])) >= 7)
+            assert waits[bad.id][:7] == [1, 2, 4, 8, 0.6, 0.6, 0.6]  # then paused: once a minute (here 0.6 s)
+            assert evening.light(0)["status"] == "paused"
+            await evening.until("on", 1)  # the other one doesn't mind
+            flags = [paused for light, code, _, paused in evening.desk.outcomes if light == bad.id and code]
+            assert (
+                flags[0] is False and flags[-1] is True and flags == sorted(flags)
+            )  # paused after five, and it stays so
+            assert len(flags) < len(waits[bad.id])  # written down when it changes, not every time
             strip.fail = None
-            await seen(lambda: evening.light(0) == {**evening.light(0), "status": "on", "code": None})
-            await seen(lambda: evening.desk.outcomes[-1] == (None, 0, False))
+            await seen(lambda: evening.light(0)["status"] == "on" and evening.light(0)["code"] is None)
+            await seen(
+                lambda: [o for o in evening.desk.outcomes if o[0] == bad.id][-1] == (bad.id, None, 0, False)
+            )
 
     run(go())
 
@@ -412,14 +472,16 @@ def test_a_refused_key_is_not_tried_again(lights_net: Net, brisk: None) -> None:
 
 def test_another_program_goes_first(lights_net: Net, brisk: None) -> None:
     strip = fakes.Wled((20,))
-    strip.live_until, strip.sender = time.monotonic() + 1.0, "192.168.7.99"
+    strip.live_until, strip.sender = math.inf, "192.168.7.99"  # until the test says it stopped
     ip = lights_net.add(strip)
 
     async def go() -> None:
         async with Evening(lamp(ip)) as evening:
             light = await evening.until("retrying")
             assert light["code"] == "in_use_elsewhere"
-            assert strip.datagrams == []
+            await seen(lambda: len(strip.said("GET", "/json/info")) >= 2)  # it looks again later
+            assert strip.datagrams == []  # but never sends over the other one
+            strip.live_until = 0.0
             await evening.until("on")
 
     run(go())
@@ -478,7 +540,7 @@ def test_changed_settings_are_followed_without_a_blink(lights_net: Net, brisk: N
     async def go() -> None:
         async with Evening(one, react="calm") as evening:
             await evening.until("on")
-            asked = len(strip.requests)
+            driver = evening.session._drivers[one.id]
             evening.plan = Plan(
                 LightChoices(colors="own", own_colors=["#0000ff"], react="calm", show="whole"),
                 False,
@@ -486,14 +548,16 @@ def test_changed_settings_are_followed_without_a_blink(lights_net: Net, brisk: N
             )
             await seen(lambda: len(evening.session.doc()["lights"]) == 2)
             await seen(lambda: second.shown)
-            await asyncio.sleep(2)
-            red, green, blue = strip.shown[-1][1][:3]
-            assert blue > 30 and red < 5 and green < 5
-            assert len(strip.said("GET", "/json/info")) <= asked  # it wasn't opened again
-            assert strip.live
+
+            def blue() -> bool:
+                red, green, blue = strip.shown[-1][1][:3]
+                return blue > 30 and red < 5 and green < 5
+
+            await seen(blue)  # the new colors, faded in
+            assert evening.session._drivers[one.id] is driver  # the same connection: it wasn't opened again
             evening.plan = replace(evening.plan, lamps=(two,))  # the first one is taken away
             await seen(lambda: not strip.live)
-            assert second.live
+            await seen(lambda: second.live)
             await seen(lambda: evening.desk.holding == {two.id})
 
     run(go())
