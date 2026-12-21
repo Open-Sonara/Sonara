@@ -79,7 +79,9 @@ export default definePreset({
     { label: "Round", type: "boolean", targets: [tube.target("round_")] },
   ],
   fallback: {
-    layers: [{ id: "bars", type: "spectrum", params: { base: "center", height: 0.25, gap: 0.45 } }],
+    // Six mirrored copies and the echo turn every bass hit into a large area: bars that fall back slowly and are a little
+    // see-through keep it below what the flash limiter would have to hold (it held 15–31 % of the frames before).
+    layers: [{ id: "bars", type: "spectrum", opacity: 0.75, params: { base: "center", height: 0.25, gap: 0.45, fall: 1.6 } }],
     effects: [{ type: "kaleidoscope", params: { segments: 6, speed: 0.4 } }, { type: "feedback", params: { length: 1.5, zoom: 0.35, mode: "light" } }, { type: "bloom", params: { amount: 0.4 } }],
   },
 });

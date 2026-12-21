@@ -1961,7 +1961,7 @@
           "id": "bars",
           "type": "spectrum",
           "visible": true,
-          "opacity": 1,
+          "opacity": 0.75,
           "blend": "normal",
           "transform": {
             "x": 0,
@@ -1995,7 +1995,7 @@
               "from": 30,
               "to": 16000
             },
-            "fall": 0.8
+            "fall": 1.6
           }
         }
       ],
