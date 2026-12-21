@@ -42,7 +42,7 @@ export const PROFILES: Record<Exclude<ProfileId, "off" | "custom">, QualitySetti
 
 export const PROFILE_LIST: readonly { id: ProfileId; label: string; help: string }[] = [
   { id: "off", label: "Off", help: "No pictures on this device" },
-  { id: "battery", label: "Battery saver", help: "24 frames a second at half the resolution, no effects" },
+  { id: "battery", label: "Battery saver", help: "The cover, the title and a few bars that move. Presets only where another way of drawing is chosen" },
   { id: "minimal", label: "Minimal", help: "For very old or weak devices" },
   { id: "low", label: "Low", help: "30 frames a second, few effects" },
   { id: "balanced", label: "Balanced", help: "60 frames a second, all effects" },
