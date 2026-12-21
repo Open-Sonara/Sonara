@@ -30,6 +30,14 @@ class VisualizerFormats(Schema):
     catalog_etag: str
 
 
+class VisualizerCategoryOut(Schema):
+    """A kind of preset, in the engine's order."""
+
+    id: str
+    label: str
+    description: str
+
+
 class VisualizerLimits(Schema):
     """``document``: what a preset may hold (layers, bytes, characters …), as the engine's catalog says."""
 
@@ -50,6 +58,7 @@ class VisualizerCapabilities(Schema):
     can_manage: bool
     formats: VisualizerFormats
     default_preset: str
+    categories: list[VisualizerCategoryOut]
     limits: VisualizerLimits
 
 

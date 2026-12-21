@@ -53,6 +53,9 @@ def of(db: Session, user: User) -> dict[str, Any]:
         "can_manage": user.has_permission(registry.MANAGE),
         "formats": {"preset": documents.VERSION, "catalog": cat.version, "catalog_etag": catalog.etag()},
         "default_preset": catalog.default_ref(),
+        # with their names, so a list of presets needs nothing of the engine
+        "categories": [{"id": key, "label": str(c.get("label") or key), "description": str(c.get("description") or "")}
+                       for key, c in cat.categories.items()],
         "limits": {"max_hz": server.max_hz, "max_presets": server.max_presets, "max_images": server.max_images,
                    "document": dict(cat.limits)},
     }  # fmt: skip

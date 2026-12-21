@@ -61,6 +61,8 @@ def test_what_a_person_can_do_here(world: World) -> None:
         found["formats"]["preset"] == documents.VERSION and found["formats"]["catalog_etag"] == catalog.etag()
     )
     assert found["limits"]["max_presets"] == 500 and found["limits"]["document"]["layers"] >= 8
+    assert [c["id"] for c in found["categories"]] == list(catalog.catalog().categories)
+    assert all(c["label"] for c in found["categories"])
     assert _ok(world.admin.get(f"{API}/capabilities"))["can_manage"] is True
     assert _ok(world.ana.get("/api/v1/auth/me"))["features"]["visualizer"] is True
 

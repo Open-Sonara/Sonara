@@ -6011,7 +6011,7 @@ Sonara Visualizer (Phase 44) shows pictures that follow the music. The browser d
 
 ### What there is, and settings
 
-- `GET /visualizer/capabilities` → `{ stored_analysis, displays, overlays, external_streams, lights, usage, can_edit (you hold visualizer.use), can_manage (system.manage), formats: { preset, catalog, catalog_etag }, default_preset, limits: { max_hz, max_presets, max_images, document } }`. The first six say what this server offers you now: show nothing that is false. `limits.document` is what a preset may hold (`layers`, `effects`, `mappings`, `document_bytes`, `code_bytes` …). `catalog_etag` changes with the layers and presets that come with Sonara.
+- `GET /visualizer/capabilities` → `{ stored_analysis, displays, overlays, external_streams, lights, usage, can_edit (you hold visualizer.use), can_manage (system.manage), formats: { preset, catalog, catalog_etag }, default_preset, categories: [{ id, label, description }], limits: { max_hz, max_presets, max_images, document } }`. The first six say what this server offers you now: show nothing that is false. `limits.document` is what a preset may hold (`layers`, `effects`, `mappings`, `document_bytes`, `code_bytes` …). `categories` are the kinds of presets with their names, in the order to show them. `catalog_etag` changes with the layers and presets that come with Sonara.
 - `GET /visualizer/settings` → `{ settings, server_enabled }`, also while the Visualizer is off. `PATCH /visualizer/settings` with the settings to change → the same. A section changes only what it names; `null` puts a setting or a whole section back to its default. They hold on every device:
 
 ```json
