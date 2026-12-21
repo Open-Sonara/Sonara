@@ -51,6 +51,33 @@ describe("the seek bar styles", () => {
     expect(screen.getByRole("slider", { name: "Seek" })).toHaveAttribute("aria-valuetext", "0:10 of 3:20, in Intro");
   });
 
+  it("draws the bars of a long song over the part they show, and a plain line over the rest", () => {
+    const parts = (value: number, style: SeekBarStyle = "waveform") => {
+      const { container, unmount } = draw(style, value, { covered: 0.25 }); // the first 50 of 200 seconds
+      const width = Number(container.querySelector("svg")!.getAttribute("viewBox")!.split(" ")[2]);
+      const line = screen.getByTestId("seek-unknown");
+      const from = Number(line.getAttribute("x"));
+      const played = container.querySelectorAll("[data-seek-played] rect").length;
+      const seen = { from: from / width, to: (from + Number(line.getAttribute("width"))) / width, played };
+      unmount();
+      return seen;
+    };
+    const start = parts(0);
+    expect(start.played).toBe(0);
+    expect(start.from).toBeCloseTo(0.25, 1);
+    expect(start.to).toBeCloseTo(1);
+    // half of the covered part played: half of the bars
+    expect(parts(25).played).toBeCloseTo(40, -1);
+    // beyond it: all bars, and the line up to the position
+    const later = parts(100);
+    expect(later.played).toBe(81);
+    expect(later.from).toBeCloseTo(0.5);
+    expect(parts(100, "mirrored").from).toBeCloseTo(0.5);
+    expect(parts(200, "dots").from).toBeCloseTo(1);
+    draw("waveform", 10);
+    expect(screen.queryByTestId("seek-unknown")).toBeNull();
+  });
+
   it("fits the bars to the width, the theme's count and the gap", () => {
     expect(barCount(400, 1, 100, 160)).toBe(100);
     expect(barCount(400, 4, 160, 160)).toBe(66);

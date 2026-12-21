@@ -1,3 +1,5 @@
+import type { Waveform } from "@/lib/api/types";
+
 /** The preference (in the preferences JSON) that turns the waveform seek bar off; on when unset. */
 export const WAVEFORM_PREFERENCE = "waveform_seek";
 
@@ -39,6 +41,20 @@ function clampBar(value: number): number {
 /** A bar's height in a box of `height` px: at least 2 px so silence still shows the shape of the track. */
 export function barHeight(value: number, height: number): number {
   return Math.max(2, (clampBar(value) / 255) * height);
+}
+
+/** The part of the song (0–1) its waveform shows: 1, unless it's longer than the server analyzes. */
+export function coveredPart(waveform: Pick<Waveform, "duration_ms" | "covers_ms"> | null | undefined): number {
+  const whole = waveform?.duration_ms ?? 0;
+  const covers = waveform?.covers_ms ?? whole;
+  return whole > 0 && covers > 0 && covers < whole ? covers / whole : 1;
+}
+
+/** As many bars for the whole song, for a drawing that knows nothing of covered parts: the rest of the song has bars of 0. */
+export function overWholeSong(bars: number[], covered: number): number[] {
+  if (covered >= 1 || bars.length === 0) return bars;
+  const shown = Math.max(1, Math.round(bars.length * covered));
+  return [...downsample(bars, shown), ...new Array<number>(bars.length - shown).fill(0)];
 }
 
 /** Whether bar `index` of `count` is in the played part (its middle is before the position). */

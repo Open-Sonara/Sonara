@@ -1,4 +1,5 @@
 import type { AnalysisFeatures } from "@/lib/api/types";
+import { coveredPart } from "@/lib/player/waveform";
 
 const DASH = "—";
 const num = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
@@ -76,7 +77,8 @@ export function analysisRows(f: AnalysisFeatures): AnalysisRow[] {
     { label: "Loudness range", value: formatLu(f.loudness_range_lu) },
     { label: "Peak", value: formatDbfs(f.peak_dbfs) },
     { label: "Silence at start", value: formatSilence(f.leading_silence_ms) },
-    { label: "Silence at end", value: formatSilence(f.trailing_silence_ms) },
+    // of a long song only the beginning was heard: what comes before the cut isn't its end
+    { label: "Silence at end", value: coveredPart(f) < 1 ? DASH : formatSilence(f.trailing_silence_ms) },
     { label: "Energy", value: formatEstimate(f.energy_estimate), estimate: true },
     { label: "Danceability", value: formatEstimate(f.danceability_estimate), estimate: true },
   ];

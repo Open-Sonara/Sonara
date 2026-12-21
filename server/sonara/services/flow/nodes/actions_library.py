@@ -308,7 +308,7 @@ class AnalyzeAudio(NodeType):
         return NodeResult(output={"bpm": features.bpm, "key": features.musical_key, "mode": features.mode,
                                   "camelot": features.camelot, "energy": features.energy,
                                   "danceability": features.danceability, "loudness_lufs": features.loudness_lufs,
-                                  "duration_ms": features.duration_ms})  # fmt: skip
+                                  "duration_ms": analysis.lengths(track, features)[0]})  # fmt: skip
 
 
 @node

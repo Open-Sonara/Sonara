@@ -751,7 +751,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
 | 44v6: MilkDrop and Butterchurn presets | ⬜ | |
 | 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ⬜ | |
-| 44s2: prepared analyses, palettes, timelines | ⬜ | |
+| 44s2: stored analysis made when it's asked for (levels, 16 bands, loudness, onsets; tempo, beats and parts as estimates), colors from stored covers, timelines for one recording (which recording is looked up by file, ISRC, MusicBrainz id or title and length; never another version), markers proposed from the analysis; waveforms of songs over 15 minutes say how much they show | ✅ | No migration. Tempo within 1 % on synthetic songs, beats within 40 ms, nothing claimed for speech or free time; about 1.2 s for a 4-minute song, 18 s for an hour. vitest `waveform`, pytest `test_visualizer_sound`, `_analysis`, `_palette`, `_timelines`, `_timeline_files`, `_timeline_documents` |
 | 44s3: the live socket, displays, overlays, readers | ⬜ | |
 | 44s4: lights | ⬜ | |
 | 44s5: Sonara Flow, modules, neighbors | ⬜ | |

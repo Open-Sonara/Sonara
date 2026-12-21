@@ -647,8 +647,8 @@ Optional, local, CPU-only (FFmpeg decodes, numpy analyzes; no external service).
 
 Measured: integrated loudness (ITU-R BS.1770 / EBU R128, LUFS), loudness range (EBU Tech 3342, LU), sample peak (dBFS), tempo (BPM with a regularity score), musical key and mode (with Camelot code and a confidence), leading/trailing silence. **Estimates** (labelled as such): energy and danceability. Instrumentalness, vocal presence, acousticness, embeddings and GPU acceleration need machine-learning models that are not part of this build (listed in `not_included`).
 
-- `GET /tracks/{id}/analysis` (`library.view`) → `{ features: { status (ok | failed), error, analyzer_version, duration_ms, loudness_lufs, loudness_range_lu, peak_dbfs, bpm, bpm_confidence, key, mode, camelot, key_confidence, energy_estimate, danceability_estimate, leading_silence_ms, trailing_silence_ms, analyzed_at, stale, not_included } | null }`.
-- `GET /tracks/{id}/waveform` (`library.view`) → `{ bars: [0–255 × 160], count, duration_ms }` — loudness bars for a waveform progress bar: the loudest 100 ms in each of 160 equal stretches, square-root scaled so the loudest is 255. `404` until the track has been analyzed with analyzer version 2 (existing analyses are redone in the background), and always for virtual (compilation) tracks, which aren't analyzed. Cached for a day.
+- `GET /tracks/{id}/analysis` (`library.view`) → `{ features: { status (ok | failed), error, analyzer_version, duration_ms, covers_ms, loudness_lufs, loudness_range_lu, peak_dbfs, bpm, bpm_confidence, key, mode, camelot, key_confidence, energy_estimate, danceability_estimate, leading_silence_ms, trailing_silence_ms, analyzed_at, stale, not_included } | null }`. `covers_ms`: how much of `duration_ms` was analyzed. Only the first 15 minutes of a file are (`max_minutes`), so the values of a longer one are those of its beginning, and `trailing_silence_ms` isn't about its end.
+- `GET /tracks/{id}/waveform` (`library.view`) → `{ bars: [0–255 × 160], count, duration_ms, covers_ms }` — loudness bars for a waveform progress bar: the loudest 100 ms in each of 160 equal stretches of the first `covers_ms` of the song, square-root scaled so the loudest is 255. `covers_ms` is less than `duration_ms` when the song is longer than the server analyzes (15 minutes): draw the bars over that part only. `404` until the track has been analyzed with analyzer version 2 (existing analyses are redone in the background), and always for virtual (compilation) tracks, which aren't analyzed. Cached for a day.
 - `POST /tracks/{id}/analysis` (`metadata.edit`) → analyze now (seconds); `503` when FFmpeg is not installed.
 - `GET /metadata/analysis` (`metadata.edit`) → `{ enabled, ffmpeg_available, fpcalc_available, problem, analyzer_version, max_minutes, counts: { analyzed, failed, pending }, fingerprints: { fingerprinted, failed, pending }, not_included }`. The same runs also compute Chromaprint fingerprints (first two minutes, with `fpcalc`) for duplicate detection.
 - `POST /metadata/analysis/run` → `202` — start a run now.
@@ -6069,7 +6069,51 @@ A document is refused (422, a path and a sentence per problem) when something ha
 
 <!-- Builder S1: collections, rules, pictures, import, export, copies, updates, usage -->
 
-<!-- Builder S2: prepared analyses, palettes, timelines -->
+### Stored analysis, colors
+
+- `GET /visualizer/analysis?track_id=` → what a song sounds like, worked out by the server, for pictures where the browser can't hear it: a phone that plays through a system player, another device, a display, lights. Made the first time somebody asks for a song, never for the whole library, and kept in the server's cache (at most `stored_analysis_cache_mb`; the ones used longest ago go first). Answers:
+  - **200** the analysis (below) with an `ETag`; ask again with `If-None-Match` for a **304**.
+  - **202** `{ state: "preparing" | "waiting", reason, retry_after_ms }`: it's being made. The event `visualizer.analysis.ready` `{ track_id, state: "ready" | "failed", reason? }` says when; without the socket, ask again after `retry_after_ms`. `waiting` with a `reason`: the file can't be read now (its storage is away), the server goes on by itself.
+  - **409** `conflict` with `details.reason`: `stored_analysis_off` (the server's setting), `no_audio`, `missing` or `undecodable`; **503** when FFmpeg or Redis is missing or the server is in recovery mode.
+
+```json
+{
+  "format": "sonara.visualizer.analysis", "version": 1, "algorithm": 1, "track_id": "…",
+  "basis": "stored", "beat_basis": "estimated", "fps": 20, "frames": 4801, "duration_ms": 240013, "covers_ms": 240013,
+  "band_edges_hz": [30, 44.4, "…", 16000],
+  "bands": "…", "levels": "…", "peaks": "…", "balance": "…", "width": "…", "loudness": "…", "flux": "…", "centroid": "…",
+  "onsets": [0.512, 1.024], "onset_levels": "…",
+  "bpm": 120.0, "bpm_confidence": 0.93, "beats": [0.512, 1.012],
+  "sections": [{ "start": 0, "end": 31.52, "kind": "quiet", "energy": 0.31, "confidence": 0.7 }]
+}
+```
+
+  - Fields shown as `"…"` are base64 of bytes, one per frame (`bands`: 16 per frame, lowest first; `onset_levels`: one per onset). Frame `i` is the moment `i / fps`. Times are seconds of the track; for a part of a compilation 0 is where the part begins.
+  - From a byte `b`: `bands` `b / 255` (0 = −90 dB or less, 1 = −10 dB or more), `levels` (rms) and `peaks` `(b / 255)²`, `balance` `(b − 128) / 127` (−1 left, 1 right), `width` `b / 255` (0 mono), `loudness` `b / 255 · 70 − 70` LUFS over the last three seconds (0: unknown), `flux` `b / 255` (how much the spectrum rises, 1 = this song's strongest), `centroid` `b / 255` (0 = 30 Hz, 1 = 16 kHz, logarithmic), `onset_levels` `b / 255`.
+  - Levels and bands are measured. Beats, tempo and sections are **estimates**: always say so. `bpm` (60–200) is null and `beats` empty when the server isn't sure enough (free time, speech, ambient music); half or double tempo happens; there is no bar line. Section kinds: `drop` (comes in much louder), `rise` (gets louder), `quiet`, `section`; never a verse or a chorus.
+  - `covers_ms` is less than `duration_ms` for songs over an hour: the rest isn't analysed.
+- `GET /visualizer/palette?track_id=…` (repeated, at most 50), or one of `album_id`, `artist_id`, `playlist_id`, `collection_id`, `blend_id` → `{ items: [{ kind, id, basis, primary, vivid, palette }] }`: up to six colors of stored covers as `#rrggbb`, the main one first. `basis`: `artwork` (its own picture), `covers` (it has none: from the covers of its songs, the most frequent first), `none` (nothing is stored). Songs you can't see are left out; another thing you can't see answers 404. `ETag` and 304 as above.
+
+### Timelines
+
+A timeline says what the picture does at which place of **one recording**: markers with names, and tracks of values over time. It's never played to a cover, a remix or a live version of the song. Making and changing them needs `visualizer.use`; at most 500 per person.
+
+- `GET /visualizer/timelines?q=&origin=mine|shared&track_id=&limit=30&cursor=` → `{ items: [VisualizerTimeline], next_cursor }`: yours, and those others share for songs you can play, changed last first. `limit` at most 50.
+- `GET /visualizer/timelines/for-track?ids=…` (repeated, at most 50) → `{ items: [{ track_id, plays, timelines: [{ id, name, mine, shared_by, enabled, needs_check, version, updated_at }] }] }`, in the order asked: the timelines of a song's recording, also of the same recording under another track (the same file, or the same ISRC or MusicBrainz id and at most a second apart). `plays` is the one of yours that runs by itself: the newest that is `enabled` and needs no check. Those others share never do; they are offered.
+- `GET /visualizer/timelines/{id}` → the timeline with `document` and `presets: [{ ref, name }]` (`name` null: gone, or you can't see it; the picture then stays as it is).
+- `POST /visualizer/timelines` body `{ track_id, document?, name?, enabled?, visibility? }` → **201** `{ timeline, notes: [{ path, code, message }] }`. Without a document an empty one. `notes`: `dropped` (a key this version doesn't know), `missing_preset`, `private_preset` (others can't see a preset it names), `detached`, `preset_by_name`.
+- `PATCH /visualizer/timelines/{id}` body `{ version, document?, name?, enabled?, visibility?, track_id?, timing_checked? }` → the same. **409** `details.reason`: `version` (somebody saved in between; `current_version`) or `not_yours`. `track_id`: the song it's for from now on. `timing_checked: true`: you looked, the times fit the song as it is now. Changing the markers or tracks of an installed one makes it your own.
+- `POST /visualizer/timelines/{id}/copy` body `{ name? }` → 201, your own copy of one you can see (a copy of one of yours starts switched off). `DELETE /visualizer/timelines/{id}` → 204, for good.
+- `GET /visualizer/timelines/{id}/export` → a file: the document, what tells its recording (also the audio file's SHA-256) and the names of its presets. No lyrics, no sound, nothing about you.
+- `POST /visualizer/timelines/import` body `{ document, track_id?, name? }` → 201 `{ timeline, notes, match: { state, basis, candidates: [{ track, basis, score, problem }] } }`. The song is looked for by the same file (`basis` `file`), then `isrc` or `musicbrainz`, then `title` (with artist and length). `state`: `linked`, `check` (probably: it's linked, and somebody has to look first) or `none` (kept without a song; choose one with `PATCH`). `problem` says why a candidate wasn't taken for sure: `version` (live, remix, cover, acoustic …) and `edit` (more than 10 seconds off) are never linked by themselves; `mastering`, `length` (more than a second off), `title` (only similar), `unknown` (the file says too little) need a look. A preset of another server is found by its name when exactly one here has it.
+- `POST /visualizer/timelines/proposals` body `{ track_id }` (`library.stream`) → `{ basis: "estimated", covers_ms, duration_ms, items: [{ marker, confidence, energy }] }`: markers for the parts the stored analysis found, always `basis: "estimated"`. Nothing is saved. 202 and refusals as for `GET /visualizer/analysis`.
+
+**VisualizerTimeline** = `{ id, name, description, author, license, mine, shared_by, visibility (private | server), enabled, origin (own | copy | import | template | module), package: { id, version } | null, track: { id, title, artist, duration_ms, artwork_url, available } | null, track_state, recording: { title, artist, duration_ms, isrc, mbid }, needs_check, off_ms, markers, tracks, flashing (none | mild | strong), version, created_at, updated_at }`. `markers` and `tracks` are counts here. `recording` is what it was made for. `track_state`: `linked`, `unavailable` (in the bin, or hidden from you) or `none`. `needs_check`: its song was replaced or merged and is now more than a second longer or shorter (`off_ms`), or it was only probably the same recording: it doesn't play by itself until `timing_checked`. `flashing`: how much its own changes can flash.
+
+**The document** (`format: "sonara.visualizer.timeline"`, `version: 1`, at most 256 KB) is `{ format, version, meta: { name, description, author, license }, recording, markers, tracks }`. The server writes `recording` (`{ title, artist, duration, isrc?, mbid? }`); what a client sends there only counts in an import.
+
+- `markers` (at most 200): `{ id, time, end?, kind, label, basis }`, times in seconds. `kind`: `intro`, `verse`, `chorus`, `bridge`, `breakdown`, `instrumental`, `outro`, `energy`, `drop`, `quiet`, `section`, `custom`. `basis`: `person` or `estimated`.
+- `tracks` (at most 24, with 2,000 keys in all of them): `{ id, target, enabled, keys: [{ time, value, ease }] }`. `target` is a target of mappings (see above) or `preset` (a reference), `palette` (`preset`, `artwork`, `theme` … or 2 to 6 colors `#rrggbb,#rrggbb`) or `transition`; those three change at once. `ease`, the way to the next key: `hold`, `linear`, `ease`, `smoothstep`, `square`, `sqrt`, `exp`.
 
 <!-- Builder S3: /ws/visualizer, sessions, displays, overlays -->
 

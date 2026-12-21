@@ -14,8 +14,9 @@ import { errorMessage, isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import { analysisRows, analyzeErrorMessage, notIncludedLabel } from "@/lib/metadata/analysis";
 import { conflictText, formatAnalysisValue, moduleAnalysisRows } from "@/lib/modules/analysis";
+import { coveredPart } from "@/lib/player/waveform";
 import { cn } from "@/lib/utils";
-import { formatDateTime } from "@/lib/utils/format";
+import { formatDateTime, formatDuration } from "@/lib/utils/format";
 import { useCanEditMetadata, useRefreshCatalog } from "./use-metadata-actions";
 
 /** Measured audio features for a track (everyone), with "Analyze now" for editors. */
@@ -71,6 +72,11 @@ export function AnalysisPanel({ trackId }: { trackId: string }) {
               </div>
             ))}
           </dl>
+          {coveredPart(f) < 1 && (
+            <p className="text-xs text-muted-foreground" data-testid="analysis-covers">
+              Measured from the first {formatDuration((f.covers_ms ?? 0) / 1000)} of {formatDuration((f.duration_ms ?? 0) / 1000)}. The rest wasn’t analyzed.
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             Energy and danceability are rough estimates from loudness, tempo and rhythm, not measurements.
             {f.analyzed_at && ` Analyzed ${formatDateTime(f.analyzed_at)} (analyzer v${f.analyzer_version}).`}

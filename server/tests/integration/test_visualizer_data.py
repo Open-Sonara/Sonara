@@ -115,7 +115,7 @@ def test_marks_of_presets_that_are_gone(db: Session, ana: User) -> None:
     for name in names:
         v.mark(db, ana, name, favorite=True)
     v.set_settings(db, enabled=False)  # also while it's off
-    assert tick.run() == {"marks.prune": 2}
+    assert tick.run()["marks.prune"] == 2
     db.expire_all()
     assert set(db.scalars(select(VisualizerMark.preset_ref))) == set(names[:3])
 

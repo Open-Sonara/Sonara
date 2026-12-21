@@ -273,3 +273,31 @@ def test_waveform_endpoint(
     r = admin.get(f"/api/v1/tracks/{track_id}/waveform")
     assert r.status_code == 200 and r.json()["count"] == 160 and r.json()["bars"][:3] == [0, 1, 2]
     assert r.headers["cache-control"] == "private, max-age=86400"
+    assert r.json()["duration_ms"] == r.json()["covers_ms"] == 200_000
+
+
+@pytest.mark.parametrize(("seconds", "analyzed", "covers"), [
+    (2400, 900_000, 900_000), (900, 900_000, 900_000), (200.4, 200_000, 200_000), (None, 200_000, 200_000),
+])  # fmt: skip
+def test_the_waveform_of_a_long_song_says_how_much_it_shows(
+    lib: dict[str, Any],  # noqa: F811 - fixture
+    db: Session,
+    seconds: float | None,
+    analyzed: int,
+    covers: int,
+) -> None:
+    """Only the first 15 minutes of a file are analyzed: the bars and values are those of the beginning."""
+    from sonara.models import AudioFeatures, Track
+
+    admin: ApiClient = lib["admin"]
+    track = db.get(Track, uuid.UUID(lib["tracks"]["Open Road"]))
+    assert track is not None and track.primary_audio_file_id is not None
+    track.duration_ms = None if seconds is None else round(seconds * 1000)
+    db.add(AudioFeatures(audio_file_id=track.primary_audio_file_id, analyzer_version=2, status="ok", file_size=1,
+                         file_mtime=track.added_at, duration_ms=analyzed, waveform=bytes(160)))  # fmt: skip
+    db.commit()
+    whole = 2_400_000 if seconds == 2400 else covers
+    wave = admin.get(f"/api/v1/tracks/{track.id}/waveform").json()
+    assert (wave["duration_ms"], wave["covers_ms"]) == (whole, covers)
+    found = admin.get(f"/api/v1/tracks/{track.id}/analysis").json()["features"]
+    assert (found["duration_ms"], found["covers_ms"]) == (whole, covers)

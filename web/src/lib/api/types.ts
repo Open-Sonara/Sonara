@@ -1822,6 +1822,8 @@ export interface AnalysisFeatures {
   error: string | null;
   analyzer_version: number;
   duration_ms: number | null;
+  /** How much of it was analyzed: less than `duration_ms` when the song is longer than the server analyzes. Missing before Sonara 1.16. */
+  covers_ms?: number | null;
   loudness_lufs: number | null;
   loudness_range_lu: number | null;
   peak_dbfs: number | null;
@@ -5177,11 +5179,15 @@ export interface TemplateApplyResult {
   lost?: string[];
 }
 
-/** `GET /tracks/{id}/waveform`: 160 loudness bars (0–255). */
+/**
+ * `GET /tracks/{id}/waveform`: 160 loudness bars (0–255) of the first `covers_ms` of the song: less than `duration_ms`
+ * when it's longer than the server analyzes. Before Sonara 1.16 `covers_ms` is missing and `duration_ms` was that length.
+ */
 export interface Waveform {
   bars: number[];
   count: number;
-  duration_ms: number;
+  duration_ms: number | null;
+  covers_ms?: number | null;
 }
 
 // ---------------------------------------------------------------------------

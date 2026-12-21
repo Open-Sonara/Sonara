@@ -55,6 +55,7 @@ class FeaturesOut(Schema):
     error: str | None
     analyzer_version: int
     duration_ms: int | None
+    covers_ms: int | None  # the analysis heard this much of it (long songs: the beginning)
     loudness_lufs: float | None
     loudness_range_lu: float | None
     peak_dbfs: float | None
@@ -73,9 +74,10 @@ class FeaturesOut(Schema):
     not_included: list[str]
 
     @classmethod
-    def from_row(cls, f: AudioFeatures, *, stale: bool) -> FeaturesOut:
+    def from_row(cls, f: AudioFeatures, track: Track, *, stale: bool) -> FeaturesOut:
+        duration_ms, covers_ms = analysis.lengths(track, f)
         return cls(
-            status=f.status, error=f.error, analyzer_version=f.analyzer_version, duration_ms=f.duration_ms,
+            status=f.status, error=f.error, analyzer_version=f.analyzer_version, duration_ms=duration_ms, covers_ms=covers_ms,
             loudness_lufs=f.loudness_lufs, loudness_range_lu=f.loudness_range_lu, peak_dbfs=f.peak_dbfs, bpm=f.bpm,
             bpm_confidence=f.bpm_confidence, key=f.musical_key, mode=f.mode, camelot=f.camelot,
             key_confidence=f.key_confidence, energy_estimate=f.energy, danceability_estimate=f.danceability,
@@ -176,13 +178,16 @@ def track_analysis(track_id: uuid.UUID, db: DB, _: Viewer) -> TrackAnalysisOut:
     track = editor.get_track(db, track_id)
     features = analysis.features_for_track(db, track)
     return TrackAnalysisOut(
-        features=FeaturesOut.from_row(features, stale=_stale(db, track, features)) if features else None
+        features=FeaturesOut.from_row(features, track, stale=_stale(db, track, features))
+        if features
+        else None
     )
 
 
 @router.get("/tracks/{track_id}/waveform")
 def track_waveform(track_id: uuid.UUID, db: DB, _: Viewer, response: Response) -> dict[str, object]:
-    """Loudness bars (0-255) for a waveform progress bar, from the track's audio analysis."""
+    """Loudness bars (0-255) for a waveform progress bar, from the track's audio analysis. They show the first
+    ``covers_ms`` of the song: less than ``duration_ms`` when it's longer than what the server analyzes."""
     track = editor.get_track(db, track_id)
     features = analysis.features_for_track(db, track)
     if features is None or not features.waveform:
@@ -190,10 +195,12 @@ def track_waveform(track_id: uuid.UUID, db: DB, _: Viewer, response: Response) -
             "This track has no waveform yet: it hasn't been analyzed (again) since waveforms were added."
         )
     response.headers["Cache-Control"] = "private, max-age=86400"
+    duration_ms, covers_ms = analysis.lengths(track, features)
     return {
         "bars": list(features.waveform),
         "count": len(features.waveform),
-        "duration_ms": features.duration_ms,
+        "duration_ms": duration_ms,
+        "covers_ms": covers_ms,
     }
 
 
@@ -204,7 +211,7 @@ def analyze_now(track_id: uuid.UUID, db: DB, _: Editor) -> TrackAnalysisOut:
         features = analysis.analyze_track_now(db, track)
     except decode.FFmpegMissing as exc:
         raise ServiceUnavailable(str(exc)) from exc
-    return TrackAnalysisOut(features=FeaturesOut.from_row(features, stale=False))
+    return TrackAnalysisOut(features=FeaturesOut.from_row(features, track, stale=False))
 
 
 @router.get("/metadata/analysis", response_model=AnalysisStatusOut)
