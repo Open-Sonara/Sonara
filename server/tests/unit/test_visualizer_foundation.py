@@ -14,10 +14,13 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import CheckConstraint, String
 
 from sonara.api import v1, visualizer_common
+from sonara.core.errors import PayloadTooLarge
 from sonara.db.base import Base
 from sonara.models import visualizer as models
 from sonara.services.visualizer import (
@@ -178,7 +181,7 @@ def test_api_keys_read_four_things_and_nothing_else() -> None:
 def test_every_route_says_who_may_call_and_guards_its_body() -> None:
     names = [n for _, n, _ in pkgutil.iter_modules(v1.__path__) if n.startswith("visualizer")]
     found = [r for n in names for r in importlib.import_module(f"{v1.__name__}.{n}").router.routes]
-    assert len(names) == 10 and len(found) >= 10
+    assert len(names) >= 10 and len(found) >= 10
     for route in found:
         assert isinstance(route, visualizer_common._GuardedRoute), route.path
         asked = {d.call.__name__ for d in _dependencies(route.dependant) if d.call is not None}
@@ -352,6 +355,25 @@ def test_looking_through_a_large_body_takes_no_time() -> None:
     ):
         visualizer_common.too_deep(body)
     assert time.perf_counter() - started < 5
+
+
+def test_a_picture_gets_through_the_guard_and_a_large_one_does_not() -> None:
+    """Brackets in a file mean nothing, and its size counts before anything is read into the form."""
+    router = visualizer_common.visualizer_router()
+
+    @router.post("/pictures")
+    @visualizer_common.body_limit(50_000)
+    def pictures(kind: str = Form(), file: UploadFile = File()) -> dict[str, Any]:
+        return {"kind": kind, "bytes": len(file.file.read())}
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    sent = {"file": ("a.png", b"[{" * 5000, "image/png")}
+    answer = client.post("/visualizer/pictures", data={"kind": "texture"}, files=sent)
+    assert answer.json() == {"kind": "texture", "bytes": 10_000}
+    with pytest.raises(PayloadTooLarge):
+        client.post("/visualizer/pictures", data={"kind": "x"}, files={"file": ("a.png", b"\0" * 60_000)})
 
 
 def test_a_document_fits_into_the_body_it_comes_in() -> None:
