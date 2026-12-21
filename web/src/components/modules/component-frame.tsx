@@ -24,7 +24,7 @@ import {
 } from "@/lib/modules/bridge";
 import type { Track } from "@/lib/player/types";
 import { readSpectrum } from "@/lib/player/spectrum";
-import { waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
+import { coveredPart, overWholeSong, waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
 import { cn } from "@/lib/utils";
 import { usePlayerStore } from "@/stores/player-store";
 import type { ComponentEntry } from "./use-components";
@@ -315,11 +315,12 @@ export function ComponentFrame({
     return () => window.clearInterval(timer);
   }, [ready, snapshot.playing]);
 
-  // waveform
+  // waveform: for the whole song, also when only its beginning was analyzed (a module spreads the bars over all of it)
+  const covered = coveredPart(waveform.data);
   useEffect(() => {
     if (!ready || !wantsWaveform || waveformBars === undefined) return;
-    postTo(frame.current, { type: "waveform", track_id: trackId, bars: waveformBars });
-  }, [ready, wantsWaveform, trackId, waveformBars]);
+    postTo(frame.current, { type: "waveform", track_id: trackId, bars: waveformBars && overWholeSong(waveformBars, covered) });
+  }, [ready, wantsWaveform, trackId, waveformBars, covered]);
 
   // pointer (seek bars)
   useEffect(() => {

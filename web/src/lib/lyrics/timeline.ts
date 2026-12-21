@@ -59,7 +59,7 @@ export function clock(ms: number): string {
 
 /**
  * The loudness (0–255) at `count` evenly spaced times across `fromMs`–`toMs`, read off the track's bars (spread over
- * its whole length) with linear interpolation. Outside the song: 0.
+ * `durationMs`: the song, or as much of a long one as was analyzed) with linear interpolation. Outside of it: 0.
  */
 export function waveformSlice(bars: number[], durationMs: number, fromMs: number, toMs: number, count: number): number[] {
   if (bars.length === 0 || !(durationMs > 0) || count <= 0) return [];

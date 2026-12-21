@@ -31,19 +31,23 @@ export function barCount(width: number, gap: number, wanted: number, available: 
 
 const minBarFor = (style: string) => (style === "dots" ? 5 : 2);
 
-/** The track's loudness drawn as bars from a baseline, mirrored around a center line, or as dots. */
-function DrawnTrack({ style, bars, seek, width, value, max }: { style: "waveform" | "mirrored" | "dots"; bars: number[]; seek: ThemeComponents["seek_bar"]; width: number; value: number; max: number }) {
-  const count = barCount(width, seek.gap, seek.bars, bars.length, minBarFor(style));
+/**
+ * The track's loudness drawn as bars from a baseline, mirrored around a center line, or as dots. `covered` below 1: the
+ * bars show the beginning of a long song; the rest is a plain line, because nobody knows how loud it is.
+ */
+function DrawnTrack({ style, bars, covered, seek, width, value, max }: { style: "waveform" | "mirrored" | "dots"; bars: number[]; covered: number; seek: ThemeComponents["seek_bar"]; width: number; value: number; max: number }) {
+  const count = barCount(width * covered, seek.gap, seek.bars, bars.length, minBarFor(style));
   const shown = useMemo(() => downsample(bars, count), [bars, count]);
-  const w = width > 0 ? width : shown.length * 4;
-  const slot = shown.length > 0 ? w / shown.length : 4;
+  const w = width > 0 ? width : (shown.length * 4) / covered;
+  const end = w * covered;
+  const slot = shown.length > 0 ? end / shown.length : 4;
   const barWidth = Math.max(1, slot - seek.gap);
   const H = DRAWN_HEIGHT;
   const played: ReactNode[] = [];
   const rest: ReactNode[] = [];
   shown.forEach((bar, i) => {
     const x = i * slot + (slot - barWidth) / 2;
-    const into = isPlayed(i, shown.length, value, max) ? played : rest;
+    const into = isPlayed(i, shown.length, value, max * covered) ? played : rest;
     if (style === "dots") {
       // A row of dots whose size follows the loudness (never smaller than a visible speck).
       const r = Math.max(1.25, Math.min(barWidth / 2, H / 2) * (0.35 + 0.65 * (bar / 255)));
@@ -65,6 +69,13 @@ function DrawnTrack({ style, bars, seek, width, value, max }: { style: "waveform
       </g>,
     );
   });
+  if (covered < 1) {
+    const from = end + seek.gap;
+    const at = Math.max(from, w * Math.min(1, max > 0 ? value / max : 0));
+    const y = style === "waveform" ? H - 2 : H / 2 - 1;
+    if (at > from) played.push(<rect key="line" x={from} y={y} width={at - from} height={2} />);
+    rest.push(<rect key="line" x={at} y={y} width={Math.max(0, w - at)} height={2} data-testid="seek-unknown" />);
+  }
   return (
     <svg viewBox={`0 0 ${w} ${H}`} preserveAspectRatio="none" className="size-full overflow-visible" aria-hidden focusable="false">
       {style === "mirrored" && <rect x={0} y={H / 2 - 0.5} width={w} height={1} style={{ fill: "var(--waveform-rest)" }} />}
@@ -123,6 +134,7 @@ export function SeekSlider({
   style,
   seek,
   bars,
+  covered = 1,
   value,
   max,
   disabled,
@@ -138,6 +150,8 @@ export function SeekSlider({
   style: SeekBarStyle;
   seek: ThemeComponents["seek_bar"];
   bars: number[] | null;
+  /** The part of the song (0–1) the bars show, from its beginning. */
+  covered?: number;
   /** Seconds. */
   value: number;
   max: number;
@@ -205,12 +219,12 @@ export function SeekSlider({
       )}
       data-testid={TEST_IDS[drawn || style === "module" || style === "plain" || style === "thin" ? style : "plain"]}
       data-seek-style={style}
-      data-bars={drawn ? barCount(width, seek.gap, seek.bars, bars!.length, minBarFor(style)) : undefined}
+      data-bars={drawn ? barCount(width * covered, seek.gap, seek.bars, bars!.length, minBarFor(style)) : undefined}
     >
       {style === "module" && frame && <div className="pointer-events-none absolute inset-0">{frame}</div>}
       {drawn ? (
         <SliderPrimitive.Track className="absolute inset-0 bg-transparent">
-          <DrawnTrack style={style as "waveform" | "mirrored" | "dots"} bars={bars!} seek={seek} width={width} value={value} max={max} />
+          <DrawnTrack style={style as "waveform" | "mirrored" | "dots"} bars={bars!} covered={covered} seek={seek} width={width} value={value} max={max} />
         </SliderPrimitive.Track>
       ) : style === "module" ? (
         <SliderPrimitive.Track className="absolute inset-0 bg-transparent" />

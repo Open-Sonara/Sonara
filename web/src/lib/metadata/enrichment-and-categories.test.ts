@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ApiTrack, ReviewEnrichmentItem, ReviewMoodItem } from "@/lib/api/types";
+import type { AnalysisFeatures, ApiTrack, ReviewEnrichmentItem, ReviewMoodItem } from "@/lib/api/types";
 import { candidateExplanation } from "@/lib/imports/find";
 import { analysisRows, analyzeErrorMessage, formatBpm, formatEstimate, formatKey, formatLufs, formatSilence, notIncludedLabel } from "./analysis";
 import { locksFromFields, trackEditBody, trackFormFromMetadata, validateTrackForm } from "./edit";
@@ -97,13 +97,20 @@ describe("analysis formatting", () => {
     expect(analyzeErrorMessage(503, "")).toMatch(/FFmpeg/);
   });
 
+  const features: AnalysisFeatures = {
+    status: "ok", error: null, analyzer_version: 1, duration_ms: 1, loudness_lufs: -10, loudness_range_lu: 6, peak_dbfs: -0.3, bpm: 120, bpm_confidence: 0.8,
+    key: "C", mode: "major", camelot: "8B", key_confidence: 0.6, energy_estimate: 0.5, danceability_estimate: 0.4, leading_silence_ms: 0, trailing_silence_ms: 1200,
+    analyzed_at: null, stale: false, not_included: [],
+  };
+
   it("marks energy and danceability as estimates", () => {
-    const rows = analysisRows({
-      status: "ok", error: null, analyzer_version: 1, duration_ms: 1, loudness_lufs: -10, loudness_range_lu: 6, peak_dbfs: -0.3, bpm: 120, bpm_confidence: 0.8,
-      key: "C", mode: "major", camelot: "8B", key_confidence: 0.6, energy_estimate: 0.5, danceability_estimate: 0.4, leading_silence_ms: 0, trailing_silence_ms: 1200,
-      analyzed_at: null, stale: false, not_included: [],
-    });
-    expect(rows.filter((r) => r.estimate).map((r) => r.label)).toEqual(["Energy", "Danceability"]);
+    expect(analysisRows(features).filter((r) => r.estimate).map((r) => r.label)).toEqual(["Energy", "Danceability"]);
+  });
+
+  it("doesn't take the place where the analysis of a long song stopped for its end", () => {
+    const end = (f: AnalysisFeatures) => analysisRows(f).find((r) => r.label === "Silence at end")!.value;
+    expect(end({ ...features, duration_ms: 900_000, covers_ms: 900_000 })).not.toBe("—");
+    expect(end({ ...features, duration_ms: 2_400_000, covers_ms: 900_000 })).toBe("—");
   });
 });
 

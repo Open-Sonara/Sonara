@@ -18,7 +18,7 @@ import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "r
 import { usesSoundProcessing, webAudioStopsInBackground } from "@/lib/player/sound";
 import { useQuery } from "@tanstack/react-query";
 import { tracksApi } from "@/lib/api/endpoints";
-import { waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
+import { coveredPart, waveformKey, WAVEFORM_STALE_MS } from "@/lib/player/waveform";
 import { resolveSeekStyle, seekWantsBars } from "@/lib/theme/components";
 import { useAppearance } from "@/components/layout/theme-bridge";
 import { ComponentFrame } from "@/components/modules/component-frame";
@@ -290,6 +290,7 @@ export function SeekBar({ className }: { className?: string }) {
         style={style}
         seek={config}
         bars={bars}
+        covered={coveredPart(waveform.data)}
         value={value}
         max={duration}
         disabled={!hasQueue || duration <= 0}

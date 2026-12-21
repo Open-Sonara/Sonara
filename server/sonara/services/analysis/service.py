@@ -214,6 +214,16 @@ def features_for_track(db: Session, track: Track) -> AudioFeatures | None:
     return db.get(AudioFeatures, track.primary_audio_file_id)
 
 
+def lengths(track: Track, features: AudioFeatures) -> tuple[int | None, int | None]:
+    """(how long the song is, how much of it was analyzed), in ms. Only the first ``max_minutes`` of a file are (and of a
+    broken one what can be decoded), so the values and the waveform of a long recording are those of its beginning. Under
+    a second apart it's all of it: what a file says about its length is rarely exact."""
+    covers, whole = features.duration_ms, track.duration_ms
+    if covers is None or whole is None or whole - covers < 1000:
+        return covers, covers
+    return whole, covers
+
+
 def analyze_track_now(db: Session, track: Track) -> AudioFeatures:
     audio = db.get(AudioFile, track.primary_audio_file_id) if track.primary_audio_file_id else None
     if audio is None or audio.status != "present":

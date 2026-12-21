@@ -186,7 +186,7 @@ export function SyncTimeline({
     if (!data || data.bars.length === 0) return null;
     const span = Math.max(1, to - from);
     const count = Math.min(600, Math.max(16, Math.round((span * px) / 6)));
-    return waveformPath(waveformSlice(data.bars, data.duration_ms || durationMs, from, to, count), span * px, HEIGHT - 28);
+    return waveformPath(waveformSlice(data.bars, data.covers_ms || data.duration_ms || durationMs, from, to, count), span * px, HEIGHT - 28);
   }, [waveform.data, from, to, px, durationMs]);
 
   const timeAt = (clientX: number) => {

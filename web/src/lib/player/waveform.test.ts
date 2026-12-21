@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barHeight, barsForWidth, downsample, isPlayed, waveformEnabled } from "./waveform";
+import { barHeight, barsForWidth, coveredPart, downsample, isPlayed, overWholeSong, waveformEnabled } from "./waveform";
 
 describe("waveform seek bar", () => {
   it("is on unless switched off in the preferences", () => {
@@ -24,6 +24,22 @@ describe("waveform seek bar", () => {
     expect(downsample([300, -4, Number.NaN], 3)).toEqual([255, 0, 0]);
     expect(downsample([], 10)).toEqual([]);
     expect(downsample(Array.from({ length: 160 }, (_, i) => i), 40)).toHaveLength(40);
+  });
+
+  it("says how much of a long song the bars show", () => {
+    expect(coveredPart({ duration_ms: 3_600_000, covers_ms: 900_000 })).toBe(0.25);
+    expect(coveredPart({ duration_ms: 200_000, covers_ms: 200_000 })).toBe(1);
+    expect(coveredPart({ duration_ms: 200_000 })).toBe(1); // an answer the browser kept from before 1.16
+    expect(coveredPart({ duration_ms: null, covers_ms: null })).toBe(1);
+    expect(coveredPart({ duration_ms: 200_000, covers_ms: 0 })).toBe(1);
+    expect(coveredPart(undefined)).toBe(1);
+  });
+
+  it("spreads the bars of a beginning over the whole song for modules", () => {
+    expect(overWholeSong([10, 20, 30, 40, 50, 60, 70, 80], 0.25)).toEqual([40, 80, 0, 0, 0, 0, 0, 0]);
+    expect(overWholeSong([10, 20], 1)).toEqual([10, 20]);
+    expect(overWholeSong([10, 20], 0.001)).toEqual([20, 0]);
+    expect(overWholeSong([], 0.5)).toEqual([]);
   });
 
   it("draws silence as a thin line and marks the played bars", () => {
