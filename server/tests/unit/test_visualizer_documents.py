@@ -153,12 +153,8 @@ def test_code_is_only_where_the_catalog_says_so_and_never_repeated() -> None:
 
 
 def test_a_document_has_a_largest_size_without_its_pictures() -> None:
-    kind, spec = layer_with("text")
-    value, cat = document(), catalog.catalog()
-    long = "ü" * int(spec.get("max_length") or cat.limits["text"])
-    value["scene"]["layers"] += [
-        {"id": f"t{n}", "type": kind.type, "params": {spec["key"]: long}} for n in range(10)
-    ]
+    cat = catalog.catalog()
+    value = document(description="ü" * cat.limits["description"])
     documents.check(value)  # a normal one is far below it
     small = type(cat)(**{f: getattr(cat, f) for f in cat.__dataclass_fields__ if f != "limits"},
                       limits={**cat.limits, "document_bytes": 2000})  # fmt: skip
@@ -324,15 +320,13 @@ def test_a_connection_that_multiplies_counts_with_what_is_there() -> None:
 
 @pytest.mark.skipif(not VECTORS.exists(), reason="written by the engine's export")
 def test_the_same_floor_as_the_engine() -> None:
-    """``{"catalog"?: {"layers": […], "effects": […]}, "cases": [{"name", "document", "flashing", "motion"}]}``: the
-    documents are normalized; ``catalog`` has layers and effects of the vectors' own, else Sonara's count."""
+    """The engine's test reads the same file (``web/src/lib/visualizer/scene/floor.test.ts``): normalized scenes made of
+    layers and effects that exist only there, so real ones can change."""
     vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
-    cat = catalog.catalog()
-    if own := vectors.get("catalog"):
-        cat = catalog.with_kinds(cat, own.get("layers"), own.get("effects"))
+    cat = catalog.with_kinds(catalog.catalog(), vectors["catalog"]["layers"], vectors["catalog"]["effects"])
     assert vectors["cases"]
     for case in vectors["cases"]:
-        found = documents.floor(case["document"], cat)
+        found = documents.floor({"scene": case["scene"]}, cat)
         assert found == (case["flashing"], case["motion"]), case.get("name")
 
 

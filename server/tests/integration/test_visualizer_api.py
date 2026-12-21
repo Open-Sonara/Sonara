@@ -403,10 +403,11 @@ def test_writes_are_limited_per_person(world: World) -> None:
 
 
 def test_presets_are_found_by_name_and_stay_in_the_sidebar(world: World) -> None:
-    ref = refs.to_row(v.make_preset(world.db, world.users["ana"], "Northern lights").id)
-    found = _ok(world.ana.get("/api/v1/search/extras", params={"q": "northern"}))["visualizer_presets"]
-    assert [(p["ref"], p["name"]) for p in found] == [(ref, "Northern lights")]
-    assert _ok(world.ben.get("/api/v1/search/extras", params={"q": "northern"}))["visualizer_presets"] == []
+    # a word that no preset coming with Sonara has in its name or description
+    ref = refs.to_row(v.make_preset(world.db, world.users["ana"], "Shelf 4711").id)
+    found = _ok(world.ana.get("/api/v1/search/extras", params={"q": "4711"}))["visualizer_presets"]
+    assert [(p["ref"], p["name"]) for p in found] == [(ref, "Shelf 4711")]
+    assert _ok(world.ben.get("/api/v1/search/extras", params={"q": "4711"}))["visualizer_presets"] == []
     url, key = "/api/v1/me/library", f"visualizer:{ref}"
 
     def pages(api: ApiClient) -> list[str]:
@@ -416,7 +417,7 @@ def test_presets_are_found_by_name_and_stay_in_the_sidebar(world: World) -> None
     assert world.ana.put(f"{url}/items", params={"key": key}).status_code == 204
     assert world.ben.put(f"{url}/items", params={"key": key}).status_code == 404
     (item,) = [i for i in _ok(world.ana.get(url))["items"] if i["key"] == key]
-    assert item["kind"] == "visualizer" and item["title"] == "Northern lights"
+    assert item["kind"] == "visualizer" and item["title"] == "Shelf 4711"
     v.set_preferences(world.db, world.users["ana"], enabled=False)
     assert "visualizer" not in pages(world.ana)
     assert key not in [i["key"] for i in _ok(world.ana.get(url))["items"]]
