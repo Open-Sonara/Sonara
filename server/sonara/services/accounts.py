@@ -17,7 +17,7 @@ from sonara.core.pagination import decode_cursor, encode_cursor
 from sonara.core.security import hash_password
 from sonara.core.timeutil import utcnow
 from sonara.models import Role, User, UserPreferences, UserRole
-from sonara.services import audit
+from sonara.services import audit, connections
 from sonara.services.permissions import ADMIN_ROLE
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
@@ -309,6 +309,8 @@ def update_user(
 
     if not changes:
         raise BadRequest("No changes supplied.")
+    if role_codes is not None or is_active is not None:
+        connections.recheck(db, user.id)
     try:
         db.flush()
     except IntegrityError as exc:  # the request's transaction is rolled back by the caller

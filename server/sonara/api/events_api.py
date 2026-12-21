@@ -57,8 +57,9 @@ class Identity:
     user_id: uuid.UUID
     allowed: set[str] = field(default_factory=set)  # channels this connection may subscribe to
     widget_token: str | None = None
-    session_token: str | None = None
-    api_key: bool = False
+    # What it was opened with, to ask again whether that still holds
+    token: str | None = field(default=None, repr=False)
+    via_cookie: bool = False
 
 
 def _channels(permissions: set[str], scopes: list[str] | None) -> set[str]:
@@ -92,21 +93,26 @@ def identify(token: str | None, via_cookie: bool, widget: str | None, ip: str | 
                 return None
             db.commit()
             return Identity(
-                user_id=user.id, allowed=_channels(set(user.permission_codes), list(key.scopes)), api_key=True
+                user_id=user.id, allowed=_channels(set(user.permission_codes), list(key.scopes)), token=token
             )
         session = auth_service.resolve_session(db, token, ip_address=ip)
         if session is None:
             return None
         db.commit()
         return Identity(user_id=session.user.id, allowed=_channels(set(session.user.permission_codes), None),
-                        session_token=token)  # fmt: skip
+                        token=token, via_cookie=via_cookie)  # fmt: skip
 
 
-def _still_valid(identity: Identity) -> bool:
-    if identity.session_token is None:
-        return True
-    with get_sessionmaker()() as db:
-        return auth_service.resolve_session(db, identity.session_token) is not None
+def _still_valid(identity: Identity, sub: events.Subscriber) -> bool:
+    """Whether the session, the key or the widget it was opened with still works. Channels its account may no longer follow
+    are taken away."""
+    now = identify(identity.token, identity.via_cookie, identity.widget_token, None)
+    if now is None or now.user_id != identity.user_id:
+        return False
+    identity.allowed = now.allowed
+    if not sub.channels <= now.allowed:
+        sub.channels = sub.channels & now.allowed
+    return True
 
 
 def _snapshot(identity: Identity) -> dict[str, Any]:
@@ -148,7 +154,7 @@ async def events_socket(websocket: WebSocket, widget: str | None = None) -> None
                                    "channels": sorted(identity.allowed)})  # fmt: skip
         await websocket.send_json({"type": "snapshot", **(await run_in_threadpool(_snapshot, identity))})
         tasks = [asyncio.create_task(_send(websocket, sub, identity)), asyncio.create_task(_receive(websocket, sub, identity)),
-                 asyncio.create_task(_watch(websocket, identity))]  # fmt: skip
+                 asyncio.create_task(_watch(websocket, sub, identity))]  # fmt: skip
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
@@ -170,6 +176,11 @@ async def _send(websocket: WebSocket, sub: events.Subscriber, identity: Identity
         except TimeoutError:
             await websocket.send_json({"type": "ping"})
             continue
+        if event["type"] == events.RECHECK:
+            if not await run_in_threadpool(_still_valid, identity, sub):
+                await websocket.close(code=UNAUTHENTICATED)
+                return
+            continue
         if sub.dropped:
             sub.dropped = False
             await websocket.send_json({"type": "resync", "seq": events.current_seq(identity.user_id)})
@@ -181,10 +192,10 @@ async def _send(websocket: WebSocket, sub: events.Subscriber, identity: Identity
             await websocket.send_json(event)
 
 
-async def _watch(websocket: WebSocket, identity: Identity) -> None:
+async def _watch(websocket: WebSocket, sub: events.Subscriber, identity: Identity) -> None:
     while True:
         await asyncio.sleep(REVALIDATE_S)
-        if not await run_in_threadpool(_still_valid, identity):
+        if not await run_in_threadpool(_still_valid, identity, sub):
             await websocket.close(code=UNAUTHENTICATED)
             return
 
@@ -253,6 +264,8 @@ async def event_stream(
     if since is None and last_event_id and last_event_id.isdigit():
         since = int(last_event_id)
     user_id = ctx.user.id
+    token, via_cookie = extract_token(request)
+    identity = Identity(user_id, allowed, token=token, via_cookie=via_cookie)
     sub = events.Subscriber(user_id=user_id, loop=asyncio.get_running_loop(), channels=granted)
     events.bus.add(sub)
 
@@ -266,16 +279,23 @@ async def event_stream(
                 missed, complete = await run_in_threadpool(events.since, user_id, since)
                 if not complete:
                     yield f"event: resync\ndata: {json.dumps({'seq': events.current_seq(user_id)})}\n\n"
-                for event in missed:
-                    if events.channel_of(str(event.get("type", ""))) in granted:
-                        yield frame(event)
+                for earlier in missed:
+                    if events.channel_of(str(earlier.get("type", ""))) in granted:
+                        yield frame(earlier)
+            checked = time.monotonic()
             while not await request.is_disconnected():
-                try:
+                event: dict[str, Any] | None = None
+                with contextlib.suppress(TimeoutError):
                     event = await asyncio.wait_for(sub.queue.get(), timeout=HEARTBEAT_S)
-                except TimeoutError:
+                about_rights = event is not None and event["type"] == events.RECHECK
+                if about_rights or time.monotonic() - checked > REVALIDATE_S:
+                    checked = time.monotonic()
+                    if not await run_in_threadpool(_still_valid, identity, sub) or not sub.channels:
+                        return  # signed out, or the key was revoked
+                if event is None:
                     yield ": heartbeat\n\n"
-                    continue
-                yield frame(event)
+                elif not about_rights:
+                    yield frame(event)
         finally:
             events.bus.remove(sub)
 

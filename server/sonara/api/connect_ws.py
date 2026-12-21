@@ -31,6 +31,7 @@ from sonara.models import Device
 from sonara.services import auth as auth_service
 from sonara.services import connect, playback
 from sonara.services import devices as device_service
+from sonara.services.visualizer import live
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -132,6 +133,7 @@ def _report_state(user_id: uuid.UUID, device_id: uuid.UUID, state: dict[str, Any
         connect.hub.publish(user_id, {"type": "active", "device_id": str(device_id)})
         _announce(user_id)
     connect.hub.publish(user_id, {"type": "state", "state": stored}, exclude=device_id)
+    live.hub.reported(user_id)  # displays and lights that follow this player
 
 
 async def _send_loop(websocket: WebSocket, conn: connect.Connection) -> None:
@@ -268,5 +270,6 @@ async def connect_socket(websocket: WebSocket, device_id: uuid.UUID) -> None:
             if await run_in_threadpool(connect.mark_offline, conn.user_id, device_id, conn.id):
                 await run_in_threadpool(connect.clear_active_if, conn.user_id, device_id)
                 await run_in_threadpool(_announce, conn.user_id)
+                await run_in_threadpool(live.gone, conn.user_id, device_id)
         with contextlib.suppress(Exception):
             await websocket.close()

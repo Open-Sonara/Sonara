@@ -20,6 +20,7 @@ from sonara.core.errors import Forbidden, NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import ApiKey, User
 from sonara.models.developer import API_SCOPES
+from sonara.services import connections
 
 PREFIX = "snr_"
 MAX_KEYS = 25
@@ -151,6 +152,7 @@ def revoke(db: Session, user: User, key_id: uuid.UUID) -> ApiKey | None:
         return None
     key.revoked_at = utcnow()
     db.flush()
+    connections.recheck(db, user.id)
     return key
 
 

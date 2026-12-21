@@ -156,9 +156,10 @@ def set_sharing(db: Session, user: User, share: bool) -> bool:
     data["modules"] = {**(data.get("modules") or {}), "share_activity": bool(share)}
     prefs.preferences = data
     db.flush()
-    from sonara.services import events
+    from sonara.services import connections, events
 
     events.forget_module_listeners()
+    connections.recheck(db, user.id)  # modules that follow what their players sound like
     return bool(share)
 
 

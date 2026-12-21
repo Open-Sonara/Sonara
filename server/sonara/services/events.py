@@ -29,9 +29,14 @@ logger = logging.getLogger(__name__)
 VERSION = 1
 REPLAY = 200
 REPLAY_TTL_S = 86400
+RECHECK = (
+    "_recheck"  # not an event: open connections ask again whether they may stay (services/connections.py)
+)
 TYPES = (
     "playback.started", "playback.paused", "playback.resumed", "playback.stopped", "playback.seeked",
     "playback.track_changed", "playback.completed", "playback.queue_updated", "playback.device_changed",
+    # what others may see of it changed: a private session began or ended, or what the person hides (never to modules)
+    "playback.visibility_changed",
     "library.track_added", "library.track_removed", "playlist.updated",
     "download.progress", "download.completed", "download.failed",
     "workspace.updated",
@@ -127,6 +132,15 @@ def publish(user_id: uuid.UUID, event_type: str, payload: dict[str, Any], *,
         return None
 
 
+def recheck(user_id: uuid.UUID) -> None:
+    """Every open connection of this account, in every process, looks at its rights again now. It isn't an event: it has no
+    number and nobody is sent it."""
+    try:
+        get_redis().publish(_CHANNEL + str(user_id), json.dumps({"type": RECHECK}))
+    except redis.RedisError:
+        logger.warning("could not tell open connections to look at their rights; they do within a minute")
+
+
 def current_seq(user_id: uuid.UUID) -> int:
     try:
         value = get_redis().get(_SEQ + str(user_id))
@@ -164,9 +178,10 @@ class Subscriber:
     dropped: bool = False
 
     def offer(self, event: dict[str, Any]) -> None:
-        if channel_of(str(event.get("type", ""))) not in self.channels:
+        about_rights = event.get("type") == RECHECK
+        if not about_rights and channel_of(str(event.get("type", ""))) not in self.channels:
             return
-        if self.filter is not None:
+        if self.filter is not None and not about_rights:
             event = self.filter(event)
             if event is None:
                 return
@@ -245,7 +260,8 @@ bus = Bus()
 # --- helpers for services ----------------------------------------------------------------------------------------
 
 
-def after_commit(db: Any, user_ids: list[uuid.UUID], event_type: str, payload: dict[str, Any]) -> None:
+def after_commit(db: Any, user_ids: list[uuid.UUID], event_type: str, payload: dict[str, Any], *,
+                 to_modules: bool = True) -> None:  # fmt: skip
     """Publish to these users once the surrounding transaction commits (nothing is announced on rollback)."""
     from sonara.worker.dispatch import after_commit as on_commit
 
@@ -253,7 +269,7 @@ def after_commit(db: Any, user_ids: list[uuid.UUID], event_type: str, payload: d
 
     def send() -> None:
         for user_id in targets:
-            publish(user_id, event_type, payload)
+            publish(user_id, event_type, payload, to_modules=to_modules)
 
     on_commit(db, send)
 

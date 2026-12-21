@@ -189,7 +189,7 @@ def changed_fields(before: VisualizerPreferences, after: VisualizerPreferences) 
 def update(db: Session, user: User, changes: dict[str, Any]) -> VisualizerPreferences:
     """Change some settings and store them (:func:`merged`). ``start_preset`` and ``rotation_collection`` have to be
     something this person can use, and ``disabled_categories`` categories the engine has. Tells their other devices."""
-    from sonara.services.visualizer import catalog, events, presets
+    from sonara.services.visualizer import catalog, events, live, presets
 
     before = get(db, user)
     result = merged(VisualizerPreferences, before, changes)
@@ -209,6 +209,8 @@ def update(db: Session, user: User, changes: dict[str, Any]) -> VisualizerPrefer
     row.preferences = {**(row.preferences or {}), KEY: result.model_dump(mode="json")}
     db.flush()
     names = changed_fields(before, result)
+    if {"enabled", "privacy"} & set(names):
+        live.recheck(db, user.id)  # who follows their players
     if names:
         events.publish(db, user.id, "visualizer.settings.updated", {"what": "person", "fields": names})
     return result

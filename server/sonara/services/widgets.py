@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import NotFound, ValidationFailed
 from sonara.core.timeutil import utcnow
 from sonara.models import Artwork, User, WidgetToken
-from sonara.services import now_playing
+from sonara.services import connections, now_playing
 
 PREFIX = "wgt_"
 KIND = "now_playing"  # statistics cards have tokens of their own (``insights/embeds.py``): neither opens the other
@@ -169,6 +169,7 @@ def revoke(db: Session, widget: WidgetToken) -> bool:
         return False
     widget.revoked_at = utcnow()
     db.flush()
+    connections.recheck(db, widget.user_id)
     return True
 
 
