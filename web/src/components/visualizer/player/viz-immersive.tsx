@@ -175,6 +175,13 @@ export function VizImmersive() {
             event.preventDefault();
             (event.currentTarget as HTMLElement | null)?.focus();
           }}
+          // Escape closes the strip or the side panel first, then immersive.
+          onEscapeKeyDown={(event) => {
+            if (!strip && panel === null) return;
+            event.preventDefault();
+            setStrip(false);
+            setPanel(null);
+          }}
           tabIndex={-1}
         >
           <DialogPrimitive.Title className="sr-only">Visualizer, immersive</DialogPrimitive.Title>
