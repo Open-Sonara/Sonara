@@ -86,6 +86,11 @@ for (const theme of ["dark", "light"] as const) {
           await visit("/search?q=a", "search", async () => void (await expect(page.getByRole("combobox", { name: "Search your library" })).toBeVisible()));
           await visit("/insights?period=lifetime", "insights", async () => void (await expect(page.getByTestId("insights-over-time").or(page.getByText("Nothing played yet"))).toBeVisible()));
           await visit("/insights/settings", "insights settings", async () => void (await expect(page.getByTestId("insights-preferences")).toBeVisible()));
+          // Phase 44: the Visualizer's center (each of its builders adds their own pages)
+          await visit("/visualizer?preset=builtin%3Aaurora", "visualizer", async () => {
+            await expect(page.getByTestId("viz-opened").getByTestId("viz-preset")).toBeVisible();
+            await expect(page.getByTestId("viz-presets").getByTestId("viz-preset").first()).toBeVisible();
+          });
           await visit(`/wrapped/${new Date().getFullYear()}`, "wrapped", async () => void (await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible()));
           await visit("/notifications", "notifications", heading("Notifications"));
           await visit("/library/recognition", "recognition", async () => void (await expect(page.getByTestId("recognition-summary")).toBeVisible()));
@@ -124,7 +129,7 @@ for (const theme of ["dark", "light"] as const) {
           }
           await visit("/library/duplicates", "duplicates", async () => void (await expect(page.getByTestId("duplicate-tiers")).toBeVisible()));
           await visit("/library/duplicates?tier=4", "duplicates: related", async () => void (await expect(page.getByTestId("duplicate-tier-help")).toContainText("dismissed")));
-          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations", "discovery"]) {
+          for (const s of ["profile", "account", "playback", "notifications", "privacy", "devices", "overview", "users", "maintenance", "sso", "recognition", "duplicates", "inbox", "developer", "developer/docs", "videos", "integrations", "workspace", "versions", "modules", "compilations", "discovery", "visualizer"]) {
             await visit(`/settings/${s}`, `settings/${s}`, async () => void (await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible()));
           }
           // Phase 40: the Vault center's operations pages (Settings → Backups redirects to its overview).
