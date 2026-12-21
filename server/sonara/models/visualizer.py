@@ -292,7 +292,8 @@ class VisualizerLight(UUIDPrimaryKey, Timestamps, Base):
     """A lighting controller an administrator entered. The key or password is encrypted (``core/crypto``) and never sent
     out again. ``allowed`` says who may use it: administrators, everyone with ``visualizer.use``, or the people in
     ``allowed_users`` (their ids; an account that goes is taken out). After ``failures`` in a row it's paused; a restored
-    server starts with all of them off."""
+    server starts with all of them off. ``snapshot``: how its lamps looked before they followed the music, until they're
+    back (``snapshot_at``: when it was last known to be needed)."""
 
     __tablename__ = "visualizer_lights"
 
@@ -308,6 +309,8 @@ class VisualizerLight(UUIDPrimaryKey, Timestamps, Base):
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     last_error: Mapped[str | None] = mapped_column(String(64))  # a code, never what the device answered
     checked_at: Mapped[datetime | None]
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    snapshot_at: Mapped[datetime | None]
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     __table_args__ = (

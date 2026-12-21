@@ -6,7 +6,8 @@ machine is in ``devices``.
 one used last, else the server's first), ``palette``, ``keep_choice`` (how long a preset chosen by hand wins over rules and
 rotation: until the next song a rule fits, for this session, always), ``rules_enabled``, ``rotation_collection`` (presets
 take turns from this collection), ``track_info`` (title and artist: always, for a moment when the song changes, never),
-``lyrics``, ``disabled_categories``, ``safety``, ``privacy`` and ``artwork_motion`` (covers may move).
+``lyrics``, ``disabled_categories``, ``safety``, ``privacy``, ``artwork_motion`` (covers may move) and ``lights`` (how their
+lamps follow the music, ``lights/options.py``).
 
 ``safety`` holds for every picture, also recordings and displays: ``standard`` flashing keeps below three flashes a
 second, ``reduced`` also softens beats, ``full`` is only followed on a device where strong effects were accepted
@@ -30,6 +31,7 @@ from sqlalchemy.orm import Session
 from sonara.core.errors import ValidationFailed
 from sonara.models import User, UserPreferences
 from sonara.services.visualizer import config, refs, registry
+from sonara.services.visualizer.lights.options import LightChoices
 
 KEY = "visualizer"
 
@@ -98,6 +100,7 @@ class VisualizerPreferences(_Part):
     safety: Safety = Field(default_factory=Safety)
     privacy: Privacy = Field(default_factory=Privacy)
     artwork_motion: bool = True
+    lights: LightChoices = Field(default_factory=LightChoices)
 
     @field_validator("disabled_categories")
     @classmethod

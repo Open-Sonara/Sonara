@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ from sonara.core.errors import install_error_handlers
 from sonara.core.ids import uuid7
 from sonara.core.logging import configure_logging, request_id_var
 from sonara.core.timeutil import utcnow
+from sonara.services.visualizer.lights import runtime as lights
 
 logger = logging.getLogger("sonara.api")
 
@@ -59,7 +61,9 @@ def create_app() -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         _system_started()
         garbage.settle()
+        lights.begin()  # lamps that follow the music (Visualizer)
         yield
+        await asyncio.to_thread(lights.finish)
 
     app = FastAPI(
         lifespan=lifespan,

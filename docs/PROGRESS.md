@@ -753,7 +753,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44s1: presets, collections, rules, pictures, import and export, templates, Vault | ⬜ | |
 | 44s2: stored analysis made when it's asked for (levels, 16 bands, loudness, onsets; tempo, beats and parts as estimates), colors from stored covers, timelines for one recording (which recording is looked up by file, ISRC, MusicBrainz id or title and length; never another version), markers proposed from the analysis; waveforms of songs over 15 minutes say how much they show | ✅ | No migration. Tempo within 1 % on synthetic songs, beats within 40 ms, nothing claimed for speech or free time; about 1.2 s for a 4-minute song, 18 s for an hour. vitest `waveform`, pytest `test_visualizer_sound`, `_analysis`, `_palette`, `_timelines`, `_timeline_files`, `_timeline_documents` |
 | 44s3: the live socket, displays, overlays, readers | ⬜ | |
-| 44s4: lights | ⬜ | |
+| 44s4: lights | ✅ | WLED (live colors and calm segments), Home Assistant, Hue (paired with its button, its certificate checked), OpenRGB; sessions in the API process from live frames, the stored analysis or calm colors, at most three noticeable changes a second, lamps always put back (also after a crash); admin routes, people's routes, Flow function. Tried against stand-ins only, no real device |
 | 44s5: Sonara Flow, modules, neighbors | ⬜ | |
 | 44u1: website — the visualizer in the player, immersive and ambient, settings | ⬜ | |
 | 44u2: website — presets, collections, rules | ⬜ | |
