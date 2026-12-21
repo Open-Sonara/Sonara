@@ -3,6 +3,7 @@
  * leave anything behind on the graphics card. Layers get theirs as `env.gl`.
  */
 import type { GlCaps, GlContext } from "./context";
+import { ScopeClosed } from "./errors";
 import type { FragmentOptions } from "./glsl";
 import type { Program } from "./program";
 import { formatsOf, type GlTexture, type PingPong, type RenderTarget, type TargetOptions, type TextureFormat, type TextureOptions } from "./targets";
@@ -16,14 +17,6 @@ export interface ProgramOptions extends FragmentOptions {
   varyings?: string[];
   /** For messages. */
   label?: string;
-}
-
-/** The scope was disposed while something was still loading. Nothing went wrong: whoever waited isn't needed any more. */
-export class ScopeClosed extends Error {
-  constructor() {
-    super("closed");
-    this.name = "ScopeClosed";
-  }
 }
 
 /** Uploads and other work on textures happen on this unit; no sampler of ours uses it. */
