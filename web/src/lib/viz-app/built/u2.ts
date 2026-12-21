@@ -6,6 +6,7 @@
 export const BUILT = {
   /** `/visualizer`: the gallery (sections, search, filters, live previews), import, the community's presets. */
   presets: true,
-  collections: false,
+  /** `/visualizer/collections` and `/visualizer/collections/[id]`. */
+  collections: true,
   rules: false,
 };
