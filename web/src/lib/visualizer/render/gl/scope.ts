@@ -215,7 +215,7 @@ export class GlScope {
   }
 
   private renderable(format: TextureFormat): TextureFormat {
-    if (format === "rgba8" || format === "r8") return format;
+    if (format === "rgba8" || format === "r8" || format === "rgb10a2") return format;
     if (format.endsWith("32f") && this.caps.float) return format;
     return this.caps.halfFloat ? (format.replace("32f", "16f") as TextureFormat) : "rgba8";
   }

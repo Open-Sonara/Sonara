@@ -5,6 +5,7 @@
 import type { LayerEntry } from "../scene/definitions";
 import { aurora } from "./aurora/spec";
 import { gradient } from "./gradient/spec";
+import { milkdrop } from "./milkdrop/spec";
 import { shader } from "./shader/spec";
 import { spectrum } from "./spectrum/spec";
 
@@ -31,4 +32,5 @@ export const LAYERS: readonly LayerEntry[] = [
   // Video
 
   // MilkDrop
+  milkdrop,
 ];
