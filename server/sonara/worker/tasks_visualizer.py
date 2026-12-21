@@ -3,6 +3,8 @@ They run on the ``analysis`` queue, behind playback and everything a person wait
 
 - ``visualizer.tick``: the system schedule (every hour): the steps the Visualizer's modules register
   (``services/visualizer/tick.py``).
+- ``visualizer.envelopes``: works off the songs whose stored analysis somebody asked for, then keeps the folder within its
+  limit (``services/visualizer/envelope.py``).
 """
 
 from __future__ import annotations
@@ -29,3 +31,11 @@ def visualizer_tick(entity_id: str | None = None) -> dict[str, int]:
             db, "visualizer.tick", None, error=f"These steps failed: {', '.join(failed)}" if failed else None
         )
     return done
+
+
+@celery_app.task(name="visualizer.envelopes", queue="analysis")
+def visualizer_envelopes() -> dict[str, int]:
+    """Prepare the stored analyses that are waiting."""
+    from sonara.services.visualizer import envelope
+
+    return envelope.run()
