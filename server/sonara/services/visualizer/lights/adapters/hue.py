@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -318,7 +317,7 @@ class Hue(Adapter):
     # --- colors -----------------------------------------------------------------------------------------------------------
 
     async def apply(self, frame: Frame) -> float:
-        now = time.monotonic()
+        now = self.clock()
         rooms, lamps = sum(c.room for c in self._calls), sum(not c.room for c in self._calls)
         every = {True: max(1.0, rooms / ROOMS_PER_S), False: max(PER_LAMP_S, lamps / LAMPS_PER_S)}
         for _ in range(len(self._calls)):

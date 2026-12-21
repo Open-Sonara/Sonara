@@ -337,6 +337,12 @@ class Session:
             before = {lamp.id: lamp for lamp in self.plan.lamps}
             after = {lamp.id: lamp for lamp in plan.lamps}
             self.plan = plan
+            if list(before.values()) != list(after.values()):
+                self._mapper = (
+                    self._new_mapper()
+                )  # with the plan, before anything waits: a picture is of one plan
+            else:
+                self._mapper.choices, self._mapper.gentle = plan.choices, plan.gentle
             gone = [i for i in self._drivers if after.get(i) != before.get(i)]
             if gone:
                 await self._drop(gone)
@@ -346,10 +352,6 @@ class Session:
             for light_id, snapshot in held.items():
                 self._drivers[light_id] = Driver(after[light_id], snapshot, self._desk, self._tell)
             taken = {i for i in new if i not in held}
-            if list(before.values()) != list(after.values()):
-                self._mapper = self._new_mapper()
-            else:
-                self._mapper.choices, self._mapper.gentle = plan.choices, plan.gentle
             if gone or held or taken != self._taken:
                 self._taken = taken
                 self._tell()
@@ -380,11 +382,15 @@ class Session:
             for driver in self._drivers.values():
                 driver.rest(resting)
             if not resting:
-                self._show(now, playing)
+                frames = self.picture(now)
+                for light_id, driver in self._drivers.items():
+                    driver.frame = frames.get(light_id, driver.frame)
             await asyncio.sleep(TICK_S if any(d.fast for d in self._drivers.values()) else SLOW_TICK_S)
 
-    def _show(self, now: float, playing: bool) -> None:
-        choices = self.plan.choices
+    def picture(self, now: float) -> dict[uuid.UUID, Frame]:
+        """What each device of the plan shows at ``now`` (seconds of a steady clock): the music as it is through the mapping and the
+        flash guard. Nothing here waits or looks at a clock, so a test can call it moment by moment."""
+        choices, playing = self.plan.choices, self.feed.playing
         own = color.palette(choices.own_colors) if choices.colors == "own" else ()
         scene = Scene(
             "playing" if playing else "paused",
@@ -394,9 +400,11 @@ class Session:
         shades = {
             key: self._guard.limit(key, shade, now) for key, shade in self._mapper.step(now, scene).items()
         }
-        for light_id, driver in self._drivers.items():
-            zones = {zone.id: shades[f"{light_id}/{zone.id}"] for zone in driver.lamp.config.zones}
-            driver.frame = Frame(zones, self._mapper.transition_ms, 0.25 if self.plan.gentle else 1.0)
+        return {
+            lamp.id: Frame({zone.id: shades[f"{lamp.id}/{zone.id}"] for zone in lamp.config.zones},
+                           self._mapper.transition_ms, 0.25 if self.plan.gentle else 1.0)
+            for lamp in self.plan.lamps
+        }  # fmt: skip
 
     async def _watch(self) -> None:
         check_at = time.monotonic() + CHECK_S

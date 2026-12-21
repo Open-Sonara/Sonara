@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -253,7 +252,7 @@ class HomeAssistant(Adapter):
     # --- colors -----------------------------------------------------------------------------------------------------------
 
     async def apply(self, frame: Frame) -> float:
-        now = time.monotonic()
+        now = self.clock()
         failures = [c.failed for c in self._calls]
         if failures and all(f is not None for f in failures):
             raise next(f for f in failures if f is not None)
@@ -293,7 +292,7 @@ class HomeAssistant(Adapter):
             await self._service("light", "turn_on", body)
             call.failed = None
             for entity in body["entity_id"]:
-                self._used.setdefault(entity, time.monotonic())
+                self._used.setdefault(entity, self.clock())
         except LightError as exc:
             call.failed, call.last = exc, None
         finally:

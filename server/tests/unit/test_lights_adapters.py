@@ -47,8 +47,15 @@ async def failure(what: Coroutine[Any, Any, Any]) -> str:
     return caught.value.code
 
 
-async def play(lamp: Adapter, seconds: float, shades: Any) -> None:
-    """Calls ``apply`` as a session does; ``shades(t)`` makes the frame."""
+async def play(lamp: Adapter, seconds: float, shades: Any, clock: fakes.Clock | None = None) -> None:
+    """Calls ``apply`` as a session does; ``shades(t)`` makes the frame. With a ``clock`` (the lamp's), the time between two
+    calls is exactly what the lamp asked for, however slow the machine is."""
+    if clock is not None:
+        begin = clock.now
+        while (passed := clock.now - begin) < seconds:
+            clock.advance(await lamp.apply(shades(passed)))
+            await asyncio.sleep(0)
+        return
     begin = time.monotonic()
     while (passed := time.monotonic() - begin) < seconds:
         await asyncio.sleep(await lamp.apply(shades(passed)))
@@ -129,16 +136,20 @@ def test_wled_gets_the_same_colors_only_to_stay_live(lights_net: Net) -> None:
     strip = fakes.Wled((5,))
     ip = lights_net.add(strip)
 
+    clock = fakes.Clock()
+
     async def go() -> None:
         lamp = adapter(link("wled", ip, ("seg:0",)))
+        lamp.clock = clock
         await lamp.open()
-        await play(lamp, 1.8, lambda t: frame(full(RED, 0.4)))
+        await play(lamp, 1.8, lambda t: frame(full(RED, 0.4)), clock)
         await lamp.close()
+        await seen(lambda: any(d[1] == 0 for d in strip.datagrams))  # closing says goodbye
 
     run(go())
     live = [d for d in strip.datagrams if d[1]]
-    assert 2 <= len(live) <= 3  # the first, and one every 0.8 seconds
-    assert not strip.live  # closing says goodbye
+    assert len(live) == 3  # the first, and one every 0.8 seconds: at 0, 0.8 and 1.6
+    assert not strip.live
 
 
 def test_wled_with_more_leds_than_one_packet_holds(lights_net: Net) -> None:
@@ -203,8 +214,8 @@ def test_wled_notices_another_sender(lights_net: Net) -> None:
         lamp = adapter(link("wled", ip, ("seg:0",)))
         await lamp.open()
         assert isinstance(lamp, wled.Wled)
-        await play(lamp, 1.9, lambda t: frame(full(RED)))
-        assert lamp._sender == "127.0.0.1"
+        await play(lamp, 1.9, lambda t: frame(full(RED)))  # it looks after 1.5 seconds
+        await seen(lambda: lamp._sender == "127.0.0.1")
         strip.info.update(live=True, lip="192.168.7.200")
         lamp._next_check = 0.0
         assert await failure(play(lamp, 5, lambda t: frame(full(RED)))) == "in_use_elsewhere"
@@ -498,16 +509,19 @@ def test_hue_lamps_and_the_way_back(lights_net: Net, signify: fakes.Authority) -
     bridge = fakes.HueBridge(by=signify)
     ip = lights_net.add(bridge)
     before = json.loads(json.dumps(bridge.lights))
+    clock = fakes.Clock()
 
     async def go() -> None:
         zones = [(bridge.target(name),) for name in ("Ceiling", "Corner", "Bedside")]
         lamp = adapter(link("hue", ip, *zones, secret=bridge.KEY, bridge_id=BRIDGE))
+        lamp.clock = bridge.clock = clock
         await lamp.open()
         kept = json.loads(json.dumps(await lamp.snapshot()))
         await play(
             lamp,
             2.0,
             lambda t: frame(*[full(GREEN if int(t * 4) % 2 else BLUE, 0.3 + 0.2 * (int(t * 4) % 2))] * 3),
+            clock,
         )
         first = {path.split("/")[1]: body for _, path, body in reversed(bridge.puts)}
         ceiling = first[bridge.target("Ceiling")[6:]]
@@ -521,6 +535,7 @@ def test_hue_lamps_and_the_way_back(lights_net: Net, signify: fakes.Authority) -
         later = [body for _, path, body in bridge.puts if path.endswith(bridge.target("Ceiling")[6:])][1:]
         assert later
         assert all("on" not in body for body in later)  # switched on once
+        clock.advance(1.0)
         await lamp.restore(kept)
         await lamp.close()
 
@@ -537,21 +552,26 @@ def test_hue_lamps_and_the_way_back(lights_net: Net, signify: fakes.Authority) -
 def test_hue_rooms_once_a_second(lights_net: Net, signify: fakes.Authority) -> None:
     bridge = fakes.HueBridge(by=signify)
     ip = lights_net.add(bridge)
+    clock = fakes.Clock()
 
     async def go() -> None:
         lamp = adapter(link("hue", ip, (bridge.room,), secret=bridge.KEY, bridge_id=BRIDGE))
+        lamp.clock = bridge.clock = clock
         await lamp.open()
         kept = await lamp.snapshot()
         assert kept is not None
         assert len(kept["lights"]) == 2  # the lamps of the room, not its plug
         await play(
-            lamp, 2.6, lambda t: frame(full(GREEN if int(t * 3) % 2 else BLUE, 0.3 + 0.4 * (int(t * 3) % 2)))
+            lamp,
+            2.6,
+            lambda t: frame(full(GREEN if int(t * 3) % 2 else BLUE, 0.3 + 0.4 * (int(t * 3) % 2))),
+            clock,
         )
         await lamp.close()
 
     run(go())
     assert bridge.busy == 0
-    assert 2 <= len(bridge.puts) <= 3
+    assert [round(at - 1000, 6) for at, _, _ in bridge.puts] == [0.0, 1.0, 2.0]  # once a second, not more
     assert all(path.startswith("grouped_light/") for _, path, _ in bridge.puts)
 
 

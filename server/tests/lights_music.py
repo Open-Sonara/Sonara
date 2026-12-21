@@ -1,7 +1,7 @@
 """What the lights hear in tests (Phase 44): a player and an analysis that do what ``services/visualizer/lights/feed.py`` expects of
 the live hub and of the stored analysis, without either.
 
-* ``Player``: plays ``track`` at 120 beats a minute from now on. ``live`` False: it says where it is, but sends no frames (another
+* ``Player``: plays ``track`` at 120 beats a minute from now on (``clock``: by which time; a test may drive its own). ``live`` False: it says where it is, but sends no frames (another
   app, a hidden page). ``pause()``, ``go()``, ``leave()`` (nobody hears of it any more), ``come_back()``.
 * ``Analyses``: ``songs`` have one (at once, or after ``late`` answers), the others never get one.
 * ``the_music``: the fixture that puts them where ``lights/wiring.py`` would reach for the real ones, and ends every session afterwards.
@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,24 +62,34 @@ class Player:
     quiet: bool = False  # no beats, no change
     asked_for: list[tuple[uuid.UUID, uuid.UUID | None]] = field(default_factory=list)
     closed: int = 0
-    _began: float = field(default_factory=time.monotonic)
+    clock: Callable[[], float] = time.monotonic
+    _began: float | None = None
     _left: float | None = None
+
+    def __post_init__(self) -> None:
+        self._began = self.clock() if self._began is None else self._began
+
+    @property
+    def _at(self) -> float:
+        """Seconds into the song."""
+        assert self._began is not None
+        return self.clock() - self._began
 
     @property
     def absent_s(self) -> float:
-        return time.monotonic() - self._left if self._left is not None else 0.0
+        return self.clock() - self._left if self._left is not None else 0.0
 
     @property
     def playback(self) -> Playback | None:
         if self.track is None:
             return None
-        return Playback(self.track, self.playing and self._left is None, time.monotonic() - self._began)
+        return Playback(self.track, self.playing and self._left is None, self._at)
 
     @property
     def frame(self) -> Frame | None:
         if not self.live or not self.playing or self._left is not None:
             return None
-        at = time.monotonic() - self._began
+        at = self._at
         kick = 0.4 if self.quiet else math.exp(-(at % BEAT_S) * 8)
         levels = {"energy": 0.5 + 0.3 * kick, "bass": kick, "mid": 0.4, "treble": 0.3, "balance": 0.0}
         return Frame(
@@ -100,7 +110,7 @@ class Player:
         self.playing = True
 
     def leave(self) -> None:
-        self._left = time.monotonic()
+        self._left = self.clock()
 
     def come_back(self) -> None:
         self._left = None

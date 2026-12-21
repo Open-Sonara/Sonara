@@ -23,7 +23,6 @@ import base64
 import contextlib
 import hashlib
 import struct
-import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -366,7 +365,7 @@ class OpenRgb(Adapter):
             self._direct = True
         if self._writer.transport.get_write_buffer_size() > 0:
             return self.interval_s  # the last one isn't out yet: the next call has newer ones
-        now = time.monotonic()
+        now = self.clock()
         for zone in self.link.zones:
             shade = frame.zones.get(zone.id)
             if shade is None:
