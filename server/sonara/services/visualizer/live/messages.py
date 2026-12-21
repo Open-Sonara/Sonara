@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import json
-import math
 import re
 import time
 import uuid
@@ -93,9 +92,9 @@ def now_ms() -> int:
 
 def number(value: Any, low: float, high: float) -> float | None:
     """``value`` when it's a finite number in this range, else None."""
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return value if low <= value <= high else None
+    return value if low <= value <= high else None  # NaN isn't in any range
 
 
 def one_of(value: Any, known: Iterable[str], default: str) -> str:

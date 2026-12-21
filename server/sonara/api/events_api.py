@@ -181,6 +181,8 @@ async def _send(websocket: WebSocket, sub: events.Subscriber, identity: Identity
                 await websocket.close(code=UNAUTHENTICATED)
                 return
             continue
+        if events.channel_of(event["type"]) not in sub.channels:
+            continue  # it waited while the channel was taken away
         if sub.dropped:
             sub.dropped = False
             await websocket.send_json({"type": "resync", "seq": events.current_seq(identity.user_id)})
@@ -294,7 +296,7 @@ async def event_stream(
                         return  # signed out, or the key was revoked
                 if event is None:
                     yield ": heartbeat\n\n"
-                elif not about_rights:
+                elif not about_rights and events.channel_of(event["type"]) in sub.channels:
                     yield frame(event)
         finally:
             events.bus.remove(sub)
