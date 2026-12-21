@@ -21,7 +21,7 @@ import { ErrorState } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { modulesApi } from "@/lib/api/endpoints";
 import { errorMessage, isApiError } from "@/lib/api/errors";
-import type { ModuleConnection, ModuleDetail } from "@/lib/api/types";
+import type { ComponentCapability, ModuleConnection, ModuleDetail } from "@/lib/api/types";
 import {
   assetsState,
   COMPONENT_CAPABILITY_LABELS,
@@ -42,6 +42,7 @@ import {
   undecidedPermissions,
   type ConfigDraft,
 } from "@/lib/modules/modules";
+import { analysisSupport } from "@/lib/player/analysis-tap";
 import { spectrumSupport } from "@/lib/player/spectrum";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/utils/format";
@@ -97,14 +98,15 @@ function CustomComponents({ module }: { module: ModuleDetail }) {
   const assets = module.assets;
   if (components.length === 0 && (!assets || assets.declared === 0)) return null;
   const state = assetsState(module);
-  const spectrum = components.some((c) => c.capabilities.includes("audio.spectrum")) ? spectrumSupport() : null;
+  const uses = (capability: ComponentCapability) => components.some((c) => c.capabilities.includes(capability));
+  const sound = uses("audio.spectrum") ? spectrumSupport() : uses("audio.analysis") ? analysisSupport() : null;
   const source = assets?.source ?? null;
   return (
     <section className="grid gap-3" aria-labelledby="module-components" data-testid="module-components">
       <h3 id="module-components" className="text-sm font-semibold">
-        Custom components
+        {components.length > 0 ? "Custom components" : "Files"}
       </h3>
-      <p className="max-w-2xl text-sm text-muted-foreground text-pretty">{CUSTOM_CODE_EXPLANATION}</p>
+      {components.length > 0 && <p className="max-w-2xl text-sm text-muted-foreground text-pretty">{CUSTOM_CODE_EXPLANATION}</p>}
       {components.length > 0 && (
         <ul className="grid gap-1.5">
           {components.map((c) => (
@@ -148,9 +150,9 @@ function CustomComponents({ module }: { module: ModuleDetail }) {
         </p>
       )}
       {assets?.error && <Notice tone="bad">{assets.error}</Notice>}
-      {spectrum?.state === "unavailable" && (
+      {sound?.state === "unavailable" && (
         <Notice tone="warning" testId="module-spectrum-unavailable">
-          {spectrum.reason}
+          {sound.reason}
         </Notice>
       )}
       {assets && assets.declared > 0 && (

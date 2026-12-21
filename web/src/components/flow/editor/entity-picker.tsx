@@ -28,6 +28,7 @@ import { LIFECYCLE_LABELS, TARGET_KIND_LABELS } from "@/lib/watch/types";
 import { vaultPickerApi, vaultPickerKeys } from "@/lib/vault/flow";
 import { useDashboards } from "@/lib/insights/w4/use-dashboards";
 import { useReports } from "@/lib/insights/w4/use-reports";
+import { presetHint, vizPickerApi, vizPickerKeys } from "@/lib/viz-app/flow";
 
 export { ENTITY_FIELD_TYPES } from "@/lib/flow/editor/fields";
 
@@ -67,6 +68,9 @@ const PLACEHOLDERS: Record<string, string> = {
   blend: "Choose a Blend",
   insights_report: "Choose a report",
   insights_dashboard: "Choose a dashboard",
+  visualizer_preset: "Choose a preset",
+  visualizer_collection: "Choose a collection of presets",
+  visualizer_light: "Choose lights",
 };
 
 /** Lists the pickers (and node summaries) read; each loads only when `need` includes its type. */
@@ -91,6 +95,9 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
   const blends = useQuery({ queryKey: blendPickerKeys.list, queryFn: blendPickerApi.list, enabled: need.has("blend"), staleTime: 60_000, retry: false });
   const insightsReports = useReports(need.has("insights_report"));
   const insightsDashboards = useDashboards(need.has("insights_dashboard"));
+  const vizPresets = useQuery({ queryKey: vizPickerKeys.presets, queryFn: ({ signal }) => vizPickerApi.presets(signal), enabled: need.has("visualizer_preset"), staleTime: 60_000, retry: false });
+  const vizCollections = useQuery({ queryKey: vizPickerKeys.collections, queryFn: vizPickerApi.collections, enabled: need.has("visualizer_collection"), staleTime: 60_000, retry: false });
+  const vizLights = useQuery({ queryKey: vizPickerKeys.lights, queryFn: vizPickerApi.lights, enabled: need.has("visualizer_light"), staleTime: 60_000, retry: false });
   const genres = useGenres();
   const moods = useMoods();
   const versionTypes = useVersionTypes();
@@ -118,6 +125,9 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       blend: (blends.data ?? []).map((b) => ({ value: b.id, label: b.name, hint: blendPickerHint(b) })),
       insights_report: (insightsReports.data?.items ?? []).map((r) => ({ value: r.id, label: r.name, hint: r.scope === "administrative" ? "administrative" : undefined })),
       insights_dashboard: (insightsDashboards.data?.items ?? []).map((d) => ({ value: d.id, label: d.name, hint: d.administrative ? "administrative" : undefined })),
+      visualizer_preset: (vizPresets.data ?? []).map((p) => ({ value: p.ref, label: p.name, hint: presetHint(p) })),
+      visualizer_collection: (vizCollections.data?.items ?? []).map((c) => ({ value: c.id, label: c.name })),
+      visualizer_light: (vizLights.data?.items ?? []).map((l) => ({ value: l.id, label: l.name })),
       genre: flattenTree(buildGenreTree(genres.data?.items ?? [])).map((g) => ({ value: g.id, label: g.name, depth: g.depth - 1 })),
       mood: [
         ...(moods.data?.moods ?? []).map((m) => ({ value: m.id, label: m.name, group: "Moods" })),
@@ -150,13 +160,16 @@ export function useEntityLists(need: ReadonlySet<string>, catalog: FlowCatalog |
       blend: blends.isLoading,
       insights_report: insightsReports.isLoading,
       insights_dashboard: insightsDashboards.isLoading,
+      visualizer_preset: vizPresets.isLoading,
+      visualizer_collection: vizCollections.isLoading,
+      visualizer_light: vizLights.isLoading,
       genre: genres.isLoading,
       mood: moods.isLoading,
       version_type: versionTypes.isLoading,
     };
-    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error, migration_source: migrationSources.error, migration_job: migrationJobs.error, vault_policy: vaultPolicies.error, vault_destination: vaultDestinations.error, vault_recovery_point: vaultPoints.error, blend: blends.error, insights_report: insightsReports.error, insights_dashboard: insightsDashboards.error };
+    const errors: Record<string, unknown> = { role: roles.error, library_root: roots.error, notification_webhook: webhooks.error, workflow: workflows.error, subscription: subscriptions.error, storage_location: locations.error, collection: collectionsList.error, collection_profile: profiles.error, quality_profile: qualityProfiles.error, monitoring_target: targets.error, migration_source: migrationSources.error, migration_job: migrationJobs.error, vault_policy: vaultPolicies.error, vault_destination: vaultDestinations.error, vault_recovery_point: vaultPoints.error, blend: blends.error, insights_report: insightsReports.error, insights_dashboard: insightsDashboards.error, visualizer_preset: vizPresets.error, visualizer_collection: vizCollections.error, visualizer_light: vizLights.error };
     return { options, loading, errors };
-  }, [insightsReports.data, insightsReports.error, insightsReports.isLoading, insightsDashboards.data, insightsDashboards.error, insightsDashboards.isLoading, blends.data, blends.error, blends.isLoading, catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, migrationSources.data, migrationSources.error, migrationSources.isLoading, migrationJobs.data, migrationJobs.error, migrationJobs.isLoading, vaultPolicies.data, vaultPolicies.error, vaultPolicies.isLoading, vaultDestinations.data, vaultDestinations.error, vaultDestinations.isLoading, vaultPoints.data, vaultPoints.error, vaultPoints.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
+  }, [vizPresets.data, vizPresets.error, vizPresets.isLoading, vizCollections.data, vizCollections.error, vizCollections.isLoading, vizLights.data, vizLights.error, vizLights.isLoading, insightsReports.data, insightsReports.error, insightsReports.isLoading, insightsDashboards.data, insightsDashboards.error, insightsDashboards.isLoading, blends.data, blends.error, blends.isLoading, catalog, collectionsList.data, collectionsList.error, collectionsList.isLoading, profiles.data, profiles.error, profiles.isLoading, qualityProfiles.data, qualityProfiles.error, qualityProfiles.isLoading, targets.data, targets.error, targets.isLoading, migrationSources.data, migrationSources.error, migrationSources.isLoading, migrationJobs.data, migrationJobs.error, migrationJobs.isLoading, vaultPolicies.data, vaultPolicies.error, vaultPolicies.isLoading, vaultDestinations.data, vaultDestinations.error, vaultDestinations.isLoading, vaultPoints.data, vaultPoints.error, vaultPoints.isLoading, devices.data, devices.isLoading, excludeWorkflowId, genres.data, genres.isLoading, locations.data, locations.error, locations.isLoading, moods.data, moods.isLoading, playlists.data, playlists.isLoading, roles.data, roles.error, roles.isLoading, roots.data, roots.error, roots.isLoading, subscriptions.data, subscriptions.error, subscriptions.isLoading, versionTypes.data, versionTypes.isLoading, webhooks.data, webhooks.error, webhooks.isLoading, workflows.data, workflows.error, workflows.isLoading]);
 }
 
 export type EntityLists = ReturnType<typeof useEntityLists>;

@@ -1320,15 +1320,116 @@
       "playback.control",
       "track.waveform",
       "audio.spectrum",
+      "audio.analysis",
       "navigate",
       "module.actions",
       "storage"
     ],
     "listening_capabilities": [
+      "audio.analysis",
       "audio.spectrum",
       "playback.state",
       "track.waveform"
     ],
+    "capability_targets": {
+      "audio.analysis": [
+        "visualizer"
+      ]
+    },
+    "analysis": {
+      "needs": "audio.analysis",
+      "message": "analysis",
+      "max_per_second": 60,
+      "transferred": true,
+      "minimum_sonara_version": "1.16.0",
+      "sent": "while something plays and the frame can be seen, and for 0.6 seconds after a pause while the values fall to zero; while another device plays, from the song's stored analysis when there is one",
+      "fields": [
+        "seq",
+        "track_id",
+        "position_ms",
+        "playing",
+        "basis",
+        "beat_basis",
+        "reason",
+        "bands",
+        "waveform",
+        "left",
+        "right",
+        "levels",
+        "beat"
+      ],
+      "basis": [
+        "measured",
+        "estimated",
+        "stored",
+        "none"
+      ],
+      "no_analysis": "basis none, with the reason as a sentence: once, and again when that changes; every other field is null",
+      "arrays": {
+        "bands": {
+          "type": "Float32Array",
+          "length": 32,
+          "range": [
+            0,
+            1
+          ],
+          "scale": "log, 30 Hz to 16 kHz"
+        },
+        "waveform": {
+          "type": "Float32Array",
+          "length": 512,
+          "range": [
+            -1,
+            1
+          ]
+        },
+        "left": {
+          "type": "Float32Array",
+          "length": 512,
+          "range": [
+            -1,
+            1
+          ]
+        },
+        "right": {
+          "type": "Float32Array",
+          "length": 512,
+          "range": [
+            -1,
+            1
+          ]
+        }
+      },
+      "null_when_unknown": [
+        "waveform",
+        "left",
+        "right",
+        "levels.loudness",
+        "levels.balance",
+        "levels.width",
+        "beat.bpm"
+      ],
+      "levels": [
+        "bass",
+        "mid",
+        "treble",
+        "energy",
+        "rms",
+        "peak",
+        "flux",
+        "centroid",
+        "loudness",
+        "balance",
+        "width"
+      ],
+      "beat": [
+        "count",
+        "onsets",
+        "bpm",
+        "confidence",
+        "phase"
+      ]
+    },
     "bridge_protocol": 1,
     "asset_types": [
       ".css",
@@ -3234,7 +3335,7 @@
     "kinds": {
       "presets": {
         "files": "JSON files of the manifest's assets, one preset document each, pictures inside",
-        "max_files": 50,
+        "max_files": 30,
         "static_modules": true,
         "checked": "when the module is turned on or updated; one that doesn't fit is left out and said so"
       },
@@ -3248,8 +3349,14 @@
         ],
         "response": [
           "document",
-          "notes"
+          "notes",
+          "error"
         ],
+        "version": 1,
+        "notes": "what the file has that a preset can't have, a sentence each",
+        "max_notes": 30,
+        "max_note_characters": 300,
+        "error": "instead of a document: why this file can't be read, a sentence for the person",
         "suffix_pattern": "^\\.[a-z0-9]{1,12}$",
         "max_suffixes": 8,
         "max_text_bytes": 524288,

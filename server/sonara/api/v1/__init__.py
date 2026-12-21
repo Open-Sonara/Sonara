@@ -113,6 +113,8 @@ from sonara.api.v1 import (
     visualizer_images,
     visualizer_lights,
     visualizer_live,
+    visualizer_modules,
+    visualizer_neighbors,
     visualizer_presets,
     visualizer_rules,
     visualizer_timelines,
@@ -268,6 +270,8 @@ for module in (
     visualizer_analysis,
     visualizer_live,
     visualizer_lights,
+    visualizer_modules,
+    visualizer_neighbors,
     visualizer,
 ):
     router.include_router(module.router)

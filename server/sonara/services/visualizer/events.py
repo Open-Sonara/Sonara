@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from sonara.services import events as realtime
 from sonara.services import hooks
-from sonara.services.visualizer import registry
+from sonara.services.visualizer import commands, registry
 
 MAX_LIST = 50
 _CODE = re.compile(r"^[A-Za-z0-9_:.-]{1,64}$")
@@ -50,11 +50,14 @@ def publish(db: Session, user_id: uuid.UUID, event_type: str, payload: dict[str,
 
 def emit(db: Session, user_id: uuid.UUID, event_type: str, payload: dict[str, Any]) -> int:
     """A hook event about one person: their workflows and webhooks, and modules when they share their activity. Only the
-    keys the event is described with. Returns how many deliveries were queued."""
+    keys the event is described with. What a workflow's command caused on the device counts as that workflow's doing
+    (``commands.cause``), so workflows don't start each other or themselves over it unless they allow it. Returns how many
+    deliveries were queued."""
     event = registry.EVENTS.get(event_type)
     if event is None:
         raise ValueError(f"unknown Visualizer event {event_type}")
     unknown = set(payload) - set(event.payload)
     if unknown:
         raise ValueError(f"{event_type} has no {sorted(unknown)[0]!r}")
-    return hooks.emit(db, event_type, clean(payload), user_id=user_id)
+    with commands.cause(user_id, event_type, payload):
+        return hooks.emit(db, event_type, clean(payload), user_id=user_id)

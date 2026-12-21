@@ -709,7 +709,8 @@ def test_field_catalogue_on_fixture_data(lib: dict[str, Any], client: TestClient
     ])  # fmt: skip
     audio_id = db.get(Track, drive).primary_audio_file_id  # type: ignore[union-attr]
     db.add(AudioFeatures(audio_file_id=audio_id, analyzer_version=2, status="ok", file_size=1, file_mtime=now,
-                         bpm=121.04, musical_key="A", mode="minor", camelot="8A"))  # fmt: skip
+                         bpm=121.04, musical_key="A", mode="minor", camelot="8A", energy=0.8124,
+                         danceability=0.5, loudness_lufs=-7.44))  # fmt: skip
     db.commit()
 
     ctx = _context(db, owner, {"track_id": lib["drive"]})
@@ -718,6 +719,7 @@ def test_field_catalogue_on_fixture_data(lib: dict[str, Any], client: TestClient
         "track.genre": ["Synthwave"], "track.genre_family": ["Synthwave", "Electronic"],
         "track.subgenre": ["Synthwave"], "track.release_year": 2020, "track.codec": "flac", "track.sample_rate": 96000,
         "track.bit_depth": 24, "track.audio_quality": "hires_lossless", "track.exists_locally": True,
+        "track.energy": 0.812, "track.danceability": 0.5, "track.loudness": -7.4,
         "track.bpm": 121.0, "track.key": "A minor", "track.version_types": [], "track.is_version": False,
         "track.original_exists": None, "track.has_music_video": False, "track.has_duplicates": False,
         "track.album_complete": None, "track.playlist_ids": [playlist["id"]], "track.library_root_id": lib["root"],

@@ -9,6 +9,7 @@ import { modulesApi, tracksApi } from "@/lib/api/endpoints";
 import { isApiError } from "@/lib/api/errors";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { artworkUrl } from "@/lib/library/track-mapping";
+import { startAnalysisFeed, type AnalysisFeed } from "@/lib/modules/analysis-feed";
 import {
   bridgeMessage,
   BridgeError,
@@ -56,9 +57,9 @@ const componentStore = {
   },
 };
 
-/** Posts to the frame's own window only, with targetOrigin "*" (its origin is opaque). */
-function postTo(frame: HTMLIFrameElement | null, message: Record<string, unknown>): void {
-  frame?.contentWindow?.postMessage({ sonara: 1, ...message }, "*");
+/** Posts to the frame's own window only, with targetOrigin "*" (its origin is opaque). `transfer`: handed over, not copied. */
+function postTo(frame: HTMLIFrameElement | null, message: Record<string, unknown>, transfer: Transferable[] = []): void {
+  frame?.contentWindow?.postMessage({ sonara: 1, ...message }, "*", transfer);
 }
 
 function prefersReducedMotion(): boolean {
@@ -132,6 +133,7 @@ export function ComponentFrame({
   const wantsPlayback = caps.includes("playback.state");
   const wantsWaveform = caps.includes("track.waveform");
   const wantsSpectrum = caps.includes("audio.spectrum");
+  const wantsAnalysis = caps.includes("audio.analysis");
 
   const reducedMotion = prefersReducedMotion() || look.components.effects.motion !== "full";
   const theme = useMemo(
@@ -328,7 +330,7 @@ export function ComponentFrame({
     postTo(frame.current, { type: "pointer", position_ms: pointerMs === null ? null : Math.round(pointerMs) });
   }, [ready, pointerMs, component.target]);
 
-  // visibility (spectrum only while the frame can be seen)
+  // visibility (spectrum and analysis only while the frame can be seen)
   useEffect(() => {
     const el = frame.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
@@ -352,6 +354,21 @@ export function ComponentFrame({
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
   }, [ready, wantsSpectrum, snapshot.playing, visible, remote]);
+
+  // analysis (Phase 44): from the page's one analysis, up to 60 a second while the frame can be seen and something plays
+  const feed = useRef<AnalysisFeed | null>(null);
+  useEffect(() => {
+    if (!ready || !wantsAnalysis || !visible) return;
+    const started = startAnalysisFeed((message, transfer) => postTo(frame.current, message, transfer));
+    feed.current = started;
+    return () => {
+      feed.current = null;
+      started.stop();
+    };
+  }, [ready, wantsAnalysis, visible]);
+  useEffect(() => {
+    if (snapshot.playing) feed.current?.wake();
+  }, [snapshot.playing, trackId]);
 
   return (
     <iframe

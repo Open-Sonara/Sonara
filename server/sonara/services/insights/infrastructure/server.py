@@ -1,6 +1,6 @@
 """The dataset ``server``: what this server does (spec §58.26, §58.45), from its own daily counters (:mod:`sonara.services.metrics`):
 streams at the same time, conversions, stream requests, what players reported about starting and interruptions, background tasks
-and the queues they wait in.
+and the queues they wait in, and the pictures of the Visualizer that failed.
 
 Nothing in it is about a person, a title or a file. Each number has groupings of its own (a codec says nothing about a background
 task), so :meth:`Server.check` refuses the others with the ones that fit."""
@@ -32,7 +32,7 @@ from sonara.services.insights.infrastructure.traffic import DELIVERIES, MEDIA, N
 from sonara.services.insights.query.context import Context
 from sonara.services.insights.query.datasets import Dimension, Label, Metric, Plan, register
 
-__all__ = ["CLIENTS", "ERRORS", "FAMILIES", "Server"]
+__all__ = ["CLIENTS", "DRAWINGS", "ERRORS", "FAMILIES", "Server"]
 
 CLIENTS = (("web", "Website"), ("desktop", "Sonara Desktop"), ("subsonic", "External app"), ("module", "Module"),
            ("other", "Other"), ("unknown", "Not known"))  # fmt: skip
@@ -62,6 +62,8 @@ CODECS = (
 CONVERSIONS = (("cache", "Kept in the cache"), ("live", "While it is sent"), ("variant", "Stored variant"),
                ("other", "Other"), ("unknown", "Not known"))  # fmt: skip
 SCOPES = (("all", "All streams"), ("remote", "Remote streams"))
+DRAWINGS = (("webgl2", "WebGL"), ("canvas2d", "Canvas"), ("lite", "Simple picture"), ("other", "Other"),
+            ("unknown", "Not known"))  # fmt: skip
 
 # what each of the counters calls the groupings used here
 FAMILIES: dict[str, dict[str, str]] = {
@@ -73,6 +75,7 @@ FAMILIES: dict[str, dict[str, str]] = {
     "playback_start": {"client": "client", "delivery": "delivery", "network": "network"},
     "playback_stall": {"client": "client", "delivery": "delivery", "network": "network"},
     "playback_error": {"client": "client", "delivery": "delivery", "error": "code"},
+    "visualizer": {"client": "client", "drawing": "backend"},
 }
 Rows = list[dict[str, Any]]
 
@@ -101,8 +104,10 @@ _READ: dict[str, tuple[tuple[str, ...], Callable[[dict[str, Any]], dict[str, flo
     "playback_start": ((), _plain("start")),
     "playback_stall": ((), _plain("stall")),
     "playback_error": ((), _plain("error")),
+    "visualizer": (("event",), _split("visualizer", "event", *counted.VISUALIZER_EVENTS)),
 }
 _TRANSCODE_BAD = ("transcode_failed", "transcode_timeout", "transcode_busy")
+_VISUALIZER_BAD = ("visualizer_error", "visualizer_stopped", "visualizer_context_lost")
 # metric: the counters it needs, and how it follows from them
 _METRICS: dict[str, tuple[tuple[str, ...], Measure]] = {
     "streams_average": (("streams",), ratio("streams_ms", "streams", digits=2)),
@@ -129,19 +134,29 @@ _METRICS: dict[str, tuple[tuple[str, ...], Measure]] = {
     "stalls_per_100": (("playback_stall", "playback_start"), lambda s: _per_100(s, "stall")),
     "errors": (("playback_error",), total("error")),
     "errors_per_100": (("playback_error", "playback_start"), lambda s: _per_100(s, "error")),
+    "visualizer_starts": (("visualizer",), total("visualizer_started")),
+    "visualizer_errors": (("visualizer",), total("visualizer_error")),
+    "visualizer_stops": (("visualizer",), total("visualizer_stopped")),
+    "visualizer_lost": (("visualizer",), total("visualizer_context_lost")),
+    "visualizer_fallbacks": (("visualizer",), total("visualizer_fallback")),
+    "visualizer_problems_per_100": (
+        ("visualizer",),
+        lambda s: _per_100(s, *_VISUALIZER_BAD, of="visualizer_started"),
+    ),
 }
 
 
-def _per_100(sums: Any, name: str) -> float | None:
-    starts = sums.get("start") or 0
-    return round(100 * sums.get(name, 0) / starts, 1) if starts else None
+def _per_100(sums: Any, *names: str, of: str = "start") -> float | None:
+    starts = sums.get(of) or 0
+    return round(100 * sum(sums.get(n, 0) for n in names) / starts, 1) if starts else None
 
 
 class Server(Cells):
     key = "server"
     label = "Server"
     description = (
-        "What this server does: streams at the same time, conversions, playback problems, background tasks and queues. "
+        "What this server does: streams at the same time, conversions, playback problems, background tasks, queues and the "
+        "Visualizer's failures. "
         f"{UTC_DAYS}"
     )
     permission = "system.view"
@@ -181,6 +196,16 @@ class Server(Cells):
                description="As players reported them."),
         Metric("errors", "Playback errors", description="Plays that failed, as players reported them."),
         Metric("errors_per_100", "Errors per 100 starts", "ratio", additive=False, description="As players reported them."),
+        Metric("visualizer_starts", "Visualizers opened", description="How often a Visualizer was opened and drew a picture."),
+        Metric("visualizer_errors", "Pictures that couldn't be drawn",
+               description="Presets of the Visualizer that failed, as players reported them."),
+        Metric("visualizer_stops", "Pictures that were too slow",
+               description="Presets that were stopped because a device couldn't keep up with them."),
+        Metric("visualizer_lost", "Graphics lost", description="How often a device's graphics driver took the picture away."),
+        Metric("visualizer_fallbacks", "Drawn a simpler way",
+               description="How often a device changed to a simpler way of drawing by itself."),
+        Metric("visualizer_problems_per_100", "Picture problems per 100 starts", "ratio", additive=False,
+               description="Pictures that failed, were too slow or got lost, for every 100 times a Visualizer was opened."),
     )  # fmt: skip
     dimensions = (
         *DAY_WEEK_MONTH,
@@ -195,6 +220,7 @@ class Server(Cells):
         Dimension("delivery", "Way", "choice", values=WAYS),
         Dimension("network", "Network", "choice", values=NETWORK),
         Dimension("error", "What went wrong", "choice", values=ERRORS),
+        Dimension("drawing", "Drawn with", "choice", values=DRAWINGS),
     )  # fmt: skip
     measures = {key: measure for key, (_, measure) in _METRICS.items()}
     peaks = frozenset({"streams_top", "queue_top"})

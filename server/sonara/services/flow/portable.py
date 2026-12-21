@@ -62,10 +62,14 @@ STORED_FIELDS = frozenset({"notification_webhook", "device", "playlist", "playli
                            "library_root", "workflow", "subscription", "storage_location", "collection",
                            "collection_profile", "quality_profile", "release_group", "monitoring_target",
                            "migration_source", "migration_job", "vault_policy", "vault_destination",
-                           "vault_recovery_point", "blend", "insights_report", "insights_dashboard"})  # fmt: skip
+                           "vault_recovery_point", "blend", "insights_report", "insights_dashboard",
+                           "visualizer_collection", "visualizer_light"})  # fmt: skip
 # settings that hold such an id whatever their field type: whom a system workflow's action acts for, a subscription
 STORED_KEYS = frozenset({"as_user", "subscription_id"})
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+# also a visualizer preset of this server ("preset:<id>"); those that come with Sonara ("builtin:…") leave with the file
+_UUID = re.compile(
+    r"^(?:preset:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 # in destructive nodes, true booleans named like this are turned off on import ("confirm_permanent", "delete_files")
 FORCE_OFF = re.compile(r"(^confirm|permanent|delete|purge|erase|wipe)", re.IGNORECASE)
 # turned off on import in any node: overriding metadata locks, and the destructive actions' confirmation

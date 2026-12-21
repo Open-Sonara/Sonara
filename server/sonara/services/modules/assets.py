@@ -1,4 +1,5 @@
-"""Files of modules' custom components (Phase 26, ``ui:custom_code``).
+"""Files of modules: what custom components are made of (Phase 26, ``ui:custom_code``), and presets for the Visualizer
+(Phase 44, ``visualizer:extend``; they are read once, by ``services/visualizer/extensions.py``, and never served).
 
 A module that shows its own interface code lists every file in its manifest (``assets.files``: path and SHA-256).
 When the module is enabled with ``ui:custom_code`` granted (and again after an update, a reload or a new grant),
@@ -48,9 +49,18 @@ class AssetError(Exception):
     pass
 
 
-def wanted(db: Session, module: Module) -> bool:
-    """Whether the module's component files should be here: it declares files and ui:custom_code is granted."""
-    return bool((module.manifest or {}).get("assets")) and "ui:custom_code" in granted(db, module.id)
+def wanted(db: Session, module: Module) -> dict[str, str]:
+    """The files that should be here, path → SHA-256: all of them with ui:custom_code, only the presets of
+    ``visualizer_extensions`` with visualizer:extend alone. Nothing for a module that declares no files."""
+    manifest = module.manifest or {}
+    files = {f["path"]: f["sha256"] for f in (manifest.get("assets") or {}).get("files") or []}
+    allowed = granted(db, module.id) if files else frozenset()
+    if "ui:custom_code" in allowed:
+        return files
+    if mf.VISUALIZER_PERMISSION not in allowed:
+        return {}
+    presets = {p for e in manifest.get("visualizer_extensions") or [] for p in e.get("files") or []}
+    return {path: digest for path, digest in files.items() if path in presets}
 
 
 def _type(path: str) -> str:
@@ -76,7 +86,8 @@ def _download(db: Session, module: Module, base_url: str | None, path: str) -> b
 
 def sync(db: Session, module: Module, *, force: bool = False) -> str | None:
     """Download and store the files when they should be here (removing them otherwise). Returns a warning."""
-    if not wanted(db, module):
+    expected = wanted(db, module)
+    if not expected:
         db.execute(delete(ModuleAsset).where(ModuleAsset.module_id == module.id))
         module.assets_version, module.assets_error = None, None
         db.flush()
@@ -85,7 +96,6 @@ def sync(db: Session, module: Module, *, force: bool = False) -> str | None:
     stored = {
         a.path: a.sha256 for a in db.scalars(select(ModuleAsset).where(ModuleAsset.module_id == module.id))
     }
-    expected = {f["path"]: f["sha256"] for f in spec["files"]}
     if not force and stored == expected and module.assets_version == module.version:
         return None
     files: list[ModuleAsset] = []
@@ -104,19 +114,21 @@ def sync(db: Session, module: Module, *, force: bool = False) -> str | None:
                                      size=len(data), data=data))  # fmt: skip
     except AssetError as exc:
         module.assets_error = str(exc)[:1000]
-        client.record(db, module, "lifecycle", "error", f"component files: {exc}")
+        client.record(db, module, "lifecycle", "error", f"files: {exc}")
         db.flush()
-        return f"Its component files couldn't be downloaded ({exc}); its custom components stay off until a reload."
+        return f"Its files couldn't be downloaded ({exc}); its custom components stay off and its presets stay as they were until a reload."
     db.execute(delete(ModuleAsset).where(ModuleAsset.module_id == module.id))
     db.add_all(files)
     module.assets_version, module.assets_error = module.version, None
-    client.record(db, module, "lifecycle", "ok", f"component files: {len(files)} files, {total} bytes")
+    client.record(db, module, "lifecycle", "ok", f"files: {len(files)}, {total} bytes")
     db.flush()
     return None
 
 
 def ready(db: Session, module: Module) -> bool:
-    return wanted(db, module) and module.assets_version == module.version and not module.assets_error
+    """Whether its custom components can be shown."""
+    here = module.assets_version == module.version and not module.assets_error
+    return here and "ui:custom_code" in granted(db, module.id) and bool(wanted(db, module))
 
 
 # --- addresses ---------------------------------------------------------------------------------------------------
@@ -149,9 +161,9 @@ def serve(db: Session, module_id: str, value: str, path: str) -> tuple[bytes, st
 
 
 def status(db: Session, module: Module) -> dict[str, Any]:
-    """For administrators: whether the component files are here."""
-    spec = (module.manifest or {}).get("assets")
+    """For administrators: whether the files are here. ``allowed``: a permission that needs them was granted."""
+    spec, needed = (module.manifest or {}).get("assets"), wanted(db, module)
     count = len(db.scalars(select(ModuleAsset.path).where(ModuleAsset.module_id == module.id)).all())
-    return {"declared": len(spec["files"]) if spec else 0, "stored": count, "version": module.assets_version,
+    return {"declared": len(needed) or (len(spec["files"]) if spec else 0), "stored": count, "version": module.assets_version,
             "error": module.assets_error, "source": (spec or {}).get("base_url") or ("module" if spec else None),
-            "allowed": "ui:custom_code" in granted(db, module.id)}  # fmt: skip
+            "allowed": bool(needed)}  # fmt: skip

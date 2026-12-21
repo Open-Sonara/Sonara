@@ -33,6 +33,9 @@ export const ENTITY_FIELD_TYPES: ReadonlySet<FlowFieldType> = new Set([
   "blend",
   "insights_report",
   "insights_dashboard",
+  "visualizer_preset",
+  "visualizer_collection",
+  "visualizer_light",
 ]);
 
 /** Comparisons whose value is one item, so a picker fits (`is`, `is not`, a list that `contains` it). */

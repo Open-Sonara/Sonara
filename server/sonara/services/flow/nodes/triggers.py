@@ -58,7 +58,9 @@ ENTITY_PRODUCES: dict[str, tuple[tuple[str, str, str], ...]] = {
               ("activities", "list", "activities"), ("languages", "list", "languages"), ("tags", "list", "tags"),
               ("version_types", "list", "recording versions"), ("duration", "duration", "duration"),
               ("year", "number", "year"), ("explicit", "boolean", "explicit"), ("bpm", "number", "BPM"),
-              ("key", "text", "musical key"), ("camelot", "text", "Camelot key"), ("codec", "text", "codec"),
+              ("key", "text", "musical key"), ("camelot", "text", "Camelot key"), ("energy", "number", "energy (0 to 1)"),
+              ("danceability", "number", "danceability (0 to 1)"), ("loudness", "number", "loudness (LUFS)"),
+              ("codec", "text", "codec"),
               ("bitrate", "number", "bitrate (kbps)"), ("sample_rate", "number", "sample rate (Hz)"),
               ("bit_depth", "number", "bit depth"), ("file_size", "bytes", "file size"),
               ("audio_quality", "text", "audio quality"), ("exists_locally", "boolean", "exists locally"),
@@ -218,9 +220,10 @@ def describe_event(
 
 T, N, B, D, L, BY = "text", "number", "boolean", "date", "list", "bytes"
 # What every playback.started/completed/skipped says (client, source and continues only when known, Phase 43): the
-# client's kind (web, desktop, subsonic), what started the track (mix, radio, autoplay…) and the play it goes on with
+# client's kind (web, desktop, subsonic), what started the track (mix, radio, autoplay…), the play it goes on with, and
+# the person's device when the player says which one it is (Phase 44: device_type is browser, desktop, mobile, tv …)
 PLAY = {"track_id": T, "event_id": T, "started_at": D, "duration_ms": N, "played_ms": N, "client": T, "source": T,
-        "continues": T, "network": T}  # fmt: skip
+        "continues": T, "network": T, "device_id": T, "device_type": T}  # fmt: skip
 LIBRARY, ACQUISITION, PLAYBACK, USER, SYSTEM = "Library", "Acquisition", "Playback", "User", "System"
 COLLECTIONS = "Collections"  # Phase 35
 QUALITY = "Quality"  # Phase 36
