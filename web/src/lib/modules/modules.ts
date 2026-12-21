@@ -155,22 +155,23 @@ export const COMPONENT_CAPABILITY_LABELS: Record<string, string> = {
   "playback.state": "what’s playing",
   "track.waveform": "the playing track’s waveform",
   "audio.spectrum": "frequency bands of the music",
+  "audio.analysis": "levels, frequency bands, waveform and beats of the music (never the sound itself)",
   "playback.control": "play, pause, skip and seek",
   navigate: "open Sonara pages",
   "module.actions": "run its actions",
   storage: "keep small values per person",
 };
 
-/** Whether a module's component files are here, for administrators; null when it declares none. */
+/** Whether a module's files (custom components, presets for the Visualizer) are here, for administrators; null when it declares none. */
 export function assetsState(module: { status: string; assets?: ModuleAssets }): { text: string; tone: Tone } | null {
   const a = module.assets;
   if (!a || a.declared === 0) return null;
   const files = `${a.declared} file${a.declared === 1 ? "" : "s"}`;
-  if (!a.allowed) return { text: `Not downloaded: ui:custom_code isn’t granted, so its components stay off.`, tone: "neutral" };
-  if (a.error) return { text: "The files couldn’t be downloaded; its components stay off until a reload works.", tone: "bad" };
+  if (!a.allowed) return { text: "Not downloaded: the permission for them (ui:custom_code, or visualizer:extend for presets) isn’t granted.", tone: "neutral" };
+  if (a.error) return { text: "The files couldn’t be downloaded; its components stay off, and its presets as they were, until a reload works.", tone: "bad" };
   if (a.stored >= a.declared) return { text: `All ${files} are here and checked.`, tone: "good" };
   if (module.status !== "enabled") return { text: `The ${files} are downloaded and checked when the module is enabled.`, tone: "neutral" };
-  return { text: `${a.stored} of ${files} are here; its components stay off until all of them are.`, tone: "warning" };
+  return { text: `${a.stored} of ${files} are here; its components stay off, and its presets as they were, until all of them are.`, tone: "warning" };
 }
 
 // --- permissions ----------------------------------------------------------------------------------------------------

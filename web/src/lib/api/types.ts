@@ -4186,6 +4186,8 @@ export type ComponentCapability =
   | "playback.control"
   | "track.waveform"
   | "audio.spectrum"
+  /** Phase 44: levels, bands, waveform and beats, for components of target `visualizer`. */
+  | "audio.analysis"
   | "navigate"
   | "module.actions"
   | "storage";
@@ -4233,7 +4235,7 @@ export interface ModuleAssets {
   error: string | null;
   /** The `base_url` they come from, "module" (from the module itself) or null (no files declared). */
   source: string | null;
-  /** Whether `ui:custom_code` is granted. */
+  /** Whether a permission that needs them is granted: `ui:custom_code`, or `visualizer:extend` for presets. */
   allowed: boolean;
 }
 
