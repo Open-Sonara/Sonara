@@ -4,7 +4,7 @@ import type { GlScope } from "./scope";
 import type { SharedTextures } from "./shared";
 import type { GlTexture } from "./targets";
 
-const VEC4S = 16;
+const VEC4S = 17;
 
 export class SceneUniforms {
   readonly palette: GlTexture;
@@ -13,6 +13,7 @@ export class SceneUniforms {
   private readonly rgba = new Float32Array(4);
   private at = 0;
   private paletteVersion = -1;
+  private frame = 0;
 
   constructor(
     private readonly scope: GlScope,
@@ -47,6 +48,8 @@ export class SceneUniforms {
     this.put(pointer.x, pointer.y, pointer.pressed ? 1 : 0, pointer.active ? 1 : 0);
     this.put(ctx.motion, ctx.quality.shaderSteps, intensity, ctx.size.ratio);
     this.put(palette.count, palette.turn, shared.artworkAspect, shared.hasArtwork ? 1 : 0);
+    this.frame = (this.frame + 1) % 4096;
+    this.put(this.frame, 0, 0, 0);
     for (let i = 0; i < 6; i += 1) {
       palette.ring((i % palette.count) / palette.count, color);
       this.put(color[0], color[1], color[2], 1);

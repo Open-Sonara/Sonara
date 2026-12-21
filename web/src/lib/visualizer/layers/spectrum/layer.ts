@@ -10,10 +10,11 @@ class Bars implements LayerInstance {
   dirty = true;
   private levels = new Float32Array(0);
   private goal = new Float32Array(0);
+  /** Levels per second each bar falls with now. */
+  private speed = new Float32Array(0);
   private map: BandMap | null = null;
   private range: unknown = null;
   private still = 0;
-  private readonly rgba = new Float32Array(4);
 
   constructor(private readonly env: LayerEnv<P>) {}
 
@@ -22,6 +23,7 @@ class Bars implements LayerInstance {
     if (this.levels.length !== count) {
       this.levels = new Float32Array(count);
       this.goal = new Float32Array(count);
+      this.speed = new Float32Array(count);
       this.map = null;
     }
     if (!this.map || this.range !== range || this.map.bins !== frame.bins || this.map.sampleRate !== frame.sampleRate) {
@@ -35,12 +37,16 @@ class Bars implements LayerInstance {
   update(ctx: UpdateContext): void {
     const { params } = this.env;
     this.measure(ctx.frame, params.num("bars"));
-    const { levels, goal } = this;
-    // Up at once, down evenly: the eye wants to see hits, and to read where they were.
-    const fall = ctx.dt / params.num("fall");
+    const { levels, goal, speed } = this;
+    // Up at once, down like a thing that drops: hits stand out, and quick ones (hats) don't make the bars flicker.
+    const seconds = params.num("fall");
+    const gravity = 2 / (seconds * seconds);
     let moved = 0;
     for (let i = 0; i < levels.length; i += 1) {
-      const next = Math.max(goal[i], levels[i] - fall, 0);
+      speed[i] += gravity * ctx.dt;
+      const fallen = levels[i] - speed[i] * ctx.dt;
+      if (fallen <= goal[i]) speed[i] = 0;
+      const next = Math.max(goal[i], fallen, 0);
       moved = Math.max(moved, Math.abs(next - levels[i]));
       levels[i] = next;
     }
@@ -51,7 +57,7 @@ class Bars implements LayerInstance {
 
   draw2d(ctx: CanvasRenderingContext2D, { width, height }: Size): void {
     const { params } = this.env;
-    const { levels, rgba } = this;
+    const { levels } = this;
     const n = levels.length;
     const step = width / n;
     const bar = Math.max(1, step * (1 - params.num("gap")));
@@ -62,8 +68,7 @@ class Bars implements LayerInstance {
     const table = params.gradient("colors");
     const line = Math.max(1, height / 300);
     for (let i = 0; i < n; i += 1) {
-      const c = table.at(byLevel ? levels[i] : n > 1 ? i / (n - 1) : 0, rgba);
-      ctx.fillStyle = `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${c[3].toFixed(3)})`;
+      ctx.fillStyle = table.css(byLevel ? levels[i] : n > 1 ? i / (n - 1) : 0);
       const h = Math.max(line, levels[i] * full);
       const x = i * step + (step - bar) / 2;
       const y = centered ? (height - h) / 2 : height - h;

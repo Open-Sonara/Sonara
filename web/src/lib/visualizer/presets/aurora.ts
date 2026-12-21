@@ -6,7 +6,7 @@ export default definePreset({
   category: "ambient",
   tags: ["calm", "landscape", "night"],
   palette: { colors: ["#35f0a0", "#2bb8d6", "#7b5cf5", "#e0529c"], background: "#060a1a", text: "#eaf6ff" },
-  layers: [{ id: "sky", type: "aurora", params: { brightness: 0.6, height: 0.5, folds: 0.5, rays: 0.5, density: 0.5, colors: [{ at: 0, color: "palette:0" }, { at: 0.35, color: "palette:1" }, { at: 0.75, color: "palette:2" }, { at: 1, color: "palette:3" }] } }],
+  layers: [{ id: "sky", type: "aurora", params: { brightness: 0.6, height: 0.5, folds: 0.5, rays: 0.5, density: 0.5, colors: [{ at: 0, color: "palette:0" }, { at: 0.3, color: "palette:0" }, { at: 0.5, color: "palette:1" }, { at: 0.78, color: "palette:2" }, { at: 1, color: "palette:3" }] } }],
   mappings: [
     move("bass", "layers.sky.params.height", 0.28, 0.85, { attack: 160, release: 900 }),
     move("energy", "layers.sky.params.brightness", 0.42, 0.88, { attack: 220, release: 1200 }),
@@ -20,9 +20,4 @@ export default definePreset({
     { label: "Horizon", targets: [{ path: "layers.sky.params.horizon", min: 0.05, max: 0.55 }] },
     { label: "Water in front", targets: [{ path: "layers.sky.params.water" }] },
   ],
-  fallback: {
-    palette: { colors: ["#35f0a0", "#2bb8d6", "#7b5cf5", "#e0529c"], background: "#060a1a", text: "#eaf6ff" },
-    layers: [{ id: "sky", type: "gradient", params: { brightness: 0.7, spread: 0.4, speed: 0.6, colors: [{ at: 0, color: "palette:bg" }, { at: 0.4, color: "palette:0" }, { at: 0.75, color: "palette:1" }, { at: 1, color: "palette:2" }] } }],
-    mappings: [move("energy", "layers.sky.params.brightness", 0.4, 0.8, { attack: 220, release: 1200 }), move("bass", "layers.sky.params.scale", 0.9, 1.2, { attack: 160, release: 900 })],
-  },
 });

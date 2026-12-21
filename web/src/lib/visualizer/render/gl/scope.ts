@@ -63,15 +63,16 @@ export class GlScope {
   /** Frees one thing before the rest. */
   free(thing: object | null | undefined): void {
     if (!thing) return;
-    this.cleanups.get(thing)?.();
+    const cleanup = this.cleanups.get(thing);
     this.cleanups.delete(thing);
+    cleanup?.();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const free of [...this.cleanups.values()].reverse()) free();
-    this.cleanups.clear();
+    // One by one through `free`: a target takes its texture with it.
+    for (const thing of [...this.cleanups.keys()].reverse()) this.free(thing);
   }
 
   // Programs ---------------------------------------------------------------------------------------------------------
@@ -245,6 +246,19 @@ export class GlScope {
         [a, b] = [b, a];
       },
     };
+  }
+
+  /** Another size for both, with what they hold scaled to it: a simulation or an average over time goes on. */
+  rescale(pair: PingPong, width: number, height: number): void {
+    const { read, write } = pair;
+    if (read.width === width && read.height === height) return;
+    const { gl } = this;
+    this.resize(write, width, height);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, write.framebuffer);
+    gl.blitFramebuffer(0, 0, read.width, read.height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    pair.swap();
+    this.resize(read, width, height);
   }
 
   bind(target: RenderTarget): void {

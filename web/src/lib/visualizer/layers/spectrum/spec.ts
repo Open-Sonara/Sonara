@@ -10,7 +10,7 @@ export const PARAMS = [
   gradient("colors", "Colors", ["palette:0", "palette:1", "palette:2"]),
   choice("color_by", "Colors run", "bar", { bar: "From left to right", level: "With the level" }),
   band("range", "Frequencies", 30, 16_000, { advanced: true }),
-  number("fall", "Falls back in", 0.35, 0.02, 2, { unit: "s", advanced: true, animatable: false }),
+  number("fall", "Falls back in", 0.8, 0.05, 3, { unit: "s", advanced: true, animatable: false }),
 ] as const;
 
 export const spectrum: LayerEntry = {

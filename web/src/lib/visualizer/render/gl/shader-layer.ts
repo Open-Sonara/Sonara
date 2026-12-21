@@ -20,7 +20,10 @@ export interface ShaderPass {
   fragment: string;
   /** Of the layer's size: a number, or worked out from the quality. */
   scale?: number | ((quality: QualitySettings) => number);
-  /** The pass can read its own last frame under its own name (feedback, simulations). */
+  /**
+   * The pass can read its own last frame under its own name (trails, simulations, averages over time). The first time
+   * it is empty: an alpha of 0 says so.
+   */
   feedback?: boolean;
 }
 
@@ -197,8 +200,7 @@ class ShaderInstance implements LayerInstance {
       const height = Math.max(1, Math.round(target.height * scale));
       if (p.pass.feedback) {
         p.buffers ??= scope.pingPong({ width, height, format: "rgba16f" });
-        scope.resize(p.buffers.read, width, height);
-        scope.resize(p.buffers.write, width, height);
+        scope.rescale(p.buffers, width, height);
       } else {
         p.target ??= scope.target({ width, height, format: "rgba16f" });
         scope.resize(p.target, width, height);

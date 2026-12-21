@@ -305,6 +305,11 @@ export class PaletteState {
     if (changed) this.version += 1;
   }
 
+  /** Still on its way to new colors. */
+  get gliding(): boolean {
+    return this.way < 1;
+  }
+
   private mixGround(): void {
     const t = smooth(this.way);
     for (let i = 0; i < 4; i += 1) {
@@ -388,6 +393,8 @@ export class GradientTable {
   version = 0;
   private stops: GradientStop[] | null = null;
   private paletteVersion = -1;
+  private readonly texts: string[] = [];
+  private textsVersion = -1;
 
   refresh(stops: GradientStop[], palette: PaletteState): this {
     const fixed = this.stops === stops && !stops.some((s) => s.color.startsWith("palette"));
@@ -429,5 +436,19 @@ export class GradientTable {
     out[2] = this.data[i + 2] / 255;
     out[3] = this.data[i + 3] / 255;
     return out;
+  }
+
+  /** The same for Canvas 2D. Each text is made once, so a loop over many bars allocates nothing. */
+  css(t: number): string {
+    const { data, texts } = this;
+    if (this.textsVersion !== this.version) {
+      this.textsVersion = this.version;
+      texts.length = 0;
+    }
+    const i = Math.max(0, Math.min(LUT_SIZE - 1, Math.round(t * (LUT_SIZE - 1))));
+    const known = texts[i];
+    if (known !== undefined) return known;
+    const p = i * 4;
+    return (texts[i] = `rgba(${data[p]},${data[p + 1]},${data[p + 2]},${(data[p + 3] / 255).toFixed(3)})`);
   }
 }

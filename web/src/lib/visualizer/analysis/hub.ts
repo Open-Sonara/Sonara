@@ -135,6 +135,11 @@ export class AnalysisHub {
     return this.resolved;
   }
 
+  /** Whether something plays right now, without analysing anything. */
+  get playing(): boolean {
+    return this.clock.playing();
+  }
+
   /** Nothing changes any more: paused (or stopped) and decayed. */
   get idle(): boolean {
     return this.level === 0 && !this.clock.playing();

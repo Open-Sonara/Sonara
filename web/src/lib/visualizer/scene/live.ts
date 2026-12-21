@@ -6,7 +6,7 @@ import type { EffectEntry, LayerEntry } from "./definitions";
 import { BACKGROUND_PARAMS, CAMERA_PARAMS, LAYER_PARAMS, PALETTE_PARAMS, SCENE_PARAMS, TRANSFORM_PARAMS } from "./common";
 import type { PaletteState } from "./palette";
 import { ParamReader } from "./params";
-import type { ParamSpec, ParamValues } from "./schema";
+import type { ParamSpec, ParamValue, ParamValues } from "./schema";
 import type { Effect, Layer, Scene } from "./types";
 
 /** One value that can be moved. */
@@ -44,30 +44,63 @@ export class LiveScene {
   readonly background: ParamReader<typeof BACKGROUND_PARAMS>;
   readonly scene: ParamReader<typeof SCENE_PARAMS>;
   readonly colors: ParamReader<typeof PALETTE_PARAMS>;
+  /** Kept readers and their new values, until `commit`. */
+  private readonly edits: [ParamReader, ParamValues][] = [];
 
+  /**
+   * `before`: an older version of the scene that runs. Layers and effects that are still the same keep their readers
+   * (their instances hold on to them) and get the new values with `commit()`.
+   */
   constructor(
     readonly doc: Scene,
     readonly palette: PaletteState,
     lookup: Lookup,
+    before: LiveScene | null = null,
   ) {
     for (const layer of doc.layers) {
       const entry = lookup.layer(layer.type);
       if (!entry) continue;
+      const old = before?.layer(layer.id);
+      const same = old?.entry === entry && (entry.spec.rebuild ?? []).every((key) => alike(old.params.baseValue(key), layer.params[key]));
       this.layers.push({
         id: layer.id,
         doc: layer,
         entry,
-        params: new ParamReader(entry.spec.params, layer.params, palette),
+        params: same ? this.keep(old.params, layer.params) : new ParamReader(entry.spec.params, layer.params, palette),
         props: new ParamReader(LAYER_PARAMS, { visible: layer.visible, opacity: layer.opacity }, palette),
         transform: new ParamReader(TRANSFORM_PARAMS, { ...layer.transform }, palette),
-        effects: effects(layer.effects ?? [], palette, lookup),
+        effects: this.effectsOf(layer.effects ?? [], palette, lookup, same ? old.effects : []),
       });
     }
-    this.effects = effects(doc.effects, palette, lookup);
+    this.effects = this.effectsOf(doc.effects, palette, lookup, before?.effects ?? []);
     this.camera = new ParamReader(CAMERA_PARAMS, doc.camera, palette);
     this.background = new ParamReader(BACKGROUND_PARAMS, { color: doc.background.color }, palette);
     this.scene = new ParamReader(SCENE_PARAMS, { speed: doc.speed }, palette);
     this.colors = new ParamReader(PALETTE_PARAMS, { shift: doc.palette.shift, speed: doc.palette.speed }, palette);
+  }
+
+  private keep(reader: ParamReader, values: ParamValues): ParamReader {
+    this.edits.push([reader, values]);
+    return reader;
+  }
+
+  private effectsOf(list: Effect[], palette: PaletteState, lookup: Lookup, before: LiveEffect[]): LiveEffect[] {
+    const out: LiveEffect[] = [];
+    const free = [...before];
+    for (const doc of list) {
+      const entry = lookup.effect(doc.type);
+      if (!entry) continue;
+      const at = free.findIndex((e) => e.entry === entry);
+      const old = at < 0 ? null : free.splice(at, 1)[0];
+      out.push({ doc, entry, params: old ? this.keep(old.params, doc.params) : new ParamReader(entry.spec.params, doc.params, palette) });
+    }
+    return out;
+  }
+
+  /** The new values of what was kept, once this version takes over. */
+  commit(): void {
+    for (const [reader, values] of this.edits) for (const key of Object.keys(values)) if (!alike(reader.baseValue(key), values[key])) reader.edit(key, values[key]);
+    this.edits.length = 0;
   }
 
   layer(id: string): LiveLayer | null {
@@ -100,13 +133,8 @@ export class LiveScene {
   }
 }
 
-function effects(list: Effect[], palette: PaletteState, lookup: Lookup): LiveEffect[] {
-  const out: LiveEffect[] = [];
-  for (const doc of list) {
-    const entry = lookup.effect(doc.type);
-    if (entry) out.push({ doc, entry, params: new ParamReader(entry.spec.params, doc.params as ParamValues, palette) });
-  }
-  return out;
+function alike(a: ParamValue | undefined, b: ParamValue | undefined): boolean {
+  return a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
 }
 
 /** Effects are counted as in the document, whether or not this version knows all of them. */

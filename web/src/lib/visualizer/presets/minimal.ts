@@ -12,7 +12,7 @@ export default definePreset({
       type: "spectrum",
       opacity: 0.92,
       transform: { scale: 0.7 },
-      params: { bars: 40, gap: 0.72, height: 0.5, base: "center", fall: 0.6, colors: [{ at: 0, color: "palette:0" }, { at: 1, color: "palette:1" }] },
+      params: { bars: 40, gap: 0.72, height: 0.5, base: "center", fall: 1.1, colors: [{ at: 0, color: "palette:0" }, { at: 1, color: "palette:1" }] },
     },
   ],
   controls: [

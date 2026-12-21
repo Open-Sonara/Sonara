@@ -150,7 +150,7 @@ class Glow2d implements EffectInstance {
     }
     ctx.globalCompositeOperation = "lighter";
     ctx.imageSmoothingQuality = "medium";
-    ctx.globalAlpha = Math.min(1, amount * 0.55);
+    ctx.globalAlpha = Math.min(1, amount * 0.4);
     for (let i = 0; i < reach; i += 1) ctx.drawImage(this.small[i], 0, 0, width, height);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";

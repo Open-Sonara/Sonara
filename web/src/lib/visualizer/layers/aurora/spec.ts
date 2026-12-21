@@ -20,7 +20,7 @@ export const aurora: LayerEntry = {
     label: "Northern lights",
     help: "Curtains of light over a dark landscape",
     group: "shader",
-    backends: ["webgl2"],
+    backends: ["webgl2", "canvas2d"],
     flashing: "none",
     motion: "low",
     cost: 45,

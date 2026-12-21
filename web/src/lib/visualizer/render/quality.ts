@@ -112,7 +112,8 @@ const MAX_WAIT_S = 300;
 /**
  * Watches the time between frames. 2 seconds late on average → one step down; 10 good seconds → one step up, and when
  * that was too much, the next try waits twice as long. Judged by real intervals: what the graphics card needs doesn't
- * show in the main thread's time.
+ * show in the main thread's time. When smaller pictures don't come any faster, something else sets the pace (a screen
+ * or a battery saver at 30 Hz): then the quality goes back up and stays there.
  */
 export class QualityScaler {
   step = 0;
@@ -121,6 +122,10 @@ export class QualityScaler {
   private wait = UP_AFTER_S;
   private sinceUp = Infinity;
   private average = 0;
+  /** The average before the first step down. */
+  private before = 0;
+  /** An interval that isn't ours to change. */
+  private pace = 0;
 
   get scale(): number {
     return STEPS[this.step].scale;
@@ -131,25 +136,37 @@ export class QualityScaler {
 
   reset(): void {
     this.step = 0;
-    this.late = this.good = this.average = 0;
+    this.late = this.good = this.average = this.before = this.pace = 0;
     this.wait = UP_AFTER_S;
     this.sinceUp = Infinity;
   }
 
-  /** `interval`: seconds since the last frame. Returns true when the step changed. */
-  push(interval: number, maxFps: number): boolean {
+  /**
+   * `interval`: seconds since the last frame. `busy`: seconds of work in it, where it's known (processor and graphics
+   * card). Returns true when the step changed.
+   */
+  push(interval: number, maxFps: number, busy: number | null = null): boolean {
     // A pause of the page isn't a slow frame.
     if (interval <= 0 || interval > 1) return false;
-    const budget = 1 / maxFps;
+    const budget = Math.max(1 / maxFps, this.pace);
     this.average = this.average === 0 ? interval : this.average + (interval - this.average) * Math.min(1, interval / 0.5);
     this.sinceUp += interval;
-    if (this.average > budget * 1.3) {
+    if (this.average > budget * 1.3 && (busy === null || busy > budget * 0.6)) {
       this.late += interval;
       this.good = 0;
-      if (this.late < DOWN_AFTER_S || this.step >= STEPS.length - 1) return false;
+      if (this.late < DOWN_AFTER_S) return false;
+      this.late = 0;
+      if (this.step === 0) this.before = this.average;
+      else if (this.step >= 3 && this.average > this.before * 0.85) {
+        this.pace = this.average;
+        this.step = 0;
+        this.average = 0;
+        return true;
+      }
+      if (this.step >= STEPS.length - 1) return false;
       if (this.sinceUp < 8) this.wait = Math.min(MAX_WAIT_S, this.wait * 2);
       this.step += 1;
-      this.late = this.average = 0;
+      this.average = 0;
       return true;
     }
     this.late = Math.max(0, this.late - interval);

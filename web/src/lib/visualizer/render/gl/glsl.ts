@@ -8,7 +8,7 @@
 export const SHARED_SAMPLERS = { uAudio: 0, uPaletteMap: 1, uArtwork: 2, uNoise: 3 } as const;
 export const FIRST_FREE_UNIT = 4;
 
-/** Order of the vec4s in the block; frame-uniforms.ts writes them in the same order. */
+/** Order of the vec4s in the block; uniforms.ts writes them in the same order. */
 export const FRAME_BLOCK = `layout(std140) uniform SonaraFrame {
   vec4 uClock;
   vec4 uLevels;
@@ -18,6 +18,7 @@ export const FRAME_BLOCK = `layout(std140) uniform SonaraFrame {
   vec4 uPointer;
   vec4 uLook;
   vec4 uInfo;
+  vec4 uCount;
   vec4 uPalette[6];
   vec4 uBackground;
   vec4 uInk;
@@ -50,6 +51,7 @@ export const FRAME_BLOCK = `layout(std140) uniform SonaraFrame {
 #define uPaletteTurn uInfo.y
 #define uArtworkAspect uInfo.z
 #define uHasArtwork uInfo.w
+#define uFrame uCount.x
 `;
 
 const HELPERS = `
@@ -111,6 +113,8 @@ vec4 picture(sampler2D image, vec2 uv) { return texture(image, vec2(uv.x, 1.0 - 
 
 const FRAGMENT_HELPERS = `/** Even grain, −0.5…0.5, another for each pixel: against bands in soft gradients (add grain() / 255). */
 float grain() { return texelFetch(uNoise, ivec2(gl_FragCoord.xy) & 63, 0).r - 0.5; }
+/** 0–1, another for each pixel and frame: where a ray starts, when a pass averages over time. */
+float jitter() { return fract(grain() + uFrame * 0.6180339887); }
 `;
 
 const PRECISION = `#version 300 es

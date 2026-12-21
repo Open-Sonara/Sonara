@@ -9,6 +9,8 @@ export interface Ticking {
   /** `hidden`: nobody sees the page, so don't draw. Return false when there is nothing left to do. */
   tick(now: number, hidden: boolean): boolean;
   keepAlive?: boolean;
+  /** The page was hidden or came back: let go of what isn't needed meanwhile. */
+  visibility?(hidden: boolean): void;
 }
 
 export interface TickerEnv {
@@ -52,6 +54,7 @@ export class Ticker {
   private timer = 0;
   private forced: boolean | null = null;
   private stopWatching: (() => void) | null = null;
+  private wasHidden = false;
 
   constructor(private readonly env: TickerEnv = browserTickerEnv()) {}
 
@@ -62,13 +65,23 @@ export class Ticker {
   /** For shells whose page never counts as hidden (Sonara Desktop in the tray): they say it. Null = ask the page. */
   setVisible(visible: boolean | null): void {
     this.forced = visible;
+    this.turned();
+  }
+
+  private turned(): void {
+    const { hidden } = this;
+    if (hidden !== this.wasHidden) {
+      this.wasHidden = hidden;
+      for (const { target } of this.entries) target.visibility?.(hidden);
+    }
     this.schedule();
   }
 
   add(target: Ticking): { wake(): void; remove(): void } {
     const entry: Entry = { target, awake: true, due: 0 };
     this.entries.add(entry);
-    this.stopWatching ??= this.env.onVisibility(() => this.schedule());
+    this.stopWatching ??= this.env.onVisibility(() => this.turned());
+    if (this.entries.size === 1) this.wasHidden = this.hidden;
     this.schedule();
     return {
       /** Something changed: draw again, even after a `false`. */
