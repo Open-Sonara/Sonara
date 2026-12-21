@@ -15,6 +15,7 @@ The result isn't checked here: ``documents.check`` looks at every document that 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
@@ -24,8 +25,20 @@ __all__ = ["MAX_CHANGES", "apply", "diff", "empty", "paths"]
 MAX_CHANGES = 2000
 # what an update always takes from the new version, whatever the person changed
 PUBLISHED = frozenset(
-    {"format", "version", "meta.author", "meta.license", "meta.version", "meta.based_on", "accessibility"}
+    {
+        "format",
+        "version",
+        "meta.author",
+        "meta.license",
+        "meta.version",
+        "meta.homepage",
+        "meta.based_on",
+        "accessibility",
+    }
 )
+_FOLLOWS = re.compile(
+    r"controls\.[^.]+\.default"
+)  # where a control stands comes from the scene: no change of its own
 _MISSING = object()
 
 
@@ -67,7 +80,7 @@ def _compare(path: str, old: Any, new: Any, found: dict[str, Any]) -> None:
                 found["unset"].append(f"{path}.{key}".lstrip("."))
         for key, value in new.items():
             at = f"{path}.{key}".lstrip(".")
-            if at in PUBLISHED:
+            if at in PUBLISHED or _FOLLOWS.fullmatch(at):
                 continue
             if key in old:
                 _compare(at, old[key], value, found)

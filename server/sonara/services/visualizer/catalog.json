@@ -230,6 +230,28 @@
    "label": "Multiply"
   }
  ],
+ "masks": [
+  {
+   "id": "circle",
+   "label": "Circle"
+  },
+  {
+   "id": "rounded",
+   "label": "Rounded rectangle"
+  },
+  {
+   "id": "gradient",
+   "label": "Fading edges"
+  },
+  {
+   "id": "artwork",
+   "label": "The cover"
+  },
+  {
+   "id": "layer",
+   "label": "Another layer"
+  }
+ ],
  "curves": [
   {
    "id": "linear",
@@ -288,6 +310,7 @@
    "flashing": "none",
    "motion": "low",
    "cost": 4,
+   "coverage": 1,
    "params": [
     {
      "key": "colors",
@@ -353,6 +376,7 @@
    "flashing": "none",
    "motion": "low",
    "cost": 10,
+   "coverage": 0.4,
    "params": [
     {
      "key": "bars",
@@ -439,6 +463,7 @@
    "flashing": "none",
    "motion": "medium",
    "cost": 40,
+   "coverage": 1,
    "params": [
     {
      "key": "program",
@@ -505,6 +530,7 @@
    "flashing": "none",
    "motion": "still",
    "cost": 2,
+   "coverage": 0.1,
    "params": [
     {
      "key": "text",
@@ -596,7 +622,7 @@
   {
    "type": "source",
    "label": "Sound",
-   "group": "input",
+   "group": "sound",
    "inputs": [],
    "outputs": [
     {
@@ -677,8 +703,93 @@
    ]
   },
   {
+   "type": "beat",
+   "label": "Beat",
+   "group": "sound",
+   "event": true,
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "beat",
+     "label": "Beat",
+     "type": "trigger"
+    },
+    {
+     "id": "pulse",
+     "label": "Pulse",
+     "type": "number"
+    }
+   ],
+   "params": []
+  },
+  {
+   "type": "smooth",
+   "label": "Smooth",
+   "group": "shape",
+   "inputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number",
+     "default": 0
+    }
+   ],
+   "outputs": [
+    {
+     "id": "value",
+     "label": "Value",
+     "type": "number"
+    }
+   ],
+   "params": [
+    {
+     "key": "attack",
+     "label": "Up",
+     "type": "number",
+     "default": 120,
+     "min": 0,
+     "max": 5000,
+     "step": 10,
+     "animatable": false,
+     "unit": "ms"
+    },
+    {
+     "key": "release",
+     "label": "Down",
+     "type": "number",
+     "default": 400,
+     "min": 0,
+     "max": 5000,
+     "step": 10,
+     "animatable": false,
+     "unit": "ms"
+    }
+   ]
+  },
+  {
+   "type": "color",
+   "label": "Color",
+   "group": "color",
+   "inputs": [],
+   "outputs": [
+    {
+     "id": "color",
+     "label": "Color",
+     "type": "color"
+    }
+   ],
+   "params": [
+    {
+     "key": "color",
+     "label": "Color",
+     "type": "color",
+     "default": "palette:0"
+    }
+   ]
+  },
+  {
    "type": "output",
-   "label": "Changes",
+   "label": "Moves",
    "group": "output",
    "inputs": [
     {
@@ -686,6 +797,68 @@
      "label": "Value",
      "type": "number",
      "default": 0
+    }
+   ],
+   "outputs": [],
+   "params": [
+    {
+     "key": "target",
+     "label": "What",
+     "type": "text",
+     "default": "",
+     "max_length": 200
+    },
+    {
+     "key": "mode",
+     "label": "How",
+     "type": "choice",
+     "default": "set",
+     "choices": [
+      {
+       "value": "set",
+       "label": "Is the value"
+      },
+      {
+       "value": "add",
+       "label": "Is added"
+      },
+      {
+       "value": "multiply",
+       "label": "Multiplies it"
+      }
+     ]
+    },
+    {
+     "key": "min",
+     "label": "At 0",
+     "type": "number",
+     "default": 0,
+     "min": -10000,
+     "max": 10000,
+     "step": 0.01,
+     "animatable": false
+    },
+    {
+     "key": "max",
+     "label": "At 1",
+     "type": "number",
+     "default": 1,
+     "min": -10000,
+     "max": 10000,
+     "step": 0.01,
+     "animatable": false
+    }
+   ]
+  },
+  {
+   "type": "output_color",
+   "label": "Colors",
+   "group": "output",
+   "inputs": [
+    {
+     "id": "color",
+     "label": "Color",
+     "type": "color"
     }
    ],
    "outputs": [],

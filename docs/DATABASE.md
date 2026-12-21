@@ -1692,6 +1692,7 @@ Records for Sonara Insights that nothing kept before. None of them says who did 
 | `flow_run` | workflow id; trigger; state | runs and their running time |
 | `flow_node` | node type; error code; state | steps and their time |
 | `flow_retry` | node type | attempts after the first |
+| `visualizer` (Phase 44) | `started`/`fallback`/`stopped`/`error`/`context_lost`; `webgl2`/`canvas2d`/`lite`; client | how the Visualizer's pictures fared in browsers. Never which preset or song |
 
 The `flow_*` rows are added up from `flow_executions` and `flow_steps` by `flow.cleanup` before it deletes anything (successful runs go after `flow.history_days`, failed ones after twice that, so a success rate from the runs that are left is too low). A day is replaced, and only by at least as many runs as it has.
 
@@ -1712,3 +1713,45 @@ The `flow_*` rows are added up from `flow_executions` and `flow_steps` by `flow.
 **`video_plays`** — how often a person watched a video and when last: `video_id` (FK music_videos, cascade), `user_id` (cascade), `plays`, `last_at`; primary key (`video_id`, `user_id`), index (`user_id`, `last_at`). Nothing is counted while the listening history is off or in a private session. Deleted with the listening history; deleting recent history deletes the videos watched since then whole, as there is no time per play.
 
 The downgrade drops the tables and columns; people removed from `transfer_usage_records` don't come back.
+
+## Visualizer — Phase 44 (migration 0115)
+
+Presets, collections, rules, timelines, lights and settings of Sonara Visualizer (see API.md, "Visualizer"). Models in `models/visualizer.py`, services in `services/visualizer/`. Migration 0115 (`down_revision` 0114) keeps frozen copies of the vocabularies; every check constraint lists the values of the matching tuple in `models/visualizer.py`.
+
+**Rules every reader and writer follows**
+
+- **The server draws nothing and stores no sound here.** The rows hold documents that the engine in the browser reads. Prepared analyses are files in the cache (`<cache dir>/visualizer/`), running sessions and connected displays are in Redis, overlays are `widget_tokens`.
+- **A document is checked before it's stored** (`services/visualizer/documents.py`, against the engine's own catalog `services/visualizer/catalog.json`), so what a row holds can be handed out. Shader text is code: it's only in `document`, `base`, `overrides` and `source_text`, never in logs, events, search or notifications.
+- **A preset is named by text**, because the built-in ones aren't rows: `builtin:<id>` or `preset:<uuid>` (`services/visualizer/refs.py`, at most 100 characters). Marks, collections, rules and timelines hold such references without a foreign key. One whose preset is gone is skipped when it's read.
+- **Ids of music inside JSON** (rules) and `track_id` (timelines) follow when two tracks, albums, artists, genres or songs become one (`services/visualizer/merges.py`).
+
+**`visualizer_presets`**: `user_id` (FK users, cascade), `name` (100), `description` (1000), `author` (100), `license` (60), `category` (40, one of the catalog's, unchecked here because the catalog grows), `tags` (jsonb list), `document` (jsonb: the whole document; its pictures are named `asset:<uuid>` and are `visualizer_images`), `origin` (`own`, `copy`, `import`, `template`, `module`), `ref` (200) and `ref_version` (32): which package an installed one is and which release of it, `base` (jsonb: the document as it was published) and `overrides` (jsonb: the paths the person changed; an update replaces `base` and applies them again), `source_format` (`milkdrop`, `butterchurn`, `shadertoy`, `isf`, null) and `source_text`: the file an imported one came from, `flashing` (`none`, `mild`, `strong`) and `motion` (`still`, `low`, `medium`, `high`): what the document really does, at least as much as it says, `requirements` (jsonb: worked out from the document), `preview_image_id` (FK visualizer_images, set null), `visibility` (`private`, `server`: others here can use and copy it), `version` (optimistic edits), timestamps. Unique (`user_id`, `ref`) where set. Indexes (`user_id`, `updated_at`), `updated_at` where shared, `preview_image_id`.
+
+**`visualizer_marks`**: what a person noted about a preset, also a built-in or shared one. PK (`user_id` (FK users, cascade), `preset_ref` (200)), `favorite`, `skip_rotation`, `overrides` (jsonb: control id → the person's value), `uses`, `last_used_at`. Index (`user_id`, `last_used_at`). A mark stays while its preset is in the recycle bin; `visualizer.tick` deletes those nothing answers to.
+
+**`visualizer_collections`**: presets that take turns. `user_id` (FK users, cascade), `name` (100), `description` (1000), `config` (jsonb), `is_rotation_default` (at most one per person: partial unique index), `visibility`, `origin`, `ref`, `ref_version`, `version`, timestamps. Unique (`user_id`, `ref`) where set. Indexes (`user_id`, `updated_at`), `updated_at` where shared.
+
+**`visualizer_rules`**: when something plays, show something. `user_id` (FK users, cascade), `name` (100), `position`, `enabled`, `conditions` (jsonb: a tree of all/any and `{field, op, value}`), `action` (jsonb), timestamps. The first rule by `position` that fits wins. Index (`user_id`, `position`).
+
+**`visualizer_timelines`**: a choreography for one recording. `user_id` (FK users, cascade), `name` (100), `track_id` (FK tracks, set null: the timeline stays), `recording` (jsonb: which one it was made for, so it's never played to another version; `duration_ms` is compared when tracks are merged), `document` (jsonb), `enabled`, `visibility`, `origin`, `ref`, `ref_version`, `needs_check` (the file behind the track changed and its length with it), `version`, timestamps. Unique (`user_id`, `ref`) where set. Indexes (`user_id`, `updated_at`), `track_id`.
+
+**`visualizer_images`**: the pictures in presets. `user_id` (FK users, cascade), `kind` (`texture`, `preview`), `sha256` (64), `width`, `height`, `bytes`, `created_at`, `attached_at` (null: nothing uses it yet). The files are `<data dir>/visualizer/images/<user id>/<id>.webp`, never part of `artwork`. Indexes (`user_id`, `created_at`), (`user_id`, `sha256`).
+
+**`visualizer_device_settings`**: PK (`user_id` (FK users, cascade), `device_id` (FK devices, cascade)), `settings` (jsonb: `DeviceSettings` in `services/visualizer/devices.py`), `updated_at`. Index on `device_id`.
+
+**`visualizer_usage`**: how often and how long a person used a preset on a day, only for people who switched that on. PK (`user_id` (FK users, cascade), `day`, `preset_ref`), `starts`, `seconds`. No track and no time of day.
+
+**`visualizer_lights`**: lighting controllers an administrator entered. `name` (100), `kind` (`wled`, `home_assistant`, `hue`, `openrgb`), `address` (500), `credentials_encrypted` (bytea, `core/crypto`; never sent out again), `config` (jsonb), `allowed` (`admins`, `everyone`, `chosen`), `allowed_users` (jsonb list of ids; an account that goes is taken out), `enabled`, `status` (`unchecked`, `ok`, `unreachable`, `refused`, `failing`, `paused`), `failures`, `last_error` (64: a code, never what the device answered), `checked_at`, `created_by_id` (FK users, set null), timestamps.
+
+### Columns on existing tables
+
+- **`widget_tokens.kind`** also allows `visualizer_overlay`: a page for streaming software. A token of one kind never opens another.
+- **`vault_recycle_bin.entity_type`** and **`vault_revisions.entity_type`** also allow `visualizer_preset` and `visualizer_collection`.
+- **`user_preferences.preferences["visualizer"]`**: a person's own settings (server-managed: only `PATCH /visualizer/settings` writes it).
+- **`system_settings`** row `visualizer` (the settings group), created on first save; `scheduled_tasks` row `visualizer.tick` (every hour).
+- **`user_sidebar_items.item_key`** and **`user_pinned_collections.item_key`** can be `visualizer:<ref>` (a preset) and `page:visualizer`.
+- The permission `visualizer.use` (administrators, library managers and users) and the API scope `visualizer:read` are new values in existing columns.
+
+All nine tables are in database backups, and the pictures in Sonara Vault's `originals` category. In a restored database every light is off and `unchecked`, so nothing is switched on in a room before somebody looked at it. What is deleted with the account and what `GET /me/export` hands out is in the one list for that, `services/insights/held.py` (key `visualizer`; pictures by id, never the files' hashes). Deleting listening history leaves these tables alone: none of them says what somebody heard.
+
+The downgrade drops the tables and deletes the settings, preferences, scheduled task, sidebar entries, overlays, recycle bin entries and revisions of presets and collections, the scope from API keys, and the permission. The picture files stay on disk.

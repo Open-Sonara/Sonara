@@ -63,10 +63,10 @@ def test_what_a_scene_always_has_is_filled_in() -> None:
 
 def test_unknown_keys_are_left_out_and_told() -> None:
     found = documents.check(foreign())
-    assert "exported_with" not in found.document and "homepage" not in found.document["meta"]
+    assert "exported_with" not in found.document and "camera2" not in found.document["scene"]
     assert "secret" not in found.document["scene"]["layers"][0] and "camera2" not in found.document["scene"]
     paths = {n.path for n in found.notes if n.code == "dropped"}
-    assert {"exported_with", "meta.homepage", "scene.layers.0.secret", "scene.camera2"} <= paths
+    assert {"exported_with", "meta.rating", "scene.layers.0.secret", "scene.camera2"} <= paths
     assert "example.com" not in json.dumps([n.as_dict() for n in found.notes])
 
 
@@ -104,6 +104,11 @@ def test_words_carry_no_markup() -> None:
     meta = documents.check(value).meta
     assert "<" not in meta["name"] and "alert" not in meta["name"] and "\u202e" not in meta["name"]
     assert "<" not in meta["description"] and "onerror" not in meta["description"]
+
+
+def test_the_homepage_of_its_author_is_kept_as_words() -> None:
+    value = document(homepage="https://example.com/presets?by=ana")
+    assert documents.check(value).document["meta"]["homepage"] == "https://example.com/presets?by=ana"
 
 
 def test_pictures_are_named_never_addressed() -> None:
@@ -202,11 +207,20 @@ def test_at_most_so_many_pictures() -> None:
 
 
 def _pushed(
-    low: float, high: float, *, source: str = "beat", attack: int = 10, opacity: float = 1
+    low: float,
+    high: float,
+    *,
+    source: str = "beat",
+    attack: int = 10,
+    opacity: float = 1,
+    visible: bool = True,
 ) -> dict[str, Any]:
-    """A document whose sound moves the opacity of its only layer: that is all of the picture's brightness."""
+    """A document whose sound moves the opacity of its only layer, which covers the picture: that is all of its
+    brightness."""
+    kind = next(k for k in catalog.catalog().layers.values() if k.coverage == 1)
     value = document()
-    value["scene"]["layers"][0]["opacity"] = opacity
+    value["scene"]["layers"] = [{"id": "main", "type": kind.type, "opacity": opacity, "visible": visible}]
+    value["controls"] = []
     value["scene"]["mappings"] = [{"id": "m", "source": source, "target": "layers.main.opacity", "min": low,
                                    "max": high, "attack": attack, "release": 100}]  # fmt: skip
     return value
@@ -220,13 +234,15 @@ def _pushed(
     (_pushed(1, 0), "strong"),
     (_pushed(0, 1, source="bass", attack=20), "strong"),  # not on the beat, but as fast
     (_pushed(0, 1, source="bass", attack=300), "none"),
-    (_pushed(0, 1, opacity=0), "none"),  # nobody sees it
+    (_pushed(0, 1, opacity=0), "strong"),  # it's the beat that shows it
+    (_pushed(0, 1, visible=False), "none"),  # nobody sees it
 ])  # fmt: skip
 def test_a_preset_cant_claim_to_flash_less_than_it_does(value: dict[str, Any], least: str) -> None:
     quiet = documents.FLASHING.index
     found = documents.check(value)
-    shown = catalog.catalog().layers[value["scene"]["layers"][0]["type"]].flashing
-    assert found.flashing == max(least, shown, key=quiet) or value["scene"]["layers"][0]["opacity"] == 0
+    layer = value["scene"]["layers"][0]
+    shown = catalog.catalog().layers[layer["type"]].flashing if layer["visible"] else "none"
+    assert found.flashing == max(least, shown, key=quiet)
     raised = [n for n in found.notes if n.code == "raised" and n.path == "accessibility.flashing"]
     assert bool(raised) == (found.flashing != "none")
     value["accessibility"]["flashing"] = "strong"
@@ -247,17 +263,77 @@ def test_the_floor_of_what_is_drawn_without_webgl_counts_too() -> None:
     assert documents.check(value).flashing == "strong"
 
 
+def _through(*nodes: dict[str, Any], edges: list[tuple[str, str]]) -> dict[str, Any]:
+    """The same picture, moved by a graph."""
+    value = _pushed(0, 0)
+    value["scene"]["mappings"] = []
+    value["scene"]["graph"] = {
+        "nodes": list(nodes),
+        "edges": [{"from": start, "to": end} for start, end in edges],
+    }
+    return value
+
+
+def test_what_a_graph_moves_counts_unless_it_is_smoothed() -> None:
+    shown = {"id": "out", "type": "output", "params": {"target": "layers.main.opacity"}}
+    beat = {"id": "beat", "type": "beat"}
+    smooth = {"id": "smooth", "type": "smooth", "params": {"attack": 200}}
+    quick = documents.check(_through(beat, shown, edges=[("beat.pulse", "out.value")]))
+    assert quick.flashing == "strong" and quick.requirements["sources"] == ["beat"]
+    calm = _through(
+        beat, smooth, shown, edges=[("beat.pulse", "smooth.value"), ("smooth.value", "out.value")]
+    )
+    assert documents.check(calm).flashing == "none"
+    calm["scene"]["graph"]["nodes"][1]["params"]["attack"] = 20
+    assert documents.check(calm).flashing == "strong"
+    # nothing arrives there, or it moves by less
+    assert documents.check(_through(beat, shown, edges=[])).flashing == "none"
+    shown["params"].update(min=0.95, max=1)
+    assert documents.check(_through(beat, shown, edges=[("beat.pulse", "out.value")])).flashing == "none"
+
+
+def test_a_graph_only_connects_what_fits() -> None:
+    color = {"id": "color", "type": "color"}
+    paint = {"id": "paint", "type": "output_color", "params": {"target": "background.color"}}
+    good = _through(color, paint, edges=[("color.color", "paint.color")])
+    assert documents.check(good).document["scene"]["graph"]["edges"]
+    paint["params"]["target"] = "layers.main.opacity"
+    with pytest.raises(ValidationFailed):  # not a color
+        documents.check(_through(color, paint, edges=[("color.color", "paint.color")]))
+    beat = {"id": "beat", "type": "beat"}
+    out = {"id": "out", "type": "output", "params": {"target": "layers.main.opacity"}}
+    smooth = {"id": "smooth", "type": "smooth"}
+    for edges in (
+        [("beat.beat", "out.value")],  # a moment isn't a number
+        [("beat.pulse", "out.nothing")],
+        [("beat.pulse", "out.value"), ("smooth.value", "out.value")],
+        [("smooth.value", "smooth.value")],
+    ):
+        with pytest.raises(ValidationFailed):
+            documents.check(_through(beat, smooth, out, edges=edges))
+
+
+def test_a_connection_that_multiplies_counts_with_what_is_there() -> None:
+    value = _pushed(0, 2)
+    value["scene"]["mappings"][0]["mode"] = "multiply"
+    value["scene"]["layers"][0]["opacity"] = 0.1
+    assert documents.check(value).flashing == "none"  # 0.1 to 0.2 at most: a fifth of the way
+    value["scene"]["layers"][0]["opacity"] = 1
+    assert documents.check(value).flashing == "strong"
+
+
 @pytest.mark.skipif(not VECTORS.exists(), reason="written by the engine's export")
 def test_the_same_floor_as_the_engine() -> None:
+    """``{"catalog"?: {"layers": […], "effects": […]}, "cases": [{"name", "document", "flashing", "motion"}]}``: the
+    documents are normalized; ``catalog`` has layers and effects of the vectors' own, else Sonara's count."""
     vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
-    cases = vectors["cases"] if isinstance(vectors, dict) else vectors
-    assert cases
-    for case in cases:
-        value = case["document"]
-        if "accessibility" not in value:
-            value = {**value, "accessibility": {}}
-        found = documents.check(value)
-        assert (found.flashing, found.motion) == (case["flashing"], case["motion"]), case.get("name")
+    cat = catalog.catalog()
+    if own := vectors.get("catalog"):
+        cat = catalog.with_kinds(cat, own.get("layers"), own.get("effects"))
+    assert vectors["cases"]
+    for case in vectors["cases"]:
+        found = documents.floor(case["document"], cat)
+        assert found == (case["flashing"], case["motion"]), case.get("name")
 
 
 # --- controls ---------------------------------------------------------------------------------------------------------------
@@ -320,6 +396,17 @@ def test_changes_survive_an_update_and_tell_what_is_lost() -> None:
     assert [layer["id"] for layer in document_["scene"]["layers"]] == ["fresh", "main"]
     assert document_["scene"]["layers"][1]["opacity"] == 0.5 and document_["meta"]["description"] == "Better."
     documents.check(document_)
+
+
+def test_where_a_control_stands_isnt_a_change_of_its_own() -> None:
+    base = documents.check(document()).document
+    changed = deepcopy(base)
+    path = changed["controls"][0]["targets"][0]["path"]
+    spec = documents.target_spec(changed["scene"], path) or {}
+    changed["scene"]["layers"][0]["params"][path.rpartition(".")[2]] = spec["max"]
+    changed = documents.check(changed).document
+    assert changed["controls"][0]["default"] == 1 != base["controls"][0]["default"]
+    assert overrides.paths(overrides.diff(base, changed)) == [f"scene.{path}"]
 
 
 def test_the_publishers_words_stay_the_publishers() -> None:

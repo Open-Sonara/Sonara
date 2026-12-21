@@ -30,19 +30,22 @@ __all__ = ["Ambient", "CustomQuality", "DeviceSettings", "Stored", "get", "put",
 
 
 class CustomQuality(_Part):
-    """What the profile ``custom`` means. The engine's own ``QualitySettings``, in the API's spelling."""
+    """What the profile ``custom`` means: the engine's ``QualitySettings`` (``render/quality.ts``) in the API's spelling, with
+    the same ranges; the defaults are the profile ``balanced``."""
 
     max_fps: int = Field(default=60, ge=10, le=240)
-    scale: float = Field(default=1.0, ge=0.25, le=2.0)  # of the screen's resolution
-    max_pixels: int = Field(default=2_073_600, ge=57_600, le=33_177_600)
-    particles: int = Field(default=20_000, ge=0, le=1_000_000)
-    texture_size: int = Field(default=1024, ge=128, le=4096)
-    shader_steps: int = Field(default=48, ge=4, le=256)
-    effects: bool = True
-    fft_size: Literal[512, 1024, 2048, 4096, 8192] = 2048
-    analysis_rate: int = Field(default=60, ge=10, le=120)
-    antialias: bool = False
-    detail_3d: float = Field(default=1.0, ge=0.1, le=2.0)
+    scale: float = Field(default=1.0, ge=0.25, le=1.0)  # of the screen's resolution
+    max_ratio: float = Field(default=1.5, ge=0.5, le=4.0)  # dots per CSS pixel at most
+    max_pixels: int = Field(default=2_100_000, ge=100_000, le=33_000_000)
+    particles: int = Field(default=20_000, ge=0, le=300_000)
+    texture_size: int = Field(default=1024, ge=256, le=8192)
+    shader_steps: float = Field(default=0.85, ge=0.25, le=2.0)  # multiplies the steps of a shader
+    effects: int = Field(default=2, ge=0, le=3)  # none, the cheap ones, all, all at full resolution
+    fft_size: Literal[512, 1024, 2048, 4096, 8192, 16384] = 4096
+    analysis_rate: int = Field(default=60, ge=10, le=240)
+    antialias: bool = True
+    detail_3d: float = Field(default=0.75, ge=0.0, le=1.0)
+    live_transitions: bool = True
 
 
 class Ambient(_Part):

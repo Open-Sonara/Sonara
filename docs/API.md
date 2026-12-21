@@ -257,7 +257,7 @@ Revokes the current session, clears cookies. → `204`. A demo guest that signs 
 Rotates the session token (old token invalid immediately). → `200` session response.
 
 ### `GET /auth/me` ✅
-→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…}, "features": { "offline_downloads", "webhooks", "single_sign_on", "demo", "playback_events" } }` or `401 unauthenticated`. `features` are the server-wide switches the client needs (`audio.offline_downloads`, `notifications.webhooks_enabled`, single sign-on configured). `demo` is `null` unless demo mode is on; then `{ "guest": true, "expires_at": "…", "guest_hours": 3, "restricted": { "<feature>": "<description>" }, "playlist": { "id", "name" } | null }` (`guest: false`, `expires_at: null` and an empty `restricted` for the operator's own accounts). `offline_downloads` is `false` for guests. `playback_events` (Phase 43) is the version of playback reports this server understands: `2` for the optional fields, batches, diagnostics and queue `sources` ([Reporting plays](#reporting-plays)); servers before 1.15 don't send it and refuse a report with other fields than the original ones.
+→ `200 { "user": User, "preferences": Preferences, "csrf_token": "…", "session": {…}, "features": { "offline_downloads", "webhooks", "single_sign_on", "demo", "playback_events", "visualizer" } }` or `401 unauthenticated`. `features` are the server-wide switches the client needs (`audio.offline_downloads`, `notifications.webhooks_enabled`, single sign-on configured). `demo` is `null` unless demo mode is on; then `{ "guest": true, "expires_at": "…", "guest_hours": 3, "restricted": { "<feature>": "<description>" }, "playlist": { "id", "name" } | null }` (`guest: false`, `expires_at: null` and an empty `restricted` for the operator's own accounts). `offline_downloads` is `false` for guests. `playback_events` (Phase 43) is the version of playback reports this server understands: `2` for the optional fields, batches, diagnostics and queue `sources` ([Reporting plays](#reporting-plays)); servers before 1.15 don't send it and refuse a report with other fields than the original ones. `visualizer` (Phase 44): the Visualizer is on for this server and for you.
 
 ### `GET /auth/sessions` ✅
 → `{ "items": [ { "id", "user_agent", "ip_address", "created_at", "last_seen_at", "expires_at", "current": true } ] }`
@@ -581,7 +581,7 @@ Remote libraries (Phase 31) are scanned from a listing of their bucket: see [Sto
 - `GET /search?q=&limit=10` → `{ query, tracks: [Track], albums: [Album], artists: [Artist], top: { kind: track | album | artist, id } | null }`. Prefix matching, accent- and case-insensitive, typo tolerant (trigram word similarity); matches titles, artists (including featured) and album names.
   - **Order**: a result's own name first — named exactly what was typed (punctuation ignored), then starting with it, then containing it as a word — then results found through another name (a song by an artist whose name has the word) or a near spelling. What the signed-in person plays rises within that: each doubling of their plays adds half a step, at most two and a half, so a song played a lot can pass an exact name nobody played. Albums count their songs' plays, artists their credited songs'. Version preferences still apply (excluded versions last).
   - `top`: the best result of any kind by that order; only a result whose own name matches can be it (never a near spelling), and on a tie an artist comes before a song and a song before an album. It is also in its own list. `null` when nothing matches by name.
-- `GET /search/extras?q=&limit=50` → `{ query, interpretation: { chips: [{ label, words, condition }], text, matched, tracks: [Track] } | null, playlists: [{ id, name, kind, track_count }], genres: [{ id, name }], moods: [{ id, name, kind }], tags: [{ id, name }], blends: [{ id, name, kind }], insights_dashboards: [{ id, name }], insights_reports: [{ id, name, kind (personal | administrative) }] }` (the last two since Phase 43: your own by name, up to 5 each, empty without `insights.use` or while Insights is off). **Phrase understanding**: words such as genre, mood/activity and language names (and their aliases), decades ("2010s", "'90s", "nineties"), "from 1999", "under/over N minutes", "unplayed"/"never played", "favorite"/"liked", "recently added", "recently played", formats ("flac", "mp3"…, "lossless", "hi-res"), "fast"/"slow" and "by <artist>" become smart-playlist conditions (each reported as a chip, in typed order; `condition` uses the smart playlist rule format, so a client can turn a search into a smart playlist). Remaining words still match titles, artists and albums. `interpretation` is null when nothing was recognized. Playlists are yours and those shared with everyone. Blends are the ones you are in (`kind` is the Blend's type), empty while Blend is off.
+- `GET /search/extras?q=&limit=50` → `{ query, interpretation: { chips: [{ label, words, condition }], text, matched, tracks: [Track] } | null, playlists: [{ id, name, kind, track_count }], genres: [{ id, name }], moods: [{ id, name, kind }], tags: [{ id, name }], blends: [{ id, name, kind }], insights_dashboards: [{ id, name }], insights_reports: [{ id, name, kind (personal | administrative) }], visualizer_presets: [{ ref, name, category, preview_url }] }` (Insights' two since Phase 43: your own by name, up to 5 each, empty without `insights.use` or while Insights is off; `visualizer_presets` since Phase 44: built-in, your own and shared ones, up to 5, empty while the Visualizer is off). **Phrase understanding**: words such as genre, mood/activity and language names (and their aliases), decades ("2010s", "'90s", "nineties"), "from 1999", "under/over N minutes", "unplayed"/"never played", "favorite"/"liked", "recently added", "recently played", formats ("flac", "mp3"…, "lossless", "hi-res"), "fast"/"slow" and "by <artist>" become smart-playlist conditions (each reported as a chip, in typed order; `condition` uses the smart playlist rule format, so a client can turn a search into a smart playlist). Remaining words still match titles, artists and albums. `interpretation` is null when nothing was recognized. Playlists are yours and those shared with everyone. Blends are the ones you are in (`kind` is the Blend's type), empty while Blend is off.
 - `GET /search/suggest?q=&limit=8` → `{ items: [{ type: artist | album | track | genre | mood, id, label }] }` — names starting with what was typed.
 - `GET /search/recent` · `POST /search/recent` body `{ query }` · `DELETE /search/recent` — the last 20 searches, kept with the user's preferences (synced across devices).
 
@@ -1181,7 +1181,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **API keys** (signed-in sessions only; keys can't manage keys)
 - `GET /me/api-keys` → `{ items: [{ id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at }], scopes }`.
-- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`, `imports:write`, `library:scan` (start and follow library scans), `inbox:write` (`POST /inbox/uploads`), `flow:run` (`POST /flow/workflows/{id}/run`: run a Sonara Flow workflow you can run). `analysis:write` and `automation:events` exist only on modules' service keys. At most 25 active keys.
+- `POST /me/api-keys` body `{ name, scopes, expires_in_days? }` → `201` with `token` (`snr_…`, shown once). Scopes: `playback:read`, `playback:write`, `library:read`, `library:write`, `playlists:read`, `playlists:write`, `statistics:read`, `downloads:read`, `downloads:write`, `imports:write`, `library:scan` (start and follow library scans), `inbox:write` (`POST /inbox/uploads`), `flow:run` (`POST /flow/workflows/{id}/run`: run a Sonara Flow workflow you can run), `visualizer:read` (read [Visualizer](#visualizer-librarystream) presets, palettes and prepared analyses, and follow what your players sound like). `analysis:write` and `automation:events` exist only on modules' service keys. At most 25 active keys.
 - `DELETE /me/api-keys/{id}` → the revoked key; deleting a key that is already revoked removes it for good (`204`).
 - With `Authorization: Bearer snr_…` a request acts as the owner within the key's scopes, matched by method and path; outside them `403` (`details.missing_scope`, or `details.api_key` for things keys can never do: accounts, sessions, administration, settings, keys, widgets, privacy). Revoked or expired keys get `401`.
 
@@ -1202,7 +1202,7 @@ The guide for integrations (authentication, scopes, events protocol, examples, w
 
 **Events**
 - `GET /api/v1/ws` (WebSocket) and `GET /api/v1/events?channels=&since=` (server-sent events): see [DEVELOPERS.md](https://github.com/Open-Sonara/Sonara-Docs/blob/main/DEVELOPERS.md#real-time-events). Event `{ id, type, version: 1, ts, seq, session_id, payload }`; the last 200 events per user are kept for a day for recovery.
-- An API key opens either with any channel scope (`playback:read`, `library:read`, `playlists:read`, `downloads:read`); each channel then needs its own scope. Modules' service keys get the channels their grants cover (see Modules).
+- An API key opens either with any channel scope (`playback:read`, `library:read`, `playlists:read`, `downloads:read`, `visualizer:read`); each channel then needs its own scope. Modules' service keys get the channels their grants cover (see Modules).
 - Sonara's own widget page (`.html`) follows `/public/widgets/{token}/events` and polls the JSON every 15 seconds only while that stream is down.
 
 ## Sonara Rewind ✅ (`library.stream`)
@@ -1647,7 +1647,7 @@ publish a `workspace.updated` event (`{ what: "library" | "layout" | "panels" }`
 **Your Library.** Entries have keys: `liked`, `playlist:<id>`, `folder:<id>`, `album:<id>`, `artist:<id>`,
 `genre:<id>`, `page:<destination>` (later also `module:<module>:<destination>`, `wishlist`, `divider:<id>`,
 `collection:<id>` and `blend:<id>`).
-- `GET /me/library?filter&sort&q&include_hidden` → `{ filter, sort, items: [{ key, kind (liked | playlist | smart_playlist | blend | folder | album | artist | genre | page), id, title, subtitle, description, artwork_url, cover_urls, folder_id, position, pinned, creator, is_owner, track_count, duration_ms, added_at, last_played_at, play_count, hidden, actions, destination, year, followed, saved }] }`.
+- `GET /me/library?filter&sort&q&include_hidden` → `{ filter, sort, items: [{ key, kind (liked | playlist | smart_playlist | blend | folder | album | artist | genre | visualizer | page), id, title, subtitle, description, artwork_url, cover_urls, folder_id, position, pinned, creator, is_owner, track_count, duration_ms, added_at, last_played_at, play_count, hidden, actions, destination, year, followed, saved }] }`.
   - Lists Liked Songs, your playlists and folders, playlists shared with you or saved, saved albums, saved artists and artists you follow for new releases (`POST /me/following`; one entry when both, `followed: true`, subtitle `Artist · Following`), and the genres and pages you added. The Blends you are in come by themselves like playlists (Phase 42; archived ones only on the Blends page, none while Blend is off).
   - Albums carry `year` (release year), `track_count` (tracks the library has) and `duration_ms` (their total length). `saved` marks saved albums, artists and playlists.
   - Pinned entries come first (in pin order), then the rest. Entries in folders carry `folder_id`: build the tree by walking the list.
@@ -1915,7 +1915,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 |------|--------|
 | `seek_bar` | `style` (plain \| thin \| waveform \| mirrored \| dots \| module; default plain: a slim line), `bars` 40–160, `gap` 0–4, `rounded`, `component` (with style module), `fallback` (when there's no waveform or the component isn't available) |
 | `player_bar` | `layout` (standard \| centered \| compact \| floating), `artwork` (square \| rounded \| circle \| hidden), `background` (solid \| blur \| transparent) |
-| `now_playing` | `artwork` (square \| rounded \| circle \| vinyl), `chips` (format, quality and genre chips), `background` (none \| artwork_blur \| glow), `artwork_component`, `visualizer` |
+| `now_playing` | `artwork` (square \| rounded \| circle \| vinyl), `chips` (format, quality and genre chips), `background` (none \| artwork_blur \| glow), `artwork_component`, `visualizer` (a component of a module); and for Sonara's own [Visualizer](#visualizer-librarystream) (Phase 44, need `minimum_sonara_version` 1.16.0): `visualizer_preset` (`builtin:<id>`, or the id of a `visualizer_preset` template in `suggests`), `visualizer_palette` (preset \| artwork \| theme), `visualizer_transition` |
 | `sidebar` | `style` (solid \| transparent \| glass), `active` (pill \| bar \| tint), `icons` |
 | `cards` | `artwork_radius` (0–48, null = the theme's radius), `artists` (circle \| rounded \| square), `shadow` (none \| soft \| glow), `hover` (none \| lift \| glow \| zoom), `titles` (below \| overlay) |
 | `buttons` | `shape` (pill \| rounded \| square), `style` (solid \| soft \| outline) |
@@ -1957,6 +1957,7 @@ A Module is `{ id, name, description, author, license, homepage, repository, ver
 | `insights_dashboard` | the file of a dashboard (`format: "sonara-insights"`, `kind: "dashboard"`, Phase 43): music by name, no ids of people, devices, playlists or places | one of your Insights dashboards, with a review of what isn't in this library (see [Files of a definition](#files-of-a-definition)) | `insights.use` |
 | `insights_report` | the file of a report (`format: "sonara-insights"`, `kind: "report"`) | one of your Insights reports with its schedule, turned off until you turn it on, with the same review | `insights.use` |
 | `insights_card` | a design for statistics cards (`format: "sonara.insights_card"`): layout, colors and text as data, never pictures, addresses or code | one of your card designs, to choose when you make a card | `insights.use` |
+| `visualizer_preset` | a preset of the Visualizer (`format: "sonara.visualizer.preset"`, Phase 44): what is drawn, as data; its only code is shader text for the browser's graphics driver | one of your presets, or its update: what you changed on an installed one stays | `visualizer.use` |
 
 A template may carry up to 10 `tags` (1–40 characters each); the registry lists them as the entry's `categories`. Workflow template entries may also carry `requires: { permissions, modules }`.
 
@@ -1965,7 +1966,7 @@ A template may carry up to 10 `tags` (1–40 characters each); the registry list
 - `GET /registry/themes/{id}/preview?version=` (`system.manage`) → `{ id, name, version, official, manifest_sha256, components, contrast, requires: [{ id, minimum_version, status, installed_version, in_registry, name, registry_version, official }], suggests }` — the release, downloaded and checked, not installed.
 - `POST /registry/themes/{id}/install { version?, with_requirements? }` (`system.manage`) → `{ action, theme, modules }` — the release manifest is downloaded and checked (checksum; signature for official entries, which must have one), validated and installed (`409` when that version is installed). With `with_requirements`, the modules it requires that aren't here (or are too old) are installed from the registry first: `modules: [{ id, action (installed | updated | already_installed | not_in_registry), status, version?, needs_review? }]`. Their permissions still wait for review, and they still have to be enabled.
 - `GET /registry/templates/{id}?version=` (`library.view`) → the template (`{ id, kind, name, version, content, … }`) plus `{ official, can_apply, manifest_sha256 }` — what applying would create.
-- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template`, `added`, `workflow_id` with `review`, `collection_id` or `profile_id` with `name` and `review`, `plan_id` with `name`, `policy_id` with `name` and `review`, `design_id` with `name`, or `dashboard_id` or `report_id` with `name` and `review`); `403` without the kind's permission, `409 insights_disabled` (`details.reason` `server` or `person`) for the Insights kinds while Insights is off. Content is validated with the same rules as Sonara's own forms.
+- `POST /registry/templates/{id}/apply { version?, name? }` → `201 { kind, …ids }` (`layout_id`, `playlist_id`, `widget_id`, `organization_template`, `added`, `workflow_id` with `review`, `collection_id` or `profile_id` with `name` and `review`, `plan_id` with `name`, `policy_id` with `name` and `review`, `design_id` with `name`, `dashboard_id` or `report_id` with `name` and `review`, or `preset_id`, `preset_ref`, `name` and `lost`: what you changed before and no longer fits the new version); `403` without the kind's permission, `409 insights_disabled` or `visualizer_disabled` (`details.reason` `server` or `person`) for the kinds of Insights and the Visualizer while that is off. Content is validated with the same rules as Sonara's own forms.
 
 **For everyone:**
 - `GET /modules/extensions` → `{ items: [{ module: { id, name, version, health, runtime }, sidebar, settings_panels, dashboard_cards, context_actions, page_actions, import_providers, discovery_sections, metadata_fields, rewind_cards, right_panels, themes, slots, seek_bar_markers, components }] }`.
@@ -5991,6 +5992,90 @@ Of a summarized month Sonara keeps: per day and source, and per day, hour, playe
 - Others (shares, links, the public page, Blends) see of summarized months only whole days: none with a private session in it, and none with a play from any playlist while a playlist is hidden. A hidden play can't be told apart from the others any more, so more is left out than was hidden, never less.
 
 Plays that arrive late for a summarized month are kept one by one until the next run adds them to the sums. A month keeps the time zone it was counted in.
+
+## Visualizer (`library.stream`)
+
+Sonara Visualizer (Phase 44) shows pictures that follow the music. The browser draws them; the server keeps the presets, what people choose, and what other screens need to follow along. Routes are under `/visualizer`. Looking, choosing and one's own settings need `library.stream`. Making, importing and sharing presets, collections, rules and timelines, overlays and displays, and using lights also need **`visualizer.use`** (administrators, library managers and users; demo guests may make presets, but upload, share and connect nothing: 403 `demo_restricted`). Lights and the server's settings need `system.manage`.
+
+**Off.** While the Visualizer is off every route except the settings and the lights answers **409 `visualizer_disabled`**, `details.reason`: `server` (the settings group below) or `person` (their own switch). `GET /auth/me` says it at once: `features.visualizer`. Music, visualizer components of modules and the search for videos of the kind "visualizer" go on.
+
+**API keys** with `visualizer:read` may read (`GET`) presets, collections, palettes and analyses; everything else under `/visualizer` answers 403. Modules get the same with the permission `visualizer:read`, about people who share their listening with modules.
+
+**Limits**, per person: lists and lookups 120 a minute, changes 60 a minute, files of presets, collections and timelines 30 an hour, pictures 60 an hour (429 with `Retry-After`). A body is at most 32 KB, one with a preset's document 320 KB, an import 3 MB: more answers **413 `payload_too_large`** with `details.max_bytes`, before anything is read. More than 40 lists or objects in each other are refused (422).
+
+**Settings.** `GET` / `PUT /settings/visualizer` (`system.manage`): `{ enabled (true), stored_analysis (true), stored_analysis_cache_mb (256; 16–10240), displays (true), overlays (true), external_streams (true), max_hz (30; 1–30), lights_enabled (false), usage_statistics (true), max_presets (500; 1–10000, per person), max_images (200; 0–5000, per person) }`.
+
+**Real time.** Channel `visualizer` (signed-in sessions with `library.stream`, the person only; with a key `visualizer:read`): `visualizer.settings.updated` `{ what, … }`: what to load again (`person` with `fields`, `device` with `device_id`, `presets` and `marks` with `preset_ref`, `collections`, `rules`, `timelines`), `visualizer.started`, `visualizer.stopped`, `visualizer.preset.changed`, `visualizer.palette.changed`, `visualizer.session.updated`, `visualizer.companion.connected`, `visualizer.companion.disconnected`, `visualizer.error` and `visualizer.analysis.ready`. Ids, references, codes and counts only: no names, no texts, no shader code. Nothing is sent per beat; `/ws/visualizer` is for that.
+
+**Events** for workflows, event webhooks and modules: `visualizer.started` `{ device_id, device_type, preset_ref, mode }`, `visualizer.stopped` (also `seconds`), `visualizer.preset.changed` (also `previous_preset_ref`; only when somebody chose it: changes by a rule, a rotation or a workflow don't count), `visualizer.companion.connected` and `visualizer.companion.disconnected` `{ session_id, device_id, role }`, `visualizer.error` (also `code`, `backend`).
+
+### What there is, and settings
+
+- `GET /visualizer/capabilities` → `{ stored_analysis, displays, overlays, external_streams, lights, usage, can_edit (you hold visualizer.use), can_manage (system.manage), formats: { preset, catalog, catalog_etag }, default_preset, limits: { max_hz, max_presets, max_images, document } }`. The first six say what this server offers you now: show nothing that is false. `limits.document` is what a preset may hold (`layers`, `effects`, `mappings`, `document_bytes`, `code_bytes` …). `catalog_etag` changes with the layers and presets that come with Sonara.
+- `GET /visualizer/settings` → `{ settings, server_enabled }`, also while the Visualizer is off. `PATCH /visualizer/settings` with the settings to change → the same. A section changes only what it names; `null` puts a setting or a whole section back to its default. They hold on every device:
+
+```json
+{
+  "enabled": true,
+  "start_preset": null,
+  "palette": { "source": "preset", "colors": [], "behavior": "fixed", "locked": false },
+  "keep_choice": "song",
+  "rules_enabled": true,
+  "rotation_collection": null,
+  "track_info": "change",
+  "lyrics": { "on": false, "style": "line", "size": 1.0, "position": "bottom", "background": true },
+  "disabled_categories": [],
+  "safety": { "flashing": "standard", "motion": "standard", "brightness": 1.0, "contrast": 1.0, "intensity": 1.0, "speed": 1.0 },
+  "privacy": { "displays": true, "overlays": true, "waveform_to_apps": false, "usage": false },
+  "artwork_motion": true
+}
+```
+
+  - `start_preset` and `rotation_collection` have to be something you can use (422). Null: the preset used last, else `default_preset`.
+  - `palette.source`: `preset`, `artwork`, `playlist`, `theme`, `genre`, `time`, `procedural` or `custom` (with 2 to 6 `colors`); `behavior`: `fixed`, `rotate`, `beat`. `locked`: neither a preset nor a rule changes the colors.
+  - `keep_choice`: how long a preset chosen by hand wins over rules and rotation: `song`, `session`, `always`. `track_info`: `always`, `change` (for a moment when the song changes), `off`.
+  - `lyrics.style`: `line`, `words`, `scroll`; `size` 0.5–2.5; `position` `top`, `middle`, `bottom`.
+  - `safety.flashing`: `standard` keeps below three flashes a second, `reduced` also softens beats, `full` is only followed on a device where strong effects were accepted; `motion`: `standard`, `reduced`; `brightness` 0.1–1, `contrast` 0.5–1.5, `intensity` 0–1, `speed` 0.1–2. They hold for every picture, also recordings and displays.
+  - `privacy`: whether displays and overlays may follow your players, whether programs with a key get the raw waveform, and whether the presets you use are counted for you.
+- `GET /visualizer/settings/devices/{device_id}` → `{ device_id, settings, updated_at }` (null: nothing saved, these are the defaults) · `PUT` with all of them: what is left out goes back to its default. Only your own devices (404). `{ profile (off | battery | minimal | low | balanced | high | ultra | custom), quality (with custom), backend (automatic | webgl2 | canvas2d | lite), adaptive, sync_offset_ms (−500 to 500), keep_awake, ambient: { clock, dim, shift, timeout_min }, strong_allowed, default_preset, open_as (view | immersive | ambient) }`. `quality`: `{ max_fps, scale, max_ratio, max_pixels, particles, texture_size, shader_steps, effects (0–3), fft_size, analysis_rate, antialias, detail_3d, live_transitions }`, by default the numbers of `balanced`.
+
+### Presets
+
+A preset is a document that says what is drawn (below). It is named by a **reference**: `builtin:<id>` for those that come with Sonara, `preset:<uuid>` for the others. References are used wherever a preset is meant: settings, collections, rules, timelines, themes, and pins: `PUT /me/library/items?key=visualizer:<ref>` adds a preset to Your Library (404 for one you can't see), the page itself is `page:visualizer`. Library entries of the kind `visualizer` open `/visualizer?preset=<ref>`.
+
+- `GET /visualizer/presets?q=&category=&tag=&origin=&flashing=&motion=&favorite=&recent=&disabled=&limit=60&cursor=` → `{ items: [VisualizerPreset], next_cursor }`: those that come with Sonara, yours, and what others here share. `q` looks in names, descriptions, authors and tags. `origin`: `builtin`, `mine`, `shared`, or how it came (`own`, `copy`, `import`, `template`, `module`). `flashing` and `motion`: at most this much. `recent=true`: used ones, the last one first. Categories you switched off are left out unless you ask for one, or `disabled=true`. `limit` at most 100.
+- `GET /visualizer/presets/{ref}` → the preset with `document` and `changed` (the paths you changed on an installed one).
+- `POST /visualizer/presets` body `{ document }` (`visualizer.use`) → **201** `{ preset, notes: [{ path, code, message }] }`. `notes` say what was changed: `dropped` (a key this version doesn't know) and `raised` (it flashes or moves more than it said). 409 with `details: { limit }` at `max_presets`.
+- `PATCH /visualizer/presets/{ref}` body `{ version, document?, name?, description?, category?, tags?, visibility? }` → the same. `version` is the one the change was made from: **409** with `details: { reason: "version", current_version }` when somebody saved in between. `visibility: "server"` lets everyone here use and copy it. Only your own: 409 with `details.reason: "not_yours"` for a built-in or shared one (make a copy).
+- `DELETE /visualizer/presets/{ref}` → 204, your own. Collections and rules that name it skip it.
+- `PATCH /visualizer/presets/{ref}/marks` body `{ favorite?, skip_rotation?, controls? }` → VisualizerPreset. What you note about any preset, also a built-in or shared one. `controls`: values for its controls by id, `null` for one puts it back to the preset's own, `null` for all of them does that for all.
+
+**VisualizerPreset** = `{ ref, name, description, author, license, category, tags, origin (builtin | own | copy | import | template | module), mine, shared_by, visibility (private | server), flashing (none | mild | strong), motion (still | low | medium | high), requirements: { backends, cost, code, images, sources, groups }, preview_url, source_format, package: { id, version } | null, version, created_at, updated_at, marks: { favorite, skip_rotation, controls, uses, last_used_at } }`. `flashing`, `motion` and `requirements` are worked out from the document, never taken from what it says. `cost`: 100 is what the profile `balanced` allows at 1080p. `code`: it has shader text of its own.
+
+**The document** (`format: "sonara.visualizer.preset"`, `version: 1`, JSON of at most 256 KB) is `{ format, version, meta, accessibility: { flashing, motion, note? }, scene, controls, fallback?, assets? }`.
+
+- `meta`: `name`, `description`, `author`, `version` (`1.0.0`), `license`, `category`, `tags`, `homepage?` (shown as a link, never opened by Sonara), `based_on?: { name, author }`.
+- `scene`: `background: { color }`, up to 16 `layers` from bottom to top, up to 8 `effects` over all of it, `camera?`, `palette`, up to 64 `mappings`, `graph?`, `transition?: { type, duration }`, `speed` (0.1–3).
+- A layer: `{ id, type, name?, visible, opacity, blend, transform: { x, y, scale, stretch, rotation }, mask?, params, effects? (2) }`. An effect: `{ type, enabled, params }`. Which types there are and what their `params` take is the catalog (`server/sonara/services/visualizer/catalog.json`).
+- A mapping moves one number by something in the music: `{ id, enabled, source, band? (with source band: { from, to } in Hz), target, mode (set | add | multiply), min, max, sensitivity (0–4), threshold (0–0.95), invert, curve, attack, release }` (ms). `min` and `max` are values of the target at silence and at full level. Targets: `layers.<id>.params.<key>`, `layers.<id>.opacity`, `layers.<id>.visible`, `layers.<id>.transform.<key>`, `layers.<id>.effects.<n>.<key>`, `effects.<n>.<key>`, `camera.<key>`, `palette.shift`, `scene.speed`. Not everything can be moved by the sound; the catalog says what (`animatable`).
+- `palette`: `{ source, colors (2–6), background, text, behavior, speed, shift, monochrome, contrast (normal | high) }`. Colors in parameters are `#rrggbb`, `#rrggbbaa`, `palette:0` to `palette:5`, `palette:bg`, `palette:text` or `transparent`.
+- `graph`: up to 64 `nodes` `{ id, type, x, y, params }` and 128 `edges` `{ from: "<node>.<output>", to: "<node>.<input>" }`; ports have to be of the same kind, an input has one connection, and there are no circles.
+- `controls`: up to 12 sliders and switches for people who don't open an editor: `{ id, label, help?, type (number | boolean | choice | color | gradient | text | image), targets: [{ path, min?, max? }], default }`. A number goes from 0 to 1, the way from each target's `min` to its `max`; `default` is worked out from the scene.
+- `fallback`: a scene for browsers without WebGL 2. `assets`: pictures inside a file, `{ id, name, mime, data }` with base64, at most 4 and 1.5 MB together. In the app pictures are uploaded on their own and named `asset:<uuid>`; a document with `assets` is only taken by an import.
+
+A document is refused (422, a path and a sentence per problem) when something has the wrong type, is out of its range or names what isn't there, and when a newer Sonara made it. Keys this version doesn't know are left out with a note. No value is an address that Sonara opens, and nothing in it runs on the server: the only code is shader text in parameters of the type `code`, for the graphics driver of the browser.
+
+**How much it flashes and moves** can be said higher than it is, never lower. `flashing` is the highest of its visible layers and effects; every connection from a beat, an onset or anything with an attack under 80 ms adds how much of the picture's brightness it moves, and 25 % together make it `mild`, 60 % `strong`. `motion` is the highest of its layers and effects, one more above a speed of 1.5 or with a shaking camera. Presets marked `strong` are never started by a rule, a rotation, a workflow, a display or a theme on a device where nobody accepted strong effects.
+
+<!-- Builder S1: collections, rules, pictures, import, export, copies, updates, usage -->
+
+<!-- Builder S2: prepared analyses, palettes, timelines -->
+
+<!-- Builder S3: /ws/visualizer, sessions, displays, overlays -->
+
+<!-- Builder S4: lights -->
+
+<!-- Builder S5: Sonara Flow, modules -->
 
 ## Planned endpoints
 

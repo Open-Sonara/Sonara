@@ -169,7 +169,7 @@ def foreign(value: dict[str, Any] | None = None) -> dict[str, Any]:
     """A valid document from somewhere else: with keys this version doesn't know, on every level."""
     out = deepcopy(value or document("From elsewhere"))
     out["exported_with"] = "Something 3.1"
-    out["meta"]["homepage"] = "https://example.com/presets"
+    out["meta"]["rating"] = 5
     out["scene"]["layers"][0]["secret"] = {"deep": [1, 2, 3]}
     out["scene"]["camera2"] = {}
     return out
@@ -212,6 +212,9 @@ def _hostile() -> dict[str, dict[str, Any]]:
         "a name without end": _set("meta.name", "x" * 5000),
         "a name that hides something": _set("meta.name", "\x00"),
         "an unknown category": _set("meta.category", "malware"),
+        "a homepage that runs something": _set("meta.homepage", "javascript:alert(1)"),
+        "a homepage with a password": _set("meta.homepage", "https://user:secret@example.com/"),
+        "a homepage that is markup": _set("meta.homepage", 'https://example.com/"><script>'),
         "too many tags": _set("meta.tags", [f"tag{n}" for n in range(400)]),
         "a layer nobody has": _set("scene.layers.0.type", "eval"),
         "a type that is an object": _set("scene.layers.0.type", {"toString": "x"}),
@@ -228,6 +231,7 @@ def _hostile() -> dict[str, dict[str, Any]]:
         "a color that is markup": _set("scene.background.color", "red;}</style><script>"),
         "a target that isn't there": _set("scene.mappings.0.target", "layers.other.opacity"),
         "a target outside the scene": _set("scene.mappings.0.target", "window.location"),
+        "a connection beyond the range": _set("scene.mappings.0.max", 1e8),
         "a source nobody has": _set("scene.mappings.0.source", "microphone"),
         "a control without a target": _set("controls.0.targets", []),
         "a control for something else": _set("controls.0.targets.0.path", "constructor.prototype"),

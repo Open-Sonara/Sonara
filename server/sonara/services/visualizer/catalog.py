@@ -13,14 +13,24 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from importlib import resources
 from typing import Any
 
 from sonara.services.visualizer import refs
 
-__all__ = ["Catalog", "Kind", "Spec", "builtin", "builtin_documents", "catalog", "default_ref", "etag"]
+__all__ = [
+    "Catalog",
+    "Kind",
+    "Spec",
+    "builtin",
+    "builtin_documents",
+    "catalog",
+    "default_ref",
+    "etag",
+    "with_kinds",
+]
 
 Spec = Mapping[str, Any]
 
@@ -38,6 +48,7 @@ class Kind:
     flashing: str = "none"
     motion: str = "still"
     cost: float = 0.0
+    coverage: float = 1.0  # layers: how much of the picture one usually covers, 0 to 1
     inputs: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # nodes: port id -> port
     outputs: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
@@ -49,6 +60,7 @@ class Catalog:
     categories: Mapping[str, Mapping[str, Any]]
     sources: Mapping[str, Mapping[str, Any]]
     blends: frozenset[str]
+    masks: frozenset[str]
     curves: frozenset[str]
     transitions: Mapping[str, Mapping[str, Any]]
     layers: Mapping[str, Kind]
@@ -108,6 +120,7 @@ def _kind(item: Mapping[str, Any]) -> Kind:
         flashing=str(item.get("flashing") or "none"),
         motion=str(item.get("motion") or "still"),
         cost=float(item.get("cost") or 0),
+        coverage=float(item.get("coverage", 1)),
         inputs=_by_id(item.get("inputs")),
         outputs=_by_id(item.get("outputs")),
     )
@@ -123,6 +136,11 @@ def _read(name: str) -> Any:
     )
 
 
+def with_kinds(cat: Catalog, layers: Any, effects: Any) -> Catalog:
+    """The catalog with other layers and effects, for checks that mustn't depend on the ones there are."""
+    return replace(cat, layers=_kinds(layers), effects=_kinds(effects))
+
+
 @lru_cache(maxsize=1)
 def catalog() -> Catalog:
     raw = _read("catalog.json")
@@ -135,6 +153,7 @@ def catalog() -> Catalog:
         categories=_by_id(raw["categories"]),
         sources=_by_id(raw["sources"]),
         blends=frozenset(map(_ident, raw["blends"])),
+        masks=frozenset(map(_ident, raw["masks"])),
         curves=frozenset(map(_ident, raw["curves"])),
         transitions=_by_id(raw["transitions"]),
         layers=_kinds(raw["layers"]),

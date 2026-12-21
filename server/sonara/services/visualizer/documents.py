@@ -32,6 +32,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from sonara.core.errors import ValidationFailed
 from sonara.core.text import plain_text, storable
@@ -45,13 +46,15 @@ Object = dict[str, Any]
 MAX_PROBLEMS, MAX_NOTES = 20, 50
 PALETTE_COLORS = (2, 6)
 SPEED = (0.1, 3.0)
+MULTIPLY = (-100.0, 100.0)
+PLACE = 100_000.0  # where the editor shows a node
 RATE = (0.0, 10_000.0)  # attack and release in ms
 SENSITIVITY, THRESHOLD, TRANSITION = 4.0, 0.95, 10.0
 AMOUNT = 1_000_000.0  # any number that has no range of its own
 HERTZ = (20.0, 20_000.0)
-EVENT, FAST_ATTACK_MS = "event", 80
+EVENT, SMOOTH, FAST_ATTACK_MS = "event", "smooth", 80
+ATTACK, RELEASE = 80, 300
 MILD_AT, STRONG_AT, FAST_SPEED = 0.25, 0.6, 1.5
-MASKS = ("circle", "rounded", "gradient", "artwork", "layer")
 MODES = ("set", "add", "multiply")
 IMAGE_TYPES = ("image/webp", "image/png", "image/jpeg")
 CONTRASTS = ("normal", "high")
@@ -62,7 +65,7 @@ CONTROLS = {"number": ("number", "integer"), "boolean": ("boolean",), "choice": 
 ID = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?|transparent|palette:(?:[0-5]|bg|text)")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
-_SEMVER = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}(?:[-+][0-9A-Za-z.-]{1,32})?")
+_SEMVER = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
 _ASSET_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -342,10 +345,10 @@ class _Walk:
     def mask(self, raw: Any, path: str) -> Object:
         found = self.object(raw, path, ("type", "layer", "feather", "invert", "size"))
         mask: Object = {
-            "type": self.one_of(found.get("type"), f"{path}.type", MASKS),
-            "feather": self.number(found.get("feather", 0), f"{path}.feather", 0, 1),
+            "type": self.one_of(found.get("type"), f"{path}.type", self.catalog.masks),
+            "feather": self.number(found.get("feather", 0.05), f"{path}.feather", 0, 1),
             "invert": self.boolean(found.get("invert", False), f"{path}.invert"),
-            "size": self.number(found.get("size", 1), f"{path}.size", 0, 1),
+            "size": self.number(found.get("size", 0.8), f"{path}.size", 0, 2),
         }
         if mask["type"] == "layer":
             mask["layer"] = self.ident(found.get("layer"), f"{path}.layer")
@@ -430,20 +433,24 @@ class _Walk:
         source = self.one_of(
             found.get("source"), f"{path}.source", self.catalog.sources, "something that is measured"
         )
+        target = self.target(found.get("target"), f"{path}.target", scene)
+        mode = self.one_of(found.get("mode", "set"), f"{path}.mode", MODES)
+        low, high = _range(target_spec(scene, target, self.catalog) or {}, mode)
+        start, end = (1.0, 1.0) if mode == "multiply" else (low, high)
         mapping: Object = {
             "id": self.ident(found.get("id"), f"{path}.id"),
             "enabled": self.boolean(found.get("enabled", True), f"{path}.enabled"),
             "source": source,
-            "target": self.target(found.get("target"), f"{path}.target", scene),
-            "mode": self.one_of(found.get("mode", "set"), f"{path}.mode", MODES),
-            "min": self.number(found.get("min", 0), f"{path}.min", -AMOUNT, AMOUNT),
-            "max": self.number(found.get("max", 1), f"{path}.max", -AMOUNT, AMOUNT),
+            "target": target,
+            "mode": mode,
+            "min": self.number(found.get("min", start), f"{path}.min", low, high),
+            "max": self.number(found.get("max", end), f"{path}.max", low, high),
             "sensitivity": self.number(found.get("sensitivity", 1), f"{path}.sensitivity", 0, SENSITIVITY),
             "threshold": self.number(found.get("threshold", 0), f"{path}.threshold", 0, THRESHOLD),
             "invert": self.boolean(found.get("invert", False), f"{path}.invert"),
             "curve": self.one_of(found.get("curve", "linear"), f"{path}.curve", self.catalog.curves),
-            "attack": self.number(found.get("attack", 0), f"{path}.attack", *RATE),
-            "release": self.number(found.get("release", 0), f"{path}.release", *RATE),
+            "attack": self.number(found.get("attack", ATTACK), f"{path}.attack", *RATE),
+            "release": self.number(found.get("release", RELEASE), f"{path}.release", *RATE),
         }
         if found.get("band") is not None:
             mapping["band"] = self.band(found["band"], f"{path}.band")
@@ -467,15 +474,15 @@ class _Walk:
         return {
             "id": self.ident(found.get("id"), f"{path}.id"),
             "type": kind.type,
-            "x": self.number(found.get("x", 0), f"{path}.x", -AMOUNT, AMOUNT),
-            "y": self.number(found.get("y", 0), f"{path}.y", -AMOUNT, AMOUNT),
+            "x": self.number(found.get("x", 0), f"{path}.x", -PLACE, PLACE),
+            "y": self.number(found.get("y", 0), f"{path}.y", -PLACE, PLACE),
             "params": self.params(found.get("params"), f"{path}.params", kind.params),
         }
 
     def graph(self, raw: Any, path: str, scene: Object) -> Object:
         """The node editor's graph: nodes, and edges ``{from: "<node>.<output>", to: "<node>.<input>"}`` between ports of
         the same kind. Every input has one source, and there are no circles. A node with a parameter ``target`` moves
-        what a mapping could move."""
+        what a mapping could move; one that gives a color, any color."""
         found = self.object(raw, path, ("nodes", "edges"))
         limits = self.catalog.limits
         nodes = self.once(self.items(found.get("nodes"), f"{path}.nodes", limits["nodes"], self.node), path)
@@ -484,8 +491,12 @@ class _Walk:
 
         for node in nodes:
             if target := node["params"].get(TARGET):
+                at = f"{path}.nodes.{node['id']}.params.{TARGET}"
+                colors = any(p.get("type") == "color" for p in kinds[node["id"]].inputs.values())
                 with suppress(_Refused):  # it's noted: the others are still looked at
-                    self.target(target, f"{path}.nodes.{node['id']}.params.{TARGET}", scene)
+                    self.target(target, at, scene, moving=not colors)
+                    if colors and (target_spec(scene, target, self.catalog) or {}).get("type") != "color":
+                        raise self.refuse(at, "isn't a color")
 
         def port(item: Any, at: str, side: str) -> tuple[str, str]:
             name, _, ident = item.partition(".") if isinstance(item, str) else ("", "", "")
@@ -501,7 +512,7 @@ class _Walk:
             given = self.object(item, at, ("from", "to"))
             start, gives = port(given.get("from"), f"{at}.from", "output")
             end, takes = port(given.get("to"), f"{at}.to", "input")
-            if gives != takes and "color" in (gives, takes):
+            if gives != takes:
                 raise self.refuse(at, f"connects a {gives} to a {takes}")
             if end in taken:
                 raise self.refuse(f"{at}.to", "already gets its value from another node")
@@ -514,6 +525,7 @@ class _Walk:
         return {"nodes": nodes, "edges": edges}
 
     def scene(self, raw: Any, path: str) -> Object:
+        """``fallback``: the scene for browsers without WebGL 2, so everything in it has to work without."""
         keys = (
             "background",
             "layers",
@@ -538,6 +550,13 @@ class _Walk:
             "speed": self.number(found.get("speed", 1), f"{path}.speed", *SPEED),
         }
         self.once(scene["layers"], f"{path}.layers")
+        for layer in scene["layers"] if path == "fallback" else ():
+            kind = cat.layers[layer["type"]]
+            if "canvas2d" not in kind.backends:
+                self.refuse(
+                    f"{path}.layers.{layer['id']}.type",
+                    f"{kind.label} needs WebGL 2, so it can't be in the replacement for browsers without",
+                )
         names = {layer["id"] for layer in scene["layers"]}
         for layer in scene["layers"]:
             other = (layer.get("mask") or {}).get("layer")
@@ -574,11 +593,18 @@ class _Walk:
 
     def meta(self, raw: Any) -> Object:
         limits = self.catalog.limits
-        given = dict(raw) if isinstance(raw, dict) else raw
-        if isinstance(given, dict) and given.pop("homepage", None):
-            self.note("meta.homepage", "dropped", "presets don't keep addresses, so this one was left out")
-        keys = ("name", "description", "author", "version", "license", "category", "tags", "based_on")
-        found = self.object(given, "meta", keys)
+        keys = (
+            "name",
+            "description",
+            "author",
+            "version",
+            "license",
+            "category",
+            "tags",
+            "homepage",
+            "based_on",
+        )
+        found = self.object(raw, "meta", keys)
         meta: Object = {}
 
         def put(key: str, read: Callable[[Any, str], Any]) -> None:
@@ -596,11 +622,17 @@ class _Walk:
             found = self.items(
                 value, at, limits["tags"], lambda t, i: self.text(t, i, limits["tag"], needed=True)
             )
-            return list(dict.fromkeys(found))
+            return list({tag.lower(): tag for tag in reversed(found)}.values())[::-1]
+
+        def homepage(value: Any, at: str) -> str:
+            """Where its author is found: only shown as a link, never opened by Sonara."""
+            if not isinstance(value, str) or len(value) > limits["homepage"] or not _web_address(value):
+                raise self.refuse(at, "has to be an address that starts with https:// or http://")
+            return value.strip()
 
         def based_on(value: Any, at: str) -> Object:
             given = self.object(value, at, ("name", "author"))
-            return {k: self.text(given.get(k), f"{at}.{k}", limits["name"]) for k in ("name", "author")}
+            return {k: self.text(given.get(k), f"{at}.{k}", limits[k]) for k in ("name", "author")}
 
         put("name", lambda v, at: self.text(v, at, limits["name"], needed=True))
         put("description", lambda v, at: self.text(v, at, limits["description"], lines=True))
@@ -609,6 +641,8 @@ class _Walk:
         put("license", lambda v, at: self.text(v, at, limits["license"]))
         put("category", lambda v, at: self.one_of(v, at, self.catalog.categories, "a category"))
         put("tags", tags)
+        if found.get("homepage"):
+            put("homepage", homepage)
         if found.get("based_on") is not None:
             put("based_on", based_on)
         return meta
@@ -628,10 +662,10 @@ class _Walk:
                 raise self.refuse(
                     f"{at}.path", f"a control of the type {kind} can't change {spec.get('label')}"
                 )
-            for key in ("min", "max") if kind == "number" else ():
-                if given.get(key) is not None:
-                    low, high = float(spec.get("min", -AMOUNT)), float(spec.get("max", AMOUNT))
-                    out[key] = self.number(given[key], f"{at}.{key}", low, high)
+            if kind == "number":
+                low, high = _range(spec, "set")
+                for key, end in (("min", low), ("max", high)):
+                    out[key] = self.number(given.get(key, end), f"{at}.{key}", low, high)
             return out
 
         control: Object = {
@@ -644,10 +678,8 @@ class _Walk:
             raise self.refuse(f"{path}.targets", "is missing: what does it change?")
         if found.get("help"):
             control["help"] = self.text(found["help"], f"{path}.help", limits["note"])
-        if control["targets"]:
-            spec, given = control_spec(scene, control, self.catalog), found.get("default")
-            given = control_default(scene, control, self.catalog) if given is None else given
-            control["default"] = self.value(spec, given, f"{path}.default")
+        if control["targets"]:  # what a file says of it doesn't count: it follows from the scene
+            control["default"] = control_default(scene, control, self.catalog)
         return control
 
     def pictures(self, raw: Any) -> list[Object]:
@@ -732,7 +764,9 @@ class _Walk:
             "controls",
         )
         if found.get("fallback") is not None:
-            document["fallback"] = self.scene(found["fallback"], "fallback")
+            fallback = self.scene(found["fallback"], "fallback")
+            if fallback["layers"]:
+                document["fallback"] = fallback
         if pictures:
             document["assets"] = pictures
         document["accessibility"] = self.accessibility(found.get("accessibility"), document)
@@ -795,7 +829,31 @@ def control_default(
     if control["type"] != "number":
         return now
     low, high = float(first.get("min", spec.get("min", 0))), float(first.get("max", spec.get("max", 1)))
-    return max(0.0, min(1.0, (float(now) - low) / (high - low))) if high != low else 0.0
+    return round(max(0.0, min(1.0, (float(now) - low) / (high - low))), 6) if high != low else 0.0
+
+
+def _range(spec: Spec, mode: str) -> tuple[float, float]:
+    """What a connection's ``min`` and ``max`` may be: values of what it moves, what is added to them, or a factor."""
+    if mode == "multiply":
+        return MULTIPLY
+    if spec.get("type") not in ("number", "integer"):
+        return 0.0, 1.0
+    low, high = float(spec.get("min", -AMOUNT)), float(spec.get("max", AMOUNT))
+    return (low - high, high - low) if mode == "add" else (low, high)
+
+
+def _web_address(value: str) -> bool:
+    """An http(s) address without a name and password in it."""
+    try:
+        parts = urlsplit(value.strip())
+        return (
+            parts.scheme in ("http", "https")
+            and bool(parts.hostname)
+            and "@" not in parts.netloc
+            and not re.search(r"[\s<>\"'`\\\x00-\x1f\x7f]", value.strip())
+        )
+    except ValueError:
+        return False
 
 
 def _value_at(scene: Mapping[str, Any], path: str, spec: Spec) -> Any:
@@ -847,67 +905,75 @@ def _circular(edges: Iterable[Mapping[str, Any]]) -> bool:
 # --- how much it flashes and moves ------------------------------------------------------------------------------------------
 
 
-def _sudden_nodes(graph: Mapping[str, Any], cat: Catalog) -> set[str]:
-    """The nodes whose value can jump: those that say when something happens, and everything after them."""
-    found = set()
-    for node in graph.get("nodes") or ():
-        gives = cat.nodes[node["type"]].outputs.values()
-        source = cat.sources.get(str((node.get("params") or {}).get("source") or ""), {})
-        if source.get("kind") == EVENT or any(port.get("type") == "trigger" for port in gives):
-            found.add(node["id"])
-    edges = [(_node(e["from"]), _node(e["to"])) for e in graph.get("edges") or ()]
-    grown = True
-    while grown:
-        after = {end for start, end in edges if start in found} - found
-        found |= after
-        grown = bool(after)
-    return found
+def _swing(scene: Mapping[str, Any], cat: Catalog, target: str, mode: str, start: float, end: float) -> float:
+    """How much one quick connection can change the brightness of the whole picture, 0 to 1."""
+    spec = target_spec(scene, target, cat)
+    flash = float((spec or {}).get("flash") or 0)
+    if spec is None or not flash:
+        return 0.0
+    parts = target.split(".")
+    layer = next((i for i in scene["layers"] if parts[0] == "layers" and i["id"] == parts[1]), None)
+    if layer is not None and not layer["visible"] and parts[2:] != ["visible"]:
+        return 0.0
+    share = 1.0
+    if spec["type"] in ("number", "integer"):
+        span = float(spec["max"]) - float(spec["min"])
+        moved = abs(end - start) * (abs(float(_value_at(scene, target, spec))) if mode == "multiply" else 1.0)
+        share = min(1.0, moved / span) if span > 0 else 0.0
+    if layer is None:
+        return share * flash
+    # Opacity, visibility and size are the same for every layer: with a small one they change less of the picture.
+    common = len(parts) == 3 or parts[2] == "transform"
+    weight = cat.layers[layer["type"]].coverage if common else 1.0
+    return share * flash * weight * (1.0 if parts[2] == "opacity" else float(layer["opacity"]))
 
 
-def _pushes(scene: Mapping[str, Any], cat: Catalog) -> Iterator[tuple[str, float]]:
-    """(target, share of its range) of every connection that moves something suddenly: one from something that happens
-    (a beat, an onset), or one that follows within :data:`FAST_ATTACK_MS`."""
-    for mapping in scene.get("mappings") or ():
-        source = cat.sources.get(mapping["source"], {})
-        sudden = source.get("kind") == EVENT or mapping.get("attack", 0) < FAST_ATTACK_MS
-        spec = target_spec(scene, mapping["target"], cat)
-        if not mapping.get("enabled", True) or not sudden or spec is None:
-            continue
-        span = float(spec.get("max", 1)) - float(spec.get("min", 0))
-        if span > 0:
-            yield mapping["target"], abs(float(mapping["max"]) - float(mapping["min"])) / span
+def _moved(scene: Mapping[str, Any], cat: Catalog) -> Iterator[tuple[bool, str, str, float, float]]:
+    """(quick, target, mode, min, max) of every connection from the sound to something. Quick: it comes from something
+    that happens (a beat, an onset), or follows within :data:`FAST_ATTACK_MS`. From a graph: unless the node before
+    the last one is one that smooths."""
+    for item in scene.get("mappings") or ():
+        if item["enabled"]:
+            kind = cat.sources.get(item["source"], {}).get("kind")
+            quick = kind == EVENT or item["attack"] < FAST_ATTACK_MS
+            yield quick, item["target"], item["mode"], float(item["min"]), float(item["max"])
     graph = scene.get("graph") or {}
-    jumps = _sudden_nodes(graph, cat)
-    for node in graph.get("nodes") or ():
-        if node["id"] in jumps and (node.get("params") or {}).get(TARGET):
-            yield node["params"][TARGET], 1.0  # what comes out isn't known here: as much as it can be
+    nodes = {n["id"]: n for n in graph.get("nodes") or ()}
+    for edge in graph.get("edges") or ():
+        node, before = nodes[_node(edge["to"])], nodes[_node(edge["from"])]
+        target = node["params"].get(TARGET)
+        if not target:
+            continue
+        smooth = before["type"] == SMOOTH and _node_value(before, "attack", cat) >= FAST_ATTACK_MS
+        if any(port.get("type") == "color" for port in cat.nodes[node["type"]].inputs.values()):
+            yield not smooth, target, "set", 0.0, 1.0
+        else:
+            low, high = (_node_value(node, key, cat) for key in ("min", "max"))
+            yield not smooth, target, str(node["params"].get("mode", "set")), low, high
+
+
+def _node_value(node: Mapping[str, Any], key: str, cat: Catalog) -> float:
+    default = cat.nodes[node["type"]].params.get(key, {}).get("default", 0)
+    return float(node["params"].get(key, default))
 
 
 def _scene_floor(scene: Mapping[str, Any], cat: Catalog) -> tuple[int, int]:
-    shown = {
-        i["id"]: i for i in scene.get("layers") or () if i.get("visible", True) and i.get("opacity", 1) > 0
-    }
-    kinds = [cat.layers[item["type"]] for item in shown.values()]
-    effects = [
-        *(scene.get("effects") or ()),
-        *(e for item in shown.values() for e in item.get("effects") or ()),
+    shown = [item for item in scene["layers"] if item["visible"]]
+    effects = [*(scene.get("effects") or ()), *(e for item in shown for e in item.get("effects") or ())]
+    kinds = [
+        *(cat.layers[item["type"]] for item in shown),
+        *(cat.effects[e["type"]] for e in effects if e["enabled"]),
     ]
-    active = [cat.effects[e["type"]] for e in effects if e.get("enabled", True)]
-    flashing = max((FLASHING.index(k.flashing) for k in (*kinds, *active)), default=0)
+    flashing = max((FLASHING.index(k.flashing) for k in kinds), default=0)
     motion = max((MOTION.index(k.motion) for k in kinds), default=0)
-    total = 0.0
-    for target, share in _pushes(scene, cat):
-        head, _, rest = target.partition(".")
-        layer = shown.get(rest.partition(".")[0]) if head == "layers" else None
-        if head == "layers" and layer is None:
-            continue
-        spec = target_spec(scene, target, cat) or {}
-        total += share * float(spec.get("flash") or 0) * float(layer.get("opacity", 1) if layer else 1)
+    total, shaken = 0.0, False
+    for quick, target, mode, start, end in _moved(scene, cat):
+        shaken = shaken or target == "camera.shake"
+        total += _swing(scene, cat, target, mode, start, end) if quick else 0.0
+    total = math.floor(total * 1e4 + 0.5) / 1e4  # rounded, so that both languages agree at the edge
     if total >= MILD_AT:
         flashing = max(flashing, FLASHING.index("strong" if total >= STRONG_AT else "mild"))
-    targets = [m["target"] for m in scene.get("mappings") or () if m.get("enabled", True)]
-    targets += [(n.get("params") or {}).get(TARGET) for n in (scene.get("graph") or {}).get("nodes") or ()]
-    if scene.get("speed", 1) > FAST_SPEED or "camera.shake" in targets:
+    if scene.get("speed", 1) > FAST_SPEED or shaken:
         motion = min(motion + 1, len(MOTION) - 1)
     return flashing, motion
 
@@ -933,15 +999,17 @@ def requirements(document: Mapping[str, Any], catalog: Catalog | None = None) ->
     scene = document["scene"]
     kinds = [cat.layers[item["type"]] for item in scene["layers"] if item.get("visible", True)]
     effects = [cat.effects[e["type"]] for e in scene.get("effects") or () if e.get("enabled", True)]
-    backends = [b for b in ("webgl2", "canvas2d", "lite") if all(b in k.backends for k in kinds)]
+    drawn = [*kinds, *effects]
+    backends = [b for b in ("webgl2", "canvas2d", "lite") if all(b in k.backends for k in drawn)]
     if document.get("fallback") and "canvas2d" not in backends:
         backends.append("canvas2d")
     sources = {m["source"] for m in scene.get("mappings") or () if m.get("enabled", True)}
     nodes = (scene.get("graph") or {}).get("nodes") or ()
-    sources |= {str(n["params"].get("source") or "") for n in nodes} & cat.sources.keys()
+    # nodes of a kind of sound are called like it (beat, onset, band), one for the others has it as its parameter
+    sources |= {str(n["params"].get("source") or n["type"]) for n in nodes} & cat.sources.keys()
     return {
         "backends": backends,
-        "cost": round(sum(k.cost for k in (*kinds, *effects)), 1),
+        "cost": round(sum(k.cost for k in drawn), 1),
         "code": next(code_of(document), None) is not None,
         "images": len(asset_ids(document)),
         "sources": sorted(sources),
