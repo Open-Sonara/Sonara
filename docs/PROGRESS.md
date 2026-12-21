@@ -746,7 +746,7 @@ Pictures that follow the music, drawn by the browser (`web/src/lib/visualizer`, 
 | 44f: foundation — migration 0115 (presets, marks, collections, rules, timelines, pictures, settings per device, usage, lights), documents checked against the engine's catalog with how much they flash and move worked out, settings for the server, a person and a device, presets with marks, the registries others fill (events, permissions, scopes, templates, themes, module extensions, merges, Vault, tick), the center's frame with a first preset list | ✅ | `visualizer.use`; `system.manage` for the server's settings and lights. The center lists only what works (`lib/viz-app/built/u*.ts`), and `GET /visualizer/capabilities` names only what a part of the server provides |
 | 44v1: spectrum, waveform, spectrogram, meters, light version | ⬜ | |
 | 44v2: particles, geometry, fluid | ⬜ | |
-| 44v3: shaders, effects, transitions, shader formats of others, safety | ⬜ | |
+| 44v3: shaders, effects, transitions, shader formats of others, safety | ✅ | The layer `shader` (own GLSL with values that become controls, passes, Shadertoy and ISF code, checks, measured before it's shown); 15 effects and 10 transitions in WebGL and Canvas 2D, shows that wait for a beat or the next song; the flash limiter proven on the canvas (`scripts/visualizer-lab/safety.mjs`: never more than 3 flashes a second, none with reduced flashing, also for displays, overlays, recordings and during transitions); presets Genesis, Ocean, Prism, Eclipse, Tunnel, Kaleidoscope, Ambient, and Aurora with a glow |
 | 44v4: three-dimensional scenes | ⬜ | |
 | 44v5: covers, palettes, text, lyrics, video, pictures | ⬜ | |
 | 44v6: MilkDrop and Butterchurn presets | ⬜ | |
