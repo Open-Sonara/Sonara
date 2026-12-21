@@ -1,6 +1,6 @@
 """Sonara Visualizer (Phase 44), what is connected now (``/visualizer/sessions``) and pages for streaming software
 (``/visualizer/overlays``). Builder S3. Who may call, limits and sizes: ``api/visualizer_common.py``. What goes over the wire:
-``api/visualizer_ws.py``; what an overlay's page loads: ``visualizer_public.py``.
+``api/visualizer_ws.py``; what an overlay's page loads: ``overlays_public.py``.
 
 Everything here is about the person who asks: an administrator sees and ends nobody else's screens.
 """

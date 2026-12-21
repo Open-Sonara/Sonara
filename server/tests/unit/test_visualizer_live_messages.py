@@ -87,6 +87,20 @@ def test_a_state_holds_only_what_is_described() -> None:
     assert m.position_at({**out, "playing": False}, NOW + 5000) == 12.346
     assert m.position_at(out, NOW + 10**7) == 200  # never past the end
     assert m.state({"at": NOW - 10**6}, NOW)["at"] == NOW  # a clock that can't be right
+    # the engine's words for a picture that isn't live travel as they are, others are dropped
+    for reason in (
+        "embed",
+        "device",
+        "elsewhere",
+        "ios",
+        "no_web_audio",
+        "not_started",
+        "silent",
+        "failed",
+        "other",
+    ):
+        assert m.state({"basis": "estimated", "reason": reason}, NOW)["reason"] == reason
+    assert m.state({"basis": "estimated", "reason": "<b>"}, NOW)["reason"] is None
 
 
 def test_odd_values_in_a_state() -> None:

@@ -62,7 +62,7 @@ BASES = ("measured", "estimated", "stored", "simulated", "none")
 MODES = ("off", "view", "immersive", "ambient")
 OPEN_MODES = MODES[1:]
 # why a player's picture isn't live
-REASONS = ("embed", "ios", "not_started", "silent", "no_web_audio", "elsewhere")
+REASONS = ("embed", "device", "elsewhere", "ios", "no_web_audio", "not_started", "silent", "failed", "other")
 CAUSES = ("person", "rule", "rotation", "flow", "theme", "timeline", "fallback")
 BACKENDS = ("webgl2", "canvas2d", "lite")
 REPORTS = ("started", "ended", "preset", "fallback", "slow", "error", "context_lost")

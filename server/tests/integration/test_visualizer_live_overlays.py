@@ -438,9 +438,9 @@ def test_every_reason_is_the_same_404(studio: Studio, monkeypatch: pytest.Monkey
 
 
 def test_guessing_is_slow(studio: Studio, monkeypatch: pytest.MonkeyPatch) -> None:
-    from sonara.api.v1 import visualizer_public
+    from sonara.api.v1 import overlays_public
 
-    monkeypatch.setattr(visualizer_public, "PER_IP", 3)
+    monkeypatch.setattr(overlays_public, "PER_IP", 3)
     for _ in range(3):
         _fails(studio.opens("viz_nothing"), 404, "not_found")
     _fails(studio.opens("viz_nothing"), 429, "rate_limited")
