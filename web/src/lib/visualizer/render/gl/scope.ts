@@ -245,7 +245,9 @@ export class GlScope {
         return b;
       },
       swap() {
-        [a, b] = [b, a];
+        const was = a;
+        a = b;
+        b = was;
       },
     };
   }
