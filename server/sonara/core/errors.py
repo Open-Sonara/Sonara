@@ -97,6 +97,12 @@ class Conflict(SonaraError):
     status_code, code = 409, "conflict"
 
 
+class PayloadTooLarge(SonaraError):
+    """A body is larger than its route takes (``details.max_bytes``). Raised before it's parsed."""
+
+    status_code, code = 413, "payload_too_large"
+
+
 class ProtectionBlocked(SonaraError):
     """Sonara Vault couldn't establish the protection an operation requires (§55.20), so the operation didn't run.
     ``details``: ``operation_id`` (the recorded ``vault_operations`` row), ``reason`` and what the reason names
@@ -185,6 +191,13 @@ class InsightsDisabled(Conflict):
     (``person``). Plays are still recorded; Statistics, Rewind and Time Machine go on."""
 
     code = "insights_disabled"
+
+
+class VisualizerDisabled(Conflict):
+    """The Visualizer (Phase 44) is off for this server (``details.reason`` ``server``) or for this person
+    (``person``). Music and the visualizers of modules go on."""
+
+    code = "visualizer_disabled"
 
 
 class QueryTooHeavy(SonaraError):
@@ -279,7 +292,8 @@ def _field_name(loc: tuple[Any, ...]) -> str:
 
 # Routes whose request bodies can hold credentials: their validation errors never repeat any part of the input
 # (Pydantic's own messages sometimes quote it, and an unexpected key could be a pasted secret).
-SANITIZED_VALIDATION_PREFIXES: tuple[str, ...] = ("/api/v1/storage",)
+# (Phase 44: the lights of the Visualizer are entered with a key or a password)
+SANITIZED_VALIDATION_PREFIXES: tuple[str, ...] = ("/api/v1/storage", "/api/v1/visualizer/lights")
 _SAFE_FIELD = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 _SAFE_MESSAGES = {
     "missing": "is required",

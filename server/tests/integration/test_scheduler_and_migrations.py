@@ -95,6 +95,7 @@ def test_ensure_system_schedules_is_idempotent(db: Session) -> None:
         "vault.maintenance",
         "versions.detect",
         "videos.scan",
+        "visualizer.tick",
         "watch.cleanup",
         "watch.detect",
         "watch.digest",

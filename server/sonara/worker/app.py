@@ -72,6 +72,7 @@ def create_celery() -> Celery:
             "sonara.worker.tasks_scrobble",
             "sonara.worker.tasks_insights",
             "sonara.worker.tasks_metrics",
+            "sonara.worker.tasks_visualizer",
         ],
     )
     app.conf.update(
@@ -86,6 +87,7 @@ def create_celery() -> Celery:
             "timemachine.*": {"queue": "timemachine"},
             "blend.*": {"queue": "blend"},
             "insights.*": {"queue": "insights"},
+            "visualizer.*": {"queue": "analysis"},
         },
         task_ignore_result=True,
         task_acks_late=True,

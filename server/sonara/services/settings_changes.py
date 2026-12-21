@@ -97,6 +97,10 @@ def save_group(db: Session, group: str, body: dict[str, Any], *, actor: User) ->
         methodology.remember(db, previous, validated)
         insights_config.invalidate()
         dispatch.after_commit(db, insights_config.invalidate)
+    if group == "visualizer":
+        from sonara.services.visualizer import config as visualizer_config
+
+        visualizer_config.saved(db, previous, validated)
     if group == "scrobbling":
         from sonara.services.scrobble import accounts as scrobble_accounts
         from sonara.services.scrobble import config as scrobble_config

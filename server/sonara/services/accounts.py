@@ -358,6 +358,10 @@ def delete_user(db: Session, user: User, *, actor: User, ip_address: str | None 
     from sonara.services.timemachine import images as timemachine_images
 
     timemachine_images.on_user_deleted(db, user.id)
+    # Phase 44: the pictures in their Visualizer presets (files), and their name on the lights somebody opened to them
+    from sonara.services.visualizer import accounts as visualizer_accounts
+
+    visualizer_accounts.on_user_deleted(db, user.id)
     # Phase 42: their Blends pass to someone else (or go when nobody can run them) and their memberships end
     from sonara.services.blend import members as blend_members
 

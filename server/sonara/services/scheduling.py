@@ -175,6 +175,10 @@ def system_schedules(db: Session) -> list[SystemSchedule]:
         # (services/insights/tick.py; Insights jobs are reconciled by the scheduler itself). Also while Insights is off:
         # then only the steps run that delete what was promised to be gone (files of exports, finished jobs)
         SystemSchedule("insights.tick", 900),
+        # Sonara Visualizer (Phase 44): marks on presets that are gone, pictures nothing uses, the size of the cache and
+        # what the Visualizer's modules register (services/visualizer/tick.py). Also while it's off: what is left over
+        # has to go
+        SystemSchedule("visualizer.tick", 3600),
     ]
 
 

@@ -1644,6 +1644,30 @@ class InsightsSettings(_Group):
     retention: InsightsRetention = Field(default_factory=InsightsRetention)
 
 
+class VisualizerSettings(_Group):
+    """Sonara Visualizer (Phase 44, spec §59). ``enabled`` false makes every ``/visualizer`` route answer 409
+    ``visualizer_disabled`` and hides the pages; visualizers of modules and music go on. ``stored_analysis``: the
+    server may prepare the sound of a song for the picture (bands, beats, sections) when somebody asks for it, kept in a
+    cache of at most ``stored_analysis_cache_mb``. ``displays``: another screen can show what plays here. ``overlays``:
+    people can make a page for streaming software. ``external_streams``: programs and modules with the scope
+    ``visualizer:read`` can follow their own person's analysis, at most ``max_hz`` times a second (also the limit for
+    displays). ``lights_enabled`` (off): the lights an administrator entered may be used. ``usage_statistics``: people may
+    switch on counting which presets they use, for themselves. A person keeps at most ``max_presets`` presets and
+    ``max_images`` pictures in them."""
+
+    enabled: bool = True
+    stored_analysis: bool = True
+    stored_analysis_cache_mb: int = Field(default=256, ge=16, le=10240)
+    displays: bool = True
+    overlays: bool = True
+    external_streams: bool = True
+    max_hz: int = Field(default=30, ge=1, le=30)
+    lights_enabled: bool = False
+    usage_statistics: bool = True
+    max_presets: int = Field(default=500, ge=1, le=10000)
+    max_images: int = Field(default=200, ge=0, le=5000)
+
+
 class ScrobblingSettings(_Group):
     """Scrobbling (Phase 43, spec §58.44): people may connect their own accounts at listening services, which then get
     their plays. Nothing leaves the server until a person connects one. ``enabled`` false stops all of it; ``lastfm``
@@ -1831,6 +1855,7 @@ GROUPS: dict[str, type[_Group]] = {
     "timemachine": TimeMachineSettings,
     "blend": BlendSettings,
     "insights": InsightsSettings,
+    "visualizer": VisualizerSettings,
     "scrobbling": ScrobblingSettings,
     "subscriptions": SubscriptionSettings,
     "storage": StorageSettings,

@@ -237,6 +237,14 @@ def _forget_insights_settings() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _forget_visualizer_settings() -> None:
+    """The ``visualizer`` settings group is cached per process for 5 s; a test that changes it mustn't leak."""
+    from sonara.services.visualizer import config
+
+    config.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _forget_module_directories() -> None:
     """Module directories set on the page are cached per process: each test reads its own."""
     from sonara.services.modules import directory_settings

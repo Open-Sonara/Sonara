@@ -80,6 +80,10 @@ PLAYBACK_ERRORS = (
     "unsupported",
     "stalled",
 )
+# started: a picture was drawn; fallback: a simpler way of drawing took over; stopped: a preset was too slow; error: one
+# couldn't be drawn; context_lost: the graphics driver took its context back
+VISUALIZER_EVENTS = ("started", "fallback", "stopped", "error", "context_lost")
+VISUALIZER_BACKENDS = ("webgl2", "canvas2d", "lite")
 _SEEN = "metrics:seen:{key}"
 WINDOW_S = 600
 
@@ -153,6 +157,11 @@ METRICS: dict[str, Metric] = {
     "playback_stall": Metric(("client", "delivery", "network"), (_client, _PLAYED, _NETWORK)),
     "playback_error": Metric(("client", "delivery", "code"), (_client, _PLAYED, _error)),
     "streams": Metric(("scope",), (_one_of("all", "remote"),)),
+    # Phase 44: how the pictures fare, so a browser or a preset that fails for many is noticed. Never whose, never which
+    # song or preset.
+    "visualizer": Metric(
+        ("event", "backend", "client"), (_one_of(*VISUALIZER_EVENTS), _one_of(*VISUALIZER_BACKENDS), _client)
+    ),
     "queue_depth": Metric(("queue",), (_queue,)),
     "flow_run": Metric(("workflow", "trigger", "state"), (_matching(_UUID), _CODE, _CODE), derived=True),
     "flow_node": Metric(("node", "code", "state"), (_matching(r"\S{1,160}"), _CODE, _CODE), derived=True),

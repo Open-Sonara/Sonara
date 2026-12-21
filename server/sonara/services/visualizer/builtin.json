@@ -1,0 +1,323 @@
+{
+ "aurora": {
+  "format": "sonara.visualizer.preset",
+  "version": 1,
+  "meta": {
+   "name": "Aurora",
+   "description": "Curtains of light over a dark sky. Bass moves them, treble lights them up.",
+   "author": "Sonara",
+   "version": "1.0.0",
+   "license": "AGPL-3.0-or-later",
+   "category": "shader",
+   "tags": [
+    "calm",
+    "night"
+   ]
+  },
+  "accessibility": {
+   "flashing": "none",
+   "motion": "medium"
+  },
+  "scene": {
+   "background": {
+    "color": "palette:bg"
+   },
+   "layers": [
+    {
+     "id": "sky",
+     "type": "gradient",
+     "visible": true,
+     "opacity": 1,
+     "blend": "normal",
+     "transform": {
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "brightness": 0.5
+     }
+    },
+    {
+     "id": "curtains",
+     "type": "shader",
+     "visible": true,
+     "opacity": 1,
+     "blend": "screen",
+     "transform": {
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "program": "aurora",
+      "detail": 0.6
+     }
+    }
+   ],
+   "effects": [
+    {
+     "type": "bloom",
+     "enabled": true,
+     "params": {
+      "strength": 0.6
+     }
+    }
+   ],
+   "palette": {
+    "source": "preset",
+    "colors": [
+     "#071324",
+     "#1f7a6d",
+     "#59c9a5",
+     "#8f6fd6"
+    ],
+    "background": "#07080d",
+    "text": "#f4f5fb",
+    "behavior": "fixed",
+    "speed": 0.3,
+    "shift": 0,
+    "monochrome": false,
+    "contrast": "normal"
+   },
+   "mappings": [
+    {
+     "id": "m1",
+     "enabled": true,
+     "source": "bass",
+     "target": "layers.curtains.params.detail",
+     "mode": "set",
+     "min": 0.4,
+     "max": 0.8,
+     "sensitivity": 1,
+     "threshold": 0,
+     "invert": false,
+     "curve": "ease",
+     "attack": 300,
+     "release": 900
+    }
+   ],
+   "speed": 1
+  },
+  "controls": [
+   {
+    "id": "detail",
+    "label": "Detail",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.curtains.params.detail"
+     }
+    ],
+    "default": 0.6
+   }
+  ]
+ },
+ "spectrum": {
+  "format": "sonara.visualizer.preset",
+  "version": 1,
+  "meta": {
+   "name": "Spectrum",
+   "description": "Rounded bars from the lowest notes on the left to the highest on the right.",
+   "author": "Sonara",
+   "version": "1.0.0",
+   "license": "AGPL-3.0-or-later",
+   "category": "spectrum",
+   "tags": [
+    "bars",
+    "classic"
+   ]
+  },
+  "accessibility": {
+   "flashing": "none",
+   "motion": "low"
+  },
+  "scene": {
+   "background": {
+    "color": "palette:bg"
+   },
+   "layers": [
+    {
+     "id": "back",
+     "type": "gradient",
+     "visible": true,
+     "opacity": 1,
+     "blend": "normal",
+     "transform": {
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "brightness": 0.3
+     }
+    },
+    {
+     "id": "bars",
+     "type": "spectrum",
+     "visible": true,
+     "opacity": 1,
+     "blend": "normal",
+     "transform": {
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "bars": 64,
+      "gap": 0.3
+     }
+    }
+   ],
+   "effects": [],
+   "palette": {
+    "source": "preset",
+    "colors": [
+     "#101418",
+     "#4aa3ff",
+     "#9be7ff"
+    ],
+    "background": "#07080d",
+    "text": "#f4f5fb",
+    "behavior": "fixed",
+    "speed": 0.3,
+    "shift": 0,
+    "monochrome": false,
+    "contrast": "normal"
+   },
+   "mappings": [
+    {
+     "id": "m1",
+     "enabled": true,
+     "source": "energy",
+     "target": "layers.bars.params.height",
+     "mode": "set",
+     "min": 0.45,
+     "max": 0.75,
+     "sensitivity": 1,
+     "threshold": 0,
+     "invert": false,
+     "curve": "ease",
+     "attack": 120,
+     "release": 400
+    }
+   ],
+   "speed": 1
+  },
+  "controls": [
+   {
+    "id": "bars",
+    "label": "Bars",
+    "type": "number",
+    "targets": [
+     {
+      "path": "layers.bars.params.bars",
+      "min": 16,
+      "max": 112
+     }
+    ],
+    "default": 0.5
+   },
+   {
+    "id": "mirror",
+    "label": "Mirrored",
+    "type": "boolean",
+    "targets": [
+     {
+      "path": "layers.bars.params.mirror"
+     }
+    ],
+    "default": false
+   }
+  ]
+ },
+ "minimal": {
+  "format": "sonara.visualizer.preset",
+  "version": 1,
+  "meta": {
+   "name": "Minimal",
+   "description": "The title and a quiet line of bars. For when the music should be alone.",
+   "author": "Sonara",
+   "version": "1.0.0",
+   "license": "AGPL-3.0-or-later",
+   "category": "ambient",
+   "tags": [
+    "calm",
+    "text"
+   ]
+  },
+  "accessibility": {
+   "flashing": "none",
+   "motion": "low"
+  },
+  "scene": {
+   "background": {
+    "color": "palette:bg"
+   },
+   "layers": [
+    {
+     "id": "title",
+     "type": "text",
+     "visible": true,
+     "opacity": 1,
+     "blend": "normal",
+     "transform": {
+      "x": 0,
+      "y": 0,
+      "scale": 1,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "text": "{title}",
+      "size": 0.07
+     }
+    },
+    {
+     "id": "line",
+     "type": "spectrum",
+     "visible": true,
+     "opacity": 1,
+     "blend": "normal",
+     "transform": {
+      "x": 0,
+      "y": -0.6,
+      "scale": 0.5,
+      "stretch": 1,
+      "rotation": 0
+     },
+     "params": {
+      "bars": 24,
+      "height": 0.12
+     }
+    }
+   ],
+   "effects": [],
+   "palette": {
+    "source": "preset",
+    "colors": [
+     "#0e0e10",
+     "#d7d7dc"
+    ],
+    "background": "#07080d",
+    "text": "#f4f5fb",
+    "behavior": "fixed",
+    "speed": 0.3,
+    "shift": 0,
+    "monochrome": false,
+    "contrast": "normal"
+   },
+   "mappings": [],
+   "speed": 1
+  },
+  "controls": []
+ }
+}

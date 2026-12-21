@@ -7,10 +7,10 @@ snapshot, and reading each listed file at capture time (local folders, or Sonara
 size takes bounded memory). Order: ``audio`` (present files of the selected library roots, alternate masterings and
 kept versions included), ``retired_audio`` (Quality's replaced originals not covered by a verified Quality backup),
 ``videos``, ``artwork`` (originals; thumbnails are regenerated), then ``originals`` (the inbox quarantine, the
-duplicates backup folder, the compilations archive and the images of Time Machine memories and life chapters, walked
-in path order). Keys: ``c`` category, ``t`` asset type,
+duplicates backup folder, the compilations archive, the images of Time Machine memories and life chapters and those of
+Visualizer presets, walked in path order). Keys: ``c`` category, ``t`` asset type,
 ``id``/``track``/``video``/``root`` ids, ``path`` (relative to the root, the videos or artwork folder, or the data-dir
-key ``quarantine/…``, ``duplicates/…``, ``compilations/archive/…``, ``timemachine/images/…``), ``size``/``mtime``/``sha`` as the database knew
+key ``quarantine/…``, ``duplicates/…``, ``compilations/archive/…``, ``timemachine/images/…``, ``visualizer/images/…``), ``size``/``mtime``/``sha`` as the database knew
 them, and the audio details the files manifest carries. The absolute folders are kept in the job's ``plan.json``
 (never in a manifest, an event or the job row).
 
@@ -205,9 +205,9 @@ def _audio_rows(db: Session, roots: list[uuid.UUID], status: str, *, retired: bo
 
 def _original_bases(db: Session) -> list[tuple[str, Path]]:
     """``quarantine`` (inbox quarantine and the default duplicates folder), a custom ``duplicates`` backup folder
-    outside it, ``compilations/archive`` and ``timemachine/images`` (Phase 41: the images people add to memories and
-    life chapters; a whole-server recovery puts them back under the data folder, where their rows point). Folders that
-    don't exist are left out."""
+    outside it, ``compilations/archive``, ``timemachine/images`` (Phase 41: the images people add to memories and life
+    chapters) and ``visualizer/images`` (Phase 44: the pictures in people's presets); a whole-server recovery puts them
+    back under the data folder, where their rows point. Folders that don't exist are left out."""
     from sonara.services.settings import DuplicateSettings, get_group
 
     settings = get_settings()
@@ -224,6 +224,7 @@ def _original_bases(db: Session) -> list[tuple[str, Path]]:
             found.append(("duplicates", path))
     found.append(("compilations/archive", Path(settings.data_dir) / "compilations" / "archive"))
     found.append(("timemachine/images", Path(settings.data_dir) / "timemachine" / "images"))
+    found.append(("visualizer/images", Path(settings.data_dir) / "visualizer" / "images"))
     return [(name, path) for name, path in found if path.is_dir()]
 
 
