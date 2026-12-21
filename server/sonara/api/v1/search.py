@@ -47,6 +47,15 @@ class NamedRef(Schema):
     track_count: int | None = None
 
 
+class PresetHit(Schema):
+    """A Visualizer preset: named by a reference (``builtin:aurora``), not by an id."""
+
+    ref: str
+    name: str
+    category: str
+    preview_url: str | None
+
+
 class ExtrasOut(Schema):
     query: str
     interpretation: Interpretation | None
@@ -60,6 +69,10 @@ class ExtrasOut(Schema):
     )
     insights_reports: list[NamedRef] = Field(
         description="Your own Insights reports by name, as the dashboards."
+    )
+    visualizer_presets: list[PresetHit] = Field(
+        description="Visualizer presets you can use by name, description, author or tag, with library.stream; empty while "
+        "the Visualizer is off for the server or for you."
     )
 
 
@@ -100,13 +113,25 @@ def _insights(db: Session, user: User, q: str) -> tuple[list[NamedRef], list[Nam
             [NamedRef(id=r.id, name=r.name, kind=r.scope) for r in reports.search(db, user, q)])  # fmt: skip
 
 
+def _visualizer(db: Session, user: User, q: str) -> list[PresetHit]:
+    from sonara.services.visualizer import preferences, presets
+
+    if not preferences.available(db, user):
+        return []
+    found, _ = presets.listing(db, user, presets.Query(q=q[:100], limit=10))
+    return [
+        PresetHit(ref=f.ref, name=f.name, category=f.category, preview_url=presets.preview_url(f))
+        for f in found
+    ]
+
+
 @router.get("/extras", response_model=ExtrasOut)
 def extras(
     db: DB, user: Viewer, q: Annotated[str, Query(min_length=1, max_length=200)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> ExtrasOut:  # fmt: skip
-    """What a phrase was understood as (with matching tracks), and playlists, genres, moods, tags, your Blends and your
-    Insights dashboards and reports by name."""
+    """What a phrase was understood as (with matching tracks), and playlists, genres, moods, tags, your Blends, your
+    Insights dashboards and reports and Visualizer presets by name."""
     key = search_key(q)
     pattern = f"%{key}%"
     playlists = list(db.scalars(
@@ -136,6 +161,7 @@ def extras(
         else [],
         insights_dashboards=dashboards,
         insights_reports=reports,
+        visualizer_presets=_visualizer(db, user, q),
     )
 
 

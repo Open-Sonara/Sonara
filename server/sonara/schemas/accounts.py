@@ -202,6 +202,9 @@ class ServerFeatures(Schema):
     # What POST /playback/events understands (2, Phase 43: times, coverage, source…, batches and diagnostics).
     # Clients send the newer fields only to servers that say so.
     playback_events: int = 1
+    # Whether the Visualizer is on, for the server and for this person (Phase 44): the player's button needs to know at
+    # once, before anything of it is loaded.
+    visualizer: bool = False
     # Demo mode (SONARA_DEMO_MODE): whether this account is a temporary guest, when it's removed, and what
     # guests can't do (feature -> description). None when demo mode is off.
     demo: dict[str, Any] | None = None

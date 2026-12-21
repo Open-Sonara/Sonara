@@ -224,6 +224,7 @@ def test_update_check_and_low_disk(
         "single_sign_on": False,
         "demo": None,
         "playback_events": 2,  # the player may send what Phase 43 records about a play
+        "visualizer": True,
     }
 
 

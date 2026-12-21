@@ -43,12 +43,14 @@ logger = logging.getLogger(__name__)
 def server_features(db: Session, user: User) -> ServerFeatures:
     """The server-wide switches the client needs, for ``GET /auth/me`` and every session response."""
     from sonara.services.settings import AudioSettings, NotificationSettings, get_group
+    from sonara.services.visualizer import preferences as visualizer_preferences
 
     return ServerFeatures(
         offline_downloads=get_group(db, "audio", AudioSettings).offline_downloads and not demo.is_guest(user),
         webhooks=get_group(db, "notifications", NotificationSettings).webhooks_enabled,
         single_sign_on=oidc.configured(oidc.config(db)),
         playback_events=play_reports.SCHEMA_VERSION,
+        visualizer=visualizer_preferences.available(db, user),
         demo=demo.info_for(user),
     )
 

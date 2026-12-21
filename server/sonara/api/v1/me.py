@@ -124,7 +124,8 @@ def get_activity(db: DB, user: CurrentUser) -> ActivityOut:
 # them): PUT /me/module-sharing, search history, PUT /me/collection-preferences and digest frequencies (Phase 35),
 # Quality's personal profile and notification choices (Phase 36, WX14), PUT /watch/preferences (Phase 37),
 # PUT /me/history/imported (Phase 38: what imported listening history counts for), PUT /timemachine/preferences
-# (Phase 41), PUT /blends/preferences (Phase 42), PUT /insights/preferences (Phase 43).
+# (Phase 41), PUT /blends/preferences (Phase 42), PUT /insights/preferences (Phase 43), PATCH /visualizer/settings
+# (Phase 44).
 SERVER_MANAGED = (
     "modules",
     "recent_searches",
@@ -137,6 +138,7 @@ SERVER_MANAGED = (
     "timemachine",
     "blend",
     "insights",
+    "visualizer",
 )
 
 
