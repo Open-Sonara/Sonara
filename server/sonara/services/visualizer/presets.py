@@ -181,7 +181,7 @@ def _owners(db: Session, user: User, rows: Iterable[VisualizerPreset]) -> dict[u
     ids = {r.user_id for r in rows if r.user_id != user.id}
     if not ids:
         return {}
-    return dict(db.execute(select(User.id, User.display_name).where(User.id.in_(ids))).tuples())
+    return dict(db.execute(select(User.id, User.display_name).where(User.id.in_(ids))).tuples().all())
 
 
 def _with_marks(db: Session, user: User, found: list[Found]) -> list[Found]:

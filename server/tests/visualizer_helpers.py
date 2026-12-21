@@ -151,7 +151,7 @@ def document(name: str = "My picture", **meta: Any) -> dict[str, Any]:
         "version": 1,
         "meta": {"name": name, "description": "Made in a test.", "author": "Ana", "version": "1.0.0",
                  "license": "CC0-1.0", "category": next(iter(catalog.catalog().categories)), "tags": ["test"], **meta},
-        "accessibility": {"flashing": "none", "motion": "still"},
+        "accessibility": {"flashing": kind.flashing, "motion": kind.motion},
         "scene": {
             "background": {"color": "palette:bg"},
             "layers": [_layer("main", kind)],
