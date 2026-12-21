@@ -92,6 +92,8 @@ An effect is the same in `effects/<type>/{spec,effect}.ts`. A transition is a GL
 - `flashing`, `motion`: with default values and no connections.
 - `rebuild`: parameters that start the layer again when edited (code, what is loaded). All others are read every frame.
 - `animatable: false`: connections can't move it.
+- `links`: ready-made connections an editor offers as one switch each ("Bass → size"). `withLink` (`scene/links.ts`) writes them into the scene as ordinary connections, so presets never depend on them.
+- `software: false`: too heavy where WebGL is drawn by the processor (`caps.software`). There the preset's `fallback` scene is drawn, if it has one.
 - `show_if`, `advanced`, `group`: for editors.
 
 ## Add a preset

@@ -4,9 +4,11 @@
  */
 import type { LayerEntry } from "../scene/definitions";
 import { aurora } from "./aurora/spec";
+import { fluid } from "./fluid/spec";
 import { gradient } from "./gradient/spec";
 import { particles } from "./particles/spec";
 import { shader } from "./shader/spec";
+import { shapes } from "./shapes/spec";
 import { spectrum } from "./spectrum/spec";
 
 export const LAYERS: readonly LayerEntry[] = [
@@ -17,9 +19,9 @@ export const LAYERS: readonly LayerEntry[] = [
   // Particles
   particles,
   // Geometry
-
+  shapes,
   // Fluid
-
+  fluid,
   // Shaders
   aurora,
   shader,

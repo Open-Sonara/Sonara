@@ -146,16 +146,19 @@ export class SceneRun {
     };
   }
 
-  /** Which of a document's scenes this backend draws. */
-  static sceneFor(doc: PresetDocument, backend: Backend, lookup: Lookup): Scene {
-    if (backend === "webgl2" || !doc.fallback) return doc.scene;
-    const fits = doc.scene.layers.every((l) => !l.visible || lookup.layer(l.type)?.spec.backends.includes(backend));
+  /** Which of a document's scenes this backend draws; `software`: WebGL drawn by the processor. */
+  static sceneFor(doc: PresetDocument, backend: Backend, lookup: Lookup, software = false): Scene {
+    if ((backend === "webgl2" && !software) || !doc.fallback) return doc.scene;
+    const fits = doc.scene.layers.every((l) => {
+      const spec = lookup.layer(l.type)?.spec;
+      return !l.visible || (spec?.backends.includes(backend) && !(software && spec.software === false));
+    });
     return fits ? doc.scene : doc.fallback;
   }
 
   /** Loads and builds everything. Rejects with NothingToShow, ScopeClosed or ContextLost. */
   static async build(options: RunOptions): Promise<SceneRun> {
-    const run = new SceneRun(options, SceneRun.sceneFor(options.doc, options.backend, options.lookup));
+    const run = new SceneRun(options, SceneRun.sceneFor(options.doc, options.backend, options.lookup, options.gl?.caps.software));
     try {
       await run.assemble(run.scene, null);
       return run;
@@ -167,7 +170,7 @@ export class SceneRun {
 
   /** Another version of the same preset: layers that are the same type under the same name go on where they are. */
   async update(doc: PresetDocument, palette: ResolvedPalette): Promise<void> {
-    const scene = SceneRun.sceneFor(doc, this.options.backend, this.options.lookup);
+    const scene = SceneRun.sceneFor(doc, this.options.backend, this.options.lookup, this.options.gl?.caps.software);
     await this.assemble(scene, this.live);
     this.options = { ...this.options, doc };
     this.scene = scene;

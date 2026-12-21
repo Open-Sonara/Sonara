@@ -25,6 +25,8 @@ export interface LayerSpec<P extends ParamList = ParamList> {
   rebuild?: readonly string[];
   /** Ready-made connections an editor offers as switches ("Bass → size"); see links.ts. */
   links?: readonly LayerLink[];
+  /** False: too heavy where WebGL is drawn by the processor; a preset's fallback scene is drawn there, if it has one. */
+  software?: boolean;
 }
 
 /** One switch: ordinary connections from the music to parameters of this layer. */
