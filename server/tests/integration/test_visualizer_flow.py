@@ -454,12 +454,15 @@ def test_a_workflow_doesnt_start_itself(world: World, players: Players, dispatch
     loop = graph([node("start", "trigger.visualizer.preset.changed"),
                   node("act", "action.visualizer.next", device_id=world.tv)], [("start", "act")])  # fmt: skip
     mine = create(world.ana, loop)
-    chained = create(world.ana, loop, name="Chained", options={"chain_events": True})
     _told(world, world.tv)  # somebody chose a preset
     drain(dispatched)
-    assert [len(_runs(world.db, w)) for w in (mine, chained)] == [1, 1]
-    # now the television says that its preset changed: that was the workflows' doing. The first ignores it; the one that
-    # listens to other workflows isn't started by what it did itself
+    assert len(_runs(world.db, mine)) == 1
+    # the television says that its preset changed: that was the workflow's doing. It doesn't start itself; one that
+    # listens to other workflows starts, and isn't started by what it did itself in turn
+    chained = create(world.ana, loop, name="Chained", options={"chain_events": True})
+    _told(world, world.tv)
+    drain(dispatched)
+    assert len(_runs(world.db, mine)) == 1 and len(_runs(world.db, chained)) == 1
     _told(world, world.tv)
     drain(dispatched)
     assert len(_runs(world.db, mine)) == 1
