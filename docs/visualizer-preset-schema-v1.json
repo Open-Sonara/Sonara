@@ -270,7 +270,9 @@
                 "still",
                 "sway",
                 "orbit",
-                "fly"
+                "fly",
+                "curve",
+                "dolly"
               ]
             },
             "fov": {
@@ -315,6 +317,32 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1
+            },
+            "sway": {
+              "title": "Sway",
+              "default": 0.3,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "tilt": {
+              "title": "Look up or down",
+              "default": 0,
+              "type": "number",
+              "minimum": -45,
+              "maximum": 45
+            },
+            "look": {
+              "title": "Look with the pointer",
+              "default": false,
+              "type": "boolean"
+            },
+            "ease": {
+              "title": "Smooth changes",
+              "default": 0.8,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3
             }
           }
         },
@@ -1385,7 +1413,12 @@
             "gradient",
             "spectrum",
             "aurora",
-            "shader"
+            "shader",
+            "terrain",
+            "city",
+            "tunnel",
+            "objects",
+            "particles3d"
           ]
         },
         "name": {
@@ -1926,6 +1959,537 @@
                     "default": "",
                     "type": "string",
                     "pattern": "^(artwork|asset:[A-Za-z0-9_-]{1,64})?$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "terrain"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Landscape",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "style": {
+                    "title": "Drawn as",
+                    "default": "lines",
+                    "enum": [
+                      "lines",
+                      "land",
+                      "points"
+                    ]
+                  },
+                  "colors": {
+                    "title": "Colors, low to high",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "sky": {
+                    "title": "Sky, horizon to top",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:3"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:bg"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "mountains": {
+                    "title": "Mountains",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "music": {
+                    "title": "Shaped by the music",
+                    "description": "Each moment's frequencies become a ridge that comes closer",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "speed": {
+                    "title": "Land moves",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "glow": {
+                    "title": "Glow",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "sun": {
+                    "title": "Sun",
+                    "default": 0.7,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "water": {
+                    "title": "Water",
+                    "description": "0 = none",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "city"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "City",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "colors": {
+                    "title": "Neon colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "windows": {
+                    "title": "Windows",
+                    "default": "palette:text",
+                    "$ref": "#/$defs/Color"
+                  },
+                  "sky": {
+                    "title": "Sky, horizon to top",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:bg"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "height": {
+                    "title": "Towers",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "lit": {
+                    "title": "Lit windows",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "music": {
+                    "title": "Windows follow the music",
+                    "default": 0.7,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "neon": {
+                    "title": "Neon",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "traffic": {
+                    "title": "Traffic",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "rain": {
+                    "title": "Rain",
+                    "default": 0,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "fog": {
+                    "title": "Fog",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tunnel"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Tunnel in 3D",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "texture": {
+                    "title": "Walls",
+                    "default": "noise",
+                    "enum": [
+                      "noise",
+                      "bands",
+                      "cover"
+                    ]
+                  },
+                  "shape": {
+                    "title": "Shape",
+                    "default": "round",
+                    "enum": [
+                      "round",
+                      "hexagon",
+                      "square"
+                    ]
+                  },
+                  "width": {
+                    "title": "Width",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 2
+                  },
+                  "rings": {
+                    "title": "Rings of light",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "music": {
+                    "title": "Walls follow the music",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "twist": {
+                    "title": "Twist",
+                    "default": 0.2,
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "objects"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Solids",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shape": {
+                    "title": "Shape",
+                    "default": "sphere",
+                    "enum": [
+                      "sphere",
+                      "box",
+                      "torus",
+                      "prism",
+                      "star"
+                    ]
+                  },
+                  "arrangement": {
+                    "title": "Arranged",
+                    "default": "ring",
+                    "enum": [
+                      "single",
+                      "ring",
+                      "sphere",
+                      "helix",
+                      "grid"
+                    ]
+                  },
+                  "count": {
+                    "title": "How many",
+                    "default": 24,
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 200
+                  },
+                  "middle": {
+                    "title": "A large one in the middle",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.2,
+                    "maximum": 2
+                  },
+                  "react": {
+                    "title": "Moved by",
+                    "default": "spectrum",
+                    "enum": [
+                      "spectrum",
+                      "waveform",
+                      "none"
+                    ]
+                  },
+                  "amount": {
+                    "title": "How much",
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "material": {
+                    "title": "Surface",
+                    "default": "glossy",
+                    "enum": [
+                      "matte",
+                      "glossy",
+                      "metal",
+                      "glass",
+                      "glow"
+                    ]
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "spin": {
+                    "title": "Turning",
+                    "default": 0.3,
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2
+                  },
+                  "cover": {
+                    "title": "The cover on them",
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "floor": {
+                    "title": "Floor with shadow",
+                    "default": false,
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "particles3d"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "title": "Particles in space",
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "shape": {
+                    "title": "Shape",
+                    "default": "field",
+                    "enum": [
+                      "field",
+                      "sphere",
+                      "disc",
+                      "fountain"
+                    ]
+                  },
+                  "count": {
+                    "title": "How many",
+                    "description": "Fewer at lower quality",
+                    "default": 6000,
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 60000
+                  },
+                  "size": {
+                    "title": "Size",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.2,
+                    "maximum": 4
+                  },
+                  "colors": {
+                    "title": "Colors",
+                    "default": [
+                      {
+                        "at": 0,
+                        "color": "palette:0"
+                      },
+                      {
+                        "at": 0.5,
+                        "color": "palette:1"
+                      },
+                      {
+                        "at": 1,
+                        "color": "palette:2"
+                      }
+                    ],
+                    "$ref": "#/$defs/Gradient"
+                  },
+                  "spread": {
+                    "title": "Spread",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.3,
+                    "maximum": 3
+                  },
+                  "speed": {
+                    "title": "Movement",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "react": {
+                    "title": "Moved by the music",
+                    "default": 0.6,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "twinkle": {
+                    "title": "Twinkle",
+                    "default": 0.4,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "brightness": {
+                    "title": "Brightness",
+                    "default": 1,
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 2
                   }
                 }
               }
