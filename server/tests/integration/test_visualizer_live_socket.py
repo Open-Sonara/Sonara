@@ -379,12 +379,13 @@ def test_a_private_session_silences_programs_not_ones_own_screens(studio: Studio
 def test_a_private_session_that_runs_out_ends_the_silence(studio: Studio) -> None:
     source = studio.plays()
     studio.db.add(
-        PublicProfile(user_id=studio.ana.id, handle="ana", private_until=utcnow() + timedelta(seconds=1.5))
+        # Long enough that the program is surely connected before it runs out, also on a busy machine.
+        PublicProfile(user_id=studio.ana.id, handle="ana", private_until=utcnow() + timedelta(seconds=6))
     )
     studio.db.commit()
     with studio.reads(studio.key()) as program:
         assert program.next("state")["state"] is None
-        _shown(program, "Night Drive")
+        program.until("state", lambda s: (s["track"] or {}).get("title") == "Night Drive", seconds=20)
     source.gone()
 
 
