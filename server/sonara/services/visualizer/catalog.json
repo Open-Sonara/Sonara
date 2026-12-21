@@ -550,6 +550,117 @@
       ]
     },
     {
+      "type": "backdrop",
+      "label": "Blurred cover",
+      "help": "The song’s cover, large and soft, behind everything else",
+      "group": "background",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 6,
+      "coverage": 1,
+      "params": [
+        {
+          "key": "blur",
+          "label": "Blur",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": false
+        },
+        {
+          "key": "flow",
+          "label": "Colors flow",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "drift",
+          "label": "Drifts",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "zoom",
+          "label": "Enlarged",
+          "type": "number",
+          "default": 1.3,
+          "min": 1,
+          "max": 4,
+          "step": 0.1,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.6,
+          "help": "Light and dark covers come out equally bright"
+        },
+        {
+          "key": "saturation",
+          "label": "Color",
+          "type": "number",
+          "default": 1.1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.05
+        },
+        {
+          "key": "tint",
+          "label": "Colors of the palette",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.05
+        },
+        {
+          "key": "vignette",
+          "label": "Darker edges",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "react",
+          "label": "Swells with the bass",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
       "type": "spectrum",
       "label": "Spectrum",
       "help": "One bar per range of frequencies",
@@ -980,6 +1091,1595 @@
       ],
       "rebuild": [
         "code"
+      ]
+    },
+    {
+      "type": "artwork",
+      "label": "Cover",
+      "help": "The song’s cover as a picture, a record or a CD, with light and a spectrum around it",
+      "group": "artwork",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 8,
+      "coverage": 0.35,
+      "params": [
+        {
+          "key": "style",
+          "label": "The cover as",
+          "type": "choice",
+          "default": "square",
+          "choices": [
+            {
+              "value": "square",
+              "label": "A square"
+            },
+            {
+              "value": "circle",
+              "label": "A circle"
+            },
+            {
+              "value": "vinyl",
+              "label": "A record’s label"
+            },
+            {
+              "value": "record",
+              "label": "A record in its sleeve"
+            },
+            {
+              "value": "cd",
+              "label": "A CD"
+            }
+          ]
+        },
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "center",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ]
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.62,
+          "min": 0.1,
+          "max": 1.1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        },
+        {
+          "key": "rounding",
+          "label": "Round corners",
+          "type": "number",
+          "default": 0.08,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "square"
+            ]
+          }
+        },
+        {
+          "key": "change",
+          "label": "The next one comes",
+          "type": "choice",
+          "default": "fade",
+          "choices": [
+            {
+              "value": "fade",
+              "label": "Slowly over it"
+            },
+            {
+              "value": "flip",
+              "label": "On the back"
+            },
+            {
+              "value": "slide",
+              "label": "From the side"
+            },
+            {
+              "value": "pieces",
+              "label": "In pieces"
+            }
+          ]
+        },
+        {
+          "key": "turn",
+          "label": "Turns per minute",
+          "type": "number",
+          "default": 33.3,
+          "min": 0,
+          "max": 60,
+          "step": 1,
+          "animatable": true,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "circle",
+              "vinyl",
+              "record",
+              "cd"
+            ]
+          }
+        },
+        {
+          "key": "pulse",
+          "label": "Beats with the bass",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "tilt",
+          "label": "Sways in space",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "pieces",
+          "label": "Pieces along a side",
+          "type": "integer",
+          "default": 1,
+          "min": 1,
+          "max": 12,
+          "step": 1,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "square"
+            ]
+          },
+          "help": "They rise with the music"
+        },
+        {
+          "key": "lift",
+          "label": "How far pieces rise",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "square"
+            ]
+          },
+          "advanced": true
+        },
+        {
+          "key": "ring",
+          "label": "Around it",
+          "type": "choice",
+          "default": "none",
+          "choices": [
+            {
+              "value": "none",
+              "label": "Nothing"
+            },
+            {
+              "value": "bars",
+              "label": "Bars"
+            },
+            {
+              "value": "line",
+              "label": "A line"
+            }
+          ]
+        },
+        {
+          "key": "ring_length",
+          "label": "Length of the bars",
+          "type": "number",
+          "default": 0.3,
+          "min": 0.05,
+          "max": 0.8,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "ring",
+            "values": [
+              "bars",
+              "line"
+            ]
+          }
+        },
+        {
+          "key": "ring_colors",
+          "label": "Colors around it",
+          "type": "gradient",
+          "default": [
+            {
+              "at": 0,
+              "color": "palette:0"
+            },
+            {
+              "at": 0.5,
+              "color": "palette:1"
+            },
+            {
+              "at": 1,
+              "color": "palette:2"
+            }
+          ],
+          "show_if": {
+            "key": "ring",
+            "values": [
+              "bars",
+              "line"
+            ]
+          }
+        },
+        {
+          "key": "glow",
+          "label": "Light in the cover’s colors",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.15
+        },
+        {
+          "key": "reflection",
+          "label": "Mirror image",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "label",
+          "label": "Size of the label",
+          "type": "number",
+          "default": 0.38,
+          "min": 0.25,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "vinyl",
+              "record"
+            ]
+          }
+        },
+        {
+          "key": "disc",
+          "label": "Color of the disc",
+          "type": "color",
+          "default": "#0d0d10",
+          "show_if": {
+            "key": "style",
+            "values": [
+              "vinyl",
+              "record",
+              "cd"
+            ]
+          },
+          "advanced": true
+        },
+        {
+          "key": "shine",
+          "label": "Light on the disc",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "vinyl",
+              "record",
+              "cd"
+            ]
+          },
+          "flash": 0.05
+        },
+        {
+          "key": "arm",
+          "label": "Tone arm that shows how far the song is",
+          "type": "boolean",
+          "default": false,
+          "show_if": {
+            "key": "style",
+            "values": [
+              "vinyl"
+            ]
+          }
+        },
+        {
+          "key": "still",
+          "label": "Stands still",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "key": "when",
+          "label": "Shown",
+          "type": "choice",
+          "default": "always",
+          "choices": [
+            {
+              "value": "always",
+              "label": "All the time"
+            },
+            {
+              "value": "no_video",
+              "label": "While there’s no video"
+            }
+          ],
+          "advanced": true
+        }
+      ]
+    },
+    {
+      "type": "image",
+      "label": "Image",
+      "help": "A picture of your own: a logo, a frame, a photo",
+      "group": "other",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 3,
+      "coverage": 0.3,
+      "params": [
+        {
+          "key": "image",
+          "label": "Image",
+          "type": "image",
+          "default": ""
+        },
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "center",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ]
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.5,
+          "min": 0.02,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "Of the picture’s shorter side",
+          "flash": 0.2
+        },
+        {
+          "key": "fill",
+          "label": "Fills the picture",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "help": "1: from edge to edge, the rest is cut off",
+          "flash": 0.3
+        },
+        {
+          "key": "rounding",
+          "label": "Round corners",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "label": "Text",
+      "help": "The title, the artists, or words of your own",
+      "group": "text",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 3,
+      "coverage": 0.1,
+      "params": [
+        {
+          "key": "content",
+          "label": "Shows",
+          "type": "choice",
+          "default": "title",
+          "choices": [
+            {
+              "value": "title",
+              "label": "Title"
+            },
+            {
+              "value": "artist",
+              "label": "Artists"
+            },
+            {
+              "value": "album",
+              "label": "Album"
+            },
+            {
+              "value": "year",
+              "label": "Year"
+            },
+            {
+              "value": "genre",
+              "label": "Genre"
+            },
+            {
+              "value": "next",
+              "label": "Next song"
+            },
+            {
+              "value": "own",
+              "label": "Text of your own"
+            }
+          ]
+        },
+        {
+          "key": "text",
+          "label": "Text",
+          "type": "text",
+          "default": "{title} by {artist}",
+          "max_length": 200,
+          "help": "{title}, {artist}, {album}, {year}, {genre} and {next} are filled in",
+          "show_if": {
+            "key": "content",
+            "values": [
+              "own"
+            ]
+          }
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.1,
+          "min": 0.02,
+          "max": 0.5,
+          "step": 0.01,
+          "animatable": false
+        },
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "center",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ]
+        },
+        {
+          "key": "font",
+          "label": "Font",
+          "type": "choice",
+          "default": "heading",
+          "choices": [
+            {
+              "value": "heading",
+              "label": "Headings of the theme"
+            },
+            {
+              "value": "body",
+              "label": "Text of the theme"
+            },
+            {
+              "value": "sans",
+              "label": "Sans serif"
+            },
+            {
+              "value": "serif",
+              "label": "Serif"
+            },
+            {
+              "value": "rounded",
+              "label": "Rounded"
+            },
+            {
+              "value": "mono",
+              "label": "Typewriter"
+            }
+          ]
+        },
+        {
+          "key": "weight",
+          "label": "Weight",
+          "type": "integer",
+          "default": 700,
+          "min": 100,
+          "max": 900,
+          "step": 100,
+          "advanced": true
+        },
+        {
+          "key": "color",
+          "label": "Color",
+          "type": "color",
+          "default": "palette:text"
+        },
+        {
+          "key": "width",
+          "label": "Widest line",
+          "type": "number",
+          "default": 0.9,
+          "min": 0.1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": false,
+          "advanced": true
+        },
+        {
+          "key": "rows",
+          "label": "Lines at most",
+          "type": "integer",
+          "default": 2,
+          "min": 1,
+          "max": 6,
+          "step": 1,
+          "advanced": true
+        },
+        {
+          "key": "spacing",
+          "label": "Between letters",
+          "type": "number",
+          "default": 0,
+          "min": -0.05,
+          "max": 0.5,
+          "step": 0.01,
+          "animatable": false,
+          "advanced": true
+        },
+        {
+          "key": "upper",
+          "label": "Capitals",
+          "type": "boolean",
+          "default": false,
+          "advanced": true
+        },
+        {
+          "key": "change",
+          "label": "New text comes",
+          "type": "choice",
+          "default": "rise",
+          "choices": [
+            {
+              "value": "rise",
+              "label": "From below"
+            },
+            {
+              "value": "fade",
+              "label": "Softly"
+            },
+            {
+              "value": "cut",
+              "label": "At once"
+            }
+          ],
+          "advanced": true
+        },
+        {
+          "key": "shadow",
+          "label": "Shadow",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "advanced": true
+        },
+        {
+          "key": "plate",
+          "label": "Panel behind it",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        }
+      ]
+    },
+    {
+      "type": "track-info",
+      "label": "Song",
+      "help": "Title, artists and album, ready made",
+      "group": "text",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 3,
+      "coverage": 0.1,
+      "params": [
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "bottom_left",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ]
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.075,
+          "min": 0.03,
+          "max": 0.25,
+          "step": 0.01,
+          "animatable": false,
+          "help": "Of the title"
+        },
+        {
+          "key": "when",
+          "label": "Shown",
+          "type": "choice",
+          "default": "always",
+          "choices": [
+            {
+              "value": "always",
+              "label": "All the time"
+            },
+            {
+              "value": "change",
+              "label": "When a song starts"
+            }
+          ]
+        },
+        {
+          "key": "stay",
+          "label": "For",
+          "type": "number",
+          "default": 8,
+          "min": 2,
+          "max": 60,
+          "step": 1,
+          "animatable": false,
+          "unit": "s",
+          "show_if": {
+            "key": "when",
+            "values": [
+              "change"
+            ]
+          }
+        },
+        {
+          "key": "cover",
+          "label": "Small cover",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "key": "album",
+          "label": "Album and year",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "progress",
+          "label": "Line that shows how far it is",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "key": "font",
+          "label": "Font",
+          "type": "choice",
+          "default": "heading",
+          "choices": [
+            {
+              "value": "heading",
+              "label": "Headings of the theme"
+            },
+            {
+              "value": "body",
+              "label": "Text of the theme"
+            },
+            {
+              "value": "sans",
+              "label": "Sans serif"
+            },
+            {
+              "value": "serif",
+              "label": "Serif"
+            },
+            {
+              "value": "rounded",
+              "label": "Rounded"
+            },
+            {
+              "value": "mono",
+              "label": "Typewriter"
+            }
+          ]
+        },
+        {
+          "key": "color",
+          "label": "Color",
+          "type": "color",
+          "default": "palette:text"
+        },
+        {
+          "key": "shadow",
+          "label": "Shadow",
+          "type": "number",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "advanced": true
+        },
+        {
+          "key": "plate",
+          "label": "Panel behind it",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        }
+      ]
+    },
+    {
+      "type": "clock",
+      "label": "Clock",
+      "help": "The time and date of this device",
+      "group": "text",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "still",
+      "cost": 2,
+      "coverage": 0.1,
+      "params": [
+        {
+          "key": "format",
+          "label": "Hours",
+          "type": "choice",
+          "default": "auto",
+          "choices": [
+            {
+              "value": "auto",
+              "label": "As your language writes them"
+            },
+            {
+              "value": "h24",
+              "label": "24 hours"
+            },
+            {
+              "value": "h12",
+              "label": "12 hours"
+            }
+          ]
+        },
+        {
+          "key": "seconds",
+          "label": "Seconds",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "key": "date",
+          "label": "Date",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.22,
+          "min": 0.04,
+          "max": 0.8,
+          "step": 0.01,
+          "animatable": false
+        },
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "center",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ]
+        },
+        {
+          "key": "font",
+          "label": "Font",
+          "type": "choice",
+          "default": "heading",
+          "choices": [
+            {
+              "value": "heading",
+              "label": "Headings of the theme"
+            },
+            {
+              "value": "body",
+              "label": "Text of the theme"
+            },
+            {
+              "value": "sans",
+              "label": "Sans serif"
+            },
+            {
+              "value": "serif",
+              "label": "Serif"
+            },
+            {
+              "value": "rounded",
+              "label": "Rounded"
+            },
+            {
+              "value": "mono",
+              "label": "Typewriter"
+            }
+          ]
+        },
+        {
+          "key": "weight",
+          "label": "Weight",
+          "type": "integer",
+          "default": 300,
+          "min": 100,
+          "max": 900,
+          "step": 100,
+          "advanced": true
+        },
+        {
+          "key": "color",
+          "label": "Color",
+          "type": "color",
+          "default": "palette:text"
+        },
+        {
+          "key": "night",
+          "label": "Darker at night",
+          "type": "number",
+          "default": 0.4,
+          "min": 0,
+          "max": 0.9,
+          "step": 0.01,
+          "animatable": false,
+          "help": "From 22 to 6 o’clock"
+        },
+        {
+          "key": "shadow",
+          "label": "Shadow",
+          "type": "number",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "advanced": true
+        }
+      ]
+    },
+    {
+      "type": "lyrics",
+      "label": "Lyrics",
+      "help": "The song’s words in time: karaoke, scrolling, large words or subtitles",
+      "group": "text",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "cost": 5,
+      "coverage": 0.25,
+      "params": [
+        {
+          "key": "style",
+          "label": "Shown as",
+          "type": "choice",
+          "default": "scroll",
+          "choices": [
+            {
+              "value": "scroll",
+              "label": "All lines, moving up"
+            },
+            {
+              "value": "karaoke",
+              "label": "Two lines to sing along"
+            },
+            {
+              "value": "lines",
+              "label": "One line after the other"
+            },
+            {
+              "value": "float",
+              "label": "Lines that float away"
+            },
+            {
+              "value": "big",
+              "label": "Large words that fill the picture"
+            },
+            {
+              "value": "subtitle",
+              "label": "Subtitles"
+            },
+            {
+              "value": "space",
+              "label": "Lines that lie in space"
+            }
+          ]
+        },
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "center",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ]
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.085,
+          "min": 0.03,
+          "max": 0.25,
+          "step": 0.01,
+          "animatable": false
+        },
+        {
+          "key": "font",
+          "label": "Font",
+          "type": "choice",
+          "default": "heading",
+          "choices": [
+            {
+              "value": "heading",
+              "label": "Headings of the theme"
+            },
+            {
+              "value": "body",
+              "label": "Text of the theme"
+            },
+            {
+              "value": "sans",
+              "label": "Sans serif"
+            },
+            {
+              "value": "serif",
+              "label": "Serif"
+            },
+            {
+              "value": "rounded",
+              "label": "Rounded"
+            },
+            {
+              "value": "mono",
+              "label": "Typewriter"
+            }
+          ]
+        },
+        {
+          "key": "weight",
+          "label": "Weight",
+          "type": "integer",
+          "default": 700,
+          "min": 100,
+          "max": 900,
+          "step": 100,
+          "advanced": true
+        },
+        {
+          "key": "color",
+          "label": "Not sung yet",
+          "type": "color",
+          "default": "palette:text"
+        },
+        {
+          "key": "dim",
+          "label": "How strong that is",
+          "type": "number",
+          "default": 0.38,
+          "min": 0.1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.05
+        },
+        {
+          "key": "highlight",
+          "label": "Sung",
+          "type": "color",
+          "default": "palette:text"
+        },
+        {
+          "key": "glow",
+          "label": "Light around what’s sung",
+          "type": "number",
+          "default": 0.25,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.05
+        },
+        {
+          "key": "offset",
+          "label": "Later",
+          "type": "number",
+          "default": 0,
+          "min": -5,
+          "max": 5,
+          "step": 0.1,
+          "animatable": false,
+          "unit": "s",
+          "advanced": true,
+          "help": "On top of the song’s own setting"
+        },
+        {
+          "key": "shadow",
+          "label": "Shadow",
+          "type": "number",
+          "default": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "advanced": true
+        },
+        {
+          "key": "plate",
+          "label": "Panel behind it",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1
+        },
+        {
+          "key": "without",
+          "label": "Without lyrics",
+          "type": "choice",
+          "default": "title",
+          "choices": [
+            {
+              "value": "title",
+              "label": "Title and artists"
+            },
+            {
+              "value": "nothing",
+              "label": "Nothing"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "label": "Music video",
+      "help": "The song’s own video, when it’s a file; players of other sites always stand beside the picture",
+      "group": "video",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "cost": 10,
+      "coverage": 0.7,
+      "params": [
+        {
+          "key": "fit",
+          "label": "Shown",
+          "type": "choice",
+          "default": "whole",
+          "choices": [
+            {
+              "value": "whole",
+              "label": "All of it, in its own shape"
+            },
+            {
+              "value": "fill",
+              "label": "Over the whole picture, cut off at two sides"
+            }
+          ]
+        },
+        {
+          "key": "place",
+          "label": "Place",
+          "type": "choice",
+          "default": "center",
+          "choices": [
+            {
+              "value": "center",
+              "label": "In the middle"
+            },
+            {
+              "value": "top",
+              "label": "Top"
+            },
+            {
+              "value": "bottom",
+              "label": "Bottom"
+            },
+            {
+              "value": "left",
+              "label": "Left"
+            },
+            {
+              "value": "right",
+              "label": "Right"
+            },
+            {
+              "value": "top_left",
+              "label": "Top left"
+            },
+            {
+              "value": "top_right",
+              "label": "Top right"
+            },
+            {
+              "value": "bottom_left",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bottom_right",
+              "label": "Bottom right"
+            },
+            {
+              "value": "start",
+              "label": "First half (left, on tall pictures above)"
+            },
+            {
+              "value": "end",
+              "label": "Second half (right, on tall pictures below)"
+            }
+          ],
+          "show_if": {
+            "key": "fit",
+            "values": [
+              "whole"
+            ]
+          }
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "type": "number",
+          "default": 0.9,
+          "min": 0.1,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "fit",
+            "values": [
+              "whole"
+            ]
+          },
+          "flash": 0.1
+        },
+        {
+          "key": "rounding",
+          "label": "Round corners",
+          "type": "number",
+          "default": 0.05,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "fit",
+            "values": [
+              "whole"
+            ]
+          }
+        },
+        {
+          "key": "around",
+          "label": "Light around it",
+          "type": "number",
+          "default": 0.6,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "show_if": {
+            "key": "fit",
+            "values": [
+              "whole"
+            ]
+          },
+          "flash": 0.2,
+          "help": "In the colors of the video"
+        },
+        {
+          "key": "feather",
+          "label": "Soft edges",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true
+        },
+        {
+          "key": "zoom",
+          "label": "Enlarged",
+          "type": "number",
+          "default": 1,
+          "min": 1,
+          "max": 3,
+          "step": 0.01,
+          "animatable": true,
+          "unit": "×"
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 1.5,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.7
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "type": "number",
+          "default": 1,
+          "min": 0.5,
+          "max": 1.5,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.1,
+          "advanced": true
+        },
+        {
+          "key": "saturation",
+          "label": "Color",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.05
+        },
+        {
+          "key": "tint",
+          "label": "Colors of the palette",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "animatable": true,
+          "flash": 0.05
+        },
+        {
+          "key": "without",
+          "label": "Without a video",
+          "type": "choice",
+          "default": "cover",
+          "choices": [
+            {
+              "value": "cover",
+              "label": "The cover"
+            },
+            {
+              "value": "nothing",
+              "label": "Nothing"
+            }
+          ]
+        }
       ]
     }
   ],
@@ -2459,6 +4159,74 @@
         "webgl2",
         "canvas2d",
         "lite"
+      ]
+    },
+    {
+      "id": "halo",
+      "name": "Halo",
+      "description": "The cover in a ring of light. The ring is the spectrum, low sounds at the bottom and high ones at the top, and the whole room takes the cover’s colors.",
+      "category": "artwork",
+      "tags": [
+        "cover",
+        "spectrum",
+        "circle"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "vinyl",
+      "name": "Vinyl",
+      "description": "The song as a record: the cover is its label, and the tone arm moves inwards as the song goes on. Loud moments put more light on the grooves.",
+      "category": "artwork",
+      "tags": [
+        "record",
+        "cover",
+        "calm"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "karaoke",
+      "name": "Karaoke",
+      "description": "The words, large and in time, two lines at once so there is time to read ahead. Dots count the seconds until singing starts again. Songs without lyrics show their title.",
+      "category": "lyrics",
+      "tags": [
+        "lyrics",
+        "sing along",
+        "party"
+      ],
+      "flashing": "none",
+      "motion": "low",
+      "backends": [
+        "webgl2",
+        "canvas2d"
+      ]
+    },
+    {
+      "id": "cinema",
+      "name": "Cinema",
+      "description": "The song’s music video on a dark wall, its colors on the wall around it and the spectrum along the floor. Songs without a video show their cover instead.",
+      "category": "video",
+      "tags": [
+        "video",
+        "cover",
+        "dark"
+      ],
+      "flashing": "none",
+      "motion": "medium",
+      "backends": [
+        "webgl2",
+        "canvas2d"
       ]
     }
   ]
