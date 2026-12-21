@@ -156,7 +156,8 @@ class VisualizerMark(Base):
 class VisualizerCollection(UUIDPrimaryKey, Timestamps, Base):
     """Presets that take turns. ``config``: the presets with their weights, the order, when to change, the transition and
     the devices and themes it is for. At most one per person is what plays when nothing else was chosen
-    (``is_rotation_default``)."""
+    (``is_rotation_default``: the person's setting ``rotation_collection`` in a form the database can keep to one). ``base``: an
+    installed one as it was published, so an update keeps what the person changed (migration 0116)."""
 
     __tablename__ = "visualizer_collections"
 
@@ -164,6 +165,7 @@ class VisualizerCollection(UUIDPrimaryKey, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str] = mapped_column(String(1000), nullable=False, server_default="")
     config: Mapped[dict[str, Any]] = _jsonb()
+    base: Mapped[dict[str, Any] | None] = _maybe_jsonb()
     is_rotation_default: Mapped[bool] = _flag("false")
     visibility: Mapped[str] = mapped_column(String(8), nullable=False, server_default="private")
     origin: Mapped[str] = mapped_column(String(16), nullable=False, server_default="own")
@@ -231,8 +233,8 @@ class VisualizerTimeline(UUIDPrimaryKey, Timestamps, Base):
 
 class VisualizerImage(UUIDPrimaryKey, CreatedAt, Base):
     """A picture a preset uses (texture) or is shown by (preview): ``<data dir>/visualizer/images/<user id>/<id>.webp``,
-    never an ``artwork`` row (those are everyone's and can be linked). ``attached_at`` null: uploaded, and nothing uses it
-    yet; it goes after a day."""
+    never an ``artwork`` row (those are everyone's and can be linked). ``attached_at``: when it was last known to be used;
+    null: uploaded, and nothing uses it yet. What nothing uses goes after a day."""
 
     __tablename__ = "visualizer_images"
 
