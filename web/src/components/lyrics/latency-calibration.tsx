@@ -16,7 +16,16 @@ type AudioContextClass = typeof AudioContext;
  * (large for Bluetooth headphones). Eight clicks play; tapping along with them gives the median gap, which the editor
  * takes off every mark. It can also be typed in.
  */
-export function LatencyCalibration({ markKey, onDone }: { markKey: string; onDone: (ms: number | null) => void }) {
+export function LatencyCalibration({
+  markKey,
+  onDone,
+  uses = "Sonara takes the delay it measures off every mark.",
+}: {
+  markKey: string;
+  onDone: (ms: number | null) => void;
+  /** What the measured delay is used for, in a sentence. */
+  uses?: string;
+}) {
   const [state, setState] = useState<"idle" | "running" | "failed">("idle");
   const [manual, setManual] = useState("");
   const clicks = useRef<number[]>([]);
@@ -86,7 +95,7 @@ export function LatencyCalibration({ markKey, onDone }: { markKey: string; onDon
     <div className="grid gap-3" data-testid="latency-calibration">
       <p className="text-sm">
         Put on the headphones or speakers you’ll sync with. Eight clicks play: press the key ({markKey.replace(/^Key/, "")}) or the button with
-        each one. Sonara takes the delay it measures off every mark.
+        each one. {uses}
       </p>
       <Button size="lg" className="h-16 select-none touch-none" onPointerDown={(e) => (state === "running" ? (e.preventDefault(), tap()) : undefined)} onClick={state === "running" ? undefined : run}>
         {state === "running" ? "Tap with the clicks" : state === "failed" ? "Not enough taps: try again" : "Start the clicks"}
