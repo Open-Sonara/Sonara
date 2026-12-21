@@ -16,6 +16,8 @@ export interface FrameInput {
   safety: SafetySettings;
   /** No background color and no layers of the group "background": what lies under the canvas shows through. */
   transparent: boolean;
+  /** Groups or types of layers that aren't drawn (saved pictures). */
+  without?: readonly string[];
 }
 
 /** What to draw: one preset, or two on the way from one to the other. */
@@ -43,9 +45,11 @@ export interface Compositor {
   dispose(): void;
 }
 
-/** Whether a layer is drawn now: not when it's hidden, and no backdrops in a transparent picture. */
+/** Whether a layer is drawn now: not when it's hidden or left out, and no backdrops in a transparent picture. */
 export function visible(run: SceneRun, layer: RunLayer, input: FrameInput): boolean {
-  return run.shown(layer) && !(input.transparent && layer.live.entry.spec.group === "background");
+  const { group, type } = layer.live.entry.spec;
+  const { without } = input;
+  return run.shown(layer) && !(input.transparent && group === "background") && !(without && (without.includes(group) || without.includes(type)));
 }
 
 export function newSurface(): Surface | null {

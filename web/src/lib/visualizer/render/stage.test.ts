@@ -269,6 +269,14 @@ describe("the stage", () => {
     await b.stage.capture({ width: 1920, height: 1080, transparent: true }).catch(() => undefined);
     b.frames(3);
     expect(b.stage.stats()).toMatchObject({ width: 640, height: 360 });
+    const drawn = async (without?: string[]) => {
+      const before = canvases.gl.at(-1)!.draws;
+      await b.stage.capture({ width: 320, height: 180, without }).catch(() => undefined);
+      return canvases.gl.at(-1)!.draws - before;
+    };
+    // Without its only layer there is less to draw.
+    expect(await drawn(["aurora"])).toBeLessThan(await drawn(["lyrics", "video"]));
+    expect(await drawn(["shader"])).toBe(await drawn(["aurora"]));
     expect(b.stage.status.problems).toEqual([]);
   });
 });

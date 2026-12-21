@@ -6,6 +6,8 @@ export interface CaptureOptions {
   height: number;
   /** Without the background color and background layers, for stickers and layouts. */
   transparent?: boolean;
+  /** Leaves out layers of these groups ("artwork", "text", "video") or types ("lyrics"): what isn't the person's to share. */
+  without?: readonly string[];
 }
 
 /** Keeps the shape, within what is possible. */

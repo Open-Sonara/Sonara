@@ -529,7 +529,7 @@ export class Stage {
       this.step.size = run.ctx.size = { width, height, aspect: width / height, ratio: (before.ratio * height) / before.height };
       this.step.dt = 0;
       run.step(this.step);
-      pixels = compositor.read({ current: run, next: null, transition: null }, { ...this.input, dt: 0, transparent: options.transparent ?? this.transparent }, width, height);
+      pixels = compositor.read({ current: run, next: null, transition: null }, { ...this.input, dt: 0, transparent: options.transparent ?? this.transparent, without: options.without }, width, height);
     } finally {
       this.step.size = before;
       run.resize(before);
